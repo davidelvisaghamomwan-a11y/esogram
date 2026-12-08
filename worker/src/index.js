@@ -66,6 +66,8 @@ async function run(env, sql, ...args) {
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, password_hash TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
@@ -126,6 +128,11 @@ async function verifyPassword(password, stored) {
   if (scheme !== 'pbkdf2' || !salt || !hash) return false;
   const bits = await pbkdf2(password, fromB64(salt), Number(iterations));
   return toB64(bits) === hash;
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text));
+  return toHex(digest);
 }
 
 async function createSession(env, userId) {
@@ -357,6 +364,75 @@ async function logout(request, env) {
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (token) await run(env, 'DELETE FROM sessions WHERE token = ?', token);
   return json({ ok: true });
+}
+
+const RESET_CODE_TTL_MS = 15 * 60_000;
+
+/**
+ * Starts a password reset. Answers the same way whether or not the account
+ * exists, so the endpoint cannot be used to enumerate usernames.
+ *
+ * There is no email address on accounts yet, so nothing is mailed. When the
+ * deployment sets RESET_CODE_IN_RESPONSE=true (preview only), the code comes
+ * back in the response so the flow is testable end to end.
+ */
+async function requestPasswordReset(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const identifier = String(body.identifier ?? '').trim().toLowerCase();
+  if (!identifier) throw new HttpError(400, 'missing_identifier', 'Enter your username');
+
+  const user = await one(env, 'SELECT id FROM users WHERE username = ?', identifier);
+  if (!user) return json({ ok: true, delivery: 'none' });
+
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+  const tokenHash = await sha256Hex(`${user.id}:${code}`);
+  const current = now();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL').bind(user.id),
+    env.DB.prepare('DELETE FROM password_resets WHERE expires_at < ?').bind(current),
+    env.DB.prepare(
+      'INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)'
+    ).bind(tokenHash, user.id, current, new Date(Date.now() + RESET_CODE_TTL_MS).toISOString()),
+  ]);
+
+  if (env.RESET_CODE_IN_RESPONSE === 'true') {
+    return json({ ok: true, delivery: 'code', code });
+  }
+  return json({ ok: true, delivery: 'none' });
+}
+
+/** Redeems a reset code, replaces the password and starts a fresh session. */
+async function completePasswordReset(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const identifier = String(body.identifier ?? '').trim().toLowerCase();
+  const code = String(body.code ?? '').trim();
+  const password = String(body.password ?? '');
+
+  if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'invalid_code', 'Enter the 6-digit code');
+  if (password.length < 8) {
+    throw new HttpError(400, 'weak_password', 'Passwords need at least 8 characters');
+  }
+
+  const user = await one(env, 'SELECT id FROM users WHERE username = ?', identifier);
+  if (!user) throw new HttpError(400, 'invalid_code', 'That code does not match');
+
+  const tokenHash = await sha256Hex(`${user.id}:${code}`);
+  const reset = await one(
+    env,
+    'SELECT user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?',
+    tokenHash,
+    now()
+  );
+  if (!reset) throw new HttpError(400, 'invalid_code', 'That code is wrong or has expired');
+
+  await run(env, 'UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(password), user.id);
+  await run(env, 'UPDATE password_resets SET used_at = ? WHERE token_hash = ?', now(), tokenHash);
+  // Old sessions are revoked: a reset means "sign everyone out".
+  await run(env, 'DELETE FROM sessions WHERE user_id = ?', user.id);
+
+  const token = await createSession(env, user.id);
+  const fresh = await one(env, 'SELECT * FROM users WHERE id = ?', user.id);
+  return json({ ok: true, token, user: mapUser(request, fresh) });
 }
 
 async function me(request, env) {
@@ -979,6 +1055,8 @@ const ROUTES = [
   ['POST', /^\/api\/auth\/register$/, register],
   ['POST', /^\/api\/auth\/login$/, login],
   ['POST', /^\/api\/auth\/logout$/, logout],
+  ['POST', /^\/api\/auth\/password-reset\/request$/, requestPasswordReset],
+  ['POST', /^\/api\/auth\/password-reset\/complete$/, completePasswordReset],
   ['GET', /^\/api\/me$/, me],
   ['PATCH', /^\/api\/me$/, updateMe],
   ['POST', /^\/api\/me\/avatar$/, setAvatar],

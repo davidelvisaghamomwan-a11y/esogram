@@ -179,6 +179,24 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 - Anonymous reads work (feed, explore, search, profiles); like/save/comment/follow/upload
   return 401 without a token.
 
+### Password reset (built — `app/forgot-password.jsx`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/auth/password-reset/request` | `{ identifier }` → `{ ok, delivery, code? }`; answers the same for unknown usernames |
+| POST | `/api/auth/password-reset/complete` | `{ identifier, code, password }` → `{ ok, token, user }` |
+
+- Codes: 6 digits, valid 15 minutes, stored as `sha256(user_id:code)` in
+  `password_resets` so the table alone cannot be replayed; a new request replaces the
+  previous unused code, and a used code is marked and refused.
+- Completion replaces the PBKDF2 hash, deletes every `sessions` row for the account and
+  hands the client a fresh token, so a reset also signs out old devices.
+- Delivery: accounts have no email address yet, so nothing is sent. The preview deployment
+  sets `RESET_CODE_IN_RESPONSE=true`, which returns the code in the response and the screen
+  shows it under the "preview build" line. In production that variable stays unset and the
+  same screen says a code was created — mailing it needs an email field on accounts plus a
+  provider (Resend/Postmark) before this is usable for real users.
+
 ## Push tokens and optional Firebase
 
 | Method | Path | Notes |

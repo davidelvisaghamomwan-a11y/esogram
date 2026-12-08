@@ -43,17 +43,25 @@ export type Strings = {
   forgotPassword: {
     title: string;
     promptEmail: string;
-    promptMobile: string;
     cantReset: string;
     cantResetNotice: string;
     emailPlaceholder: string;
-    mobilePlaceholder: string;
     submit: string;
     sent: string;
-    findByMobile: string;
     or: string;
     facebook: string;
     facebookNotice: string;
+    usernamePlaceholder: string;
+    codePlaceholder: string;
+    newPasswordPlaceholder: string;
+    codeSent: string;
+    previewCodeLabel: string;
+    submitCode: string;
+    startOver: string;
+    codeInvalid: string;
+    weakPassword: string;
+    failed: string;
+    missingIdentifier: string;
   };
   home: {
     yourStory: string;
@@ -144,18 +152,26 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     },
     forgotPassword: {
       title: 'Find your account',
-      promptEmail: 'Enter your email address or',
-      promptMobile: 'Enter the mobile number linked to your account.',
+      promptEmail: 'Enter your username to reset your password.',
       cantReset: "Can't reset your password?",
-      cantResetNotice: "If you can't reset your password here, use the mobile number option below or contact support.",
+      cantResetNotice: 'If you cannot reset your password here, contact support.',
       emailPlaceholder: 'Email address or username',
-      mobilePlaceholder: 'Mobile number',
       submit: 'Continue',
       sent: 'If an account matches, we sent password reset instructions.',
-      findByMobile: 'Find by mobile number',
       or: 'OR',
       facebook: 'ⓕ︎ Log in with Facebook',
       facebookNotice: 'Facebook login is not connected yet.',
+      usernamePlaceholder: 'Username',
+      codePlaceholder: '6-digit code',
+      newPasswordPlaceholder: 'New password (at least 8 characters)',
+      codeSent: 'If that account exists, a reset code was created for it.',
+      previewCodeLabel: 'Preview build: the code is shown here because email delivery is not set up yet.',
+      submitCode: 'Set new password',
+      startOver: 'Use a different account',
+      codeInvalid: 'That code is wrong or has expired.',
+      weakPassword: 'Passwords need at least 8 characters.',
+      failed: 'Could not reach the server. Try again.',
+      missingIdentifier: 'Enter your username.',
     },
     home: {
       yourStory: 'Your story',
@@ -244,18 +260,26 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     },
     forgotPassword: {
       title: 'Encuentra tu cuenta',
-      promptEmail: 'Introduce tu correo electrónico o',
-      promptMobile: 'Introduce el número de móvil vinculado a tu cuenta.',
+      promptEmail: 'Escribe tu usuario para restablecer la contraseña.',
       cantReset: '¿No puedes restablecer tu contraseña?',
-      cantResetNotice: 'Si no puedes restablecer tu contraseña aquí, usa la opción de número de móvil o contacta con soporte.',
-      emailPlaceholder: 'Correo electrónico o usuario',
-      mobilePlaceholder: 'Número de móvil',
+      cantResetNotice: 'Si no puedes restablecer tu contraseña aquí, contacta con soporte.',
+      emailPlaceholder: 'Correo o usuario',
       submit: 'Continuar',
       sent: 'Si existe una cuenta, enviamos instrucciones para restablecer la contraseña.',
-      findByMobile: 'Buscar por número de móvil',
       or: 'O',
       facebook: 'ⓕ︎ Iniciar sesión con Facebook',
       facebookNotice: 'El inicio de sesión con Facebook aún no está conectado.',
+      usernamePlaceholder: 'Usuario',
+      codePlaceholder: 'Código de 6 dígitos',
+      newPasswordPlaceholder: 'Nueva contraseña (mínimo 8 caracteres)',
+      codeSent: 'Si esa cuenta existe, se ha creado un código de restablecimiento.',
+      previewCodeLabel: 'Versión de prueba: el código se muestra aquí porque aún no hay envío por correo.',
+      submitCode: 'Guardar contraseña',
+      startOver: 'Usar otra cuenta',
+      codeInvalid: 'Ese código es incorrecto o ha caducado.',
+      weakPassword: 'La contraseña necesita al menos 8 caracteres.',
+      failed: 'No se pudo conectar con el servidor. Inténtalo de nuevo.',
+      missingIdentifier: 'Escribe tu usuario.',
     },
     home: {
       yourStory: 'Tu historia',
@@ -344,18 +368,26 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     },
     forgotPassword: {
       title: 'Trouve ton compte',
-      promptEmail: 'Indique ton adresse e-mail ou',
-      promptMobile: 'Indique le numéro de mobile associé à ton compte.',
+      promptEmail: "Indique ton nom d'utilisateur pour réinitialiser ton mot de passe.",
       cantReset: 'Impossible de réinitialiser ton mot de passe ?',
-      cantResetNotice: "Si tu ne peux pas réinitialiser ton mot de passe ici, utilise l'option du numéro de mobile ou contacte le support.",
+      cantResetNotice: 'Si tu ne peux pas réinitialiser ton mot de passe ici, contacte le support.',
       emailPlaceholder: "E-mail ou nom d'utilisateur",
-      mobilePlaceholder: 'Numéro de mobile',
       submit: 'Continuer',
       sent: 'Si un compte correspond, nous avons envoyé les instructions de réinitialisation.',
-      findByMobile: 'Rechercher par numéro de mobile',
       or: 'OU',
       facebook: 'ⓕ︎ Se connecter avec Facebook',
       facebookNotice: "La connexion avec Facebook n'est pas encore disponible.",
+      usernamePlaceholder: "Nom d'utilisateur",
+      codePlaceholder: 'Code à 6 chiffres',
+      newPasswordPlaceholder: 'Nouveau mot de passe (8 caractères minimum)',
+      codeSent: 'Si ce compte existe, un code de réinitialisation a été créé.',
+      previewCodeLabel: "Version d'aperçu : le code s'affiche ici car l'envoi d'e-mails n'est pas encore configuré.",
+      submitCode: 'Définir le mot de passe',
+      startOver: 'Utiliser un autre compte',
+      codeInvalid: 'Ce code est faux ou a expiré.',
+      weakPassword: 'Le mot de passe doit contenir au moins 8 caractères.',
+      failed: 'Impossible de joindre le serveur. Réessaie.',
+      missingIdentifier: "Indique ton nom d'utilisateur.",
     },
     home: {
       yourStory: 'Ta story',
@@ -444,18 +476,26 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     },
     forgotPassword: {
       title: 'Konto finden',
-      promptEmail: 'Gib deine E-Mail-Adresse ein oder',
-      promptMobile: 'Gib die mit deinem Konto verknüpfte Handynummer ein.',
+      promptEmail: 'Gib deinen Benutzernamen ein, um dein Passwort zurückzusetzen.',
       cantReset: 'Passwort lässt sich nicht zurücksetzen?',
-      cantResetNotice: 'Wenn du dein Passwort hier nicht zurücksetzen kannst, nutze die Option mit der Handynummer oder kontaktiere den Support.',
+      cantResetNotice: 'Wenn du dein Passwort hier nicht zurücksetzen kannst, kontaktiere den Support.',
       emailPlaceholder: 'E-Mail-Adresse oder Benutzername',
-      mobilePlaceholder: 'Handynummer',
       submit: 'Weiter',
       sent: 'Wenn ein Konto passt, haben wir Anweisungen zum Zurücksetzen gesendet.',
-      findByMobile: 'Nach Handynummer suchen',
       or: 'ODER',
       facebook: 'ⓕ︎ Mit Facebook anmelden',
       facebookNotice: 'Facebook-Anmeldung ist noch nicht verbunden.',
+      usernamePlaceholder: 'Benutzername',
+      codePlaceholder: '6-stelliger Code',
+      newPasswordPlaceholder: 'Neues Passwort (mindestens 8 Zeichen)',
+      codeSent: 'Wenn es dieses Konto gibt, wurde ein Reset-Code erstellt.',
+      previewCodeLabel: 'Vorschau-Build: Der Code steht hier, weil noch kein E-Mail-Versand eingerichtet ist.',
+      submitCode: 'Passwort speichern',
+      startOver: 'Anderes Konto verwenden',
+      codeInvalid: 'Der Code ist falsch oder abgelaufen.',
+      weakPassword: 'Das Passwort braucht mindestens 8 Zeichen.',
+      failed: 'Server nicht erreichbar. Versuche es erneut.',
+      missingIdentifier: 'Gib deinen Benutzernamen ein.',
     },
     home: {
       yourStory: 'Deine Story',

@@ -106,6 +106,37 @@ export async function signUp(
   return mapProfile(data.user);
 }
 
+export type PasswordResetRequest = {
+  ok: boolean;
+  delivery: 'none' | 'code';
+  /** Only present when the deployment allows returning codes (preview). */
+  code?: string;
+};
+
+/** Asks the Worker for a reset code. Answers the same for unknown usernames. */
+export async function requestPasswordReset(identifier: string): Promise<PasswordResetRequest> {
+  if (!isApiConfigured) throw new ApiError('No API configured', 503);
+  return apiRequest<PasswordResetRequest>('/api/auth/password-reset/request', {
+    method: 'POST',
+    body: JSON.stringify({ identifier }),
+  });
+}
+
+/** Redeems a reset code, sets the new password and keeps the user signed in. */
+export async function completePasswordReset(
+  identifier: string,
+  code: string,
+  password: string
+): Promise<UserProfile> {
+  if (!isApiConfigured) throw new ApiError('No API configured', 503);
+  const data = await apiRequest<AuthResponse>('/api/auth/password-reset/complete', {
+    method: 'POST',
+    body: JSON.stringify({ identifier, code, password }),
+  });
+  await saveSession(data.token);
+  return mapProfile(data.user);
+}
+
 /** Revokes the server session and clears the local token. */
 export async function signOut(): Promise<void> {
   if (isApiConfigured) {
