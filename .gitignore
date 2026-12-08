@@ -30,6 +30,9 @@ yarn-error.*
 .DS_Store
 *.pem
 
+# signing keys and their passwords (never commit)
+.keys/
+
 # local environment files (never commit secrets)
 .env
 .env.*
