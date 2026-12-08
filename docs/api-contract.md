@@ -17,6 +17,7 @@ Conventions
 
 | Environment | URL | D1 | R2 | Data |
 | --- | --- | --- | --- | --- |
+| live (`esogram-api`) | https://esogram-api.davidelvisaghamomwan.workers.dev | `Esogram` as `DB` | `esogram` as `FILES` | empty at first; target of the Android builds (`EXPO_PUBLIC_API_URL` in `eas.json`) |
 | preview | https://esogram-api-7rwbs1-preview.freebuff.site | `DB` binding | `FILES` binding | seeded demo users, posts, story, DM |
 | production | https://esogram-api-7rwbs1.freebuff.site | own `DB` binding | own `FILES` binding | empty (tables bootstrap on first request); **unpublished** |
 

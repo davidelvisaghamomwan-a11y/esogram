@@ -5,7 +5,7 @@
  * Worker origin, never a secret. Set `EXPO_PUBLIC_API_URL=mock` to run the
  * screens against `lib/mocks.ts` with no network at all.
  */
-const FALLBACK_API_URL = 'https://esogram-api-7rwbs1-preview.freebuff.site';
+const FALLBACK_API_URL = 'https://esogram-api.davidelvisaghamomwan.workers.dev';
 
 const configured = process.env.EXPO_PUBLIC_API_URL;
 
