@@ -1,0 +1,126 @@
+# API contract — Esogram / Kindred ↔ Cloudflare Worker + D1 + R2
+
+Every screen talks to `lib/api.ts` or `lib/feed.ts`. Those modules call the Worker when
+`EXPO_PUBLIC_API_URL` is set and fall back to `lib/mocks.ts` / the bundled sample feed
+when it is not, so the frontend runs before the backend exists.
+
+Conventions
+
+- Base URL: `EXPO_PUBLIC_API_URL` (no trailing slash), e.g. `https://esogram-api.<acct>.workers.dev`
+- JSON in, JSON out; `Authorization: Bearer <session>` on everything except public reads.
+- Media lives in **R2**; D1 stores only the object key. The Worker serves keys at
+  `GET /media/<key>` (or an R2 custom domain in front of the bucket).
+- Timestamps are ISO-8601 UTC strings. Pagination is an opaque `cursor` + `next_cursor`.
+- Errors: `{ "error": { "code": "string", "message": "string" } }` with 4xx/5xx.
+
+## D1 tables (minimum)
+
+```sql
+users        (id TEXT PK, username TEXT UNIQUE, display_name TEXT, bio TEXT, website TEXT,
+              avatar_key TEXT, created_at TEXT)
+follows      (follower_id TEXT, following_id TEXT, created_at TEXT, PRIMARY KEY (follower_id, following_id))
+posts        (id TEXT PK, user_id TEXT, image_key TEXT, caption TEXT, tags TEXT,
+              created_at TEXT, deleted_at TEXT)
+likes        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
+saves        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
+comments     (id TEXT PK, post_id TEXT, user_id TEXT, body TEXT, created_at TEXT, deleted_at TEXT)
+stories      (id TEXT PK, user_id TEXT, media_key TEXT, created_at TEXT, expires_at TEXT)
+story_views  (story_id TEXT, viewer_id TEXT, seen_at TEXT, PRIMARY KEY (story_id, viewer_id))
+notifications(id TEXT PK, user_id TEXT, actor_id TEXT, type TEXT, post_id TEXT, created_at TEXT, read_at TEXT)
+threads      (id TEXT PK, created_at TEXT)
+thread_members (thread_id TEXT, user_id TEXT, PRIMARY KEY (thread_id, user_id))
+messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT)
+```
+
+`type` in notifications is one of `like | comment | follow | mention`.
+
+## Endpoints by feature
+
+### Home feed (built — `lib/feed.ts`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; posts sorted `created_at DESC`, comments nested |
+| POST | `/api/posts/:id/like` | body `{ liked: boolean }` |
+| POST | `/api/posts/:id/save` | body `{ saved: boolean }` |
+| POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
+
+`PostRow`: `id, user_id, username, avatar_key, image_key, caption, tags, created_at,
+like_count, liked_by_me, saved_by_me, comments[]`.
+`StoryRow`: `id, user_id, username, avatar_key, created_at, expires_at, seen, is_mine`.
+
+### Profile (built — `lib/api.ts`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/users/:username` | `UserRow` + `posts, followers, following, is_following` counts/flags; omit username for the session user |
+| GET | `/api/users/:username/posts?limit=&cursor=` | grid items (`PostRow[]`) |
+| POST | `/api/users/:id/follow` | body `{ following: boolean }` |
+
+Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
+
+### Comments (built — `lib/api.ts`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/posts/:id/comments?limit=&cursor=` | `CommentRow[]` oldest first |
+| POST | `/api/posts/:id/comments` | body `{ body }`; Worker writes `comments` + a `comment` notification |
+
+Needs: D1 `comments`, `notifications`; R2 not required.
+
+### Stories (not built yet)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/stories` | unexpired stories for followed users + self |
+| POST | `/api/stories` | multipart upload → R2 `media_key`, `expires_at = now + 24h` |
+| POST | `/api/stories/:id/seen` | marks `story_views` |
+
+### Upload (not built yet)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/uploads` | multipart `{ file, kind: post|story|avatar|message }` → `{ key, url }` (Worker → R2 `put`) |
+| POST | `/api/posts` | body `{ image_key, caption, tags }` |
+
+Client flow mirrors the media-picker reference: pick media, validate type/size, preview,
+then upload and create the post. Keep the picker behind `lib/api.ts`.
+
+### Search / Explore (not built yet)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/search?q=` | `{ users: UserRow[], posts: PostRow[], hashtags: string[] }` |
+| GET | `/api/explore` | paginated public posts for the grid |
+
+### Direct messages (not built yet)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/threads` | thread list with last message + members |
+| GET | `/api/threads/:id/messages?cursor=` | message page |
+| POST | `/api/threads/:id/messages` | body `{ body, media_key? }` |
+
+Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
+
+### Notifications (not built yet)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/notifications?cursor=` | actor, type, post, `read_at` |
+| POST | `/api/notifications/read` | body `{ ids?: string[] }` |
+
+### Settings / privacy (not built yet)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/me` | account + privacy flags |
+| PATCH | `/api/me` | `{ display_name, bio, website, is_private }` |
+| POST | `/api/me/avatar` | multipart → R2 `avatar_key` |
+| POST | `/api/auth/logout` | clears the session cookie/token |
+
+## Auth
+
+Sign-in is not implemented yet. The intended shape: Worker-issued session token
+(`Authorization: Bearer …`), stored client-side in `expo-secure-store`, never in
+AsyncStorage. `lib/api.ts` sends it when present; mocks ignore it.
