@@ -50,6 +50,12 @@ export type Strings = {
     yourStory: string;
     suggested: string;
     follow: string;
+    likes: string;
+    viewAll: string;
+    comments: string;
+    today: string;
+    daysAgo: string;
+    noPosts: string;
   };
 };
 
@@ -91,6 +97,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       yourStory: 'Your story',
       suggested: 'Suggested for you',
       follow: 'Follow',
+      likes: 'likes',
+      viewAll: 'View all',
+      comments: 'comments',
+      today: 'Today',
+      daysAgo: 'days ago',
+      noPosts: 'No posts yet. Pull down to refresh.',
     },
   },
   'Español': {
@@ -130,6 +142,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       yourStory: 'Tu historia',
       suggested: 'Sugerencias para ti',
       follow: 'Seguir',
+      likes: 'Me gusta',
+      viewAll: 'Ver los',
+      comments: 'comentarios',
+      today: 'Hoy',
+      daysAgo: 'días',
+      noPosts: 'Aún no hay publicaciones. Desliza para actualizar.',
     },
   },
   'Français': {
@@ -169,6 +187,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       yourStory: 'Ta story',
       suggested: 'Suggéré pour toi',
       follow: 'Suivre',
+      likes: "J'aime",
+      viewAll: 'Voir les',
+      comments: 'commentaires',
+      today: "Aujourd'hui",
+      daysAgo: 'jours',
+      noPosts: 'Aucune publication. Tire vers le bas pour actualiser.',
     },
   },
   'Deutsch': {
@@ -208,6 +232,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       yourStory: 'Deine Story',
       suggested: 'Für dich vorgeschlagen',
       follow: 'Folgen',
+      likes: 'Gefällt mir',
+      viewAll: 'Alle',
+      comments: 'Kommentare',
+      today: 'Heute',
+      daysAgo: 'Tage her',
+      noPosts: 'Noch keine Beiträge. Zum Aktualisieren nach unten ziehen.',
     },
   },
 };
