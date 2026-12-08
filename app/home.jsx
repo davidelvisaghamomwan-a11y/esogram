@@ -1,12 +1,11 @@
-import { StyleSheet, Text, View, Image, ScrollView, Pressable } from 'react-native'
+import { StyleSheet, Text, View, Image, ScrollView, TouchableOpacity } from 'react-native'
 import React from 'react'
-import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular, ro, Roboto_700Bold,  } from '@expo-google-fonts/roboto'
-import { TouchableOpacity } from 'react-native';
+import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 
 
 
 
-const home = () => {
+const Home = () => {
   let [fontsLoaded, fontError] = useFonts({
           Roboto_500Medium,
           Roboto_300Light,
@@ -359,7 +358,7 @@ const home = () => {
   )
 }
 
-export default home
+export default Home
 
 const styles = StyleSheet.create({
   profilepic:{
