@@ -486,14 +486,18 @@ async function setFollow(request, env, params) {
   const target = await one(env, 'SELECT id FROM users WHERE id = ?', params.id);
   if (!target) throw new HttpError(404, 'not_found', 'No such profile');
   if (following) {
-    await run(
+    const inserted = await run(
       env,
       'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?,?,?)',
       user.id,
       params.id,
       now()
     );
-    await notify(env, params.id, user.id, 'follow');
+    // Same rule as likes: only a follow that created a row is news, so repeat
+    // requests and re-sent taps do not stack notifications on the profile owner.
+    if (Number(inserted?.meta?.changes ?? 0) > 0) {
+      await notify(env, params.id, user.id, 'follow');
+    }
   } else {
     await run(env, 'DELETE FROM follows WHERE follower_id = ? AND following_id = ?', user.id, params.id);
   }
