@@ -158,7 +158,7 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/me` | account + privacy flags |
-| PATCH | `/api/me` | `{ display_name, bio, website, is_private }` |
+| PATCH | `/api/me` | `{ display_name, bio, website, is_private, email }` |
 | POST | `/api/me/avatar` | multipart → R2 `avatar_key` |
 | POST | `/api/auth/logout` | clears the session cookie/token |
 
@@ -166,7 +166,7 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/register` | `{ username, password, display_name? }` → `{ token, user }`; username `[a-z0-9._]{3,30}`, password ≥ 8 chars |
+| POST | `/api/auth/register` | `{ username, email, password, display_name? }` → `{ token, user }`; username `[a-z0-9._]{3,30}`, password ≥ 8 chars, email required and unique (case-insensitive) |
 | POST | `/api/auth/login` | `{ identifier, password }` → `{ token, user }` (identifier = username) |
 | POST | `/api/auth/logout` | deletes the session row |
 
@@ -183,7 +183,7 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/password-reset/request` | `{ identifier }` → `{ ok, delivery, code? }`; answers the same for unknown usernames |
+| POST | `/api/auth/password-reset/request` | `{ identifier }` (username or email) → `{ ok, delivery, code? }`; answers the same for unknown accounts |
 | POST | `/api/auth/password-reset/complete` | `{ identifier, code, password }` → `{ ok, token, user }` |
 
 - Codes: 6 digits, valid 15 minutes, stored as `sha256(user_id:code)` in
@@ -191,11 +191,22 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
   previous unused code, and a used code is marked and refused.
 - Completion replaces the PBKDF2 hash, deletes every `sessions` row for the account and
   hands the client a fresh token, so a reset also signs out old devices.
-- Delivery: accounts have no email address yet, so nothing is sent. The preview deployment
-  sets `RESET_CODE_IN_RESPONSE=true`, which returns the code in the response and the screen
-  shows it under the "preview build" line. In production that variable stays unset and the
-  same screen says a code was created — mailing it needs an email field on accounts plus a
-  provider (Resend/Postmark) before this is usable for real users.
+- Delivery: the code is emailed with **Resend** (`POST https://api.resend.com/emails`, plain
+  `fetch`, no SDK). Accounts with no email address on file get `delivery: "none"` and the
+  screen says so. The preview deployment keeps `RESET_CODE_IN_RESPONSE=true`, which returns
+  the code instead of mailing it so the flow stays testable; production leaves it unset and
+  every code goes out by email.
+
+### Email delivery (Resend)
+
+| Variable | Where | Purpose |
+| --- | --- | --- |
+| `RESEND_API_KEY` | Sites → Secrets (Worker runtime) | Sends the reset code; without it the endpoint answers 503 `email_not_configured` |
+| `RESET_FROM` | optional, same place | From header, e.g. `Esogram <noreply@yourdomain>`; defaults to Resend's `onboarding@resend.dev`, which only delivers to the Resend account owner until a domain is verified |
+
+Registration requires an email address and `PATCH /api/me` can add or change one, so accounts
+created before this existed can be given an address. `/api/me` returns the viewer's own email;
+public profiles and search never include it.
 
 ## Push tokens and optional Firebase
 

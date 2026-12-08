@@ -31,13 +31,16 @@ export type Strings = {
     helper: string;
     usernamePlaceholder: string;
     passwordPlaceholder: string;
+    emailPlaceholder: string;
     namePlaceholder: string;
     notice: string;
     next: string;
     haveAccount: string;
     invalidUsername: string;
+    invalidEmail: string;
     weakPassword: string;
     usernameTaken: string;
+    emailTaken: string;
     failed: string;
   };
   forgotPassword: {
@@ -51,10 +54,14 @@ export type Strings = {
     or: string;
     facebook: string;
     facebookNotice: string;
-    usernamePlaceholder: string;
+    identifierPlaceholder: string;
     codePlaceholder: string;
     newPasswordPlaceholder: string;
-    codeSent: string;
+    emailSent: string;
+    noEmailOnFile: string;
+    emailNotConfigured: string;
+    emailSendFailed: string;
+    invalidEmail: string;
     previewCodeLabel: string;
     submitCode: string;
     startOver: string;
@@ -141,18 +148,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       helper: 'Pick a username and a password. You can add a photo and a bio later.',
       usernamePlaceholder: 'Username',
       passwordPlaceholder: 'Password (at least 8 characters)',
+      emailPlaceholder: 'Email address',
       namePlaceholder: 'Name (optional)',
       notice: 'By continuing you agree to keep it kind and to post only your own photos.',
       next: 'Create account',
       haveAccount: 'I already have an account',
       invalidUsername: 'Usernames are 3–30 letters, numbers, dots or underscores.',
+      invalidEmail: 'Enter a valid email address.',
       weakPassword: 'Passwords need at least 8 characters.',
       usernameTaken: 'That username is taken.',
+      emailTaken: 'That email address already has an account.',
       failed: 'Could not create the account. Try again.',
     },
     forgotPassword: {
       title: 'Find your account',
-      promptEmail: 'Enter your username to reset your password.',
+      promptEmail: 'Enter the email address or username on your account.',
       cantReset: "Can't reset your password?",
       cantResetNotice: 'If you cannot reset your password here, contact support.',
       emailPlaceholder: 'Email address or username',
@@ -161,10 +171,14 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       or: 'OR',
       facebook: 'ⓕ︎ Log in with Facebook',
       facebookNotice: 'Facebook login is not connected yet.',
-      usernamePlaceholder: 'Username',
+      identifierPlaceholder: 'Email or username',
       codePlaceholder: '6-digit code',
       newPasswordPlaceholder: 'New password (at least 8 characters)',
-      codeSent: 'If that account exists, a reset code was created for it.',
+      emailSent: 'If that account has an email address, a 6-digit code is on its way to it.',
+      noEmailOnFile: 'That account has no email address yet, so no code could be sent.',
+      emailNotConfigured: 'Email delivery is not set up on this server yet.',
+      emailSendFailed: 'The email could not be sent. Try again in a moment.',
+      invalidEmail: 'Enter a valid email address.',
       previewCodeLabel: 'Preview build: the code is shown here because email delivery is not set up yet.',
       submitCode: 'Set new password',
       startOver: 'Use a different account',
@@ -249,18 +263,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       helper: 'Elige un usuario y una contraseña. Puedes añadir una foto y una biografía después.',
       usernamePlaceholder: 'Usuario',
       passwordPlaceholder: 'Contraseña (mínimo 8 caracteres)',
+      emailPlaceholder: 'Correo electrónico',
       namePlaceholder: 'Nombre (opcional)',
       notice: 'Al continuar aceptas ser amable y publicar solo tus propias fotos.',
       next: 'Crear cuenta',
       haveAccount: 'Ya tengo una cuenta',
       invalidUsername: 'El usuario debe tener de 3 a 30 letras, números, puntos o guiones bajos.',
+      invalidEmail: 'Escribe un correo válido.',
       weakPassword: 'La contraseña necesita al menos 8 caracteres.',
       usernameTaken: 'Ese usuario ya está en uso.',
+      emailTaken: 'Ese correo ya tiene una cuenta.',
       failed: 'No se pudo crear la cuenta. Inténtalo de nuevo.',
     },
     forgotPassword: {
       title: 'Encuentra tu cuenta',
-      promptEmail: 'Escribe tu usuario para restablecer la contraseña.',
+      promptEmail: 'Escribe el correo o el usuario de tu cuenta.',
       cantReset: '¿No puedes restablecer tu contraseña?',
       cantResetNotice: 'Si no puedes restablecer tu contraseña aquí, contacta con soporte.',
       emailPlaceholder: 'Correo o usuario',
@@ -269,10 +286,14 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       or: 'O',
       facebook: 'ⓕ︎ Iniciar sesión con Facebook',
       facebookNotice: 'El inicio de sesión con Facebook aún no está conectado.',
-      usernamePlaceholder: 'Usuario',
+      identifierPlaceholder: 'Correo o usuario',
       codePlaceholder: 'Código de 6 dígitos',
       newPasswordPlaceholder: 'Nueva contraseña (mínimo 8 caracteres)',
-      codeSent: 'Si esa cuenta existe, se ha creado un código de restablecimiento.',
+      emailSent: 'Si esa cuenta tiene un correo, le estamos enviando un código de 6 dígitos.',
+      noEmailOnFile: 'Esa cuenta aún no tiene correo, así que no se pudo enviar ningún código.',
+      emailNotConfigured: 'El envío de correos aún no está configurado en este servidor.',
+      emailSendFailed: 'No se pudo enviar el correo. Inténtalo de nuevo en un momento.',
+      invalidEmail: 'Escribe un correo válido.',
       previewCodeLabel: 'Versión de prueba: el código se muestra aquí porque aún no hay envío por correo.',
       submitCode: 'Guardar contraseña',
       startOver: 'Usar otra cuenta',
@@ -357,18 +378,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       helper: "Choisis un nom d'utilisateur et un mot de passe. Tu pourras ajouter une photo et une bio plus tard.",
       usernamePlaceholder: "Nom d'utilisateur",
       passwordPlaceholder: 'Mot de passe (8 caractères minimum)',
+      emailPlaceholder: 'Adresse e-mail',
       namePlaceholder: 'Nom (facultatif)',
       notice: 'En continuant, tu t’engages à rester bienveillant et à ne publier que tes propres photos.',
       next: 'Créer un compte',
       haveAccount: "J'ai déjà un compte",
       invalidUsername: "Le nom d'utilisateur fait 3 à 30 lettres, chiffres, points ou tirets bas.",
+      invalidEmail: 'Indique une adresse e-mail valide.',
       weakPassword: 'Le mot de passe doit contenir au moins 8 caractères.',
       usernameTaken: "Ce nom d'utilisateur est déjà pris.",
+      emailTaken: 'Cette adresse e-mail a déjà un compte.',
       failed: 'Impossible de créer le compte. Réessaie.',
     },
     forgotPassword: {
       title: 'Trouve ton compte',
-      promptEmail: "Indique ton nom d'utilisateur pour réinitialiser ton mot de passe.",
+      promptEmail: "Indique l'adresse e-mail ou le nom d'utilisateur de ton compte.",
       cantReset: 'Impossible de réinitialiser ton mot de passe ?',
       cantResetNotice: 'Si tu ne peux pas réinitialiser ton mot de passe ici, contacte le support.',
       emailPlaceholder: "E-mail ou nom d'utilisateur",
@@ -377,10 +401,14 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       or: 'OU',
       facebook: 'ⓕ︎ Se connecter avec Facebook',
       facebookNotice: "La connexion avec Facebook n'est pas encore disponible.",
-      usernamePlaceholder: "Nom d'utilisateur",
+      identifierPlaceholder: "E-mail ou nom d'utilisateur",
       codePlaceholder: 'Code à 6 chiffres',
       newPasswordPlaceholder: 'Nouveau mot de passe (8 caractères minimum)',
-      codeSent: 'Si ce compte existe, un code de réinitialisation a été créé.',
+      emailSent: 'Si ce compte a une adresse e-mail, un code à 6 chiffres y est envoyé.',
+      noEmailOnFile: "Ce compte n'a pas encore d'adresse e-mail, aucun code n'a donc pu être envoyé.",
+      emailNotConfigured: "L'envoi d'e-mails n'est pas encore configuré sur ce serveur.",
+      emailSendFailed: "L'e-mail n'a pas pu être envoyé. Réessaie dans un instant.",
+      invalidEmail: 'Indique une adresse e-mail valide.',
       previewCodeLabel: "Version d'aperçu : le code s'affiche ici car l'envoi d'e-mails n'est pas encore configuré.",
       submitCode: 'Définir le mot de passe',
       startOver: 'Utiliser un autre compte',
@@ -465,18 +493,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       helper: 'Wähle einen Benutzernamen und ein Passwort. Foto und Bio kannst du später ergänzen.',
       usernamePlaceholder: 'Benutzername',
       passwordPlaceholder: 'Passwort (mindestens 8 Zeichen)',
+      emailPlaceholder: 'E-Mail-Adresse',
       namePlaceholder: 'Name (optional)',
       notice: 'Wenn du fortfährst, bleibst du freundlich und postest nur eigene Fotos.',
       next: 'Konto erstellen',
       haveAccount: 'Ich habe schon ein Konto',
       invalidUsername: 'Benutzernamen haben 3–30 Buchstaben, Zahlen, Punkte oder Unterstriche.',
+      invalidEmail: 'Gib eine gültige E-Mail-Adresse ein.',
       weakPassword: 'Das Passwort braucht mindestens 8 Zeichen.',
       usernameTaken: 'Dieser Benutzername ist schon vergeben.',
+      emailTaken: 'Diese E-Mail-Adresse hat schon ein Konto.',
       failed: 'Konto konnte nicht erstellt werden. Versuche es erneut.',
     },
     forgotPassword: {
       title: 'Konto finden',
-      promptEmail: 'Gib deinen Benutzernamen ein, um dein Passwort zurückzusetzen.',
+      promptEmail: 'Gib die E-Mail-Adresse oder den Benutzernamen deines Kontos ein.',
       cantReset: 'Passwort lässt sich nicht zurücksetzen?',
       cantResetNotice: 'Wenn du dein Passwort hier nicht zurücksetzen kannst, kontaktiere den Support.',
       emailPlaceholder: 'E-Mail-Adresse oder Benutzername',
@@ -485,10 +516,14 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       or: 'ODER',
       facebook: 'ⓕ︎ Mit Facebook anmelden',
       facebookNotice: 'Facebook-Anmeldung ist noch nicht verbunden.',
-      usernamePlaceholder: 'Benutzername',
+      identifierPlaceholder: 'E-Mail oder Benutzername',
       codePlaceholder: '6-stelliger Code',
       newPasswordPlaceholder: 'Neues Passwort (mindestens 8 Zeichen)',
-      codeSent: 'Wenn es dieses Konto gibt, wurde ein Reset-Code erstellt.',
+      emailSent: 'Wenn es zu diesem Konto eine E-Mail-Adresse gibt, ist ein 6-stelliger Code unterwegs.',
+      noEmailOnFile: 'Dieses Konto hat noch keine E-Mail-Adresse, deshalb konnte kein Code gesendet werden.',
+      emailNotConfigured: 'E-Mail-Versand ist auf diesem Server noch nicht eingerichtet.',
+      emailSendFailed: 'Die E-Mail konnte nicht gesendet werden. Versuche es gleich noch einmal.',
+      invalidEmail: 'Gib eine gültige E-Mail-Adresse ein.',
       previewCodeLabel: 'Vorschau-Build: Der Code steht hier, weil noch kein E-Mail-Versand eingerichtet ist.',
       submitCode: 'Passwort speichern',
       startOver: 'Anderes Konto verwenden',

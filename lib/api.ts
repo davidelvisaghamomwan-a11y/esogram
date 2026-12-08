@@ -24,11 +24,14 @@ export { isApiConfigured };
 
 export class ApiError extends Error {
   status: number;
+  /** Worker error code (`email_taken`, `invalid_code`, ...) when the server sent one. */
+  code?: string;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -49,13 +52,15 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
     });
     if (!response.ok) {
       let message = `${path} failed`;
+      let code: string | undefined;
       try {
-        const data = (await response.json()) as { error?: { message?: string } };
+        const data = (await response.json()) as { error?: { message?: string; code?: string } };
         if (data?.error?.message) message = data.error.message;
+        if (data?.error?.code) code = data.error.code;
       } catch {
         // Non-JSON error body: keep the generic message.
       }
-      throw new ApiError(message, response.status);
+      throw new ApiError(message, response.status, code);
     }
     return (await response.json()) as T;
   } finally {
@@ -93,14 +98,20 @@ export async function signIn(identifier: string, password: string): Promise<User
 export async function signUp(
   username: string,
   password: string,
-  displayName?: string
+  displayName: string | undefined,
+  email: string
 ): Promise<UserProfile> {
   if (!isApiConfigured) {
     throw new ApiError('No API configured', 503);
   }
   const data = await apiRequest<AuthResponse>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ username, password, display_name: displayName ?? username }),
+    body: JSON.stringify({
+      username,
+      password,
+      email,
+      display_name: displayName ?? username,
+    }),
   });
   await saveSession(data.token);
   return mapProfile(data.user);
@@ -108,7 +119,7 @@ export async function signUp(
 
 export type PasswordResetRequest = {
   ok: boolean;
-  delivery: 'none' | 'code';
+  delivery: 'none' | 'code' | 'email';
   /** Only present when the deployment allows returning codes (preview). */
   code?: string;
 };

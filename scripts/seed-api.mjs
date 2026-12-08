@@ -48,7 +48,7 @@ async function ensureUser(username, password, displayName) {
   try {
     const created = await call('/api/auth/register', {
       method: 'POST',
-      body: { username, password, display_name: displayName },
+      body: { username, password, display_name: displayName, email: `${username}@esogram.test` },
     });
     return created;
   } catch (err) {

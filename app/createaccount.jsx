@@ -13,6 +13,7 @@ import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, isApiConfigured, signUp } from '@/lib/api';
 
 const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const Createaccount = () => {
   const [fontsLoaded, fontError] = useFonts({
@@ -25,6 +26,7 @@ const Createaccount = () => {
   const { t } = useLanguage();
 
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,6 +47,11 @@ const Createaccount = () => {
       setError(t.createAccount.invalidUsername);
       return;
     }
+    const address = email.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(address)) {
+      setError(t.createAccount.invalidEmail);
+      return;
+    }
     if (password.length < 8) {
       setError(t.createAccount.weakPassword);
       return;
@@ -52,11 +59,17 @@ const Createaccount = () => {
 
     setBusy(true);
     try {
-      await signUp(handle, password, displayName.trim() || undefined);
+      await signUp(handle, password, displayName.trim() || undefined, address);
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setError(t.createAccount.usernameTaken);
+        setError(
+          err.code === 'email_taken'
+            ? t.createAccount.emailTaken
+            : t.createAccount.usernameTaken
+        );
+      } else if (err instanceof ApiError && err.code === 'invalid_email') {
+        setError(t.createAccount.invalidEmail);
       } else if (err instanceof ApiError && err.status === 400) {
         setError(err.message || t.createAccount.invalidUsername);
       } else {
@@ -121,6 +134,15 @@ const Createaccount = () => {
           placeholder={t.createAccount.usernamePlaceholder}
           value={username}
           onChangeText={setUsername}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={inputStyle}
+        />
+        <TextInput
+          placeholder={t.createAccount.emailPlaceholder}
+          value={email}
+          onChangeText={setEmail}
+          keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
           style={inputStyle}

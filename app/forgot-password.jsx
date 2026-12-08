@@ -56,6 +56,10 @@ const Forgotpassword = () => {
       setError(t.forgotPassword.missingIdentifier);
       return;
     }
+    if (handle.includes('@') && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(handle)) {
+      setError(t.forgotPassword.invalidEmail);
+      return;
+    }
 
     // Offline preview: there is no Worker to create a code.
     if (!isApiConfigured) {
@@ -72,12 +76,20 @@ const Forgotpassword = () => {
       if (result.code) {
         setCode(result.code);
         setInfo(t.forgotPassword.previewCodeLabel);
+      } else if (result.delivery === 'email') {
+        setInfo(t.forgotPassword.emailSent);
       } else {
-        setInfo(t.forgotPassword.codeSent);
+        setInfo(t.forgotPassword.noEmailOnFile);
       }
       setStep('complete');
-    } catch {
-      setError(t.forgotPassword.failed);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'email_not_configured') {
+        setError(t.forgotPassword.emailNotConfigured);
+      } else if (err instanceof ApiError && err.code === 'email_send_failed') {
+        setError(t.forgotPassword.emailSendFailed);
+      } else {
+        setError(t.forgotPassword.failed);
+      }
     } finally {
       setBusy(false);
     }
@@ -179,7 +191,7 @@ const Forgotpassword = () => {
             </TouchableOpacity>
 
             <TextInput
-              placeholder={t.forgotPassword.usernamePlaceholder}
+              placeholder={t.forgotPassword.identifierPlaceholder}
               value={identifier}
               onChangeText={setIdentifier}
               autoCapitalize="none"

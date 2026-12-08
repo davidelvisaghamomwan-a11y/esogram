@@ -64,7 +64,7 @@ async function run(env, sql, ...args) {
 /* -------------------------------------------------------------------------- */
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, password_hash TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, password_hash TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id, created_at DESC)`,
@@ -93,6 +93,13 @@ let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  // Databases created before accounts had an email address need the column
+  // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
+  // is ignored. The index needs the column, so it runs after the ALTER.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN email TEXT').run().catch(() => {});
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
+    .run()
+    .catch(() => {});
   schemaReady = true;
 }
 
@@ -323,15 +330,20 @@ async function register(request, env) {
   if (password.length < 8) {
     throw new HttpError(400, 'weak_password', 'Passwords need at least 8 characters');
   }
+  const email = normaliseEmail(body.email);
+  if (!email) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
   const existing = await one(env, 'SELECT id FROM users WHERE username = ?', username);
   if (existing) throw new HttpError(409, 'username_taken', 'That username is taken');
+  const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
+  if (emailOwner) throw new HttpError(409, 'email_taken', 'That email address already has an account');
 
   const id = crypto.randomUUID();
   await run(
     env,
-    'INSERT INTO users (id, username, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?)',
+    'INSERT INTO users (id, username, email, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?,?)',
     id,
     username,
+    email,
     String(body.display_name ?? '').trim() || username,
     String(body.bio ?? ''),
     await hashPassword(password),
@@ -367,22 +379,75 @@ async function logout(request, env) {
 }
 
 const RESET_CODE_TTL_MS = 15 * 60_000;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Lower-cased address, or null when the input is not a usable email. */
+function normaliseEmail(value) {
+  const email = String(value ?? '').trim().toLowerCase();
+  if (!email || email.length > 254 || !EMAIL_PATTERN.test(email)) return null;
+  return email;
+}
 
 /**
- * Starts a password reset. Answers the same way whether or not the account
- * exists, so the endpoint cannot be used to enumerate usernames.
+ * Sends the reset code with Resend (https://resend.com) over plain HTTP, which
+ * is all a Worker needs. RESEND_API_KEY comes from Sites -> Secrets; RESET_FROM
+ * defaults to Resend's onboarding sender, which only delivers to the address on
+ * the Resend account until a domain is verified.
+ */
+async function sendResetCodeEmail(env, { to, username, code }) {
+  const key = env.RESEND_API_KEY;
+  if (!key) return { sent: false, reason: 'not_configured' };
+
+  const text = `Hi @${username},\n\nYour Esogram password reset code is ${code}.\nIt expires in 15 minutes.\n\nIf you did not ask for a reset, you can ignore this email.`;
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      from: env.RESET_FROM || 'Esogram <onboarding@resend.dev>',
+      to: [to],
+      subject: `Your Esogram reset code is ${code}`,
+      text,
+      html: `<p>Hi @${username},</p><p>Your Esogram password reset code is <strong style="font-size:20px;letter-spacing:3px">${code}</strong>.</p><p>It expires in 15 minutes.</p><p>If you did not ask for a reset, you can ignore this email.</p>`,
+    }),
+  });
+
+  if (!response.ok) {
+    const detail = (await response.text().catch(() => '')).slice(0, 300);
+    console.error('resend_send_failed', response.status, detail);
+    return { sent: false, reason: 'provider_error' };
+  }
+  return { sent: true };
+}
+
+/**
+ * Starts a password reset. The identifier is a username or an email address,
+ * and the answer never says whether an account matched, so the endpoint cannot
+ * be used to enumerate them.
  *
- * There is no email address on accounts yet, so nothing is mailed. When the
- * deployment sets RESET_CODE_IN_RESPONSE=true (preview only), the code comes
- * back in the response so the flow is testable end to end.
+ * The code goes out by email through Resend. Deployments without a
+ * RESEND_API_KEY fail with 503 instead of pretending to send, except when
+ * RESET_CODE_IN_RESPONSE=true (the preview build), which returns the code so the
+ * screen can be exercised without mail delivery.
  */
 async function requestPasswordReset(request, env) {
   const body = await request.json().catch(() => ({}));
   const identifier = String(body.identifier ?? '').trim().toLowerCase();
-  if (!identifier) throw new HttpError(400, 'missing_identifier', 'Enter your username');
+  if (!identifier) throw new HttpError(400, 'missing_identifier', 'Enter your email or username');
 
-  const user = await one(env, 'SELECT id FROM users WHERE username = ?', identifier);
-  if (!user) return json({ ok: true, delivery: 'none' });
+  const preview = env.RESET_CODE_IN_RESPONSE === 'true';
+  const canEmail = Boolean(env.RESEND_API_KEY);
+  if (!preview && !canEmail) {
+    throw new HttpError(503, 'email_not_configured', 'Email delivery is not configured yet');
+  }
+
+  const user = await one(
+    env,
+    'SELECT id, username, email FROM users WHERE username = ? OR lower(email) = ?',
+    identifier,
+    identifier
+  );
+  // Unknown accounts look the same as known ones to the caller.
+  if (!user) return json({ ok: true, delivery: preview ? 'none' : 'email' });
 
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
   const tokenHash = await sha256Hex(`${user.id}:${code}`);
@@ -395,10 +460,14 @@ async function requestPasswordReset(request, env) {
     ).bind(tokenHash, user.id, current, new Date(Date.now() + RESET_CODE_TTL_MS).toISOString()),
   ]);
 
-  if (env.RESET_CODE_IN_RESPONSE === 'true') {
-    return json({ ok: true, delivery: 'code', code });
+  if (preview) return json({ ok: true, delivery: 'code', code });
+  if (!user.email) return json({ ok: true, delivery: 'none' });
+
+  const result = await sendResetCodeEmail(env, { to: user.email, username: user.username, code });
+  if (!result.sent) {
+    throw new HttpError(502, 'email_send_failed', 'The reset email could not be sent');
   }
-  return json({ ok: true, delivery: 'none' });
+  return json({ ok: true, delivery: 'email' });
 }
 
 /** Redeems a reset code, replaces the password and starts a fresh session. */
@@ -413,7 +482,12 @@ async function completePasswordReset(request, env) {
     throw new HttpError(400, 'weak_password', 'Passwords need at least 8 characters');
   }
 
-  const user = await one(env, 'SELECT id FROM users WHERE username = ?', identifier);
+  const user = await one(
+    env,
+    'SELECT id, username FROM users WHERE username = ? OR lower(email) = ?',
+    identifier,
+    identifier
+  );
   if (!user) throw new HttpError(400, 'invalid_code', 'That code does not match');
 
   const tokenHash = await sha256Hex(`${user.id}:${code}`);
@@ -437,22 +511,36 @@ async function completePasswordReset(request, env) {
 
 async function me(request, env) {
   const user = await requireUser(request, env);
-  return json({ user: await profilePayload(request, env, user.id, user.id) });
+  const profile = await profilePayload(request, env, user.id, user.id);
+  // The email address is private: it is only attached to the viewer's own account.
+  return json({ user: { ...profile, email: user.email ?? null } });
 }
 
 async function updateMe(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+
+  let email = null;
+  if (body.email !== undefined) {
+    email = normaliseEmail(body.email);
+    if (!email) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
+    const owner = await one(env, 'SELECT id FROM users WHERE lower(email) = ? AND id != ?', email, user.id);
+    if (owner) throw new HttpError(409, 'email_taken', 'That email address already has an account');
+  }
+
   await run(
     env,
-    'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), is_private = COALESCE(?, is_private) WHERE id = ?',
+    'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), is_private = COALESCE(?, is_private), email = COALESCE(?, email) WHERE id = ?',
     body.display_name ?? null,
     body.bio ?? null,
     body.website ?? null,
     body.is_private === undefined ? null : body.is_private ? 1 : 0,
+    email,
     user.id
   );
-  return json({ user: await profilePayload(request, env, user.id, user.id) });
+  const profile = await profilePayload(request, env, user.id, user.id);
+  const fresh = await one(env, 'SELECT email FROM users WHERE id = ?', user.id);
+  return json({ user: { ...profile, email: fresh?.email ?? null } });
 }
 
 async function getUser(request, env, params) {
