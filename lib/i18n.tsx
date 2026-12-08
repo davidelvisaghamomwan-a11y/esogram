@@ -29,10 +29,16 @@ export type Strings = {
   createAccount: {
     title: string;
     helper: string;
-    mobilePlaceholder: string;
+    usernamePlaceholder: string;
+    passwordPlaceholder: string;
+    namePlaceholder: string;
     notice: string;
     next: string;
-    signUpWithEmail: string;
+    haveAccount: string;
+    invalidUsername: string;
+    weakPassword: string;
+    usernameTaken: string;
+    failed: string;
   };
   forgotPassword: {
     title: string;
@@ -123,12 +129,18 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'Could not reach the server. Try again.',
     },
     createAccount: {
-      title: "What's your mobile number?",
-      helper: 'Enter the mobile number where you can be contacted. No one will see this on your profile',
-      mobilePlaceholder: 'Mobile number',
-      notice: 'You may recieve WhatsApp and SMS notifications from us for security and login purposes.',
-      next: 'Next',
-      signUpWithEmail: 'Sign up with email',
+      title: 'Create your account',
+      helper: 'Pick a username and a password. You can add a photo and a bio later.',
+      usernamePlaceholder: 'Username',
+      passwordPlaceholder: 'Password (at least 8 characters)',
+      namePlaceholder: 'Name (optional)',
+      notice: 'By continuing you agree to keep it kind and to post only your own photos.',
+      next: 'Create account',
+      haveAccount: 'I already have an account',
+      invalidUsername: 'Usernames are 3–30 letters, numbers, dots or underscores.',
+      weakPassword: 'Passwords need at least 8 characters.',
+      usernameTaken: 'That username is taken.',
+      failed: 'Could not create the account. Try again.',
     },
     forgotPassword: {
       title: 'Find your account',
@@ -217,12 +229,18 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'No se pudo conectar con el servidor. Inténtalo de nuevo.',
     },
     createAccount: {
-      title: '¿Cuál es tu número de móvil?',
-      helper: 'Introduce el número de móvil donde puedan contactarte. Nadie lo verá en tu perfil',
-      mobilePlaceholder: 'Número de móvil',
-      notice: 'Puede que recibas notificaciones de WhatsApp y SMS por seguridad e inicio de sesión.',
-      next: 'Siguiente',
-      signUpWithEmail: 'Registrarte con tu correo',
+      title: 'Crea tu cuenta',
+      helper: 'Elige un usuario y una contraseña. Puedes añadir una foto y una biografía después.',
+      usernamePlaceholder: 'Usuario',
+      passwordPlaceholder: 'Contraseña (mínimo 8 caracteres)',
+      namePlaceholder: 'Nombre (opcional)',
+      notice: 'Al continuar aceptas ser amable y publicar solo tus propias fotos.',
+      next: 'Crear cuenta',
+      haveAccount: 'Ya tengo una cuenta',
+      invalidUsername: 'El usuario debe tener de 3 a 30 letras, números, puntos o guiones bajos.',
+      weakPassword: 'La contraseña necesita al menos 8 caracteres.',
+      usernameTaken: 'Ese usuario ya está en uso.',
+      failed: 'No se pudo crear la cuenta. Inténtalo de nuevo.',
     },
     forgotPassword: {
       title: 'Encuentra tu cuenta',
@@ -311,12 +329,18 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'Impossible de joindre le serveur. Réessaie.',
     },
     createAccount: {
-      title: 'Quel est ton numéro de mobile ?',
-      helper: "Indique le numéro de mobile où l'on peut te joindre. Personne ne le verra sur ton profil",
-      mobilePlaceholder: 'Numéro de mobile',
-      notice: 'Tu peux recevoir des notifications WhatsApp et SMS de notre part pour la sécurité et la connexion.',
-      next: 'Suivant',
-      signUpWithEmail: "S'inscrire avec un e-mail",
+      title: 'Crée ton compte',
+      helper: "Choisis un nom d'utilisateur et un mot de passe. Tu pourras ajouter une photo et une bio plus tard.",
+      usernamePlaceholder: "Nom d'utilisateur",
+      passwordPlaceholder: 'Mot de passe (8 caractères minimum)',
+      namePlaceholder: 'Nom (facultatif)',
+      notice: 'En continuant, tu t’engages à rester bienveillant et à ne publier que tes propres photos.',
+      next: 'Créer un compte',
+      haveAccount: "J'ai déjà un compte",
+      invalidUsername: "Le nom d'utilisateur fait 3 à 30 lettres, chiffres, points ou tirets bas.",
+      weakPassword: 'Le mot de passe doit contenir au moins 8 caractères.',
+      usernameTaken: "Ce nom d'utilisateur est déjà pris.",
+      failed: 'Impossible de créer le compte. Réessaie.',
     },
     forgotPassword: {
       title: 'Trouve ton compte',
@@ -405,12 +429,18 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'Server nicht erreichbar. Versuche es erneut.',
     },
     createAccount: {
-      title: 'Wie lautet deine Handynummer?',
-      helper: 'Gib die Handynummer an, unter der du erreichbar bist. Sie ist für niemanden in deinem Profil sichtbar',
-      mobilePlaceholder: 'Handynummer',
-      notice: 'Du erhältst möglicherweise WhatsApp- und SMS-Benachrichtigungen zu Sicherheit und Anmeldung.',
-      next: 'Weiter',
-      signUpWithEmail: 'Mit E-Mail registrieren',
+      title: 'Erstelle dein Konto',
+      helper: 'Wähle einen Benutzernamen und ein Passwort. Foto und Bio kannst du später ergänzen.',
+      usernamePlaceholder: 'Benutzername',
+      passwordPlaceholder: 'Passwort (mindestens 8 Zeichen)',
+      namePlaceholder: 'Name (optional)',
+      notice: 'Wenn du fortfährst, bleibst du freundlich und postest nur eigene Fotos.',
+      next: 'Konto erstellen',
+      haveAccount: 'Ich habe schon ein Konto',
+      invalidUsername: 'Benutzernamen haben 3–30 Buchstaben, Zahlen, Punkte oder Unterstriche.',
+      weakPassword: 'Das Passwort braucht mindestens 8 Zeichen.',
+      usernameTaken: 'Dieser Benutzername ist schon vergeben.',
+      failed: 'Konto konnte nicht erstellt werden. Versuche es erneut.',
     },
     forgotPassword: {
       title: 'Konto finden',

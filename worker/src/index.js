@@ -481,14 +481,18 @@ async function likePost(request, env, params) {
   const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
   if (body.liked) {
-    await run(
+    const inserted = await run(
       env,
       'INSERT OR IGNORE INTO likes (post_id, user_id, created_at) VALUES (?,?,?)',
       params.id,
       user.id,
       now()
     );
-    await notify(env, post.user_id, user.id, 'like', params.id);
+    // Only a like that created a row is news; retries and repeat taps must not
+    // notify the author again.
+    if (Number(inserted?.meta?.changes ?? 0) > 0) {
+      await notify(env, post.user_id, user.id, 'like', params.id);
+    }
   } else {
     await run(env, 'DELETE FROM likes WHERE post_id = ? AND user_id = ?', params.id, user.id);
   }

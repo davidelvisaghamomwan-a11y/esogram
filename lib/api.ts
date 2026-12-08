@@ -48,7 +48,14 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
       },
     });
     if (!response.ok) {
-      throw new ApiError(`${path} failed`, response.status);
+      let message = `${path} failed`;
+      try {
+        const data = (await response.json()) as { error?: { message?: string } };
+        if (data?.error?.message) message = data.error.message;
+      } catch {
+        // Non-JSON error body: keep the generic message.
+      }
+      throw new ApiError(message, response.status);
     }
     return (await response.json()) as T;
   } finally {
