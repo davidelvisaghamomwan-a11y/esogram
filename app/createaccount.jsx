@@ -1,6 +1,6 @@
-import { StyleSheet, Text, Touchable, TouchableOpacity, Pressable, Image, View, TextInput } from 'react-native'
+import { Text, TouchableOpacity, Pressable, Image, View, TextInput } from 'react-native'
 import React from 'react'
-import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular, ro } from '@expo-google-fonts/roboto'
+import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 import { router } from 'expo-router'
 
 const Createaccount = () => {
@@ -35,7 +35,7 @@ const Createaccount = () => {
           fontFamily:'Roboto_600SemiBold',
           top: 10
           }}>
-        What's your mobile number?
+        What&apos;s your mobile number?
         </Text>
         <Text
         style={{
@@ -108,11 +108,3 @@ const Createaccount = () => {
 }
 
 export default Createaccount
-
-const styles = StyleSheet.create({
-    text1: {
-        fontSize: 24,
-        fontWeight: '700',
-        fontFamily: 'Sans-serif'
-    }
-})

@@ -1,6 +1,6 @@
-import { StyleSheet, Text, Touchable, TouchableOpacity, Pressable, Image, View, TextInput } from 'react-native'
+import { Text, TouchableOpacity, Pressable, Image, View, TextInput } from 'react-native'
 import React, { useState } from 'react'
-import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular, ro } from '@expo-google-fonts/roboto'
+import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 import { router } from 'expo-router'
 
 const Forgotpassword = () => {
@@ -60,7 +60,7 @@ const Forgotpassword = () => {
             color: '#3879e2ff',
             marginTop: 2,
           }}>
-            Can't reset your password?
+            Can&apos;t reset your password?
           </Text>
         </TouchableOpacity>
         <TextInput
@@ -152,11 +152,3 @@ const Forgotpassword = () => {
 }
 
 export default Forgotpassword
-
-const styles = StyleSheet.create({
-    text1: {
-        fontSize: 24,
-        fontWeight: '700',
-        fontFamily: 'Sans-serif'
-    }
-})

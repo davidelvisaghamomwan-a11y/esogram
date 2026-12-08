@@ -1,7 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, TouchableOpacity, View, Image, TextInput, Modal, Pressable } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View, Image, TextInput, Pressable } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
 
 
 
@@ -20,8 +19,6 @@ export default function App() {
     router.navigate('./home')
   }
 
-  const [visible, setVisible] = useState(false);
-
 
 
   return (
@@ -38,9 +35,8 @@ export default function App() {
       
       <Text style={{fontWeight: 'bold', }}>English(US)</Text>
       <Pressable>
-        <Image source ={require('@/assets/images/down-arrow.png')}
-      style ={{ width : 12, height: 12, marginTop:5}}
-      onPress={() => setVisible(true)} />
+                <Image source ={require('@/assets/images/down-arrow.png')}
+      style ={{ width : 12, height : 12, marginTop:5}} />
       </Pressable>
 
      </View>
