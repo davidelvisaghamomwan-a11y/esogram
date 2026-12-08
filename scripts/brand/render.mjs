@@ -174,28 +174,84 @@ await write('splash-icon.png', 1024, 1024, orbitMark(760));
 await write('esogram-orbit.png', 512, 512, orbitMark(512));
 
 /* -------------------------------------------------------------------------- */
-/* Launcher icon (unchanged design).                                          */
+/* Launcher icon: dark tile, glowing gradient rim, orbit mark in the middle.   */
 /* -------------------------------------------------------------------------- */
+
+const iconDefs = `
+  <defs>
+    <linearGradient id="tileBase" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#180C36"/>
+      <stop offset="52%" stop-color="#0B0617"/>
+      <stop offset="100%" stop-color="#06040B"/>
+    </linearGradient>
+    <radialGradient id="tileGlowA" cx="26%" cy="20%" r="58%">
+      <stop offset="0%" stop-color="#7B2BF0" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#7B2BF0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tileGlowB" cx="82%" cy="86%" r="52%">
+      <stop offset="0%" stop-color="#FF3B2F" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#FF6A2A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="borderGrad" x1="0.12" y1="0" x2="0.9" y2="1">
+      <stop offset="0%" stop-color="#C98BFF"/>
+      <stop offset="30%" stop-color="#FF2D9B"/>
+      <stop offset="62%" stop-color="#FF6A2A"/>
+      <stop offset="100%" stop-color="#FFD166"/>
+    </linearGradient>
+  </defs>`;
+
+const ICON = 1024;
+const RIM_INSET = 30;
+const RIM_RADIUS = 200;
+
+const tileBaseSvg = `${iconDefs}
+  <rect width="${ICON}" height="${ICON}" fill="url(#tileBase)"/>
+  <rect width="${ICON}" height="${ICON}" fill="url(#tileGlowA)"/>
+  <rect width="${ICON}" height="${ICON}" fill="url(#tileGlowB)"/>`;
+
+const rimSvg = `${iconDefs}<rect x="${RIM_INSET}" y="${RIM_INSET}" width="${ICON - RIM_INSET * 2}" height="${ICON - RIM_INSET * 2}" rx="${RIM_RADIUS}" fill="none" stroke="url(#borderGrad)" stroke-width="9"/>`;
+
+const tileBase = await sharp(Buffer.from(svg(ICON, ICON, tileBaseSvg))).png().toBuffer();
+const rimGlow = await sharp(Buffer.from(svg(ICON, ICON, rimSvg))).blur(22).png().toBuffer();
+const rimCrisp = await sharp(Buffer.from(svg(ICON, ICON, rimSvg))).png().toBuffer();
+const ICON_MARK = 790;
+const iconMark = await sharp(Buffer.from(svg(ICON_MARK, ICON_MARK, orbitMark(ICON_MARK)))).png().toBuffer();
+
+await sharp(tileBase)
+  .composite([
+    { input: rimGlow, blend: 'screen' },
+    { input: rimGlow, blend: 'screen' },
+    { input: rimCrisp },
+    { input: iconMark, left: (ICON - ICON_MARK) / 2, top: (ICON - ICON_MARK) / 2 },
+  ])
+  .png({ compressionLevel: 9 })
+  .toFile(path.join(OUT_DIR, 'icon.png'));
+console.log(`wrote ${path.join(OUT_DIR, 'icon.png')}`);
+
+// Android adaptive icon: mark on transparency inside the safe zone, dark
+// gradient as its own background layer.
+await write('android-icon-foreground.png', 512, 512, orbitMark(320));
 await write(
-  'icon.png',
-  1024,
-  1024,
-  `${gradientDefs}<rect width="1024" height="1024" fill="url(#brand)"/>${glyphAt({ size: 600, cx: 512, cy: 512, color: BRAND.white })}`
+  'android-icon-background.png',
+  512,
+  512,
+  `${iconDefs}
+  <rect width="512" height="512" fill="url(#tileBase)"/>
+  <rect width="512" height="512" fill="url(#tileGlowA)"/>
+  <rect width="512" height="512" fill="url(#tileGlowB)"/>`
 );
 
-await write(
-  'android-icon-foreground.png',
-  512,
-  512,
-  glyphAt({ size: 288, cx: 256, cy: 256, color: BRAND.white })
-);
-await write('android-icon-background.png', 512, 512, `${gradientDefs}<rect width="512" height="512" fill="url(#brand)"/>`);
-await write(
-  'android-icon-monochrome.png',
-  432,
-  432,
-  glyphAt({ size: 252, cx: 216, cy: 216, color: BRAND.white })
-);
+// One-colour silhouette for Android's themed icon: the "e" and its ring.
+const monoMark = `${iconDefs}<g transform="translate(90 90) scale(${252 / 512})">
+  <path d="M 352 262 H 196" fill="none" stroke="#FFFFFF" stroke-width="50" stroke-linecap="round"/>
+  <path d="M 352 262 A 96 96 0 1 0 318 336" fill="none" stroke="#FFFFFF" stroke-width="50" stroke-linecap="round"/>
+  <g transform="rotate(-18 256 262)">
+    <ellipse cx="256" cy="262" rx="214" ry="72" fill="none" stroke="#FFFFFF" stroke-width="14"/>
+  </g>
+  <circle cx="392" cy="168" r="15" fill="#FFFFFF"/>
+</g>`;
+await write('android-icon-monochrome.png', 432, 432, monoMark);
+
 await write(
   'esogram-mark.png',
   256,
