@@ -80,7 +80,7 @@ Needs: D1 `comments`, `notifications`; R2 not required.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/uploads` | multipart `{ file, kind: post|story|avatar|message }` → `{ key, url }` (Worker → R2 `put`) |
+| POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`) |
 | POST | `/api/posts` | body `{ image_key, caption, tags }` |
 
 Client flow mirrors the media-picker reference: pick media, validate type/size, preview,
