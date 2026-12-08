@@ -57,6 +57,21 @@ export type Strings = {
     daysAgo: string;
     noPosts: string;
   };
+  profile: {
+    posts: string;
+    followers: string;
+    following: string;
+    edit: string;
+    follow: string;
+    message: string;
+    saved: string;
+  };
+  comments: {
+    title: string;
+    placeholder: string;
+    post: string;
+    empty: string;
+  };
 };
 
 export const STRINGS: Record<LanguageKey, Strings> = {
@@ -104,6 +119,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       daysAgo: 'days ago',
       noPosts: 'No posts yet. Pull down to refresh.',
     },
+    profile: {
+      posts: 'Posts',
+      followers: 'followers',
+      following: 'following',
+      edit: 'Edit profile',
+      follow: 'Follow',
+      message: 'Message',
+      saved: 'Saved',
+    },
+    comments: {
+      title: 'Comments',
+      placeholder: 'Add a comment…',
+      post: 'Post',
+      empty: 'No comments yet.',
+    },
   },
   'Español': {
     login: {
@@ -148,6 +178,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       today: 'Hoy',
       daysAgo: 'días',
       noPosts: 'Aún no hay publicaciones. Desliza para actualizar.',
+    },
+    profile: {
+      posts: 'Publicaciones',
+      followers: 'seguidores',
+      following: 'siguiendo',
+      edit: 'Editar perfil',
+      follow: 'Seguir',
+      message: 'Mensaje',
+      saved: 'Guardado',
+    },
+    comments: {
+      title: 'Comentarios',
+      placeholder: 'Añade un comentario…',
+      post: 'Publicar',
+      empty: 'Aún no hay comentarios.',
     },
   },
   'Français': {
@@ -194,6 +239,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       daysAgo: 'jours',
       noPosts: 'Aucune publication. Tire vers le bas pour actualiser.',
     },
+    profile: {
+      posts: 'Publications',
+      followers: 'abonnés',
+      following: 'abonnements',
+      edit: 'Modifier le profil',
+      follow: 'Suivre',
+      message: 'Message',
+      saved: 'Enregistré',
+    },
+    comments: {
+      title: 'Commentaires',
+      placeholder: 'Ajouter un commentaire…',
+      post: 'Publier',
+      empty: 'Aucun commentaire pour le moment.',
+    },
   },
   'Deutsch': {
     login: {
@@ -238,6 +298,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       today: 'Heute',
       daysAgo: 'Tage her',
       noPosts: 'Noch keine Beiträge. Zum Aktualisieren nach unten ziehen.',
+    },
+    profile: {
+      posts: 'Beiträge',
+      followers: 'Follower',
+      following: 'Gefolgt',
+      edit: 'Profil bearbeiten',
+      follow: 'Folgen',
+      message: 'Nachricht',
+      saved: 'Gespeichert',
+    },
+    comments: {
+      title: 'Kommentare',
+      placeholder: 'Kommentar hinzufügen…',
+      post: 'Posten',
+      empty: 'Noch keine Kommentare.',
     },
   },
 };
