@@ -1,0 +1,36 @@
+name: Sync explore and search
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  sync:
+    if: github.actor != 'esogram-bot'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the changed files
+        run: |
+          set -euo pipefail
+          BASE="https://raw.githubusercontent.com/davidelvisaghamomwan-a11y/Instagram-clone/afbe627"
+          for f in AGENTS.md docs/api-contract.md \
+                   lib/api.ts lib/mocks.ts lib/i18n.tsx \
+                   components/PostGrid.tsx \
+                   app/home.jsx app/profile.jsx app/explore.jsx app/search.jsx \
+                   assets/images/search.png assets/images/search-gray.png assets/images/close-circle.png; do
+            mkdir -p "$(dirname "$f")"
+            curl -fsSL "$BASE/$f" -o "$f"
+          done
+      - name: Commit
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then echo "already in sync"; exit 0; fi
+          git config user.name "esogram-bot"
+          git config user.email "esogram-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "Sync the explore and search screens"
+          git push
