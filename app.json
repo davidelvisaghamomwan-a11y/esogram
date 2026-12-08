@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "instagram1",
-    "slug": "instagram1",
+    "name": "Esogram",
+    "slug": "esogram",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "instagram1",
+    "scheme": "esogram",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
@@ -23,7 +23,7 @@
     },
     "web": {
       "output": "static",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/icon.png"
     },
     "plugins": [
       "expo-router",
