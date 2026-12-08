@@ -12,6 +12,8 @@ const Forgotpassword = () => {
       });
 
   const [resetSent, setResetSent] = useState(false);
+  const [mobileMode, setMobileMode] = useState(false);
+  const [notice, setNotice] = useState('');
 
       if (!fontsLoaded && !fontError) {
         return null; // or a loading spinner
@@ -19,7 +21,7 @@ const Forgotpassword = () => {
 
   return (
     <View style={{ paddingHorizontal: 12, paddingTop: 35, flex: 1, backgroundColor: '#ffffff',  }}>
-        <View style ={{
+        <View style={{
         position: 'absolute',
       top: 40,
       flexDirection: 'row',
@@ -49,7 +51,8 @@ const Forgotpassword = () => {
           }}>
           Enter your email address or
           </Text>
-        <TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setNotice("If you can't reset your password here, use the mobile number option below or contact support.")}>
           <Text style={{
             fontFamily:'Roboto_500Medium',
             color: '#3879e2ff',
@@ -59,7 +62,7 @@ const Forgotpassword = () => {
           </Text>
         </TouchableOpacity>
         <TextInput
-         placeholder='Email address or username'
+         placeholder={mobileMode ? 'Mobile number' : 'Email address or username'}
          style={{
           backgroundColor: '#ffffff',
           borderWidth: 1,
@@ -70,7 +73,8 @@ const Forgotpassword = () => {
           borderColor: '#c4c4c4ff',
           marginTop: 20,
          }}/>
-        <TouchableOpacity onPress={() => setResetSent(true)}>
+        <TouchableOpacity
+          onPress={() => { setNotice(''); setResetSent(true); }}>
           <Text style={{
             backgroundColor: '#3879e2ff',
             color: '#ffffff',
@@ -93,7 +97,8 @@ const Forgotpassword = () => {
             If an account matches, we sent password reset instructions.
           </Text>
         )}
-        <TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => { setMobileMode(true); setNotice('Enter the mobile number linked to your account.'); }}>
           <Text style={{
             fontFamily:'Roboto_500Medium',
             textAlign: 'center',
@@ -112,6 +117,7 @@ const Forgotpassword = () => {
 
       </Text>
       <TouchableOpacity
+        onPress={() => setNotice('Facebook login is not connected yet.')}
         style={{
           backgroundColor: '#ffffff',
           alignItems: 'center',
@@ -124,11 +130,20 @@ const Forgotpassword = () => {
         }}>
         <Text style={{
           fontFamily: 'Roboto_500Medium',
-        }}
-        onPress={() => {alert('Login with Google')}}>
+        }}>
           ⓕ︎ Log in with Facebook
         </Text>
       </TouchableOpacity>
+        {notice !== '' && (
+          <Text style={{
+            textAlign: 'center',
+            marginTop: 12,
+            fontFamily: 'Roboto_400Regular',
+            color: '#3879e2ff',
+          }}>
+            {notice}
+          </Text>
+        )}
      </View>
     </View>
   )

@@ -1,0 +1,31 @@
+name: sync-lockfile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.repository == 'davidelvisaghamomwan-a11y/esogram'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Regenerate package-lock.json, commit, then remove this workflow
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts
+          git config user.name "esogram-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "Regenerate package-lock.json after expo install --fix"
+          git rm .github/workflows/sync-lockfile.yml
+          git commit -m "Remove one-shot lockfile workflow"
+          git remote set-url origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push origin HEAD:main
