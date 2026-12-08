@@ -1,0 +1,36 @@
+name: Brand assets
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - scripts/brand/render.mjs
+      - .github/workflows/brand-assets.yml
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install sharp (not saved to package.json)
+        run: npm install sharp --no-save --ignore-scripts=false
+      - name: Render icons and splash
+        run: node scripts/brand/render.mjs
+      - name: Commit assets and remove this workflow
+        run: |
+          git config user.name "David"
+          git config user.email "davidelvisaghamomwan@gmail.com"
+          git add assets/images
+          git rm -q .github/workflows/brand-assets.yml || true
+          if git diff --cached --quiet; then
+            echo "nothing to render"
+          else
+            git commit -m "Render Esogram brand assets (icon, splash, logo mark)"
+            git push origin HEAD:main
+          fi

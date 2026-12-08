@@ -3,6 +3,7 @@ import React from 'react'
 import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 import { useLanguage } from '@/lib/i18n'
 import { LanguageMenu } from '@/components/LanguageMenu'
+import { EsogramLogo } from '@/components/EsogramLogo'
 
 
 
@@ -30,9 +31,7 @@ const Home = () => {
         <Image source={require('@/assets/images/plus.png')} 
         style = {{marginLeft:10, width: 20, height: 20, resizeMode: 'contain'}}
         />
-       <Image source = {require('@/assets/images/Instagram_midtext.png')}
-       style = {{ height: 60, width: 120, resize : 'contain', marginTop: 4, marginBottom: -10, tintColor: '#000000ff', }}
-       />
+       <EsogramLogo markSize={30} fontSize={24} />
        <Image source = {require('@/assets/images/heart (1).png')}
        style = {{  marginLeft:10, width: 20, height: 20, resizeMode: 'contain', alignItems: 'flex-end'}}
        />
