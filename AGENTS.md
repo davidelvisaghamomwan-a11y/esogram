@@ -9,9 +9,11 @@ This file is the standing brief for anyone (human or agent) working in this repo
 - `components/` — shared UI (logo, language menu, story tray, post card, post grid, splash)
 - `lib/` — i18n, feed/models, API client, mocks, media service (`uploads.ts`)
 - Media: R2 through the Worker's `/api/uploads`; picking uses `expo-image-picker`
-- Backend: **Cloudflare Worker + D1 + R2**, in `worker/src/index.js`, deployed at
-  `https://esogram-api-7rwbs1-preview.freebuff.site` (Sites preview, D1 `DB`, R2 `FILES`).
-  Client origin comes from `EXPO_PUBLIC_API_URL` (fallback in `lib/config.ts`).
+- Backend: **Cloudflare Worker + D1 + R2**, in `worker/src/index.js`, deployed to two separate
+  Sites environments: preview `https://esogram-api-7rwbs1-preview.freebuff.site` (seeded demo
+  data) and production `https://esogram-api-7rwbs1.freebuff.site` (empty; own D1 `DB` and R2
+  `FILES`). Client origin comes from `EXPO_PUBLIC_API_URL` (fallback in `lib/config.ts`, which
+  points at preview). `GET /api/health` lists which bindings/secrets each one can see.
 
 There is no Kotlin/Java/Gradle code here. Reference repos are Android/Kotlin; take their
 *architecture, layouts and interaction patterns*, never their source or Gradle dependencies.

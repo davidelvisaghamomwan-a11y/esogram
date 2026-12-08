@@ -15,9 +15,14 @@ Conventions
 
 ## Live deployment
 
-| Environment | URL | D1 | R2 |
-| --- | --- | --- | --- |
-| preview | https://esogram-api-7rwbs1-preview.freebuff.site | `DB` binding | `FILES` binding |
+| Environment | URL | D1 | R2 | Data |
+| --- | --- | --- | --- | --- |
+| preview | https://esogram-api-7rwbs1-preview.freebuff.site | `DB` binding | `FILES` binding | seeded demo users, posts, story, DM |
+| production | https://esogram-api-7rwbs1.freebuff.site | own `DB` binding | own `FILES` binding | empty (tables bootstrap on first request) |
+
+The two environments share no data: their D1 databases and R2 buckets are separate, and a
+secret added to one is invisible to the other. Production is live and public; `scripts/seed-api.mjs`
+has **not** been run against it, so it holds no accounts until someone registers or seeds it.
 
 The Worker source is `worker/src/index.js` (no dependencies, plain `fetch` handler) and
 `worker/manifest.json` is the deploy manifest used by the Sites deployer. The client reads the
@@ -213,7 +218,7 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 { "ok": true, "keys": { "db": true, "files": true, "email_provider": null, "email_sender": null, "reset_codes_in_response": true } }
 ```
 
-Secrets and bindings are per environment: preview and production keep separate copies, and a secret added to one is invisible to the other. Current status (checked 2026-12-08): preview has `DB`, `FILES` and `RESET_CODE_IN_RESPONSE`; `RESEND_API_KEY` and `RESET_FROM` are **missing**, so reset codes are still returned in-app rather than mailed. Production has no bindings, no secrets and no deployment yet.
+Secrets and bindings are per environment: preview and production keep separate copies, and a secret added to one is invisible to the other. Status (checked 2026-12-08): both environments have `DB` and `FILES`; preview sets `RESET_CODE_IN_RESPONSE=true`; neither has `RESEND_API_KEY` or `RESET_FROM`, so no reset email can be sent from either yet. Production returns 503 `email_not_configured` for reset requests until that key exists.
 
 Registration requires an email address and `PATCH /api/me` can add or change one, so accounts
 created before this existed can be given an address. `/api/me` returns the viewer's own email;
