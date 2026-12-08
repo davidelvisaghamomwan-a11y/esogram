@@ -49,7 +49,9 @@ const Forgotpassword = () => {
           position: 'relative',
           marginTop: 15,
           }}>
-          Enter your email address or
+          {mobileMode
+            ? 'Enter the mobile number linked to your account.'
+            : 'Enter your email address or'}
           </Text>
         <TouchableOpacity
           onPress={() => setNotice("If you can't reset your password here, use the mobile number option below or contact support.")}>
@@ -98,7 +100,7 @@ const Forgotpassword = () => {
           </Text>
         )}
         <TouchableOpacity
-          onPress={() => { setMobileMode(true); setNotice('Enter the mobile number linked to your account.'); }}>
+          onPress={() => { setMobileMode(true); setNotice(''); }}>
           <Text style={{
             fontFamily:'Roboto_500Medium',
             textAlign: 'center',
