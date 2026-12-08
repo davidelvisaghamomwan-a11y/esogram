@@ -1,0 +1,10 @@
+# Copy to worker/.dev.vars for local development.
+# Never use a real production key in this file or commit worker/.dev.vars.
+
+RESEND_API_KEY=re_your_resend_api_key
+# Set only when the sending domain is verified in Resend:
+# RESET_FROM=Esogram <noreply@your-verified-domain.example>
+
+# Local testing only. Keep true only in local/preview environments.
+# Production must omit this or set it to false.
+RESET_CODE_IN_RESPONSE=true
