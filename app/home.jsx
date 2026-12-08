@@ -1,396 +1,293 @@
-import { StyleSheet, Text, View, Image, ScrollView, TouchableOpacity } from 'react-native'
-import React from 'react'
-import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
-import { useLanguage } from '@/lib/i18n'
-import { LanguageMenu } from '@/components/LanguageMenu'
-import { EsogramLogo } from '@/components/EsogramLogo'
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import {
+  Roboto_400Regular,
+  Roboto_500Medium,
+  Roboto_700Bold,
+  useFonts,
+} from '@expo-google-fonts/roboto';
+import { useLanguage } from '@/lib/i18n';
+import { LanguageMenu } from '@/components/LanguageMenu';
+import { EsogramLogo } from '@/components/EsogramLogo';
+import { PostCard } from '@/components/PostCard';
+import { StoryTray } from '@/components/StoryTray';
+import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 
+// Same page size as the Android feed: 10 posts, then more on scroll.
+const PAGE_SIZE = 10;
 
-
+const SUGGESTED_ACCOUNTS = ['masstikhor', 'raccoon.ai', 'pixelpanda', 'mochi.makes'];
 
 const Home = () => {
-  let [fontsLoaded, fontError] = useFonts({
-          Roboto_500Medium,
-          Roboto_300Light,
-          Roboto_600SemiBold,
-          Roboto_400Regular
-        });
-
+  const [fontsLoaded, fontError] = useFonts({
+    Roboto_400Regular,
+    Roboto_500Medium,
+    Roboto_700Bold,
+  });
   const { t } = useLanguage();
 
-        if (!fontsLoaded && !fontError) {
-          return null; // or a loading spinner
-        }
+  const [posts, setPosts] = useState([]);
+  const [stories, setStories] = useState([]);
+  const [cursor, setCursor] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const labels = {
+    likes: t.home.likes,
+    viewAll: t.home.viewAll,
+    comments: t.home.comments,
+    today: t.home.today,
+    daysAgo: t.home.daysAgo,
+  };
+
+  const loadFirstPage = useCallback(async () => {
+    const page = await loadHomeFeed(null, PAGE_SIZE);
+    setPosts(page.posts);
+    setStories(page.stories);
+    setCursor(page.cursor);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    loadFirstPage();
+  }, [loadFirstPage]);
+
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await loadFirstPage();
+    setRefreshing(false);
+  }, [loadFirstPage]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (!cursor || loadingMore) return;
+    setLoadingMore(true);
+    const page = await loadHomeFeed(cursor, PAGE_SIZE);
+    setPosts((current) => [...current, ...page.posts]);
+    setCursor(page.cursor);
+    setLoadingMore(false);
+  }, [cursor, loadingMore]);
+
+  const handleToggleLike = useCallback(async (post) => {
+    const liked = !post.likedByMe;
+    setPosts((current) =>
+      current.map((item) =>
+        item.id === post.id
+          ? { ...item, likedByMe: liked, likes: Math.max(0, item.likes + (liked ? 1 : -1)) }
+          : item
+      )
+    );
+    try {
+      await setPostLiked(post.id, liked);
+    } catch {
+      setPosts((current) =>
+        current.map((item) =>
+          item.id === post.id
+            ? { ...item, likedByMe: post.likedByMe, likes: post.likes }
+            : item
+        )
+      );
+    }
+  }, []);
+
+  const handleToggleSave = useCallback(async (post) => {
+    const saved = !post.savedByMe;
+    setPosts((current) =>
+      current.map((item) =>
+        item.id === post.id ? { ...item, savedByMe: saved } : item
+      )
+    );
+    try {
+      await setPostSaved(post.id, saved);
+    } catch {
+      setPosts((current) =>
+        current.map((item) =>
+          item.id === post.id ? { ...item, savedByMe: post.savedByMe } : item
+        )
+      );
+    }
+  }, []);
+
+  // Story viewer, comment thread and post menu screens are not part of the app
+  // yet; the entry points exist so navigation can be added without touching
+  // the feed row itself.
+  const handleOpenStory = useCallback(() => {}, []);
+  const handleAddStory = useCallback(() => {}, []);
+  const handleOpenComments = useCallback(() => {}, []);
+  const handleOpenMenu = useCallback(() => {}, []);
+
+  const footer = (
+    <View>
+      {loadingMore ? (
+        <ActivityIndicator style={styles.loadingMore} color="#1877F2" />
+      ) : null}
+      <Text style={styles.sectionTitle}>{t.home.suggested}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        {SUGGESTED_ACCOUNTS.map((username) => (
+          <View key={username} style={styles.suggestionCard}>
+            <Image
+              source={require('@/assets/images/profile1.jpg')}
+              style={styles.suggestionAvatar}
+            />
+            <Text style={styles.suggestionName} numberOfLines={1}>
+              {username}
+            </Text>
+            <Text style={styles.suggestionMeta}>{t.home.suggested}</Text>
+            <View style={styles.followButton}>
+              <Text style={styles.followLabel}>{t.home.follow}</Text>
+            </View>
+          </View>
+        ))}
+      </ScrollView>
+    </View>
+  );
+
+  if (!fontsLoaded && !fontError) {
+    return null;
+  }
+
   return (
-    <View style= {{ flex :1, backgroundColor: '#ffffff'}}>
-      <View style = {{ flexDirection: 'row',  alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingTop: 30,
-      paddingBottom : 15,
-      paddingHorizontal: 12,}}>
-        <Image source={require('@/assets/images/plus.png')} 
-        style = {{marginLeft:10, width: 20, height: 20, resizeMode: 'contain'}}
-        />
-       <EsogramLogo markSize={38} fontSize={25} />
-       <Image source = {require('@/assets/images/heart (1).png')}
-       style = {{  marginLeft:10, width: 20, height: 20, resizeMode: 'contain', alignItems: 'flex-end'}}
-       />
+    <View style={styles.screen}>
+      <View style={styles.header}>
+        <Image source={require('@/assets/images/plus.png')} style={styles.headerIcon} />
+        <EsogramLogo markSize={38} fontSize={25} />
+        <Image source={require('@/assets/images/heart (1).png')} style={styles.headerIcon} />
       </View>
-      <View style={{ alignItems: 'flex-end', paddingHorizontal: 12, marginTop: -8 }}>
+      <View style={styles.menuRow}>
         <LanguageMenu />
       </View>
-    <ScrollView>
 
-    <ScrollView horizontal 
-    showsHorizontalScrollIndicator={false}>
-   
-
-      <View 
-      style = {{ paddingHorizontal : 10, }}>
-      <Image 
-      source={require('@/assets/images/profile1.jpg')}
-      style= { styles.profilepic }/>
-      <Text 
-      style ={ styles.profiletext }>{t.home.yourStory}</Text>
-      </View>
-
-      <View 
-      style = {{ paddingHorizontal : 10, }}>
-      <Image 
-      source={require('@/assets/images/profile2.jpg')}
-      style= { styles.profilepic }/>
-      <Text 
-      style ={ styles.profiletext }>shinchan</Text>
-      </View>
-
-      <View 
-      style = {{ paddingHorizontal : 10, }}>
-      <Image 
-      source={require('@/assets/images/profile3.jpg')}
-      style= { styles.profilepic }/>
-      <Text 
-      style ={ styles.profiletext }>billa_bad</Text>
-      </View>
-
-      <View 
-      style = {{ paddingHorizontal : 10, }}>
-      <Image 
-      source={require('@/assets/images/profile4.jpg')}
-      style= { styles.profilepic }/>
-      <Text 
-      style ={ styles.profiletext }>stuartlittle</Text>
-      </View>
-
-      <View 
-      style = {{ paddingHorizontal : 10, }}>
-      <Image 
-      source={require('@/assets/images/profile5.jpg')}
-      style= { styles.profilepic }/>
-      <Text 
-      style ={ styles.profiletext }>chipku</Text>
-      </View>
-
-      <View 
-      style = {{ paddingHorizontal : 10, }}>
-      <Image 
-      source={require('@/assets/images/profile6.jpg')}
-      style= { styles.profilepic }/>
-      <Text 
-      style ={ styles.profiletext }>crabyatwork</Text>
-      </View>
-      
-    
-    </ScrollView>
-    <View style={{ flexDirection: 'row'}}>
-    <Image source ={require('@/assets/images/profile6.jpg')} 
-    style = {{ 
-      width:15,
-      height :15,
-      padding:14,
-      borderRadius: 50,
-      margin: 14,
-      }}/>
-      <View>
-      <Text style = {{
-        fontFamily: 'Roboto_700Bold',
-        fontSize: 14,
-        paddingTop: 10,
-        marginLeft:4,
-      }}>crabyatwork</Text>
-      <Text style = {{
-        fontFamily: 'Roboto_700Bold',
-        fontSize: 10,
-        paddingTop: 0,
-        marginLeft:4,
-      }}
-      >music . Location</Text>
-      </View>
-      <Image source = {require('@/assets/images/dots.png')} 
-      style = {{ 
-      width : 22,
-      height : 22,
-      marginLeft: 200,
-      marginTop: 22,
-      }}/>
-      </View>
-      <Image source={require('@/assets/images/profile6.jpg')}
-      style = {{
-        width: 355,
-        height : 350,
-        margin : -4,
-      }}/>
-      <View style= {{ flexDirection: 'row'}}>
-        <Image source = { require ('@/assets/images/heart (1).png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, marginTop: 4}}/>
-        <Image source = { require ('@/assets/images/bubble-chat.png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, marginTop: 4}}/>
-         <Image source = { require ('@/assets/images/send (1).png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, marginRight: 240, marginTop: 4}}/>
-         <Image source = { require ('@/assets/images/bookmark.png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, paddingeRight: 60, marginTop: 4}}/>
-      </View>
-      <View  
-      style={{
-      flexDirection: 'row ',
-      }}>
-      <Text style = {{
-        fontWeight: 'bold',
-      }}> crabyatwork </Text>
-      <Text styles= {{
-      }}> Working as hard as my shell  #2026</Text>
-      </View>
-      <Text style={{fontWeight: 'bold', fontSize: 18}}> {t.home.suggested} </Text>
-      <ScrollView horizontal>
-        <View
-        style={{
-      width: 170,
-      height: 240,
-      borderRadius: 10,
-      borderWidth:1,
-      margin : 15,
-      borderColor: '#b3b0b0ff',
-      backgroundColor: '#ffffffff',
-      justifyContent: 'center', 
-      alignItems: 'center'
-    }}>
-      <Image source ={require('@/assets/images/profile1.jpg')}
-      style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
-      <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
-      <TouchableOpacity
-             style={{ 
-              backgroundColor: '#1877F2',
-              borderRadius:5, 
-              paddingHorizontal:50, 
-              paddingVertical:5     ,
-              marginTop: 10,
-            }} 
-             >
-      
-              <Text
-               style={{ color: 'white', fontWeight: 'bold'  }}>
-                {t.home.follow}
-              </Text>
-            </TouchableOpacity>
-        </View>
-         <View
-        style={{
-      width: 170,
-      height: 240,
-      borderRadius: 10,
-      borderWidth:1,
-      margin : 15,
-      borderColor: '#b3b0b0ff',
-      backgroundColor: '#ffffffff',
-      justifyContent: 'center', 
-      alignItems: 'center'
-    }}>
-      <Image source ={require('@/assets/images/profile1.jpg')}
-      style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
-      <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
-      <TouchableOpacity
-             style={{ 
-              backgroundColor: '#1877F2',
-              borderRadius:5, 
-              paddingHorizontal:50, 
-              paddingVertical:5     ,
-              marginTop: 10,
-            }} 
-             >
-      
-              <Text
-               style={{ color: 'white', fontWeight: 'bold'  }}>
-                {t.home.follow}
-              </Text>
-            </TouchableOpacity>
-        </View>
-         <View
-        style={{
-      width: 170,
-      height: 240,
-      borderRadius: 10,
-      borderWidth:1,
-      margin : 15,
-      borderColor: '#b3b0b0ff',
-      backgroundColor: '#ffffffff',
-      justifyContent: 'center', 
-      alignItems: 'center'
-    }}>
-      <Image source ={require('@/assets/images/profile1.jpg')}
-      style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
-      <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
-      <TouchableOpacity
-             style={{ 
-              backgroundColor: '#1877F2',
-              borderRadius:5, 
-              paddingHorizontal:50, 
-              paddingVertical:5     ,
-              marginTop: 10,
-            }} 
-             >
-      
-              <Text
-               style={{ color: 'white', fontWeight: 'bold'  }}>
-                {t.home.follow}
-              </Text>
-            </TouchableOpacity>
-        </View>
-         <View
-        style={{
-      width: 170,
-      height: 240,
-      borderRadius: 10,
-      borderWidth:1,
-      margin : 15,
-      borderColor: '#b3b0b0ff',
-      backgroundColor: '#ffffffff',
-      justifyContent: 'center', 
-      alignItems: 'center'
-    }}>
-      <Image source ={require('@/assets/images/profile1.jpg')}
-      style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
-      <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
-      <TouchableOpacity
-             style={{ 
-              backgroundColor: '#1877F2',
-              borderRadius:5, 
-              paddingHorizontal:50, 
-              paddingVertical:5     ,
-              marginTop: 10,
-            }} 
-             >
-      
-              <Text
-               style={{ color: 'white', fontWeight: 'bold'  }}>
-                {t.home.follow}
-              </Text>
-            </TouchableOpacity>
-        </View>
-
-      </ScrollView>
-
-
-       <View style={{ flexDirection: 'row'}}>
-    <Image source ={require('@/assets/images/profile6.jpg')} 
-    style = {{ 
-      width:15,
-      height :15,
-      padding:14,
-      borderRadius: 50,
-      margin: 14,
-      }}/>
-      <View>
-      <Text style = {{
-        fontFamily: 'Roboto_700Bold',
-        fontSize: 14,
-        paddingTop: 10,
-        marginLeft:4,
-      }}>billa_bad</Text>
-      <Text style = {{
-        fontFamily: 'Roboto_700Bold',
-        fontSize: 10,
-        paddingTop: 0,
-        marginLeft:4,
-      }}
-      >music . Location</Text>
-      </View>
-      <Image source = {require('@/assets/images/dots.png')} 
-      style = {{ 
-      width : 22,
-      height : 22,
-      marginLeft: 200,
-      marginTop: 22,
-      }}/>
-      </View>
-      <Image source={require('@/assets/images/profile3.jpg')}
-      style = {{
-        width: 355,
-        height : 350,
-        margin : -4,
-      }}/>
-      <View style= {{ flexDirection: 'row'}}>
-        <Image source = { require ('@/assets/images/heart (1).png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, marginTop: 4}}/>
-        <Image source = { require ('@/assets/images/bubble-chat.png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, marginTop: 4}}/>
-         <Image source = { require ('@/assets/images/send (1).png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, marginRight: 240, marginTop: 4}}/>
-         <Image source = { require ('@/assets/images/bookmark.png')}
-        style = {{ height : 20, width : 20, marginLeft: 6, paddingeRight: 60, marginTop: 4}}/>
-      </View>
-      <View  
-      style={{
-      flexDirection: 'row ',
-      }}>
-      <Text style = {{
-        fontWeight: 'bold',
-      }}> billa_bad </Text>
-      <Text styles= {{
-
-      }}> blackorange #newyear</Text>
-      </View>
-       <ScrollView>
-        <View styles={{backgoundColor:"#758577", width:10, flex:0.5}}>
-          <Image>
-
-          </Image>
-        </View>
-      </ScrollView>
-    </ScrollView>
+      <FlatList
+        data={posts}
+        keyExtractor={(item) => item.id}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+        }
+        ListHeaderComponent={
+          <StoryTray
+            stories={stories}
+            yourStoryLabel={t.home.yourStory}
+            onPressStory={handleOpenStory}
+            onAddStory={handleAddStory}
+          />
+        }
+        ListFooterComponent={footer}
+        ListEmptyComponent={
+          loading ? (
+            <ActivityIndicator style={styles.firstLoad} color="#1877F2" />
+          ) : (
+            <Text style={styles.empty}>{t.home.noPosts}</Text>
+          )
+        }
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        renderItem={({ item }) => (
+          <PostCard
+            post={item}
+            labels={labels}
+            onToggleLike={handleToggleLike}
+            onToggleSave={handleToggleSave}
+            onOpenComments={handleOpenComments}
+            onOpenMenu={handleOpenMenu}
+          />
+        )}
+        onEndReached={handleLoadMore}
+        onEndReachedThreshold={0.6}
+      />
     </View>
-  )
-}
+  );
+};
 
-export default Home
+export default Home;
 
 const styles = StyleSheet.create({
-  profilepic:{
-        width : 60,
-        height: 60,
-        borderRadius: 50,
-        borderWidth:0.1,
-        borderColor: '#d5d0d0ff',
-        paddingHorizontal: 20,
+  screen: {
+    flex: 1,
+    backgroundColor: '#ffffff',
   },
-  profiletext:{
-    fontSize: 10,
-        marginTop: 4,
-        fontFamily: 'Roboto_400Regular',
-        textAlign:'center',
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 30,
+    paddingBottom: 15,
+    paddingHorizontal: 22,
   },
-  postprofile:{
-      width:15,
-      height :15,
-      padding:14,
-      borderRadius: 50,
-      margin: 10,
+  headerIcon: {
+    width: 20,
+    height: 20,
+    resizeMode: 'contain',
   },
-  postusername:{
-
-  }
-  
-  
-})
+  menuRow: {
+    alignItems: 'flex-end',
+    paddingHorizontal: 12,
+    marginTop: -8,
+  },
+  separator: {
+    height: 8,
+    backgroundColor: '#f2f2f2',
+  },
+  loadingMore: {
+    marginVertical: 16,
+  },
+  firstLoad: {
+    marginTop: 40,
+  },
+  empty: {
+    marginTop: 40,
+    textAlign: 'center',
+    color: '#8e8e8e',
+    fontSize: 14,
+  },
+  sectionTitle: {
+    fontWeight: 'bold',
+    fontSize: 18,
+    paddingHorizontal: 15,
+    paddingTop: 16,
+    paddingBottom: 4,
+  },
+  suggestionCard: {
+    width: 170,
+    height: 240,
+    borderRadius: 10,
+    borderWidth: 1,
+    margin: 15,
+    borderColor: '#b3b0b0',
+    backgroundColor: '#ffffff',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  suggestionAvatar: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+  },
+  suggestionName: {
+    fontWeight: 'bold',
+    marginTop: 10,
+    paddingHorizontal: 8,
+  },
+  suggestionMeta: {
+    color: '#9f9999',
+  },
+  followButton: {
+    backgroundColor: '#1877F2',
+    borderRadius: 5,
+    paddingHorizontal: 50,
+    paddingVertical: 5,
+    marginTop: 10,
+  },
+  followLabel: {
+    color: 'white',
+    fontWeight: 'bold',
+  },
+});
