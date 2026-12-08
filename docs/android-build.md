@@ -1,7 +1,14 @@
 # Android APK build — EAS + Cloudflare Worker
 
-Status on 2026-12-08: configuration is complete and verified. The APK is **not built yet**:
-EAS needs an Expo account token that is not in this workspace. See "Remaining blockers".
+Status on 2026-12-08: **built and verified**. GitHub Actions run 48173359026 (`Android APK`,
+workflow_dispatch on `main`) finished with every step successful:
+
+- APK artifact `esogram-android-apk` (37.9 MB zip, 81 MB APK), kept 30 days
+- `android-build-logs` artifact, kept 14 days
+- Run page: https://github.com/davidelvisaghamomwan-a11y/esogram/actions/runs/48173359026
+
+EAS is configured (`eas.json`) but not linked to an Expo account here, so the build runs
+through Gradle on the GitHub runner instead. That path needs no Expo account.
 
 ## Target backend
 
@@ -21,21 +28,20 @@ EAS needs an Expo account token that is not in this workspace. See "Remaining bl
 
 ## Build commands
 
+GitHub Actions (`.github/workflows/android-apk.yml`) does all of this on `ubuntu-latest`:
+`npm ci` → `npx tsc --noEmit` → `npm run lint` → `npx expo prebuild --platform android` →
+`./gradlew assembleRelease` → check the bundle origin → upload the APK. It runs from the
+**Actions → Android APK → Run workflow** button, or on a `v*` tag.
+
+Local equivalent, and the optional EAS path:
+
 ```bash
 npm ci
 npx tsc --noEmit
 npm run lint
 npx expo-doctor
-npx eas-cli build --platform android --profile production
+npx eas-cli build --platform android --profile production   # needs an Expo account token
 ```
-
-`eas build` needs one of:
-
-- `EXPO_TOKEN` in the environment (project secret), or
-- `npx eas-cli login` with an Expo account.
-
-On the first build EAS links the app to the account (`extra.eas.projectId`) and creates the
-Android keystore.
 
 ## Verification performed
 
@@ -62,17 +68,30 @@ Android keystore.
 | `POST /api/auth/logout` | 200 |
 | `POST /api/auth/password-reset/request` | **502 `email_send_failed`** |
 
+Apk checks from the CI run (all success):
+
+| Check | Result |
+| --- | --- |
+| APK package id | `com.esogram.app` |
+| APK app name | `Esogram` |
+| JS engine | Hermes bytecode v96, `assets/index.android.bundle` |
+| Worker origin in bundle | present (1 match) |
+| `freebuff.site` in bundle | 0 matches |
+| ABI libraries | arm64-v8a, armeabi-v7a, x86, x86_64 |
+| Signing | APK Signature Scheme v2 block present |
+| APK size | 81 MB (37.9 MB zipped) |
+
 The `apkcheck` account and its test post from this run are still in the D1 database.
 
 ## Remaining blockers
 
-1. **No Expo account token.** `eas whoami` reports "Not logged in" and
-   `eas build` stops with "An Expo user account is required". Add `EXPO_TOKEN` as a project
-   secret (expo.dev → Access tokens), then the command above runs unattended.
-2. **Password reset email.** `RESEND_API_KEY` is set on the Worker, but the sender is
+1. **Password reset email.** `RESEND_API_KEY` is set on the Worker, but the sender is
    Resend's `onboarding@resend.dev`, which only delivers to the Resend account owner. Set
    `RESET_FROM` to a verified-domain sender.
-3. **No seed data.** The Worker answers `posts: []` and `users: []` because D1 `Esogram` is
+2. **No seed data.** The Worker answers `posts: []` and `users: []` because D1 `Esogram` is
    empty apart from the check account. Register accounts or seed it.
-4. **No local Android toolchain** in this workspace (no JDK, no Android SDK), so a local
-   Gradle APK cannot be produced here either.
+3. **Test signing key.** `expo prebuild` signs the release APK with the debug keystore, so the
+   APK installs for testing but cannot go to Google Play. Add a real keystore
+   (`ANDROID_KEYSTORE_BASE64` + alias/password secrets) before a store release.
+4. **EAS not linked.** `extra.eas.projectId` is absent because no Expo account was used. Run
+   `eas init` with an Expo account if the EAS cloud path is wanted later.
