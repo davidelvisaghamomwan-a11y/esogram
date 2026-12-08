@@ -18,11 +18,13 @@ Conventions
 | Environment | URL | D1 | R2 | Data |
 | --- | --- | --- | --- | --- |
 | preview | https://esogram-api-7rwbs1-preview.freebuff.site | `DB` binding | `FILES` binding | seeded demo users, posts, story, DM |
-| production | https://esogram-api-7rwbs1.freebuff.site | own `DB` binding | own `FILES` binding | empty (tables bootstrap on first request) |
+| production | https://esogram-api-7rwbs1.freebuff.site | own `DB` binding | own `FILES` binding | empty (tables bootstrap on first request); **unpublished** |
 
 The two environments share no data: their D1 databases and R2 buckets are separate, and a
-secret added to one is invisible to the other. Production is live and public; `scripts/seed-api.mjs`
-has **not** been run against it, so it holds no accounts until someone registers or seeds it.
+secret added to one is invisible to the other. Production is deployed but **unpublished** since
+2026-12-08 19:27Z, so its URL answers 404 until it is published again; that state keeps the
+deployment, database, bucket and URL, it only stops serving. `scripts/seed-api.mjs` has **not**
+been run against it, so it holds no accounts until someone registers or seeds it.
 
 The Worker source is `worker/src/index.js` (no dependencies, plain `fetch` handler) and
 `worker/manifest.json` is the deploy manifest used by the Sites deployer. The client reads the
