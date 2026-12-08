@@ -2,6 +2,7 @@ import { Text, TouchableOpacity, Pressable, Image, View, TextInput } from 'react
 import React, { useState } from 'react'
 import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 import { router } from 'expo-router'
+import { useLanguage } from '@/lib/i18n'
 
 const Forgotpassword = () => {
     let [fontsLoaded, fontError] = useFonts({
@@ -14,6 +15,7 @@ const Forgotpassword = () => {
   const [resetSent, setResetSent] = useState(false);
   const [mobileMode, setMobileMode] = useState(false);
   const [notice, setNotice] = useState('');
+  const { t } = useLanguage();
 
       if (!fontsLoaded && !fontError) {
         return null; // or a loading spinner
@@ -40,7 +42,7 @@ const Forgotpassword = () => {
           fontFamily:'Roboto_600SemiBold',
           top: 10
           }}>
-        Find your account
+        {t.forgotPassword.title}
         </Text>
         <Text
         style={{
@@ -50,21 +52,21 @@ const Forgotpassword = () => {
           marginTop: 15,
           }}>
           {mobileMode
-            ? 'Enter the mobile number linked to your account.'
-            : 'Enter your email address or'}
+            ? t.forgotPassword.promptMobile
+            : t.forgotPassword.promptEmail}
           </Text>
         <TouchableOpacity
-          onPress={() => setNotice("If you can't reset your password here, use the mobile number option below or contact support.")}>
+          onPress={() => setNotice(t.forgotPassword.cantResetNotice)}>
           <Text style={{
             fontFamily:'Roboto_500Medium',
             color: '#3879e2ff',
             marginTop: 2,
           }}>
-            Can&apos;t reset your password?
+            {t.forgotPassword.cantReset}
           </Text>
         </TouchableOpacity>
         <TextInput
-         placeholder={mobileMode ? 'Mobile number' : 'Email address or username'}
+         placeholder={mobileMode ? t.forgotPassword.mobilePlaceholder : t.forgotPassword.emailPlaceholder}
          style={{
           backgroundColor: '#ffffff',
           borderWidth: 1,
@@ -86,7 +88,7 @@ const Forgotpassword = () => {
             fontFamily: 'Roboto_500Medium',
             marginTop: 20,
           }}>
-            Continue
+            {t.forgotPassword.submit}
           </Text>
         </TouchableOpacity>
         {resetSent && (
@@ -96,7 +98,7 @@ const Forgotpassword = () => {
             fontFamily: 'Roboto_400Regular',
             color: '#3879e2ff',
           }}>
-            If an account matches, we sent password reset instructions.
+            {t.forgotPassword.sent}
           </Text>
         )}
         <TouchableOpacity
@@ -106,7 +108,7 @@ const Forgotpassword = () => {
             textAlign: 'center',
             marginTop: 12,
           }}>
-            Find by mobile number
+            {t.forgotPassword.findByMobile}
           </Text>
         </TouchableOpacity>
       <Text style={{
@@ -115,11 +117,11 @@ const Forgotpassword = () => {
         fontFamily: 'Roboto_400Regular',
         color: '#808080',
       }}>
-        ────────────── OR ───────────────
+        ────────────── {t.forgotPassword.or} ───────────────
 
       </Text>
       <TouchableOpacity
-        onPress={() => setNotice('Facebook login is not connected yet.')}
+        onPress={() => setNotice(t.forgotPassword.facebookNotice)}
         style={{
           backgroundColor: '#ffffff',
           alignItems: 'center',
@@ -133,7 +135,7 @@ const Forgotpassword = () => {
         <Text style={{
           fontFamily: 'Roboto_500Medium',
         }}>
-          ⓕ︎ Log in with Facebook
+          {t.forgotPassword.facebook}
         </Text>
       </TouchableOpacity>
         {notice !== '' && (

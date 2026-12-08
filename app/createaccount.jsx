@@ -2,6 +2,7 @@ import { Text, TouchableOpacity, Pressable, Image, View, TextInput } from 'react
 import React from 'react'
 import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 import { router } from 'expo-router'
+import { useLanguage } from '@/lib/i18n'
 
 const Createaccount = () => {
     let [fontsLoaded, fontError] = useFonts({
@@ -10,6 +11,8 @@ const Createaccount = () => {
         Roboto_600SemiBold,
         Roboto_400Regular
       });
+
+  const { t } = useLanguage();
 
       if (!fontsLoaded && !fontError) {
         return null; // or a loading spinner
@@ -35,7 +38,7 @@ const Createaccount = () => {
           fontFamily:'Roboto_600SemiBold',
           top: 10
           }}>
-        What&apos;s your mobile number?
+        {t.createAccount.title}
         </Text>
         <Text
         style={{
@@ -45,10 +48,10 @@ const Createaccount = () => {
           marginTop: 15,
           fontSize: 15,
           }}>
-          Enter the mobile number where you can be contacted. No one will see this on your profile
+          {t.createAccount.helper}
           </Text>
         <TextInput
-         placeholder='Mobile number '
+         placeholder={t.createAccount.mobilePlaceholder}
          style={{
           backgroundColor: '#ffffff',
           borderWidth: 1,
@@ -68,7 +71,7 @@ const Createaccount = () => {
           fontSize: 14,
           color: '#9e9e9eff'
           }}>
-          You may recieve WhatsApp and SMS notifications from us for security and login purposes.
+          {t.createAccount.notice}
           </Text>
         <TouchableOpacity onPress={() => router.navigate('/home')}>
           <Text style={{
@@ -80,7 +83,7 @@ const Createaccount = () => {
             fontFamily: 'Roboto_500Medium',
             marginTop: 20,
           }}>
-            Next
+            {t.createAccount.next}
           </Text>
         </TouchableOpacity>
 
@@ -99,7 +102,7 @@ const Createaccount = () => {
         <Text style={{
           fontFamily: 'Roboto_500Medium',
         }}>
-          Sign up with email
+          {t.createAccount.signUpWithEmail}
         </Text>
       </TouchableOpacity>
      </View>
