@@ -53,7 +53,129 @@ const write = async (name, width, height, body) => {
 
 await mkdir(OUT_DIR, { recursive: true });
 
-// App icon: full-bleed square; iOS/Android apply their own corner mask.
+/* -------------------------------------------------------------------------- */
+/* Splash artwork: dark field with two blurred gradient glows in the corners.  */
+/* -------------------------------------------------------------------------- */
+
+const SPLASH_W = 1179;
+const SPLASH_H = 2556;
+
+const splashDefs = `
+  <defs>
+    <linearGradient id="glowWarm" x1="0" y1="0.4" x2="1" y2="0">
+      <stop offset="0%" stop-color="#5C13B8"/>
+      <stop offset="24%" stop-color="#C81CFF"/>
+      <stop offset="46%" stop-color="#FF2D9B"/>
+      <stop offset="66%" stop-color="#FF7A2F"/>
+      <stop offset="84%" stop-color="#FFC53D"/>
+      <stop offset="100%" stop-color="#FFD966"/>
+    </linearGradient>
+    <linearGradient id="glowViolet" x1="0" y1="0.5" x2="1" y2="0">
+      <stop offset="0%" stop-color="#350C82"/>
+      <stop offset="38%" stop-color="#7B2FF7"/>
+      <stop offset="70%" stop-color="#C21CF2"/>
+      <stop offset="100%" stop-color="#FF2D9B"/>
+    </linearGradient>
+    <linearGradient id="glowHot" x1="0" y1="0.5" x2="1" y2="0">
+      <stop offset="0%" stop-color="#C21CF2"/>
+      <stop offset="45%" stop-color="#FF2D9B"/>
+      <stop offset="100%" stop-color="#FF9A2E"/>
+    </linearGradient>
+    <radialGradient id="splashBase" cx="50%" cy="48%" r="70%">
+      <stop offset="0%" stop-color="#0E0A1C"/>
+      <stop offset="55%" stop-color="#07050F"/>
+      <stop offset="100%" stop-color="#040308"/>
+    </radialGradient>
+  </defs>`;
+
+// One corner sweep. The second corner is the same shape rotated 180 degrees,
+// exactly like the reference artwork.
+const cornerSweep = (flipped) => `
+  <g transform="${flipped ? `translate(${SPLASH_W} ${SPLASH_H}) rotate(180)` : ''}">
+    <path d="M 900 -520 C 820 -140 600 130 250 280 C 0 385 -260 420 -520 400"
+          fill="none" stroke="url(#glowViolet)" stroke-width="300" stroke-linecap="butt" opacity="0.40"/>
+    <path d="M 760 -430 C 660 -70 430 175 60 320 C -170 410 -400 435 -600 420"
+          fill="none" stroke="url(#glowWarm)" stroke-width="170" stroke-linecap="round"/>
+    <path d="M 620 -370 C 520 -60 320 160 20 280"
+          fill="none" stroke="url(#glowHot)" stroke-width="78" stroke-linecap="round" opacity="0.95"/>
+  </g>`;
+
+const splashShapes = await sharp(
+  Buffer.from(
+    svg(
+      SPLASH_W,
+      SPLASH_H,
+      `${splashDefs}<g>${cornerSweep(false)}${cornerSweep(true)}</g>`
+    )
+  )
+)
+  .blur(26)
+  .png()
+  .toBuffer();
+
+const splashBase = await sharp({
+  create: {
+    width: SPLASH_W,
+    height: SPLASH_H,
+    channels: 4,
+    background: BRAND.ink,
+  },
+})
+  .composite([
+    {
+      input: Buffer.from(
+        svg(SPLASH_W, SPLASH_H, `${splashDefs}<rect width="${SPLASH_W}" height="${SPLASH_H}" fill="url(#splashBase)"/>`)
+      ),
+    },
+    { input: splashShapes, blend: 'screen' },
+  ])
+  .png({ compressionLevel: 9 })
+  .toFile(path.join(OUT_DIR, 'splash-background.png'));
+console.log(`wrote ${path.join(OUT_DIR, 'splash-background.png')}`);
+
+/* -------------------------------------------------------------------------- */
+/* Orbit mark: gradient lowercase "e" inside a white orbital ring.            */
+/* -------------------------------------------------------------------------- */
+
+const orbitMark = (size) => {
+  const s = size / 512;
+  return `<g transform="scale(${s})">
+  <defs>
+    <linearGradient id="orbitFill" x1="80" y1="120" x2="380" y2="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8A22E8"/>
+      <stop offset="42%" stop-color="#FF2D9B"/>
+      <stop offset="100%" stop-color="#FF9A2E"/>
+    </linearGradient>
+    <linearGradient id="orbitRing" x1="40" y1="340" x2="460" y2="140" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+    </linearGradient>
+  </defs>
+  <!-- orbital ring, passing behind the "e" -->
+  <g transform="rotate(-18 256 262)">
+    <ellipse cx="256" cy="262" rx="214" ry="72" fill="none" stroke="url(#orbitRing)" stroke-width="9"/>
+  </g>
+  <!-- the "e": bar across the middle, bowl open at the lower right -->
+  <path d="M 352 262 H 196" fill="none" stroke="url(#orbitFill)" stroke-width="50" stroke-linecap="round"/>
+  <path d="M 352 262 A 96 96 0 1 0 318 336" fill="none" stroke="url(#orbitFill)" stroke-width="50" stroke-linecap="round"/>
+  <!-- the ring comes back in front across the lower left -->
+  <g transform="rotate(-18 256 262)">
+    <path d="M 256 334 A 214 72 0 0 1 45 277" fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linecap="round" opacity="0.95"/>
+  </g>
+  <circle cx="392" cy="168" r="11" fill="#FFFFFF"/>
+</g>`;
+};
+
+// Native splash image: the mark alone on transparency, on a dark background.
+await write('splash-icon.png', 1024, 1024, orbitMark(760));
+
+// Standalone mark for in-app use next to the wordmark.
+await write('esogram-orbit.png', 512, 512, orbitMark(512));
+
+/* -------------------------------------------------------------------------- */
+/* Launcher icon (unchanged design).                                          */
+/* -------------------------------------------------------------------------- */
 await write(
   'icon.png',
   1024,
@@ -61,17 +183,6 @@ await write(
   `${gradientDefs}<rect width="1024" height="1024" fill="url(#brand)"/>${glyphAt({ size: 600, cx: 512, cy: 512, color: BRAND.white })}`
 );
 
-// Splash: the mark as a rounded tile, transparent around it so it sits on any
-// splash background colour.
-await write(
-  'splash-icon.png',
-  1024,
-  1024,
-  `${gradientDefs}<rect x="202" y="202" width="620" height="620" rx="140" fill="url(#brand)"/>${glyphAt({ size: 360, cx: 512, cy: 512, color: BRAND.white })}`
-);
-
-// Android adaptive icon: glyph alone on a transparent 512 canvas (inside the
-// 66% safe zone), with the gradient provided as its own background layer.
 await write(
   'android-icon-foreground.png',
   512,
@@ -85,8 +196,6 @@ await write(
   432,
   glyphAt({ size: 252, cx: 216, cy: 216, color: BRAND.white })
 );
-
-// In-app mark, used by components/EsogramLogo next to the wordmark.
 await write(
   'esogram-mark.png',
   256,
