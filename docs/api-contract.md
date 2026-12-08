@@ -13,6 +13,27 @@ Conventions
 - Timestamps are ISO-8601 UTC strings. Pagination is an opaque `cursor` + `next_cursor`.
 - Errors: `{ "error": { "code": "string", "message": "string" } }` with 4xx/5xx.
 
+## Live deployment
+
+| Environment | URL | D1 | R2 |
+| --- | --- | --- | --- |
+| preview | https://esogram-api-7rwbs1-preview.freebuff.site | `DB` binding | `FILES` binding |
+
+The Worker source is `worker/src/index.js` (no dependencies, plain `fetch` handler) and
+`worker/manifest.json` is the deploy manifest used by the Sites deployer. The client reads the
+origin from `EXPO_PUBLIC_API_URL` (falling back to the preview URL in `lib/config.ts`).
+
+```bash
+# seed demo users, R2 images, posts, follows, a story and a DM thread
+node scripts/seed-api.mjs https://esogram-api-7rwbs1-preview.freebuff.site
+```
+
+Seed accounts: `demo / demo12345`, `crabyatwork / crabby12345`, `shinchan / shinchan12345`,
+`billa_bad / billa12345`.
+
+Every route below is implemented in that Worker. Tables are created on first request
+(`CREATE TABLE IF NOT EXISTS`, mirrored in `worker/schema.sql`).
+
 ## D1 tables (minimum)
 
 ```sql
@@ -141,8 +162,40 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | POST | `/api/me/avatar` | multipart → R2 `avatar_key` |
 | POST | `/api/auth/logout` | clears the session cookie/token |
 
-## Auth
+## Auth (built)
 
-Sign-in is not implemented yet. The intended shape: Worker-issued session token
-(`Authorization: Bearer …`), stored client-side in `expo-secure-store`, never in
-AsyncStorage. `lib/api.ts` sends it when present; mocks ignore it.
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/auth/register` | `{ username, password, display_name? }` → `{ token, user }`; username `[a-z0-9._]{3,30}`, password ≥ 8 chars |
+| POST | `/api/auth/login` | `{ identifier, password }` → `{ token, user }` (identifier = username) |
+| POST | `/api/auth/logout` | deletes the session row |
+
+- Passwords: PBKDF2-SHA256, 100 000 iterations, per-user salt, stored as
+  `pbkdf2$iterations$salt$hash`.
+- Sessions: 32-byte random tokens in D1 (`sessions`), valid 30 days, sent as
+  `Authorization: Bearer <token>` on every request that needs a viewer.
+- Client storage: `lib/session.ts` keeps the token in AsyncStorage and every networking
+  module (`lib/api.ts`, `lib/feed.ts`, `lib/uploads.ts`) adds the header.
+- Anonymous reads work (feed, explore, search, profiles); like/save/comment/follow/upload
+  return 401 without a token.
+
+## Push tokens and optional Firebase
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/me/push-token` | `{ token, platform }` → stores an FCM/APNs device token in `push_tokens` |
+
+The storage side exists so notifications can be delivered later; **no Firebase SDK is
+installed** and nothing is sent. Turning the optional Firebase services on needs, from you:
+
+1. A Firebase project + `google-services.json` (Android) / `GoogleService-Info.plist` (iOS),
+   added to the app config — these are per-app credentials I cannot create.
+2. Google sign-in: `expo-auth-session` with the OAuth client IDs, then
+   `POST /api/auth/*` exchanges the Google ID token for a session (endpoint not written yet).
+3. FCM: device tokens registered through the endpoint above, plus a send path on the Worker
+   using the FCM HTTP v1 API and a service-account secret.
+4. Crashlytics / Analytics: a native build with `@react-native-firebase/*`, which cannot run
+   in the web preview used here.
+
+Firebase stays a set of optional mobile services, never the data backend: users, posts,
+comments, likes, follows, messages and notifications live in D1; media lives in R2.

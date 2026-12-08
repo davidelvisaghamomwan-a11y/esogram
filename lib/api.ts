@@ -6,6 +6,7 @@
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
 import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
+import { loadSession, saveSession } from './session';
 import {
   MOCK_COMMENTS,
   MOCK_EXPLORE,
@@ -17,10 +18,9 @@ import {
   mockSearch,
 } from './mocks';
 
-const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
 
-/** True when a Worker origin is configured; otherwise the app runs on mocks. */
-export const isApiConfigured = API_BASE.length > 0;
+export { isApiConfigured };
 
 export class ApiError extends Error {
   status: number;
@@ -36,12 +36,14 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
+    const token = await loadSession();
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
         ...(init?.body ? { 'Content-Type': 'application/json' } : null),
+        ...(token ? { Authorization: `Bearer ${token}` } : null),
         ...init?.headers,
       },
     });
@@ -59,6 +61,68 @@ export function mediaUrl(key: string | null | undefined): string {
   if (!key) return '';
   if (/^https?:\/\//.test(key)) return key;
   return `${API_BASE}/media/${key.replace(/^\/+/, '')}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Auth                                                                       */
+/* -------------------------------------------------------------------------- */
+
+type AuthResponse = { token: string; user: UserRow };
+
+/** Signs in against the Worker and stores the returned session token. */
+export async function signIn(identifier: string, password: string): Promise<UserProfile> {
+  if (!isApiConfigured) {
+    throw new ApiError('No API configured', 503);
+  }
+  const data = await apiRequest<AuthResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier, password }),
+  });
+  await saveSession(data.token);
+  return mapProfile(data.user);
+}
+
+/** Creates an account and signs in. */
+export async function signUp(
+  username: string,
+  password: string,
+  displayName?: string
+): Promise<UserProfile> {
+  if (!isApiConfigured) {
+    throw new ApiError('No API configured', 503);
+  }
+  const data = await apiRequest<AuthResponse>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, password, display_name: displayName ?? username }),
+  });
+  await saveSession(data.token);
+  return mapProfile(data.user);
+}
+
+/** Revokes the server session and clears the local token. */
+export async function signOut(): Promise<void> {
+  if (isApiConfigured) {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // A failed revoke must not keep the user signed in locally.
+    }
+  }
+  await saveSession(null);
+}
+
+/** The signed-in profile, or null when nobody is signed in. */
+export async function fetchSessionUser(): Promise<UserProfile | null> {
+  if (!isApiConfigured) return MOCK_PROFILE;
+  const token = await loadSession();
+  if (!token) return null;
+  try {
+    const data = await apiRequest<{ user: UserRow }>('/api/me');
+    return mapProfile(data.user);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) await saveSession(null);
+    return null;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -133,7 +197,8 @@ function mapProfile(row: UserRow): UserProfile {
 export async function fetchProfile(username?: string): Promise<UserProfile> {
   if (!isApiConfigured) return MOCK_PROFILE;
   const path = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
-  return mapProfile(await apiRequest<UserRow>(path));
+  const data = await apiRequest<{ user: UserRow }>(path);
+  return mapProfile(data.user);
 }
 
 /** Grid tiles for a profile. */

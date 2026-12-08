@@ -8,8 +8,10 @@ This file is the standing brief for anyone (human or agent) working in this repo
 - `app/` — expo-router screens (`index`, `createaccount`, `forgot-password`, `home`, `profile`, `comments`, `upload`, `explore`, `search`)
 - `components/` — shared UI (logo, language menu, story tray, post card, post grid, splash)
 - `lib/` — i18n, feed/models, API client, mocks, media service (`uploads.ts`)
-- Media: bundled assets today, R2 URLs once the Worker is wired; picking uses `expo-image-picker`
-- Backend: **planned Cloudflare Worker + D1 + R2**. Nothing of it is in this repo yet.
+- Media: R2 through the Worker's `/api/uploads`; picking uses `expo-image-picker`
+- Backend: **Cloudflare Worker + D1 + R2**, in `worker/src/index.js`, deployed at
+  `https://esogram-api-7rwbs1-preview.freebuff.site` (Sites preview, D1 `DB`, R2 `FILES`).
+  Client origin comes from `EXPO_PUBLIC_API_URL` (fallback in `lib/config.ts`).
 
 There is no Kotlin/Java/Gradle code here. Reference repos are Android/Kotlin; take their
 *architecture, layouts and interaction patterns*, never their source or Gradle dependencies.
@@ -34,7 +36,10 @@ need to be asked again. Record what was learned (not copied) in the commit messa
 
 ## Permanent rules
 
-1. **No Firebase, no Supabase.** Cloudflare (Workers + D1 + R2) is the only planned backend.
+1. **No Firebase or Supabase as backend.** Cloudflare (Workers + D1 + R2) stores everything.
+   Optional Firebase *native services* (Google sign-in, FCM, Crashlytics, Analytics) are
+   permitted by the product owner but not installed: they need a Firebase project and native
+   builds. See docs/api-contract.md → "Push tokens and optional Firebase".
 2. Do not stop frontend work waiting for backend repos. Build against the interfaces in
    `docs/api-contract.md` and keep going.
 3. Never break a working feature. Extend `app/home.jsx`; do not add a second home screen.
@@ -54,7 +59,13 @@ npx expo start --web   # dev server
 npx tsc --noEmit       # typecheck
 npm run lint           # eslint
 node scripts/brand/render.mjs   # regenerate brand PNGs (needs sharp)
+
+# API (worker/), deployed through the Sites deployer with the manifest
+node scripts/seed-api.mjs https://esogram-api-7rwbs1-preview.freebuff.site
 ```
+
+Seed login: `demo / demo12345` (also `crabyatwork / crabby12345`, `shinchan / shinchan12345`,
+`billa_bad / billa12345`). Run the seed again to refresh the demo data.
 
 Set `EXPO_PUBLIC_API_URL` to the Worker origin to leave mock mode:
 with it set, `lib/api.ts` and `lib/feed.ts` call the API; without it they serve

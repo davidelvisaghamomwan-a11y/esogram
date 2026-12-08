@@ -13,10 +13,10 @@
  */
 import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { API_BASE_URL as API_BASE, isApiConfigured as isUploadApiConfigured } from './config';
+import { loadSession } from './session';
 
-const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
-
-export const isUploadApiConfigured = API_BASE.length > 0;
+export { isUploadApiConfigured };
 
 export type MediaKind = 'image' | 'video';
 
@@ -167,7 +167,12 @@ export async function uploadMedia(media: PickedMedia): Promise<UploadResult> {
   }
   form.append('kind', 'post');
 
-  const response = await fetch(`${API_BASE}/api/uploads`, { method: 'POST', body: form });
+  const token = await loadSession();
+  const response = await fetch(`${API_BASE}/api/uploads`, {
+    method: 'POST',
+    body: form,
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
   if (!response.ok) {
     throw new Error(`upload failed with ${response.status}`);
   }

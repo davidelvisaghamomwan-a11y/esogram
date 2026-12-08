@@ -23,10 +23,10 @@
  * back to the bundled sample feed, so the home page keeps working offline.
  */
 
-const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+import { API_BASE_URL as API_BASE, isApiConfigured as isFeedApiConfigured } from './config';
+import { loadSession } from './session';
 
-/** True when a Cloudflare Worker URL is configured. */
-export const isFeedApiConfigured = API_BASE.length > 0;
+export { isFeedApiConfigured };
 
 /**
  * A bundled `require()` asset (a number on native, an `{ uri }` object on web)
@@ -194,12 +194,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
+    const token = await loadSession();
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
         ...(init?.body ? { 'Content-Type': 'application/json' } : null),
+        ...(token ? { Authorization: `Bearer ${token}` } : null),
         ...init?.headers,
       },
     });

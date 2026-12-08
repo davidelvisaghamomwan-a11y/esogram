@@ -22,6 +22,9 @@ export type Strings = {
     submit: string;
     forgot: string;
     create: string;
+    missing: string;
+    wrong: string;
+    failed: string;
   };
   createAccount: {
     title: string;
@@ -115,6 +118,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       submit: 'Log in',
       forgot: 'Forgot Password?',
       create: 'Create new account',
+      missing: 'Enter your username and password.',
+      wrong: 'Wrong username or password.',
+      failed: 'Could not reach the server. Try again.',
     },
     createAccount: {
       title: "What's your mobile number?",
@@ -206,6 +212,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       submit: 'Iniciar sesión',
       forgot: '¿Olvidaste tu contraseña?',
       create: 'Crear cuenta nueva',
+      missing: 'Escribe tu usuario y contraseña.',
+      wrong: 'Usuario o contraseña incorrectos.',
+      failed: 'No se pudo conectar con el servidor. Inténtalo de nuevo.',
     },
     createAccount: {
       title: '¿Cuál es tu número de móvil?',
@@ -297,6 +306,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       submit: 'Se connecter',
       forgot: 'Mot de passe oublié ?',
       create: 'Créer un compte',
+      missing: "Indique ton nom d'utilisateur et ton mot de passe.",
+      wrong: "Nom d'utilisateur ou mot de passe incorrect.",
+      failed: 'Impossible de joindre le serveur. Réessaie.',
     },
     createAccount: {
       title: 'Quel est ton numéro de mobile ?',
@@ -388,6 +400,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       submit: 'Anmelden',
       forgot: 'Passwort vergessen?',
       create: 'Neues Konto erstellen',
+      missing: 'Gib Benutzername und Passwort ein.',
+      wrong: 'Benutzername oder Passwort ist falsch.',
+      failed: 'Server nicht erreichbar. Versuche es erneut.',
     },
     createAccount: {
       title: 'Wie lautet deine Handynummer?',
