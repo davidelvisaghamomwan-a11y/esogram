@@ -15,6 +15,7 @@ import {
   Roboto_700Bold,
   useFonts,
 } from '@expo-google-fonts/roboto';
+import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
@@ -34,6 +35,7 @@ const Home = () => {
     Roboto_700Bold,
   });
   const { t } = useLanguage();
+  const router = useRouter();
 
   const [posts, setPosts] = useState([]);
   const [stories, setStories] = useState([]);
@@ -117,12 +119,16 @@ const Home = () => {
     }
   }, []);
 
-  // Story viewer, comment thread and post menu screens are not part of the app
-  // yet; the entry points exist so navigation can be added without touching
-  // the feed row itself.
   const handleOpenStory = useCallback(() => {}, []);
   const handleAddStory = useCallback(() => {}, []);
-  const handleOpenComments = useCallback(() => {}, []);
+  const handleOpenComments = useCallback(
+    (post) => router.push(`/comments?postId=${encodeURIComponent(post.id)}`),
+    [router]
+  );
+  const handleOpenProfile = useCallback(
+    (post) => router.push(`/profile?user=${encodeURIComponent(post.author.username)}`),
+    [router]
+  );
   const handleOpenMenu = useCallback(() => {}, []);
 
   const footer = (
@@ -198,6 +204,7 @@ const Home = () => {
             onToggleSave={handleToggleSave}
             onOpenComments={handleOpenComments}
             onOpenMenu={handleOpenMenu}
+            onOpenProfile={handleOpenProfile}
           />
         )}
         onEndReached={handleLoadMore}
