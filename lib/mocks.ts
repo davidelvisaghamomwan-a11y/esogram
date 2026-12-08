@@ -5,8 +5,15 @@
  * (`lib/api.ts`, `lib/feed.ts`) return them only while
  * `EXPO_PUBLIC_API_URL` is unset. Never import this file from a screen.
  */
-import type { FeedComment } from './feed';
+import type { FeedComment, FeedUser } from './feed';
 import type { UserPostTile, UserProfile } from './api';
+
+/** The signed-in account, used for posts created on this device. */
+export const MOCK_ME: FeedUser = {
+  id: 'me',
+  username: 'you',
+  avatar: require('@/assets/images/profile1.jpg'),
+};
 
 export const MOCK_PROFILE: UserProfile = {
   id: 'u-craby',

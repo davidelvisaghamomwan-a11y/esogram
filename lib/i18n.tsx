@@ -63,6 +63,7 @@ export type Strings = {
     following: string;
     edit: string;
     follow: string;
+    followingLabel: string;
     message: string;
     saved: string;
   };
@@ -71,6 +72,23 @@ export type Strings = {
     placeholder: string;
     post: string;
     empty: string;
+  };
+  upload: {
+    title: string;
+    emptyHint: string;
+    choosePhoto: string;
+    chooseVideo: string;
+    takePhoto: string;
+    remove: string;
+    captionPlaceholder: string;
+    tagsPlaceholder: string;
+    share: string;
+    uploading: string;
+    previewNote: string;
+    failed: string;
+    tooLarge: string;
+    tooLong: string;
+    unsupportedType: string;
   };
 };
 
@@ -125,6 +143,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       following: 'following',
       edit: 'Edit profile',
       follow: 'Follow',
+      followingLabel: 'Following',
       message: 'Message',
       saved: 'Saved',
     },
@@ -133,6 +152,23 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       placeholder: 'Add a comment…',
       post: 'Post',
       empty: 'No comments yet.',
+    },
+    upload: {
+      title: 'New post',
+      emptyHint: 'Choose a photo or a video',
+      choosePhoto: 'Choose photo',
+      chooseVideo: 'Choose video',
+      takePhoto: 'Take photo',
+      remove: 'Remove',
+      captionPlaceholder: 'Write a caption…',
+      tagsPlaceholder: '#tags',
+      share: 'Share',
+      uploading: 'Sharing…',
+      previewNote: 'Photos stay on this device until the API is connected. The post appears in your feed locally, not on a server.',
+      failed: 'Could not publish. Try again.',
+      tooLarge: 'That file is too large for a post.',
+      tooLong: 'Videos can be at most 60 seconds.',
+      unsupportedType: 'That file type is not supported.',
     },
   },
   'Español': {
@@ -185,6 +221,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       following: 'siguiendo',
       edit: 'Editar perfil',
       follow: 'Seguir',
+      followingLabel: 'Siguiendo',
       message: 'Mensaje',
       saved: 'Guardado',
     },
@@ -193,6 +230,23 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       placeholder: 'Añade un comentario…',
       post: 'Publicar',
       empty: 'Aún no hay comentarios.',
+    },
+    upload: {
+      title: 'Nueva publicación',
+      emptyHint: 'Elige una foto o un vídeo',
+      choosePhoto: 'Elegir foto',
+      chooseVideo: 'Elegir vídeo',
+      takePhoto: 'Hacer foto',
+      remove: 'Quitar',
+      captionPlaceholder: 'Escribe un pie de foto…',
+      tagsPlaceholder: '#etiquetas',
+      share: 'Compartir',
+      uploading: 'Compartiendo…',
+      previewNote: 'Las fotos se quedan en este dispositivo hasta que se conecte la API. La publicación aparece solo en tu feed local, no en un servidor.',
+      failed: 'No se pudo publicar. Inténtalo de nuevo.',
+      tooLarge: 'Ese archivo es demasiado grande.',
+      tooLong: 'Los vídeos pueden durar como máximo 60 segundos.',
+      unsupportedType: 'Ese tipo de archivo no es compatible.',
     },
   },
   'Français': {
@@ -245,6 +299,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       following: 'abonnements',
       edit: 'Modifier le profil',
       follow: 'Suivre',
+      followingLabel: 'Abonné',
       message: 'Message',
       saved: 'Enregistré',
     },
@@ -253,6 +308,23 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       placeholder: 'Ajouter un commentaire…',
       post: 'Publier',
       empty: 'Aucun commentaire pour le moment.',
+    },
+    upload: {
+      title: 'Nouvelle publication',
+      emptyHint: 'Choisis une photo ou une vidéo',
+      choosePhoto: 'Choisir une photo',
+      chooseVideo: 'Choisir une vidéo',
+      takePhoto: 'Prendre une photo',
+      remove: 'Retirer',
+      captionPlaceholder: 'Écris une légende…',
+      tagsPlaceholder: '#mots-clés',
+      share: 'Publier',
+      uploading: 'Publication…',
+      previewNote: "Les photos restent sur cet appareil jusqu'à la connexion de l'API. La publication n'apparaît que dans ton fil local, pas sur un serveur.",
+      failed: 'Publication impossible. Réessaie.',
+      tooLarge: 'Ce fichier est trop volumineux.',
+      tooLong: 'Les vidéos ne peuvent pas dépasser 60 secondes.',
+      unsupportedType: "Ce type de fichier n'est pas pris en charge.",
     },
   },
   'Deutsch': {
@@ -305,6 +377,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       following: 'Gefolgt',
       edit: 'Profil bearbeiten',
       follow: 'Folgen',
+      followingLabel: 'Gefolgt',
       message: 'Nachricht',
       saved: 'Gespeichert',
     },
@@ -313,6 +386,23 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       placeholder: 'Kommentar hinzufügen…',
       post: 'Posten',
       empty: 'Noch keine Kommentare.',
+    },
+    upload: {
+      title: 'Neuer Beitrag',
+      emptyHint: 'Wähle ein Foto oder ein Video',
+      choosePhoto: 'Foto wählen',
+      chooseVideo: 'Video wählen',
+      takePhoto: 'Foto aufnehmen',
+      remove: 'Entfernen',
+      captionPlaceholder: 'Beschreibung schreiben…',
+      tagsPlaceholder: '#schlagwörter',
+      share: 'Teilen',
+      uploading: 'Wird geteilt…',
+      previewNote: 'Fotos bleiben auf diesem Gerät, bis die API verbunden ist. Der Beitrag erscheint nur in deinem lokalen Feed, nicht auf einem Server.',
+      failed: 'Veröffentlichen fehlgeschlagen. Versuche es erneut.',
+      tooLarge: 'Diese Datei ist zu groß.',
+      tooLong: 'Videos dürfen höchstens 60 Sekunden lang sein.',
+      unsupportedType: 'Dieser Dateityp wird nicht unterstützt.',
     },
   },
 };

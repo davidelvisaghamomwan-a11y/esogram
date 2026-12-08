@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -164,7 +165,13 @@ const Home = () => {
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
-        <Image source={require('@/assets/images/plus.png')} style={styles.headerIcon} />
+        <Pressable
+          onPress={() => router.push('/upload')}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityLabel="New post">
+          <Image source={require('@/assets/images/plus.png')} style={styles.headerIcon} />
+        </Pressable>
         <EsogramLogo markSize={38} fontSize={25} />
         <Image source={require('@/assets/images/heart (1).png')} style={styles.headerIcon} />
       </View>

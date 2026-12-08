@@ -19,7 +19,7 @@ Conventions
 users        (id TEXT PK, username TEXT UNIQUE, display_name TEXT, bio TEXT, website TEXT,
               avatar_key TEXT, created_at TEXT)
 follows      (follower_id TEXT, following_id TEXT, created_at TEXT, PRIMARY KEY (follower_id, following_id))
-posts        (id TEXT PK, user_id TEXT, image_key TEXT, caption TEXT, tags TEXT,
+posts        (id TEXT PK, user_id TEXT, image_key TEXT, media_type TEXT, caption TEXT, tags TEXT,
               created_at TEXT, deleted_at TEXT)
 likes        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
 saves        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
@@ -76,15 +76,22 @@ Needs: D1 `comments`, `notifications`; R2 not required.
 | POST | `/api/stories` | multipart upload → R2 `media_key`, `expires_at = now + 24h` |
 | POST | `/api/stories/:id/seen` | marks `story_views` |
 
-### Upload (not built yet)
+### Upload + new post (built — `lib/uploads.ts`, `lib/api.ts`)
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`) |
-| POST | `/api/posts` | body `{ image_key, caption, tags }` |
+| POST | `/api/posts` | body `{ image_key, media_type, caption, tags }` → `PostRow` |
 
-Client flow mirrors the media-picker reference: pick media, validate type/size, preview,
-then upload and create the post. Keep the picker behind `lib/api.ts`.
+One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
+Limits live in `UPLOAD_LIMITS` (`lib/uploads.ts`) and the Worker must enforce the same ones:
+images ≤ 8 MB (jpeg, png, webp, gif), videos ≤ 60 MB and 60 s (mp4, quicktime, webm).
+The client check is a fast path only, never the security boundary.
+
+Offline (`EXPO_PUBLIC_API_URL` unset) `uploadMedia` returns
+`{ key: 'local/<name>', url: <device uri>, mocked: true }`, the post is composed locally and
+prepended to the offline feed (`prependLocalPost`), and the upload screen states that the file
+stays on the device. No offline upload is presented as server-stored.
 
 ### Search / Explore (not built yet)
 

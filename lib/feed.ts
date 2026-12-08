@@ -126,9 +126,12 @@ type HomeResponse = {
 };
 
 // R2 keys are stored relative to the bucket; a Worker route serves them.
+const ABSOLUTE_URI = /^[a-z][a-z0-9+.-]*:/i;
+
 function mediaUrl(key: string | null | undefined): string {
   if (!key || typeof key !== 'string') return '';
-  if (/^https?:\/\//.test(key)) return key;
+  // Already a URL: http(s) from R2, or a device URI (blob:, data:, file:).
+  if (ABSOLUTE_URI.test(key)) return key;
   return `${API_BASE}/media/${key.replace(/^\/+/, '')}`;
 }
 
@@ -214,6 +217,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 /* -------------------------------------------------------------------------- */
 
 /**
+ * Posts created on this device while no Worker is configured. The real feed
+ * comes from D1 once `EXPO_PUBLIC_API_URL` is set; until then these sit on top
+ * of the sample page so an upload is visible where it belongs.
+ */
+const localPosts: FeedPost[] = [];
+
+/** Puts a just-created post at the top of the offline feed. */
+export function prependLocalPost(post: FeedPost) {
+  localPosts.unshift(post);
+}
+
+function updateLocalPost(postId: string, patch: Partial<FeedPost>) {
+  const index = localPosts.findIndex((post) => post.id === postId);
+  if (index >= 0) localPosts[index] = { ...localPosts[index], ...patch };
+}
+
+/**
  * Loads one page of the home feed. `cursor === null` fetches the first page.
  * Falls back to the sample feed when no Worker is configured or it errors.
  */
@@ -222,7 +242,9 @@ export async function loadHomeFeed(
   limit = 10
 ): Promise<FeedPage> {
   if (!isFeedApiConfigured) {
-    return cursor ? emptyPage() : samplePage();
+    if (cursor) return emptyPage();
+    const page = samplePage();
+    return { ...page, posts: [...localPosts, ...page.posts] };
   }
 
   try {
@@ -240,7 +262,14 @@ export async function loadHomeFeed(
 }
 
 export async function setPostLiked(postId: string, liked: boolean): Promise<void> {
-  if (!isFeedApiConfigured) return;
+  if (!isFeedApiConfigured) {
+    const post = localPosts.find((item) => item.id === postId);
+    if (post) {
+      const delta = post.likedByMe === liked ? 0 : liked ? 1 : -1;
+      updateLocalPost(postId, { likedByMe: liked, likes: Math.max(0, post.likes + delta) });
+    }
+    return;
+  }
   await request(`/api/posts/${encodeURIComponent(postId)}/like`, {
     method: 'POST',
     body: JSON.stringify({ liked }),
@@ -248,7 +277,10 @@ export async function setPostLiked(postId: string, liked: boolean): Promise<void
 }
 
 export async function setPostSaved(postId: string, saved: boolean): Promise<void> {
-  if (!isFeedApiConfigured) return;
+  if (!isFeedApiConfigured) {
+    updateLocalPost(postId, { savedByMe: saved });
+    return;
+  }
   await request(`/api/posts/${encodeURIComponent(postId)}/save`, {
     method: 'POST',
     body: JSON.stringify({ saved }),
@@ -269,7 +301,7 @@ export function toImageSource(media: MediaSource | null | undefined) {
   if (media === null || media === undefined || media === '') return undefined;
   // Bundled asset: pass straight through (Image accepts both forms).
   if (typeof media !== 'string') return media;
-  if (/^https?:\/\//.test(media)) return { uri: media };
+  if (ABSOLUTE_URI.test(media)) return { uri: media };
   const url = mediaUrl(media);
   return url ? { uri: url } : undefined;
 }

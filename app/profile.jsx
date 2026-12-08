@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
-import { fetchProfile, fetchUserPosts } from '@/lib/api';
+import { fetchProfile, fetchUserPosts, setFollowing } from '@/lib/api';
 import { toImageSource } from '@/lib/feed';
 
 function Stat({ value, label }) {
@@ -33,6 +33,8 @@ export default function ProfileScreen() {
   const [profile, setProfile] = useState(null);
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [followers, setFollowers] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -42,6 +44,8 @@ export default function ProfileScreen() {
         if (!active) return;
         setProfile(nextProfile);
         setPosts(nextPosts);
+        setIsFollowing(nextProfile.isFollowing);
+        setFollowers(nextProfile.followers);
         setLoading(false);
       })
       .catch(() => {
@@ -51,6 +55,19 @@ export default function ProfileScreen() {
       active = false;
     };
   }, [username]);
+
+  const handleFollow = async () => {
+    if (!profile || profile.isMe) return;
+    const next = !isFollowing;
+    setIsFollowing(next);
+    setFollowers((count) => Math.max(0, count + (next ? 1 : -1)));
+    try {
+      await setFollowing(profile.id, next);
+    } catch {
+      setIsFollowing(!next);
+      setFollowers(profile.followers);
+    }
+  };
 
   const tileSize = Math.floor((width - 8) / 3);
 
@@ -73,7 +90,7 @@ export default function ProfileScreen() {
             <Image source={toImageSource(profile.avatar)} style={styles.avatar} />
             <View style={styles.statsRow}>
               <Stat value={profile.posts} label={t.profile.posts} />
-              <Stat value={profile.followers} label={t.profile.followers} />
+              <Stat value={followers} label={t.profile.followers} />
               <Stat value={profile.following} label={t.profile.following} />
             </View>
           </View>
@@ -83,9 +100,22 @@ export default function ProfileScreen() {
           {profile.website ? <Text style={styles.website}>{profile.website}</Text> : null}
 
           <View style={styles.actions}>
-            <Pressable style={[styles.button, styles.primaryButton]}>
-              <Text style={styles.primaryLabel}>
-                {profile.isMe ? t.profile.edit : t.profile.follow}
+            <Pressable
+              onPress={handleFollow}
+              accessibilityRole="button"
+              style={[
+                styles.button,
+                isFollowing && !profile.isMe ? styles.secondaryButton : styles.primaryButton,
+              ]}>
+              <Text
+                style={
+                  isFollowing && !profile.isMe ? styles.secondaryLabel : styles.primaryLabel
+                }>
+                {profile.isMe
+                  ? t.profile.edit
+                  : isFollowing
+                    ? t.profile.followingLabel
+                    : t.profile.follow}
               </Text>
             </Pressable>
             <Pressable style={[styles.button, styles.secondaryButton]}>

@@ -5,8 +5,8 @@
  * either hit the Worker (`EXPO_PUBLIC_API_URL`) or return the fixtures in
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
-import type { FeedComment, FeedUser, MediaSource } from './feed';
-import { MOCK_COMMENTS, MOCK_PROFILE, MOCK_USER_POSTS } from './mocks';
+import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
+import { MOCK_COMMENTS, MOCK_ME, MOCK_PROFILE, MOCK_USER_POSTS } from './mocks';
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
 
@@ -133,6 +133,72 @@ export async function fetchUserPosts(username?: string): Promise<UserPostTile[]>
   const base = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
   const rows = await apiRequest<PostTileRow[]>(`${base}/posts?limit=60`);
   return (rows ?? []).map((row) => ({ id: row.id, image: mediaUrl(row.image_key) }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Follow                                                                     */
+/* -------------------------------------------------------------------------- */
+
+/** Follows or unfollows `userId`. The profile screen updates optimistically. */
+export async function setFollowing(userId: string, following: boolean): Promise<void> {
+  if (!isApiConfigured) return;
+  await apiRequest(`/api/users/${encodeURIComponent(userId)}/follow`, {
+    method: 'POST',
+    body: JSON.stringify({ following }),
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Posts                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type NewPostInput = {
+  /** Key returned by `uploadMedia` (R2 key, or `local/...` offline). */
+  imageKey: string;
+  /** URL to render immediately; replaced by the R2 URL once reloaded. */
+  mediaUrl: string;
+  mediaType: 'image' | 'video';
+  caption: string;
+  tags: string[];
+};
+
+/**
+ * Creates a post from an uploaded media key.
+ *
+ * Returns the post for the offline feed to show; with a Worker configured the
+ * row comes back from D1 on the next feed load instead, so `post` is null.
+ */
+export async function createPost(
+  input: NewPostInput
+): Promise<{ post: FeedPost | null; mocked: boolean }> {
+  if (!isApiConfigured) {
+    return {
+      mocked: true,
+      post: {
+        id: `local-${Date.now()}`,
+        author: MOCK_ME,
+        image: input.mediaUrl,
+        caption: input.caption,
+        tags: input.tags,
+        createdAt: new Date().toISOString(),
+        likes: 0,
+        likedByMe: false,
+        savedByMe: false,
+        comments: [],
+      },
+    };
+  }
+
+  await apiRequest('/api/posts', {
+    method: 'POST',
+    body: JSON.stringify({
+      image_key: input.imageKey,
+      media_type: input.mediaType,
+      caption: input.caption,
+      tags: input.tags,
+    }),
+  });
+  return { post: null, mocked: false };
 }
 
 /* -------------------------------------------------------------------------- */

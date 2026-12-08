@@ -1,0 +1,180 @@
+/**
+ * Media service: picking, validating and uploading post media.
+ *
+ * One pipeline for every post: pick (expo-image-picker) -> validate ->
+ * `uploadMedia` -> `createPost`. The upload target is the Worker's
+ * `POST /api/uploads`, which puts the bytes in R2 and returns the object key;
+ * see docs/api-contract.md.
+ *
+ * Without `EXPO_PUBLIC_API_URL` there is no R2 bucket to talk to, so
+ * `uploadMedia` keeps the file the OS handed us, on this device, and marks the
+ * result `mocked: true`. The screens show that state instead of pretending the
+ * upload reached a server.
+ */
+import { Platform } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+
+const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+
+export const isUploadApiConfigured = API_BASE.length > 0;
+
+export type MediaKind = 'image' | 'video';
+
+/** A picked file, before it is uploaded. */
+export type PickedMedia = {
+  uri: string;
+  kind: MediaKind;
+  fileName: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  /** Bytes, when the platform reports them. */
+  fileSize: number | null;
+  /** Milliseconds, video only. */
+  durationMs: number | null;
+};
+
+export type UploadResult = {
+  /** R2 object key, or a `local/...` key while running without the API. */
+  key: string;
+  /** URL the UI can render right away. */
+  url: string;
+  /** True when the bytes never left the device. */
+  mocked: boolean;
+};
+
+export type MediaIssue = 'tooLarge' | 'tooLong' | 'unsupportedType';
+
+/** Upload rules, shared by the picker and the Worker's own validation. */
+export const UPLOAD_LIMITS = {
+  imageBytes: 8 * 1024 * 1024,
+  videoBytes: 60 * 1024 * 1024,
+  videoMs: 60_000,
+  imageTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+  videoTypes: ['video/mp4', 'video/quicktime', 'video/webm'],
+} as const;
+
+const EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+};
+
+function inferMimeType(kind: MediaKind, fileName: string, reported: string | null): string {
+  if (reported && reported.includes('/')) return reported;
+  const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'mov') return 'video/quicktime';
+  if (ext === 'webm') return 'video/webm';
+  if (ext === 'mp4') return 'video/mp4';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  return kind === 'video' ? 'video/mp4' : 'image/jpeg';
+}
+
+function toPickedMedia(asset: ImagePicker.ImagePickerAsset, kind: MediaKind): PickedMedia {
+  const fileName =
+    asset.fileName ?? `${kind}-${Date.now()}.${EXTENSIONS[inferMimeType(kind, '', asset.mimeType ?? null)] ?? 'bin'}`;
+  return {
+    uri: asset.uri,
+    kind,
+    fileName,
+    mimeType: inferMimeType(kind, fileName, asset.mimeType ?? null),
+    width: asset.width ?? 0,
+    height: asset.height ?? 0,
+    fileSize: typeof asset.fileSize === 'number' ? asset.fileSize : null,
+    durationMs: typeof asset.duration === 'number' ? asset.duration : null,
+  };
+}
+
+/** Checks type, byte size and video length. `null` means the file is fine. */
+export function validateMedia(media: PickedMedia): MediaIssue | null {
+  const allowed: readonly string[] =
+    media.kind === 'video' ? UPLOAD_LIMITS.videoTypes : UPLOAD_LIMITS.imageTypes;
+  if (!allowed.includes(media.mimeType)) return 'unsupportedType';
+
+  const maxBytes =
+    media.kind === 'video' ? UPLOAD_LIMITS.videoBytes : UPLOAD_LIMITS.imageBytes;
+  if (media.fileSize !== null && media.fileSize > maxBytes) return 'tooLarge';
+
+  if (media.kind === 'video' && media.durationMs !== null && media.durationMs > UPLOAD_LIMITS.videoMs) {
+    return 'tooLong';
+  }
+  return null;
+}
+
+async function ensureLibraryPermission(): Promise<boolean> {
+  if (Platform.OS === 'web') return true;
+  const current = await ImagePicker.getMediaLibraryPermissionsAsync();
+  if (current.granted) return true;
+  const asked = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  return asked.granted;
+}
+
+/**
+ * Opens the system picker. Resolves `null` when the user cancels or declines
+ * the permission prompt — cancellation is not an error.
+ */
+export async function pickMedia(kind: MediaKind): Promise<PickedMedia | null> {
+  const allowed = await ensureLibraryPermission();
+  if (!allowed) return null;
+
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: kind === 'video' ? ['videos'] : ['images'],
+    allowsMultipleSelection: false,
+    quality: 0.9,
+  });
+  if (result.canceled || !result.assets?.length) return null;
+  return toPickedMedia(result.assets[0], kind);
+}
+
+/** Camera capture for photos; returns `null` when unavailable or declined. */
+export async function capturePhoto(): Promise<PickedMedia | null> {
+  if (Platform.OS === 'web') return null;
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) return null;
+  const result = await ImagePicker.launchCameraAsync({ quality: 0.9 });
+  if (result.canceled || !result.assets?.length) return null;
+  return toPickedMedia(result.assets[0], 'image');
+}
+
+/**
+ * Sends the file to R2 through the Worker and returns its key.
+ *
+ * While no Worker is configured the file never leaves the device: the result
+ * keeps the local URI and is flagged `mocked` so the UI can say so.
+ */
+export async function uploadMedia(media: PickedMedia): Promise<UploadResult> {
+  if (!isUploadApiConfigured) {
+    return { key: `local/${media.fileName}`, url: media.uri, mocked: true };
+  }
+
+  const form = new FormData();
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(media.uri)).blob();
+    form.append('file', blob, media.fileName);
+  } else {
+    // React Native's FormData takes a file descriptor object here.
+    form.append('file', {
+      uri: media.uri,
+      name: media.fileName,
+      type: media.mimeType,
+    } as unknown as Blob);
+  }
+  form.append('kind', 'post');
+
+  const response = await fetch(`${API_BASE}/api/uploads`, { method: 'POST', body: form });
+  if (!response.ok) {
+    throw new Error(`upload failed with ${response.status}`);
+  }
+  const data = (await response.json()) as { key: string; url?: string };
+  return {
+    key: data.key,
+    url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\/+/, '')}`,
+    mocked: false,
+  };
+}
