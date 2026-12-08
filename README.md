@@ -1,4 +1,4 @@
-# Instagram Clone 📸
+
 
 An Instagram-inspired mobile application built using **Expo (React Native)**.
 This project focuses on recreating the core UI and basic user flow of Instagram.
@@ -34,6 +34,3 @@ Frontend/UI focused learning project.
 <img src="screenshots/s4.png" width="250" />
 <img src="screenshots/s5.png" width="250" />
 
-
----
-Made with ❤️ by Manvi
