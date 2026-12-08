@@ -1,5 +1,5 @@
 import { StyleSheet, Text, Touchable, TouchableOpacity, Pressable, Image, View, TextInput } from 'react-native'
-import React from 'react'
+import React, { useState } from 'react'
 import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular, ro } from '@expo-google-fonts/roboto'
 import { router } from 'expo-router'
 
@@ -11,22 +11,22 @@ const Forgotpassword = () => {
         Roboto_400Regular
       });
 
+  const [resetSent, setResetSent] = useState(false);
+
       if (!fontsLoaded && !fontError) {
         return null; // or a loading spinner
       }
+
   return (
-    
     <View style={{ paddingHorizontal: 12, paddingTop: 35, flex: 1, backgroundColor: '#ffffff',  }}>
         <View style ={{
         position: 'absolute',
       top: 40,
-      
       flexDirection: 'row',
       justifyContent: 'flex-start',
       alignItems: 'center',
       }}>
-      
-      <Pressable onPress={() => router.back()}>
+      <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
                  <Image source={require('@/assets/images/arrow-left.png')}
                  style = {{ width: 24, height: 24, marginLeft: 10, resizeMode: 'contain'}}/>
                 </Pressable>
@@ -34,20 +34,20 @@ const Forgotpassword = () => {
       <View style= {{ marginTop: 50,}}>
         <Text
         style={{
-          fontSize: 24, 
-          fontFamily:'Roboto_600SemiBold', 
+          fontSize: 24,
+          fontFamily:'Roboto_600SemiBold',
           top: 10
           }}>
         Find your account
         </Text>
-        <Text 
+        <Text
         style={{
           fontFamily:'Roboto_400Regular',
           gap: 20,
           position: 'relative',
           marginTop: 15,
           }}>
-          Enter your email address or 
+          Enter your email address or
           </Text>
         <TouchableOpacity>
           <Text style={{
@@ -58,8 +58,8 @@ const Forgotpassword = () => {
             Can't reset your password?
           </Text>
         </TouchableOpacity>
-        <TextInput 
-         placeholder='Email address or username' 
+        <TextInput
+         placeholder='Email address or username'
          style={{
           backgroundColor: '#ffffff',
           borderWidth: 1,
@@ -70,7 +70,7 @@ const Forgotpassword = () => {
           borderColor: '#c4c4c4ff',
           marginTop: 20,
          }}/>
-        <TouchableOpacity>
+        <TouchableOpacity onPress={() => setResetSent(true)}>
           <Text style={{
             backgroundColor: '#3879e2ff',
             color: '#ffffff',
@@ -83,6 +83,16 @@ const Forgotpassword = () => {
             Continue
           </Text>
         </TouchableOpacity>
+        {resetSent && (
+          <Text style={{
+            textAlign: 'center',
+            marginTop: 15,
+            fontFamily: 'Roboto_400Regular',
+            color: '#3879e2ff',
+          }}>
+            If an account matches, we sent password reset instructions.
+          </Text>
+        )}
         <TouchableOpacity>
           <Text style={{
             fontFamily:'Roboto_500Medium',
@@ -119,7 +129,7 @@ const Forgotpassword = () => {
           ⓕ︎ Log in with Facebook
         </Text>
       </TouchableOpacity>
-     </View> 
+     </View>
     </View>
   )
 }

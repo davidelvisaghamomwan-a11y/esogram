@@ -15,18 +15,15 @@ const Createaccount = () => {
         return null; // or a loading spinner
       }
   return (
-    
     <View style={{ paddingHorizontal: 12, paddingTop: 35, flex: 1, backgroundColor: '#ffffff',  }}>
         <View style ={{
         position: 'absolute',
       top: 40,
-      
       flexDirection: 'row',
       justifyContent: 'flex-start',
       alignItems: 'center',
       }}>
-      
-      <Pressable onPress={() => router.back()}>
+      <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
                  <Image source={require('@/assets/images/arrow-left.png')}
                  style = {{ width: 24, height: 24, marginLeft: 10, resizeMode: 'contain'}}/>
                 </Pressable>
@@ -34,13 +31,13 @@ const Createaccount = () => {
       <View style= {{ marginTop: 50,}}>
         <Text
         style={{
-          fontSize: 27, 
-          fontFamily:'Roboto_600SemiBold', 
+          fontSize: 27,
+          fontFamily:'Roboto_600SemiBold',
           top: 10
           }}>
         What's your mobile number?
         </Text>
-        <Text 
+        <Text
         style={{
           fontFamily:'Roboto_400Regular',
           gap: 20,
@@ -48,10 +45,10 @@ const Createaccount = () => {
           marginTop: 15,
           fontSize: 15,
           }}>
-          Enter the mobile number where you can be contacted. No one will see this on your profile 
+          Enter the mobile number where you can be contacted. No one will see this on your profile
           </Text>
-        <TextInput 
-         placeholder='Mobile number ' 
+        <TextInput
+         placeholder='Mobile number '
          style={{
           backgroundColor: '#ffffff',
           borderWidth: 1,
@@ -62,7 +59,7 @@ const Createaccount = () => {
           borderColor: '#c4c4c4ff',
           marginTop: 20,
          }}/>
-         <Text 
+         <Text
         style={{
           fontFamily:'Roboto_400Regular',
           gap: 20,
@@ -70,11 +67,10 @@ const Createaccount = () => {
           marginTop: 15,
           fontSize: 14,
           color: '#9e9e9eff'
-          
           }}>
           You may recieve WhatsApp and SMS notifications from us for security and login purposes.
           </Text>
-        <TouchableOpacity>
+        <TouchableOpacity onPress={() => router.navigate('/home')}>
           <Text style={{
             backgroundColor: '#3879e2ff',
             color: '#ffffff',
@@ -87,8 +83,9 @@ const Createaccount = () => {
             Next
           </Text>
         </TouchableOpacity>
-        
+
       <TouchableOpacity
+        onPress={() => router.navigate('/home')}
         style={{
           backgroundColor: '#ffffff',
           alignItems: 'center',
@@ -101,12 +98,11 @@ const Createaccount = () => {
         }}>
         <Text style={{
           fontFamily: 'Roboto_500Medium',
-        }}
-        onPress={() => {alert('Login with Google')}}>
+        }}>
           Sign up with email
         </Text>
       </TouchableOpacity>
-     </View> 
+     </View>
     </View>
   )
 }
