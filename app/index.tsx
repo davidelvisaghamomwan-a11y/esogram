@@ -1,7 +1,8 @@
 import { StatusBar } from 'expo-status-bar';
 import { StyleSheet, Text, TouchableOpacity, View, Image, TextInput, Pressable, Modal } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const LANGUAGES = [
   { label: 'English (US)', short: 'English(US)' },
@@ -10,6 +11,8 @@ const LANGUAGES = [
   { label: 'Français', short: 'Français' },
   { label: 'Deutsch', short: 'Deutsch' },
 ];
+
+const LANGUAGE_STORAGE_KEY = 'esogram.language';
 
 export default function App() {
   const router = useRouter();
@@ -29,7 +32,20 @@ export default function App() {
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [language, setLanguage] = useState(LANGUAGES[0]);
 
+  useEffect(() => {
+    AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
+      .then((saved) => {
+        const match = LANGUAGES.find((item) => item.short === saved);
+        if (match) setLanguage(match);
+      })
+      .catch(() => {});
+  }, []);
 
+  const selectLanguage = (item: typeof LANGUAGES[number]) => {
+    setLanguage(item);
+    setLanguageMenuOpen(false);
+    AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, item.short).catch(() => {});
+  };
 
   return (
     <View style={styles.container}>
@@ -155,7 +171,7 @@ export default function App() {
                 <TouchableOpacity
                   key={item.short}
                   style={styles.menuItem}
-                  onPress={() => { setLanguage(item); setLanguageMenuOpen(false); }}>
+                  onPress={() => selectLanguage(item)}>
                   <Text style={[styles.menuItemText, selected && styles.menuItemTextSelected]}>
                     {item.label}
                   </Text>
