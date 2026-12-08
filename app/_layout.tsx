@@ -1,9 +1,11 @@
 import { router, Stack } from "expo-router";
 import { Pressable, Image } from "react-native";
+import { LanguageProvider } from "@/lib/i18n";
 
 export default function RootLayout() {
   return (
-    <Stack
+    <LanguageProvider>
+      <Stack
       screenOptions={{
         headerShown: false, 
         headerShadowVisible:false,  
@@ -14,7 +16,8 @@ export default function RootLayout() {
            style = {{ width: 24, height: 24, resizeMode: 'contain'}}/>
           </Pressable>
         ),
-      }}
-    />
+            }}
+      />
+    </LanguageProvider>
   );
 }
