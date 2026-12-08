@@ -26,6 +26,27 @@ through Gradle on the GitHub runner instead. That path needs no Expo account.
 | `.env.example` | Example origin changed to the Worker. |
 | `AGENTS.md`, `docs/api-contract.md` | Deployment facts updated to name the live Worker. |
 
+## Release keystore
+
+The release APK is signed with a real keystore, not the debug key. `expo prebuild` writes the
+debug key onto the release build type, so `scripts/android/configure-release-signing.mjs` runs
+after prebuild and switches it to the release key.
+
+| Item | Value |
+| --- | --- |
+| Alias | `esogram` |
+| Type | PKCS12, RSA 2048 |
+| Valid until | 2054-04-25 |
+| Certificate SHA-256 | `BD:7F:46:64:15:20:5F:5D:FB:88:AC:A4:A7:F5:98:0D:27:A9:78:F4:4A:38:63:36:94:1A:AE:91:AC:0F:BD:F7` |
+
+Repository secrets hold the key material: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. The local copies live in `.keys/` (gitignored):
+`esogram-release.keystore` and `signing.env`. **Back both up off this machine.** Losing them
+means no future update can install over an installed Esogram.
+
+Run 48180172056 proved the signing works: the APK's certificate SHA-256 equals the keystore's
+fingerprint above.
+
 ## Build commands
 
 GitHub Actions (`.github/workflows/android-apk.yml`) does all of this on `ubuntu-latest`:
@@ -78,7 +99,7 @@ Apk checks from the CI run (all success):
 | Worker origin in bundle | present (1 match) |
 | `freebuff.site` in bundle | 0 matches |
 | ABI libraries | arm64-v8a, armeabi-v7a, x86, x86_64 |
-| Signing | APK Signature Scheme v2 block present |
+| Signing | APK Signature Scheme v2, signer SHA-256 `BD:7F:46:64:...:BD:F7` (release keystore) |
 | APK size | 81 MB (37.9 MB zipped) |
 
 The `apkcheck` account and its test post from this run are still in the D1 database.
@@ -90,8 +111,5 @@ The `apkcheck` account and its test post from this run are still in the D1 datab
    `RESET_FROM` to a verified-domain sender.
 2. **No seed data.** The Worker answers `posts: []` and `users: []` because D1 `Esogram` is
    empty apart from the check account. Register accounts or seed it.
-3. **Test signing key.** `expo prebuild` signs the release APK with the debug keystore, so the
-   APK installs for testing but cannot go to Google Play. Add a real keystore
-   (`ANDROID_KEYSTORE_BASE64` + alias/password secrets) before a store release.
-4. **EAS not linked.** `extra.eas.projectId` is absent because no Expo account was used. Run
+3. **EAS not linked.** `extra.eas.projectId` is absent because no Expo account was used. Run
    `eas init` with an Expo account if the EAS cloud path is wanted later.
