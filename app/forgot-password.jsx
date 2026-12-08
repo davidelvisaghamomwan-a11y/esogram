@@ -3,6 +3,7 @@ import React, { useState } from 'react'
 import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 import { router } from 'expo-router'
 import { useLanguage } from '@/lib/i18n'
+import { LanguageMenu } from '@/components/LanguageMenu'
 
 const Forgotpassword = () => {
     let [fontsLoaded, fontError] = useFonts({
@@ -34,6 +35,9 @@ const Forgotpassword = () => {
                  <Image source={require('@/assets/images/arrow-left.png')}
                  style = {{ width: 24, height: 24, marginLeft: 10, resizeMode: 'contain'}}/>
                 </Pressable>
+      </View>
+      <View style={{ position: 'absolute', top: 38, right: 12 }}>
+        <LanguageMenu />
       </View>
       <View style= {{ marginTop: 50,}}>
         <Text

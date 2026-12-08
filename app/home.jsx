@@ -2,6 +2,7 @@ import { StyleSheet, Text, View, Image, ScrollView, TouchableOpacity } from 'rea
 import React from 'react'
 import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
 import { useLanguage } from '@/lib/i18n'
+import { LanguageMenu } from '@/components/LanguageMenu'
 
 
 
@@ -35,6 +36,9 @@ const Home = () => {
        <Image source = {require('@/assets/images/heart (1).png')}
        style = {{  marginLeft:10, width: 20, height: 20, resizeMode: 'contain', alignItems: 'flex-end'}}
        />
+      </View>
+      <View style={{ alignItems: 'flex-end', paddingHorizontal: 12, marginTop: -8 }}>
+        <LanguageMenu />
       </View>
     <ScrollView>
 
