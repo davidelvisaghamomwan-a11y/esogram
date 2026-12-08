@@ -3,7 +3,6 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 export const LANGUAGES = [
   { label: 'English (US)', short: 'English(US)' },
-  { label: 'English (UK)', short: 'English(UK)' },
   { label: 'Español', short: 'Español' },
   { label: 'Français', short: 'Français' },
   { label: 'Deutsch', short: 'Deutsch' },
@@ -54,45 +53,6 @@ export type Strings = {
 
 export const STRINGS: Record<LanguageKey, Strings> = {
   'English(US)': {
-    login: {
-      menuTitle: 'Choose your language',
-      changeLanguage: 'Change language',
-      username: 'Username, email or mobile number',
-      password: 'Password',
-      submit: 'Log in',
-      forgot: 'Forgot Password?',
-      create: 'Create new account',
-    },
-    createAccount: {
-      title: "What's your mobile number?",
-      helper: 'Enter the mobile number where you can be contacted. No one will see this on your profile',
-      mobilePlaceholder: 'Mobile number',
-      notice: 'You may recieve WhatsApp and SMS notifications from us for security and login purposes.',
-      next: 'Next',
-      signUpWithEmail: 'Sign up with email',
-    },
-    forgotPassword: {
-      title: 'Find your account',
-      promptEmail: 'Enter your email address or',
-      promptMobile: 'Enter the mobile number linked to your account.',
-      cantReset: "Can't reset your password?",
-      cantResetNotice: "If you can't reset your password here, use the mobile number option below or contact support.",
-      emailPlaceholder: 'Email address or username',
-      mobilePlaceholder: 'Mobile number',
-      submit: 'Continue',
-      sent: 'If an account matches, we sent password reset instructions.',
-      findByMobile: 'Find by mobile number',
-      or: 'OR',
-      facebook: 'ⓕ︎ Log in with Facebook',
-      facebookNotice: 'Facebook login is not connected yet.',
-    },
-    home: {
-      yourStory: 'Your story',
-      suggested: 'Suggested for you',
-      follow: 'Follow',
-    },
-  },
-  'English(UK)': {
     login: {
       menuTitle: 'Choose your language',
       changeLanguage: 'Change language',
