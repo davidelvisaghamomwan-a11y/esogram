@@ -1,0 +1,34 @@
+name: Sync from working branch
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  sync:
+    if: github.actor != 'esogram-bot'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the changed files
+        run: |
+          set -euo pipefail
+          BASE="https://raw.githubusercontent.com/davidelvisaghamomwan-a11y/Instagram-clone/876aae7"
+          for f in AGENTS.md docs/api-contract.md package.json package-lock.json \
+                   lib/api.ts lib/feed.ts lib/mocks.ts lib/uploads.ts lib/i18n.tsx \
+                   app/home.jsx app/profile.jsx app/upload.jsx; do
+            mkdir -p "$(dirname "$f")"
+            curl -fsSL "$BASE/$f" -o "$f"
+          done
+      - name: Commit
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then echo "already in sync"; exit 0; fi
+          git config user.name "esogram-bot"
+          git config user.email "esogram-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "Sync the upload screen and follow toggle"
+          git push
