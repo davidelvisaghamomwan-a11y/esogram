@@ -1,11 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Platform } from 'react-native';
+import { getLocales } from 'expo-localization';
 
 export const LANGUAGES = [
-  { label: 'English (US)', short: 'English(US)' },
-  { label: 'Español', short: 'Español' },
-  { label: 'Français', short: 'Français' },
-  { label: 'Deutsch', short: 'Deutsch' },
+  { label: 'English (US)', short: 'English(US)', code: 'en' },
+  { label: 'Español', short: 'Español', code: 'es' },
+  { label: 'Français', short: 'Français', code: 'fr' },
+  { label: 'Deutsch', short: 'Deutsch', code: 'de' },
 ] as const;
 
 export type Language = (typeof LANGUAGES)[number];
@@ -212,6 +214,19 @@ export const STRINGS: Record<LanguageKey, Strings> = {
 
 const LANGUAGE_STORAGE_KEY = 'esogram.language';
 
+// Maps a system locale (e.g. "es-MX", "fr_CA") onto one of the supported languages.
+export function detectLanguage(locale: string | null | undefined): Language {
+  const code = (locale || '').split(/[-_]/)[0].toLowerCase();
+  return LANGUAGES.find((item) => item.code === code) ?? LANGUAGES[0];
+}
+
+function getDeviceLocale(): string | null {
+  if (Platform.OS === 'web') {
+    return typeof navigator !== 'undefined' ? navigator.language || null : null;
+  }
+  return getLocales()[0]?.languageTag ?? null;
+}
+
 type LanguageContextValue = {
   language: Language;
   setLanguage: (language: Language) => void;
@@ -221,7 +236,7 @@ type LanguageContextValue = {
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguageState] = useState<Language>(LANGUAGES[0]);
+  const [language, setLanguageState] = useState<Language>(() => detectLanguage(getDeviceLocale()));
 
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
