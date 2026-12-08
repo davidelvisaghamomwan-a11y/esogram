@@ -36,7 +36,7 @@ export default function App() {
      </View>
       
       <View style={{ marginBottom: 50 }}>
-        <EsogramLogo markSize={56} fontSize={34} />
+        <EsogramLogo markSize={62} fontSize={36} />
       </View>
       <View style={{ padding: 10, alignSelf: 'stretch' }}>
       <TextInput placeholder={t.login.username}
