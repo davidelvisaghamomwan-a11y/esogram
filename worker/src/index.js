@@ -316,8 +316,24 @@ async function notify(env, userId, actorId, type, postId = null) {
 /* Handlers                                                                   */
 /* -------------------------------------------------------------------------- */
 
-async function health() {
-  return json({ ok: true, service: 'esogram-api', time: now() });
+/**
+ * Health plus a key inventory: which bindings and secrets this deployment can
+ * see. Booleans only; values are never echoed, so it is safe to poll after
+ * adding a secret to confirm it reached the Worker.
+ */
+async function health(_request, env) {
+  return json({
+    ok: true,
+    service: 'esogram-api',
+    time: now(),
+    keys: {
+      db: Boolean(env.DB),
+      files: Boolean(env.FILES),
+      email_provider: env.RESEND_API_KEY ? 'resend' : null,
+      email_sender: env.RESET_FROM ? 'custom' : env.RESEND_API_KEY ? 'resend_default' : null,
+      reset_codes_in_response: env.RESET_CODE_IN_RESPONSE === 'true',
+    },
+  });
 }
 
 async function register(request, env) {

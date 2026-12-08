@@ -197,12 +197,23 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
   the code instead of mailing it so the flow stays testable; production leaves it unset and
   every code goes out by email.
 
-### Email delivery (Resend)
+### Worker keys (bindings and secrets)
 
-| Variable | Where | Purpose |
-| --- | --- | --- |
-| `RESEND_API_KEY` | Sites → Secrets (Worker runtime) | Sends the reset code; without it the endpoint answers 503 `email_not_configured` |
-| `RESET_FROM` | optional, same place | From header, e.g. `Esogram <noreply@yourdomain>`; defaults to Resend's `onboarding@resend.dev`, which only delivers to the Resend account owner until a domain is verified |
+| Key | Kind | Required | Purpose |
+| --- | --- | --- | --- |
+| `DB` | D1 binding | yes | every table; without it nothing works |
+| `FILES` | R2 binding | yes | post images, avatars, story media, uploads |
+| `RESEND_API_KEY` | secret | for email reset | sends reset codes; absent → 503 `email_not_configured` |
+| `RESET_FROM` | secret (optional) | no | From header, e.g. `Esogram <noreply@yourdomain>`; defaults to Resend's `onboarding@resend.dev`, which only delivers to the Resend account owner until a domain is verified |
+| `RESET_CODE_IN_RESPONSE` | secret | preview only | `true` returns the reset code in the response instead of mailing it; must be `false`/unset in production |
+
+`GET /api/health` reports which of these the running Worker can see, as booleans, so a "did my secret reach the Worker?" check needs no dashboard digging:
+
+```json
+{ "ok": true, "keys": { "db": true, "files": true, "email_provider": null, "email_sender": null, "reset_codes_in_response": true } }
+```
+
+Secrets and bindings are per environment: preview and production keep separate copies, and a secret added to one is invisible to the other. Current status (checked 2026-12-08): preview has `DB`, `FILES` and `RESET_CODE_IN_RESPONSE`; `RESEND_API_KEY` and `RESET_FROM` are **missing**, so reset codes are still returned in-app rather than mailed. Production has no bindings, no secrets and no deployment yet.
 
 Registration requires an email address and `PATCH /api/me` can add or change one, so accounts
 created before this existed can be given an address. `/api/me` returns the viewer's own email;
