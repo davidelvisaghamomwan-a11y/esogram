@@ -5,8 +5,8 @@ This file is the standing brief for anyone (human or agent) working in this repo
 
 ## What the stack actually is
 
-- `app/` — expo-router screens (`index`, `createaccount`, `forgot-password`, `home`, `profile`, `comments`, `upload`)
-- `components/` — shared UI (logo, language menu, story tray, post card, splash)
+- `app/` — expo-router screens (`index`, `createaccount`, `forgot-password`, `home`, `profile`, `comments`, `upload`, `explore`, `search`)
+- `components/` — shared UI (logo, language menu, story tray, post card, post grid, splash)
 - `lib/` — i18n, feed/models, API client, mocks, media service (`uploads.ts`)
 - Media: bundled assets today, R2 URLs once the Worker is wired; picking uses `expo-image-picker`
 - Backend: **planned Cloudflare Worker + D1 + R2**. Nothing of it is in this repo yet.

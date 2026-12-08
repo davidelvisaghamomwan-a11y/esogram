@@ -1,18 +1,10 @@
 import { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  FlatList,
-  Image,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { fetchProfile, fetchUserPosts, setFollowing } from '@/lib/api';
 import { toImageSource } from '@/lib/feed';
+import { PostGrid } from '@/components/PostGrid';
 
 function Stat({ value, label }) {
   return (
@@ -27,7 +19,6 @@ export default function ProfileScreen() {
   const params = useLocalSearchParams();
   const router = useRouter();
   const { t } = useLanguage();
-  const { width } = useWindowDimensions();
   const username = typeof params.user === 'string' ? params.user : undefined;
 
   const [profile, setProfile] = useState(null);
@@ -68,8 +59,6 @@ export default function ProfileScreen() {
       setFollowers(profile.followers);
     }
   };
-
-  const tileSize = Math.floor((width - 8) / 3);
 
   const header = (
     <View>
@@ -134,25 +123,15 @@ export default function ProfileScreen() {
 
   return (
     <View style={styles.screen}>
-      <FlatList
-        data={posts}
-        keyExtractor={(item) => item.id}
-        numColumns={3}
-        ListHeaderComponent={header}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
+      <PostGrid
+        tiles={posts}
+        header={header}
+        onPressTile={(tile) =>
+          router.push(`/comments?postId=${encodeURIComponent(tile.id)}`)
+        }
+        empty={
           loading ? <ActivityIndicator style={styles.loading} color="#1877F2" /> : null
         }
-        renderItem={({ item }) => (
-          <Pressable
-            onPress={() => router.push(`/comments?postId=${encodeURIComponent(item.id)}`)}
-            accessibilityRole="button">
-            <Image
-              source={toImageSource(item.image)}
-              style={{ width: tileSize, height: tileSize, margin: 1 }}
-            />
-          </Pressable>
-        )}
       />
     </View>
   );

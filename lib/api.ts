@@ -6,7 +6,16 @@
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
 import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
-import { MOCK_COMMENTS, MOCK_ME, MOCK_PROFILE, MOCK_USER_POSTS } from './mocks';
+import {
+  MOCK_COMMENTS,
+  MOCK_EXPLORE,
+  MOCK_ME,
+  MOCK_PROFILE,
+  MOCK_SUGGESTED_USERS,
+  MOCK_TRENDING_TAGS,
+  MOCK_USER_POSTS,
+  mockSearch,
+} from './mocks';
 
 const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
 
@@ -133,6 +142,79 @@ export async function fetchUserPosts(username?: string): Promise<UserPostTile[]>
   const base = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
   const rows = await apiRequest<PostTileRow[]>(`${base}/posts?limit=60`);
   return (rows ?? []).map((row) => ({ id: row.id, image: mediaUrl(row.image_key) }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Explore + search                                                           */
+/* -------------------------------------------------------------------------- */
+
+export type SearchUser = FeedUser & {
+  displayName: string;
+};
+
+export type SearchResults = {
+  users: SearchUser[];
+  hashtags: string[];
+  posts: UserPostTile[];
+};
+
+export type SearchSuggestions = {
+  users: SearchUser[];
+  hashtags: string[];
+};
+
+function toTiles(rows: PostTileRow[] | undefined | null): UserPostTile[] {
+  return (rows ?? []).map((row) => ({ id: row.id, image: mediaUrl(row.image_key) }));
+}
+
+/** Posts for the explore grid: public posts the viewer does not follow. */
+export async function fetchExplore(limit = 30): Promise<UserPostTile[]> {
+  if (!isApiConfigured) {
+    return MOCK_EXPLORE.map(({ id, image }) => ({ id, image }));
+  }
+  const rows = await apiRequest<PostTileRow[]>(`/api/explore?limit=${limit}`);
+  return toTiles(rows);
+}
+
+/** People, hashtags and posts matching `query`. */
+export async function searchAll(query: string): Promise<SearchResults> {
+  const trimmed = query.trim();
+  if (!trimmed) return { users: [], hashtags: [], posts: [] };
+
+  if (!isApiConfigured) {
+    const local = mockSearch(trimmed);
+    return {
+      users: local.users,
+      hashtags: local.hashtags,
+      posts: local.posts.map(({ id, image }) => ({ id, image })),
+    };
+  }
+
+  const data = await apiRequest<{
+    users?: UserRow[];
+    hashtags?: string[];
+    posts?: PostTileRow[];
+  }>(`/api/search?q=${encodeURIComponent(trimmed)}`);
+
+  return {
+    users: (data.users ?? []).map(mapProfile),
+    hashtags: data.hashtags ?? [],
+    posts: toTiles(data.posts),
+  };
+}
+
+/** Suggestions shown before the viewer types: people to follow, trending tags. */
+export async function fetchSearchSuggestions(): Promise<SearchSuggestions> {
+  if (!isApiConfigured) {
+    return { users: MOCK_SUGGESTED_USERS, hashtags: MOCK_TRENDING_TAGS };
+  }
+  const data = await apiRequest<{ users?: UserRow[]; hashtags?: string[] }>(
+    '/api/search/suggestions'
+  );
+  return {
+    users: (data.users ?? []).map(mapProfile),
+    hashtags: data.hashtags ?? [],
+  };
 }
 
 /* -------------------------------------------------------------------------- */

@@ -90,6 +90,19 @@ export type Strings = {
     tooLong: string;
     unsupportedType: string;
   };
+  explore: {
+    searchPlaceholder: string;
+    empty: string;
+  };
+  search: {
+    placeholder: string;
+    people: string;
+    tags: string;
+    posts: string;
+    noResults: string;
+    suggestions: string;
+    trending: string;
+  };
 };
 
 export const STRINGS: Record<LanguageKey, Strings> = {
@@ -170,6 +183,19 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       tooLong: 'Videos can be at most 60 seconds.',
       unsupportedType: 'That file type is not supported.',
     },
+    explore: {
+      searchPlaceholder: 'Search people, tags and posts',
+      empty: 'Nothing to explore yet.',
+    },
+    search: {
+      placeholder: 'Search',
+      people: 'People',
+      tags: 'Tags',
+      posts: 'Posts',
+      noResults: 'No results found.',
+      suggestions: 'Suggested for you',
+      trending: 'Trending tags',
+    },
   },
   'Español': {
     login: {
@@ -247,6 +273,19 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       tooLarge: 'Ese archivo es demasiado grande.',
       tooLong: 'Los vídeos pueden durar como máximo 60 segundos.',
       unsupportedType: 'Ese tipo de archivo no es compatible.',
+    },
+    explore: {
+      searchPlaceholder: 'Busca personas, etiquetas y publicaciones',
+      empty: 'Nada que explorar todavía.',
+    },
+    search: {
+      placeholder: 'Buscar',
+      people: 'Personas',
+      tags: 'Etiquetas',
+      posts: 'Publicaciones',
+      noResults: 'No se encontraron resultados.',
+      suggestions: 'Sugerencias para ti',
+      trending: 'Etiquetas populares',
     },
   },
   'Français': {
@@ -326,6 +365,19 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       tooLong: 'Les vidéos ne peuvent pas dépasser 60 secondes.',
       unsupportedType: "Ce type de fichier n'est pas pris en charge.",
     },
+    explore: {
+      searchPlaceholder: 'Rechercher des personnes, tags et publications',
+      empty: "Rien à explorer pour l'instant.",
+    },
+    search: {
+      placeholder: 'Rechercher',
+      people: 'Personnes',
+      tags: 'Tags',
+      posts: 'Publications',
+      noResults: 'Aucun résultat.',
+      suggestions: 'Suggéré pour toi',
+      trending: 'Tags populaires',
+    },
   },
   'Deutsch': {
     login: {
@@ -403,6 +455,19 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       tooLarge: 'Diese Datei ist zu groß.',
       tooLong: 'Videos dürfen höchstens 60 Sekunden lang sein.',
       unsupportedType: 'Dieser Dateityp wird nicht unterstützt.',
+    },
+    explore: {
+      searchPlaceholder: 'Personen, Tags und Beiträge suchen',
+      empty: 'Noch nichts zu entdecken.',
+    },
+    search: {
+      placeholder: 'Suchen',
+      people: 'Personen',
+      tags: 'Tags',
+      posts: 'Beiträge',
+      noResults: 'Keine Ergebnisse gefunden.',
+      suggestions: 'Für dich vorgeschlagen',
+      trending: 'Beliebte Tags',
     },
   },
 };

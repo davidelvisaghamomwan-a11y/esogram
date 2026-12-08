@@ -173,7 +173,19 @@ const Home = () => {
           <Image source={require('@/assets/images/plus.png')} style={styles.headerIcon} />
         </Pressable>
         <EsogramLogo markSize={38} fontSize={25} />
-        <Image source={require('@/assets/images/heart (1).png')} style={styles.headerIcon} />
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => router.push('/explore')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Explore">
+            <Image
+              source={require('@/assets/images/search.png')}
+              style={styles.searchIcon}
+            />
+          </Pressable>
+          <Image source={require('@/assets/images/heart (1).png')} style={styles.headerIcon} />
+        </View>
       </View>
       <View style={styles.menuRow}>
         <LanguageMenu />
@@ -239,6 +251,16 @@ const styles = StyleSheet.create({
   headerIcon: {
     width: 20,
     height: 20,
+    resizeMode: 'contain',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+  },
+  searchIcon: {
+    width: 22,
+    height: 22,
     resizeMode: 'contain',
   },
   menuRow: {

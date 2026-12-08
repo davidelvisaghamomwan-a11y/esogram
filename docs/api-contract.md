@@ -93,12 +93,27 @@ Offline (`EXPO_PUBLIC_API_URL` unset) `uploadMedia` returns
 prepended to the offline feed (`prependLocalPost`), and the upload screen states that the file
 stays on the device. No offline upload is presented as server-stored.
 
-### Search / Explore (not built yet)
+### Explore + search (built — `lib/api.ts`, `app/explore.jsx`, `app/search.jsx`)
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/search?q=` | `{ users: UserRow[], posts: PostRow[], hashtags: string[] }` |
-| GET | `/api/explore` | paginated public posts for the grid |
+| GET | `/api/explore?limit=30&cursor=` | `{ posts: [{ id, image_key }], next_cursor }` — public posts ranked by recent likes |
+| GET | `/api/search?q=` | `{ users: UserRow[], hashtags: string[], posts: [{ id, image_key }] }` |
+| GET | `/api/search/suggestions` | `{ users: UserRow[], hashtags: string[] }` — shown before the viewer types |
+
+Details the Worker must honour:
+
+- `q` is trimmed, lowercased and matched with `LIKE '%' || ? || '%'` against
+  `users.username`, `users.display_name`, `posts.tags` and `posts.caption`; a leading `#`
+  is stripped (`#planes` and `planes` return the same tag results).
+- Results are capped at 20 users, 20 hashtags and 30 posts. Hashtags are derived from
+  `posts.tags` (comma/space separated) — there is no separate tags table.
+- `/api/explore` excludes the viewer's own posts and private accounts, and hides posts
+  already seen in the feed where enough candidates exist.
+- `/api/search/suggestions` returns up to 10 accounts the viewer does not follow, ordered
+  by follower count, plus the 10 most used tags in the last 30 days.
+- Both grids render through `components/PostGrid.tsx` (shared with the profile screen), so
+  all three only need `{ id, image }` per tile.
 
 ### Direct messages (not built yet)
 
