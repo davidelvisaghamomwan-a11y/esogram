@@ -1,8 +1,9 @@
 import { StatusBar } from 'expo-status-bar';
-import { StyleSheet, Text, TouchableOpacity, View, Image, TextInput } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View, TextInput } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
+import { EsogramLogo } from '@/components/EsogramLogo';
 
 export default function App() {
   const router = useRouter();
@@ -34,13 +35,9 @@ export default function App() {
       <LanguageMenu />
      </View>
       
-      <Image
-       source={require('@/assets/images/instagram.png')} 
-       style={{
-         width: 65, 
-         height: 65, 
-         marginBottom: 50 
-         }} />
+      <View style={{ marginBottom: 50 }}>
+        <EsogramLogo markSize={56} fontSize={34} />
+      </View>
       <View style={{ padding: 10, alignSelf: 'stretch' }}>
       <TextInput placeholder={t.login.username}
        style={{ 
