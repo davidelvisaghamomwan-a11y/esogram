@@ -10,7 +10,67 @@ const LANGUAGES = [
   { label: 'Español', short: 'Español' },
   { label: 'Français', short: 'Français' },
   { label: 'Deutsch', short: 'Deutsch' },
-];
+] as const;
+
+type LanguageKey = (typeof LANGUAGES)[number]['short'];
+
+type LoginStrings = {
+  menuTitle: string;
+  changeLanguage: string;
+  username: string;
+  password: string;
+  login: string;
+  forgot: string;
+  create: string;
+};
+
+const STRINGS: Record<LanguageKey, LoginStrings> = {
+  'English(US)': {
+    menuTitle: 'Choose your language',
+    changeLanguage: 'Change language',
+    username: 'Username, email or mobile number',
+    password: 'Password',
+    login: 'Log in',
+    forgot: 'Forgot Password?',
+    create: 'Create new account',
+  },
+  'English(UK)': {
+    menuTitle: 'Choose your language',
+    changeLanguage: 'Change language',
+    username: 'Username, email or mobile number',
+    password: 'Password',
+    login: 'Log in',
+    forgot: 'Forgot Password?',
+    create: 'Create new account',
+  },
+  'Español': {
+    menuTitle: 'Elige tu idioma',
+    changeLanguage: 'Cambiar idioma',
+    username: 'Usuario, correo o número de móvil',
+    password: 'Contraseña',
+    login: 'Iniciar sesión',
+    forgot: '¿Olvidaste tu contraseña?',
+    create: 'Crear cuenta nueva',
+  },
+  'Français': {
+    menuTitle: 'Choisissez votre langue',
+    changeLanguage: 'Changer de langue',
+    username: "Nom d'utilisateur, e-mail ou mobile",
+    password: 'Mot de passe',
+    login: 'Se connecter',
+    forgot: 'Mot de passe oublié ?',
+    create: 'Créer un compte',
+  },
+  'Deutsch': {
+    menuTitle: 'Wähle deine Sprache',
+    changeLanguage: 'Sprache ändern',
+    username: 'Benutzername, E-Mail oder Handynummer',
+    password: 'Passwort',
+    login: 'Anmelden',
+    forgot: 'Passwort vergessen?',
+    create: 'Neues Konto erstellen',
+  },
+};
 
 const LANGUAGE_STORAGE_KEY = 'esogram.language';
 
@@ -30,7 +90,8 @@ export default function App() {
   }
 
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
-  const [language, setLanguage] = useState(LANGUAGES[0]);
+  const [language, setLanguage] = useState<(typeof LANGUAGES)[number]>(LANGUAGES[0]);
+  const t = STRINGS[language.short];
 
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
@@ -63,7 +124,7 @@ export default function App() {
       <Pressable
         onPress={() => setLanguageMenuOpen(true)}
         accessibilityRole="button"
-        accessibilityLabel="Change language"
+        accessibilityLabel={t.changeLanguage}
         hitSlop={8}>
         <Image source ={require('@/assets/images/down-arrow.png')}
         style ={{ width : 12, height : 12, marginTop:5}} />
@@ -79,7 +140,7 @@ export default function App() {
          marginBottom: 50 
          }} />
       <View style={{ padding: 10 }}>
-      <TextInput placeholder='Username, email or mobile number '
+      <TextInput placeholder={t.username}
        style={{ 
         backgroundColor: '#ffffff', 
         borderWidth: 1, 
@@ -90,7 +151,7 @@ export default function App() {
         marginBottom: 15,
         textAlign: 'left'
         }}/>
-      <TextInput placeholder='Password'  
+      <TextInput placeholder={t.password}  
       style={{
         width: 330,
         backgroundColor: '#ffffff', 
@@ -116,7 +177,7 @@ export default function App() {
 
         <Text
          style={{ color: 'white', fontWeight: 'bold'  }}>
-          Log in
+          {t.login}
         </Text>
       </TouchableOpacity>
 
@@ -125,7 +186,7 @@ export default function App() {
         onPress={onForgotPasswordPress}>
         <Text
          style={{ color: '#000000', fontWeight: 'bold' }}>
-          Forgot Password?
+          {t.forgot}
         </Text>
       </TouchableOpacity>
 
@@ -145,7 +206,7 @@ export default function App() {
         onPress={onCreateAccountPress}>
         <Text
          style={{ color: '#1877F2', fontWeight: 'bold' }}>
-          Create new account
+          {t.create}
         </Text>
       </TouchableOpacity>
       <Text style={{ 
@@ -164,7 +225,7 @@ export default function App() {
         onRequestClose={() => setLanguageMenuOpen(false)}>
         <Pressable style={styles.menuBackdrop} onPress={() => setLanguageMenuOpen(false)}>
           <View style={styles.menuCard}>
-            <Text style={styles.menuTitle}>Choose your language</Text>
+            <Text style={styles.menuTitle}>{t.menuTitle}</Text>
             {LANGUAGES.map((item) => {
               const selected = item.short === language.short;
               return (
