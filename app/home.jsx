@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View, Image, ScrollView, TouchableOpacity } from 'react-native'
 import React from 'react'
 import { useFonts, Roboto_500Medium, Roboto_300Light, Roboto_600SemiBold, Roboto_400Regular } from '@expo-google-fonts/roboto'
+import { useLanguage } from '@/lib/i18n'
 
 
 
@@ -12,7 +13,9 @@ const Home = () => {
           Roboto_600SemiBold,
           Roboto_400Regular
         });
-  
+
+  const { t } = useLanguage();
+
         if (!fontsLoaded && !fontError) {
           return null; // or a loading spinner
         }
@@ -45,7 +48,7 @@ const Home = () => {
       source={require('@/assets/images/profile1.jpg')}
       style= { styles.profilepic }/>
       <Text 
-      style ={ styles.profiletext }>Your story</Text>
+      style ={ styles.profiletext }>{t.home.yourStory}</Text>
       </View>
 
       <View 
@@ -153,7 +156,7 @@ const Home = () => {
       <Text styles= {{
       }}> Working as hard as my shell  #2026</Text>
       </View>
-      <Text style={{fontWeight: 'bold', fontSize: 18}}> Suggested for you </Text>
+      <Text style={{fontWeight: 'bold', fontSize: 18}}> {t.home.suggested} </Text>
       <ScrollView horizontal>
         <View
         style={{
@@ -170,7 +173,7 @@ const Home = () => {
       <Image source ={require('@/assets/images/profile1.jpg')}
       style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
       <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> Suggested for you</Text>
+      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
       <TouchableOpacity
              style={{ 
               backgroundColor: '#1877F2',
@@ -183,7 +186,7 @@ const Home = () => {
       
               <Text
                style={{ color: 'white', fontWeight: 'bold'  }}>
-                Follow
+                {t.home.follow}
               </Text>
             </TouchableOpacity>
         </View>
@@ -202,7 +205,7 @@ const Home = () => {
       <Image source ={require('@/assets/images/profile1.jpg')}
       style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
       <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> Suggested for you</Text>
+      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
       <TouchableOpacity
              style={{ 
               backgroundColor: '#1877F2',
@@ -215,7 +218,7 @@ const Home = () => {
       
               <Text
                style={{ color: 'white', fontWeight: 'bold'  }}>
-                Follow
+                {t.home.follow}
               </Text>
             </TouchableOpacity>
         </View>
@@ -234,7 +237,7 @@ const Home = () => {
       <Image source ={require('@/assets/images/profile1.jpg')}
       style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
       <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> Suggested for you</Text>
+      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
       <TouchableOpacity
              style={{ 
               backgroundColor: '#1877F2',
@@ -247,7 +250,7 @@ const Home = () => {
       
               <Text
                style={{ color: 'white', fontWeight: 'bold'  }}>
-                Follow
+                {t.home.follow}
               </Text>
             </TouchableOpacity>
         </View>
@@ -266,7 +269,7 @@ const Home = () => {
       <Image source ={require('@/assets/images/profile1.jpg')}
       style ={{ borderRadius : 100, width: 120, height: 120, justifyContent: 'center', alignItems: 'cemter'}}/>
       <Text style= {{fontWeight: 'bold', marginTop: 10}}> masstikhor </Text>
-      <Text style ={{ color : "#9f9999ff" }}> Suggested for you</Text>
+      <Text style ={{ color : "#9f9999ff" }}> {t.home.suggested}</Text>
       <TouchableOpacity
              style={{ 
               backgroundColor: '#1877F2',
@@ -279,7 +282,7 @@ const Home = () => {
       
               <Text
                style={{ color: 'white', fontWeight: 'bold'  }}>
-                Follow
+                {t.home.follow}
               </Text>
             </TouchableOpacity>
         </View>
