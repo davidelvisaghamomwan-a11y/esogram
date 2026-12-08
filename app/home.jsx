@@ -31,7 +31,7 @@ const Home = () => {
         <Image source={require('@/assets/images/plus.png')} 
         style = {{marginLeft:10, width: 20, height: 20, resizeMode: 'contain'}}
         />
-       <EsogramLogo markSize={30} fontSize={24} />
+       <EsogramLogo markSize={38} fontSize={25} />
        <Image source = {require('@/assets/images/heart (1).png')}
        style = {{  marginLeft:10, width: 20, height: 20, resizeMode: 'contain', alignItems: 'flex-end'}}
        />
