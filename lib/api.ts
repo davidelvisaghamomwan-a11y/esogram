@@ -1,0 +1,175 @@
+/**
+ * Worker API client (Cloudflare D1 rows + R2 media).
+ *
+ * Screens never call `fetch` directly: they call the functions here, which
+ * either hit the Worker (`EXPO_PUBLIC_API_URL`) or return the fixtures in
+ * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
+ */
+import type { FeedComment, FeedUser, MediaSource } from './feed';
+import { MOCK_COMMENTS, MOCK_PROFILE, MOCK_USER_POSTS } from './mocks';
+
+const API_BASE = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+
+/** True when a Worker origin is configured; otherwise the app runs on mocks. */
+export const isApiConfigured = API_BASE.length > 0;
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(init?.body ? { 'Content-Type': 'application/json' } : null),
+        ...init?.headers,
+      },
+    });
+    if (!response.ok) {
+      throw new ApiError(`${path} failed`, response.status);
+    }
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/** R2 object key -> absolute URL served by the Worker. */
+export function mediaUrl(key: string | null | undefined): string {
+  if (!key) return '';
+  if (/^https?:\/\//.test(key)) return key;
+  return `${API_BASE}/media/${key.replace(/^\/+/, '')}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Models                                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type UserProfile = FeedUser & {
+  displayName: string;
+  bio: string;
+  website: string | null;
+  posts: number;
+  followers: number;
+  following: number;
+  isFollowing: boolean;
+  isMe: boolean;
+};
+
+/** What the profile grid needs: a post id and one image. */
+export type UserPostTile = {
+  id: string;
+  image: MediaSource;
+};
+
+type UserRow = {
+  id: string;
+  username: string;
+  display_name: string | null;
+  bio: string | null;
+  website: string | null;
+  avatar_key: string | null;
+  post_count: number;
+  follower_count: number;
+  following_count: number;
+  is_following: number;
+  is_me: number;
+};
+
+type PostTileRow = {
+  id: string;
+  image_key: string;
+};
+
+type CommentRow = {
+  id: string;
+  user_id: string;
+  username: string;
+  body: string;
+  created_at: string;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Profile                                                                    */
+/* -------------------------------------------------------------------------- */
+
+function mapProfile(row: UserRow): UserProfile {
+  return {
+    id: row.id,
+    username: row.username,
+    avatar: mediaUrl(row.avatar_key),
+    displayName: row.display_name ?? row.username,
+    bio: row.bio ?? '',
+    website: row.website,
+    posts: Number(row.post_count ?? 0),
+    followers: Number(row.follower_count ?? 0),
+    following: Number(row.following_count ?? 0),
+    isFollowing: Boolean(row.is_following),
+    isMe: Boolean(row.is_me),
+  };
+}
+
+/** Profile for `username`, or the signed-in user when omitted. */
+export async function fetchProfile(username?: string): Promise<UserProfile> {
+  if (!isApiConfigured) return MOCK_PROFILE;
+  const path = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
+  return mapProfile(await apiRequest<UserRow>(path));
+}
+
+/** Grid tiles for a profile. */
+export async function fetchUserPosts(username?: string): Promise<UserPostTile[]> {
+  if (!isApiConfigured) return MOCK_USER_POSTS;
+  const base = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
+  const rows = await apiRequest<PostTileRow[]>(`${base}/posts?limit=60`);
+  return (rows ?? []).map((row) => ({ id: row.id, image: mediaUrl(row.image_key) }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Comments                                                                   */
+/* -------------------------------------------------------------------------- */
+
+function mapComment(row: CommentRow): FeedComment {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    username: row.username,
+    text: row.body,
+    createdAt: row.created_at,
+  };
+}
+
+export async function fetchComments(postId: string): Promise<FeedComment[]> {
+  if (!isApiConfigured) return MOCK_COMMENTS;
+  const rows = await apiRequest<CommentRow[]>(
+    `/api/posts/${encodeURIComponent(postId)}/comments`
+  );
+  return (rows ?? []).map(mapComment);
+}
+
+export async function createComment(postId: string, text: string): Promise<FeedComment> {
+  if (!isApiConfigured) {
+    return {
+      id: `local-${Date.now()}`,
+      userId: 'me',
+      username: 'you',
+      text,
+      createdAt: new Date().toISOString(),
+    };
+  }
+  const row = await apiRequest<CommentRow>(
+    `/api/posts/${encodeURIComponent(postId)}/comments`,
+    { method: 'POST', body: JSON.stringify({ body: text }) }
+  );
+  return mapComment(row);
+}
