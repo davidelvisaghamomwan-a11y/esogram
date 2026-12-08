@@ -1,4 +1,4 @@
-import { Image, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { daysSince, toImageSource, type FeedPost } from '@/lib/feed';
 
 type Labels = {
@@ -16,6 +16,7 @@ type PostCardProps = {
   onToggleSave: (post: FeedPost) => void;
   onOpenComments: (post: FeedPost) => void;
   onOpenMenu: (post: FeedPost) => void;
+  onOpenProfile: (post: FeedPost) => void;
 };
 
 export function PostCard({
@@ -25,6 +26,7 @@ export function PostCard({
   onToggleSave,
   onOpenComments,
   onOpenMenu,
+  onOpenProfile,
 }: PostCardProps) {
   const { width } = useWindowDimensions();
   const age = daysSince(post.createdAt);
@@ -37,10 +39,16 @@ export function PostCard({
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <Image source={avatar} style={styles.avatar} />
-        <Text style={styles.username} numberOfLines={1}>
-          {post.author.username}
-        </Text>
+        <Pressable
+          style={styles.author}
+          onPress={() => onOpenProfile(post)}
+          accessibilityRole="button"
+          accessibilityLabel={post.author.username}>
+          <Image source={avatar} style={styles.avatar} />
+          <Text style={styles.username} numberOfLines={1}>
+            {post.author.username}
+          </Text>
+        </Pressable>
         <TouchableOpacity onPress={() => onOpenMenu(post)} hitSlop={10}>
           <Image source={require('@/assets/images/dots.png')} style={styles.dots} />
         </TouchableOpacity>
@@ -139,6 +147,11 @@ const styles = StyleSheet.create({
     borderWidth: 0.5,
     borderColor: '#d5d0d0',
     backgroundColor: '#f2f2f2',
+  },
+  author: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   username: {
     flex: 1,
