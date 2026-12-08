@@ -584,6 +584,19 @@ async function createPost(request, env) {
   return json(await postPayload(request, env, id, user.id), 201);
 }
 
+async function deletePost(request, env, params) {
+  const user = await requireUser(request, env);
+  const post = await one(
+    env,
+    'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL',
+    params.id
+  );
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
+  await run(env, 'UPDATE posts SET deleted_at = ? WHERE id = ?', now(), params.id);
+  return json({ deleted: true, id: params.id });
+}
+
 async function explore(request, env) {
   const viewer = await currentUser(request, env);
   const limit = Math.min(Number(new URL(request.url).searchParams.get('limit') ?? 30), 60);
@@ -711,6 +724,15 @@ async function createStory(request, env) {
     new Date(Date.now() + 86_400_000).toISOString()
   );
   return json({ id, media_key: mediaKey, created_at: createdAt }, 201);
+}
+
+async function deleteStory(request, env, params) {
+  const user = await requireUser(request, env);
+  const story = await one(env, 'SELECT user_id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That story is not yours');
+  await run(env, 'DELETE FROM stories WHERE id = ?', params.id);
+  return json({ deleted: true, id: params.id });
 }
 
 async function markStorySeen(request, env, params) {
@@ -901,6 +923,23 @@ async function upload(request, env) {
   return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
 }
 
+async function setAvatar(request, env) {
+  const user = await requireUser(request, env);
+  const form = await request.formData();
+  const file = form.get('file');
+  if (!file || typeof file === 'string') {
+    throw new HttpError(400, 'missing_file', 'No file in the request');
+  }
+  const type = file.type || 'image/jpeg';
+  if (!/^image\//.test(type)) throw new HttpError(415, 'unsupported_type', 'Images only');
+  const bytes = await file.arrayBuffer();
+  if (bytes.byteLength > 8 * 1024 * 1024) throw new HttpError(413, 'too_large', 'File is too big');
+  const key = `avatar/${user.id}/${crypto.randomUUID()}.${type.split('/')[1] ?? 'jpg'}`;
+  await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+  await run(env, 'UPDATE users SET avatar_key = ? WHERE id = ?', key, user.id);
+  return json({ avatar_key: key, avatar_url: `${originOf(request)}/media/${key}` });
+}
+
 async function serveMedia(request, env, params) {
   const object = await env.FILES.get(params.key);
   if (!object) return new Response('Not found', { status: 404, headers: CORS });
@@ -938,6 +977,7 @@ const ROUTES = [
   ['POST', /^\/api\/auth\/logout$/, logout],
   ['GET', /^\/api\/me$/, me],
   ['PATCH', /^\/api\/me$/, updateMe],
+  ['POST', /^\/api\/me\/avatar$/, setAvatar],
   ['POST', /^\/api\/me\/push-token$/, savePushToken],
   ['GET', /^\/api\/users\/(?<username>[^/]+)$/, getUser],
   ['GET', /^\/api\/users\/(?<username>[^/]+)\/posts$/, getUserPosts],
@@ -948,11 +988,13 @@ const ROUTES = [
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],
   ['POST', /^\/api\/posts$/, createPost],
+  ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
   ['GET', /^\/api\/stories$/, listStories],
   ['POST', /^\/api\/stories$/, createStory],
+  ['DELETE', /^\/api\/stories\/(?<id>[^/]+)$/, deleteStory],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/seen$/, markStorySeen],
   ['GET', /^\/api\/notifications$/, notifications],
   ['POST', /^\/api\/notifications\/read$/, markNotificationsRead],

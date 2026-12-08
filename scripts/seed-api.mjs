@@ -66,6 +66,14 @@ async function uploadImage(token, file, kind = 'post') {
   return call('/api/uploads', { method: 'POST', token, form });
 }
 
+async function setAvatar(token, file) {
+  const bytes = await readFile(file);
+  const form = new FormData();
+  const type = file.endsWith('.png') ? 'image/png' : 'image/jpeg';
+  form.append('file', new Blob([bytes], { type }), file.split('/').pop());
+  return call('/api/me/avatar', { method: 'POST', token, form });
+}
+
 async function main() {
   const health = await call('/api/health');
   log('health', health.ok);
@@ -75,6 +83,13 @@ async function main() {
   const billa = await ensureUser('billa_bad', 'billa12345', 'Billa Bad');
   const demo = await ensureUser('demo', 'demo12345', 'Demo User');
   log('users', [craby.user.username, shin.user.username, billa.user.username, demo.user.username].join(', '));
+
+  await setAvatar(craby.token, 'assets/images/profile6.jpg');
+  await setAvatar(shin.token, 'assets/images/profile2.jpg');
+  await setAvatar(billa.token, 'assets/images/profile3.jpg');
+  await setAvatar(demo.token, 'assets/images/profile4.jpg');
+  const avatarCheck = await call('/api/users/demo', { token: demo.token });
+  log('avatars', avatarCheck.user.avatar_url ?? 'missing');
 
   const seedPosts = [
     { token: craby.token, file: 'assets/images/profile6.jpg', caption: 'Working as hard as my shell', tags: ['shellfish', 'work'], comments: [shin.token, billa.token] },
@@ -99,6 +114,25 @@ async function main() {
     created.push(post);
     log('post', `${post.id.slice(0, 8)} ${post.username} ${post.caption}`);
   }
+
+  // Seeding twice would otherwise leave duplicate demo posts in the feed.
+  const seenCaptions = new Set();
+  let removed = 0;
+  for (const account of [craby, shin, billa, demo]) {
+    const posts = await call(`/api/users/${account.user.username}/posts?limit=60`, {
+      token: account.token,
+    });
+    for (const post of posts) {
+      const key = `${post.username}:${post.caption}`;
+      if (!seenCaptions.has(key)) {
+        seenCaptions.add(key);
+        continue;
+      }
+      await call(`/api/posts/${post.id}`, { method: 'DELETE', token: account.token });
+      removed += 1;
+    }
+  }
+  log('duplicates removed', removed);
 
   const mediaResponse = await fetch(`${BASE}/media/${created[0].image_key}`);
   log('media', `${mediaResponse.status} ${mediaResponse.headers.get('content-type')} ${(await mediaResponse.arrayBuffer()).byteLength}B`);
@@ -144,6 +178,14 @@ async function main() {
   const stories = await call('/api/stories', { token: demo.token });
   log('stories', stories.length);
   if (stories[0]) await call(`/api/stories/${stories[0].id}/seen`, { method: 'POST', token: demo.token });
+
+  // One story per account: each account drops its own older copies.
+  for (const account of [craby, shin, billa, demo]) {
+    const own = (await call('/api/stories', { token: account.token })).filter((s) => s.is_mine);
+    for (const extra of own.slice(1)) {
+      await call(`/api/stories/${extra.id}`, { method: 'DELETE', token: account.token });
+    }
+  }
 
   const thread = await call('/api/threads', { method: 'POST', token: demo.token, body: { user_id: shin.user.id } });
   await call(`/api/threads/${thread.id}/messages`, { method: 'POST', token: demo.token, body: { body: 'Hey, is the 6pm slot free?' } });
