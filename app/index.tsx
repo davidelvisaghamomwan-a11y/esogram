@@ -41,7 +41,7 @@ export default function App() {
          height: 65, 
          marginBottom: 50 
          }} />
-      <View style={{ padding: 10 }}>
+      <View style={{ padding: 10, alignSelf: 'stretch' }}>
       <TextInput placeholder={t.login.username}
        style={{ 
         backgroundColor: '#ffffff', 
@@ -55,7 +55,6 @@ export default function App() {
         }}/>
       <TextInput placeholder={t.login.password}  
       style={{
-        width: 330,
         backgroundColor: '#ffffff', 
         borderWidth: 1, 
         borderColor: '#3a3838ff', 
@@ -73,7 +72,9 @@ export default function App() {
        style={{ 
         backgroundColor: '#1877F2',
         borderRadius:30, 
-        paddingHorizontal:150, 
+        alignSelf: 'stretch',
+        alignItems: 'center',
+        marginHorizontal: 20,
         paddingVertical:10}} 
        onPress={onLoginPress}>
 
@@ -102,7 +103,9 @@ export default function App() {
         borderWidth: 1,
            borderColor: '#1877F2',
         borderRadius:30, 
-       paddingHorizontal:100,
+       left: 20,
+       right: 20,
+       alignItems: 'center',
         paddingVertical:10
           }}
         onPress={onCreateAccountPress}>
