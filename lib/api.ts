@@ -20,7 +20,7 @@ import {
 } from './mocks';
 
 import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
-import { createOrResumeFirebaseUser, getFirebaseIdToken, isFirebaseConfigured, signInFirebase, signOutFirebase, sendFirebasePasswordReset } from './firebase';
+import { createOrResumeFirebaseUser, getFirebaseIdToken, isFirebaseConfigured, signInFirebase, signOutFirebase, sendFirebasePasswordReset, isFirebaseEmailVerified, sendFirebaseVerificationEmail, refreshFirebaseEmailVerified } from './firebase';
 
 export { isApiConfigured };
 
@@ -168,7 +168,31 @@ export async function signOut(): Promise<void> {
     }
   }
   await signOutFirebase();
+  setMediaAuthToken(null);
   await saveSession(null);
+}
+
+/** Link a legacy D1 profile to the signed-in, email-verified Firebase identity. */
+export async function linkAccount(username: string): Promise<UserProfile> {
+  if (!isFirebaseConfigured) throw new ApiError('Firebase is not configured', 503, 'firebase_not_configured');
+  await getFirebaseIdToken(true);
+  const data = await apiRequest<{ user: UserRow }>('/api/auth/link', {
+    method: 'POST',
+    body: JSON.stringify({ username }),
+  });
+  return mapProfile(data.user);
+}
+
+export function isEmailVerified(): boolean {
+  return isFirebaseEmailVerified();
+}
+
+export async function sendVerificationEmail(): Promise<void> {
+  await sendFirebaseVerificationEmail();
+}
+
+export async function refreshEmailVerified(): Promise<boolean> {
+  return refreshFirebaseEmailVerified();
 }
 
 /** The signed-in profile, or null when nobody is signed in. */
