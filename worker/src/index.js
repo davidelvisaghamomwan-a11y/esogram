@@ -5,7 +5,10 @@
  * and implemented in the ROUTES table at the bottom.
  *
  * Bindings: env.DB (D1), env.FILES (R2).
- * Sessions: opaque bearer tokens in D1 (`Authorization: Bearer <token>`).
+ * Auth: Firebase Authentication only. The client sends the Firebase ID token
+ * as `Authorization: Bearer <idToken>`; `verifyIdToken` checks its RS256
+ * signature against Google's public keys before anything trusts the caller.
+ * Needs `FIREBASE_PROJECT_ID` on the Worker. Passwords never reach this Worker.
  */
 
 const JSON_CT = 'application/json; charset=utf-8';
@@ -64,10 +67,7 @@ async function run(env, sql, ...args) {
 /* -------------------------------------------------------------------------- */
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, password_hash TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT)`,
-  `CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
@@ -100,6 +100,22 @@ async function ensureSchema(env) {
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
+  // Accounts made before Firebase keep their id and get a `firebase_uid` when
+  // they are linked, so their posts, follows and messages stay attached.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
+  await env.DB.prepare(
+    'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase ON users (firebase_uid)'
+  )
+    .run()
+    .catch(() => {});
+  // The D1 password sign-in is gone. Try to drop its column: where D1 refuses
+  // (older SQLite), the column stays and `insertUser` fills it with ''.
+  await env.DB.prepare('ALTER TABLE users DROP COLUMN password_hash').run().catch(() => {});
+  await env.DB.batch([
+    env.DB.prepare('DROP TABLE IF EXISTS password_resets'),
+    env.DB.prepare('DROP TABLE IF EXISTS sessions'),
+    env.DB.prepare('DROP TABLE IF EXISTS link_attempts'),
+  ]).catch(() => {});
   schemaReady = true;
 }
 
@@ -108,72 +124,144 @@ async function ensureSchema(env) {
 /* -------------------------------------------------------------------------- */
 
 const encoder = new TextEncoder();
-const toB64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
-const fromB64 = (text) => Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
-const toHex = (bytes) =>
-  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
-async function pbkdf2(password, salt, iterations) {
-  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, [
-    'deriveBits',
-  ]);
-  return crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+/* ---- Firebase ID token verification -------------------------------------- */
+
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+let jwksCache = { keys: [], expires: 0 };
+
+/** Google's public keys for Firebase ID tokens, cached for one hour. */
+async function firebaseSigningKeys() {
+  if (jwksCache.keys.length > 0 && jwksCache.expires > Date.now()) return jwksCache.keys;
+  const response = await fetch(FIREBASE_JWKS_URL);
+  if (!response.ok) throw new HttpError(503, 'auth_unavailable', 'Cannot verify sign-in right now');
+  const body = await response.json().catch(() => ({}));
+  const keys = Array.isArray(body.keys) ? body.keys : [];
+  jwksCache = { keys, expires: Date.now() + 3_600_000 };
+  return keys;
+}
+
+const b64urlBytes = (text) =>
+  Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0));
+
+function b64urlJson(text) {
+  try {
+    return JSON.parse(new TextDecoder().decode(b64urlBytes(text)));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Checks a Firebase ID token: the RS256 signature against Google's keys, plus
+ * issuer, audience and expiry. `claims.sub` is the Firebase user id.
+ * Needs `FIREBASE_PROJECT_ID` on the Worker.
+ */
+async function verifyIdToken(token, env) {
+  const projectId = env.FIREBASE_PROJECT_ID;
+  if (!projectId) {
+    throw new HttpError(503, 'auth_not_configured', 'Firebase sign-in is not configured');
+  }
+  const parts = String(token).split('.');
+  if (parts.length !== 3) throw new HttpError(401, 'invalid_token', 'Bad sign-in token');
+  const [header, payload, signature] = parts;
+  const head = b64urlJson(header);
+  const claims = b64urlJson(payload);
+  if (!head || !claims) throw new HttpError(401, 'invalid_token', 'Bad sign-in token');
+
+  const keys = await firebaseSigningKeys();
+  const jwk = keys.find((key) => key.kid === head.kid);
+  if (!jwk) throw new HttpError(401, 'invalid_token', 'Unknown signing key');
+
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify']
+  );
+  const valid = await crypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5',
     key,
-    256
+    b64urlBytes(signature),
+    encoder.encode(`${header}.${payload}`)
   );
+  if (!valid) throw new HttpError(401, 'invalid_token', 'Bad signature');
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!(Number(claims.exp) > nowSec)) throw new HttpError(401, 'invalid_token', 'Token expired');
+  if (!Number.isFinite(Number(claims.iat))) {
+    throw new HttpError(401, 'invalid_token', 'No issue time');
+  }
+  if (Number(claims.iat) > nowSec + 60) {
+    throw new HttpError(401, 'invalid_token', 'Token not valid yet');
+  }
+  if (claims.aud !== projectId) throw new HttpError(401, 'invalid_token', 'Wrong audience');
+  if (claims.iss !== `https://securetoken.google.com/${projectId}`) {
+    throw new HttpError(401, 'invalid_token', 'Wrong issuer');
+  }
+  if (!claims.sub) throw new HttpError(401, 'invalid_token', 'No subject');
+  return claims;
 }
 
-async function hashPassword(password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const bits = await pbkdf2(password, salt, 100_000);
-  return `pbkdf2$100000$${toB64(salt)}$${toB64(bits)}`;
+/** Firebase claims for a write that needs a good token; 401 when it is missing or bad. */
+async function requireClaims(request, env) {
+  const header = request.headers.get('authorization') ?? '';
+  if (!header.startsWith('Bearer ')) throw new HttpError(401, 'unauthorized', 'Sign in first');
+  return verifyIdToken(header.slice(7).trim(), env);
 }
 
-async function verifyPassword(password, stored) {
-  const [scheme, iterations, salt, hash] = String(stored).split('$');
-  if (scheme !== 'pbkdf2' || !salt || !hash) return false;
-  const bits = await pbkdf2(password, fromB64(salt), Number(iterations));
-  return toB64(bits) === hash;
-}
-
-async function sha256Hex(text) {
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text));
-  return toHex(digest);
-}
-
-async function createSession(env, userId) {
-  const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
-  const expires = new Date(Date.now() + 30 * 86_400_000).toISOString();
-  await run(
-    env,
-    'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)',
-    token,
-    userId,
-    now(),
-    expires
-  );
-  return token;
-}
-
-async function currentUser(request, env) {
+/** Firebase claims for this request, or null when no usable token was sent. */
+async function requestClaims(request, env) {
   const header = request.headers.get('authorization') ?? '';
   if (!header.startsWith('Bearer ')) return null;
   const token = header.slice(7).trim();
   if (!token) return null;
-  const row = await one(
-    env,
-    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token = ? AND s.expires_at > ?`,
-    token,
-    now()
+  try {
+    return await verifyIdToken(token, env);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === 503) throw err;
+    return null;
+  }
+}
+
+/** The D1 profile row for the caller's Firebase account, or null. */
+async function currentUser(request, env) {
+  const claims = await requestClaims(request, env);
+  if (!claims) return null;
+  return (
+    (await one(
+      env,
+      'SELECT * FROM users WHERE firebase_uid = ? OR id = ?',
+      claims.sub,
+      claims.sub
+    )) ?? null
   );
-  return row ?? null;
 }
 
 async function requireUser(request, env) {
   const user = await currentUser(request, env);
   if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
+  return user;
+}
+
+/**
+ * Like `requireUser`, but says plainly when the token is good and the account
+ * simply has no profile row yet: 404 `profile_missing`. The client signs out
+ * only on that answer, so a network or server fault never drops the session.
+ */
+async function requireProfileUser(request, env) {
+  const claims = await requestClaims(request, env);
+  if (!claims) throw new HttpError(401, 'unauthorized', 'Sign in first');
+  const user = await one(
+    env,
+    'SELECT * FROM users WHERE firebase_uid = ? OR id = ?',
+    claims.sub,
+    claims.sub
+  );
+  if (!user) throw new HttpError(404, 'profile_missing', 'This account has no profile yet');
   return user;
 }
 
@@ -329,73 +417,13 @@ async function health(_request, env) {
     keys: {
       db: Boolean(env.DB),
       files: Boolean(env.FILES),
-      email_provider: env.RESEND_API_KEY ? 'resend' : null,
-      email_sender: env.RESET_FROM ? 'custom' : env.RESEND_API_KEY ? 'resend_default' : null,
-      reset_codes_in_response: env.RESET_CODE_IN_RESPONSE === 'true',
+      firebase_project: Boolean(env.FIREBASE_PROJECT_ID),
     },
   });
 }
 
-async function register(request, env) {
-  const body = await request.json().catch(() => ({}));
-  const username = String(body.username ?? '').trim().toLowerCase();
-  const password = String(body.password ?? '');
-  if (!/^[a-z0-9._]{3,30}$/.test(username)) {
-    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
-  }
-  if (password.length < 8) {
-    throw new HttpError(400, 'weak_password', 'Passwords need at least 8 characters');
-  }
-  const email = normaliseEmail(body.email);
-  if (!email) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
-  const existing = await one(env, 'SELECT id FROM users WHERE username = ?', username);
-  if (existing) throw new HttpError(409, 'username_taken', 'That username is taken');
-  const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
-  if (emailOwner) throw new HttpError(409, 'email_taken', 'That email address already has an account');
-
-  const id = crypto.randomUUID();
-  await run(
-    env,
-    'INSERT INTO users (id, username, email, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?,?)',
-    id,
-    username,
-    email,
-    String(body.display_name ?? '').trim() || username,
-    String(body.bio ?? ''),
-    await hashPassword(password),
-    now()
-  );
-  const token = await createSession(env, id);
-  const user = await one(env, 'SELECT * FROM users WHERE id = ?', id);
-  return json({ token, user: mapUser(request, user) }, 201);
-}
-
-async function login(request, env) {
-  const body = await request.json().catch(() => ({}));
-  const identifier = String(body.identifier ?? body.username ?? '').trim().toLowerCase();
-  const password = String(body.password ?? '');
-  const user = await one(
-    env,
-    'SELECT * FROM users WHERE username = ? OR id = ?',
-    identifier,
-    identifier
-  );
-  if (!user || !(await verifyPassword(password, user.password_hash))) {
-    throw new HttpError(401, 'invalid_credentials', 'Wrong username or password');
-  }
-  const token = await createSession(env, user.id);
-  return json({ token, user: mapUser(request, user) });
-}
-
-async function logout(request, env) {
-  const header = request.headers.get('authorization') ?? '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  if (token) await run(env, 'DELETE FROM sessions WHERE token = ?', token);
-  return json({ ok: true });
-}
-
-const RESET_CODE_TTL_MS = 15 * 60_000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
 
 /** Lower-cased address, or null when the input is not a usable email. */
 function normaliseEmail(value) {
@@ -405,128 +433,129 @@ function normaliseEmail(value) {
 }
 
 /**
- * Sends the reset code with Resend (https://resend.com) over plain HTTP, which
- * is all a Worker needs. RESEND_API_KEY comes from Sites -> Secrets; RESET_FROM
- * defaults to Resend's onboarding sender, which only delivers to the address on
- * the Resend account until a domain is verified.
+ * Writes a new profile row.
+ *
+ * Two table layouts exist: an old database may still have the NOT NULL
+ * `password_hash` column, and a new one has no such column. The plain insert
+ * runs first. On an old table it fails with a `password_hash` error, and the
+ * same row is written again with an empty value for that column. Any other
+ * error (a taken username or email) passes straight through.
  */
-async function sendResetCodeEmail(env, { to, username, code }) {
-  const key = env.RESEND_API_KEY;
-  if (!key) return { sent: false, reason: 'not_configured' };
-
-  const text = `Hi @${username},\n\nYour Esogram password reset code is ${code}.\nIt expires in 15 minutes.\n\nIf you did not ask for a reset, you can ignore this email.`;
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      from: env.RESET_FROM || 'Esogram <onboarding@resend.dev>',
-      to: [to],
-      subject: `Your Esogram reset code is ${code}`,
-      text,
-      html: `<p>Hi @${username},</p><p>Your Esogram password reset code is <strong style="font-size:20px;letter-spacing:3px">${code}</strong>.</p><p>It expires in 15 minutes.</p><p>If you did not ask for a reset, you can ignore this email.</p>`,
-    }),
-  });
-
-  if (!response.ok) {
-    const detail = (await response.text().catch(() => '')).slice(0, 300);
-    console.error('resend_send_failed', response.status, detail);
-    return { sent: false, reason: 'provider_error' };
+async function insertUser(env, uid, username, email, displayName) {
+  const values = [uid, uid, username, email, displayName, ''];
+  try {
+    await run(
+      env,
+      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, created_at) VALUES (?,?,?,?,?,?,?)',
+      ...values,
+      now()
+    );
+  } catch (err) {
+    if (!String(err?.message ?? '').includes('password_hash')) throw err;
+    await run(
+      env,
+      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      ...values,
+      '',
+      now()
+    );
   }
-  return { sent: true };
 }
 
 /**
- * Starts a password reset. The identifier is a username or an email address,
- * and the answer never says whether an account matched, so the endpoint cannot
- * be used to enumerate them.
+ * Creates the D1 profile for a new Firebase account.
  *
- * The code goes out by email through Resend. Deployments without a
- * RESEND_API_KEY fail with 503 instead of pretending to send, except when
- * RESET_CODE_IN_RESPONSE=true (the preview build), which returns the code so the
- * screen can be exercised without mail delivery.
+ * Firebase owns the account: email, password and reset email. The Worker stores
+ * the username, display name and the Firebase user id (`claims.sub`) as
+ * `users.id`. A database made by the old D1 sign-in may still carry a
+ * `password_hash` column (D1 cannot always drop it); nothing reads it, and
+ * `insertUser` keeps it empty when it exists.
  */
-async function requestPasswordReset(request, env) {
+async function register(request, env) {
+  const claims = await requireClaims(request, env);
+
   const body = await request.json().catch(() => ({}));
-  const identifier = String(body.identifier ?? '').trim().toLowerCase();
-  if (!identifier) throw new HttpError(400, 'missing_identifier', 'Enter your email or username');
-
-  const preview = env.RESET_CODE_IN_RESPONSE === 'true';
-  const canEmail = Boolean(env.RESEND_API_KEY);
-  if (!preview && !canEmail) {
-    throw new HttpError(503, 'email_not_configured', 'Email delivery is not configured yet');
+  const username = String(body.username ?? '').trim().toLowerCase();
+  if (!USERNAME_PATTERN.test(username)) {
+    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
   }
+  const email = normaliseEmail(claims.email);
 
-  const user = await one(
+  const uid = String(claims.sub);
+  const mine = await one(
     env,
-    'SELECT id, username, email FROM users WHERE username = ? OR lower(email) = ?',
-    identifier,
-    identifier
+    'SELECT * FROM users WHERE id = ? OR firebase_uid = ?',
+    uid,
+    uid
   );
-  // Unknown accounts look the same as known ones to the caller.
-  if (!user) return json({ ok: true, delivery: preview ? 'none' : 'email' });
+  // Idempotent: a retry after a lost response returns the row it already made,
+  // so the app never has to delete a good account.
+  if (mine) return json({ user: mapUser(request, mine) });
 
-  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
-  const tokenHash = await sha256Hex(`${user.id}:${code}`);
-  const current = now();
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM password_resets WHERE user_id = ? AND used_at IS NULL').bind(user.id),
-    env.DB.prepare('DELETE FROM password_resets WHERE expires_at < ?').bind(current),
-    env.DB.prepare(
-      'INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?,?,?,?)'
-    ).bind(tokenHash, user.id, current, new Date(Date.now() + RESET_CODE_TTL_MS).toISOString()),
-  ]);
-
-  if (preview) return json({ ok: true, delivery: 'code', code });
-  if (!user.email) return json({ ok: true, delivery: 'none' });
-
-  const result = await sendResetCodeEmail(env, { to: user.email, username: user.username, code });
-  if (!result.sent) {
-    throw new HttpError(502, 'email_send_failed', 'The reset email could not be sent');
+  const taken = await one(env, 'SELECT id FROM users WHERE username = ?', username);
+  if (taken) throw new HttpError(409, 'username_taken', 'That username is taken');
+  if (email) {
+    const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
+    if (emailOwner) {
+      throw new HttpError(409, 'email_taken', 'That email address already has an account');
+    }
   }
-  return json({ ok: true, delivery: 'email' });
+
+  const displayName = String(body.display_name ?? '').trim() || username;
+  await insertUser(env, uid, username, email, displayName);
+  const user = await one(env, 'SELECT * FROM users WHERE id = ?', uid);
+  return json({ user: mapUser(request, user) }, 201);
 }
 
-/** Redeems a reset code, replaces the password and starts a fresh session. */
-async function completePasswordReset(request, env) {
-  const body = await request.json().catch(() => ({}));
-  const identifier = String(body.identifier ?? '').trim().toLowerCase();
-  const code = String(body.code ?? '').trim();
-  const password = String(body.password ?? '');
+/**
+ * Links an old D1 account to the caller's Firebase account.
+ *
+ * Ownership is shown by the Firebase email: it must be verified, and the old
+ * row must carry that same address. The row keeps its id, so every post,
+ * follow, like and message stays attached, and `firebase_uid` points it at the
+ * Firebase account. No password is involved anywhere.
+ */
+async function linkAccount(request, env) {
+  const claims = await requireClaims(request, env);
+  const uid = String(claims.sub);
 
-  if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'invalid_code', 'Enter the 6-digit code');
-  if (password.length < 8) {
-    throw new HttpError(400, 'weak_password', 'Passwords need at least 8 characters');
+  const email = normaliseEmail(claims.email);
+  if (!email) throw new HttpError(400, 'missing_email', 'This sign-in has no email address');
+  if (claims.email_verified !== true) {
+    throw new HttpError(403, 'email_not_verified', 'Verify your email address first');
   }
 
-  const user = await one(
+  const body = await request.json().catch(() => ({}));
+  const username = String(body.username ?? '').trim().toLowerCase();
+  if (!username) throw new HttpError(400, 'missing_fields', 'Enter your old username');
+
+  const legacy = await one(env, 'SELECT * FROM users WHERE username = ?', username);
+  if (!legacy) throw new HttpError(404, 'not_found', 'No account with that username');
+  if (legacy.firebase_uid === uid) return json({ user: mapUser(request, legacy) });
+  if (legacy.firebase_uid) {
+    throw new HttpError(409, 'already_linked', 'That old account is already linked');
+  }
+  if (normaliseEmail(legacy.email) !== email) {
+    throw new HttpError(403, 'email_mismatch', 'That username does not use this email address');
+  }
+
+  const mine = await one(
     env,
-    'SELECT id, username FROM users WHERE username = ? OR lower(email) = ?',
-    identifier,
-    identifier
+    'SELECT id FROM users WHERE id = ? OR firebase_uid = ?',
+    uid,
+    uid
   );
-  if (!user) throw new HttpError(400, 'invalid_code', 'That code does not match');
+  if (mine) {
+    throw new HttpError(409, 'already_registered', 'This sign-in already has a profile');
+  }
 
-  const tokenHash = await sha256Hex(`${user.id}:${code}`);
-  const reset = await one(
-    env,
-    'SELECT user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?',
-    tokenHash,
-    now()
-  );
-  if (!reset) throw new HttpError(400, 'invalid_code', 'That code is wrong or has expired');
-
-  await run(env, 'UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(password), user.id);
-  await run(env, 'UPDATE password_resets SET used_at = ? WHERE token_hash = ?', now(), tokenHash);
-  // Old sessions are revoked: a reset means "sign everyone out".
-  await run(env, 'DELETE FROM sessions WHERE user_id = ?', user.id);
-
-  const token = await createSession(env, user.id);
-  const fresh = await one(env, 'SELECT * FROM users WHERE id = ?', user.id);
-  return json({ ok: true, token, user: mapUser(request, fresh) });
+  await run(env, 'UPDATE users SET firebase_uid = ? WHERE id = ?', uid, legacy.id);
+  const linked = await one(env, 'SELECT * FROM users WHERE id = ?', legacy.id);
+  return json({ user: mapUser(request, linked) });
 }
 
 async function me(request, env) {
-  const user = await requireUser(request, env);
+  const user = await requireProfileUser(request, env);
   const profile = await profilePayload(request, env, user.id, user.id);
   // The email address is private: it is only attached to the viewer's own account.
   return json({ user: { ...profile, email: user.email ?? null } });
@@ -536,22 +565,19 @@ async function updateMe(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
 
-  let email = null;
+  // Firebase owns the email address: a change here would drift from the
+  // account that signs in, so the Worker refuses it.
   if (body.email !== undefined) {
-    email = normaliseEmail(body.email);
-    if (!email) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
-    const owner = await one(env, 'SELECT id FROM users WHERE lower(email) = ? AND id != ?', email, user.id);
-    if (owner) throw new HttpError(409, 'email_taken', 'That email address already has an account');
+    throw new HttpError(400, 'email_managed', 'The email address is managed by Firebase');
   }
 
   await run(
     env,
-    'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), is_private = COALESCE(?, is_private), email = COALESCE(?, email) WHERE id = ?',
+    'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), is_private = COALESCE(?, is_private) WHERE id = ?',
     body.display_name ?? null,
     body.bio ?? null,
     body.website ?? null,
     body.is_private === undefined ? null : body.is_private ? 1 : 0,
-    email,
     user.id
   );
   const profile = await profilePayload(request, env, user.id, user.id);
@@ -1161,10 +1187,7 @@ async function savePushToken(request, env) {
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
   ['POST', /^\/api\/auth\/register$/, register],
-  ['POST', /^\/api\/auth\/login$/, login],
-  ['POST', /^\/api\/auth\/logout$/, logout],
-  ['POST', /^\/api\/auth\/password-reset\/request$/, requestPasswordReset],
-  ['POST', /^\/api\/auth\/password-reset\/complete$/, completePasswordReset],
+  ['POST', /^\/api\/auth\/link$/, linkAccount],
   ['GET', /^\/api\/me$/, me],
   ['PATCH', /^\/api\/me$/, updateMe],
   ['POST', /^\/api\/me\/avatar$/, setAvatar],

@@ -8,6 +8,7 @@
  * back. Safe to run twice: existing accounts are logged into instead.
  */
 import { readFile } from 'node:fs/promises';
+import { firebaseToken } from './firebase-auth.mjs';
 
 const BASE = (process.argv[2] ?? process.env.API_BASE ?? '').replace(/\/+$/, '');
 if (!BASE) {
@@ -45,15 +46,18 @@ async function call(path, { method = 'GET', token, body, form } = {}) {
 }
 
 async function ensureUser(username, password, displayName) {
+  const token = await firebaseToken(`${username}@esogram.test`, password);
   try {
     const created = await call('/api/auth/register', {
       method: 'POST',
-      body: { username, password, display_name: displayName, email: `${username}@esogram.test` },
+      token,
+      body: { username, display_name: displayName },
     });
-    return created;
+    return { token, user: created.user };
   } catch (err) {
     if (!String(err.message).includes('409')) throw err;
-    return call('/api/auth/login', { method: 'POST', body: { identifier: username, password } });
+    const me = await call('/api/me', { token });
+    return { token, user: me.user };
   }
 }
 
@@ -200,7 +204,7 @@ async function main() {
 
   const me = await call('/api/me', { token: demo.token });
   log('me', `${me.user.username} posts=${me.user.post_count} followers=${me.user.follower_count}`);
-  log('login check', 'demo / demo12345');
+  log('login check', 'demo@esogram.test / demo12345');
 
   console.log('\nSEED_OK');
 }

@@ -13,6 +13,8 @@ This project focuses on recreating the core UI and basic user flow of Instagram.
 ## 🛠 Tech Stack
 - Expo
 - React Native
+- Firebase Authentication (accounts and password reset)
+- Cloudflare Worker + D1 + R2 (all data and media)
 - JavaScript (JSX)
 - StyleSheet (CSS)
 

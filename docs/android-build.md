@@ -104,11 +104,15 @@ Apk checks from the CI run (all success):
 
 The `apkcheck` account and its test post from this run are still in the D1 database.
 
+The `/api/auth/*` rows above describe the build before the move to Firebase Authentication.
+Sign-in, sign-up and password reset no longer touch D1 passwords; see docs/api-contract.md →
+"Auth".
+
 ## Remaining blockers
 
-1. **Password reset email.** `RESEND_API_KEY` is set on the Worker, but the sender is
-   Resend's `onboarding@resend.dev`, which only delivers to the Resend account owner. Set
-   `RESET_FROM` to a verified-domain sender.
+1. **Firebase sign-in is not wired to a project yet.** Authentication moved from D1 passwords
+   to Firebase; the app needs the `EXPO_PUBLIC_FIREBASE_*` values and the Worker needs the
+   `FIREBASE_PROJECT_ID` secret. Until then the login screen says sign-in is not set up.
 2. **No seed data.** The Worker answers `posts: []` and `users: []` because D1 `Esogram` is
    empty apart from the check account. Register accounts or seed it.
 3. **EAS not linked.** `extra.eas.projectId` is absent because no Expo account was used. Run

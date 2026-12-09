@@ -18,14 +18,10 @@ import {
 import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import {
-  ApiError,
-  completePasswordReset,
-  isApiConfigured,
-  requestPasswordReset,
-} from '@/lib/api';
+import { isApiConfigured, sendPasswordReset } from '@/lib/api';
+import { isFirebaseConfigured } from '@/lib/config';
 
-const CODE_PATTERN = /^\d{6}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const Forgotpassword = () => {
   const [fontsLoaded, fontError] = useFonts({
@@ -37,93 +33,44 @@ const Forgotpassword = () => {
 
   const { t } = useLanguage();
 
-  const [step, setStep] = useState('request');
-  const [identifier, setIdentifier] = useState('');
-  const [code, setCode] = useState('');
-  const [password, setPassword] = useState('');
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-  const [info, setInfo] = useState('');
+  const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
+  // Firebase sends the reset link itself, so this screen only asks for the
+  // address. The user sets the new password on the Firebase page.
   const handleRequest = async () => {
     if (busy) return;
     setError('');
-    setInfo('');
+    setNotice('');
 
-    const handle = identifier.trim().toLowerCase();
-    if (!handle) {
+    const address = email.trim().toLowerCase();
+    if (!address) {
       setError(t.forgotPassword.missingIdentifier);
       return;
     }
-    if (handle.includes('@') && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(handle)) {
+    if (!EMAIL_PATTERN.test(address)) {
       setError(t.forgotPassword.invalidEmail);
       return;
     }
 
-    // Offline preview: there is no Worker to create a code.
+    // Offline preview: no Worker and no Firebase, so nothing is sent.
     if (!isApiConfigured) {
-      setIdentifier(handle);
-      setInfo(t.forgotPassword.sent);
-      setStep('complete');
+      setNotice(t.forgotPassword.sent);
+      return;
+    }
+    if (!isFirebaseConfigured) {
+      setError(t.login.notConfigured);
       return;
     }
 
     setBusy(true);
     try {
-      const result = await requestPasswordReset(handle);
-      setIdentifier(handle);
-      if (result.code) {
-        setCode(result.code);
-        setInfo(t.forgotPassword.previewCodeLabel);
-      } else if (result.delivery === 'email') {
-        setInfo(t.forgotPassword.emailSent);
-      } else {
-        setInfo(t.forgotPassword.noEmailOnFile);
-      }
-      setStep('complete');
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'email_not_configured') {
-        setError(t.forgotPassword.emailNotConfigured);
-      } else if (err instanceof ApiError && err.code === 'email_send_failed') {
-        setError(t.forgotPassword.emailSendFailed);
-      } else {
-        setError(t.forgotPassword.failed);
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleComplete = async () => {
-    if (busy) return;
-    setError('');
-
-    if (!CODE_PATTERN.test(code.trim())) {
-      setError(t.forgotPassword.codeInvalid);
-      return;
-    }
-    if (password.length < 8) {
-      setError(t.forgotPassword.weakPassword);
-      return;
-    }
-    if (!isApiConfigured) {
-      router.replace('/home');
-      return;
-    }
-
-    setBusy(true);
-    try {
-      await completePasswordReset(identifier, code.trim(), password);
-      router.replace('/home');
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 400) {
-        setError(t.forgotPassword.codeInvalid);
-      } else if (err instanceof ApiError && err.status === 401) {
-        setError(t.forgotPassword.codeInvalid);
-      } else {
-        setError(t.forgotPassword.failed);
-      }
+      await sendPasswordReset(address);
+      setNotice(t.forgotPassword.sent);
+    } catch {
+      setError(t.forgotPassword.failed);
     } finally {
       setBusy(false);
     }
@@ -179,127 +126,58 @@ const Forgotpassword = () => {
           {t.forgotPassword.title}
         </Text>
 
-        {step === 'request' ? (
-          <View>
-            <Text style={{ fontFamily: 'Roboto_400Regular', marginTop: 15 }}>
-              {t.forgotPassword.promptEmail}
-            </Text>
-            <TouchableOpacity onPress={() => setNotice(t.forgotPassword.cantResetNotice)}>
-              <Text style={{ fontFamily: 'Roboto_500Medium', color: '#3879e2ff', marginTop: 2 }}>
-                {t.forgotPassword.cantReset}
+        <Text style={{ fontFamily: 'Roboto_400Regular', marginTop: 15 }}>
+          {t.forgotPassword.promptEmail}
+        </Text>
+        <TouchableOpacity onPress={() => setNotice(t.forgotPassword.cantResetNotice)}>
+          <Text style={{ fontFamily: 'Roboto_500Medium', color: '#3879e2ff', marginTop: 2 }}>
+            {t.forgotPassword.cantReset}
+          </Text>
+        </TouchableOpacity>
+
+        <TextInput
+          placeholder={t.forgotPassword.identifierPlaceholder}
+          value={email}
+          onChangeText={setEmail}
+          keyboardType="email-address"
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={inputStyle}
+        />
+
+        <TouchableOpacity onPress={handleRequest} disabled={busy}>
+          <View style={primaryButton}>
+            {busy ? (
+              <ActivityIndicator color="#ffffff" />
+            ) : (
+              <Text style={{ color: '#ffffff', fontFamily: 'Roboto_500Medium' }}>
+                {t.forgotPassword.submit}
               </Text>
-            </TouchableOpacity>
-
-            <TextInput
-              placeholder={t.forgotPassword.identifierPlaceholder}
-              value={identifier}
-              onChangeText={setIdentifier}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={inputStyle}
-            />
-
-            <TouchableOpacity onPress={handleRequest} disabled={busy}>
-              <View style={primaryButton}>
-                {busy ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={{ color: '#ffffff', fontFamily: 'Roboto_500Medium' }}>
-                    {t.forgotPassword.submit}
-                  </Text>
-                )}
-              </View>
-            </TouchableOpacity>
-
-            <Text
-              style={{
-                textAlign: 'center',
-                marginVertical: 20,
-                fontFamily: 'Roboto_400Regular',
-                color: '#808080',
-              }}>
-              ────────────── {t.forgotPassword.or} ───────────────
-            </Text>
-            <TouchableOpacity
-              onPress={() => setNotice(t.forgotPassword.facebookNotice)}
-              style={{
-                backgroundColor: '#ffffff',
-                alignItems: 'center',
-                borderColor: '#c4c4c4ff',
-                borderWidth: 1,
-                paddingVertical: 7,
-                borderRadius: 35,
-              }}>
-              <Text style={{ fontFamily: 'Roboto_500Medium' }}>
-                {t.forgotPassword.facebook}
-              </Text>
-            </TouchableOpacity>
+            )}
           </View>
-        ) : (
-          <View>
-            <Text style={{ fontFamily: 'Roboto_400Regular', marginTop: 15 }}>{info}</Text>
-            {code ? (
-              <Text
-                style={{
-                  fontFamily: 'Roboto_600SemiBold',
-                  fontSize: 24,
-                  letterSpacing: 6,
-                  marginTop: 10,
-                  color: '#3879e2ff',
-                }}>
-                {code}
-              </Text>
-            ) : null}
+        </TouchableOpacity>
 
-            <TextInput
-              placeholder={t.forgotPassword.codePlaceholder}
-              value={code}
-              onChangeText={setCode}
-              keyboardType="number-pad"
-              maxLength={6}
-              style={inputStyle}
-            />
-            <TextInput
-              placeholder={t.forgotPassword.newPasswordPlaceholder}
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={inputStyle}
-            />
-
-            <TouchableOpacity onPress={handleComplete} disabled={busy}>
-              <View style={primaryButton}>
-                {busy ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={{ color: '#ffffff', fontFamily: 'Roboto_500Medium' }}>
-                    {t.forgotPassword.submitCode}
-                  </Text>
-                )}
-              </View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => {
-                setStep('request');
-                setCode('');
-                setPassword('');
-                setInfo('');
-                setError('');
-              }}>
-              <Text
-                style={{
-                  fontFamily: 'Roboto_500Medium',
-                  textAlign: 'center',
-                  marginTop: 14,
-                }}>
-                {t.forgotPassword.startOver}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
+        <Text
+          style={{
+            textAlign: 'center',
+            marginVertical: 20,
+            fontFamily: 'Roboto_400Regular',
+            color: '#808080',
+          }}>
+          ────────────── {t.forgotPassword.or} ───────────────
+        </Text>
+        <TouchableOpacity
+          onPress={() => setNotice(t.forgotPassword.facebookNotice)}
+          style={{
+            backgroundColor: '#ffffff',
+            alignItems: 'center',
+            borderColor: '#c4c4c4ff',
+            borderWidth: 1,
+            paddingVertical: 7,
+            borderRadius: 35,
+          }}>
+          <Text style={{ fontFamily: 'Roboto_500Medium' }}>{t.forgotPassword.facebook}</Text>
+        </TouchableOpacity>
 
         {error !== '' ? (
           <Text
@@ -324,6 +202,12 @@ const Forgotpassword = () => {
             {notice}
           </Text>
         ) : null}
+
+        <TouchableOpacity onPress={() => router.replace('/')}>
+          <Text style={{ fontFamily: 'Roboto_500Medium', textAlign: 'center', marginTop: 18 }}>
+            {t.forgotPassword.startOver}
+          </Text>
+        </TouchableOpacity>
       </View>
     </View>
   );

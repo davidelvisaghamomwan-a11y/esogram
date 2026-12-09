@@ -6,7 +6,16 @@
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
 import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
-import { loadSession, saveSession } from './session';
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from 'firebase/auth';
+import { auth } from './firebase';
+import { loadSession } from './session';
 import {
   MOCK_COMMENTS,
   MOCK_EXPLORE,
@@ -76,101 +85,196 @@ export function mediaUrl(key: string | null | undefined): string {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Auth                                                                       */
+/* Auth — Firebase Authentication; the Worker verifies the Firebase ID token  */
 /* -------------------------------------------------------------------------- */
 
-type AuthResponse = { token: string; user: UserRow };
+type AuthResponse = { user: UserRow };
 
-/** Signs in against the Worker and stores the returned session token. */
-export async function signIn(identifier: string, password: string): Promise<UserProfile> {
-  if (!isApiConfigured) {
-    throw new ApiError('No API configured', 503);
+/** Turns a Firebase error into the status/code the screens already handle. */
+function firebaseError(err: unknown): ApiError {
+  const code = (err as { code?: string })?.code ?? '';
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/invalid-email':
+    case 'auth/user-disabled':
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+      return new ApiError('Wrong email or password', 401, code);
+    case 'auth/email-already-in-use':
+      return new ApiError('That email address already has an account', 409, code);
+    case 'auth/weak-password':
+      return new ApiError('Passwords need at least 8 characters', 400, code);
+    case 'auth/too-many-requests':
+      return new ApiError('Too many tries. Wait a moment.', 429, code);
+    case 'auth/network-request-failed':
+      return new ApiError('Could not reach Firebase', 503, code);
+    case 'auth/operation-not-allowed':
+    case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+      return new ApiError('Email sign-in is off in the Firebase project', 503, code);
+    default:
+      return new ApiError(
+        (err as Error)?.message || 'Sign-in failed',
+        502,
+        code || 'auth_failed'
+      );
   }
-  const data = await apiRequest<AuthResponse>('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ identifier, password }),
-  });
-  await saveSession(data.token);
-  return mapProfile(data.user);
 }
 
-/** Creates an account and signs in. */
+/** The Firebase auth instance, or a clear error when sign-in is not set up. */
+function authInstance() {
+  if (!isApiConfigured) throw new ApiError('No API configured', 503, 'no_api');
+  if (!auth) throw new ApiError('Firebase is not configured', 503, 'firebase_not_configured');
+  return auth;
+}
+
+/** Signs in with email and password, then loads the profile from the Worker. */
+export async function signIn(email: string, password: string): Promise<UserProfile> {
+  const instance = authInstance();
+  try {
+    await signInWithEmailAndPassword(instance, email.trim(), password);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+  try {
+    const data = await apiRequest<AuthResponse>('/api/me');
+    return mapProfile(data.user);
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'profile_missing') {
+      // No profile row for this Firebase account. Keep the Firebase session:
+      // `linkAccount` needs its ID token, and the login screen offers that step.
+      throw new ApiError('This account has no profile yet', 404, 'profile_missing');
+    }
+    if (err instanceof ApiError && err.status === 401) {
+      // Firebase accepted the password but the Worker refused the token: that is
+      // a server setup problem, so do not tell the user the password is wrong.
+      throw new ApiError('The server did not accept the sign-in token', 502, 'token_rejected');
+    }
+    // Network or server fault: keep the Firebase session so a retry works.
+    throw err;
+  }
+}
+
+/** Creates the Firebase account, then registers the profile row in D1. */
 export async function signUp(
   username: string,
   password: string,
   displayName: string | undefined,
   email: string
 ): Promise<UserProfile> {
-  if (!isApiConfigured) {
-    throw new ApiError('No API configured', 503);
+  const instance = authInstance();
+  let credential;
+  try {
+    credential = await createUserWithEmailAndPassword(instance, email.trim(), password);
+  } catch (err) {
+    throw firebaseError(err);
   }
-  const data = await apiRequest<AuthResponse>('/api/auth/register', {
-    method: 'POST',
-    body: JSON.stringify({
-      username,
-      password,
-      email,
-      display_name: displayName ?? username,
-    }),
-  });
-  await saveSession(data.token);
-  return mapProfile(data.user);
-}
-
-export type PasswordResetRequest = {
-  ok: boolean;
-  delivery: 'none' | 'code' | 'email';
-  /** Only present when the deployment allows returning codes (preview). */
-  code?: string;
-};
-
-/** Asks the Worker for a reset code. Answers the same for unknown usernames. */
-export async function requestPasswordReset(identifier: string): Promise<PasswordResetRequest> {
-  if (!isApiConfigured) throw new ApiError('No API configured', 503);
-  return apiRequest<PasswordResetRequest>('/api/auth/password-reset/request', {
-    method: 'POST',
-    body: JSON.stringify({ identifier }),
-  });
-}
-
-/** Redeems a reset code, sets the new password and keeps the user signed in. */
-export async function completePasswordReset(
-  identifier: string,
-  code: string,
-  password: string
-): Promise<UserProfile> {
-  if (!isApiConfigured) throw new ApiError('No API configured', 503);
-  const data = await apiRequest<AuthResponse>('/api/auth/password-reset/complete', {
-    method: 'POST',
-    body: JSON.stringify({ identifier, code, password }),
-  });
-  await saveSession(data.token);
-  return mapProfile(data.user);
-}
-
-/** Revokes the server session and clears the local token. */
-export async function signOut(): Promise<void> {
-  if (isApiConfigured) {
-    try {
-      await apiRequest('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // A failed revoke must not keep the user signed in locally.
+  try {
+    if (displayName) await updateProfile(credential.user, { displayName });
+    // Old D1 accounts are linked by email, so a verified address is useful from
+    // the start. A failure here must not stop the sign-up itself.
+    await sendEmailVerification(credential.user).catch(() => {});
+    const data = await apiRequest<AuthResponse>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, display_name: displayName ?? username }),
+    });
+    return mapProfile(data.user);
+  } catch (err) {
+    // A retry after a lost response finds the row already there: that is success.
+    if (err instanceof ApiError && err.code === 'already_registered') {
+      const existing = await apiRequest<AuthResponse>('/api/me');
+      return mapProfile(existing.user);
     }
+    // Free the email address when the Worker clearly refused (4xx, no row written),
+    // except `email_taken`: that row belongs to an old account the user can still
+    // link, so the Firebase account must stay for the link step. Network and 5xx
+    // faults also keep it, because the row may already exist.
+    if (
+      err instanceof ApiError &&
+      err.status >= 400 &&
+      err.status < 500 &&
+      err.code !== 'email_taken'
+    ) {
+      await credential.user.delete().catch(async () => {
+        await firebaseSignOut(instance).catch(() => {});
+      });
+    }
+    throw err;
   }
-  await saveSession(null);
+}
+
+/**
+ * Links an old D1 account to the signed-in Firebase account. Ownership is shown
+ * by the verified email on the Firebase account; the row keeps its id.
+ */
+export async function linkAccount(username: string): Promise<UserProfile> {
+  const instance = authInstance();
+  if (!instance.currentUser) {
+    throw new ApiError('Sign in again first', 401, 'sign_in_required');
+  }
+  const data = await apiRequest<AuthResponse>('/api/auth/link', {
+    method: 'POST',
+    body: JSON.stringify({ username }),
+  });
+  return mapProfile(data.user);
+}
+
+/** True when the signed-in Firebase account has a verified email address. */
+export function isEmailVerified(): boolean {
+  return Boolean(auth?.currentUser?.emailVerified);
+}
+
+/** Sends the Firebase "verify your email" message to the signed-in account. */
+export async function sendVerificationEmail(): Promise<void> {
+  const instance = authInstance();
+  const user = instance.currentUser;
+  if (!user) throw new ApiError('Sign in again first', 401, 'sign_in_required');
+  try {
+    await sendEmailVerification(user);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Re-reads the Firebase user, so `emailVerified` reflects the clicked link. */
+export async function refreshEmailVerified(): Promise<boolean> {
+  const user = auth?.currentUser;
+  if (!user) return false;
+  await user.reload().catch(() => {});
+  return isEmailVerified();
+}
+
+/** Sends the Firebase reset email. Unknown addresses get the same answer. */
+export async function sendPasswordReset(email: string): Promise<void> {
+  const instance = authInstance();
+  try {
+    await firebaseSendPasswordResetEmail(instance, email.trim());
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'auth/user-not-found') return;
+    throw firebaseError(err);
+  }
+}
+
+/** Signs out of Firebase. The Worker keeps no session to revoke. */
+export async function signOut(): Promise<void> {
+  if (!auth) return;
+  await firebaseSignOut(auth).catch(() => {});
 }
 
 /** The signed-in profile, or null when nobody is signed in. */
 export async function fetchSessionUser(): Promise<UserProfile | null> {
   if (!isApiConfigured) return MOCK_PROFILE;
-  const token = await loadSession();
-  if (!token) return null;
+  if (!auth?.currentUser) return null;
   try {
     const data = await apiRequest<{ user: UserRow }>('/api/me');
     return mapProfile(data.user);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) await saveSession(null);
-    return null;
+    // Only "nobody usable is signed in" means null: no accepted token (401) or
+    // no profile row (404 profile_missing). Network and server faults are real
+    // errors, so the caller can tell the user instead of hiding it.
+    if (err instanceof ApiError && (err.status === 401 || err.code === 'profile_missing')) {
+      return null;
+    }
+    throw err;
   }
 }
 

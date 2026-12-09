@@ -5,13 +5,15 @@
 
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
+  -- Firebase uid that owns this row. New accounts store it in `id` as well;
+  -- old rows get it from scripts/link-account.mjs and keep their own id.
+  firebase_uid TEXT,
   username TEXT UNIQUE NOT NULL,
   email TEXT,
   display_name TEXT,
   bio TEXT,
   website TEXT,
   avatar_key TEXT,
-  password_hash TEXT NOT NULL,
   is_private INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
@@ -20,23 +22,15 @@ CREATE TABLE IF NOT EXISTS users (
 --   ALTER TABLE users ADD COLUMN email TEXT;
 -- The Worker does that migration itself on first request (ensureSchema in src/index.js).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase ON users (firebase_uid);
 
-CREATE TABLE IF NOT EXISTS password_resets (
-  token_hash TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  used_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  token TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL
-);
+-- Removed with the move to Firebase Authentication: the `password_resets`,
+-- `sessions` and `link_attempts` tables. The Worker drops them on its next
+-- request (`DROP TABLE IF EXISTS` in ensureSchema).
+--
+-- A `users` table made earlier may still carry a `password_hash` column, because
+-- D1 cannot always drop a column. Nothing reads it: the Worker tries the drop
+-- once and, when the column is still there, writes '' into it for new rows.
 
 CREATE TABLE IF NOT EXISTS follows (
   follower_id TEXT NOT NULL,

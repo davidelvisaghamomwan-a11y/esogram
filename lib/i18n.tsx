@@ -25,6 +25,19 @@ export type Strings = {
     missing: string;
     wrong: string;
     failed: string;
+    noProfile: string;
+    notConfigured: string;
+    linkUsername: string;
+    linkAction: string;
+    linkCancel: string;
+    linkMissing: string;
+    linkWrong: string;
+    linkAlready: string;
+    linkEmailMismatch: string;
+    linkVerifyNeeded: string;
+    linkVerifySend: string;
+    linkVerifyDone: string;
+    linkVerifySent: string;
   };
   createAccount: {
     title: string;
@@ -48,25 +61,14 @@ export type Strings = {
     promptEmail: string;
     cantReset: string;
     cantResetNotice: string;
-    emailPlaceholder: string;
     submit: string;
     sent: string;
     or: string;
     facebook: string;
     facebookNotice: string;
     identifierPlaceholder: string;
-    codePlaceholder: string;
-    newPasswordPlaceholder: string;
-    emailSent: string;
-    noEmailOnFile: string;
-    emailNotConfigured: string;
-    emailSendFailed: string;
     invalidEmail: string;
-    previewCodeLabel: string;
-    submitCode: string;
     startOver: string;
-    codeInvalid: string;
-    weakPassword: string;
     failed: string;
     missingIdentifier: string;
   };
@@ -90,6 +92,7 @@ export type Strings = {
     followingLabel: string;
     message: string;
     saved: string;
+    signOut: string;
   };
   comments: {
     title: string;
@@ -134,14 +137,27 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     login: {
       menuTitle: 'Choose your language',
       changeLanguage: 'Change language',
-      username: 'Username, email or mobile number',
+      username: 'Email address',
       password: 'Password',
       submit: 'Log in',
       forgot: 'Forgot Password?',
       create: 'Create new account',
-      missing: 'Enter your username and password.',
-      wrong: 'Wrong username or password.',
+      missing: 'Enter your email address and password.',
+      wrong: 'Wrong email or password.',
       failed: 'Could not reach the server. Try again.',
+      noProfile: 'This email already has a sign-in account, but no profile yet. Link your old account, or sign in again.',
+      notConfigured: 'Sign-in is not set up in this build yet.',
+      linkUsername: 'Old username',
+      linkAction: 'Link old account',
+      linkCancel: 'Not now',
+      linkMissing: 'Enter your old username.',
+      linkWrong: 'No old account with that username.',
+      linkAlready: 'That old account is linked to another sign-in.',
+      linkEmailMismatch: 'That username does not use this email address.',
+      linkVerifyNeeded: 'Verify your email address first. Then you can link your old account.',
+      linkVerifySend: 'Send verification link',
+      linkVerifyDone: 'I verified my email',
+      linkVerifySent: 'Link sent. Open it, then press "I verified my email".',
     },
     createAccount: {
       title: 'Create your account',
@@ -157,33 +173,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Enter a valid email address.',
       weakPassword: 'Passwords need at least 8 characters.',
       usernameTaken: 'That username is taken.',
-      emailTaken: 'That email address already has an account.',
+      emailTaken: 'That email address already has an account. Sign in to it instead.',
       failed: 'Could not create the account. Try again.',
     },
     forgotPassword: {
       title: 'Find your account',
-      promptEmail: 'Enter the email address or username on your account.',
+      promptEmail: 'Enter the email address on your account.',
       cantReset: "Can't reset your password?",
       cantResetNotice: 'If you cannot reset your password here, contact support.',
-      emailPlaceholder: 'Email address or username',
       submit: 'Continue',
-      sent: 'If an account matches, we sent password reset instructions.',
+      sent: 'If an account matches, we sent an email with a link to set a new password.',
       or: 'OR',
       facebook: 'ⓕ︎ Log in with Facebook',
       facebookNotice: 'Facebook login is not connected yet.',
-      identifierPlaceholder: 'Email or username',
-      codePlaceholder: '6-digit code',
-      newPasswordPlaceholder: 'New password (at least 8 characters)',
-      emailSent: 'If that account has an email address, a 6-digit code is on its way to it.',
-      noEmailOnFile: 'That account has no email address yet, so no code could be sent.',
-      emailNotConfigured: 'Email delivery is not set up on this server yet.',
-      emailSendFailed: 'The email could not be sent. Try again in a moment.',
+      identifierPlaceholder: 'Email address',
       invalidEmail: 'Enter a valid email address.',
-      previewCodeLabel: 'Preview build: the code is shown here because email delivery is not set up yet.',
-      submitCode: 'Set new password',
       startOver: 'Use a different account',
-      codeInvalid: 'That code is wrong or has expired.',
-      weakPassword: 'Passwords need at least 8 characters.',
       failed: 'Could not reach the server. Try again.',
       missingIdentifier: 'Enter your username.',
     },
@@ -207,6 +212,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       followingLabel: 'Following',
       message: 'Message',
       saved: 'Saved',
+      signOut: 'Log out',
     },
     comments: {
       title: 'Comments',
@@ -249,14 +255,27 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     login: {
       menuTitle: 'Elige tu idioma',
       changeLanguage: 'Cambiar idioma',
-      username: 'Usuario, correo o número de móvil',
+      username: 'Correo electrónico',
       password: 'Contraseña',
       submit: 'Iniciar sesión',
       forgot: '¿Olvidaste tu contraseña?',
       create: 'Crear cuenta nueva',
-      missing: 'Escribe tu usuario y contraseña.',
-      wrong: 'Usuario o contraseña incorrectos.',
+      missing: 'Escribe tu correo y tu contraseña.',
+      wrong: 'Correo o contraseña incorrectos.',
       failed: 'No se pudo conectar con el servidor. Inténtalo de nuevo.',
+      noProfile: 'Este correo ya tiene una cuenta de acceso, pero aún no tiene perfil. Vincula tu cuenta antigua o vuelve a iniciar sesión.',
+      notConfigured: 'El inicio de sesión aún no está configurado en esta versión.',
+      linkUsername: 'Usuario antiguo',
+      linkAction: 'Vincular cuenta antigua',
+      linkCancel: 'Ahora no',
+      linkMissing: 'Escribe tu usuario antiguo.',
+      linkWrong: 'No hay ninguna cuenta antigua con ese usuario.',
+      linkAlready: 'Esa cuenta antigua ya está vinculada a otro acceso.',
+      linkEmailMismatch: 'Ese usuario no usa este correo electrónico.',
+      linkVerifyNeeded: 'Primero verifica tu correo electrónico. Después podrás vincular tu cuenta antigua.',
+      linkVerifySend: 'Enviar enlace de verificación',
+      linkVerifyDone: 'Ya verifiqué mi correo',
+      linkVerifySent: 'Enlace enviado. Ábrelo y pulsa "Ya verifiqué mi correo".',
     },
     createAccount: {
       title: 'Crea tu cuenta',
@@ -272,33 +291,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Escribe un correo válido.',
       weakPassword: 'La contraseña necesita al menos 8 caracteres.',
       usernameTaken: 'Ese usuario ya está en uso.',
-      emailTaken: 'Ese correo ya tiene una cuenta.',
+      emailTaken: 'Ese correo ya tiene una cuenta. Inicia sesión con ella.',
       failed: 'No se pudo crear la cuenta. Inténtalo de nuevo.',
     },
     forgotPassword: {
       title: 'Encuentra tu cuenta',
-      promptEmail: 'Escribe el correo o el usuario de tu cuenta.',
+      promptEmail: 'Escribe el correo de tu cuenta.',
       cantReset: '¿No puedes restablecer tu contraseña?',
       cantResetNotice: 'Si no puedes restablecer tu contraseña aquí, contacta con soporte.',
-      emailPlaceholder: 'Correo o usuario',
       submit: 'Continuar',
-      sent: 'Si existe una cuenta, enviamos instrucciones para restablecer la contraseña.',
+      sent: 'Si existe una cuenta, enviamos un correo con un enlace para crear una contraseña nueva.',
       or: 'O',
       facebook: 'ⓕ︎ Iniciar sesión con Facebook',
       facebookNotice: 'El inicio de sesión con Facebook aún no está conectado.',
-      identifierPlaceholder: 'Correo o usuario',
-      codePlaceholder: 'Código de 6 dígitos',
-      newPasswordPlaceholder: 'Nueva contraseña (mínimo 8 caracteres)',
-      emailSent: 'Si esa cuenta tiene un correo, le estamos enviando un código de 6 dígitos.',
-      noEmailOnFile: 'Esa cuenta aún no tiene correo, así que no se pudo enviar ningún código.',
-      emailNotConfigured: 'El envío de correos aún no está configurado en este servidor.',
-      emailSendFailed: 'No se pudo enviar el correo. Inténtalo de nuevo en un momento.',
+      identifierPlaceholder: 'Correo electrónico',
       invalidEmail: 'Escribe un correo válido.',
-      previewCodeLabel: 'Versión de prueba: el código se muestra aquí porque aún no hay envío por correo.',
-      submitCode: 'Guardar contraseña',
       startOver: 'Usar otra cuenta',
-      codeInvalid: 'Ese código es incorrecto o ha caducado.',
-      weakPassword: 'La contraseña necesita al menos 8 caracteres.',
       failed: 'No se pudo conectar con el servidor. Inténtalo de nuevo.',
       missingIdentifier: 'Escribe tu usuario.',
     },
@@ -322,6 +330,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       followingLabel: 'Siguiendo',
       message: 'Mensaje',
       saved: 'Guardado',
+      signOut: 'Cerrar sesión',
     },
     comments: {
       title: 'Comentarios',
@@ -364,14 +373,27 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     login: {
       menuTitle: 'Choisissez votre langue',
       changeLanguage: 'Changer de langue',
-      username: "Nom d'utilisateur, e-mail ou mobile",
+      username: 'Adresse e-mail',
       password: 'Mot de passe',
       submit: 'Se connecter',
       forgot: 'Mot de passe oublié ?',
       create: 'Créer un compte',
-      missing: "Indique ton nom d'utilisateur et ton mot de passe.",
-      wrong: "Nom d'utilisateur ou mot de passe incorrect.",
+      missing: 'Indique ton adresse e-mail et ton mot de passe.',
+      wrong: 'E-mail ou mot de passe incorrect.',
       failed: 'Impossible de joindre le serveur. Réessaie.',
+      noProfile: "Cette adresse e-mail a déjà un compte de connexion, mais pas encore de profil. Lie ton ancien compte ou reconnecte-toi.",
+      notConfigured: "La connexion n'est pas encore configurée dans cette version.",
+      linkUsername: "Ancien nom d'utilisateur",
+      linkAction: "Lier l'ancien compte",
+      linkCancel: 'Plus tard',
+      linkMissing: "Indique ton ancien nom d'utilisateur.",
+      linkWrong: "Aucun ancien compte avec ce nom d'utilisateur.",
+      linkAlready: 'Cet ancien compte est déjà lié à une autre connexion.',
+      linkEmailMismatch: "Ce nom d'utilisateur n'utilise pas cette adresse e-mail.",
+      linkVerifyNeeded: "Vérifie d'abord ton adresse e-mail. Tu pourras ensuite lier ton ancien compte.",
+      linkVerifySend: 'Envoyer le lien de vérification',
+      linkVerifyDone: "J'ai vérifié mon e-mail",
+      linkVerifySent: "Lien envoyé. Ouvre-le, puis appuie sur « J'ai vérifié mon e-mail ».",
     },
     createAccount: {
       title: 'Crée ton compte',
@@ -387,33 +409,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Indique une adresse e-mail valide.',
       weakPassword: 'Le mot de passe doit contenir au moins 8 caractères.',
       usernameTaken: "Ce nom d'utilisateur est déjà pris.",
-      emailTaken: 'Cette adresse e-mail a déjà un compte.',
+      emailTaken: 'Cette adresse e-mail a déjà un compte. Connecte-toi avec.',
       failed: 'Impossible de créer le compte. Réessaie.',
     },
     forgotPassword: {
       title: 'Trouve ton compte',
-      promptEmail: "Indique l'adresse e-mail ou le nom d'utilisateur de ton compte.",
+      promptEmail: "Indique l'adresse e-mail de ton compte.",
       cantReset: 'Impossible de réinitialiser ton mot de passe ?',
       cantResetNotice: 'Si tu ne peux pas réinitialiser ton mot de passe ici, contacte le support.',
-      emailPlaceholder: "E-mail ou nom d'utilisateur",
       submit: 'Continuer',
-      sent: 'Si un compte correspond, nous avons envoyé les instructions de réinitialisation.',
+      sent: 'Si un compte correspond, nous avons envoyé un e-mail avec un lien pour choisir un nouveau mot de passe.',
       or: 'OU',
       facebook: 'ⓕ︎ Se connecter avec Facebook',
       facebookNotice: "La connexion avec Facebook n'est pas encore disponible.",
-      identifierPlaceholder: "E-mail ou nom d'utilisateur",
-      codePlaceholder: 'Code à 6 chiffres',
-      newPasswordPlaceholder: 'Nouveau mot de passe (8 caractères minimum)',
-      emailSent: 'Si ce compte a une adresse e-mail, un code à 6 chiffres y est envoyé.',
-      noEmailOnFile: "Ce compte n'a pas encore d'adresse e-mail, aucun code n'a donc pu être envoyé.",
-      emailNotConfigured: "L'envoi d'e-mails n'est pas encore configuré sur ce serveur.",
-      emailSendFailed: "L'e-mail n'a pas pu être envoyé. Réessaie dans un instant.",
+      identifierPlaceholder: 'Adresse e-mail',
       invalidEmail: 'Indique une adresse e-mail valide.',
-      previewCodeLabel: "Version d'aperçu : le code s'affiche ici car l'envoi d'e-mails n'est pas encore configuré.",
-      submitCode: 'Définir le mot de passe',
       startOver: 'Utiliser un autre compte',
-      codeInvalid: 'Ce code est faux ou a expiré.',
-      weakPassword: 'Le mot de passe doit contenir au moins 8 caractères.',
       failed: 'Impossible de joindre le serveur. Réessaie.',
       missingIdentifier: "Indique ton nom d'utilisateur.",
     },
@@ -437,6 +448,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       followingLabel: 'Abonné',
       message: 'Message',
       saved: 'Enregistré',
+      signOut: 'Se déconnecter',
     },
     comments: {
       title: 'Commentaires',
@@ -479,14 +491,27 @@ export const STRINGS: Record<LanguageKey, Strings> = {
     login: {
       menuTitle: 'Wähle deine Sprache',
       changeLanguage: 'Sprache ändern',
-      username: 'Benutzername, E-Mail oder Handynummer',
+      username: 'E-Mail-Adresse',
       password: 'Passwort',
       submit: 'Anmelden',
       forgot: 'Passwort vergessen?',
       create: 'Neues Konto erstellen',
-      missing: 'Gib Benutzername und Passwort ein.',
-      wrong: 'Benutzername oder Passwort ist falsch.',
+      missing: 'Gib E-Mail-Adresse und Passwort ein.',
+      wrong: 'E-Mail-Adresse oder Passwort ist falsch.',
       failed: 'Server nicht erreichbar. Versuche es erneut.',
+      noProfile: 'Zu dieser E-Mail-Adresse gibt es schon ein Anmeldekonto, aber noch kein Profil. Verknüpfe dein altes Konto oder melde dich erneut an.',
+      notConfigured: 'Die Anmeldung ist in dieser Version noch nicht eingerichtet.',
+      linkUsername: 'Alter Benutzername',
+      linkAction: 'Altes Konto verknüpfen',
+      linkCancel: 'Später',
+      linkMissing: 'Gib deinen alten Benutzernamen ein.',
+      linkWrong: 'Kein altes Konto mit diesem Benutzernamen.',
+      linkAlready: 'Dieses alte Konto ist schon mit einer anderen Anmeldung verknüpft.',
+      linkEmailMismatch: 'Dieser Benutzername nutzt diese E-Mail-Adresse nicht.',
+      linkVerifyNeeded: 'Bestätige zuerst deine E-Mail-Adresse. Danach kannst du dein altes Konto verknüpfen.',
+      linkVerifySend: 'Bestätigungslink senden',
+      linkVerifyDone: 'Ich habe meine E-Mail bestätigt',
+      linkVerifySent: 'Link gesendet. Öffne ihn und tippe dann auf „Ich habe meine E-Mail bestätigt“.',
     },
     createAccount: {
       title: 'Erstelle dein Konto',
@@ -502,33 +527,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Gib eine gültige E-Mail-Adresse ein.',
       weakPassword: 'Das Passwort braucht mindestens 8 Zeichen.',
       usernameTaken: 'Dieser Benutzername ist schon vergeben.',
-      emailTaken: 'Diese E-Mail-Adresse hat schon ein Konto.',
+      emailTaken: 'Diese E-Mail-Adresse hat schon ein Konto. Melde dich damit an.',
       failed: 'Konto konnte nicht erstellt werden. Versuche es erneut.',
     },
     forgotPassword: {
       title: 'Konto finden',
-      promptEmail: 'Gib die E-Mail-Adresse oder den Benutzernamen deines Kontos ein.',
+      promptEmail: 'Gib die E-Mail-Adresse deines Kontos ein.',
       cantReset: 'Passwort lässt sich nicht zurücksetzen?',
       cantResetNotice: 'Wenn du dein Passwort hier nicht zurücksetzen kannst, kontaktiere den Support.',
-      emailPlaceholder: 'E-Mail-Adresse oder Benutzername',
       submit: 'Weiter',
-      sent: 'Wenn ein Konto passt, haben wir Anweisungen zum Zurücksetzen gesendet.',
+      sent: 'Wenn ein Konto passt, haben wir eine E-Mail mit einem Link für ein neues Passwort gesendet.',
       or: 'ODER',
       facebook: 'ⓕ︎ Mit Facebook anmelden',
       facebookNotice: 'Facebook-Anmeldung ist noch nicht verbunden.',
-      identifierPlaceholder: 'E-Mail oder Benutzername',
-      codePlaceholder: '6-stelliger Code',
-      newPasswordPlaceholder: 'Neues Passwort (mindestens 8 Zeichen)',
-      emailSent: 'Wenn es zu diesem Konto eine E-Mail-Adresse gibt, ist ein 6-stelliger Code unterwegs.',
-      noEmailOnFile: 'Dieses Konto hat noch keine E-Mail-Adresse, deshalb konnte kein Code gesendet werden.',
-      emailNotConfigured: 'E-Mail-Versand ist auf diesem Server noch nicht eingerichtet.',
-      emailSendFailed: 'Die E-Mail konnte nicht gesendet werden. Versuche es gleich noch einmal.',
+      identifierPlaceholder: 'E-Mail-Adresse',
       invalidEmail: 'Gib eine gültige E-Mail-Adresse ein.',
-      previewCodeLabel: 'Vorschau-Build: Der Code steht hier, weil noch kein E-Mail-Versand eingerichtet ist.',
-      submitCode: 'Passwort speichern',
       startOver: 'Anderes Konto verwenden',
-      codeInvalid: 'Der Code ist falsch oder abgelaufen.',
-      weakPassword: 'Das Passwort braucht mindestens 8 Zeichen.',
       failed: 'Server nicht erreichbar. Versuche es erneut.',
       missingIdentifier: 'Gib deinen Benutzernamen ein.',
     },
@@ -552,6 +566,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       followingLabel: 'Gefolgt',
       message: 'Nachricht',
       saved: 'Gespeichert',
+      signOut: 'Abmelden',
     },
     comments: {
       title: 'Kommentare',

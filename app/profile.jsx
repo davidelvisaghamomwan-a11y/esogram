@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
-import { fetchProfile, fetchUserPosts, setFollowing } from '@/lib/api';
+import { fetchProfile, fetchUserPosts, setFollowing, signOut } from '@/lib/api';
 import { toImageSource } from '@/lib/feed';
 import { PostGrid } from '@/components/PostGrid';
 
@@ -60,6 +60,16 @@ export default function ProfileScreen() {
     }
   };
 
+  // Firebase ends the session in lib/api.ts signOut; the Worker has nothing to
+  // revoke. Then the app returns to the login screen.
+  const handleSignOut = async () => {
+    try {
+      await signOut();
+    } finally {
+      router.replace('/');
+    }
+  };
+
   const header = (
     <View>
       <View style={styles.header}>
@@ -111,6 +121,15 @@ export default function ProfileScreen() {
               <Text style={styles.secondaryLabel}>{t.profile.message}</Text>
             </Pressable>
           </View>
+
+          {profile.isMe ? (
+            <Pressable
+              onPress={handleSignOut}
+              accessibilityRole="button"
+              style={[styles.button, styles.secondaryButton, styles.signOutButton]}>
+              <Text style={styles.secondaryLabel}>{t.profile.signOut}</Text>
+            </Pressable>
+          ) : null}
 
           <View style={styles.tabs}>
             <Text style={styles.tabActive}>{t.profile.posts}</Text>
@@ -229,6 +248,9 @@ const styles = StyleSheet.create({
     color: '#262626',
     fontWeight: '700',
     fontSize: 13,
+  },
+  signOutButton: {
+    marginTop: 8,
   },
   tabs: {
     flexDirection: 'row',

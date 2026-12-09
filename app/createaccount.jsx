@@ -11,6 +11,7 @@ import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, isApiConfigured, signUp } from '@/lib/api';
+import { isFirebaseConfigured } from '@/lib/config';
 
 const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -43,6 +44,10 @@ const Createaccount = () => {
       router.replace('/home');
       return;
     }
+    if (!isFirebaseConfigured) {
+      setError(t.login.notConfigured);
+      return;
+    }
     if (!USERNAME_PATTERN.test(handle)) {
       setError(t.createAccount.invalidUsername);
       return;
@@ -64,14 +69,21 @@ const Createaccount = () => {
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError(
-          err.code === 'email_taken'
+          err.code === 'email_taken' || err.code === 'auth/email-already-in-use'
             ? t.createAccount.emailTaken
             : t.createAccount.usernameTaken
         );
       } else if (err instanceof ApiError && err.code === 'invalid_email') {
         setError(t.createAccount.invalidEmail);
+      } else if (err instanceof ApiError && err.code === 'weak_password') {
+        setError(t.createAccount.weakPassword);
       } else if (err instanceof ApiError && err.status === 400) {
         setError(err.message || t.createAccount.invalidUsername);
+      } else if (
+        err instanceof ApiError &&
+        (err.code === 'firebase_not_configured' || err.code === 'auth_not_configured')
+      ) {
+        setError(t.login.notConfigured);
       } else {
         setError(t.createAccount.failed);
       }

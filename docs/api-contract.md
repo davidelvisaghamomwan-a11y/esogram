@@ -7,7 +7,7 @@ when it is not, so the frontend runs before the backend exists.
 Conventions
 
 - Base URL: `EXPO_PUBLIC_API_URL` (no trailing slash), e.g. `https://esogram-api.<acct>.workers.dev`
-- JSON in, JSON out; `Authorization: Bearer <session>` on everything except public reads.
+- JSON in, JSON out; `Authorization: Bearer <Firebase ID token>` on everything except public reads.
 - Media lives in **R2**; D1 stores only the object key. The Worker serves keys at
   `GET /media/<key>` (or an R2 custom domain in front of the bucket).
 - Timestamps are ISO-8601 UTC strings. Pagination is an opaque `cursor` + `next_cursor`.
@@ -33,11 +33,13 @@ origin from `EXPO_PUBLIC_API_URL` (falling back to the preview URL in `lib/confi
 
 ```bash
 # seed demo users, R2 images, posts, follows, a story and a DM thread
-node scripts/seed-api.mjs https://esogram-api-7rwbs1-preview.freebuff.site
+# FIREBASE_API_KEY = the Firebase web API key, so the script can create the accounts
+FIREBASE_API_KEY=... node scripts/seed-api.mjs https://esogram-api.davidelvisaghamomwan.workers.dev
 ```
 
-Seed accounts: `demo / demo12345`, `crabyatwork / crabby12345`, `shinchan / shinchan12345`,
-`billa_bad / billa12345`.
+Seed accounts (Firebase email + password): `demo@esogram.test / demo12345`,
+`crabyatwork@esogram.test / crabby12345`, `shinchan@esogram.test / shinchan12345`,
+`billa_bad@esogram.test / billa12345`.
 
 Every route below is implemented in that Worker. Tables are created on first request
 (`CREATE TABLE IF NOT EXISTS`, mirrored in `worker/schema.sql`).
@@ -45,8 +47,8 @@ Every route below is implemented in that Worker. Tables are created on first req
 ## D1 tables (minimum)
 
 ```sql
-users        (id TEXT PK, username TEXT UNIQUE, display_name TEXT, bio TEXT, website TEXT,
-              avatar_key TEXT, created_at TEXT)
+users        (id TEXT PK, firebase_uid TEXT UNIQUE, username TEXT UNIQUE, email TEXT,
+              display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, created_at TEXT)
 follows      (follower_id TEXT, following_id TEXT, created_at TEXT, PRIMARY KEY (follower_id, following_id))
 posts        (id TEXT PK, user_id TEXT, image_key TEXT, media_type TEXT, caption TEXT, tags TEXT,
               created_at TEXT, deleted_at TEXT)
@@ -168,42 +170,95 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | GET | `/api/me` | account + privacy flags |
 | PATCH | `/api/me` | `{ display_name, bio, website, is_private, email }` |
 | POST | `/api/me/avatar` | multipart → R2 `avatar_key` |
-| POST | `/api/auth/logout` | clears the session cookie/token |
 
-## Auth (built)
+## Auth (built) — Firebase Authentication
+
+Firebase owns accounts, passwords and password reset. Cloudflare owns all data. The Worker
+verifies the Firebase ID token and maps its `uid` to a D1 `users` row; no password reaches
+the Worker, and the `sessions` table is no longer used.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/register` | `{ username, email, password, display_name? }` → `{ token, user }`; username `[a-z0-9._]{3,30}`, password ≥ 8 chars, email required and unique (case-insensitive) |
-| POST | `/api/auth/login` | `{ identifier, password }` → `{ token, user }` (identifier = username) |
-| POST | `/api/auth/logout` | deletes the session row |
+| POST | `/api/auth/register` | `Authorization: Bearer <idToken>`, body `{ username, display_name? }` → `{ user }`; writes `users.id = users.firebase_uid = token.sub`, `email = token.email`, `password_hash = ''`; username `[a-z0-9._]{3,30}` unique, email unique; 409 `username_taken` or `email_taken`; idempotent, so a repeat call for the same uid returns 200 with the row it already made |
+| POST | `/api/auth/link` | attaches an old D1 row to the caller's Firebase account by matching its email; see "Old accounts" below |
 
-- Passwords: PBKDF2-SHA256, 100 000 iterations, per-user salt, stored as
-  `pbkdf2$iterations$salt$hash`.
-- Sessions: 32-byte random tokens in D1 (`sessions`), valid 30 days, sent as
-  `Authorization: Bearer <token>` on every request that needs a viewer.
-- Client storage: `lib/session.ts` keeps the token in AsyncStorage and every networking
-  module (`lib/api.ts`, `lib/feed.ts`, `lib/uploads.ts`) adds the header.
+- Client: `lib/firebase.ts` starts the SDK (`firebase/app` + `firebase/auth`, AsyncStorage
+  persistence); `lib/session.ts` gives `lib/api.ts` the current ID token; `lib/api.ts` holds
+  `signIn`, `signUp`, `sendPasswordReset` and `signOut`. The token is sent on every request,
+  so `lib/feed.ts` and `lib/uploads.ts` add nothing themselves.
+- Server: `verifyIdToken` in `worker/src/index.js` downloads Google's RS256 keys
+  (`https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`,
+  cached one hour), checks the signature, `iss = https://securetoken.google.com/<project>`,
+  `aud = <project>`, `exp` and `sub`, then loads `users WHERE firebase_uid = sub OR id = sub`.
+- A good token with no profile row gets 404 `profile_missing` from `/api/me`. The app signs
+  out only on that code; any other failure keeps the Firebase session and shows an error.
+- Tokens last about one hour and the SDK refreshes them, so the Worker keeps no session.
+- Removed with the switch: `POST /api/auth/login`, `POST /api/auth/logout` and both
+  `/api/auth/password-reset/*` endpoints. The client signs out of Firebase instead.
 - Anonymous reads work (feed, explore, search, profiles); like/save/comment/follow/upload
-  return 401 without a token.
+  return 401 without a valid token.
+
+### Client keys (Expo public env — `lib/config.ts`)
+
+| Key | Purpose |
+| --- | --- |
+| `EXPO_PUBLIC_FIREBASE_API_KEY` | Firebase web API key |
+| `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN` | `<project>.firebaseapp.com` |
+| `EXPO_PUBLIC_FIREBASE_PROJECT_ID` | Firebase project id |
+| `EXPO_PUBLIC_FIREBASE_APP_ID` | web app id |
+| `EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | optional |
+| `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` | optional |
+
+These values are public: a Firebase web config is bundled into every client. Without the
+first four the app builds, and the sign-in screens say sign-in is not set up.
 
 ### Password reset (built — `app/forgot-password.jsx`)
 
+The screen asks for the email address and calls Firebase `sendPasswordResetEmail`. Firebase
+mails the link and hosts the page where the user picks a new password. The Worker takes no
+part, so `RESEND_API_KEY`, `RESET_FROM`, `RESET_CODE_IN_RESPONSE`, the code table and the two
+reset endpoints are gone. An unknown address gets the same message, so accounts cannot be
+enumerated from this screen.
+
+### Old accounts (one command, no SQL)
+
+Rows created before this change have a random `users.id` and no Firebase account, so they
+cannot sign in. No password is involved any more: the old row is matched by its **email
+address**, and the Firebase account must have that address verified.
+
+The app does this itself: sign in with the email and password, and when the Worker answers
+`profile_missing` the login screen shows a "Link old account" form. If the Firebase address is
+not verified yet, the panel offers to send the verification link first. If you prefer a
+command (or have many accounts), use the script:
+
+```bash
+FIREBASE_API_KEY=xxx npm run link-account -- \
+  https://esogram-api.davidelvisaghamomwan.workers.dev \
+  demo@esogram.test demo12345 demo
+```
+
+Arguments: Worker origin, the email and password to sign in with from now on, and the old
+username. The script creates the Firebase account when it is missing, then calls
+`POST /api/auth/link` with its ID token:
+
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/password-reset/request` | `{ identifier }` (username or email) → `{ ok, delivery, code? }`; answers the same for unknown accounts |
-| POST | `/api/auth/password-reset/complete` | `{ identifier, code, password }` → `{ ok, token, user }` |
+| POST | `/api/auth/link` | `Authorization: Bearer <idToken>`, body `{ username }` → `{ user }`; needs `email_verified: true` on the token (403 `email_not_verified`), the old row's `email` must equal the token email (403 `email_mismatch`), then `users.firebase_uid = token.sub`; 400 `missing_fields` / `missing_email`, 404 `not_found`, 409 `already_linked` / `already_registered` |
 
-- Codes: 6 digits, valid 15 minutes, stored as `sha256(user_id:code)` in
-  `password_resets` so the table alone cannot be replayed; a new request replaces the
-  previous unused code, and a used code is marked and refused.
-- Completion replaces the PBKDF2 hash, deletes every `sessions` row for the account and
-  hands the client a fresh token, so a reset also signs out old devices.
-- Delivery: the code is emailed with **Resend** (`POST https://api.resend.com/emails`, plain
-  `fetch`, no SDK). Accounts with no email address on file get `delivery: "none"` and the
-  screen says so. The preview deployment keeps `RESET_CODE_IN_RESPONSE=true`, which returns
-  the code instead of mailing it so the flow stays testable; production leaves it unset and
-  every code goes out by email.
+A sign-up that gets `email_taken` keeps its Firebase account, so the user can sign in, meet
+`profile_missing` and link the old row. A 4xx that wrote nothing (`username_taken`, bad input)
+deletes the fresh Firebase account, so the address is free again.
+
+There is no password to guess, so the link endpoint has no attempt limit. Matching needs the
+old row to carry an email address; a row without one cannot be linked and must be recreated.
+
+The row keeps its id, so its posts, follows, likes, comments, stories, messages and
+notifications stay attached. Then sign in in the app with the email and password you passed to
+the script.
+
+A `profile_missing` answer does not sign the user out: the Firebase session stays so the link
+form can send its ID token. "Not now" signs out again, and the next attempt starts clean. The
+form cannot create a second account, because that email address already exists in Firebase.
 
 ### Worker keys (bindings and secrets)
 
@@ -211,21 +266,21 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | --- | --- | --- | --- |
 | `DB` | D1 binding | yes | every table; without it nothing works |
 | `FILES` | R2 binding | yes | post images, avatars, story media, uploads |
-| `RESEND_API_KEY` | secret | for email reset | sends reset codes; absent → 503 `email_not_configured` |
-| `RESET_FROM` | secret (optional) | no | From header, e.g. `Esogram <noreply@yourdomain>`; defaults to Resend's `onboarding@resend.dev`, which only delivers to the Resend account owner until a domain is verified |
-| `RESET_CODE_IN_RESPONSE` | secret | preview only | `true` returns the reset code in the response instead of mailing it; must be `false`/unset in production |
+| `FIREBASE_PROJECT_ID` | secret | yes | expected `aud` and `iss` of every ID token; absent → 503 `auth_not_configured` |
 
 `GET /api/health` reports which of these the running Worker can see, as booleans, so a "did my secret reach the Worker?" check needs no dashboard digging:
 
 ```json
-{ "ok": true, "keys": { "db": true, "files": true, "email_provider": null, "email_sender": null, "reset_codes_in_response": true } }
+{ "ok": true, "keys": { "db": true, "files": true, "firebase_project": true } }
 ```
 
-Secrets and bindings are per environment: preview and production keep separate copies, and a secret added to one is invisible to the other. Status (checked 2026-12-08): both environments have `DB` and `FILES`; preview sets `RESET_CODE_IN_RESPONSE=true`; neither has `RESEND_API_KEY` or `RESET_FROM`, so no reset email can be sent from either yet. Production returns 503 `email_not_configured` for reset requests until that key exists.
+Secrets and bindings are per environment: preview and production keep separate copies, and a
+secret added to one is invisible to the other. Both accounts of the Worker need
+`FIREBASE_PROJECT_ID` before any signed-in request works.
 
-Registration requires an email address and `PATCH /api/me` can add or change one, so accounts
-created before this existed can be given an address. `/api/me` returns the viewer's own email;
-public profiles and search never include it.
+`/api/me` returns the viewer's own email, copied from the Firebase token at registration;
+public profiles and search never include it. `PATCH /api/me` refuses `email` with 400
+`email_managed`, because the address belongs to the Firebase account.
 
 ## Push tokens and optional Firebase
 
@@ -233,17 +288,19 @@ public profiles and search never include it.
 | --- | --- | --- |
 | POST | `/api/me/push-token` | `{ token, platform }` → stores an FCM/APNs device token in `push_tokens` |
 
-The storage side exists so notifications can be delivered later; **no Firebase SDK is
-installed** and nothing is sent. Turning the optional Firebase services on needs, from you:
+The storage side exists so notifications can be delivered later; **no messaging SDK is
+installed** and nothing is sent. The Firebase JS SDK is installed for Authentication only.
+Turning the optional messaging services on needs, from you:
 
 1. A Firebase project + `google-services.json` (Android) / `GoogleService-Info.plist` (iOS),
    added to the app config — these are per-app credentials I cannot create.
-2. Google sign-in: `expo-auth-session` with the OAuth client IDs, then
-   `POST /api/auth/*` exchanges the Google ID token for a session (endpoint not written yet).
+2. Google sign-in: switch the provider on in Firebase, then call `signInWithPopup` (web) or
+   the Google provider from `expo-auth-session`. The Worker already accepts the resulting
+   Firebase ID token, so no extra endpoint is needed.
 3. FCM: device tokens registered through the endpoint above, plus a send path on the Worker
    using the FCM HTTP v1 API and a service-account secret.
 4. Crashlytics / Analytics: a native build with `@react-native-firebase/*`, which cannot run
    in the web preview used here.
 
-Firebase stays a set of optional mobile services, never the data backend: users, posts,
-comments, likes, follows, messages and notifications live in D1; media lives in R2.
+Firebase is the authentication provider only, never the data backend: users, posts, comments,
+likes, follows, messages and notifications live in D1, and media lives in R2.

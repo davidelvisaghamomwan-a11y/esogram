@@ -40,10 +40,14 @@ need to be asked again. Record what was learned (not copied) in the commit messa
 
 ## Permanent rules
 
-1. **No Firebase or Supabase as backend.** Cloudflare (Workers + D1 + R2) stores everything.
-   Optional Firebase *native services* (Google sign-in, FCM, Crashlytics, Analytics) are
-   permitted by the product owner but not installed: they need a Firebase project and native
-   builds. See docs/api-contract.md → "Push tokens and optional Firebase".
+1. **Firebase is for authentication only.** Firebase Authentication (the JS SDK, email +
+   password) creates accounts and sends password resets. Cloudflare (Workers + D1 + R2) still
+   stores every row and every file: no Firestore, no Firebase Storage, no Firebase database.
+   The Worker verifies the Firebase ID token (`FIREBASE_PROJECT_ID` secret) and maps
+   `token.sub` to `users.firebase_uid` (new accounts also use it as `users.id`); passwords
+   never reach the Worker. Other Firebase services
+   (FCM, Crashlytics, Analytics) are still optional and not installed. See
+   docs/api-contract.md → "Auth".
 2. Do not stop frontend work waiting for backend repos. Build against the interfaces in
    `docs/api-contract.md` and keep going.
 3. Never break a working feature. Extend `app/home.jsx`; do not add a second home screen.
@@ -65,11 +69,14 @@ npm run lint           # eslint
 node scripts/brand/render.mjs   # regenerate brand PNGs (needs sharp)
 
 # API (worker/), deployed through the Sites deployer with the manifest
-node scripts/seed-api.mjs https://esogram-api-7rwbs1-preview.freebuff.site
+# FIREBASE_API_KEY is the Firebase web API key: the script creates the Firebase
+# accounts, then registers their profiles in D1.
+FIREBASE_API_KEY=... node scripts/seed-api.mjs https://esogram-api.davidelvisaghamomwan.workers.dev
 ```
 
-Seed login: `demo / demo12345` (also `crabyatwork / crabby12345`, `shinchan / shinchan12345`,
-`billa_bad / billa12345`). Run the seed again to refresh the demo data.
+Seed login is a Firebase email and password: `demo@esogram.test / demo12345` (also
+`crabyatwork@esogram.test / crabby12345`, `shinchan@esogram.test / shinchan12345`,
+`billa_bad@esogram.test / billa12345`). Run the seed again to refresh the demo data.
 
 Set `EXPO_PUBLIC_API_URL` to the Worker origin to leave mock mode:
 with it set, `lib/api.ts` and `lib/feed.ts` call the API; without it they serve

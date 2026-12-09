@@ -16,3 +16,21 @@ export const API_BASE_URL = (configured === 'mock' ? '' : configured || FALLBACK
 
 /** True when a Worker origin is configured; false means "use mocks". */
 export const isApiConfigured = API_BASE_URL.length > 0;
+
+/**
+ * Firebase Authentication keys, from the Firebase console (Project settings →
+ * Your apps → Web app config). They are public values, safe to bundle.
+ */
+export const FIREBASE_CONFIG = {
+  apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
+};
+
+/** True when the four required Firebase keys are set; false means no sign-in. */
+export const isFirebaseConfigured = Boolean(
+  FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.authDomain && FIREBASE_CONFIG.projectId && FIREBASE_CONFIG.appId
+);
