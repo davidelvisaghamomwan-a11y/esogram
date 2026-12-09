@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
@@ -75,7 +76,8 @@ export default function UploadScreen() {
   const canShare = Boolean(media) && !busy;
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+<View style={styles.screen}>
       <View style={styles.header}>
         <Pressable onPress={() => router.back()} hitSlop={10}>
           <Image
@@ -167,6 +169,7 @@ export default function UploadScreen() {
         {busy ? <ActivityIndicator style={styles.spinner} color="#1877F2" /> : null}
       </ScrollView>
     </View>
+</SafeAreaView>
   );
 }
 
@@ -179,7 +182,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 34,
+    paddingTop: 8,
     paddingBottom: 10,
     paddingHorizontal: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
