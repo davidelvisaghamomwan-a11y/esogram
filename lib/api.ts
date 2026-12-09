@@ -7,6 +7,7 @@
  */
 import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
 import { loadSession, saveSession } from './session';
+import { setMediaAuthToken } from './media-auth';
 import {
   MOCK_COMMENTS,
   MOCK_EXPLORE,
@@ -41,6 +42,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const token = (await getFirebaseIdToken()) ?? (await loadSession());
+    setMediaAuthToken(token);
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
@@ -178,8 +180,11 @@ export async function fetchSessionUser(): Promise<UserProfile | null> {
     const data = await apiRequest<{ user: UserRow }>('/api/me');
     return mapProfile(data.user);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) await saveSession(null);
-    return null;
+    if (err instanceof ApiError && err.status === 401) {
+      await saveSession(null);
+      return null;
+    }
+    throw err;
   }
 }
 
