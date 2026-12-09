@@ -306,7 +306,8 @@ export function toImageSource(media: MediaSource | null | undefined) {
   // Bundled asset: pass straight through (Image accepts both forms).
   if (typeof media !== 'string') return media;
   if (ABSOLUTE_URI.test(media)) {
-    const headers = media.startsWith(API_BASE) ? getMediaAuthHeaders() : undefined;
+    const workerMediaPrefix = `${API_BASE.replace(/\/+$/, '')}/media/`;
+    const headers = media.startsWith(workerMediaPrefix) ? getMediaAuthHeaders() : undefined;
     return { uri: media, headers };
   }
   const url = mediaUrl(media);
