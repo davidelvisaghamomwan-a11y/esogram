@@ -100,6 +100,10 @@ async function ensureSchema(env) {
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
+  // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
+  // Do not swallow this migration error; it must be visible if legacy data
+  // already contains case-only duplicates rather than silently weakening it.
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username))').run();
   // Accounts made before Firebase keep their id and get a `firebase_uid` when
   // they are linked, so their posts, follows and messages stay attached.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
@@ -512,6 +516,16 @@ async function insertUser(env, uid, username, email, displayName) {
  * `password_hash` column (D1 cannot always drop it); nothing reads it, and
  * `insertUser` keeps it empty when it exists.
  */
+async function usernameAvailability(request, env) {
+  const url = new URL(request.url);
+  const username = String(url.searchParams.get('username') ?? '').trim().toLowerCase();
+  if (!USERNAME_PATTERN.test(username)) {
+    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+  }
+  const existing = await one(env, 'SELECT id FROM users WHERE lower(username) = ? LIMIT 1', username);
+  return json({ username, available: !existing });
+}
+
 async function register(request, env) {
   const claims = await requireClaims(request, env);
 
@@ -519,6 +533,10 @@ async function register(request, env) {
   const username = String(body.username ?? '').trim().toLowerCase();
   if (!USERNAME_PATTERN.test(username)) {
     throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+  }
+  const displayName = String(body.display_name ?? '').trim();
+  if (!displayName || displayName.length > 80) {
+    throw new HttpError(400, 'missing_full_name', 'Enter your full name (up to 80 characters)');
   }
   const email = normaliseEmail(claims.email);
 
@@ -533,7 +551,7 @@ async function register(request, env) {
   // so the app never has to delete a good account.
   if (mine) return json({ user: mapUser(request, mine) });
 
-  const taken = await one(env, 'SELECT id FROM users WHERE username = ?', username);
+  const taken = await one(env, 'SELECT id FROM users WHERE lower(username) = ?', username);
   if (taken) throw new HttpError(409, 'username_taken', 'That username is taken');
   if (email) {
     const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
@@ -542,8 +560,16 @@ async function register(request, env) {
     }
   }
 
-  const displayName = String(body.display_name ?? '').trim() || username;
-  await insertUser(env, uid, username, email, displayName);
+  try {
+    await insertUser(env, uid, username, email, displayName);
+  } catch (err) {
+    // The unique expression index is the final authority under concurrent
+    // registrations; translate its conflict into a useful 409 response.
+    if (/users\.username|idx_users_username_ci|UNIQUE constraint failed/i.test(String(err?.message ?? ''))) {
+      throw new HttpError(409, 'username_taken', 'That username is taken');
+    }
+    throw err;
+  }
   const user = await one(env, 'SELECT * FROM users WHERE id = ?', uid);
   return json({ user: mapUser(request, user) }, 201);
 }
@@ -1316,6 +1342,7 @@ async function savePushToken(request, env) {
 
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
+  ['GET', /^\/api\/auth\/username-available$/, usernameAvailability],
   ['POST', /^\/api\/auth\/register$/, register],
   ['POST', /^\/api\/auth\/link$/, linkAccount],
   ['GET', /^\/api\/me$/, me],
