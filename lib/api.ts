@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase';
 import { loadSession } from './session';
+import { setMediaAuthToken } from './media-auth';
 import {
   MOCK_COMMENTS,
   MOCK_EXPLORE,
@@ -49,6 +50,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const token = await loadSession();
+    setMediaAuthToken(token);
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
@@ -258,6 +260,7 @@ export async function sendPasswordReset(email: string): Promise<void> {
 export async function signOut(): Promise<void> {
   if (!auth) return;
   await firebaseSignOut(auth).catch(() => {});
+  setMediaAuthToken(null);
 }
 
 /** The signed-in profile, or null when nobody is signed in. */
