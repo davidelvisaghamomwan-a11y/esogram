@@ -135,7 +135,25 @@ export async function signIn(email: string, password: string): Promise<UserProfi
   try {
     await signInWithEmailAndPassword(instance, email.trim(), password);
   } catch (err) {
-    throw firebaseError(err);
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+      // Older Esogram accounts predate Firebase Auth. Create the Firebase
+      // identity using the credentials entered on the login screen, then let
+      // the normal profile-missing flow securely link the legacy D1 row by
+      // verified email. If the Firebase identity already exists, preserve the
+      // original wrong-password error instead of creating or replacing it.
+      try {
+        const created = await createUserWithEmailAndPassword(instance, email.trim(), password);
+        await sendEmailVerification(created.user).catch(() => {});
+      } catch (createErr) {
+        if ((createErr as { code?: string })?.code === 'auth/email-already-in-use') {
+          throw firebaseError(err);
+        }
+        throw firebaseError(createErr);
+      }
+    } else {
+      throw firebaseError(err);
+    }
   }
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
