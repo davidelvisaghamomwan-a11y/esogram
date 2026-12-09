@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   FlatList,
@@ -163,7 +164,8 @@ const Home = () => {
   }
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+<View style={styles.screen}>
       <View style={styles.header}>
         <Pressable
           onPress={() => router.push('/upload')}
@@ -230,6 +232,7 @@ const Home = () => {
         onEndReachedThreshold={0.6}
       />
     </View>
+</SafeAreaView>
   );
 };
 
@@ -244,7 +247,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 30,
+    paddingTop: 8,
     paddingBottom: 15,
     paddingHorizontal: 22,
   },
