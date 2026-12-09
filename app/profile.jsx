@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
-import { fetchProfile, fetchUserPosts, setFollowing } from '@/lib/api';
+import { ApiError, fetchProfile, fetchUserPosts, setFollowing } from '@/lib/api';
 import { toImageSource } from '@/lib/feed';
 import { PostGrid } from '@/components/PostGrid';
 
@@ -54,9 +54,12 @@ export default function ProfileScreen() {
     setFollowers((count) => Math.max(0, count + (next ? 1 : -1)));
     try {
       await setFollowing(profile.id, next);
-    } catch {
+    } catch (error) {
       setIsFollowing(!next);
       setFollowers(profile.followers);
+      if (error instanceof ApiError && error.code === 'follow_request_required') {
+        Alert.alert('Private account', 'This account is private. Follow requests are not available yet.');
+      }
     }
   };
 
