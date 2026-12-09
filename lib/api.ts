@@ -32,6 +32,15 @@ import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
 
 export { isApiConfigured };
 
+/** Live case-insensitive username availability check (the Worker enforces it again on insert). */
+export async function checkUsernameAvailability(username: string): Promise<boolean> {
+  const handle = username.trim().toLowerCase();
+  const result = await apiRequest<{ available: boolean }>(
+    `/api/auth/username-available?username=${encodeURIComponent(handle)}`
+  );
+  return result.available;
+}
+
 export class ApiError extends Error {
   status: number;
   /** Worker error code (`email_taken`, `invalid_code`, ...) when the server sent one. */
@@ -189,7 +198,7 @@ export async function createProfileForSignedInAccount(
   }
   const data = await apiRequest<AuthResponse>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ username, display_name: displayName ?? username }),
+    body: JSON.stringify({ username, display_name: displayName.trim() }),
   });
   return mapProfile(data.user);
 }
@@ -198,18 +207,19 @@ export async function createProfileForSignedInAccount(
 export async function signUp(
   username: string,
   password: string,
-  displayName: string | undefined,
+  displayName: string,
   email: string
 ): Promise<UserProfile> {
   const instance = authInstance();
   let credential;
   try {
+    if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
     credential = await createUserWithEmailAndPassword(instance, email.trim(), password);
   } catch (err) {
     throw firebaseError(err);
   }
   try {
-    if (displayName) await updateProfile(credential.user, { displayName });
+    await updateProfile(credential.user, { displayName: displayName.trim() });
     // Old D1 accounts are linked by email, so a verified address is useful from
     // the start. A failure here must not stop the sign-up itself.
     await sendEmailVerification(credential.user).catch(() => {});
