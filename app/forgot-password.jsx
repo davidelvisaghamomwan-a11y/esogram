@@ -8,14 +8,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import {
-  Roboto_300Light,
-  Roboto_400Regular,
-  Roboto_500Medium,
-  Roboto_600SemiBold,
-  useFonts,
-} from '@expo-google-fonts/roboto';
-import { router } from 'expo-router';
+import { Roboto_400Regular, Roboto_500Medium, Roboto_600SemiBold, useFonts } from '@expo-google-fonts/roboto';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { isApiConfigured, sendPasswordReset } from '@/lib/api';
@@ -23,23 +17,26 @@ import { isFirebaseConfigured } from '@/lib/config';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-const Forgotpassword = () => {
+/**
+ * "Trouble Logging In?" — the screen a failed sign-in lands on. Firebase sends
+ * the reset link itself, so this screen only needs the address.
+ */
+const ForgottenLogin = () => {
   const [fontsLoaded, fontError] = useFonts({
     Roboto_500Medium,
-    Roboto_300Light,
-    Roboto_600SemiBold,
     Roboto_400Regular,
+    Roboto_600SemiBold,
   });
 
   const { t } = useLanguage();
+  // A failed sign-in passes the address it tried, so the field starts filled.
+  const params = useLocalSearchParams();
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(typeof params.email === 'string' ? params.email : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
-  // Firebase sends the reset link itself, so this screen only asks for the
-  // address. The user sets the new password on the Firebase page.
   const handleRequest = async () => {
     if (busy) return;
     setError('');
@@ -80,137 +77,198 @@ const Forgotpassword = () => {
     return null; // or a loading spinner
   }
 
-  const inputStyle = {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderRadius: 10,
-    color: '#000000',
-    padding: 10,
-    paddingVertical: 15,
-    borderColor: '#c4c4c4ff',
-    marginTop: 16,
-  };
-
-  const primaryButton = {
-    backgroundColor: '#3879e2ff',
-    borderRadius: 35,
-    marginTop: 20,
-    paddingVertical: 10,
-    alignItems: 'center',
-    opacity: busy ? 0.7 : 1,
-  };
-
   return (
-    <View style={{ paddingHorizontal: 12, paddingTop: 35, flex: 1, backgroundColor: '#ffffff' }}>
-      <View
-        style={{
-          position: 'absolute',
-          top: 40,
-          flexDirection: 'row',
-          justifyContent: 'flex-start',
-          alignItems: 'center',
-        }}>
-        <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
+    <View style={styles.screen}>
+      <View style={styles.header}>
+        <Pressable onPress={() => router.replace('/')} hitSlop={10}>
           <Image
             source={require('@/assets/images/arrow-left.png')}
-            style={{ width: 24, height: 24, marginLeft: 10, resizeMode: 'contain' }}
+            style={styles.backArrow}
           />
         </Pressable>
-      </View>
-      <View style={{ position: 'absolute', top: 38, right: 12 }}>
         <LanguageMenu />
       </View>
 
-      <View style={{ marginTop: 50 }}>
-        <Text style={{ fontSize: 24, fontFamily: 'Roboto_600SemiBold', top: 10 }}>
-          {t.forgotPassword.title}
-        </Text>
+      <View style={styles.content}>
+        <View style={styles.lockCircle}>
+          <View style={styles.lockShackle} />
+          <View style={styles.lockBody} />
+        </View>
 
-        <Text style={{ fontFamily: 'Roboto_400Regular', marginTop: 15 }}>
-          {t.forgotPassword.promptEmail}
-        </Text>
-        <TouchableOpacity onPress={() => setNotice(t.forgotPassword.cantResetNotice)}>
-          <Text style={{ fontFamily: 'Roboto_500Medium', color: '#3879e2ff', marginTop: 2 }}>
-            {t.forgotPassword.cantReset}
-          </Text>
-        </TouchableOpacity>
+        <Text style={styles.title}>{t.forgotPassword.title}</Text>
+        <Text style={styles.body}>{t.forgotPassword.promptEmail}</Text>
 
         <TextInput
           placeholder={t.forgotPassword.identifierPlaceholder}
+          placeholderTextColor="#8E8E93"
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
-          style={inputStyle}
+          onSubmitEditing={handleRequest}
+          style={styles.field}
         />
 
-        <TouchableOpacity onPress={handleRequest} disabled={busy}>
-          <View style={primaryButton}>
-            {busy ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={{ color: '#ffffff', fontFamily: 'Roboto_500Medium' }}>
-                {t.forgotPassword.submit}
-              </Text>
-            )}
-          </View>
-        </TouchableOpacity>
-
-        <Text
-          style={{
-            textAlign: 'center',
-            marginVertical: 20,
-            fontFamily: 'Roboto_400Regular',
-            color: '#808080',
-          }}>
-          ────────────── {t.forgotPassword.or} ───────────────
-        </Text>
         <TouchableOpacity
-          onPress={() => setNotice(t.forgotPassword.facebookNotice)}
-          style={{
-            backgroundColor: '#ffffff',
-            alignItems: 'center',
-            borderColor: '#c4c4c4ff',
-            borderWidth: 1,
-            paddingVertical: 7,
-            borderRadius: 35,
-          }}>
-          <Text style={{ fontFamily: 'Roboto_500Medium' }}>{t.forgotPassword.facebook}</Text>
+          style={[styles.primaryButton, busy && styles.primaryButtonBusy]}
+          onPress={handleRequest}
+          disabled={busy}>
+          {busy ? (
+            <ActivityIndicator color="#ffffff" />
+          ) : (
+            <Text style={styles.primaryLabel}>{t.forgotPassword.submit}</Text>
+          )}
         </TouchableOpacity>
 
-        {error !== '' ? (
-          <Text
-            style={{
-              textAlign: 'center',
-              marginTop: 14,
-              fontFamily: 'Roboto_400Regular',
-              color: '#ED4956',
-            }}>
-            {error}
-          </Text>
-        ) : null}
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {notice ? <Text style={styles.notice}>{notice}</Text> : null}
 
-        {notice !== '' ? (
-          <Text
-            style={{
-              textAlign: 'center',
-              marginTop: 12,
-              fontFamily: 'Roboto_400Regular',
-              color: '#3879e2ff',
-            }}>
-            {notice}
-          </Text>
-        ) : null}
+        <View style={styles.orRow}>
+          <View style={styles.orLine} />
+          <Text style={styles.orText}>{t.forgotPassword.or}</Text>
+          <View style={styles.orLine} />
+        </View>
 
-        <TouchableOpacity onPress={() => router.replace('/')}>
-          <Text style={{ fontFamily: 'Roboto_500Medium', textAlign: 'center', marginTop: 18 }}>
-            {t.forgotPassword.startOver}
-          </Text>
+        <TouchableOpacity onPress={() => router.replace('/createaccount')}>
+          <Text style={styles.link}>{t.forgotPassword.create}</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity onPress={() => router.replace('/')} style={styles.backRow}>
+          <Text style={styles.link}>{t.forgotPassword.back}</Text>
         </TouchableOpacity>
       </View>
     </View>
   );
 };
 
-export default Forgotpassword;
+const styles = {
+  screen: {
+    flex: 1,
+    backgroundColor: '#FAFAFA',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 44,
+    paddingHorizontal: 16,
+  },
+  backArrow: {
+    width: 24,
+    height: 24,
+    resizeMode: 'contain',
+  },
+  content: {
+    paddingHorizontal: 32,
+    paddingTop: 40,
+  },
+  lockCircle: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    borderWidth: 2,
+    borderColor: '#262626',
+    alignSelf: 'center',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 22,
+  },
+  lockShackle: {
+    width: 20,
+    height: 16,
+    borderWidth: 2,
+    borderColor: '#262626',
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+    borderBottomWidth: 0,
+    marginBottom: -2,
+  },
+  lockBody: {
+    width: 28,
+    height: 20,
+    borderWidth: 2,
+    borderColor: '#262626',
+    borderRadius: 4,
+  },
+  title: {
+    fontFamily: 'Roboto_600SemiBold',
+    fontSize: 20,
+    color: '#262626',
+    textAlign: 'center',
+  },
+  body: {
+    fontFamily: 'Roboto_400Regular',
+    fontSize: 14,
+    color: '#262626',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginTop: 12,
+    marginBottom: 22,
+  },
+  field: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#DBDBDB',
+    paddingVertical: 12,
+    fontSize: 15,
+    color: '#262626',
+    fontFamily: 'Roboto_400Regular',
+  },
+  primaryButton: {
+    backgroundColor: '#0095F6',
+    borderRadius: 8,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 22,
+  },
+  primaryButtonBusy: {
+    opacity: 0.6,
+  },
+  primaryLabel: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  error: {
+    color: '#ED4956',
+    fontSize: 13,
+    marginTop: 12,
+    textAlign: 'center',
+  },
+  notice: {
+    color: '#262626',
+    fontSize: 13,
+    marginTop: 12,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  orRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    marginTop: 26,
+    marginBottom: 18,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#DBDBDB',
+  },
+  orText: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  link: {
+    color: '#0095F6',
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  backRow: {
+    marginTop: 26,
+  },
+};
+
+export default ForgottenLogin;

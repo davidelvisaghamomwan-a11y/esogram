@@ -1,7 +1,15 @@
 import { useState } from 'react';
-import { ActivityIndicator, Image, Pressable, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
-  Roboto_300Light,
+  ActivityIndicator,
+  Image,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import {
   Roboto_400Regular,
   Roboto_500Medium,
   Roboto_600SemiBold,
@@ -19,9 +27,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const Createaccount = () => {
   const [fontsLoaded, fontError] = useFonts({
     Roboto_500Medium,
-    Roboto_300Light,
-    Roboto_600SemiBold,
     Roboto_400Regular,
+    Roboto_600SemiBold,
   });
 
   const { t } = useLanguage();
@@ -30,8 +37,10 @@ const Createaccount = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [facebookNote, setFacebookNote] = useState('');
 
   const handleCreate = async () => {
     if (busy) return;
@@ -96,142 +105,280 @@ const Createaccount = () => {
     return null; // or a loading spinner
   }
 
-  const inputStyle = {
-    backgroundColor: '#ffffff',
-    borderWidth: 1,
-    borderRadius: 10,
-    color: '#000000',
-    padding: 10,
-    paddingVertical: 15,
-    borderColor: '#c4c4c4ff',
-    marginTop: 14,
-  };
-
   return (
-    <View style={{ paddingHorizontal: 12, paddingTop: 35, flex: 1, backgroundColor: '#ffffff' }}>
-      <View
-        style={{
-          position: 'absolute',
-          top: 40,
-          flexDirection: 'row',
-          justifyContent: 'flex-start',
-          alignItems: 'center',
-        }}>
-        <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}>
+    <View style={styles.screen}>
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          hitSlop={10}>
           <Image
             source={require('@/assets/images/arrow-left.png')}
-            style={{ width: 24, height: 24, marginLeft: 10, resizeMode: 'contain' }}
+            style={styles.backArrow}
           />
         </Pressable>
-      </View>
-      <View style={{ position: 'absolute', top: 38, right: 12 }}>
         <LanguageMenu />
       </View>
 
-      <View style={{ marginTop: 50 }}>
-        <Text style={{ fontSize: 27, fontFamily: 'Roboto_600SemiBold', top: 10 }}>
-          {t.createAccount.title}
-        </Text>
-        <Text
-          style={{
-            fontFamily: 'Roboto_400Regular',
-            position: 'relative',
-            marginTop: 15,
-            fontSize: 15,
-          }}>
-          {t.createAccount.helper}
-        </Text>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+        <Image
+          source={require('../assets/images/icon.png')}
+          style={styles.logo}
+          resizeMode="contain"
+          accessibilityLabel="Esogram"
+        />
+
+        <Text style={styles.helper}>{t.createAccount.helper}</Text>
+
+        <TouchableOpacity
+          style={styles.facebookRow}
+          onPress={() => setFacebookNote(t.login.facebookSoon)}>
+          <View style={styles.facebookBadge}>
+            <Text style={styles.facebookBadgeText}>f</Text>
+          </View>
+          <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
+        </TouchableOpacity>
+        {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
+
+        <View style={styles.orRow}>
+          <View style={styles.orLine} />
+          <Text style={styles.orText}>{t.login.or}</Text>
+          <View style={styles.orLine} />
+        </View>
 
         <TextInput
-          placeholder={t.createAccount.usernamePlaceholder}
-          value={username}
-          onChangeText={setUsername}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={inputStyle}
-        />
-        <TextInput
           placeholder={t.createAccount.emailPlaceholder}
+          placeholderTextColor="#8E8E93"
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
-          style={inputStyle}
-        />
-        <TextInput
-          placeholder={t.createAccount.passwordPlaceholder}
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={inputStyle}
+          style={styles.field}
         />
         <TextInput
           placeholder={t.createAccount.namePlaceholder}
+          placeholderTextColor="#8E8E93"
           value={displayName}
           onChangeText={setDisplayName}
-          style={inputStyle}
+          style={styles.field}
         />
+        <TextInput
+          placeholder={t.createAccount.usernamePlaceholder}
+          placeholderTextColor="#8E8E93"
+          value={username}
+          onChangeText={setUsername}
+          autoCapitalize="none"
+          autoCorrect={false}
+          style={styles.field}
+        />
+        <View style={styles.passwordRow}>
+          <TextInput
+            placeholder={t.createAccount.passwordPlaceholder}
+            placeholderTextColor="#8E8E93"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.passwordInput}
+          />
+          <TouchableOpacity
+            onPress={() => setShowPassword((shown) => !shown)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Text style={styles.showLabel}>
+              {showPassword ? t.login.hide : t.login.show}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
-        {error ? (
-          <Text style={{ color: '#ED4956', fontSize: 13, marginTop: 10 }}>{error}</Text>
-        ) : null}
-
-        <Text
-          style={{
-            fontFamily: 'Roboto_400Regular',
-            position: 'relative',
-            marginTop: 15,
-            fontSize: 14,
-            color: '#9e9e9eff',
-          }}>
-          {t.createAccount.notice}
-        </Text>
-
-        <TouchableOpacity onPress={handleCreate} disabled={busy}>
-          <View
-            style={{
-              backgroundColor: '#3879e2ff',
-              borderRadius: 35,
-              marginTop: 20,
-              paddingVertical: 10,
-              alignItems: 'center',
-              opacity: busy ? 0.7 : 1,
-            }}>
-            {busy ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text
-                style={{
-                  color: '#ffffff',
-                  fontFamily: 'Roboto_500Medium',
-                }}>
-                {t.createAccount.next}
-              </Text>
-            )}
-          </View>
-        </TouchableOpacity>
+        {error ? <Text style={styles.error}>{error}</Text> : null}
 
         <TouchableOpacity
-          onPress={() => router.replace('/')}
-          style={{
-            backgroundColor: '#ffffff',
-            alignItems: 'center',
-            borderColor: '#c4c4c4ff',
-            borderWidth: 1,
-            paddingVertical: 10,
-            borderRadius: 35,
-            marginTop: 12,
-          }}>
-          <Text style={{ fontFamily: 'Roboto_500Medium' }}>
-            {t.createAccount.haveAccount}
-          </Text>
+          style={[styles.primaryButton, busy && styles.primaryButtonBusy]}
+          onPress={handleCreate}
+          disabled={busy}>
+          {busy ? (
+            <ActivityIndicator color="#ffffff" />
+          ) : (
+            <Text style={styles.primaryLabel}>{t.createAccount.next}</Text>
+          )}
+        </TouchableOpacity>
+
+        <Text style={styles.terms}>{t.createAccount.terms}</Text>
+      </ScrollView>
+
+      <View style={styles.footer}>
+        <Text style={styles.footerText}>{t.createAccount.haveAccountLink} </Text>
+        <TouchableOpacity onPress={() => router.replace('/')}>
+          <Text style={styles.footerLink}>{t.createAccount.logIn}</Text>
         </TouchableOpacity>
       </View>
     </View>
   );
+};
+
+const styles = {
+  screen: {
+    flex: 1,
+    backgroundColor: '#FAFAFA',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 44,
+    paddingHorizontal: 16,
+  },
+  backArrow: {
+    width: 24,
+    height: 24,
+    resizeMode: 'contain',
+  },
+  content: {
+    paddingHorizontal: 32,
+    paddingTop: 8,
+    paddingBottom: 24,
+  },
+  logo: {
+    width: 84,
+    height: 84,
+    borderRadius: 20,
+    alignSelf: 'center',
+  },
+  helper: {
+    fontFamily: 'Roboto_400Regular',
+    fontSize: 14,
+    color: '#8E8E93',
+    textAlign: 'center',
+    marginTop: 16,
+    marginBottom: 18,
+    lineHeight: 19,
+  },
+  facebookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  facebookBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 4,
+    backgroundColor: '#385185',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  facebookBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  facebookLabel: {
+    color: '#385185',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  facebookNote: {
+    color: '#8E8E93',
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+  orRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    marginTop: 18,
+    marginBottom: 8,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#DBDBDB',
+  },
+  orText: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  field: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#DBDBDB',
+    paddingVertical: 14,
+    fontSize: 15,
+    color: '#262626',
+    fontFamily: 'Roboto_400Regular',
+  },
+  passwordRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#DBDBDB',
+  },
+  passwordInput: {
+    flex: 1,
+    paddingVertical: 14,
+    fontSize: 15,
+    color: '#262626',
+    fontFamily: 'Roboto_400Regular',
+  },
+  showLabel: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  error: {
+    color: '#ED4956',
+    fontSize: 13,
+    marginTop: 12,
+  },
+  primaryButton: {
+    backgroundColor: '#0095F6',
+    borderRadius: 8,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 22,
+  },
+  primaryButtonBusy: {
+    opacity: 0.6,
+  },
+  primaryLabel: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  terms: {
+    fontFamily: 'Roboto_400Regular',
+    fontSize: 12,
+    color: '#8E8E93',
+    textAlign: 'center',
+    marginTop: 18,
+    lineHeight: 17,
+  },
+  footer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingTop: 12,
+    paddingBottom: 24,
+    borderTopWidth: 1,
+    borderTopColor: '#DBDBDB',
+  },
+  footerText: {
+    color: '#8E8E93',
+    fontSize: 14,
+  },
+  footerLink: {
+    color: '#0095F6',
+    fontSize: 14,
+    fontWeight: '600',
+  },
 };
 
 export default Createaccount;

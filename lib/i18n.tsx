@@ -56,6 +56,9 @@ export type Strings = {
     notice: string;
     next: string;
     haveAccount: string;
+    haveAccountLink: string;
+    logIn: string;
+    terms: string;
     invalidUsername: string;
     invalidEmail: string;
     weakPassword: string;
@@ -78,6 +81,8 @@ export type Strings = {
     startOver: string;
     failed: string;
     missingIdentifier: string;
+    create: string;
+    back: string;
   };
   home: {
     yourStory: string;
@@ -183,6 +188,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       notice: 'By continuing you agree to keep it kind and to post only your own photos.',
       next: 'Create account',
       haveAccount: 'I already have an account',
+      haveAccountLink: 'Have an account?',
+      logIn: 'Log in',
+      terms: 'By signing up, you agree to our Terms, Data Policy and Cookies Policy.',
       invalidUsername: 'Usernames are 3–30 letters, numbers, dots or underscores.',
       invalidEmail: 'Enter a valid email address.',
       weakPassword: 'Passwords need at least 8 characters.',
@@ -191,12 +199,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'Could not create the account. Try again.',
     },
     forgotPassword: {
-      title: 'Find your account',
-      promptEmail: 'Enter the email address on your account.',
+      title: 'Trouble Logging In?',
+      promptEmail: "Enter your email address and we'll send you a link to get back into your account.",
       cantReset: "Can't reset your password?",
       cantResetNotice: 'If you cannot reset your password here, contact support.',
-      submit: 'Continue',
-      sent: 'If an account matches, we sent an email with a link to set a new password.',
+      submit: 'Send Login Link',
+      sent: 'Link sent. Open the email and follow the link to set a new password.',
       or: 'OR',
       facebook: 'ⓕ︎ Log in with Facebook',
       facebookNotice: 'Facebook login is not connected yet.',
@@ -204,7 +212,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Enter a valid email address.',
       startOver: 'Use a different account',
       failed: 'Could not reach the server. Try again.',
-      missingIdentifier: 'Enter your username.',
+      missingIdentifier: 'Enter your email address.',
+      create: 'Create New Account',
+      back: 'Back To Login',
     },
     home: {
       yourStory: 'Your story',
@@ -308,6 +318,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       notice: 'Al continuar aceptas ser amable y publicar solo tus propias fotos.',
       next: 'Crear cuenta',
       haveAccount: 'Ya tengo una cuenta',
+      haveAccountLink: '¿Tienes una cuenta?',
+      logIn: 'Iniciar sesión',
+      terms: 'Al registrarte, aceptas nuestras Condiciones, la Política de datos y la Política de cookies.',
       invalidUsername: 'El usuario debe tener de 3 a 30 letras, números, puntos o guiones bajos.',
       invalidEmail: 'Escribe un correo válido.',
       weakPassword: 'La contraseña necesita al menos 8 caracteres.',
@@ -316,12 +329,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'No se pudo crear la cuenta. Inténtalo de nuevo.',
     },
     forgotPassword: {
-      title: 'Encuentra tu cuenta',
-      promptEmail: 'Escribe el correo de tu cuenta.',
+      title: '¿Problemas para iniciar sesión?',
+      promptEmail: 'Escribe tu correo y te enviaremos un enlace para recuperar tu cuenta.',
       cantReset: '¿No puedes restablecer tu contraseña?',
       cantResetNotice: 'Si no puedes restablecer tu contraseña aquí, contacta con soporte.',
-      submit: 'Continuar',
-      sent: 'Si existe una cuenta, enviamos un correo con un enlace para crear una contraseña nueva.',
+      submit: 'Enviar enlace de acceso',
+      sent: 'Enlace enviado. Abre el correo y sigue el enlace para crear una contraseña nueva.',
       or: 'O',
       facebook: 'ⓕ︎ Iniciar sesión con Facebook',
       facebookNotice: 'El inicio de sesión con Facebook aún no está conectado.',
@@ -329,7 +342,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Escribe un correo válido.',
       startOver: 'Usar otra cuenta',
       failed: 'No se pudo conectar con el servidor. Inténtalo de nuevo.',
-      missingIdentifier: 'Escribe tu usuario.',
+      missingIdentifier: 'Escribe tu correo.',
+      create: 'Crear cuenta nueva',
+      back: 'Volver al inicio de sesión',
     },
     home: {
       yourStory: 'Tu historia',
@@ -433,6 +448,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       notice: 'En continuant, tu t’engages à rester bienveillant et à ne publier que tes propres photos.',
       next: 'Créer un compte',
       haveAccount: "J'ai déjà un compte",
+      haveAccountLink: 'Tu as déjà un compte ?',
+      logIn: 'Se connecter',
+      terms: "En t'inscrivant, tu acceptes nos Conditions, notre Politique de données et notre Politique de cookies.",
       invalidUsername: "Le nom d'utilisateur fait 3 à 30 lettres, chiffres, points ou tirets bas.",
       invalidEmail: 'Indique une adresse e-mail valide.',
       weakPassword: 'Le mot de passe doit contenir au moins 8 caractères.',
@@ -441,12 +459,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'Impossible de créer le compte. Réessaie.',
     },
     forgotPassword: {
-      title: 'Trouve ton compte',
-      promptEmail: "Indique l'adresse e-mail de ton compte.",
+      title: 'Problème de connexion ?',
+      promptEmail: 'Entre ton adresse e-mail et nous t’enverrons un lien pour retrouver ton compte.',
       cantReset: 'Impossible de réinitialiser ton mot de passe ?',
       cantResetNotice: 'Si tu ne peux pas réinitialiser ton mot de passe ici, contacte le support.',
-      submit: 'Continuer',
-      sent: 'Si un compte correspond, nous avons envoyé un e-mail avec un lien pour choisir un nouveau mot de passe.',
+      submit: 'Envoyer le lien',
+      sent: 'Lien envoyé. Ouvre l’e-mail et suis le lien pour choisir un nouveau mot de passe.',
       or: 'OU',
       facebook: 'ⓕ︎ Se connecter avec Facebook',
       facebookNotice: "La connexion avec Facebook n'est pas encore disponible.",
@@ -454,7 +472,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Indique une adresse e-mail valide.',
       startOver: 'Utiliser un autre compte',
       failed: 'Impossible de joindre le serveur. Réessaie.',
-      missingIdentifier: "Indique ton nom d'utilisateur.",
+      missingIdentifier: 'Indique ton adresse e-mail.',
+      create: 'Créer un compte',
+      back: 'Retour à la connexion',
     },
     home: {
       yourStory: 'Ta story',
@@ -558,6 +578,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       notice: 'Wenn du fortfährst, bleibst du freundlich und postest nur eigene Fotos.',
       next: 'Konto erstellen',
       haveAccount: 'Ich habe schon ein Konto',
+      haveAccountLink: 'Du hast ein Konto?',
+      logIn: 'Anmelden',
+      terms: 'Mit der Registrierung akzeptierst du unsere Bedingungen, die Datenrichtlinie und die Cookie-Richtlinie.',
       invalidUsername: 'Benutzernamen haben 3–30 Buchstaben, Zahlen, Punkte oder Unterstriche.',
       invalidEmail: 'Gib eine gültige E-Mail-Adresse ein.',
       weakPassword: 'Das Passwort braucht mindestens 8 Zeichen.',
@@ -566,12 +589,12 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       failed: 'Konto konnte nicht erstellt werden. Versuche es erneut.',
     },
     forgotPassword: {
-      title: 'Konto finden',
-      promptEmail: 'Gib die E-Mail-Adresse deines Kontos ein.',
+      title: 'Probleme beim Anmelden?',
+      promptEmail: 'Gib deine E-Mail-Adresse ein. Wir senden dir einen Link, um wieder in dein Konto zu kommen.',
       cantReset: 'Passwort lässt sich nicht zurücksetzen?',
       cantResetNotice: 'Wenn du dein Passwort hier nicht zurücksetzen kannst, kontaktiere den Support.',
-      submit: 'Weiter',
-      sent: 'Wenn ein Konto passt, haben wir eine E-Mail mit einem Link für ein neues Passwort gesendet.',
+      submit: 'Anmeldelink senden',
+      sent: 'Link gesendet. Öffne die E-Mail und folge dem Link, um ein neues Passwort zu setzen.',
       or: 'ODER',
       facebook: 'ⓕ︎ Mit Facebook anmelden',
       facebookNotice: 'Facebook-Anmeldung ist noch nicht verbunden.',
@@ -579,7 +602,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       invalidEmail: 'Gib eine gültige E-Mail-Adresse ein.',
       startOver: 'Anderes Konto verwenden',
       failed: 'Server nicht erreichbar. Versuche es erneut.',
-      missingIdentifier: 'Gib deinen Benutzernamen ein.',
+      missingIdentifier: 'Gib deine E-Mail-Adresse ein.',
+      create: 'Neues Konto erstellen',
+      back: 'Zurück zur Anmeldung',
     },
     home: {
       yourStory: 'Deine Story',

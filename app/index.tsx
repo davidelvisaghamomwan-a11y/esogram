@@ -53,6 +53,12 @@ export default function App() {
     router.navigate('/forgot-password');
   };
 
+  // A wrong password sends the user to the "Trouble Logging In?" screen with
+  // the address they tried, so the reset link is one tap away.
+  const goToTroubleLogin = () => {
+    router.navigate({ pathname: '/forgot-password', params: { email: identifier.trim() } });
+  };
+
   const onLoginPress = async () => {
     if (busy) return;
     setError('');
@@ -88,6 +94,7 @@ export default function App() {
         setError(t.login.notConfigured);
       } else if (err instanceof ApiError && err.status === 401) {
         setError(t.login.wrong);
+        goToTroubleLogin();
       } else {
         // Network, server or setup fault: the Firebase session stays, so a retry
         // can work.
