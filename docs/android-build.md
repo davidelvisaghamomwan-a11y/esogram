@@ -10,6 +10,26 @@ workflow_dispatch on `main`) finished with every step successful:
 EAS is configured (`eas.json`) but not linked to an Expo account here, so the build runs
 through Gradle on the GitHub runner instead. That path needs no Expo account.
 
+## Build on 2026-12-09 (Firebase auth)
+
+Run 48225721760 (`Android APK`, workflow_dispatch on branch `freebuff/apk-firebase`) finished with
+every step successful. The Gradle step ran 21 minutes.
+
+| Check | Result |
+| --- | --- |
+| APK | `esogram-android-release.apk`, 81 MB, sha256 `01a557f28edd94c91a14191c83a200e198f4cf159f4bbdd4a87557527be914f9` |
+| Signing | `[signing] Release build will use release.keystore` — the release key, and no debug certificate inside the APK |
+| Signature scheme | v2 block present (`APK Sig Block 42`) |
+| Firebase config in `assets/index.android.bundle` | `esogram-fa6c6` 1 hit, API key 1, app id 1 |
+| Worker origin in the bundle | `esogram-api.davidelvisaghamomwan.workers.dev` 1 hit; `freebuff.site` 0 |
+| Package / activity | `com.esogram.app`, `com.esogram.app.MainActivity` |
+| ABIs | arm64-v8a, armeabi-v7a, x86, x86_64 |
+| Permissions | INTERNET, ACCESS_NETWORK_STATE, CAMERA, RECORD_AUDIO, READ/WRITE_EXTERNAL_STORAGE, VIBRATE |
+
+The workflow now supplies the four Firebase values itself when the repository secrets are empty
+(they are public values, already inside every install) and fails the build when the bundle lacks the
+project id. The Firebase web config lives in the ignored `.env` for local runs.
+
 ## Target backend
 
 - Worker `esogram-api`: `https://esogram-api.davidelvisaghamomwan.workers.dev`
@@ -110,9 +130,11 @@ Sign-in, sign-up and password reset no longer touch D1 passwords; see docs/api-c
 
 ## Remaining blockers
 
-1. **Firebase sign-in is not wired to a project yet.** Authentication moved from D1 passwords
-   to Firebase; the app needs the `EXPO_PUBLIC_FIREBASE_*` values and the Worker needs the
-   `FIREBASE_PROJECT_ID` secret. Until then the login screen says sign-in is not set up.
+1. **The deployed Worker still runs the old password code.** `POST /api/auth/register` answers
+   `400 weak_password` and `/api/auth/link` answers `404 No such endpoint`, so an APK built with
+   Firebase sign-in gets `401` from `/api/me` with a valid Firebase token. The new
+   `worker/src/index.js` must be deployed with `FIREBASE_PROJECT_ID=esogram-fa6c6`; the deploy
+   needs Cloudflare credentials, which this workspace does not have.
 2. **No seed data.** The Worker answers `posts: []` and `users: []` because D1 `Esogram` is
    empty apart from the check account. Register accounts or seed it.
 3. **EAS not linked.** `extra.eas.projectId` is absent because no Expo account was used. Run
