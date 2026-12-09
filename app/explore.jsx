@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
@@ -55,7 +56,8 @@ export default function ExploreScreen() {
   );
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+<View style={styles.screen}>
       <PostGrid
         tiles={tiles}
         header={header}
@@ -73,6 +75,7 @@ export default function ExploreScreen() {
         }
       />
     </View>
+</SafeAreaView>
   );
 }
 
@@ -84,7 +87,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 34,
+    paddingTop: 8,
     paddingBottom: 10,
     paddingHorizontal: 14,
     gap: 10,
