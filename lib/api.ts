@@ -129,7 +129,7 @@ export async function requestPasswordReset(identifier: string): Promise<Password
   if (!isApiConfigured) throw new ApiError('No API configured', 503);
   if (isFirebaseConfigured) {
     const email = identifier.trim().toLowerCase();
-    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\\.[^\s@]{2,}$/.test(email)) {
       throw new ApiError('Enter the email address used for your Firebase account', 400, 'invalid_email');
     }
     await sendFirebasePasswordReset(email);
@@ -172,7 +172,7 @@ export async function signOut(): Promise<void> {
 /** The signed-in profile, or null when nobody is signed in. */
 export async function fetchSessionUser(): Promise<UserProfile | null> {
   if (!isApiConfigured) return MOCK_PROFILE;
-  const token = await loadSession();
+  const token = (await getFirebaseIdToken()) ?? (await loadSession());
   if (!token) return null;
   try {
     const data = await apiRequest<{ user: UserRow }>('/api/me');
