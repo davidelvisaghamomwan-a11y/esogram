@@ -9,7 +9,6 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { getReactNativePersistence } from 'firebase/auth/react-native';
 import { Platform } from 'react-native';
 
 const projectId = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'esogram-fa6c6';
@@ -25,6 +24,42 @@ export const isFirebaseConfigured = Boolean(
   firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
 );
 
+// Firebase's React Native persistence adapter uses this same AsyncStorage
+// contract. Keeping the small adapter local avoids relying on an export that
+// is missing from the installed Firebase 13 public type declarations.
+const nativeAsyncStoragePersistence = class {
+  static type: 'LOCAL' = 'LOCAL';
+  readonly type = 'LOCAL' as const;
+
+  async _isAvailable(): Promise<boolean> {
+    const key = 'esogram.firebase.auth.storage-check';
+    try {
+      await AsyncStorage.setItem(key, '1');
+      await AsyncStorage.removeItem(key);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _set(key: string, value: unknown): Promise<void> {
+    return AsyncStorage.setItem(key, JSON.stringify(value) as string);
+  }
+
+  async _get<T>(key: string): Promise<T | null> {
+    const value = await AsyncStorage.getItem(key);
+    return value ? (JSON.parse(value) as T) : null;
+  }
+
+  _remove(key: string): Promise<void> {
+    return AsyncStorage.removeItem(key);
+  }
+
+  _addListener(_key: string, _listener: () => void): void {}
+
+  _removeListener(_key: string, _listener: () => void): void {}
+};
+
 let auth: ReturnType<typeof getAuth> | null = null;
 
 if (isFirebaseConfigured) {
@@ -33,7 +68,7 @@ if (isFirebaseConfigured) {
     auth =
       Platform.OS === 'web'
         ? getAuth(app)
-        : initializeAuth(app, { persistence: getReactNativePersistence(AsyncStorage) });
+        : initializeAuth(app, { persistence: nativeAsyncStoragePersistence as never });
   } catch {
     // Fast refresh can initialise Auth before this module is evaluated again.
     auth = getAuth(app);
