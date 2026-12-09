@@ -16,6 +16,7 @@ import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import {
   ApiError,
+  createProfileForSignedInAccount,
   isApiConfigured,
   isEmailVerified,
   linkAccount,
@@ -141,6 +142,38 @@ export default function App() {
     }
   };
 
+  const onCreateProfilePress = async () => {
+    if (busy) return;
+    setError('');
+    setNotice('');
+    const username = oldUsername.trim().toLowerCase();
+    if (!username) {
+      setError(t.login.linkMissing);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await createProfileForSignedInAccount(username, username);
+      router.replace('/home');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'username_taken') {
+        setError(t.createAccount.usernameTaken);
+      } else if (err instanceof ApiError && err.code === 'email_taken') {
+        setError(t.createAccount.emailTaken);
+        setNotice(t.login.linkVerifyNeeded);
+      } else if (err instanceof ApiError && err.code === 'invalid_username') {
+        setError(t.createAccount.invalidUsername);
+      } else if (err instanceof ApiError) {
+        setError(err.message || t.createAccount.failed);
+      } else {
+        setError(t.createAccount.failed);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onSendVerify = async () => {
     if (busy) return;
     setError('');
@@ -234,28 +267,25 @@ export default function App() {
 
         {linking ? (
           <View style={styles.linkPanel}>
-            {verified ? (
-              <>
-                <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
-                <TextInput
-                  placeholder={t.login.linkUsername}
-                  placeholderTextColor="#8E8E93"
-                  value={oldUsername}
-                  onChangeText={setOldUsername}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  onSubmitEditing={onLinkPress}
-                  style={styles.linkInput}
-                />
-                <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
-                  {busy ? (
-                    <ActivityIndicator color="#ffffff" />
-                  ) : (
-                    <Text style={styles.loginLabel}>{t.login.linkAction}</Text>
-                  )}
-                </TouchableOpacity>
-              </>
-            ) : (
+            <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
+            <TextInput
+              placeholder={t.createAccount.usernamePlaceholder}
+              placeholderTextColor="#8E8E93"
+              value={oldUsername}
+              onChangeText={setOldUsername}
+              autoCapitalize="none"
+              autoCorrect={false}
+              onSubmitEditing={onCreateProfilePress}
+              style={styles.linkInput}
+            />
+            <TouchableOpacity onPress={onCreateProfilePress} disabled={busy} style={styles.loginButton}>
+              {busy ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text style={styles.loginLabel}>{t.createAccount.next}</Text>
+              )}
+            </TouchableOpacity>
+            {!verified ? (
               <>
                 <Text style={styles.linkNotice}>{t.login.linkVerifyNeeded}</Text>
                 <TouchableOpacity onPress={onSendVerify} disabled={busy} style={styles.loginButton}>
@@ -265,6 +295,10 @@ export default function App() {
                   <Text style={styles.linkAction}>{t.login.linkVerifyDone}</Text>
                 </TouchableOpacity>
               </>
+            ) : (
+              <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
+                <Text style={styles.loginLabel}>{t.login.linkAction}</Text>
+              </TouchableOpacity>
             )}
             {notice ? <Text style={styles.linkNotice}>{notice}</Text> : null}
             <TouchableOpacity onPress={onCancelLink} disabled={busy}>
