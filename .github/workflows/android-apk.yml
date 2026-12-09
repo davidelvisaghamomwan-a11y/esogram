@@ -12,6 +12,9 @@ concurrency:
   group: android-apk-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     name: Build release APK
@@ -121,6 +124,19 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      # A public download that a phone can use: a plain .apk on a release, not a zip.
+      - name: Publish the APK on the release page
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-apk
+          name: Esogram Android APK
+          body: |
+            Latest release build from `${{ github.sha }}`.
+
+            Tap the `.apk` file below on the phone, then allow install from this source.
+          files: android/app/build/outputs/apk/release/app-release.apk
+          fail_on_unmatched_files: true
 
       - name: Upload build logs
         if: always()
