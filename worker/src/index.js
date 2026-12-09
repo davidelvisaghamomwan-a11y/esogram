@@ -98,6 +98,8 @@ async function ensureSchema(env) {
   // is ignored. The index needs the column, so it runs after the ALTER.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN email TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
+  // Older accounts predate the privacy setting; default them to public without data loss.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase_uid ON users (firebase_uid) WHERE firebase_uid IS NOT NULL').run();
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
