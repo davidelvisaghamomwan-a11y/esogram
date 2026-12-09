@@ -287,6 +287,19 @@ function mapUser(request, row) {
   };
 }
 
+async function canViewUserContent(env, ownerId, viewerId) {
+  const owner = await one(env, 'SELECT is_private FROM users WHERE id = ?', ownerId);
+  if (!owner) return false;
+  if (!Number(owner.is_private ?? 0) || ownerId === viewerId) return true;
+  if (!viewerId) return false;
+  return Boolean(await one(
+    env,
+    'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?',
+    viewerId,
+    ownerId
+  ));
+}
+
 async function profilePayload(request, env, userId, viewerId) {
   const row = await one(
     env,
@@ -594,8 +607,9 @@ async function getUser(request, env, params) {
 
 async function getUserPosts(request, env, params) {
   const viewer = await currentUser(request, env);
-  const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  const row = await one(env, 'SELECT id, is_private FROM users WHERE username = ?', params.username);
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
+  if (!(await canViewUserContent(env, row.id, viewer?.id ?? null))) return json([]);
   const limit = Math.min(Number(new URL(request.url).searchParams.get('limit') ?? 30), 60);
   const rows = await all(
     env,
@@ -1155,6 +1169,17 @@ async function setAvatar(request, env) {
 }
 
 async function serveMedia(request, env, params) {
+  // R2 keys are not authorization. Resolve post/story ownership before serving
+  // their media so a copied URL cannot bypass a private-account boundary.
+  const post = await one(env, 'SELECT user_id FROM posts WHERE image_key = ? AND deleted_at IS NULL', params.key);
+  const story = post ? null : await one(env, 'SELECT user_id FROM stories WHERE media_key = ? AND expires_at > ?', params.key, now());
+  const protectedOwnerId = post?.user_id ?? story?.user_id ?? null;
+  if (protectedOwnerId) {
+    const viewer = await currentUser(request, env);
+    if (!(await canViewUserContent(env, protectedOwnerId, viewer?.id ?? null))) {
+      return new Response('Not found', { status: 404, headers: CORS });
+    }
+  }
   const object = await env.FILES.get(params.key);
   if (!object) return new Response('Not found', { status: 404, headers: CORS });
   const headers = new Headers(CORS);
