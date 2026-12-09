@@ -1242,7 +1242,16 @@ async function serveMedia(request, env, params) {
   if (!['avatar', 'post', 'story', 'message'].includes(kind) || !ownerId) {
     return new Response('Not found', { status: 404, headers: CORS });
   }
-  if (kind === 'post' || kind === 'story') {
+  if (kind === 'post') {
+    const post = await one(env, 'SELECT user_id FROM posts WHERE image_key = ? AND deleted_at IS NULL', key);
+    if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
+    const viewer = await currentUser(request, env);
+    if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
+      return new Response('Not found', { status: 404, headers: CORS });
+    }
+  } else if (kind === 'story') {
+    const story = await one(env, 'SELECT user_id FROM stories WHERE media_key = ? AND expires_at > ?', key, now());
+    if (!story || story.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
     const viewer = await currentUser(request, env);
     if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
       return new Response('Not found', { status: 404, headers: CORS });
