@@ -416,7 +416,7 @@ async function health(_request, env) {
   });
 }
 
-async function register(request, env) {
+async function firebaseRegister(request, env) {
   const identity = await firebaseIdentity(request, env);
   const body = await request.json().catch(() => ({}));
   const username = String(body.username ?? '').trim().toLowerCase();
@@ -456,6 +456,41 @@ async function register(request, env) {
   const user = await one(env, 'SELECT * FROM users WHERE id = ?', id);
   return json({ token: request.headers.get('authorization').slice(7), user: mapUser(request, user) }, 201);
 }
+
+async function legacyRegister(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const username = String(body.username ?? '').trim().toLowerCase();
+  const password = String(body.password ?? '');
+  if (!/^[a-z0-9._]{3,30}$/.test(username)) {
+    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+  }
+  if (password.length < 8) {
+    throw new HttpError(400, 'weak_password', 'Passwords need at least 8 characters');
+  }
+  const email = normaliseEmail(body.email);
+  if (!email) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
+  const existing = await one(env, 'SELECT id FROM users WHERE username = ?', username);
+  if (existing) throw new HttpError(409, 'username_taken', 'That username is taken');
+  const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
+  if (emailOwner) throw new HttpError(409, 'email_taken', 'That email address already has an account');
+
+  const id = crypto.randomUUID();
+  await run(
+    env,
+    'INSERT INTO users (id, username, email, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?,?)',
+    id,
+    username,
+    email,
+    String(body.display_name ?? '').trim() || username,
+    String(body.bio ?? ''),
+    await hashPassword(password),
+    now()
+  );
+  const token = await createSession(env, id);
+  const user = await one(env, 'SELECT * FROM users WHERE id = ?', id);
+  return json({ token, user: mapUser(request, user) }, 201);
+}
+
 
 async function authSession(request, env) {
   const identity = await firebaseIdentity(request, env);
@@ -1254,7 +1289,8 @@ async function savePushToken(request, env) {
 
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
-  ['POST', /^\/api\/auth\/register$/, register],
+  ['POST', /^\/api\/auth\/register$/, legacyRegister],
+  ['POST', /^\/api\/auth\/firebase\/register$/, firebaseRegister],
   ['POST', /^\/api\/auth\/session$/, authSession],
   ['POST', /^\/api\/auth\/login$/, login],
   ['POST', /^\/api\/auth\/logout$/, logout],
