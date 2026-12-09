@@ -69,9 +69,24 @@ export type FeedPost = {
   comments: FeedComment[];
 };
 
+/** The editor's notes behind a story: what it shows and where it came from. */
+export type StoryContext = {
+  badge: string;
+  headline: string;
+  summary: string;
+  facts: string[];
+  source: string;
+  sourceUrl: string;
+  publishedAt: string;
+  location?: string;
+};
+
 export type FeedStory = {
   id: string;
   author: FeedUser;
+  /** Full-bleed story photo; falls back to the author avatar when absent. */
+  image?: MediaSource;
+  context?: StoryContext;
   /** Stories expire; the Worker only returns unexpired rows. */
   createdAt: string;
   expiresAt: string;
@@ -421,6 +436,7 @@ function samplePage(): FeedPage {
       {
         id: 'story-mine',
         author: me,
+        image: require('@/assets/images/profile1.jpg'),
         createdAt: hoursAgo(2),
         expiresAt: daysFromNow(1),
         seen: false,
@@ -432,6 +448,22 @@ function samplePage(): FeedPage {
           id: 'u-shin',
           username: 'shinchan',
           avatar: require('@/assets/images/profile2.jpg'),
+        },
+        image: require('@/assets/images/profile2.jpg'),
+        context: {
+          badge: 'Media Coverage',
+          headline: 'Cabin crew walkout delays 40 flights in one day',
+          summary:
+            'Three airports reported late departures after the union called a 24-hour strike over new rest rules.',
+          facts: [
+            '40 flights left more than 90 minutes late, the airport said.',
+            'The union and the airline meet again on Friday.',
+            'No flights were cancelled.',
+          ],
+          source: 'Reuters Travel Desk',
+          sourceUrl: 'https://www.reuters.com/',
+          publishedAt: '3h ago',
+          location: 'Mumbai, India',
         },
         createdAt: hoursAgo(3),
         expiresAt: daysFromNow(1),
@@ -445,6 +477,22 @@ function samplePage(): FeedPage {
           username: 'billa_bad',
           avatar: require('@/assets/images/profile3.jpg'),
         },
+        image: require('@/assets/images/profile3.jpg'),
+        context: {
+          badge: 'Fact Check',
+          headline: 'This sunset photo is real, the timestamp is not',
+          summary:
+            'The picture was taken in 2024. The caption says it was shot this week, which is wrong.',
+          facts: [
+            'The original post is from 12 March 2024.',
+            'The colours are not edited.',
+            'The location matches the original post.',
+          ],
+          source: 'Esogram Fact Check Team',
+          sourceUrl: 'https://esogram.app/fact-check',
+          publishedAt: '4h ago',
+          location: 'Venice, Italy',
+        },
         createdAt: hoursAgo(4),
         expiresAt: daysFromNow(1),
         seen: false,
@@ -457,6 +505,7 @@ function samplePage(): FeedPage {
           username: 'stuartlittle',
           avatar: require('@/assets/images/profile4.jpg'),
         },
+        image: require('@/assets/images/profile4.jpg'),
         createdAt: hoursAgo(6),
         expiresAt: daysFromNow(1),
         seen: true,
@@ -469,6 +518,7 @@ function samplePage(): FeedPage {
           username: 'chipku',
           avatar: require('@/assets/images/profile5.jpg'),
         },
+        image: require('@/assets/images/profile5.jpg'),
         createdAt: hoursAgo(8),
         expiresAt: daysFromNow(1),
         seen: true,
@@ -480,6 +530,22 @@ function samplePage(): FeedPage {
           id: 'u-craby',
           username: 'crabyatwork',
           avatar: require('@/assets/images/profile6.jpg'),
+        },
+        image: require('@/assets/images/profile6.jpg'),
+        context: {
+          badge: 'Verified Context',
+          headline: 'The crab photo is from a real airport shift',
+          summary:
+            'A ground crew photo was shared without context. The airport confirms the shift and the date.',
+          facts: [
+            'The photo was taken at Dubai International on 4 April.',
+            'The airport approved the picture for sharing.',
+            'The worker asked not to be named.',
+          ],
+          source: 'Dubai Airports press office',
+          sourceUrl: 'https://www.dubaiairports.ae/',
+          publishedAt: '9h ago',
+          location: 'Dubai, UAE',
         },
         createdAt: hoursAgo(9),
         expiresAt: daysFromNow(1),

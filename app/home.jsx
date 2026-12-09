@@ -149,7 +149,7 @@ const Home = () => {
   }, []);
 
   const handleOpenStory = useCallback(
-    (story) => router.push(`/profile?user=${encodeURIComponent(story.author.username)}`),
+    (story) => router.push(`/story?user=${encodeURIComponent(story.author.username)}`),
     [router]
   );
   const handleAddStory = useCallback(() => router.push('/upload'), [router]);

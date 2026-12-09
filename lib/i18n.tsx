@@ -102,6 +102,24 @@ export type Strings = {
     optionsSoon: string;
     noPosts: string;
   };
+  story: {
+    reply: string;
+    replySent: string;
+    context: string;
+    coverage: string;
+    keyFacts: string;
+    sources: string;
+    howItWorks: string;
+    howTap: string;
+    howHold: string;
+    howTimer: string;
+    howLink: string;
+    tapDetails: string;
+    shareFailed: string;
+    reactionSent: string;
+    paused: string;
+    noStories: string;
+  };
   profile: {
     posts: string;
     followers: string;
@@ -241,6 +259,24 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       optionsSoon: 'Post options are not ready yet.',
       noPosts: 'No posts yet. Pull down to refresh.',
     },
+    story: {
+      reply: 'Send message…',
+      replySent: 'Reply sent.',
+      context: 'Story & Fact Context',
+      coverage: 'Media coverage',
+      keyFacts: 'Key facts',
+      sources: 'Sources',
+      howItWorks: 'How it works',
+      howTap: 'Tap the left or right side to move between slides.',
+      howHold: 'Hold a slide to pause it.',
+      howTimer: 'Each slide plays for 5 seconds, then the next one starts.',
+      howLink: 'A story can point to the post or article that started it.',
+      tapDetails: 'Tap to view details',
+      shareFailed: 'Could not share this story.',
+      reactionSent: 'Reaction sent.',
+      paused: 'Paused',
+      noStories: 'No stories right now. Pull down on the feed to refresh.',
+    },
     profile: {
       posts: 'Posts',
       followers: 'followers',
@@ -377,6 +413,24 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       shareFailed: 'No se pudo compartir esta publicación.',
       optionsSoon: 'Las opciones de la publicación aún no están listas.',
       noPosts: 'Aún no hay publicaciones. Desliza para actualizar.',
+    },
+    story: {
+      reply: 'Enviar mensaje…',
+      replySent: 'Respuesta enviada.',
+      context: 'Contexto de la historia',
+      coverage: 'Cobertura de medios',
+      keyFacts: 'Datos clave',
+      sources: 'Fuentes',
+      howItWorks: 'Cómo funciona',
+      howTap: 'Toca la izquierda o la derecha para cambiar de diapositiva.',
+      howHold: 'Mantén pulsada una diapositiva para pausarla.',
+      howTimer: 'Cada diapositiva dura 5 segundos y luego empieza la siguiente.',
+      howLink: 'Una historia puede enlazar con la publicación o el artículo que la originó.',
+      tapDetails: 'Toca para ver los detalles',
+      shareFailed: 'No se pudo compartir esta historia.',
+      reactionSent: 'Reacción enviada.',
+      paused: 'En pausa',
+      noStories: 'No hay historias ahora. Desliza el inicio para actualizar.',
     },
     profile: {
       posts: 'Publicaciones',
@@ -515,6 +569,24 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       optionsSoon: "Les options de la publication ne sont pas encore prêtes.",
       noPosts: 'Aucune publication. Tire vers le bas pour actualiser.',
     },
+    story: {
+      reply: 'Envoyer un message…',
+      replySent: 'Réponse envoyée.',
+      context: "Contexte de la story",
+      coverage: 'Couverture média',
+      keyFacts: 'Faits clés',
+      sources: 'Sources',
+      howItWorks: 'Comment ça marche',
+      howTap: 'Touche la gauche ou la droite pour changer de diapositive.',
+      howHold: 'Maintiens une diapositive pour la mettre en pause.',
+      howTimer: 'Chaque diapositive dure 5 secondes, puis la suivante démarre.',
+      howLink: "Une story peut renvoyer à la publication ou à l'article d'origine.",
+      tapDetails: 'Touche pour voir les détails',
+      shareFailed: 'Impossible de partager cette story.',
+      reactionSent: 'Réaction envoyée.',
+      paused: 'En pause',
+      noStories: "Aucune story pour l'instant. Tire le fil vers le bas pour actualiser.",
+    },
     profile: {
       posts: 'Publications',
       followers: 'abonnés',
@@ -651,6 +723,24 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       shareFailed: 'Dieser Beitrag konnte nicht geteilt werden.',
       optionsSoon: 'Beitragsoptionen sind noch nicht bereit.',
       noPosts: 'Noch keine Beiträge. Zum Aktualisieren nach unten ziehen.',
+    },
+    story: {
+      reply: 'Nachricht senden…',
+      replySent: 'Antwort gesendet.',
+      context: 'Story- und Faktenkontext',
+      coverage: 'Medienberichte',
+      keyFacts: 'Wichtige Fakten',
+      sources: 'Quellen',
+      howItWorks: 'So funktioniert es',
+      howTap: 'Tippe links oder rechts, um die Folie zu wechseln.',
+      howHold: 'Halte eine Folie gedrückt, um sie zu pausieren.',
+      howTimer: 'Jede Folie läuft 5 Sekunden, dann startet die nächste.',
+      howLink: 'Eine Story kann auf den Beitrag oder Artikel verweisen, aus dem sie kommt.',
+      tapDetails: 'Tippen für Details',
+      shareFailed: 'Diese Story konnte nicht geteilt werden.',
+      reactionSent: 'Reaktion gesendet.',
+      paused: 'Pausiert',
+      noStories: 'Gerade keine Stories. Ziehe den Feed nach unten, um zu aktualisieren.',
     },
     profile: {
       posts: 'Beiträge',
