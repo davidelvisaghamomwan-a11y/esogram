@@ -81,6 +81,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Verify iOS JavaScript bundle
+        run: npx expo export --platform ios --output-dir dist-ios
+
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
 
