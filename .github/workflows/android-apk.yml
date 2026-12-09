@@ -11,7 +11,8 @@ on:
 
 concurrency:
   group: android-apk-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not cancel an APK build just because another fix was pushed.
+  cancel-in-progress: false
 
 permissions:
   contents: write
