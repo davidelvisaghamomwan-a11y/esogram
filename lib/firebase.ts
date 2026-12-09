@@ -6,6 +6,7 @@ import {
   initializeAuth,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -124,4 +125,25 @@ export async function signOutFirebase(): Promise<void> {
 
 export async function sendFirebasePasswordReset(email: string): Promise<void> {
   await sendPasswordResetEmail(requireAuth(), email.trim().toLowerCase());
+}
+
+/** True when the current Firebase account has verified its email address. */
+export function isFirebaseEmailVerified(): boolean {
+  return Boolean(auth?.currentUser?.emailVerified);
+}
+
+/** Send the verification email required before linking an existing D1 account. */
+export async function sendFirebaseVerificationEmail(): Promise<void> {
+  const user = auth?.currentUser;
+  if (!user) throw new Error('Sign in first');
+  await sendEmailVerification(user);
+}
+
+/** Refresh the Firebase user and ID token so email_verified reaches the Worker. */
+export async function refreshFirebaseEmailVerified(): Promise<boolean> {
+  const user = auth?.currentUser;
+  if (!user) return false;
+  await user.reload();
+  await user.getIdToken(true);
+  return Boolean(user.emailVerified);
 }
