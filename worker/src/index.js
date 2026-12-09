@@ -782,8 +782,14 @@ async function setFollow(request, env, params) {
   if (user.id === params.id) throw new HttpError(400, 'self_follow', 'You cannot follow yourself');
   const body = await request.json().catch(() => ({}));
   const following = Boolean(body.following);
-  const target = await one(env, 'SELECT id FROM users WHERE id = ?', params.id);
+  const target = await one(env, 'SELECT id, is_private FROM users WHERE id = ?', params.id);
   if (!target) throw new HttpError(404, 'not_found', 'No such profile');
+  if (following && Number(target.is_private ?? 0)) {
+    const alreadyFollowing = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', user.id, params.id);
+    if (!alreadyFollowing) {
+      throw new HttpError(409, 'follow_request_required', 'This account is private and is not accepting direct follows yet');
+    }
+  }
   if (following) {
     const inserted = await run(
       env,
@@ -1035,8 +1041,14 @@ async function search(request, env) {
   );
   const tagRows = await all(
     env,
-    `SELECT tags FROM posts WHERE tags IS NOT NULL AND lower(tags) LIKE ? LIMIT 200`,
-    like
+    `SELECT p.tags FROM posts p JOIN users u ON u.id = p.user_id
+       WHERE p.tags IS NOT NULL AND lower(p.tags) LIKE ?
+         AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+           OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+       LIMIT 200`,
+    like,
+    viewer?.id ?? '',
+    viewer?.id ?? ''
   );
   const hashtags = [
     ...new Set(
@@ -1067,8 +1079,14 @@ async function suggestions(request, env) {
   );
   const tagRows = await all(
     env,
-    `SELECT tags FROM posts WHERE tags IS NOT NULL AND created_at > ? LIMIT 300`,
-    new Date(Date.now() - 30 * 86_400_000).toISOString()
+    `SELECT p.tags FROM posts p JOIN users u ON u.id = p.user_id
+        WHERE p.tags IS NOT NULL AND p.created_at > ?
+          AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+            OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+        LIMIT 300`,
+    new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    viewer?.id ?? '',
+    viewer?.id ?? ''
   );
   const counts = new Map();
   for (const row of tagRows) {
