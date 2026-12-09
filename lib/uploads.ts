@@ -15,6 +15,7 @@ import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { API_BASE_URL as API_BASE, isApiConfigured as isUploadApiConfigured } from './config';
 import { loadSession } from './session';
+import { getFirebaseIdToken } from './firebase';
 
 export { isUploadApiConfigured };
 
@@ -167,7 +168,7 @@ export async function uploadMedia(media: PickedMedia): Promise<UploadResult> {
   }
   form.append('kind', 'post');
 
-  const token = await loadSession();
+  const token = (await getFirebaseIdToken()) ?? (await loadSession());
   const response = await fetch(`${API_BASE}/api/uploads`, {
     method: 'POST',
     body: form,
