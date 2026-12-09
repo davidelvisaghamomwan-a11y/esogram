@@ -38,6 +38,10 @@ export type Strings = {
     linkVerifySend: string;
     linkVerifyDone: string;
     linkVerifySent: string;
+    noAccount: string;
+    signUp: string;
+    show: string;
+    hide: string;
   };
   createAccount: {
     title: string;
@@ -158,6 +162,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       linkVerifySend: 'Send verification link',
       linkVerifyDone: 'I verified my email',
       linkVerifySent: 'Link sent. Open it, then press "I verified my email".',
+      noAccount: "Don't have an account?",
+      signUp: 'Sign up',
+      show: 'Show',
+      hide: 'Hide',
     },
     createAccount: {
       title: 'Create your account',
@@ -276,6 +284,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       linkVerifySend: 'Enviar enlace de verificación',
       linkVerifyDone: 'Ya verifiqué mi correo',
       linkVerifySent: 'Enlace enviado. Ábrelo y pulsa "Ya verifiqué mi correo".',
+      noAccount: '¿No tienes una cuenta?',
+      signUp: 'Regístrate',
+      show: 'Ver',
+      hide: 'Ocultar',
     },
     createAccount: {
       title: 'Crea tu cuenta',
@@ -394,6 +406,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       linkVerifySend: 'Envoyer le lien de vérification',
       linkVerifyDone: "J'ai vérifié mon e-mail",
       linkVerifySent: "Lien envoyé. Ouvre-le, puis appuie sur « J'ai vérifié mon e-mail ».",
+      noAccount: "Pas encore de compte ?",
+      signUp: "S'inscrire",
+      show: 'Voir',
+      hide: 'Masquer',
     },
     createAccount: {
       title: 'Crée ton compte',
@@ -512,6 +528,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       linkVerifySend: 'Bestätigungslink senden',
       linkVerifyDone: 'Ich habe meine E-Mail bestätigt',
       linkVerifySent: 'Link gesendet. Öffne ihn und tippe dann auf „Ich habe meine E-Mail bestätigt“.',
+      noAccount: 'Noch kein Konto?',
+      signUp: 'Registrieren',
+      show: 'Zeigen',
+      hide: 'Verbergen',
     },
     createAccount: {
       title: 'Erstelle dein Konto',

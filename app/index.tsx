@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
+  Image,
   StyleSheet,
   Text,
   TextInput,
@@ -11,7 +12,6 @@ import {
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   ApiError,
   isApiConfigured,
@@ -30,6 +30,7 @@ export default function App() {
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -164,61 +165,53 @@ export default function App() {
   };
 
   return (
-    <View style={styles.container}>
-      <View
-        style={{
-          position: 'absolute',
-          top: 40,
-          left: 0,
-          right: 0,
-          flexDirection: 'row',
-          justifyContent: 'center',
-          alignItems: 'center',
-        }}>
+    <View style={styles.screen}>
+      <View style={styles.languageBar}>
         <LanguageMenu />
       </View>
 
-      <View style={{ marginBottom: 50 }}>
-        <EsogramLogo markSize={62} fontSize={36} />
-      </View>
-      <View style={{ padding: 10, alignSelf: 'stretch' }}>
-        <TextInput
-          placeholder={t.login.username}
-          value={identifier}
-          onChangeText={setIdentifier}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={{
-            backgroundColor: '#ffffff',
-            borderWidth: 1,
-            borderColor: '#3a3838ff',
-            borderRadius: 10,
-            paddingHorizontal: 15,
-            paddingVertical: 10,
-            marginBottom: 15,
-            textAlign: 'left',
-          }}
+      <View style={styles.body}>
+        <Image
+          source={require('../assets/images/icon.png')}
+          style={styles.logo}
+          resizeMode="contain"
+          accessibilityLabel="Esogram"
         />
-        <TextInput
-          placeholder={t.login.password}
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          autoCapitalize="none"
-          autoCorrect={false}
-          onSubmitEditing={onLoginPress}
-          style={{
-            backgroundColor: '#ffffff',
-            borderWidth: 1,
-            borderColor: '#3a3838ff',
-            borderRadius: 10,
-            paddingHorizontal: 15,
-            paddingVertical: 10,
-            marginBottom: 15,
-            textAlign: 'left',
-          }}
-        />
+
+        <View style={styles.field}>
+          <TextInput
+            placeholder={t.login.username}
+            placeholderTextColor="#8E8E93"
+            value={identifier}
+            onChangeText={setIdentifier}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.fieldInput}
+          />
+        </View>
+
+        <View style={styles.field}>
+          <TextInput
+            placeholder={t.login.password}
+            placeholderTextColor="#8E8E93"
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onSubmitEditing={onLoginPress}
+            style={styles.fieldInput}
+          />
+          <TouchableOpacity
+            onPress={() => setShowPassword((shown) => !shown)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <Text style={styles.showLabel}>
+              {showPassword ? t.login.hide : t.login.show}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         {linking ? (
@@ -228,6 +221,7 @@ export default function App() {
                 <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
                 <TextInput
                   placeholder={t.login.linkUsername}
+                  placeholderTextColor="#8E8E93"
                   value={oldUsername}
                   onChangeText={setOldUsername}
                   autoCapitalize="none"
@@ -235,22 +229,22 @@ export default function App() {
                   onSubmitEditing={onLinkPress}
                   style={styles.linkInput}
                 />
-                <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.linkButton}>
+                <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
                   {busy ? (
                     <ActivityIndicator color="#ffffff" />
                   ) : (
-                    <Text style={styles.linkButtonLabel}>{t.login.linkAction}</Text>
+                    <Text style={styles.loginLabel}>{t.login.linkAction}</Text>
                   )}
                 </TouchableOpacity>
               </>
             ) : (
               <>
                 <Text style={styles.linkNotice}>{t.login.linkVerifyNeeded}</Text>
-                <TouchableOpacity onPress={onSendVerify} disabled={busy} style={styles.linkButton}>
-                  <Text style={styles.linkButtonLabel}>{t.login.linkVerifySend}</Text>
+                <TouchableOpacity onPress={onSendVerify} disabled={busy} style={styles.loginButton}>
+                  <Text style={styles.loginLabel}>{t.login.linkVerifySend}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={onCheckVerified} disabled={busy}>
-                  <Text style={styles.linkButtonLabelDark}>{t.login.linkVerifyDone}</Text>
+                  <Text style={styles.linkAction}>{t.login.linkVerifyDone}</Text>
                 </TouchableOpacity>
               </>
             )}
@@ -260,120 +254,160 @@ export default function App() {
             </TouchableOpacity>
           </View>
         ) : null}
+
+        <TouchableOpacity
+          style={[styles.loginButton, busy && styles.loginButtonBusy]}
+          onPress={onLoginPress}
+          disabled={busy}>
+          {busy ? (
+            <ActivityIndicator color="#ffffff" />
+          ) : (
+            <Text style={styles.loginLabel}>{t.login.submit}</Text>
+          )}
+        </TouchableOpacity>
+
+        <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
+          <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
+        </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
-        style={{
-          backgroundColor: '#1877F2',
-          borderRadius: 30,
-          alignSelf: 'stretch',
-          alignItems: 'center',
-          marginHorizontal: 20,
-          paddingVertical: 10,
-          opacity: busy ? 0.7 : 1,
-        }}
-        onPress={onLoginPress}
-        disabled={busy}>
-        {busy ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={{ color: 'white', fontWeight: 'bold' }}>{t.login.submit}</Text>
-        )}
-      </TouchableOpacity>
+      <View style={styles.footer}>
+        <Text style={styles.footerText}>{t.login.noAccount} </Text>
+        <TouchableOpacity onPress={onCreateAccountPress}>
+          <Text style={styles.footerLink}>{t.login.signUp}</Text>
+        </TouchableOpacity>
+      </View>
 
-      <TouchableOpacity style={{ marginTop: 20 }} onPress={onForgotPasswordPress}>
-        <Text style={{ color: '#000000', fontWeight: 'bold' }}>{t.login.forgot}</Text>
-      </TouchableOpacity>
-
-      <TouchableOpacity
-        style={{
-          marginBottom: 20,
-          justifyContent: 'flex-end',
-          position: 'absolute',
-          bottom: 40,
-          backgroundColor: '#FFFFFF',
-          borderWidth: 1,
-          borderColor: '#1877F2',
-          borderRadius: 30,
-          left: 20,
-          right: 20,
-          alignItems: 'center',
-          paddingVertical: 10,
-        }}
-        onPress={onCreateAccountPress}>
-        <Text style={{ color: '#1877F2', fontWeight: 'bold' }}>{t.login.create}</Text>
-      </TouchableOpacity>
-      <Text
-        style={{
-          color: '#757070ff',
-          fontWeight: 'bold',
-          bottom: 27,
-          position: 'absolute',
-        }}>
-        ∞ Meta
-      </Text>
-
-      <StatusBar style="auto" />
+      <StatusBar style="dark" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#FAFAFA',
+  },
+  languageBar: {
     alignItems: 'center',
+    paddingTop: 48,
+  },
+  body: {
+    flex: 1,
     justifyContent: 'center',
+    paddingHorizontal: 28,
+  },
+  logo: {
+    width: 104,
+    height: 104,
+    borderRadius: 24,
+    alignSelf: 'center',
+    marginBottom: 40,
+  },
+  field: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DBDBDB',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    height: 48,
+    marginBottom: 12,
+  },
+  fieldInput: {
+    flex: 1,
+    height: '100%',
+    fontSize: 15,
+    color: '#262626',
   },
   error: {
     color: '#ED4956',
-    fontSize: 12,
-    marginTop: -6,
-    marginBottom: 6,
-    paddingHorizontal: 6,
+    fontSize: 13,
+    marginBottom: 10,
+  },
+  loginButton: {
+    backgroundColor: '#0095F6',
+    borderRadius: 8,
+    height: 46,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
+  loginButtonBusy: {
+    opacity: 0.6,
+  },
+  loginLabel: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+    fontSize: 15,
+  },
+  forgot: {
+    alignSelf: 'center',
+    marginTop: 20,
+    paddingVertical: 6,
+  },
+  forgotLabel: {
+    color: '#262626',
+    fontSize: 14,
+    fontWeight: '500',
   },
   linkPanel: {
     borderWidth: 1,
-    borderColor: '#3a3838ff',
-    borderRadius: 10,
-    padding: 12,
-    backgroundColor: '#f7f7f7',
+    borderColor: '#DBDBDB',
+    borderRadius: 8,
+    padding: 14,
+    backgroundColor: '#FFFFFF',
+    marginTop: 4,
+    marginBottom: 4,
+    gap: 10,
   },
   linkNotice: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#262626',
-    marginBottom: 8,
+    lineHeight: 18,
   },
   linkInput: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#3a3838ff',
-    borderRadius: 10,
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-    marginBottom: 10,
+    borderColor: '#DBDBDB',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: '#262626',
   },
-  linkButton: {
-    backgroundColor: '#1877F2',
-    borderRadius: 30,
-    alignItems: 'center',
-    paddingVertical: 8,
+  showLabel: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '600',
   },
-  linkButtonLabel: {
-    color: '#ffffff',
-    fontWeight: 'bold',
-  },
-  linkButtonLabelDark: {
-    color: '#1877F2',
-    fontWeight: 'bold',
+  linkAction: {
+    color: '#0095F6',
+    fontWeight: '600',
     textAlign: 'center',
-    marginTop: 10,
+    paddingVertical: 4,
   },
   linkCancel: {
-    color: '#262626',
-    fontWeight: 'bold',
-    fontSize: 12,
+    color: '#8E8E93',
+    fontWeight: '600',
+    fontSize: 13,
     textAlign: 'center',
-    marginTop: 10,
+  },
+  footer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingBottom: 28,
+  },
+  footerText: {
+    color: '#8E8E93',
+    fontSize: 14,
+  },
+  footerLink: {
+    color: '#0095F6',
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
