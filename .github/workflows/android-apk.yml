@@ -57,6 +57,28 @@ jobs:
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
 
+      - name: Add Google-hosted Maven Central mirror
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const paths = ['android/settings.gradle', 'android/build.gradle', 'android/app/build.gradle'];
+          const mirror = 'maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }';
+          let replacements = 0;
+          for (const path of paths) {
+            if (!fs.existsSync(path)) continue;
+            const source = fs.readFileSync(path, 'utf8');
+            const updated = source.replace(/mavenCentral\\(\\)/g, () => {
+              replacements += 1;
+              return mirror + '\\n        mavenCentral()';
+            });
+            if (updated !== source) fs.writeFileSync(path, updated);
+          }
+          if (replacements === 0) {
+            throw new Error('No Maven Central repositories found in the generated Android Gradle files');
+          }
+          console.log(`Added the Google Maven Central mirror before ${replacements} Maven Central repositories`);
+          NODE
+
       - name: Install the release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
