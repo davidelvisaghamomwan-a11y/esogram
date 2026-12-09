@@ -2,6 +2,8 @@ name: Android APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     tags:
       - 'v*'
@@ -19,11 +21,14 @@ jobs:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
       EXPO_PUBLIC_API_URL: https://esogram-api.davidelvisaghamomwan.workers.dev
-      EXPO_PUBLIC_FIREBASE_PROJECT_ID: esogram-fa6c6
-      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: esogram-fa6c6.firebaseapp.com
-      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
-      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID }}
-      EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+      # Firebase Authentication web config. These four values are public: they
+      # ship inside every app install. Repository secrets win when they exist;
+      # the literals below keep the build working without them. The project id
+      # must match the Worker secret FIREBASE_PROJECT_ID (esogram-fa6c6).
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' }}
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'esogram-fa6c6.firebaseapp.com' }}
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'esogram-fa6c6' }}
+      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || '1:70074875481:web:c8b91cdc21c90d86927b48' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,12 +44,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Validate Firebase app configuration
-        run: |
-          test -n "$EXPO_PUBLIC_FIREBASE_API_KEY" || { echo "Missing GitHub secret EXPO_PUBLIC_FIREBASE_API_KEY"; exit 1; }
-          test -n "$EXPO_PUBLIC_FIREBASE_APP_ID" || { echo "Missing GitHub secret EXPO_PUBLIC_FIREBASE_APP_ID"; exit 1; }
-          test -n "$EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID" || { echo "Missing GitHub secret EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID"; exit 1; }
 
       - name: Install dependencies
         run: npm ci
@@ -106,7 +105,13 @@ jobs:
             echo "Old preview origin found in the bundle"
             exit 1
           fi
-          echo "APK uses the Cloudflare Worker origin"
+          for value in 'esogram-fa6c6' 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' '1:70074875481:web:c8b91cdc21c90d86927b48'; do
+            if ! grep -q "$value" "$BUNDLE"; then
+              echo "Firebase config missing from the bundle: $value"
+              exit 1
+            fi
+          done
+          echo "APK uses the Cloudflare Worker origin and the esogram-fa6c6 Firebase project"
           ls -lh "$APK"
 
       - name: Upload APK
