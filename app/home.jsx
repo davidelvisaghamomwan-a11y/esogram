@@ -226,7 +226,7 @@ const Home = () => {
     <SafeAreaView style={styles.screen} edges={['top']}>
       <View style={styles.header}>
         <View style={styles.brandRow}>
-          <EsogramLogo tone="light" markWidth={42} fontSize={23} />
+          <EsogramLogo tone="light" markWidth={48} fontSize={22} />
           <Image source={require('@/assets/images/down-arrow.png')} style={styles.caret} />
         </View>
         <View style={styles.headerActions}>

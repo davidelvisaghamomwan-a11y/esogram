@@ -14,7 +14,7 @@ const MARKS = {
   light: require('@/assets/images/logo-mark-white.png'),
 };
 
-const MARK_RATIO = 434 / 283;
+const MARK_RATIO = 448 / 288;
 
 /** The Esogram lockup: orbit "e" mark and the lowercase wordmark. */
 export function EsogramLogo({

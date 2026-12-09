@@ -178,17 +178,34 @@ await write('esogram-orbit.png', 512, 512, orbitMark(512));
 /* One flat orbit "e" that reads at 24px and at 1024px, in black or in white.  */
 /* -------------------------------------------------------------------------- */
 
+// Bold orbit ring: it starts just under the dot, curls down to the ring, sweeps
+// around the "e" and tucks behind it at the lower right.
+const RING_CX = 246;
+const RING_CY = 304;
+const RING_RX = 206;
+const RING_RY = 68;
+const RING_TILT = (-8 * Math.PI) / 180;
+
+const ringPoint = (deg) => {
+  const t = (deg * Math.PI) / 180;
+  const x = RING_CX + RING_RX * Math.cos(t) * Math.cos(RING_TILT) - RING_RY * Math.sin(t) * Math.sin(RING_TILT);
+  const y = RING_CY + RING_RX * Math.cos(t) * Math.sin(RING_TILT) + RING_RY * Math.sin(t) * Math.cos(RING_TILT);
+  return `${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}`;
+};
+
+const ringSweep = [];
+for (let deg = -28; deg >= -322; deg -= 3) ringSweep.push(ringPoint(deg));
+const ringJoin = ringPoint(-28);
+const ringPath = `M 430 198 C 436 222 430 240 ${ringJoin} L ${ringSweep.join(' L ')}`;
+
 const logoMark = (color) => `
-  <g fill="none" stroke="${color}" stroke-linecap="round" stroke-width="56">
-    <path d="M 322 250 H 134"/>
-    <path d="M 329.7 214.4 A 104 104 0 1 0 305.5 323.5"/>
+  <path d="${ringPath}" fill="none" stroke="${color}" stroke-width="32"
+    stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="none" stroke="${color}" stroke-linecap="round" stroke-width="52">
+    <path d="M 316 244 H 120"/>
+    <path d="M 311.4 208.6 A 98 98 0 1 0 292.1 313.6"/>
   </g>
-  <g transform="rotate(-9 248 300)" fill="none" stroke="${color}" stroke-width="22">
-    <ellipse cx="248" cy="300" rx="200" ry="66"/>
-  </g>
-  <path d="M 432 262 C 452 222 436 174 412 154" fill="none" stroke="${color}"
-    stroke-width="22" stroke-linecap="round"/>
-  <circle cx="412" cy="148" r="22" fill="${color}"/>`;
+  <circle cx="436" cy="150" r="21" fill="${color}"/>`;
 
 // The mark is trimmed to its ink, so the file aspect is the mark aspect.
 const writeLogoMark = async (name, color) => {
