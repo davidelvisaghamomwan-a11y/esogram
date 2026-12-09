@@ -3,13 +3,13 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
-  getReactNativePersistence,
   initializeAuth,
   signInWithEmailAndPassword,
   sendPasswordResetEmail,
   signOut,
   type User,
 } from 'firebase/auth';
+import { getReactNativePersistence } from 'firebase/auth/react-native';
 import { Platform } from 'react-native';
 
 const projectId = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'esogram-fa6c6';
