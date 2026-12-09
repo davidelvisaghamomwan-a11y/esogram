@@ -1,0 +1,36 @@
+name: Firebase auth integration checks
+
+on:
+  push:
+    branches:
+      - 'feat/**'
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'lib/**'
+      - 'worker/**'
+      - 'docs/api-contract.md'
+      - '.github/workflows/firebase-auth-check.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npm run lint
+      - name: Worker JavaScript syntax
+        run: node --check worker/src/index.js

@@ -64,7 +64,7 @@ async function run(env, sql, ...args) {
 /* -------------------------------------------------------------------------- */
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, password_hash TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT, firebase_uid TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, password_hash TEXT NOT NULL, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id, created_at DESC)`,
@@ -97,6 +97,8 @@ async function ensureSchema(env) {
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
   // is ignored. The index needs the column, so it runs after the ALTER.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN email TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase_uid ON users (firebase_uid) WHERE firebase_uid IS NOT NULL').run();
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
@@ -142,6 +144,73 @@ async function sha256Hex(text) {
   return toHex(digest);
 }
 
+// Firebase Secure Token signing keys are Google-published public keys. Cache them
+// per Worker isolate and honour Google's cache lifetime.
+let firebaseSigningKeys = null;
+let firebaseSigningKeysExpiresAt = 0;
+
+function decodeJwtPart(value) {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  return JSON.parse(new TextDecoder().decode(fromB64(padded)));
+}
+
+async function getFirebaseSigningKeys() {
+  if (firebaseSigningKeys && Date.now() < firebaseSigningKeysExpiresAt) return firebaseSigningKeys;
+  const response = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com');
+  if (!response.ok) throw new Error(`Firebase signing-key request failed: ${response.status}`);
+  const body = await response.json();
+  const cacheControl = response.headers.get('cache-control') ?? '';
+  const maxAge = Number(cacheControl.match(/max-age=(\d+)/)?.[1] ?? 3600);
+  firebaseSigningKeys = body.keys ?? [];
+  firebaseSigningKeysExpiresAt = Date.now() + Math.max(60, maxAge) * 1000;
+  return firebaseSigningKeys;
+}
+
+async function verifyFirebaseIdToken(token, env) {
+  const projectId = env.FIREBASE_PROJECT_ID || 'esogram-fa6c6';
+  const parts = String(token).split('.');
+  if (parts.length !== 3) throw new HttpError(401, 'invalid_firebase_token', 'Invalid Firebase ID token');
+  let header;
+  let claims;
+  try {
+    header = decodeJwtPart(parts[0]);
+    claims = decodeJwtPart(parts[1]);
+  } catch {
+    throw new HttpError(401, 'invalid_firebase_token', 'Invalid Firebase ID token');
+  }
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (header.alg !== 'RS256' || !header.kid || claims.aud !== projectId ||
+      claims.iss !== `https://securetoken.google.com/${projectId}` ||
+      typeof claims.sub !== 'string' || !claims.sub || claims.sub.length > 128 ||
+      !Number.isFinite(claims.exp) || claims.exp <= nowSeconds ||
+      !Number.isFinite(claims.iat) || claims.iat > nowSeconds + 300 ||
+      (claims.nbf != null && claims.nbf > nowSeconds + 300) ||
+      (claims.auth_time != null && claims.auth_time > nowSeconds + 300)) {
+    throw new HttpError(401, 'invalid_firebase_token', 'Firebase ID token claims are invalid or expired');
+  }
+  const jwks = await getFirebaseSigningKeys();
+  const jwk = jwks.find((key) => key.kid === header.kid && key.kty === 'RSA');
+  if (!jwk) {
+    firebaseSigningKeysExpiresAt = 0;
+    throw new HttpError(401, 'invalid_firebase_token', 'Firebase signing key is not recognised');
+  }
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const signature = parts[2].replace(/-/g, '+').replace(/_/g, '/');
+  const paddedSignature = signature + '='.repeat((4 - (signature.length % 4)) % 4);
+  const valid = await crypto.subtle.verify(
+    'RSASSA-PKCS1-v1_5', key, fromB64(paddedSignature), encoder.encode(`${parts[0]}.${parts[1]}`)
+  );
+  if (!valid) throw new HttpError(401, 'invalid_firebase_token', 'Firebase ID token signature is invalid');
+  return claims;
+}
+
+async function firebaseIdentity(request, env) {
+  const header = request.headers.get('authorization') ?? '';
+  if (!header.startsWith('Bearer ')) throw new HttpError(401, 'unauthorized', 'Firebase sign-in is required');
+  return verifyFirebaseIdToken(header.slice(7).trim(), env);
+}
+
 async function createSession(env, userId) {
   const token = toHex(crypto.getRandomValues(new Uint8Array(32)));
   const expires = new Date(Date.now() + 30 * 86_400_000).toISOString();
@@ -161,6 +230,16 @@ async function currentUser(request, env) {
   if (!header.startsWith('Bearer ')) return null;
   const token = header.slice(7).trim();
   if (!token) return null;
+  // Firebase ID tokens are verified on every protected request. Never treat a
+  // malformed three-part JWT as a legacy opaque session token.
+  if (token.split('.').length === 3) {
+    try {
+      const identity = await verifyFirebaseIdToken(token, env);
+      return await one(env, 'SELECT * FROM users WHERE firebase_uid = ? OR id = ? LIMIT 1', identity.sub, identity.sub);
+    } catch {
+      return null;
+    }
+  }
   const row = await one(
     env,
     `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
@@ -332,11 +411,53 @@ async function health(_request, env) {
       email_provider: env.RESEND_API_KEY ? 'resend' : null,
       email_sender: env.RESET_FROM ? 'custom' : env.RESEND_API_KEY ? 'resend_default' : null,
       reset_codes_in_response: env.RESET_CODE_IN_RESPONSE === 'true',
+      firebase_project_id: Boolean(env.FIREBASE_PROJECT_ID || 'esogram-fa6c6'),
     },
   });
 }
 
-async function register(request, env) {
+async function firebaseRegister(request, env) {
+  const identity = await firebaseIdentity(request, env);
+  const body = await request.json().catch(() => ({}));
+  const username = String(body.username ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9._]{3,30}$/.test(username)) {
+    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+  }
+  const email = normaliseEmail(identity.email);
+  if (!email) throw new HttpError(400, 'invalid_email', 'Your Firebase account must have a valid email address');
+  const requestedEmail = normaliseEmail(body.email);
+  if (requestedEmail && requestedEmail !== email) {
+    throw new HttpError(400, 'email_mismatch', 'The registration email does not match the signed-in Firebase account');
+  }
+
+  // Idempotent: if Firebase account creation succeeded but the app lost the
+  // Worker response, retrying registration returns the already-created profile.
+  const linked = await one(env, 'SELECT * FROM users WHERE firebase_uid = ? OR id = ? LIMIT 1', identity.sub, identity.sub);
+  if (linked) return json({ token: request.headers.get('authorization').slice(7), user: mapUser(request, linked) });
+
+  const existing = await one(env, 'SELECT id FROM users WHERE username = ?', username);
+  if (existing) throw new HttpError(409, 'username_taken', 'That username is taken');
+  const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
+  if (emailOwner) throw new HttpError(409, 'email_taken', 'That email address already has an account');
+
+  const id = identity.sub;
+  await run(
+    env,
+    'INSERT INTO users (id, username, email, firebase_uid, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    id,
+    username,
+    email,
+    identity.sub,
+    String(body.display_name ?? '').trim() || username,
+    String(body.bio ?? ''),
+    'firebase$managed',
+    now()
+  );
+  const user = await one(env, 'SELECT * FROM users WHERE id = ?', id);
+  return json({ token: request.headers.get('authorization').slice(7), user: mapUser(request, user) }, 201);
+}
+
+async function legacyRegister(request, env) {
   const body = await request.json().catch(() => ({}));
   const username = String(body.username ?? '').trim().toLowerCase();
   const password = String(body.password ?? '');
@@ -368,6 +489,14 @@ async function register(request, env) {
   const token = await createSession(env, id);
   const user = await one(env, 'SELECT * FROM users WHERE id = ?', id);
   return json({ token, user: mapUser(request, user) }, 201);
+}
+
+
+async function authSession(request, env) {
+  const identity = await firebaseIdentity(request, env);
+  const user = await one(env, 'SELECT * FROM users WHERE firebase_uid = ? OR id = ? LIMIT 1', identity.sub, identity.sub);
+  if (!user) throw new HttpError(404, 'profile_missing', 'Finish creating your Esogram profile first');
+  return json({ token: request.headers.get('authorization').slice(7), user: mapUser(request, user) });
 }
 
 async function login(request, env) {
@@ -1160,7 +1289,9 @@ async function savePushToken(request, env) {
 
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
-  ['POST', /^\/api\/auth\/register$/, register],
+  ['POST', /^\/api\/auth\/register$/, legacyRegister],
+  ['POST', /^\/api\/auth\/firebase\/register$/, firebaseRegister],
+  ['POST', /^\/api\/auth\/session$/, authSession],
   ['POST', /^\/api\/auth\/login$/, login],
   ['POST', /^\/api\/auth\/logout$/, logout],
   ['POST', /^\/api\/auth\/password-reset\/request$/, requestPasswordReset],

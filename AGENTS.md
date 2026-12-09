@@ -40,10 +40,12 @@ need to be asked again. Record what was learned (not copied) in the commit messa
 
 ## Permanent rules
 
-1. **No Firebase or Supabase as backend.** Cloudflare (Workers + D1 + R2) stores everything.
-   Optional Firebase *native services* (Google sign-in, FCM, Crashlytics, Analytics) are
-   permitted by the product owner but not installed: they need a Firebase project and native
-   builds. See docs/api-contract.md → "Push tokens and optional Firebase".
+1. **Cloudflare is the application data and media backend.** Workers + D1 + R2 store and serve
+   profiles, posts, comments, likes, follows, messages, notifications and media. Firebase
+   Authentication is the approved identity provider only: the app signs users in with Firebase
+   and the Worker verifies Firebase ID tokens before accessing D1/R2. Do not move app data or
+   media into Firebase or Supabase. Push delivery, Crashlytics and Analytics remain separate
+   optional integrations and are not enabled by this authentication change.
 2. Do not stop frontend work waiting for backend repos. Build against the interfaces in
    `docs/api-contract.md` and keep going.
 3. Never break a working feature. Extend `app/home.jsx`; do not add a second home screen.
