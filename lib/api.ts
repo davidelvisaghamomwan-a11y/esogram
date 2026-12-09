@@ -342,7 +342,11 @@ export async function signOut(): Promise<void> {
 /** The signed-in profile, or null when nobody is signed in. */
 export async function fetchSessionUser(): Promise<UserProfile | null> {
   if (!isApiConfigured) return MOCK_PROFILE;
-  if (!auth?.currentUser) return null;
+  // Wait for Firebase to finish restoring its AsyncStorage-backed session
+  // before checking currentUser. On a cold app launch it is initially null.
+  if (!auth) return null;
+  await auth.authStateReady().catch(() => {});
+  if (!auth.currentUser) return null;
   try {
     const data = await apiRequest<{ user: UserRow }>('/api/me');
     return mapProfile(data.user);
