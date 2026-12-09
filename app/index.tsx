@@ -4,12 +4,14 @@ import {
   ActivityIndicator,
   Image,
   StyleSheet,
+  ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import {
@@ -174,12 +176,16 @@ export default function App() {
   };
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <View style={styles.languageBar}>
         <LanguageMenu />
       </View>
 
-      <View style={styles.body}>
+      <ScrollView
+        style={styles.scrollBody}
+        contentContainerStyle={styles.body}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
         <Image
           source={require('../assets/images/icon.png')}
           style={styles.logo}
@@ -294,7 +300,7 @@ export default function App() {
           <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
         </TouchableOpacity>
         {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
-      </View>
+      </ScrollView>
 
       <View style={styles.footer}>
         <Text style={styles.footerText}>{t.login.noAccount} </Text>
@@ -304,7 +310,7 @@ export default function App() {
       </View>
 
       <StatusBar style="dark" />
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -317,8 +323,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: 48,
   },
-  body: {
+  scrollBody: {
     flex: 1,
+  },
+  body: {
+    flexGrow: 1,
     justifyContent: 'center',
     paddingHorizontal: 28,
   },
@@ -473,7 +482,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingBottom: 28,
+    paddingBottom: 12,
   },
   footerText: {
     color: '#8E8E93',
