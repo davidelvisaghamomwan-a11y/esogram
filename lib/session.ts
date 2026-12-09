@@ -9,7 +9,12 @@ import { auth } from './firebase';
 
 /** Current Firebase ID token, or null when nobody is signed in. */
 export async function loadSession(): Promise<string | null> {
-  const user = auth?.currentUser;
+  const instance = auth;
+  if (!instance) return null;
+  // Firebase restores the saved user after start-up on its own. Wait for that
+  // first, or the first request after a reload goes out without a token.
+  await instance.authStateReady().catch(() => {});
+  const user = instance.currentUser;
   if (!user) return null;
   try {
     return await user.getIdToken();
