@@ -42,6 +42,9 @@ export type Strings = {
     signUp: string;
     show: string;
     hide: string;
+    or: string;
+    facebook: string;
+    facebookSoon: string;
   };
   createAccount: {
     title: string;
@@ -166,6 +169,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       signUp: 'Sign up',
       show: 'Show',
       hide: 'Hide',
+      or: 'OR',
+      facebook: 'Log in with Facebook',
+      facebookSoon: 'Facebook sign-in is not set up yet.',
     },
     createAccount: {
       title: 'Create your account',
@@ -288,6 +294,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       signUp: 'Regístrate',
       show: 'Ver',
       hide: 'Ocultar',
+      or: 'O',
+      facebook: 'Iniciar sesión con Facebook',
+      facebookSoon: 'El inicio de sesión con Facebook aún no está disponible.',
     },
     createAccount: {
       title: 'Crea tu cuenta',
@@ -410,6 +419,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       signUp: "S'inscrire",
       show: 'Voir',
       hide: 'Masquer',
+      or: 'OU',
+      facebook: 'Se connecter avec Facebook',
+      facebookSoon: "La connexion avec Facebook n'est pas encore prête.",
     },
     createAccount: {
       title: 'Crée ton compte',
@@ -532,6 +544,9 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       signUp: 'Registrieren',
       show: 'Zeigen',
       hide: 'Verbergen',
+      or: 'ODER',
+      facebook: 'Mit Facebook anmelden',
+      facebookSoon: 'Die Anmeldung mit Facebook ist noch nicht eingerichtet.',
     },
     createAccount: {
       title: 'Erstelle dein Konto',

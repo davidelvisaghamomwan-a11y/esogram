@@ -42,6 +42,8 @@ export default function App() {
   // An old account is linked by its email, so the Firebase address must be verified.
   const [verified, setVerified] = useState(false);
   const [notice, setNotice] = useState('');
+  // Facebook sign-in has no integration yet; the row says so instead of doing nothing.
+  const [facebookNote, setFacebookNote] = useState('');
 
   const onCreateAccountPress = () => {
     router.navigate('/createaccount');
@@ -269,6 +271,22 @@ export default function App() {
         <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
           <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
         </TouchableOpacity>
+
+        <View style={styles.orRow}>
+          <View style={styles.orLine} />
+          <Text style={styles.orText}>{t.login.or}</Text>
+          <View style={styles.orLine} />
+        </View>
+
+        <TouchableOpacity
+          style={styles.facebookRow}
+          onPress={() => setFacebookNote(t.login.facebookSoon)}>
+          <View style={styles.facebookBadge}>
+            <Text style={styles.facebookBadgeText}>f</Text>
+          </View>
+          <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
+        </TouchableOpacity>
+        {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
       </View>
 
       <View style={styles.footer}>
@@ -382,6 +400,55 @@ const styles = StyleSheet.create({
     color: '#8E8E93',
     fontSize: 13,
     fontWeight: '600',
+  },
+  orRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    marginTop: 28,
+    marginBottom: 22,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#DBDBDB',
+  },
+  orText: {
+    color: '#8E8E93',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  facebookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  facebookBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 4,
+    backgroundColor: '#385185',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  facebookBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  facebookLabel: {
+    color: '#385185',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  facebookNote: {
+    color: '#8E8E93',
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 6,
   },
   linkAction: {
     color: '#0095F6',
