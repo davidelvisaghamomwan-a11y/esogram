@@ -1289,7 +1289,7 @@ async function sendMessage(request, env, params) {
   const text = String(body.body ?? '').trim();
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
   if (!text && !mediaKey) throw new HttpError(400, 'empty_message', 'Write something or attach media first');
-  if (mediaKey && !mediaKey.startsWith(`message/${user.id}/`)) {
+  if (mediaKey && (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey)))) {
     throw new HttpError(400, 'invalid_media', 'Message attachments must be uploaded by the sender');
   }
   const id = crypto.randomUUID();
@@ -1312,6 +1312,8 @@ async function createThread(request, env) {
   const body = await request.json().catch(() => ({}));
   const peerId = String(body.user_id ?? '');
   if (!peerId || peerId === user.id) throw new HttpError(400, 'invalid_peer', 'Pick someone else');
+  const peer = await one(env, 'SELECT id FROM users WHERE id = ?', peerId);
+  if (!peer) throw new HttpError(404, 'not_found', 'No such user');
   const existing = await one(
     env,
     `SELECT t.id FROM threads t
@@ -1363,7 +1365,7 @@ async function setAvatar(request, env) {
     throw new HttpError(400, 'missing_file', 'No file in the request');
   }
   const type = file.type || 'image/jpeg';
-  if (!/^image\//.test(type)) throw new HttpError(415, 'unsupported_type', 'Images only');
+  if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) throw new HttpError(415, 'unsupported_type', 'JPEG, PNG, WebP and GIF images only');
   const bytes = await file.arrayBuffer();
   if (bytes.byteLength > 8 * 1024 * 1024) throw new HttpError(413, 'too_large', 'File is too big');
   const key = `avatar/${user.id}/${crypto.randomUUID()}.${type.split('/')[1] ?? 'jpg'}`;
@@ -1377,6 +1379,9 @@ async function serveMedia(request, env, params) {
   const parts = key.split('/');
   const kind = parts[0];
   const ownerId = parts[1];
+  if (!['avatar', 'post', 'story', 'message'].includes(kind) || !ownerId) {
+    return new Response('Not found', { status: 404, headers: CORS });
+  }
   if (kind === 'post' || kind === 'story') {
     const viewer = await currentUser(request, env);
     if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
@@ -1396,6 +1401,7 @@ async function serveMedia(request, env, params) {
   const headers = new Headers(CORS);
   object.writeHttpMetadata(headers);
   headers.set('etag', object.httpEtag);
+  headers.set('x-content-type-options', 'nosniff');
   headers.set('cache-control', kind === 'avatar' ? 'public, max-age=86400' : 'private, no-store');
   return new Response(object.body, { headers });
 }
