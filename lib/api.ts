@@ -105,7 +105,7 @@ export async function signUp(
   const firebaseUser = await createOrResumeFirebaseUser(email.trim().toLowerCase(), password);
   const token = await firebaseUser.getIdToken();
   await saveSession(token);
-  const data = await apiRequest<AuthResponse>('/api/auth/register', {
+  const data = await apiRequest<AuthResponse>('/api/auth/firebase/register', {
     method: 'POST',
     body: JSON.stringify({
       username,
