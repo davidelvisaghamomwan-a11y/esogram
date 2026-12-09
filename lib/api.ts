@@ -88,11 +88,34 @@ type AuthResponse = { token: string; user: UserRow };
 export async function signIn(identifier: string, password: string): Promise<UserProfile> {
   if (!isApiConfigured) throw new ApiError('No API configured', 503);
   if (!isFirebaseConfigured) throw new ApiError('Firebase is not configured', 503, 'firebase_not_configured');
-  const credential = await signInFirebase(identifier.trim().toLowerCase(), password);
+
+  let credential;
+  try {
+    credential = await signInFirebase(identifier.trim().toLowerCase(), password);
+  } catch (error) {
+    const code = String((error as { code?: string })?.code ?? '');
+    if (['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found'].includes(code)) {
+      throw new ApiError('Wrong email or password', 401, 'invalid_credentials');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new ApiError('Too many sign-in attempts. Try again later.', 429, 'too_many_requests');
+    }
+    throw new ApiError('Firebase sign-in failed', 400, code || 'firebase_auth_error');
+  }
+
   const token = await credential.getIdToken();
-  const data = await apiRequest<AuthResponse>('/api/auth/session', { method: 'POST' });
-  await saveSession(token);
-  return mapProfile(data.user);
+  try {
+    const data = await apiRequest<AuthResponse>('/api/auth/session', { method: 'POST' });
+    await saveSession(token);
+    return mapProfile(data.user);
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'profile_missing') throw error;
+    if (error instanceof ApiError && error.status === 401) {
+      throw new ApiError('Firebase accepted the password, but the Worker rejected its ID token', 502, 'token_rejected');
+    }
+    // Preserve the Firebase session after transient API failures so the user can retry.
+    throw error;
+  }
 }
 
 /** Creates a Firebase account and its D1 profile. Failed profile creation is retryable. */
@@ -104,7 +127,16 @@ export async function signUp(
 ): Promise<UserProfile> {
   if (!isApiConfigured) throw new ApiError('No API configured', 503);
   if (!isFirebaseConfigured) throw new ApiError('Firebase is not configured', 503, 'firebase_not_configured');
-  const firebaseUser = await createOrResumeFirebaseUser(email.trim().toLowerCase(), password);
+  let firebaseUser;
+  try {
+    firebaseUser = await createOrResumeFirebaseUser(email.trim().toLowerCase(), password);
+  } catch (error) {
+    const code = String((error as { code?: string })?.code ?? '');
+    if (['auth/invalid-credential', 'auth/wrong-password'].includes(code)) {
+      throw new ApiError('This email already has a Firebase account. Sign in with its password.', 409, 'email_taken');
+    }
+    throw new ApiError('Firebase account creation failed', 400, code || 'firebase_auth_error');
+  }
   const token = await firebaseUser.getIdToken();
   await saveSession(token);
   const data = await apiRequest<AuthResponse>('/api/auth/firebase/register', {
