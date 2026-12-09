@@ -174,6 +174,38 @@ await write('splash-icon.png', 1024, 1024, orbitMark(760));
 await write('esogram-orbit.png', 512, 512, orbitMark(512));
 
 /* -------------------------------------------------------------------------- */
+/* Monochrome logo mark for the login screen and the feed header.             */
+/* One flat orbit "e" that reads at 24px and at 1024px, in black or in white.  */
+/* -------------------------------------------------------------------------- */
+
+const logoMark = (color) => `
+  <g fill="none" stroke="${color}" stroke-linecap="round" stroke-width="56">
+    <path d="M 322 250 H 134"/>
+    <path d="M 329.7 214.4 A 104 104 0 1 0 305.5 323.5"/>
+  </g>
+  <g transform="rotate(-9 248 300)" fill="none" stroke="${color}" stroke-width="22">
+    <ellipse cx="248" cy="300" rx="200" ry="66"/>
+  </g>
+  <path d="M 432 262 C 452 222 436 174 412 154" fill="none" stroke="${color}"
+    stroke-width="22" stroke-linecap="round"/>
+  <circle cx="412" cy="148" r="22" fill="${color}"/>`;
+
+// The mark is trimmed to its ink, so the file aspect is the mark aspect.
+const writeLogoMark = async (name, color) => {
+  const buffer = await sharp(Buffer.from(svg(512, 512, logoMark(color)))).png().toBuffer();
+  const file = path.join(OUT_DIR, name);
+  await sharp(buffer)
+    .trim({ threshold: 1 })
+    .extend({ top: 8, bottom: 8, left: 8, right: 8, background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png({ compressionLevel: 9 })
+    .toFile(file);
+  console.log(`wrote ${file}`);
+};
+
+await writeLogoMark('logo-mark-black.png', '#000000');
+await writeLogoMark('logo-mark-white.png', '#FFFFFF');
+
+/* -------------------------------------------------------------------------- */
 /* Launcher icon: dark tile, glowing gradient rim, orbit mark in the middle.   */
 /* -------------------------------------------------------------------------- */
 

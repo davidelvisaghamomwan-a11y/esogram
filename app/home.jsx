@@ -13,10 +13,6 @@ import {
   View,
 } from 'react-native';
 import {
-  Lobster_400Regular,
-  useFonts as useLobsterFonts,
-} from '@expo-google-fonts/lobster';
-import {
   Roboto_400Regular,
   Roboto_500Medium,
   Roboto_700Bold,
@@ -26,6 +22,7 @@ import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { Icon } from '@/components/Icon';
+import { EsogramLogo } from '@/components/EsogramLogo';
 import { PostCard } from '@/components/PostCard';
 import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
@@ -49,7 +46,6 @@ const Home = () => {
     Roboto_500Medium,
     Roboto_700Bold,
   });
-  const [scriptLoaded, scriptError] = useLobsterFonts({ Lobster_400Regular });
   const { t } = useLanguage();
   const router = useRouter();
 
@@ -222,7 +218,7 @@ const Home = () => {
     </View>
   );
 
-  if ((!fontsLoaded && !fontError) || (!scriptLoaded && !scriptError)) {
+  if (!fontsLoaded && !fontError) {
     return null;
   }
 
@@ -230,7 +226,7 @@ const Home = () => {
     <SafeAreaView style={styles.screen} edges={['top']}>
       <View style={styles.header}>
         <View style={styles.brandRow}>
-          <Text style={styles.brand}>Esogram</Text>
+          <EsogramLogo tone="light" markWidth={42} fontSize={23} />
           <Image source={require('@/assets/images/down-arrow.png')} style={styles.caret} />
         </View>
         <View style={styles.headerActions}>
@@ -335,13 +331,7 @@ const styles = StyleSheet.create({
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-  },
-  brand: {
-    color: TEXT,
-    fontFamily: 'Lobster_400Regular',
-    fontSize: 28,
-    lineHeight: 34,
+    gap: 6,
   },
   caret: {
     width: 14,

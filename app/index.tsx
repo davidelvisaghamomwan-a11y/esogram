@@ -4,7 +4,6 @@ import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
-  Image,
   StyleSheet,
   ScrollView,
   Text,
@@ -16,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
+import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   ApiError,
   createProfileForSignedInAccount,
@@ -271,12 +271,9 @@ export default function App() {
         contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
-        <Image
-          source={require('../assets/images/icon.png')}
-          style={styles.logo}
-          resizeMode="contain"
-          accessibilityLabel="Esogram"
-        />
+        <View style={styles.logo}>
+          <EsogramLogo markWidth={136} fontSize={40} stacked />
+        </View>
 
         <View style={styles.field}>
           <TextInput
@@ -434,11 +431,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 22,
   },
   logo: {
-    width: 104,
-    height: 104,
-    borderRadius: 24,
     alignSelf: 'center',
-    marginBottom: 24,
+    marginBottom: 26,
   },
   field: {
     flexDirection: 'row',
