@@ -150,7 +150,7 @@ async function firebaseSigningKeys(forceRefresh = false) {
   }
   // Respect Google's published key lifetime, with safe bounds for edge cases.
   const cacheControl = response.headers.get('cache-control') ?? '';
-  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] ?? 3600);
+  const maxAge = Number(cacheControl.match(/max-age=(\d+)/i)?.[1] ?? 3600);
   const ttl = Math.min(Math.max(maxAge, 300), 21_600) * 1000;
   jwksCache = { keys, expires: Date.now() + ttl };
   return keys;
