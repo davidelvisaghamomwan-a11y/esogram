@@ -183,7 +183,7 @@ export default function App() {
       </View>
       <View style={{ padding: 10, alignSelf: 'stretch' }}>
         <TextInput
-          placeholder={t.login.username}
+          placeholder="Email address"
           value={identifier}
           onChangeText={setIdentifier}
           keyboardType="email-address"
