@@ -24,7 +24,7 @@ export default function ProfileScreen() {
   const router = useRouter();
   const { t } = useLanguage();
   const theme = useTheme();
-  const { gutter } = useLayout();
+  const { gutter, width } = useLayout();
   const username = typeof params.user === 'string' ? params.user : undefined;
 
   const [profile, setProfile] = useState(null);
@@ -96,7 +96,7 @@ export default function ProfileScreen() {
           />
         </Pressable>
         <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
-          {profile ? profile.username : ''}
+          {profile ? `@${profile.username}` : 'Profile'}
         </Text>
         <Pressable style={styles.iconButton} accessibilityRole="button" accessibilityLabel="More">
           <Image
@@ -109,7 +109,9 @@ export default function ProfileScreen() {
       {profile ? (
         <View style={[styles.body, { paddingHorizontal: gutter }]}>
           <View style={styles.identityRow}>
-            <Avatar source={profile.avatar} name={profile.username} size={86} />
+            <View style={[styles.avatarRing, { borderColor: theme.accent }]}>
+              <Avatar source={profile.avatar} name={profile.username} size={width < 380 ? 76 : 86} />
+            </View>
             <View style={styles.statsRow}>
               <Stat value={profile.posts} label={t.profile.posts} />
               <Stat value={followers} label={t.profile.followers} />
@@ -117,7 +119,8 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          <Text style={[styles.displayName, { color: theme.text }]}>{profile.displayName}</Text>
+          <Text style={[styles.displayName, { color: theme.text }]}>{profile.displayName || profile.username}</Text>
+          <Text style={[styles.handle, { color: theme.textMuted }]}>@{profile.username}</Text>
           {profile.bio ? (
             <Text style={[styles.bio, { color: theme.text }]}>{profile.bio}</Text>
           ) : null}
@@ -214,11 +217,9 @@ export default function ProfileScreen() {
             </View>
           ) : null}
 
-          <View style={[styles.tabs, { borderTopColor: theme.border }]}>
-            <Text style={[styles.tabActive, { color: theme.text, borderBottomColor: theme.text }]}>
-              {t.profile.posts}
-            </Text>
-            <Text style={[styles.tab, { color: theme.textMuted }]}>{t.profile.saved}</Text>
+          <View style={[styles.postsHeading, { borderTopColor: theme.border }]}>
+            <Text style={[styles.postsIcon, { color: theme.text }]}>▦</Text>
+            <Text style={[styles.postsHeadingText, { color: theme.text }]}>{t.profile.posts.toUpperCase()}</Text>
           </View>
         </View>
       ) : null}
@@ -275,7 +276,11 @@ const styles = StyleSheet.create({
   identityRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 102,
+    gap: 14,
   },
+  avatarRing: { width: 96, height: 96, borderRadius: 48, borderWidth: 2, alignItems: 'center', justifyContent: 'center', padding: 3 },
+  handle: { fontSize: 12, marginTop: 2 },
   statsRow: {
     flex: 1,
     flexDirection: 'row',
@@ -287,21 +292,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   statValue: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontSize: 18,
+    fontWeight: '800',
   },
   statLabel: {
     fontSize: 12,
     textAlign: 'center',
   },
   displayName: {
-    marginTop: 10,
-    fontWeight: '700',
-    fontSize: 14,
+    marginTop: 12,
+    fontWeight: '800',
+    fontSize: 15,
   },
   bio: {
     marginTop: 2,
     fontSize: 13,
+    lineHeight: 19,
   },
   website: {
     marginTop: 2,
@@ -359,24 +365,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  tabs: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginTop: 14,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  tabActive: {
-    fontWeight: '700',
-    fontSize: 13,
-    borderBottomWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-  },
-  tab: {
-    fontSize: 13,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-  },
+  postsHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', borderTopWidth: StyleSheet.hairlineWidth, marginTop: 16, minHeight: 46, gap: 7 },
+  postsIcon: { fontSize: 22 },
+  postsHeadingText: { fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
   loading: {
     marginTop: 40,
   },
