@@ -25,6 +25,7 @@
 
 import { API_BASE_URL as API_BASE, isApiConfigured as isFeedApiConfigured } from './config';
 import { loadSession } from './session';
+import { getMediaAuthHeaders, setMediaAuthToken } from './media-auth';
 
 export { isFeedApiConfigured };
 
@@ -35,7 +36,7 @@ export { isFeedApiConfigured };
 export type MediaSource =
   | number
   | string
-  | { uri: string; width?: number; height?: number; scale?: number };
+  | { uri: string; width?: number; height?: number; scale?: number; headers?: Record<string, string> };
 
 export type FeedUser = {
   id: string;
@@ -195,6 +196,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const token = await loadSession();
+    setMediaAuthToken(token);
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
@@ -303,9 +305,12 @@ export function toImageSource(media: MediaSource | null | undefined) {
   if (media === null || media === undefined || media === '') return undefined;
   // Bundled asset: pass straight through (Image accepts both forms).
   if (typeof media !== 'string') return media;
-  if (ABSOLUTE_URI.test(media)) return { uri: media };
+  if (ABSOLUTE_URI.test(media)) {
+    const headers = media.startsWith(API_BASE) ? getMediaAuthHeaders() : undefined;
+    return { uri: media, headers };
+  }
   const url = mediaUrl(media);
-  return url ? { uri: url } : undefined;
+  return url ? { uri: url, headers: getMediaAuthHeaders() } : undefined;
 }
 
 /** Whole days between a post's timestamp and now (0 means "today"). */
