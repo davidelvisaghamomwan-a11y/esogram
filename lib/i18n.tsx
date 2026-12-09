@@ -164,6 +164,7 @@ export type Strings = {
     share: string;
     uploading: string;
     previewNote: string;
+    videoLimit: string;
     failed: string;
     tooLarge: string;
     tooLong: string;
@@ -336,6 +337,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       share: 'Share',
       uploading: 'Sharing…',
       previewNote: 'Photos stay on this device until the API is connected. The post appears in your feed locally, not on a server.',
+      videoLimit: 'Videos: up to 60 seconds and 60 MB, MP4, MOV or WebM.',
       failed: 'Could not publish. Try again.',
       tooLarge: 'That file is too large for a post.',
       tooLong: 'Videos can be at most 60 seconds.',
@@ -506,6 +508,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       share: 'Compartir',
       uploading: 'Compartiendo…',
       previewNote: 'Las fotos se quedan en este dispositivo hasta que se conecte la API. La publicación aparece solo en tu feed local, no en un servidor.',
+      videoLimit: 'Videos: hasta 60 segundos y 60 MB, MP4, MOV o WebM.',
       failed: 'No se pudo publicar. Inténtalo de nuevo.',
       tooLarge: 'Ese archivo es demasiado grande.',
       tooLong: 'Los vídeos pueden durar como máximo 60 segundos.',
@@ -676,6 +679,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       share: 'Publier',
       uploading: 'Publication…',
       previewNote: "Les photos restent sur cet appareil jusqu'à la connexion de l'API. La publication n'apparaît que dans ton fil local, pas sur un serveur.",
+      videoLimit: 'Vidéos : jusqu’à 60 secondes et 60 Mo, MP4, MOV ou WebM.',
       failed: 'Publication impossible. Réessaie.',
       tooLarge: 'Ce fichier est trop volumineux.',
       tooLong: 'Les vidéos ne peuvent pas dépasser 60 secondes.',
@@ -846,6 +850,7 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       share: 'Teilen',
       uploading: 'Wird geteilt…',
       previewNote: 'Fotos bleiben auf diesem Gerät, bis die API verbunden ist. Der Beitrag erscheint nur in deinem lokalen Feed, nicht auf einem Server.',
+      videoLimit: 'Videos: bis 60 Sekunden und 60 MB, MP4, MOV oder WebM.',
       failed: 'Veröffentlichen fehlgeschlagen. Versuche es erneut.',
       tooLarge: 'Diese Datei ist zu groß.',
       tooLong: 'Videos dürfen höchstens 60 Sekunden lang sein.',

@@ -16,17 +16,30 @@ import { createPost } from '@/lib/api';
 import { prependLocalPost } from '@/lib/feed';
 import {
   capturePhoto,
+  createPosterFrame,
   isUploadApiConfigured,
   pickMedia,
   uploadMedia,
   validateMedia,
 } from '@/lib/uploads';
 
+// "3.4 MB · 27 s" under the preview, so the size and length rules are visible.
+const describeMedia = (media) => {
+  const size = media.fileSize
+    ? `${(media.fileSize / (1024 * 1024)).toFixed(1)} MB`
+    : media.mimeType;
+  const seconds = Math.round((media.durationMs ?? 0) / 1000);
+  if (media.kind !== 'video' || seconds < 1) return size;
+  return `${size} · ${seconds} s`;
+};
+
 export default function UploadScreen() {
   const router = useRouter();
   const { t } = useLanguage();
 
   const [media, setMedia] = useState(null);
+  // Still frame taken from a picked video, reused as the poster when posting.
+  const [poster, setPoster] = useState(null);
   const [issue, setIssue] = useState(null);
   const [caption, setCaption] = useState('');
   const [tags, setTags] = useState('');
@@ -46,6 +59,7 @@ export default function UploadScreen() {
     const problem = validateMedia(picked);
     setIssue(problem);
     setMedia(problem ? null : picked);
+    setPoster(problem || picked.kind !== 'video' ? null : await createPosterFrame(picked));
   };
 
   const handleShare = async () => {
@@ -54,10 +68,20 @@ export default function UploadScreen() {
     setFailed(false);
     try {
       const uploaded = await uploadMedia(media);
+      let posterUpload = null;
+      if (media.kind === 'video') {
+        // The poster is a still frame, so the feed has something to show while
+        // the video loads.
+        const frame = poster ?? (await createPosterFrame(media));
+        if (!frame) throw new Error('No poster frame');
+        posterUpload = await uploadMedia(frame);
+      }
       const { post } = await createPost({
         imageKey: uploaded.key,
         mediaUrl: uploaded.url,
         mediaType: media.kind,
+        posterKey: posterUpload?.key ?? null,
+        posterUrl: posterUpload?.url ?? null,
         caption: caption.trim(),
         tags: tags
           .split(/[\s,]+/)
@@ -100,19 +124,19 @@ export default function UploadScreen() {
               <Image source={{ uri: media.uri }} style={styles.preview} resizeMode="cover" />
             ) : (
               <View style={[styles.preview, styles.videoPreview]}>
-                <Text style={styles.videoGlyph}>▶</Text>
-                <Text style={styles.videoLabel} numberOfLines={1}>
-                  {media.fileName}
-                </Text>
+                {poster ? (
+                  <Image source={{ uri: poster.uri }} style={styles.poster} resizeMode="cover" />
+                ) : null}
+                <View style={styles.videoBadge}>
+                  <Text style={styles.videoGlyph}>▶</Text>
+                </View>
               </View>
             )}
             <View style={styles.previewActions}>
-              <Pressable onPress={() => setMedia(null)} hitSlop={8}>
+              <Pressable onPress={() => { setMedia(null); setPoster(null); }} hitSlop={8}>
                 <Text style={styles.link}>{t.upload.remove}</Text>
               </Pressable>
-              <Text style={styles.previewMeta}>
-                {media.fileSize ? `${Math.round(media.fileSize / 1024)} KB` : media.mimeType}
-              </Text>
+              <Text style={styles.previewMeta}>{describeMedia(media)}</Text>
             </View>
           </View>
         ) : (
@@ -139,9 +163,13 @@ export default function UploadScreen() {
                 <Text style={styles.pickLabel}>{t.upload.takePhoto}</Text>
               </Pressable>
             </View>
+            <Text style={styles.limit}>{t.upload.videoLimit}</Text>
           </View>
         )}
 
+        {media?.kind === 'video' ? (
+          <Text style={styles.limit}>{t.upload.videoLimit}</Text>
+        ) : null}
         {issue ? <Text style={styles.error}>{issueText(issue)}</Text> : null}
         {failed ? <Text style={styles.error}>{t.upload.failed}</Text> : null}
 
@@ -235,9 +263,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#1c1c1c',
   },
+  poster: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 8,
+  },
+  videoBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   videoGlyph: {
     color: '#ffffff',
-    fontSize: 34,
+    fontSize: 24,
+  },
+  limit: {
+    marginTop: 10,
+    fontSize: 12,
+    color: '#8e8e8e',
+    textAlign: 'center',
   },
   videoLabel: {
     marginTop: 8,

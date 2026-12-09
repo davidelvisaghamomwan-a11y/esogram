@@ -69,7 +69,7 @@ async function run(env, sql, ...args) {
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
-  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -101,6 +101,8 @@ async function ensureSchema(env) {
     .run()
     .catch(() => {});
   // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
+  // Video posts store a poster frame next to the video; older rows have none.
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN poster_key TEXT').run().catch(() => {});
   // Do not swallow this migration error; it must be visible if legacy data
   // already contains case-only duplicates rather than silently weakening it.
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username))').run();
@@ -337,7 +339,7 @@ async function profilePayload(request, env, userId, viewerId) {
 }
 
 const POST_SELECT = `
-  SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.media_type,
+  SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.poster_key, p.media_type,
          p.caption, p.tags, p.created_at,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -400,6 +402,8 @@ async function mapPosts(request, env, rows, viewerId) {
     avatar_url: mediaUrl(request, row.avatar_key),
     image_key: row.image_key,
     image_url: mediaUrl(request, row.image_key),
+    poster_key: row.poster_key ?? null,
+    poster_url: mediaUrl(request, row.poster_key),
     media_type: row.media_type ?? 'image',
     caption: row.caption ?? '',
     tags: row.tags ?? '',
@@ -882,14 +886,25 @@ async function createPost(request, env) {
   if (!imageKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(imageKey))) {
     throw new HttpError(400, 'invalid_media', 'Upload your post media before publishing');
   }
+  const mediaType = body.media_type === 'video' ? 'video' : 'image';
+  // A video needs the still frame the feed shows before playback starts.
+  const posterKey = String(body.poster_key ?? '');
+  if (posterKey) {
+    if (!posterKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(posterKey))) {
+      throw new HttpError(400, 'invalid_poster', 'Upload the video poster before publishing');
+    }
+  } else if (mediaType === 'video') {
+    throw new HttpError(400, 'missing_poster', 'A video post needs a poster frame');
+  }
   const id = crypto.randomUUID();
   await run(
     env,
-    'INSERT INTO posts (id, user_id, image_key, media_type, caption, tags, created_at) VALUES (?,?,?,?,?,?,?)',
+    'INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, tags, created_at) VALUES (?,?,?,?,?,?,?,?)',
     id,
     user.id,
     imageKey,
-    body.media_type === 'video' ? 'video' : 'image',
+    posterKey || null,
+    mediaType,
     String(body.caption ?? '').slice(0, 2200),
     Array.isArray(body.tags) ? body.tags.join(',') : String(body.tags ?? ''),
     now()
@@ -1289,7 +1304,12 @@ async function serveMedia(request, env, params) {
     return new Response('Not found', { status: 404, headers: CORS });
   }
   if (kind === 'post') {
-    const post = await one(env, 'SELECT user_id FROM posts WHERE image_key = ? AND deleted_at IS NULL', key);
+    const post = await one(
+      env,
+      'SELECT user_id FROM posts WHERE (image_key = ? OR poster_key = ?) AND deleted_at IS NULL',
+      key,
+      key
+    );
     if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
     const viewer = await currentUser(request, env);
     if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {

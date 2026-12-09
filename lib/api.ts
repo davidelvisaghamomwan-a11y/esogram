@@ -537,6 +537,10 @@ export type NewPostInput = {
   /** URL to render immediately; replaced by the R2 URL once reloaded. */
   mediaUrl: string;
   mediaType: 'image' | 'video';
+  /** R2 key of the poster frame; required for a video. */
+  posterKey?: string | null;
+  /** URL of the poster frame, for the offline feed. */
+  posterUrl?: string | null;
   caption: string;
   tags: string[];
 };
@@ -561,6 +565,7 @@ export async function createPost(
             id: `local-${Date.now()}-m0`,
             type: input.mediaType === 'video' ? 'video' : 'image',
             url: input.mediaUrl,
+            thumbnail: input.posterUrl ?? undefined,
           },
         ],
         image: input.mediaUrl,
@@ -577,8 +582,9 @@ export async function createPost(
 
   await apiRequest('/api/posts', {
     method: 'POST',
-    body: JSON.stringify({
+          body: JSON.stringify({
       image_key: input.imageKey,
+      poster_key: input.posterKey ?? null,
       media_type: input.mediaType,
       caption: input.caption,
       tags: input.tags,

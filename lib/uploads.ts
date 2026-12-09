@@ -13,6 +13,7 @@
  */
 import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as VideoThumbnails from 'expo-video-thumbnails';
 import { API_BASE_URL as API_BASE, isApiConfigured as isUploadApiConfigured } from './config';
 import { loadSession } from './session';
 
@@ -140,6 +141,71 @@ export async function capturePhoto(): Promise<PickedMedia | null> {
   const result = await ImagePicker.launchCameraAsync({ quality: 0.9 });
   if (result.canceled || !result.assets?.length) return null;
   return toPickedMedia(result.assets[0], 'image');
+}
+
+/**
+ * Grabs one still frame from a picked video and returns it as image media, so
+ * the feed can show a poster before the video loads. Falls back to `null` when
+ * the platform cannot decode the file; the caller then uses the video itself.
+ */
+export async function createPosterFrame(media: PickedMedia): Promise<PickedMedia | null> {
+  if (media.kind !== 'video') return null;
+  if (Platform.OS === 'web') return createWebPoster(media);
+  try {
+    const frame = await VideoThumbnails.getThumbnailAsync(media.uri, {
+      time: Math.min(500, Math.max(0, (media.durationMs ?? 1000) / 4)),
+      quality: 0.7,
+    });
+    return {
+      uri: frame.uri,
+      kind: 'image',
+      fileName: `${media.fileName.replace(/\.[^.]+$/, '')}-poster.jpg`,
+      mimeType: 'image/jpeg',
+      width: frame.width ?? 0,
+      height: frame.height ?? 0,
+      fileSize: null,
+      durationMs: null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The browser has no thumbnail API, so the frame is drawn from a hidden video
+ * element onto a canvas and kept as a JPEG data URL.
+ */
+async function createWebPoster(media: PickedMedia): Promise<PickedMedia | null> {
+  try {
+    const video = document.createElement('video');
+    video.src = media.uri;
+    video.muted = true;
+    video.playsInline = true;
+    await new Promise<void>((resolve, reject) => {
+      video.onloadeddata = () => resolve();
+      video.onerror = () => reject(new Error('cannot read video'));
+    });
+    video.currentTime = Math.min(0.5, Math.max(0, video.duration / 4 || 0));
+    await new Promise<void>((resolve) => {
+      video.onseeked = () => resolve();
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 720;
+    canvas.height = video.videoHeight || 720;
+    canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return {
+      uri: canvas.toDataURL('image/jpeg', 0.7),
+      kind: 'image',
+      fileName: `${media.fileName.replace(/\.[^.]+$/, '')}-poster.jpg`,
+      mimeType: 'image/jpeg',
+      width: canvas.width,
+      height: canvas.height,
+      fileSize: null,
+      durationMs: null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

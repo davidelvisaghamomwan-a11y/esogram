@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   image_key TEXT NOT NULL,
+  poster_key TEXT,
   media_type TEXT NOT NULL DEFAULT 'image',
   caption TEXT,
   tags TEXT,

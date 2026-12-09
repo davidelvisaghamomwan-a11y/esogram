@@ -140,6 +140,8 @@ type PostRow = {
   username: string;
   avatar_key: string | null;
   image_key: string;
+  poster_url?: string | null;
+  media_type?: string;
   caption: string | null;
   tags: string | null;
   created_at: string;
@@ -203,9 +205,8 @@ function mapComment(row: CommentRow): FeedComment {
 
 function mapPost(row: PostRow): FeedPost {
   const url = mediaUrl(row.image_key);
-  const type: PostMediaKind = (row as PostRow & { media_type?: string }).media_type === 'video'
-    ? 'video'
-    : 'image';
+  const type: PostMediaKind = row.media_type === 'video' ? 'video' : 'image';
+  const poster = row.poster_url ? mediaUrl(row.poster_url) : undefined;
   return {
     id: row.id,
     author: {
@@ -213,7 +214,7 @@ function mapPost(row: PostRow): FeedPost {
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
     },
-    media: [{ id: `${row.id}-media-0`, type, url }],
+    media: [{ id: `${row.id}-media-0`, type, url, thumbnail: poster }],
     image: url,
     caption: row.caption ?? '',
     tags: splitTags(row.tags),

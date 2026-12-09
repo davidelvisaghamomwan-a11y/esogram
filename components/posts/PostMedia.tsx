@@ -52,6 +52,7 @@ export function PostMedia({ post, width, active, labels, burst, onDoubleTapLike 
       ) : single.type === 'video' ? (
         <PostVideoPlayer
           source={typeof single.url === 'string' ? { uri: single.url } : single.url}
+          poster={single.thumbnail}
           size={width}
           active={active}
           labels={labels}

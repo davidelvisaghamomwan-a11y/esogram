@@ -47,6 +47,7 @@ export function PostCarousel({
             {item.type === 'video' ? (
               <PostVideoPlayer
                 source={typeof item.url === 'string' ? { uri: item.url } : item.url}
+                poster={item.thumbnail}
                 size={width}
                 active={active && page === index}
                 labels={labels}

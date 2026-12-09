@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
+import { toImageSource, type MediaSource } from '@/lib/feed';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
 type Props = {
   source: VideoSource;
+  /** Still frame shown before the first video frame is ready. */
+  poster?: MediaSource | null;
   size: number;
   /** True while this slide is on screen and its post is visible. */
   active: boolean;
@@ -20,7 +23,7 @@ type Props = {
  * One feed video: muted, looping, plays only when in view. A tap pauses it,
  * a double tap likes the post, and the corner button toggles the sound.
  */
-export function PostVideoPlayer({ source, size, active, labels, onDoubleTapLike }: Props) {
+export function PostVideoPlayer({ source, poster, size, active, labels, onDoubleTapLike }: Props) {
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = true;
@@ -54,6 +57,13 @@ export function PostVideoPlayer({ source, size, active, labels, onDoubleTapLike 
 
   return (
     <View style={{ width: size, height: size }}>
+      {poster ? (
+        <Image
+          source={toImageSource(poster)}
+          style={[styles.poster, { width: size, height: size }]}
+          resizeMode="cover"
+        />
+      ) : null}
       <Pressable
         onPress={handlePress}
         accessibilityRole="button"
@@ -91,6 +101,12 @@ export function PostVideoPlayer({ source, size, active, labels, onDoubleTapLike 
 }
 
 const styles = StyleSheet.create({
+  poster: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    backgroundColor: '#1A1A1A',
+  },
   centered: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',

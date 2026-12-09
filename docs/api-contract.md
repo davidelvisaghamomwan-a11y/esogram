@@ -50,8 +50,8 @@ Every route below is implemented in that Worker. Tables are created on first req
 users        (id TEXT PK, firebase_uid TEXT UNIQUE, username TEXT UNIQUE, email TEXT,
               display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, created_at TEXT)
 follows      (follower_id TEXT, following_id TEXT, created_at TEXT, PRIMARY KEY (follower_id, following_id))
-posts        (id TEXT PK, user_id TEXT, image_key TEXT, media_type TEXT, caption TEXT, tags TEXT,
-              created_at TEXT, deleted_at TEXT)
+posts        (id TEXT PK, user_id TEXT, image_key TEXT, poster_key TEXT, media_type TEXT,
+              caption TEXT, tags TEXT, created_at TEXT, deleted_at TEXT)
 likes        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
 saves        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
 comments     (id TEXT PK, post_id TEXT, user_id TEXT, body TEXT, created_at TEXT, deleted_at TEXT)
@@ -76,8 +76,10 @@ messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key T
 | POST | `/api/posts/:id/save` | body `{ saved: boolean }` |
 | POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
 
-`PostRow`: `id, user_id, username, avatar_key, image_key, caption, tags, created_at,
-like_count, liked_by_me, saved_by_me, comments[]`.
+`PostRow`: `id, user_id, username, avatar_key, image_key, poster_key, poster_url,
+media_type, caption, tags, created_at, like_count, liked_by_me, saved_by_me, comments[]`.
+For a video post `image_key` is the video and `poster_key` is its still frame; the
+feed shows `poster_url` until the player has its first frame.
 `StoryRow`: `id, user_id, username, avatar_key, created_at, expires_at, seen, is_mine`.
 
 ### Profile (built — `lib/api.ts`)
@@ -112,7 +114,7 @@ Needs: D1 `comments`, `notifications`; R2 not required.
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`) |
-| POST | `/api/posts` | body `{ image_key, media_type, caption, tags }` → `PostRow` |
+| POST | `/api/posts` | body `{ image_key, poster_key, media_type, caption, tags }` → `PostRow`. A `video` post must also send `poster_key` (400 `missing_poster`). Limits: video 60 MB, image 8 MB. |
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
 Limits live in `UPLOAD_LIMITS` (`lib/uploads.ts`) and the Worker must enforce the same ones:
