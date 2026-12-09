@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import {
@@ -28,6 +28,7 @@ import {
   signIn,
   signInWithGoogleIdToken,
   signOut,
+  fetchSessionUser,
 } from '@/lib/api';
 import { GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 
@@ -65,6 +66,31 @@ export default function App() {
   }, { scheme: 'esogram' });
   // Facebook sign-in has no integration yet; the row says so instead of doing nothing.
   const [facebookNote, setFacebookNote] = useState('');
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  // Restore an existing Firebase session before showing the login form.
+  // This keeps users signed in across force-closes and device restarts.
+  useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      if (!isApiConfigured || !isFirebaseConfigured) {
+        if (active) setCheckingSession(false);
+        return;
+      }
+      try {
+        const profile = await fetchSessionUser();
+        if (active && profile) router.replace('/home');
+      } catch {
+        // A temporary network/server failure must not erase the saved Firebase session.
+      } finally {
+        if (active) setCheckingSession(false);
+      }
+    };
+    void restoreSession();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const onGoogleLoginPress = async () => {
     if (busy || googleBusy) return;
@@ -265,6 +291,16 @@ export default function App() {
     setNotice('');
     setError('');
   };
+
+  if (checkingSession) {
+    return (
+      <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator size="large" color={theme.accent} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
