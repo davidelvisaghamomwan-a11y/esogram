@@ -748,6 +748,17 @@ async function getUser(request, env, params) {
   return json({ user: await profilePayload(request, env, row.id, viewer?.id ?? null) });
 }
 
+async function getMyPosts(request, env) {
+  const viewer = await requireUser(request, env);
+  const limit = Math.min(Math.max(Number(new URL(request.url).searchParams.get('limit') ?? 60), 1), 60);
+  const rows = await all(
+    env,
+    `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC LIMIT ?`,
+    viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, limit
+  );
+  return json(await mapPosts(request, env, rows, viewer.id));
+}
+
 async function getUserPosts(request, env, params) {
   const viewer = await currentUser(request, env);
   const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
@@ -951,6 +962,9 @@ async function createPost(request, env) {
   const body = await request.json().catch(() => ({}));
   const imageKey = String(body.image_key ?? '');
   if (!imageKey) throw new HttpError(400, 'missing_media', 'Upload media first');
+  if (!imageKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(imageKey))) {
+    throw new HttpError(400, 'invalid_media', 'Upload your post media before publishing');
+  }
   const id = crypto.randomUUID();
   await run(
     env,
@@ -1103,6 +1117,9 @@ async function createStory(request, env) {
   const body = await request.json().catch(() => ({}));
   const mediaKey = String(body.media_key ?? '');
   if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload media first');
+  if (!mediaKey.startsWith(`story/${user.id}/`) || !(await env.FILES.head(mediaKey))) {
+    throw new HttpError(400, 'invalid_media', 'Upload your story media before publishing');
+  }
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(
@@ -1389,13 +1406,14 @@ const ROUTES = [
   ['GET', /^\/api\/health$/, health],
   ['POST', /^\/api\/auth\/register$/, legacyRegister],
   ['POST', /^\/api\/auth\/firebase\/register$/, firebaseRegister],
-  ['POST', /^\\/api\\/auth\\/link$/, linkAccount],
+  ['POST', /^\/api\/auth\/link$/, linkAccount],
   ['POST', /^\/api\/auth\/session$/, authSession],
   ['POST', /^\/api\/auth\/login$/, login],
   ['POST', /^\/api\/auth\/logout$/, logout],
   ['POST', /^\/api\/auth\/password-reset\/request$/, requestPasswordReset],
   ['POST', /^\/api\/auth\/password-reset\/complete$/, completePasswordReset],
   ['GET', /^\/api\/me$/, me],
+  ['GET', /^\/api\/me\/posts$/, getMyPosts],
   ['PATCH', /^\/api\/me$/, updateMe],
   ['POST', /^\/api\/me\/avatar$/, setAvatar],
   ['POST', /^\/api\/me\/push-token$/, savePushToken],
