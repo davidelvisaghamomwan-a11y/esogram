@@ -67,9 +67,9 @@ jobs:
           for (const path of paths) {
             if (!fs.existsSync(path)) continue;
             const source = fs.readFileSync(path, 'utf8');
-            const updated = source.replace(/mavenCentral\\(\\)/g, () => {
+            const updated = source.replace(/mavenCentral\(\)/g, () => {
               replacements += 1;
-              return mirror + '\\n        mavenCentral()';
+              return mirror + '\n        mavenCentral()';
             });
             if (updated !== source) fs.writeFileSync(path, updated);
           }
