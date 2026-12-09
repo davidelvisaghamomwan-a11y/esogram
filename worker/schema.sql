@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
 --   ALTER TABLE users ADD COLUMN email TEXT;
 -- The Worker does that migration itself on first request (ensureSchema in src/index.js).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase ON users (firebase_uid);
 
 -- Removed with the move to Firebase Authentication: the `password_resets`,
