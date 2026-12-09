@@ -14,7 +14,8 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
-import { createComment, fetchComments } from '@/lib/api';
+import { createComment, fetchComments, fetchSessionUser } from '@/lib/api';
+import { Avatar } from '@/components/Avatar';
 import { daysSince } from '@/lib/feed';
 
 function ageLabel(comment) {
@@ -32,6 +33,13 @@ export default function CommentsScreen() {
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [me, setMe] = useState(null);
+
+  useEffect(() => {
+    fetchSessionUser()
+      .then((user) => setMe(user))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -95,10 +103,7 @@ export default function CommentsScreen() {
         }
         renderItem={({ item }) => (
           <View style={styles.comment}>
-            <Image
-              source={require('@/assets/images/profile1.jpg')}
-              style={styles.avatar}
-            />
+            <Avatar name={item.username} style={styles.avatar} />
             <View style={styles.commentBody}>
               <Text style={styles.commentText}>
                 <Text style={styles.commentUser}>{item.username} </Text>
@@ -111,7 +116,7 @@ export default function CommentsScreen() {
       />
 
       <View style={styles.composer}>
-        <Image source={require('@/assets/images/profile1.jpg')} style={styles.composerAvatar} />
+        <Avatar source={me?.avatar} name={me?.username} style={styles.composerAvatar} />
         <TextInput
           value={draft}
           onChangeText={setDraft}

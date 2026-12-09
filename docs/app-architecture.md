@@ -675,7 +675,6 @@ from `core/types`.
 │   └── moderation.md
 │
 ├── /scripts
-│   ├── seed-api.mjs
 │   ├── brand/render.mjs
 │   ├── check-auth-config.mjs
 │   └── lint-tokens.mjs                  # fails on hard-coded px/colors

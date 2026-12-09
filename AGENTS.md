@@ -67,16 +67,10 @@ npx expo start --web   # dev server
 npx tsc --noEmit       # typecheck
 npm run lint           # eslint
 node scripts/brand/render.mjs   # regenerate brand PNGs (needs sharp)
-
-# API (worker/), deployed through the Sites deployer with the manifest
-# FIREBASE_API_KEY is the Firebase web API key: the script creates the Firebase
-# accounts, then registers their profiles in D1.
-FIREBASE_API_KEY=... node scripts/seed-api.mjs https://esogram-api.davidelvisaghamomwan.workers.dev
 ```
 
-Seed login is a Firebase email and password: `demo@esogram.test / demo12345` (also
-`crabyatwork@esogram.test / crabby12345`, `shinchan@esogram.test / shinchan12345`,
-`billa_bad@esogram.test / billa12345`). Run the seed again to refresh the demo data.
+There are no demo accounts and no seed script. Every profile in D1 belongs to a real
+sign-up; the app never renders a made-up account, post or story.
 
 Set `EXPO_PUBLIC_API_URL` to the Worker origin to leave mock mode:
 with it set, `lib/api.ts` and `lib/feed.ts` call the API; without it they serve

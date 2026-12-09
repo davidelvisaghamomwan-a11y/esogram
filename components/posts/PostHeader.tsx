@@ -1,6 +1,7 @@
 import { Image, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
-import { toImageSource, type FeedPost } from '@/lib/feed';
+import type { FeedPost } from '@/lib/feed';
 import { LINE, TEXT } from './theme';
 
 type Props = {
@@ -13,8 +14,6 @@ type Props = {
 
 /** Avatar, username, blue check, place line and the three-dot button. */
 export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions, moreLabel }: Props) {
-  const avatar = toImageSource(post.author.avatar) ?? require('@/assets/images/profile1.jpg');
-
   return (
     <View style={styles.header}>
       <Pressable
@@ -23,7 +22,7 @@ export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions,
         accessibilityRole="button"
         accessibilityLabel={post.author.username}>
         <View style={styles.avatarWrap}>
-          <Image source={avatar} style={styles.avatar} />
+          <Avatar source={post.author.avatar} name={post.author.username} style={styles.avatar} />
           <View style={styles.ring} pointerEvents="none" />
         </View>
         <View style={styles.authorText}>

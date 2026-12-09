@@ -1,4 +1,5 @@
-import { Image, Pressable, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { Pressable, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { Avatar } from '@/components/Avatar';
 import type { FeedComment } from '@/lib/feed';
 import { MUTED } from './theme';
 
@@ -38,7 +39,7 @@ export function PostCommentsPreview({
       ) : null}
 
       <Pressable style={styles.addRow} onPress={onOpenComments}>
-        <Image source={require('@/assets/images/profile1.jpg')} style={styles.avatar} />
+        <Avatar name="" style={styles.avatar} />
         <Text style={styles.addComment}>{addCommentLabel}</Text>
       </Pressable>
     </>

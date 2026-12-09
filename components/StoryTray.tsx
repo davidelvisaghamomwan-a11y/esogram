@@ -1,5 +1,6 @@
 import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { toImageSource, type FeedStory } from '@/lib/feed';
+import { Avatar } from '@/components/Avatar';
+import type { FeedStory } from '@/lib/feed';
 
 type StoryTrayProps = {
   stories: FeedStory[];
@@ -13,7 +14,6 @@ const SEEN_RING = '#3C3C3C';
 export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }: StoryTrayProps) {
   const mine = stories.find((story) => story.isMine);
   const others = stories.filter((story) => !story.isMine);
-  const avatar = toImageSource(mine?.author.avatar) ?? require('@/assets/images/profile1.jpg');
 
   return (
     <ScrollView
@@ -26,7 +26,7 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
         accessibilityRole="button"
         accessibilityLabel={yourStoryLabel}>
         <View style={styles.ringWrap}>
-          <Image source={avatar} style={styles.avatar} />
+          <Avatar source={mine?.author.avatar} name={yourStoryLabel} size={52} />
           <View style={styles.plusBadge}>
             <Text style={styles.plusText}>+</Text>
           </View>
@@ -52,7 +52,7 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
                 style={styles.gradientRing}
               />
             )}
-            <Image source={toImageSource(story.author.avatar)} style={styles.avatar} />
+            <Avatar source={story.author.avatar} name={story.author.username} size={52} />
           </View>
           <Text style={styles.username} numberOfLines={1}>
             {story.author.username}

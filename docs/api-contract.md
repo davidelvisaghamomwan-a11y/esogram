@@ -24,22 +24,15 @@ Conventions
 The two environments share no data: their D1 databases and R2 buckets are separate, and a
 secret added to one is invisible to the other. Production is deployed but **unpublished** since
 2026-12-08 19:27Z, so its URL answers 404 until it is published again; that state keeps the
-deployment, database, bucket and URL, it only stops serving. `scripts/seed-api.mjs` has **not**
-been run against it, so it holds no accounts until someone registers or seeds it.
+deployment, database, bucket and URL, it only stops serving. It holds no accounts until
+someone registers on it.
 
 The Worker source is `worker/src/index.js` (no dependencies, plain `fetch` handler) and
 `worker/manifest.json` is the deploy manifest used by the Sites deployer. The client reads the
 origin from `EXPO_PUBLIC_API_URL` (falling back to the preview URL in `lib/config.ts`).
 
-```bash
-# seed demo users, R2 images, posts, follows, a story and a DM thread
-# FIREBASE_API_KEY = the Firebase web API key, so the script can create the accounts
-FIREBASE_API_KEY=... node scripts/seed-api.mjs https://esogram-api.davidelvisaghamomwan.workers.dev
-```
-
-Seed accounts (Firebase email + password): `demo@esogram.test / demo12345`,
-`crabyatwork@esogram.test / crabby12345`, `shinchan@esogram.test / shinchan12345`,
-`billa_bad@esogram.test / billa12345`.
+There is no seed script and no demo account: every profile, post and story in D1 comes from
+a real sign-up. To try the app, register an account.
 
 Every route below is implemented in that Worker. Tables are created on first request
 (`CREATE TABLE IF NOT EXISTS`, mirrored in `worker/schema.sql`).
@@ -237,7 +230,7 @@ command (or have many accounts), use the script:
 ```bash
 FIREBASE_API_KEY=xxx npm run link-account -- \
   https://esogram-api.davidelvisaghamomwan.workers.dev \
-  demo@esogram.test demo12345 demo
+  you@example.com your-password old_username
 ```
 
 Arguments: Worker origin, the email and password to sign in with from now on, and the old
