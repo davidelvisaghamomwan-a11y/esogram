@@ -19,6 +19,11 @@ jobs:
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
       EXPO_PUBLIC_API_URL: https://esogram-api.davidelvisaghamomwan.workers.dev
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: esogram-fa6c6
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: esogram-fa6c6.firebaseapp.com
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY }}
+      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID }}
+      EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +39,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Validate Firebase app configuration
+        run: |
+          test -n "$EXPO_PUBLIC_FIREBASE_API_KEY" || { echo "Missing GitHub secret EXPO_PUBLIC_FIREBASE_API_KEY"; exit 1; }
+          test -n "$EXPO_PUBLIC_FIREBASE_APP_ID" || { echo "Missing GitHub secret EXPO_PUBLIC_FIREBASE_APP_ID"; exit 1; }
+          test -n "$EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID" || { echo "Missing GitHub secret EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID"; exit 1; }
 
       - name: Install dependencies
         run: npm ci
