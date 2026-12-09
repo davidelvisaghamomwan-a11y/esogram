@@ -9,9 +9,12 @@ on:
     tags:
       - 'v*'
 
+# GitHub concurrency keeps only one pending run per group. With a shared
+# branch-level group, a newer push replaces the previous pending APK build
+# even when cancel-in-progress is false. Give every run its own group so
+# queued builds are never silently discarded.
 concurrency:
-  group: android-apk-${{ github.ref }}
-  # Do not cancel an APK build just because another fix was pushed.
+  group: android-apk-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 
 permissions:
