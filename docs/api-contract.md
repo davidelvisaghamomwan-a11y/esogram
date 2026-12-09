@@ -170,29 +170,39 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | POST | `/api/me/avatar` | multipart → R2 `avatar_key` |
 | POST | `/api/auth/logout` | clears the session cookie/token |
 
-## Auth (built)
+## Authentication (Firebase + Worker)
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/register` | `{ username, email, password, display_name? }` → `{ token, user }`; username `[a-z0-9._]{3,30}`, password ≥ 8 chars, email required and unique (case-insensitive) |
-| POST | `/api/auth/login` | `{ identifier, password }` → `{ token, user }` (identifier = username) |
-| POST | `/api/auth/logout` | deletes the session row |
+| POST | `/api/auth/register` | Firebase ID token in `Authorization: Bearer`; body `{ username, email, display_name? }`; creates the D1 profile with Firebase UID as `users.id` and `users.firebase_uid` |
+| POST | `/api/auth/session` | Firebase ID token in `Authorization: Bearer`; resolves an existing D1 profile after Firebase sign-in |
+| POST | `/api/auth/login` | Legacy PBKDF2 login retained for older non-Firebase accounts; new mobile sign-in uses Firebase |
+| POST | `/api/auth/logout` | Revokes legacy D1 sessions; Firebase clients also sign out locally |
 
-- Passwords: PBKDF2-SHA256, 100 000 iterations, per-user salt, stored as
-  `pbkdf2$iterations$salt$hash`.
-- Sessions: 32-byte random tokens in D1 (`sessions`), valid 30 days, sent as
-  `Authorization: Bearer <token>` on every request that needs a viewer.
-- Client storage: `lib/session.ts` keeps the token in AsyncStorage and every networking
-  module (`lib/api.ts`, `lib/feed.ts`, `lib/uploads.ts`) adds the header.
-- Anonymous reads work (feed, explore, search, profiles); like/save/comment/follow/upload
-  return 401 without a token.
+- The mobile app creates and signs in users with Firebase Authentication. Firebase ID tokens
+  are sent directly to the Worker; the Worker validates RS256 signatures against Google's
+  Secure Token JWKS and checks `kid`, issuer, audience, subject, issued-at and expiry.
+- `FIREBASE_PROJECT_ID` defaults to `esogram-fa6c6`; set it explicitly on any additional
+  Worker environment that serves Esogram.
+- D1 user IDs are Firebase UIDs. The `firebase_uid` unique column supports linking/migration
+  without changing existing D1 references. Firebase-managed accounts use a non-login
+  placeholder password hash; passwords are never stored or checked by the Worker.
+- Firebase ID tokens are refreshed by the app before authenticated API calls, including
+  feed requests and multipart R2 uploads. Legacy opaque D1 sessions remain accepted for
+  compatibility with existing accounts.
+- Registration is retry-safe: if Firebase account creation succeeds but the Worker profile
+  request fails, retrying with the same Firebase email/password resumes the existing Firebase
+  identity and retries the D1 profile creation. The client must not delete that Firebase user.
+- Public reads remain available without a token; likes, saves, comments, follows and uploads
+  require a valid Firebase ID token or a valid legacy session.
 
-### Password reset (built — `app/forgot-password.jsx`)
+### Password reset
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/password-reset/request` | `{ identifier }` (username or email) → `{ ok, delivery, code? }`; answers the same for unknown accounts |
-| POST | `/api/auth/password-reset/complete` | `{ identifier, code, password }` → `{ ok, token, user }` |
+| Firebase SDK | `sendPasswordResetEmail(email)` | New Firebase accounts receive password reset links directly from Firebase Auth |
+| POST | `/api/auth/password-reset/request` | Legacy PBKDF2 accounts only; `{ identifier }` → `{ ok, delivery, code? }` |
+| POST | `/api/auth/password-reset/complete` | Legacy PBKDF2 accounts only; `{ identifier, code, password }` → `{ ok, token, user }` |
 
 - Codes: 6 digits, valid 15 minutes, stored as `sha256(user_id:code)` in
   `password_resets` so the table alone cannot be replayed; a new request replaces the
@@ -214,6 +224,7 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | `RESEND_API_KEY` | secret | for email reset | sends reset codes; absent → 503 `email_not_configured` |
 | `RESET_FROM` | secret (optional) | no | From header, e.g. `Esogram <noreply@yourdomain>`; defaults to Resend's `onboarding@resend.dev`, which only delivers to the Resend account owner until a domain is verified |
 | `RESET_CODE_IN_RESPONSE` | secret | preview only | `true` returns the reset code in the response instead of mailing it; must be `false`/unset in production |
+| `FIREBASE_PROJECT_ID` | variable | yes (defaults to `esogram-fa6c6`) | Expected Firebase ID-token issuer and audience |
 
 `GET /api/health` reports which of these the running Worker can see, as booleans, so a "did my secret reach the Worker?" check needs no dashboard digging:
 
@@ -227,23 +238,13 @@ Registration requires an email address and `PATCH /api/me` can add or change one
 created before this existed can be given an address. `/api/me` returns the viewer's own email;
 public profiles and search never include it.
 
-## Push tokens and optional Firebase
+## Push tokens (FCM delivery not yet enabled)
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | POST | `/api/me/push-token` | `{ token, platform }` → stores an FCM/APNs device token in `push_tokens` |
 
-The storage side exists so notifications can be delivered later; **no Firebase SDK is
-installed** and nothing is sent. Turning the optional Firebase services on needs, from you:
-
-1. A Firebase project + `google-services.json` (Android) / `GoogleService-Info.plist` (iOS),
-   added to the app config — these are per-app credentials I cannot create.
-2. Google sign-in: `expo-auth-session` with the OAuth client IDs, then
-   `POST /api/auth/*` exchanges the Google ID token for a session (endpoint not written yet).
-3. FCM: device tokens registered through the endpoint above, plus a send path on the Worker
-   using the FCM HTTP v1 API and a service-account secret.
-4. Crashlytics / Analytics: a native build with `@react-native-firebase/*`, which cannot run
-   in the web preview used here.
-
-Firebase stays a set of optional mobile services, never the data backend: users, posts,
-comments, likes, follows, messages and notifications live in D1; media lives in R2.
+Firebase Authentication is now the app's identity provider. Push notifications remain a
+separate future integration: registering device tokens is supported, but the Worker does not
+yet send FCM messages. Esogram's application data remains in D1 and uploaded media remains
+in R2; Firebase is used for authentication, not as the app database or media store.
