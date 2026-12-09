@@ -38,7 +38,7 @@ jobs:
       EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'esogram-fa6c6' }}
       EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || '1:70074875481:web:c8b91cdc21c90d86927b48' }}
       EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '70074875481-77l4594e8trrg0tom175rk6gu44bksde.apps.googleusercontent.com' }}
-      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '' }}
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
