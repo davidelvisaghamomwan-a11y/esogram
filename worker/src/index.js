@@ -103,6 +103,8 @@ async function ensureSchema(env) {
   // Accounts made before Firebase keep their id and get a `firebase_uid` when
   // they are linked, so their posts, follows and messages stay attached.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
+  // Older accounts predate the privacy flag; migrate them as public without data loss.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   await env.DB.prepare(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase ON users (firebase_uid)'
   )
@@ -287,27 +289,6 @@ function mapUser(request, row) {
   };
 }
 
-async function canViewUserContent(env, ownerId, viewerId) {
-  const owner = await one(env, 'SELECT is_private FROM users WHERE id = ?', ownerId);
-  if (!owner) return false;
-  if (!Number(owner.is_private ?? 0) || ownerId === viewerId) return true;
-  if (!viewerId) return false;
-  return Boolean(await one(
-    env,
-    'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?',
-    viewerId,
-    ownerId
-  ));
-}
-
-async function filterVisiblePosts(env, rows, viewerId) {
-  const visible = [];
-  for (const row of rows) {
-    if (await canViewUserContent(env, row.user_id, viewerId)) visible.push(row);
-  }
-  return visible;
-}
-
 async function profilePayload(request, env, userId, viewerId) {
   const row = await one(
     env,
@@ -338,7 +319,26 @@ const POST_SELECT = `
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
     FROM posts p JOIN users u ON u.id = p.user_id
-   WHERE p.deleted_at IS NULL`;
+   WHERE p.deleted_at IS NULL
+     AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
+
+async function canViewPrivateAccount(env, ownerId, viewerId) {
+  if (!ownerId) return false;
+  const owner = await one(env, 'SELECT is_private FROM users WHERE id = ?', ownerId);
+  if (!owner) return false;
+  if (!Number(owner.is_private ?? 0) || ownerId === viewerId) return true;
+  if (!viewerId) return false;
+  return Boolean(await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', viewerId, ownerId));
+}
+
+async function assertCanViewPost(env, postId, viewerId) {
+  const post = await one(env, 'SELECT p.user_id FROM posts p WHERE p.id = ? AND p.deleted_at IS NULL', postId);
+  if (!post || !(await canViewPrivateAccount(env, post.user_id, viewerId))) {
+    throw new HttpError(404, 'not_found', 'No such post');
+  }
+  return post;
+}
 
 async function commentsFor(env, postIds) {
   if (postIds.length === 0) return new Map();
@@ -388,7 +388,7 @@ async function mapPosts(request, env, rows, viewerId) {
 }
 
 async function postPayload(request, env, postId, viewerId) {
-  const row = await one(env, `${POST_SELECT} AND p.id = ?`, viewerId ?? '', viewerId ?? '', postId);
+  const row = await one(env, `${POST_SELECT} AND p.id = ?`, viewerId ?? '', viewerId ?? '', viewerId ?? '', viewerId ?? '', postId);
   if (!row) throw new HttpError(404, 'not_found', 'No such post');
   return (await mapPosts(request, env, [row], viewerId))[0];
 }
@@ -613,15 +613,27 @@ async function getUser(request, env, params) {
   return json({ user: await profilePayload(request, env, row.id, viewer?.id ?? null) });
 }
 
+async function getMyPosts(request, env) {
+  const viewer = await requireUser(request, env);
+  const limit = Math.min(Math.max(Number(new URL(request.url).searchParams.get('limit') ?? 60), 1), 60);
+  const rows = await all(
+    env,
+    `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC LIMIT ?`,
+    viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, limit
+  );
+  return json(await mapPosts(request, env, rows, viewer.id));
+}
+
 async function getUserPosts(request, env, params) {
   const viewer = await currentUser(request, env);
-  const row = await one(env, 'SELECT id, is_private FROM users WHERE username = ?', params.username);
+  const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
-  if (!(await canViewUserContent(env, row.id, viewer?.id ?? null))) return json([]);
   const limit = Math.min(Number(new URL(request.url).searchParams.get('limit') ?? 30), 60);
   const rows = await all(
     env,
     `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC LIMIT ?`,
+    viewer?.id ?? '',
+    viewer?.id ?? '',
     viewer?.id ?? '',
     viewer?.id ?? '',
     row.id,
@@ -635,8 +647,14 @@ async function setFollow(request, env, params) {
   if (user.id === params.id) throw new HttpError(400, 'self_follow', 'You cannot follow yourself');
   const body = await request.json().catch(() => ({}));
   const following = Boolean(body.following);
-  const target = await one(env, 'SELECT id FROM users WHERE id = ?', params.id);
+  const target = await one(env, 'SELECT id, is_private FROM users WHERE id = ?', params.id);
   if (!target) throw new HttpError(404, 'not_found', 'No such profile');
+  if (following && Number(target.is_private ?? 0)) {
+    const alreadyFollowing = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', user.id, params.id);
+    if (!alreadyFollowing) {
+      throw new HttpError(409, 'follow_request_required', 'This account is private and is not accepting direct follows yet');
+    }
+  }
   if (following) {
     const inserted = await run(
       env,
@@ -668,12 +686,16 @@ async function home(request, env) {
         `${POST_SELECT} AND p.created_at < ? ORDER BY p.created_at DESC LIMIT ?`,
         viewer?.id ?? '',
         viewer?.id ?? '',
+        viewer?.id ?? '',
+        viewer?.id ?? '',
         cursor.createdAt,
         limit
       )
     : await all(
         env,
         `${POST_SELECT} ORDER BY p.created_at DESC LIMIT ?`,
+        viewer?.id ?? '',
+        viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
         limit
@@ -684,15 +706,19 @@ async function home(request, env) {
     `SELECT s.id, s.user_id, u.username, u.avatar_key, s.created_at, s.expires_at,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen
        FROM stories s JOIN users u ON u.id = s.user_id
-      WHERE s.expires_at > ? ORDER BY s.created_at DESC LIMIT 30`,
+      WHERE s.expires_at > ?
+        AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+          OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+      ORDER BY s.created_at DESC LIMIT 30`,
     viewer?.id ?? '',
-    now()
+    now(),
+    viewer?.id ?? '',
+    viewer?.id ?? ''
   );
 
-  const visibleRows = await filterVisiblePosts(env, rows, viewer?.id ?? null);
-  const last = visibleRows[visibleRows.length - 1];
+  const last = rows[rows.length - 1];
   return json({
-    posts: await mapPosts(request, env, visibleRows, viewer?.id ?? null),
+    posts: await mapPosts(request, env, rows, viewer?.id ?? null),
     stories: stories.map((story) => ({
       id: story.id,
       user_id: story.user_id,
@@ -704,15 +730,14 @@ async function home(request, env) {
       seen: Boolean(story.seen),
       is_mine: viewer?.id === story.user_id,
     })),
-    next_cursor: visibleRows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
   });
 }
 
 async function likePost(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
-  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  const post = await assertCanViewPost(env, params.id, user.id);
   if (body.liked) {
     const inserted = await run(
       env,
@@ -736,6 +761,7 @@ async function likePost(request, env, params) {
 async function savePost(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+  await assertCanViewPost(env, params.id, user.id);
   if (body.saved) {
     await run(
       env,
@@ -751,6 +777,8 @@ async function savePost(request, env, params) {
 }
 
 async function listComments(request, env, params) {
+  const viewer = await currentUser(request, env);
+  await assertCanViewPost(env, params.id, viewer?.id ?? null);
   const rows = await all(
     env,
     `SELECT c.id, c.post_id, c.user_id, u.username, c.body, c.created_at
@@ -775,8 +803,7 @@ async function addComment(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.body ?? body.text ?? '').trim();
   if (!text) throw new HttpError(400, 'empty_comment', 'Write something first');
-  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
-  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  const post = await assertCanViewPost(env, params.id, user.id);
   const id = crypto.randomUUID();
   await run(
     env,
@@ -806,6 +833,9 @@ async function createPost(request, env) {
   const body = await request.json().catch(() => ({}));
   const imageKey = String(body.image_key ?? '');
   if (!imageKey) throw new HttpError(400, 'missing_media', 'Upload media first');
+  if (!imageKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(imageKey))) {
+    throw new HttpError(400, 'invalid_media', 'Upload your post media before publishing');
+  }
   const id = crypto.randomUUID();
   await run(
     env,
@@ -842,11 +872,13 @@ async function explore(request, env) {
     `${POST_SELECT} AND (? IS NULL OR p.user_id != ?) ORDER BY like_count DESC, p.created_at DESC LIMIT ?`,
     viewer?.id ?? '',
     viewer?.id ?? '',
+    viewer?.id ?? '',
+    viewer?.id ?? '',
     viewer?.id ?? null,
     viewer?.id ?? '',
     limit
   );
-  return json(await mapPosts(request, env, await filterVisiblePosts(env, rows, viewer?.id ?? null), viewer?.id ?? null));
+  return json(await mapPosts(request, env, rows, viewer?.id ?? null));
 }
 
 async function search(request, env) {
@@ -867,13 +899,21 @@ async function search(request, env) {
      ORDER BY p.created_at DESC LIMIT 30`,
     viewer?.id ?? '',
     viewer?.id ?? '',
+    viewer?.id ?? '',
+    viewer?.id ?? '',
     like,
     like
   );
   const tagRows = await all(
     env,
-    `SELECT tags FROM posts WHERE tags IS NOT NULL AND lower(tags) LIKE ? LIMIT 200`,
-    like
+    `SELECT p.tags FROM posts p JOIN users u ON u.id = p.user_id
+       WHERE p.tags IS NOT NULL AND lower(p.tags) LIKE ?
+         AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+           OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+       LIMIT 200`,
+    like,
+    viewer?.id ?? '',
+    viewer?.id ?? ''
   );
   const hashtags = [
     ...new Set(
@@ -887,7 +927,7 @@ async function search(request, env) {
   return json({
     users: users.map((user) => mapUser(request, user)),
     hashtags,
-    posts: await mapPosts(request, env, await filterVisiblePosts(env, postRows, viewer?.id ?? null), viewer?.id ?? null),
+    posts: await mapPosts(request, env, postRows, viewer?.id ?? null),
   });
 }
 
@@ -904,8 +944,14 @@ async function suggestions(request, env) {
   );
   const tagRows = await all(
     env,
-    `SELECT tags FROM posts WHERE tags IS NOT NULL AND created_at > ? LIMIT 300`,
-    new Date(Date.now() - 30 * 86_400_000).toISOString()
+    `SELECT p.tags FROM posts p JOIN users u ON u.id = p.user_id
+        WHERE p.tags IS NOT NULL AND p.created_at > ?
+          AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+            OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+        LIMIT 300`,
+    new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    viewer?.id ?? '',
+    viewer?.id ?? ''
   );
   const counts = new Map();
   for (const row of tagRows) {
@@ -926,9 +972,8 @@ async function listStories(request, env) {
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen
        FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.expires_at > ?
-        AND (u.is_private = 0 OR s.user_id = ? OR EXISTS (
-          SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = s.user_id
-        ))
+        AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+          OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
       ORDER BY s.created_at DESC LIMIT 40`,
     viewer?.id ?? '',
     now(),
@@ -955,6 +1000,9 @@ async function createStory(request, env) {
   const body = await request.json().catch(() => ({}));
   const mediaKey = String(body.media_key ?? '');
   if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload media first');
+  if (!mediaKey.startsWith(`story/${user.id}/`) || !(await env.FILES.head(mediaKey))) {
+    throw new HttpError(400, 'invalid_media', 'Upload your story media before publishing');
+  }
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(
@@ -1104,18 +1152,19 @@ async function sendMessage(request, env, params) {
   await ensureThreadMember(env, params.id, user.id);
   const body = await request.json().catch(() => ({}));
   const text = String(body.body ?? '').trim();
-  if (!text) throw new HttpError(400, 'empty_message', 'Write something first');
+  const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  if (!text && !mediaKey) throw new HttpError(400, 'empty_message', 'Write something or attach media first');
+  if (mediaKey && (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey)))) {
+    throw new HttpError(400, 'invalid_media', 'Message attachments must be uploaded by the sender');
+  }
   const id = crypto.randomUUID();
+  const createdAt = now();
   await run(
     env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, created_at) VALUES (?,?,?,?,?)',
-    id,
-    params.id,
-    user.id,
-    text.slice(0, 4000),
-    now()
+    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at) VALUES (?,?,?,?,?,?)',
+    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt
   );
-  return json({ id, body: text, created_at: now() }, 201);
+  return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, created_at: createdAt }, 201);
 }
 
 async function createThread(request, env) {
@@ -1123,6 +1172,8 @@ async function createThread(request, env) {
   const body = await request.json().catch(() => ({}));
   const peerId = String(body.user_id ?? '');
   if (!peerId || peerId === user.id) throw new HttpError(400, 'invalid_peer', 'Pick someone else');
+  const peer = await one(env, 'SELECT id FROM users WHERE id = ?', peerId);
+  if (!peer) throw new HttpError(404, 'not_found', 'No such user');
   const existing = await one(
     env,
     `SELECT t.id FROM threads t
@@ -1174,7 +1225,7 @@ async function setAvatar(request, env) {
     throw new HttpError(400, 'missing_file', 'No file in the request');
   }
   const type = file.type || 'image/jpeg';
-  if (!/^image\//.test(type)) throw new HttpError(415, 'unsupported_type', 'Images only');
+  if (!/^image\/(jpeg|png|webp|gif)$/.test(type)) throw new HttpError(415, 'unsupported_type', 'JPEG, PNG, WebP and GIF images only');
   const bytes = await file.arrayBuffer();
   if (bytes.byteLength > 8 * 1024 * 1024) throw new HttpError(413, 'too_large', 'File is too big');
   const key = `avatar/${user.id}/${crypto.randomUUID()}.${type.split('/')[1] ?? 'jpg'}`;
@@ -1184,23 +1235,42 @@ async function setAvatar(request, env) {
 }
 
 async function serveMedia(request, env, params) {
-  // R2 keys are not authorization. Resolve post/story ownership before serving
-  // their media so a copied URL cannot bypass a private-account boundary.
-  const post = await one(env, 'SELECT user_id FROM posts WHERE image_key = ? AND deleted_at IS NULL', params.key);
-  const story = post ? null : await one(env, 'SELECT user_id FROM stories WHERE media_key = ? AND expires_at > ?', params.key, now());
-  const protectedOwnerId = post?.user_id ?? story?.user_id ?? null;
-  if (protectedOwnerId) {
+  const key = String(params.key ?? '');
+  const parts = key.split('/');
+  const kind = parts[0];
+  const ownerId = parts[1];
+  if (!['avatar', 'post', 'story', 'message'].includes(kind) || !ownerId) {
+    return new Response('Not found', { status: 404, headers: CORS });
+  }
+  if (kind === 'post') {
+    const post = await one(env, 'SELECT user_id FROM posts WHERE image_key = ? AND deleted_at IS NULL', key);
+    if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
     const viewer = await currentUser(request, env);
-    if (!(await canViewUserContent(env, protectedOwnerId, viewer?.id ?? null))) {
+    if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
       return new Response('Not found', { status: 404, headers: CORS });
     }
+  } else if (kind === 'story') {
+    const story = await one(env, 'SELECT user_id FROM stories WHERE media_key = ? AND expires_at > ?', key, now());
+    if (!story || story.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
+    const viewer = await currentUser(request, env);
+    if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
+      return new Response('Not found', { status: 404, headers: CORS });
+    }
+  } else if (kind === 'message') {
+    const viewer = await currentUser(request, env);
+    if (!viewer) return new Response('Not found', { status: 404, headers: CORS });
+    const allowed = await one(env,
+      `SELECT 1 AS ok FROM messages m JOIN thread_members tm ON tm.thread_id = m.thread_id
+       WHERE m.media_key = ? AND tm.user_id = ? LIMIT 1`, key, viewer.id);
+    if (!allowed) return new Response('Not found', { status: 404, headers: CORS });
   }
-  const object = await env.FILES.get(params.key);
+  const object = await env.FILES.get(key);
   if (!object) return new Response('Not found', { status: 404, headers: CORS });
   const headers = new Headers(CORS);
   object.writeHttpMetadata(headers);
   headers.set('etag', object.httpEtag);
-  headers.set('cache-control', 'public, max-age=31536000, immutable');
+  headers.set('x-content-type-options', 'nosniff');
+  headers.set('cache-control', kind === 'avatar' ? 'public, max-age=86400' : 'private, no-store');
   return new Response(object.body, { headers });
 }
 
@@ -1229,6 +1299,7 @@ const ROUTES = [
   ['POST', /^\/api\/auth\/register$/, register],
   ['POST', /^\/api\/auth\/link$/, linkAccount],
   ['GET', /^\/api\/me$/, me],
+  ['GET', /^\/api\/me\/posts$/, getMyPosts],
   ['PATCH', /^\/api\/me$/, updateMe],
   ['POST', /^\/api\/me\/avatar$/, setAvatar],
   ['POST', /^\/api\/me\/push-token$/, savePushToken],
