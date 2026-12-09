@@ -6,6 +6,7 @@ import {
   RefreshControl,
   useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { toImageSource, type MediaSource } from '@/lib/feed';
 
 /** What every grid in the app renders: a post id and one image. */
@@ -36,6 +37,7 @@ export function PostGrid({
   onRefresh,
 }: PostGridProps) {
   const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const columns = 3;
   const size = Math.max(1, Math.floor(width / columns) - 2);
 
@@ -62,7 +64,8 @@ export function PostGrid({
         </Pressable>
       )}
       style={{ flex: 1 }}
-      contentContainerStyle={{ paddingBottom: 24 }}
+      // Keep the last row above the phone navigation bar.
+      contentContainerStyle={{ paddingBottom: 24 + insets.bottom }}
     />
   );
 }

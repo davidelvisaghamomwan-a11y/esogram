@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   Pressable,
@@ -28,12 +29,16 @@ import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
 import { StoryTray } from '@/components/StoryTray';
 import { BottomTabBar } from '@/components/BottomTabBar';
-import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import {
+  deletePost,
+  fetchSearchSuggestions,
+  fetchSessionUser,
+  setFollowing,
+} from '@/lib/api';
+import { loadHomeFeed, setPostLiked, setPostSaved, toImageSource } from '@/lib/feed';
 
 // Same page size as the Android feed: 10 posts, then more on scroll.
 const PAGE_SIZE = 10;
-
-const SUGGESTED_ACCOUNTS = ['masstikhor', 'raccoon.ai', 'pixelpanda', 'mochi.makes'];
 
 const INK = '#000000';
 const LINE = '#262626';
@@ -56,6 +61,8 @@ const Home = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');
+  const [myId, setMyId] = useState(null);
+  const [suggested, setSuggested] = useState([]);
   const noteTimer = useRef(null);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
 
@@ -87,6 +94,7 @@ const Home = () => {
     unsavePost: t.home.unsavePost,
     sharePost: t.home.sharePost,
     report: t.home.report,
+    deletePost: t.home.deletePost,
     cancel: t.home.cancel,
     reported: t.home.reported,
     play: t.home.play,
@@ -106,6 +114,25 @@ const Home = () => {
   useEffect(() => {
     loadFirstPage();
   }, [loadFirstPage]);
+
+  // The viewer id decides which posts show Delete; suggestions are real
+  // accounts from the Worker, never a hard-coded list.
+  useEffect(() => {
+    let alive = true;
+    fetchSessionUser()
+      .then((user) => {
+        if (alive) setMyId(user?.id ?? null);
+      })
+      .catch(() => {});
+    fetchSearchSuggestions()
+      .then((next) => {
+        if (alive) setSuggested(next.users);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -162,6 +189,41 @@ const Home = () => {
     }
   }, []);
 
+  const handleFollowSuggestion = useCallback(async (user) => {
+    try {
+      await setFollowing(user.id, true);
+      setSuggested((current) => current.filter((item) => item.id !== user.id));
+    } catch {
+      // Leave the card in place so the tap can be tried again.
+    }
+  }, []);
+
+  // Deleting is a soft delete on the Worker: the post leaves the feed and the
+  // profile grid, and its row stays in the account archive.
+  const handleDeletePost = useCallback(
+    (post) => {
+      Alert.alert(t.home.deleteTitle, t.home.deleteBody, [
+        { text: t.home.cancel, style: 'cancel' },
+        {
+          text: t.home.deletePost,
+          style: 'destructive',
+          onPress: async () => {
+            const snapshot = posts;
+            setPosts((current) => current.filter((item) => item.id !== post.id));
+            try {
+              await deletePost(post.id);
+              showNote(t.home.deleted);
+            } catch {
+              setPosts(snapshot);
+              showNote(t.home.deleteFailed);
+            }
+          },
+        },
+      ]);
+    },
+    [posts, showNote, t.home]
+  );
+
   const handleOpenStory = useCallback(
     (story) => router.push(`/story?user=${encodeURIComponent(story.author.username)}`),
     [router]
@@ -195,26 +257,47 @@ const Home = () => {
   const footer = (
     <View>
       {loadingMore ? <ActivityIndicator style={styles.loadingMore} color={MUTED} /> : null}
-      <Text style={styles.sectionTitle}>{t.home.suggested}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        {SUGGESTED_ACCOUNTS.map((username) => (
-          <Pressable
-            key={username}
-            style={styles.suggestionCard}
-            onPress={() => router.push(`/profile?user=${encodeURIComponent(username)}`)}>
-            <Image
-              source={require('@/assets/images/profile1.jpg')}
-              style={styles.suggestionAvatar}
-            />
-            <Text style={styles.suggestionName} numberOfLines={1}>
-              {username}
-            </Text>
-            <View style={styles.followButton}>
-              <Text style={styles.followLabel}>{t.home.follow}</Text>
-            </View>
-          </Pressable>
-        ))}
-      </ScrollView>
+      {suggested.length > 0 ? (
+        <View>
+          <Text style={styles.sectionTitle}>{t.home.suggested}</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {suggested.map((user) => {
+              const avatar = toImageSource(user.avatar);
+              return (
+                <View key={user.id} style={styles.suggestionCard}>
+                  <Pressable
+                    style={styles.suggestionIdentity}
+                    onPress={() =>
+                      router.push(`/profile?user=${encodeURIComponent(user.username)}`)
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel={user.username}>
+                    {avatar ? (
+                      <Image source={avatar} style={styles.suggestionAvatar} />
+                    ) : (
+                      <View style={[styles.suggestionAvatar, styles.suggestionInitial]}>
+                        <Text style={styles.suggestionInitialText}>
+                          {user.username.slice(0, 1).toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
+                    <Text style={styles.suggestionName} numberOfLines={1}>
+                      {user.username}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.followButton}
+                    onPress={() => handleFollowSuggestion(user)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t.home.follow} ${user.username}`}>
+                    <Text style={styles.followLabel}>{t.home.follow}</Text>
+                  </Pressable>
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -259,6 +342,7 @@ const Home = () => {
         data={posts}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.listContent}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={TEXT} />
         }
@@ -299,6 +383,8 @@ const Home = () => {
             onOpenProfile={handleOpenProfile}
             onShare={handleShare}
             onReport={handleReport}
+            canDelete={Boolean(myId) && item.author.id === myId}
+            onDelete={handleDeletePost}
           />
         )}
         onEndReached={handleLoadMore}
@@ -359,6 +445,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: LINE,
   },
+  listContent: {
+    paddingBottom: 8,
+  },
   loadingMore: {
     marginVertical: 16,
   },
@@ -395,11 +484,25 @@ const styles = StyleSheet.create({
     height: 90,
     borderRadius: 45,
   },
+  suggestionIdentity: {
+    alignItems: 'center',
+    alignSelf: 'stretch',
+  },
   suggestionName: {
     fontWeight: 'bold',
     color: TEXT,
     marginTop: 10,
     paddingHorizontal: 8,
+  },
+  suggestionInitial: {
+    backgroundColor: '#1A1A1A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  suggestionInitialText: {
+    color: TEXT,
+    fontSize: 34,
+    fontWeight: '700',
   },
   followButton: {
     backgroundColor: '#0095F6',

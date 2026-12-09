@@ -5,22 +5,30 @@ import { LINE, TEXT } from './theme';
 type Props = {
   visible: boolean;
   saved: boolean;
-  labels: Pick<PostLabels, 'savePost' | 'unsavePost' | 'sharePost' | 'report' | 'cancel'>;
+  /** True only when the signed-in user wrote this post. */
+  canDelete: boolean;
+  labels: Pick<
+    PostLabels,
+    'savePost' | 'unsavePost' | 'sharePost' | 'report' | 'cancel' | 'deletePost'
+  >;
   onClose: () => void;
   onToggleSave: () => void;
   onShare: () => void;
   onReport: () => void;
+  onDelete: () => void;
 };
 
 /** The sheet behind the three-dot button. */
 export function PostOptionsModal({
   visible,
   saved,
+  canDelete,
   labels,
   onClose,
   onToggleSave,
   onShare,
   onReport,
+  onDelete,
 }: Props) {
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -29,7 +37,11 @@ export function PostOptionsModal({
           <View style={styles.handle} />
           <Row label={saved ? labels.unsavePost : labels.savePost} onPress={onToggleSave} />
           <Row label={labels.sharePost} onPress={onShare} />
-          <Row label={labels.report} onPress={onReport} />
+          {canDelete ? (
+            <Row label={labels.deletePost} onPress={onDelete} destructive />
+          ) : (
+            <Row label={labels.report} onPress={onReport} />
+          )}
           <View style={styles.gap} />
           <Row label={labels.cancel} onPress={onClose} />
         </Pressable>
@@ -38,10 +50,18 @@ export function PostOptionsModal({
   );
 }
 
-function Row({ label, onPress }: { label: string; onPress: () => void }) {
+function Row({
+  label,
+  onPress,
+  destructive = false,
+}: {
+  label: string;
+  onPress: () => void;
+  destructive?: boolean;
+}) {
   return (
     <Pressable style={styles.row} onPress={onPress} accessibilityRole="button">
-      <Text style={styles.rowLabel}>{label}</Text>
+      <Text style={[styles.rowLabel, destructive && styles.destructive]}>{label}</Text>
     </Pressable>
   );
 }
@@ -79,6 +99,10 @@ const styles = StyleSheet.create({
   rowLabel: {
     color: TEXT,
     fontSize: 15,
+  },
+  destructive: {
+    color: '#FF453A',
+    fontWeight: '600',
   },
   gap: {
     height: 10,

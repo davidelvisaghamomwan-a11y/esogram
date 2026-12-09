@@ -249,3 +249,41 @@ export async function uploadMedia(media: PickedMedia): Promise<UploadResult> {
     mocked: false,
   };
 }
+
+/**
+ * Sends a new profile photo to the Worker (`POST /api/me/avatar`), which stores
+ * it in R2 and updates `avatar_key` on the signed-in user.
+ */
+export async function uploadAvatar(media: PickedMedia): Promise<UploadResult> {
+  if (!isUploadApiConfigured) {
+    return { key: `local/${media.fileName}`, url: media.uri, mocked: true };
+  }
+
+  const form = new FormData();
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(media.uri)).blob();
+    form.append('file', blob, media.fileName);
+  } else {
+    form.append('file', {
+      uri: media.uri,
+      name: media.fileName,
+      type: media.mimeType,
+    } as unknown as Blob);
+  }
+
+  const token = await loadSession();
+  const response = await fetch(`${API_BASE}/api/me/avatar`, {
+    method: 'POST',
+    body: form,
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!response.ok) {
+    throw new Error(`avatar upload failed with ${response.status}`);
+  }
+  const data = (await response.json()) as { avatar_key: string; avatar_url?: string };
+  return {
+    key: data.avatar_key,
+    url: data.avatar_url ?? `${API_BASE}/media/${data.avatar_key.replace(/^\/+/, '')}`,
+    mocked: false,
+  };
+}

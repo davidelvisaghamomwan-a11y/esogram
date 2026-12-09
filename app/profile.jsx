@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { ApiError, fetchProfile, fetchUserPosts, setFollowing, signOut } from '@/lib/api';
 import { toImageSource } from '@/lib/feed';
@@ -28,25 +28,28 @@ export default function ProfileScreen() {
   const [isFollowing, setIsFollowing] = useState(false);
   const [followers, setFollowers] = useState(0);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    Promise.all([fetchProfile(username), fetchUserPosts(username)])
-      .then(([nextProfile, nextPosts]) => {
-        if (!active) return;
-        setProfile(nextProfile);
-        setPosts(nextPosts);
-        setIsFollowing(nextProfile.isFollowing);
-        setFollowers(nextProfile.followers);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [username]);
+  // Reload on focus so an edit made on the Edit profile screen shows here.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      setLoading(true);
+      Promise.all([fetchProfile(username), fetchUserPosts(username)])
+        .then(([nextProfile, nextPosts]) => {
+          if (!active) return;
+          setProfile(nextProfile);
+          setPosts(nextPosts);
+          setIsFollowing(nextProfile.isFollowing);
+          setFollowers(nextProfile.followers);
+          setLoading(false);
+        })
+        .catch(() => {
+          if (active) setLoading(false);
+        });
+      return () => {
+        active = false;
+      };
+    }, [username])
+  );
 
   const handleFollow = async () => {
     if (!profile || profile.isMe) return;
@@ -104,7 +107,7 @@ export default function ProfileScreen() {
 
           <View style={styles.actions}>
             <Pressable
-              onPress={handleFollow}
+              onPress={profile.isMe ? () => router.push('/edit-profile') : handleFollow}
               accessibilityRole="button"
               style={[
                 styles.button,

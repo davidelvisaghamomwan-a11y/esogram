@@ -528,6 +528,37 @@ export async function setFollowing(userId: string, following: boolean): Promise<
 }
 
 /* -------------------------------------------------------------------------- */
+/* Profile editing                                                            */
+/* -------------------------------------------------------------------------- */
+
+export type ProfileChanges = {
+  displayName?: string;
+  bio?: string;
+  website?: string;
+};
+
+/** Saves the signed-in user's name, bio and website (PATCH /api/me). */
+export async function updateMyProfile(changes: ProfileChanges): Promise<UserProfile> {
+  if (!isApiConfigured) {
+    return {
+      ...MOCK_PROFILE,
+      displayName: changes.displayName ?? MOCK_PROFILE.displayName,
+      bio: changes.bio ?? MOCK_PROFILE.bio,
+      website: changes.website ?? MOCK_PROFILE.website,
+    };
+  }
+  const data = await apiRequest<{ user: UserRow }>('/api/me', {
+    method: 'PATCH',
+    body: JSON.stringify({
+      display_name: changes.displayName,
+      bio: changes.bio,
+      website: changes.website,
+    }),
+  });
+  return mapProfile(data.user);
+}
+
+/* -------------------------------------------------------------------------- */
 /* Posts                                                                      */
 /* -------------------------------------------------------------------------- */
 
@@ -613,6 +644,16 @@ export async function fetchComments(postId: string): Promise<FeedComment[]> {
     `/api/posts/${encodeURIComponent(postId)}/comments`
   );
   return (rows ?? []).map(mapComment);
+}
+
+/**
+ * Deletes one of the viewer's posts. The Worker keeps the row and sets
+ * `deleted_at` (soft delete), so the post leaves the feed and the profile but
+ * stays in the account archive.
+ */
+export async function deletePost(postId: string): Promise<void> {
+  if (!isApiConfigured) return;
+  await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
 }
 
 export async function createComment(postId: string, text: string): Promise<FeedComment> {

@@ -116,6 +116,27 @@ export type Strings = {
     pause: string;
     mute: string;
     unmute: string;
+    deletePost: string;
+    deleteTitle: string;
+    deleteBody: string;
+    deleted: string;
+    deleteFailed: string;
+  };
+  editProfile: {
+    title: string;
+    cancel: string;
+    save: string;
+    saving: string;
+    failed: string;
+    photoFailed: string;
+    changePhoto: string;
+    photoUploading: string;
+    name: string;
+    namePlaceholder: string;
+    bio: string;
+    bioPlaceholder: string;
+    website: string;
+    websitePlaceholder: string;
   };
   story: {
     reply: string;
@@ -289,6 +310,11 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       pause: 'Pause',
       mute: 'Mute',
       unmute: 'Unmute',
+      deletePost: 'Delete post',
+      deleteTitle: 'Delete post?',
+      deleteBody: 'The post moves to your archive and leaves your profile and the feed.',
+      deleted: 'Post moved to archive.',
+      deleteFailed: 'Could not delete the post. Try again.',
     },
     story: {
       reply: 'Send message…',
@@ -318,6 +344,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Message',
       saved: 'Saved',
       signOut: 'Log out',
+    },
+    editProfile: {
+      title: 'Edit profile',
+      cancel: 'Cancel',
+      save: 'Save',
+      saving: 'Saving…',
+      failed: 'Could not save the profile. Try again.',
+      photoFailed: 'Could not change the photo.',
+      changePhoto: 'Change profile photo',
+      photoUploading: 'Uploading…',
+      name: 'Name',
+      namePlaceholder: 'Your name',
+      bio: 'Bio',
+      bioPlaceholder: 'Tell people about yourself',
+      website: 'Website',
+      websitePlaceholder: 'https://example.com',
     },
     comments: {
       title: 'Comments',
@@ -460,6 +502,11 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       pause: 'Pausar',
       mute: 'Silenciar',
       unmute: 'Activar sonido',
+      deletePost: 'Eliminar publicación',
+      deleteTitle: '¿Eliminar publicación?',
+      deleteBody: 'La publicación pasa a tu archivo y desaparece de tu perfil y del inicio.',
+      deleted: 'Publicación movida al archivo.',
+      deleteFailed: 'No se pudo eliminar la publicación. Inténtalo de nuevo.',
     },
     story: {
       reply: 'Enviar mensaje…',
@@ -489,6 +536,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Mensaje',
       saved: 'Guardado',
       signOut: 'Cerrar sesión',
+    },
+    editProfile: {
+      title: 'Editar perfil',
+      cancel: 'Cancelar',
+      save: 'Guardar',
+      saving: 'Guardando…',
+      failed: 'No se pudo guardar el perfil. Inténtalo de nuevo.',
+      photoFailed: 'No se pudo cambiar la foto.',
+      changePhoto: 'Cambiar foto de perfil',
+      photoUploading: 'Subiendo…',
+      name: 'Nombre',
+      namePlaceholder: 'Tu nombre',
+      bio: 'Biografía',
+      bioPlaceholder: 'Cuenta algo sobre ti',
+      website: 'Sitio web',
+      websitePlaceholder: 'https://ejemplo.com',
     },
     comments: {
       title: 'Comentarios',
@@ -631,6 +694,11 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       pause: 'Pause',
       mute: 'Couper le son',
       unmute: 'Activer le son',
+      deletePost: 'Supprimer la publication',
+      deleteTitle: 'Supprimer la publication ?',
+      deleteBody: 'La publication part dans vos archives et quitte votre profil et le fil.',
+      deleted: 'Publication déplacée dans les archives.',
+      deleteFailed: 'Impossible de supprimer la publication. Réessayez.',
     },
     story: {
       reply: 'Envoyer un message…',
@@ -660,6 +728,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Message',
       saved: 'Enregistré',
       signOut: 'Se déconnecter',
+    },
+    editProfile: {
+      title: 'Modifier le profil',
+      cancel: 'Annuler',
+      save: 'Enregistrer',
+      saving: 'Enregistrement…',
+      failed: "Impossible d'enregistrer le profil. Réessayez.",
+      photoFailed: 'Impossible de changer la photo.',
+      changePhoto: 'Changer la photo de profil',
+      photoUploading: 'Envoi…',
+      name: 'Nom',
+      namePlaceholder: 'Votre nom',
+      bio: 'Bio',
+      bioPlaceholder: 'Parlez de vous',
+      website: 'Site web',
+      websitePlaceholder: 'https://exemple.com',
     },
     comments: {
       title: 'Commentaires',
@@ -802,6 +886,11 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       pause: 'Pause',
       mute: 'Stumm',
       unmute: 'Ton an',
+      deletePost: 'Beitrag löschen',
+      deleteTitle: 'Beitrag löschen?',
+      deleteBody: 'Der Beitrag wandert in dein Archiv und verschwindet aus deinem Profil und dem Feed.',
+      deleted: 'Beitrag ins Archiv verschoben.',
+      deleteFailed: 'Der Beitrag konnte nicht gelöscht werden. Versuche es erneut.',
     },
     story: {
       reply: 'Nachricht senden…',
@@ -831,6 +920,22 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Nachricht',
       saved: 'Gespeichert',
       signOut: 'Abmelden',
+    },
+    editProfile: {
+      title: 'Profil bearbeiten',
+      cancel: 'Abbrechen',
+      save: 'Speichern',
+      saving: 'Speichern…',
+      failed: 'Das Profil konnte nicht gespeichert werden. Versuche es erneut.',
+      photoFailed: 'Das Foto konnte nicht geändert werden.',
+      changePhoto: 'Profilfoto ändern',
+      photoUploading: 'Wird hochgeladen…',
+      name: 'Name',
+      namePlaceholder: 'Dein Name',
+      bio: 'Bio',
+      bioPlaceholder: 'Erzähl etwas über dich',
+      website: 'Website',
+      websitePlaceholder: 'https://beispiel.de',
     },
     comments: {
       title: 'Kommentare',

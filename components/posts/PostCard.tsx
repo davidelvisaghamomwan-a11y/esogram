@@ -23,6 +23,9 @@ type Props = {
   onOpenProfile: (post: FeedPost) => void;
   onShare: (post: FeedPost) => void;
   onReport: (post: FeedPost) => void;
+  /** The signed-in user wrote this post, so it can be deleted. */
+  canDelete: boolean;
+  onDelete: (post: FeedPost) => void;
 };
 
 /** One post: header, media, actions, likes, caption, comments preview, time. */
@@ -36,6 +39,8 @@ export function PostCard({
   onOpenProfile,
   onShare,
   onReport,
+  canDelete,
+  onDelete,
 }: Props) {
   const { width: windowWidth } = useWindowDimensions();
   const [width, setWidth] = useState(windowWidth);
@@ -120,6 +125,7 @@ export function PostCard({
       <PostOptionsModal
         visible={optionsOpen}
         saved={post.savedByMe}
+        canDelete={canDelete}
         labels={labels}
         onClose={() => setOptionsOpen(false)}
         onToggleSave={() => {
@@ -133,6 +139,10 @@ export function PostCard({
         onReport={() => {
           setOptionsOpen(false);
           onReport(post);
+        }}
+        onDelete={() => {
+          setOptionsOpen(false);
+          onDelete(post);
         }}
       />
     </View>

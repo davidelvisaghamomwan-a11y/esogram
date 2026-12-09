@@ -115,6 +115,7 @@ Needs: D1 `comments`, `notifications`; R2 not required.
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`) |
 | POST | `/api/posts` | body `{ image_key, poster_key, media_type, caption, tags }` → `PostRow`. A `video` post must also send `poster_key` (400 `missing_poster`). Limits: video 60 MB, image 8 MB. |
+| DELETE | `/api/posts/:id` | author only (403 `forbidden` for anyone else). Sets `posts.deleted_at`, so the post leaves the feed, explore and the profile grid and stays in the account archive. The row is kept: nothing is erased. |
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
 Limits live in `UPLOAD_LIMITS` (`lib/uploads.ts`) and the Worker must enforce the same ones:

@@ -17,6 +17,7 @@ export type PostLabels = {
   unsavePost: string;
   sharePost: string;
   report: string;
+  deletePost: string;
   cancel: string;
   reported: string;
   play: string;
