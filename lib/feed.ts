@@ -56,6 +56,10 @@ export type FeedPost = {
   id: string;
   author: FeedUser;
   image: MediaSource;
+  /** A carousel post carries several photos; `image` stays the first one. */
+  images?: MediaSource[];
+  /** Optional place tag shown under the author name. */
+  location?: string;
   caption: string;
   tags: string[];
   createdAt: string;
@@ -355,6 +359,15 @@ function samplePage(): FeedPage {
           avatar: require('@/assets/images/profile6.jpg'),
         },
         image: require('@/assets/images/profile6.jpg'),
+        // Five photos, so the card shows the “1/5” badge and the page dots.
+        images: [
+          require('@/assets/images/profile6.jpg'),
+          require('@/assets/images/profile2.jpg'),
+          require('@/assets/images/profile3.jpg'),
+          require('@/assets/images/profile4.jpg'),
+          require('@/assets/images/profile5.jpg'),
+        ],
+        location: 'Terminal 3, Dubai',
         caption: 'Working as hard as my shell',
         tags: ['#2026', '#shellfish'],
         createdAt: hoursAgo(6),
@@ -386,6 +399,7 @@ function samplePage(): FeedPage {
           avatar: require('@/assets/images/profile3.jpg'),
         },
         image: require('@/assets/images/profile3.jpg'),
+        location: 'Mumbai, India',
         caption: 'Black orange',
         tags: ['#newyear'],
         createdAt: hoursAgo(30),

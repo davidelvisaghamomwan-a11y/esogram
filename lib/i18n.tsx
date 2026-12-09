@@ -93,6 +93,13 @@ export type Strings = {
     comments: string;
     today: string;
     daysAgo: string;
+    minutesAgo: string;
+    hoursAgo: string;
+    addComment: string;
+    notificationsEmpty: string;
+    messagesEmpty: string;
+    shareFailed: string;
+    optionsSoon: string;
     noPosts: string;
   };
   profile: {
@@ -225,6 +232,13 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       comments: 'comments',
       today: 'Today',
       daysAgo: 'days ago',
+      minutesAgo: 'min ago',
+      hoursAgo: 'h ago',
+      addComment: 'Add a comment…',
+      notificationsEmpty: 'No new activity yet.',
+      messagesEmpty: 'Direct messages are not ready yet.',
+      shareFailed: 'Could not share this post.',
+      optionsSoon: 'Post options are not ready yet.',
       noPosts: 'No posts yet. Pull down to refresh.',
     },
     profile: {
@@ -355,6 +369,13 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       comments: 'comentarios',
       today: 'Hoy',
       daysAgo: 'días',
+      minutesAgo: 'min',
+      hoursAgo: 'h',
+      addComment: 'Añade un comentario…',
+      notificationsEmpty: 'Aún no hay actividad nueva.',
+      messagesEmpty: 'Los mensajes directos aún no están listos.',
+      shareFailed: 'No se pudo compartir esta publicación.',
+      optionsSoon: 'Las opciones de la publicación aún no están listas.',
       noPosts: 'Aún no hay publicaciones. Desliza para actualizar.',
     },
     profile: {
@@ -485,6 +506,13 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       comments: 'commentaires',
       today: "Aujourd'hui",
       daysAgo: 'jours',
+      minutesAgo: 'min',
+      hoursAgo: 'h',
+      addComment: 'Ajouter un commentaire…',
+      notificationsEmpty: "Pas encore d'activité.",
+      messagesEmpty: "Les messages privés ne sont pas encore prêts.",
+      shareFailed: 'Impossible de partager cette publication.',
+      optionsSoon: "Les options de la publication ne sont pas encore prêtes.",
       noPosts: 'Aucune publication. Tire vers le bas pour actualiser.',
     },
     profile: {
@@ -615,6 +643,13 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       comments: 'Kommentare',
       today: 'Heute',
       daysAgo: 'Tage her',
+      minutesAgo: 'Min.',
+      hoursAgo: 'Std.',
+      addComment: 'Kommentar hinzufügen…',
+      notificationsEmpty: 'Noch keine neue Aktivität.',
+      messagesEmpty: 'Direktnachrichten sind noch nicht bereit.',
+      shareFailed: 'Dieser Beitrag konnte nicht geteilt werden.',
+      optionsSoon: 'Beitragsoptionen sind noch nicht bereit.',
       noPosts: 'Noch keine Beiträge. Zum Aktualisieren nach unten ziehen.',
     },
     profile: {

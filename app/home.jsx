@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -6,10 +6,15 @@ import {
   Pressable,
   RefreshControl,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import {
+  Lobster_400Regular,
+  useFonts as useLobsterFonts,
+} from '@expo-google-fonts/lobster';
 import {
   Roboto_400Regular,
   Roboto_500Medium,
@@ -19,9 +24,10 @@ import {
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import { EsogramLogo } from '@/components/EsogramLogo';
+import { Icon } from '@/components/Icon';
 import { PostCard } from '@/components/PostCard';
 import { StoryTray } from '@/components/StoryTray';
+import { BottomTabBar } from '@/components/BottomTabBar';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 
 // Same page size as the Android feed: 10 posts, then more on scroll.
@@ -29,12 +35,18 @@ const PAGE_SIZE = 10;
 
 const SUGGESTED_ACCOUNTS = ['masstikhor', 'raccoon.ai', 'pixelpanda', 'mochi.makes'];
 
+const INK = '#000000';
+const LINE = '#262626';
+const TEXT = '#FFFFFF';
+const MUTED = '#A8A8A8';
+
 const Home = () => {
   const [fontsLoaded, fontError] = useFonts({
     Roboto_400Regular,
     Roboto_500Medium,
     Roboto_700Bold,
   });
+  const [scriptLoaded, scriptError] = useLobsterFonts({ Lobster_400Regular });
   const { t } = useLanguage();
   const router = useRouter();
 
@@ -44,6 +56,18 @@ const Home = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [note, setNote] = useState('');
+  const noteTimer = useRef(null);
+
+  const showNote = useCallback((message) => {
+    setNote(message);
+    if (noteTimer.current) clearTimeout(noteTimer.current);
+    noteTimer.current = setTimeout(() => setNote(''), 2600);
+  }, []);
+
+  useEffect(() => () => {
+    if (noteTimer.current) clearTimeout(noteTimer.current);
+  }, []);
 
   const labels = {
     likes: t.home.likes,
@@ -51,6 +75,9 @@ const Home = () => {
     comments: t.home.comments,
     today: t.home.today,
     daysAgo: t.home.daysAgo,
+    minutesAgo: t.home.minutesAgo,
+    hoursAgo: t.home.hoursAgo,
+    addComment: t.home.addComment,
   };
 
   const loadFirstPage = useCallback(async () => {
@@ -120,8 +147,11 @@ const Home = () => {
     }
   }, []);
 
-  const handleOpenStory = useCallback(() => {}, []);
-  const handleAddStory = useCallback(() => {}, []);
+  const handleOpenStory = useCallback(
+    (story) => router.push(`/profile?user=${encodeURIComponent(story.author.username)}`),
+    [router]
+  );
+  const handleAddStory = useCallback(() => router.push('/upload'), [router]);
   const handleOpenComments = useCallback(
     (post) => router.push(`/comments?postId=${encodeURIComponent(post.id)}`),
     [router]
@@ -130,17 +160,33 @@ const Home = () => {
     (post) => router.push(`/profile?user=${encodeURIComponent(post.author.username)}`),
     [router]
   );
-  const handleOpenMenu = useCallback(() => {}, []);
+  const handleOpenMenu = useCallback(
+    () => showNote(t.home.optionsSoon),
+    [showNote, t.home.optionsSoon]
+  );
+  const handleShare = useCallback(
+    async (post) => {
+      try {
+        await Share.share({
+          message: `${post.author.username} on Esogram: ${post.caption}`,
+        });
+      } catch {
+        showNote(t.home.shareFailed);
+      }
+    },
+    [showNote, t.home.shareFailed]
+  );
 
   const footer = (
     <View>
-      {loadingMore ? (
-        <ActivityIndicator style={styles.loadingMore} color="#1877F2" />
-      ) : null}
+      {loadingMore ? <ActivityIndicator style={styles.loadingMore} color={MUTED} /> : null}
       <Text style={styles.sectionTitle}>{t.home.suggested}</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         {SUGGESTED_ACCOUNTS.map((username) => (
-          <View key={username} style={styles.suggestionCard}>
+          <Pressable
+            key={username}
+            style={styles.suggestionCard}
+            onPress={() => router.push(`/profile?user=${encodeURIComponent(username)}`)}>
             <Image
               source={require('@/assets/images/profile1.jpg')}
               style={styles.suggestionAvatar}
@@ -148,73 +194,80 @@ const Home = () => {
             <Text style={styles.suggestionName} numberOfLines={1}>
               {username}
             </Text>
-            <Text style={styles.suggestionMeta}>{t.home.suggested}</Text>
             <View style={styles.followButton}>
               <Text style={styles.followLabel}>{t.home.follow}</Text>
             </View>
-          </View>
+          </Pressable>
         ))}
       </ScrollView>
     </View>
   );
 
-  if (!fontsLoaded && !fontError) {
+  if ((!fontsLoaded && !fontError) || (!scriptLoaded && !scriptError)) {
     return null;
   }
 
   return (
     <View style={styles.screen}>
       <View style={styles.header}>
-        <Pressable
-          onPress={() => router.push('/upload')}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="New post">
-          <Image source={require('@/assets/images/plus.png')} style={styles.headerIcon} />
-        </Pressable>
-        <EsogramLogo markSize={38} fontSize={25} />
+        <View style={styles.brandRow}>
+          <Text style={styles.brand}>Esogram</Text>
+          <Image source={require('@/assets/images/down-arrow.png')} style={styles.caret} />
+        </View>
         <View style={styles.headerActions}>
           <Pressable
-            onPress={() => router.push('/explore')}
+            onPress={() => showNote(t.home.notificationsEmpty)}
             hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel="Explore">
-            <Image
-              source={require('@/assets/images/search.png')}
-              style={styles.searchIcon}
-            />
+            accessibilityLabel="Notifications">
+            <Icon name="heart" size={26} color={TEXT} />
           </Pressable>
-          <Image source={require('@/assets/images/heart (1).png')} style={styles.headerIcon} />
+          <Pressable
+            onPress={() => showNote(t.home.messagesEmpty)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Messages">
+            <Icon name="share" size={24} color={TEXT} />
+          </Pressable>
+          <Pressable
+            onPress={() => router.push('/upload')}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="New post">
+            <Icon name="create" size={26} color={TEXT} />
+          </Pressable>
         </View>
       </View>
-      <View style={styles.menuRow}>
-        <LanguageMenu />
-      </View>
+      {note ? <Text style={styles.note}>{note}</Text> : null}
 
       <FlatList
         data={posts}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} />
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={TEXT} />
         }
         ListHeaderComponent={
-          <StoryTray
-            stories={stories}
-            yourStoryLabel={t.home.yourStory}
-            onPressStory={handleOpenStory}
-            onAddStory={handleAddStory}
-          />
+          <View>
+            <StoryTray
+              stories={stories}
+              yourStoryLabel={t.home.yourStory}
+              onPressStory={handleOpenStory}
+              onAddStory={handleAddStory}
+            />
+            <View style={styles.langRow}>
+              <LanguageMenu />
+            </View>
+          </View>
         }
         ListFooterComponent={footer}
         ListEmptyComponent={
           loading ? (
-            <ActivityIndicator style={styles.firstLoad} color="#1877F2" />
+            <ActivityIndicator style={styles.firstLoad} color={MUTED} />
           ) : (
             <Text style={styles.empty}>{t.home.noPosts}</Text>
           )
         }
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
         renderItem={({ item }) => (
           <PostCard
             post={item}
@@ -224,11 +277,14 @@ const Home = () => {
             onOpenComments={handleOpenComments}
             onOpenMenu={handleOpenMenu}
             onOpenProfile={handleOpenProfile}
+            onShare={handleShare}
           />
         )}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.6}
       />
+
+      <BottomTabBar />
     </View>
   );
 };
@@ -238,39 +294,55 @@ export default Home;
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: INK,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 30,
-    paddingBottom: 15,
-    paddingHorizontal: 22,
+    paddingTop: 46,
+    paddingBottom: 8,
+    paddingHorizontal: 14,
+    backgroundColor: INK,
+    borderBottomWidth: 1,
+    borderBottomColor: LINE,
   },
-  headerIcon: {
-    width: 20,
-    height: 20,
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  brand: {
+    color: TEXT,
+    fontFamily: 'Lobster_400Regular',
+    fontSize: 28,
+    lineHeight: 34,
+  },
+  caret: {
+    width: 14,
+    height: 14,
     resizeMode: 'contain',
+    tintColor: TEXT,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
+    gap: 18,
   },
-  searchIcon: {
-    width: 22,
-    height: 22,
-    resizeMode: 'contain',
+  note: {
+    color: MUTED,
+    fontSize: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: LINE,
   },
-  menuRow: {
+  langRow: {
     alignItems: 'flex-end',
     paddingHorizontal: 12,
-    marginTop: -8,
-  },
-  separator: {
-    height: 8,
-    backgroundColor: '#f2f2f2',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: LINE,
   },
   loadingMore: {
     marginVertical: 16,
@@ -281,49 +353,48 @@ const styles = StyleSheet.create({
   empty: {
     marginTop: 40,
     textAlign: 'center',
-    color: '#8e8e8e',
+    color: MUTED,
     fontSize: 14,
   },
   sectionTitle: {
     fontWeight: 'bold',
-    fontSize: 18,
-    paddingHorizontal: 15,
-    paddingTop: 16,
-    paddingBottom: 4,
+    fontSize: 16,
+    color: TEXT,
+    paddingHorizontal: 14,
+    paddingTop: 18,
+    paddingBottom: 6,
   },
   suggestionCard: {
-    width: 170,
-    height: 240,
-    borderRadius: 10,
+    width: 150,
+    height: 200,
+    borderRadius: 12,
     borderWidth: 1,
-    margin: 15,
-    borderColor: '#b3b0b0',
-    backgroundColor: '#ffffff',
+    margin: 10,
+    borderColor: LINE,
+    backgroundColor: '#0F0F0F',
     justifyContent: 'center',
     alignItems: 'center',
   },
   suggestionAvatar: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
+    width: 90,
+    height: 90,
+    borderRadius: 45,
   },
   suggestionName: {
     fontWeight: 'bold',
+    color: TEXT,
     marginTop: 10,
     paddingHorizontal: 8,
   },
-  suggestionMeta: {
-    color: '#9f9999',
-  },
   followButton: {
-    backgroundColor: '#1877F2',
-    borderRadius: 5,
-    paddingHorizontal: 50,
-    paddingVertical: 5,
+    backgroundColor: '#0095F6',
+    borderRadius: 8,
+    paddingHorizontal: 28,
+    paddingVertical: 6,
     marginTop: 10,
   },
   followLabel: {
-    color: 'white',
+    color: '#FFFFFF',
     fontWeight: 'bold',
   },
 });

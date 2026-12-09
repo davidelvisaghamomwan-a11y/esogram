@@ -8,8 +8,7 @@ type StoryTrayProps = {
   onAddStory: () => void;
 };
 
-const UNSEEN_RING = '#E1306C';
-const SEEN_RING = '#D5D0D0';
+const SEEN_RING = '#3C3C3C';
 
 export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }: StoryTrayProps) {
   const mine = stories.find((story) => story.isMine);
@@ -26,7 +25,7 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
         onPress={onAddStory}
         accessibilityRole="button"
         accessibilityLabel={yourStoryLabel}>
-        <View style={styles.avatarWrap}>
+        <View style={styles.ringWrap}>
           <Image source={avatar} style={styles.avatar} />
           <View style={styles.plusBadge}>
             <Text style={styles.plusText}>+</Text>
@@ -44,7 +43,15 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
           onPress={() => onPressStory(story)}
           accessibilityRole="button"
           accessibilityLabel={story.author.username}>
-          <View style={[styles.ring, { borderColor: story.seen ? SEEN_RING : UNSEEN_RING }]}>
+          <View style={styles.ringWrap}>
+            {story.seen ? (
+              <View style={styles.seenRing} />
+            ) : (
+              <Image
+                source={require('@/assets/images/story-ring.png')}
+                style={styles.gradientRing}
+              />
+            )}
             <Image source={toImageSource(story.author.avatar)} style={styles.avatar} />
           </View>
           <Text style={styles.username} numberOfLines={1}>
@@ -58,55 +65,66 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
 
 const styles = StyleSheet.create({
   row: {
-    paddingVertical: 4,
+    paddingVertical: 8,
+    paddingRight: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#262626',
   },
   item: {
+    width: 68,
+    marginLeft: 8,
+    alignItems: 'center',
+  },
+  ringWrap: {
     width: 62,
-    marginLeft: 10,
+    height: 62,
     alignItems: 'center',
-  },
-  avatarWrap: {
-    width: 54,
-    height: 54,
     justifyContent: 'center',
-    alignItems: 'center',
   },
-  ring: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 2,
-    justifyContent: 'center',
-    alignItems: 'center',
+  gradientRing: {
+    position: 'absolute',
+    width: 62,
+    height: 62,
+    resizeMode: 'contain',
+  },
+  seenRing: {
+    position: 'absolute',
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    borderWidth: 1.5,
+    borderColor: SEEN_RING,
   },
   avatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#f2f2f2',
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#1A1A1A',
   },
   plusBadge: {
     position: 'absolute',
     right: 2,
     bottom: 2,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#1877F2',
-    borderWidth: 1.5,
-    borderColor: '#ffffff',
-    justifyContent: 'center',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#0095F6',
+    borderWidth: 2,
+    borderColor: '#000000',
     alignItems: 'center',
+    justifyContent: 'center',
   },
   plusText: {
-    color: '#ffffff',
-    fontSize: 11,
+    color: '#FFFFFF',
+    fontSize: 12,
     fontWeight: '700',
-    lineHeight: 13,
+    lineHeight: 14,
   },
   username: {
-    marginTop: 4,
-    fontSize: 10,
+    marginTop: 6,
+    fontSize: 11,
+    color: '#FFFFFF',
     textAlign: 'center',
+    width: '100%',
   },
 });
