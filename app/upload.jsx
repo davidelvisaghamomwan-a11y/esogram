@@ -3,6 +3,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +14,8 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { createPost } from '@/lib/api';
 import { prependLocalPost } from '@/lib/feed';
 import {
@@ -36,6 +40,8 @@ const describeMedia = (media) => {
 export default function UploadScreen() {
   const router = useRouter();
   const { t } = useLanguage();
+  const theme = useTheme();
+  const { gutter, contentMax } = useLayout();
 
   const [media, setMedia] = useState(null);
   // Still frame taken from a picked video, reused as the poster when posting.
@@ -100,121 +106,153 @@ export default function UploadScreen() {
   const canShare = Boolean(media) && !busy;
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
-<View style={styles.screen}>
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
-          <Image
-            source={require('@/assets/images/arrow-left.png')}
-            style={styles.headerIcon}
-          />
-        </Pressable>
-        <Text style={styles.headerTitle}>{t.upload.title}</Text>
-        <Pressable onPress={handleShare} disabled={!canShare} hitSlop={8}>
-          <Text style={[styles.share, !canShare && styles.shareDisabled]}>
-            {busy ? t.upload.uploading : t.upload.share}
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={[styles.header, { borderBottomColor: theme.border, paddingHorizontal: gutter }]}>
+          <Pressable
+            onPress={() => router.back()}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back">
+            <Image
+              source={require('@/assets/images/arrow-left.png')}
+              style={[styles.headerIcon, { tintColor: theme.text }]}
+            />
+          </Pressable>
+          <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
+            {t.upload.title}
           </Text>
-        </Pressable>
-      </View>
+          <Pressable
+            onPress={handleShare}
+            disabled={!canShare}
+            style={styles.shareButton}
+            accessibilityRole="button">
+            <Text style={[styles.share, { color: canShare ? theme.accent : theme.textMuted }]}>
+              {busy ? t.upload.uploading : t.upload.share}
+            </Text>
+          </Pressable>
+        </View>
 
-      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-        {media ? (
-          <View>
-            {media.kind === 'image' ? (
-              <Image source={{ uri: media.uri }} style={styles.preview} resizeMode="cover" />
-            ) : (
-              <View style={[styles.preview, styles.videoPreview]}>
-                {poster ? (
-                  <Image source={{ uri: poster.uri }} style={styles.poster} resizeMode="cover" />
-                ) : null}
-                <View style={styles.videoBadge}>
-                  <Text style={styles.videoGlyph}>▶</Text>
+        <ScrollView
+          contentContainerStyle={[
+            styles.body,
+            { paddingHorizontal: gutter, width: '100%', maxWidth: contentMax, alignSelf: 'center' },
+          ]}
+          keyboardShouldPersistTaps="handled">
+          {media ? (
+            <View>
+              {media.kind === 'image' ? (
+                <Image source={{ uri: media.uri }} style={styles.preview} resizeMode="cover" />
+              ) : (
+                <View style={[styles.preview, styles.videoPreview]}>
+                  {poster ? (
+                    <Image source={{ uri: poster.uri }} style={styles.poster} resizeMode="cover" />
+                  ) : null}
+                  <View style={styles.videoBadge}>
+                    <Text style={styles.videoGlyph}>▶</Text>
+                  </View>
                 </View>
+              )}
+              <View style={styles.previewActions}>
+                <Pressable
+                  onPress={() => {
+                    setMedia(null);
+                    setPoster(null);
+                  }}
+                  style={styles.textButton}
+                  accessibilityRole="button">
+                  <Text style={[styles.link, { color: theme.accent }]}>{t.upload.remove}</Text>
+                </Pressable>
+                <Text style={[styles.previewMeta, { color: theme.textMuted }]}>
+                  {describeMedia(media)}
+                </Text>
               </View>
-            )}
-            <View style={styles.previewActions}>
-              <Pressable onPress={() => { setMedia(null); setPoster(null); }} hitSlop={8}>
-                <Text style={styles.link}>{t.upload.remove}</Text>
-              </Pressable>
-              <Text style={styles.previewMeta}>{describeMedia(media)}</Text>
             </View>
-          </View>
-        ) : (
-          <View style={styles.empty}>
-            <Text style={styles.emptyGlyph}>＋</Text>
-            <Text style={styles.emptyHint}>{t.upload.emptyHint}</Text>
-            <View style={styles.pickers}>
-              <Pressable
-                style={styles.pickButton}
-                onPress={() => handlePick('image')}
-                accessibilityRole="button">
-                <Text style={styles.pickLabel}>{t.upload.choosePhoto}</Text>
-              </Pressable>
-              <Pressable
-                style={styles.pickButton}
-                onPress={() => handlePick('video')}
-                accessibilityRole="button">
-                <Text style={styles.pickLabel}>{t.upload.chooseVideo}</Text>
-              </Pressable>
-              <Pressable
-                style={styles.pickButton}
-                onPress={() => handlePick('camera')}
-                accessibilityRole="button">
-                <Text style={styles.pickLabel}>{t.upload.takePhoto}</Text>
-              </Pressable>
+          ) : (
+            <View
+              style={[
+                styles.empty,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}>
+              <Text style={[styles.emptyGlyph, { color: theme.textMuted }]}>＋</Text>
+              <Text style={[styles.emptyHint, { color: theme.textMuted }]}>
+                {t.upload.emptyHint}
+              </Text>
+              <View style={styles.pickers}>
+                {[
+                  { key: 'image', label: t.upload.choosePhoto },
+                  { key: 'video', label: t.upload.chooseVideo },
+                  { key: 'camera', label: t.upload.takePhoto },
+                ].map((option) => (
+                  <Pressable
+                    key={option.key}
+                    style={[
+                      styles.pickButton,
+                      { backgroundColor: theme.elevated, borderColor: theme.border },
+                    ]}
+                    onPress={() => handlePick(option.key)}
+                    accessibilityRole="button">
+                    <Text style={[styles.pickLabel, { color: theme.text }]} numberOfLines={1}>
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={[styles.limit, { color: theme.textMuted }]}>{t.upload.videoLimit}</Text>
             </View>
-            <Text style={styles.limit}>{t.upload.videoLimit}</Text>
-          </View>
-        )}
+          )}
 
-        {media?.kind === 'video' ? (
-          <Text style={styles.limit}>{t.upload.videoLimit}</Text>
-        ) : null}
-        {issue ? <Text style={styles.error}>{issueText(issue)}</Text> : null}
-        {failed ? <Text style={styles.error}>{t.upload.failed}</Text> : null}
+          {media?.kind === 'video' ? (
+            <Text style={[styles.limit, { color: theme.textMuted }]}>{t.upload.videoLimit}</Text>
+          ) : null}
+          {issue ? <Text style={[styles.error, { color: theme.danger }]}>{issueText(issue)}</Text> : null}
+          {failed ? <Text style={[styles.error, { color: theme.danger }]}>{t.upload.failed}</Text> : null}
 
-        <TextInput
-          value={caption}
-          onChangeText={setCaption}
-          placeholder={t.upload.captionPlaceholder}
-          placeholderTextColor="#8e8e8e"
-          style={styles.caption}
-          multiline
-        />
-        <TextInput
-          value={tags}
-          onChangeText={setTags}
-          placeholder={t.upload.tagsPlaceholder}
-          placeholderTextColor="#8e8e8e"
-          style={styles.tags}
-          autoCapitalize="none"
-        />
+          <TextInput
+            value={caption}
+            onChangeText={setCaption}
+            placeholder={t.upload.captionPlaceholder}
+            placeholderTextColor={theme.textMuted}
+            style={[styles.caption, { color: theme.text, borderBottomColor: theme.border }]}
+            multiline
+          />
+          <TextInput
+            value={tags}
+            onChangeText={setTags}
+            placeholder={t.upload.tagsPlaceholder}
+            placeholderTextColor={theme.textMuted}
+            style={[styles.tags, { color: theme.accent }]}
+            autoCapitalize="none"
+          />
 
-        {!isUploadApiConfigured ? (
-          <Text style={styles.note}>{t.upload.previewNote}</Text>
-        ) : null}
+          {!isUploadApiConfigured ? (
+            <Text style={[styles.note, { color: theme.textMuted }]}>{t.upload.previewNote}</Text>
+          ) : null}
 
-        {busy ? <ActivityIndicator style={styles.spinner} color="#1877F2" /> : null}
-      </ScrollView>
-    </View>
-</SafeAreaView>
+          {busy ? <ActivityIndicator style={styles.spinner} color={theme.accent} /> : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#ffffff',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 8,
-    paddingBottom: 10,
-    paddingHorizontal: 14,
+    paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#dbdbdb',
+  },
+  iconButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerIcon: {
     width: 22,
@@ -222,26 +260,30 @@ const styles = StyleSheet.create({
     resizeMode: 'contain',
   },
   headerTitle: {
+    flex: 1,
+    textAlign: 'center',
     fontSize: 16,
     fontWeight: '700',
   },
+  shareButton: {
+    minWidth: 64,
+    minHeight: 48,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
   share: {
-    color: '#1877F2',
     fontWeight: '700',
     fontSize: 13,
   },
-  shareDisabled: {
-    color: '#a8c9f5',
-  },
   body: {
-    padding: 14,
+    paddingTop: 14,
     paddingBottom: 32,
   },
   preview: {
     width: '100%',
-    aspectRatio: 1,
+    aspectRatio: 4 / 5,
     borderRadius: 8,
-    backgroundColor: '#f2f2f2',
+    overflow: 'hidden',
   },
   previewActions: {
     flexDirection: 'row',
@@ -249,19 +291,20 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: 8,
   },
+  textButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+  },
   link: {
-    color: '#1877F2',
     fontWeight: '700',
     fontSize: 13,
   },
   previewMeta: {
-    color: '#8e8e8e',
     fontSize: 12,
   },
   videoPreview: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#1c1c1c',
   },
   poster: {
     ...StyleSheet.absoluteFillObject,
@@ -276,79 +319,74 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   videoGlyph: {
-    color: '#ffffff',
+    color: '#FFFFFF',
     fontSize: 24,
   },
   limit: {
     marginTop: 10,
     fontSize: 12,
-    color: '#8e8e8e',
     textAlign: 'center',
-  },
-  videoLabel: {
-    marginTop: 8,
-    color: '#d9d9d9',
-    fontSize: 12,
-    paddingHorizontal: 20,
+    paddingHorizontal: 8,
   },
   empty: {
     alignItems: 'center',
     justifyContent: 'center',
-    aspectRatio: 1,
+    aspectRatio: 4 / 5,
     borderRadius: 8,
     borderWidth: 1,
     borderStyle: 'dashed',
-    borderColor: '#c7c7c7',
-    backgroundColor: '#fafafa',
+    padding: 16,
   },
   emptyGlyph: {
     fontSize: 42,
-    color: '#b3b3b3',
   },
   emptyHint: {
     marginTop: 6,
-    color: '#8e8e8e',
     fontSize: 13,
+    textAlign: 'center',
   },
   pickers: {
     marginTop: 14,
     gap: 8,
-    width: '80%',
+    width: '100%',
+    maxWidth: 320,
   },
   pickButton: {
-    borderRadius: 6,
-    backgroundColor: '#efefef',
-    paddingVertical: 9,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 48,
     alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
   },
   pickLabel: {
-    color: '#262626',
-    fontWeight: '700',
-    fontSize: 13,
+    fontWeight: '600',
+    fontSize: 14,
   },
   caption: {
-    marginTop: 14,
-    minHeight: 44,
+    marginTop: 16,
+    minHeight: 80,
     fontSize: 14,
-    color: '#000000',
+    borderBottomWidth: StyleSheet.hairlineWidth,
     textAlignVertical: 'top',
+    paddingVertical: 8,
   },
   tags: {
-    marginTop: 4,
-    fontSize: 13,
-    color: '#3648AC',
+    marginTop: 8,
+    minHeight: 44,
+    fontSize: 14,
   },
   note: {
-    marginTop: 14,
+    marginTop: 12,
     fontSize: 12,
-    color: '#8e8e8e',
+    lineHeight: 17,
   },
   error: {
-    marginTop: 10,
-    fontSize: 12,
-    color: '#ED4956',
+    marginTop: 8,
+    fontSize: 13,
+    textAlign: 'center',
   },
   spinner: {
-    marginTop: 18,
+    marginTop: 16,
   },
 });

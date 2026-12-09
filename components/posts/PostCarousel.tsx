@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { toImageSource, type FeedPost } from '@/lib/feed';
+import { mediaAspectRatio } from '@/lib/layout';
+import { useTheme } from '@/lib/theme';
 import { PostVideoPlayer } from './PostVideoPlayer';
-import { LINE, TEXT } from './theme';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
 type Props = {
   post: FeedPost;
   width: number;
+  height: number;
   /** The post is on screen; videos may play. */
   active: boolean;
   labels: Labels;
@@ -21,17 +23,19 @@ type Props = {
 export function PostCarousel({
   post,
   width,
+  height,
   active,
   labels,
   onDoubleTapLike,
   onDoubleTapMedia,
   onPageChange,
 }: Props) {
+  const theme = useTheme();
   const [page, setPage] = useState(0);
   const media = post.media;
 
   return (
-    <View style={{ width, height: width }}>
+    <View style={{ width, height }}>
       <ScrollView
         horizontal
         pagingEnabled
@@ -42,33 +46,38 @@ export function PostCarousel({
           setPage(safe);
           onPageChange(safe);
         }}>
-        {media.map((item, index) => (
-          <View key={item.id} style={{ width, height: width }}>
-            {item.type === 'video' ? (
-              <PostVideoPlayer
-                source={typeof item.url === 'string' ? { uri: item.url } : item.url}
-                poster={item.thumbnail}
-                size={width}
-                active={active && page === index}
-                labels={labels}
-                onDoubleTapLike={onDoubleTapLike}
-              />
-            ) : (
-              <Pressable onPress={onDoubleTapMedia} style={{ width, height: width }}>
-                <Image
-                  source={toImageSource(item.url)}
-                  style={{ width, height: width, backgroundColor: LINE }}
-                  resizeMode="cover"
-                  accessibilityLabel={item.altText}
+        {media.map((item, index) => {
+          const ratio = mediaAspectRatio(item.type, item.width, item.height);
+          const slideHeight = Math.round(width / ratio);
+          return (
+            <View key={item.id} style={{ width, height }}>
+              {item.type === 'video' ? (
+                <PostVideoPlayer
+                  source={typeof item.url === 'string' ? { uri: item.url } : item.url}
+                  poster={item.thumbnail}
+                  width={width}
+                  height={slideHeight}
+                  active={active && page === index}
+                  labels={labels}
+                  onDoubleTapLike={onDoubleTapLike}
                 />
-              </Pressable>
-            )}
-          </View>
-        ))}
+              ) : (
+                <Pressable onPress={onDoubleTapMedia} style={{ width, height }}>
+                  <Image
+                    source={toImageSource(item.url)}
+                    style={{ width: '100%', height: '100%', backgroundColor: theme.skeleton }}
+                    resizeMode="cover"
+                    accessibilityLabel={item.altText}
+                  />
+                </Pressable>
+              )}
+            </View>
+          );
+        })}
       </ScrollView>
 
       {media.length > 1 ? (
-        <View style={styles.badge} pointerEvents="none">
+        <View style={[styles.badge, { backgroundColor: theme.scrim }]} pointerEvents="none">
           <Text style={styles.badgeText}>
             {page + 1}/{media.length}
           </Text>
@@ -83,13 +92,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 10,
     right: 10,
-    backgroundColor: 'rgba(0,0,0,0.6)',
     borderRadius: 10,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   badgeText: {
-    color: TEXT,
+    color: '#FFFFFF',
     fontSize: 11,
     fontWeight: '700',
   },

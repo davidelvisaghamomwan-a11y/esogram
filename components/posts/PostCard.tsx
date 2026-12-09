@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { FeedPost } from '@/lib/feed';
+import { useTheme } from '@/lib/theme';
 import { PostActionBar } from './PostActionBar';
 import { PostCaption } from './PostCaption';
 import { PostCommentsPreview } from './PostCommentsPreview';
@@ -9,7 +10,6 @@ import { PostLikes } from './PostLikes';
 import { PostMedia } from './PostMedia';
 import { PostOptionsModal } from './PostOptionsModal';
 import { PostTimestamp } from './PostTimestamp';
-import { INK, LINE } from './theme';
 import type { PostLabels } from './types';
 
 type Props = {
@@ -42,8 +42,7 @@ export function PostCard({
   canDelete,
   onDelete,
 }: Props) {
-  const { width: windowWidth } = useWindowDimensions();
-  const [width, setWidth] = useState(windowWidth);
+  const theme = useTheme();
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [burst, setBurst] = useState(0);
 
@@ -53,12 +52,7 @@ export function PostCard({
   };
 
   return (
-    <View
-      style={styles.card}
-      onLayout={(event) => {
-        const measured = Math.round(event.nativeEvent.layout.width);
-        if (measured > 0 && measured !== width) setWidth(measured);
-      }}>
+    <View style={[styles.card, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
       <PostHeader
         post={post}
         sponsoredLabel={labels.sponsored}
@@ -69,7 +63,6 @@ export function PostCard({
 
       <PostMedia
         post={post}
-        width={width}
         active={isVisible}
         labels={{
           play: labels.play,
@@ -151,9 +144,7 @@ export function PostCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: INK,
-    borderBottomWidth: 1,
-    borderBottomColor: LINE,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 10,
   },
 });

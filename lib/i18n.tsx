@@ -166,6 +166,10 @@ export type Strings = {
     message: string;
     saved: string;
     signOut: string;
+    appearance: string;
+    system: string;
+    light: string;
+    dark: string;
   };
   comments: {
     title: string;
@@ -344,6 +348,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Message',
       saved: 'Saved',
       signOut: 'Log out',
+      appearance: 'Appearance',
+      system: 'System',
+      light: 'Light',
+      dark: 'Dark',
     },
     editProfile: {
       title: 'Edit profile',
@@ -536,6 +544,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Mensaje',
       saved: 'Guardado',
       signOut: 'Cerrar sesión',
+      appearance: 'Apariencia',
+      system: 'Sistema',
+      light: 'Claro',
+      dark: 'Oscuro',
     },
     editProfile: {
       title: 'Editar perfil',
@@ -728,6 +740,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Message',
       saved: 'Enregistré',
       signOut: 'Se déconnecter',
+      appearance: 'Apparence',
+      system: 'Système',
+      light: 'Clair',
+      dark: 'Sombre',
     },
     editProfile: {
       title: 'Modifier le profil',
@@ -920,6 +936,10 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       message: 'Nachricht',
       saved: 'Gespeichert',
       signOut: 'Abmelden',
+      appearance: 'Darstellung',
+      system: 'System',
+      light: 'Hell',
+      dark: 'Dunkel',
     },
     editProfile: {
       title: 'Profil bearbeiten',

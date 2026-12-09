@@ -11,8 +11,10 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { fetchSearchSuggestions, searchAll } from '@/lib/api';
-import { toImageSource } from '@/lib/feed';
+import { Avatar } from '@/components/Avatar';
 import { PostGrid } from '@/components/PostGrid';
 
 const EMPTY_RESULTS = { users: [], hashtags: [], posts: [] };
@@ -21,6 +23,8 @@ const EMPTY_SUGGESTIONS = { users: [], hashtags: [] };
 export default function SearchScreen() {
   const router = useRouter();
   const { t } = useLanguage();
+  const theme = useTheme();
+  const { gutter } = useLayout();
 
   const [query, setQuery] = useState('');
   const [results, setResults] = useState(EMPTY_RESULTS);
@@ -77,16 +81,16 @@ export default function SearchScreen() {
       onPress={() => router.push(`/profile?user=${encodeURIComponent(user.username)}`)}
       accessibilityRole="button"
       accessibilityLabel={user.username}>
-      <Image source={toImageSource(user.avatar)} style={styles.avatar} />
+      <Avatar source={user.avatar} name={user.username} size={44} />
       <View style={styles.userText}>
-        <Text style={styles.username} numberOfLines={1}>
+        <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
           {user.username}
         </Text>
-        <Text style={styles.displayName} numberOfLines={1}>
+        <Text style={[styles.displayName, { color: theme.textMuted }]} numberOfLines={1}>
           {user.displayName}
         </Text>
       </View>
-      <Text style={styles.chevron}>›</Text>
+      <Text style={[styles.chevron, { color: theme.textMuted }]}>›</Text>
     </Pressable>
   );
 
@@ -95,11 +99,11 @@ export default function SearchScreen() {
       {tags.map((tag) => (
         <Pressable
           key={tag}
-          style={styles.tag}
+          style={[styles.tag, { backgroundColor: theme.surface, borderColor: theme.border }]}
           onPress={() => setQuery(tag)}
           accessibilityRole="button"
           accessibilityLabel={`#${tag}`}>
-          <Text style={styles.tagText}>#{tag}</Text>
+          <Text style={[styles.tagText, { color: theme.text }]}>#{tag}</Text>
         </Pressable>
       ))}
     </View>
@@ -107,34 +111,46 @@ export default function SearchScreen() {
 
   const header = (
     <View>
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+      <View style={[styles.header, { paddingHorizontal: gutter }]}>
+        <Pressable
+          onPress={() => router.back()}
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel="Back">
           <Image
             source={require('@/assets/images/arrow-left.png')}
-            style={styles.headerIcon}
+            style={[styles.headerIcon, { tintColor: theme.text }]}
           />
         </Pressable>
-        <View style={styles.inputWrap}>
+        <View
+          style={[
+            styles.inputWrap,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}>
           <Image
             source={require('@/assets/images/search-gray.png')}
-            style={styles.icon}
+            style={[styles.icon, { tintColor: theme.textMuted }]}
           />
           <TextInput
             value={query}
             onChangeText={setQuery}
             placeholder={t.search.placeholder}
-            placeholderTextColor="#8e8e8e"
-            style={styles.input}
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { color: theme.text }]}
             autoCapitalize="none"
             autoCorrect={false}
             autoFocus
             returnKeyType="search"
           />
           {query ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear">
+            <Pressable
+              onPress={() => setQuery('')}
+              style={styles.clearButton}
+              accessibilityRole="button"
+              accessibilityLabel="Clear">
               <Image
                 source={require('@/assets/images/close-circle.png')}
-                style={styles.icon}
+                style={[styles.icon, { tintColor: theme.textMuted }]}
               />
             </Pressable>
           ) : null}
@@ -145,27 +161,27 @@ export default function SearchScreen() {
         <View>
           {results.users.length > 0 ? (
             <View>
-              <Text style={styles.sectionTitle}>{t.search.people}</Text>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>{t.search.people}</Text>
               {results.users.map(renderUser)}
             </View>
           ) : null}
           {results.hashtags.length > 0 ? (
             <View>
-              <Text style={styles.sectionTitle}>{t.search.tags}</Text>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>{t.search.tags}</Text>
               {renderTags(results.hashtags)}
             </View>
           ) : null}
           {results.posts.length > 0 ? (
-            <Text style={styles.sectionTitle}>{t.search.posts}</Text>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>{t.search.posts}</Text>
           ) : null}
         </View>
       ) : (
         <View>
-          <Text style={styles.sectionTitle}>{t.search.suggestions}</Text>
+          <Text style={[styles.sectionTitle, { color: theme.text }]}>{t.search.suggestions}</Text>
           {suggestions.users.map(renderUser)}
           {suggestions.hashtags.length > 0 ? (
             <View>
-              <Text style={styles.sectionTitle}>{t.search.trending}</Text>
+              <Text style={[styles.sectionTitle, { color: theme.text }]}>{t.search.trending}</Text>
               {renderTags(suggestions.hashtags)}
             </View>
           ) : null}
@@ -175,8 +191,7 @@ export default function SearchScreen() {
   );
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
-<View style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <PostGrid
         tiles={results.posts}
         header={header}
@@ -185,29 +200,32 @@ export default function SearchScreen() {
         }
         empty={
           trimmed && !searching && !hasResults ? (
-            <Text style={styles.empty}>{t.search.noResults}</Text>
+            <Text style={[styles.empty, { color: theme.textMuted }]}>{t.search.noResults}</Text>
           ) : searching ? (
-            <ActivityIndicator style={styles.loading} color="#1877F2" />
+            <ActivityIndicator style={styles.loading} color={theme.textMuted} />
           ) : null
         }
       />
-    </View>
-</SafeAreaView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#ffffff',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 10,
-    paddingHorizontal: 14,
-    gap: 10,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 6,
+  },
+  iconButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerIcon: {
     width: 22,
@@ -219,9 +237,14 @@ const styles = StyleSheet.create({
     height: 16,
     resizeMode: 'contain',
   },
+  clearButton: {
+    width: 32,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   chevron: {
     fontSize: 20,
-    color: '#c7c7c7',
     marginLeft: 6,
   },
   inputWrap: {
@@ -229,16 +252,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    borderRadius: 8,
-    backgroundColor: '#f2f2f2',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 10,
+    minHeight: 44,
   },
   input: {
     flex: 1,
-    fontSize: 13,
-    color: '#000000',
-    padding: 0,
+    fontSize: 14,
+    paddingVertical: 8,
   },
   sectionTitle: {
     paddingHorizontal: 14,
@@ -246,32 +268,24 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
     fontSize: 13,
     fontWeight: '700',
-    color: '#262626',
   },
   userRow: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#f2f2f2',
+    minHeight: 56,
   },
   userText: {
     flex: 1,
     marginLeft: 10,
+    marginRight: 6,
   },
   username: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#000000',
   },
   displayName: {
     fontSize: 12,
-    color: '#8e8e8e',
   },
   tagRow: {
     flexDirection: 'row',
@@ -281,14 +295,14 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   tag: {
-    borderRadius: 14,
-    backgroundColor: '#f2f2f2',
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    minHeight: 36,
+    justifyContent: 'center',
   },
   tagText: {
     fontSize: 12,
-    color: '#262626',
     fontWeight: '600',
   },
   loading: {
@@ -297,7 +311,7 @@ const styles = StyleSheet.create({
   empty: {
     marginTop: 40,
     textAlign: 'center',
-    color: '#8e8e8e',
     fontSize: 14,
+    paddingHorizontal: 24,
   },
 });

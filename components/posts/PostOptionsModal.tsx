@@ -1,6 +1,7 @@
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { PostLabels } from './types';
-import { LINE, TEXT } from './theme';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 
 type Props = {
   visible: boolean;
@@ -30,11 +31,24 @@ export function PostOptionsModal({
   onReport,
   onDelete,
 }: Props) {
+  const theme = useTheme();
+  const { safeBottom, contentMax } = useLayout();
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={() => {}}>
-          <View style={styles.handle} />
+      <Pressable style={[styles.backdrop, { backgroundColor: theme.scrim }]} onPress={onClose}>
+        <Pressable
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.elevated,
+              borderColor: theme.border,
+              paddingBottom: 20 + safeBottom,
+              maxWidth: contentMax,
+            },
+          ]}
+          onPress={() => {}}>
+          <View style={[styles.handle, { backgroundColor: theme.border }]} />
           <Row label={saved ? labels.unsavePost : labels.savePost} onPress={onToggleSave} />
           <Row label={labels.sharePost} onPress={onShare} />
           {canDelete ? (
@@ -59,9 +73,20 @@ function Row({
   onPress: () => void;
   destructive?: boolean;
 }) {
+  const theme = useTheme();
   return (
-    <Pressable style={styles.row} onPress={onPress} accessibilityRole="button">
-      <Text style={[styles.rowLabel, destructive && styles.destructive]}>{label}</Text>
+    <Pressable
+      style={[styles.row, { borderBottomColor: theme.border }]}
+      onPress={onPress}
+      accessibilityRole="button">
+      <Text
+        style={[
+          styles.rowLabel,
+          { color: destructive ? theme.danger : theme.text },
+          destructive && styles.destructive,
+        ]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -69,39 +94,33 @@ function Row({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.55)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: '#111111',
+    width: '100%',
+    alignSelf: 'center',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
-    borderTopWidth: 1,
-    borderColor: LINE,
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16,
     paddingTop: 10,
-    paddingBottom: 26,
   },
   handle: {
     alignSelf: 'center',
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#4A4A4A',
     marginBottom: 8,
   },
   row: {
-    height: 52,
+    minHeight: 52,
     justifyContent: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LINE,
   },
   rowLabel: {
-    color: TEXT,
     fontSize: 15,
   },
   destructive: {
-    color: '#FF453A',
     fontWeight: '600',
   },
   gap: {

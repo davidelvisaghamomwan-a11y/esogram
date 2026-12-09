@@ -1,6 +1,8 @@
-import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
 import type { FeedStory } from '@/lib/feed';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 
 type StoryTrayProps = {
   stories: FeedStory[];
@@ -9,29 +11,40 @@ type StoryTrayProps = {
   onAddStory: () => void;
 };
 
-const SEEN_RING = '#3C3C3C';
-
 export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }: StoryTrayProps) {
+  const theme = useTheme();
+  const { width, gutter } = useLayout();
   const mine = stories.find((story) => story.isMine);
   const others = stories.filter((story) => !story.isMine);
+
+  // Tile and avatar follow the screen width: 5 fit on a phone, 6-7 on a tablet.
+  const tile = Math.round(Math.min(86, Math.max(58, width / 5.4)));
+  const avatar = Math.round(tile * 0.76);
 
   return (
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.row}>
+      contentContainerStyle={[
+        styles.row,
+        { paddingHorizontal: Math.max(gutter - 8, 4), borderBottomColor: theme.border },
+      ]}>
       <TouchableOpacity
-        style={styles.item}
+        style={[styles.item, { width: tile }]}
         onPress={onAddStory}
         accessibilityRole="button"
         accessibilityLabel={yourStoryLabel}>
-        <View style={styles.ringWrap}>
-          <Avatar source={mine?.author.avatar} name={yourStoryLabel} size={52} />
-          <View style={styles.plusBadge}>
-            <Text style={styles.plusText}>+</Text>
+        <View style={[styles.ringWrap, { width: tile, height: tile }]}>
+          <Avatar source={mine?.author.avatar} name={yourStoryLabel} size={avatar} />
+          <View
+            style={[
+              styles.plusBadge,
+              { backgroundColor: theme.accent, borderColor: theme.background },
+            ]}>
+            <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>
           </View>
         </View>
-        <Text style={styles.username} numberOfLines={1}>
+        <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
           {yourStoryLabel}
         </Text>
       </TouchableOpacity>
@@ -39,22 +52,25 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
       {others.map((story) => (
         <TouchableOpacity
           key={story.id}
-          style={styles.item}
+          style={[styles.item, { width: tile }]}
           onPress={() => onPressStory(story)}
           accessibilityRole="button"
           accessibilityLabel={story.author.username}>
-          <View style={styles.ringWrap}>
-            {story.seen ? (
-              <View style={styles.seenRing} />
-            ) : (
-              <Image
-                source={require('@/assets/images/story-ring.png')}
-                style={styles.gradientRing}
-              />
-            )}
-            <Avatar source={story.author.avatar} name={story.author.username} size={52} />
+          <View style={[styles.ringWrap, { width: tile, height: tile }]}>
+            <View
+              style={[
+                styles.ring,
+                {
+                  width: avatar + 6,
+                  height: avatar + 6,
+                  borderRadius: (avatar + 6) / 2,
+                  borderColor: story.seen ? theme.border : theme.accent,
+                },
+              ]}
+            />
+            <Avatar source={story.author.avatar} name={story.author.username} size={avatar} />
           </View>
-          <Text style={styles.username} numberOfLines={1}>
+          <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
             {story.author.username}
           </Text>
         </TouchableOpacity>
@@ -67,63 +83,39 @@ const styles = StyleSheet.create({
   row: {
     paddingVertical: 8,
     paddingRight: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#262626',
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   item: {
-    width: 68,
     marginLeft: 8,
     alignItems: 'center',
   },
   ringWrap: {
-    width: 62,
-    height: 62,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  gradientRing: {
+  ring: {
     position: 'absolute',
-    width: 62,
-    height: 62,
-    resizeMode: 'contain',
-  },
-  seenRing: {
-    position: 'absolute',
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    borderWidth: 1.5,
-    borderColor: SEEN_RING,
-  },
-  avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: '#1A1A1A',
+    borderWidth: 2,
   },
   plusBadge: {
     position: 'absolute',
     right: 2,
     bottom: 2,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#0095F6',
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     borderWidth: 2,
-    borderColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
   },
   plusText: {
-    color: '#FFFFFF',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 14,
+    lineHeight: 15,
   },
   username: {
     marginTop: 6,
     fontSize: 11,
-    color: '#FFFFFF',
     textAlign: 'center',
     width: '100%',
   },

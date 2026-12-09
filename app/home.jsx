@@ -21,6 +21,8 @@ import {
 } from '@expo-google-fonts/roboto';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
+import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { Icon } from '@/components/Icon';
 import { EsogramLogo } from '@/components/EsogramLogo';
@@ -40,11 +42,6 @@ import { loadHomeFeed, setPostLiked, setPostSaved, toImageSource } from '@/lib/f
 // Same page size as the Android feed: 10 posts, then more on scroll.
 const PAGE_SIZE = 10;
 
-const INK = '#000000';
-const LINE = '#262626';
-const TEXT = '#FFFFFF';
-const MUTED = '#A8A8A8';
-
 const Home = () => {
   const [fontsLoaded, fontError] = useFonts({
     Roboto_400Regular,
@@ -52,6 +49,8 @@ const Home = () => {
     Roboto_700Bold,
   });
   const { t } = useLanguage();
+  const theme = useTheme();
+  const { gutter, contentMax, safeBottom } = useLayout();
   const router = useRouter();
 
   const [posts, setPosts] = useState([]);
@@ -174,9 +173,7 @@ const Home = () => {
   const handleToggleSave = useCallback(async (post) => {
     const saved = !post.savedByMe;
     setPosts((current) =>
-      current.map((item) =>
-        item.id === post.id ? { ...item, savedByMe: saved } : item
-      )
+      current.map((item) => (item.id === post.id ? { ...item, savedByMe: saved } : item))
     );
     try {
       await setPostSaved(post.id, saved);
@@ -256,15 +253,25 @@ const Home = () => {
 
   const footer = (
     <View>
-      {loadingMore ? <ActivityIndicator style={styles.loadingMore} color={MUTED} /> : null}
+      {loadingMore ? <ActivityIndicator style={styles.loadingMore} color={theme.textMuted} /> : null}
       {suggested.length > 0 ? (
-        <View>
-          <Text style={styles.sectionTitle}>{t.home.suggested}</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <View style={styles.suggestedBlock}>
+          <Text style={[styles.sectionTitle, { color: theme.text, paddingHorizontal: gutter }]}>
+            {t.home.suggested}
+          </Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: gutter - 6 }}>
             {suggested.map((user) => {
               const avatar = toImageSource(user.avatar);
               return (
-                <View key={user.id} style={styles.suggestionCard}>
+                <View
+                  key={user.id}
+                  style={[
+                    styles.suggestionCard,
+                    { backgroundColor: theme.surface, borderColor: theme.border },
+                  ]}>
                   <Pressable
                     style={styles.suggestionIdentity}
                     onPress={() =>
@@ -275,22 +282,26 @@ const Home = () => {
                     {avatar ? (
                       <Image source={avatar} style={styles.suggestionAvatar} />
                     ) : (
-                      <View style={[styles.suggestionAvatar, styles.suggestionInitial]}>
-                        <Text style={styles.suggestionInitialText}>
+                      <View style={[styles.suggestionAvatar, { backgroundColor: theme.skeleton }]}>
+                        <Text style={[styles.suggestionInitial, { color: theme.textMuted }]}>
                           {user.username.slice(0, 1).toUpperCase()}
                         </Text>
                       </View>
                     )}
-                    <Text style={styles.suggestionName} numberOfLines={1}>
+                    <Text
+                      style={[styles.suggestionName, { color: theme.text }]}
+                      numberOfLines={1}>
                       {user.username}
                     </Text>
                   </Pressable>
                   <Pressable
-                    style={styles.followButton}
+                    style={[styles.followButton, { backgroundColor: theme.accent }]}
                     onPress={() => handleFollowSuggestion(user)}
                     accessibilityRole="button"
                     accessibilityLabel={`${t.home.follow} ${user.username}`}>
-                    <Text style={styles.followLabel}>{t.home.follow}</Text>
+                    <Text style={[styles.followLabel, { color: theme.onAccent }]}>
+                      {t.home.follow}
+                    </Text>
                   </Pressable>
                 </View>
               );
@@ -306,45 +317,66 @@ const Home = () => {
   }
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.header}>
+    <SafeAreaView
+      style={[styles.screen, { backgroundColor: theme.background }]}
+      edges={['top']}>
+      <View
+        style={[
+          styles.header,
+          { borderBottomColor: theme.border, paddingHorizontal: gutter, backgroundColor: theme.background },
+        ]}>
         <View style={styles.brandRow}>
-          <EsogramLogo tone="light" markWidth={48} fontSize={22} />
-          <Image source={require('@/assets/images/down-arrow.png')} style={styles.caret} />
+          <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} markWidth={48} fontSize={22} />
+          <Image
+            source={require('@/assets/images/down-arrow.png')}
+            style={[styles.caret, { tintColor: theme.text }]}
+          />
         </View>
         <View style={styles.headerActions}>
           <Pressable
             onPress={() => showNote(t.home.notificationsEmpty)}
-            hitSlop={10}
+            style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="Notifications">
-            <Icon name="heart" size={26} color={TEXT} />
+            <Icon name="heart" size={26} color={theme.text} />
           </Pressable>
           <Pressable
             onPress={() => showNote(t.home.messagesEmpty)}
-            hitSlop={10}
+            style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="Messages">
-            <Icon name="share" size={24} color={TEXT} />
+            <Icon name="share" size={24} color={theme.text} />
           </Pressable>
           <Pressable
             onPress={() => router.push('/upload')}
-            hitSlop={10}
+            style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="New post">
-            <Icon name="create" size={26} color={TEXT} />
+            <Icon name="create" size={26} color={theme.text} />
           </Pressable>
         </View>
       </View>
-      {note ? <Text style={styles.note}>{note}</Text> : null}
+      {note ? (
+        <Text style={[styles.note, { color: theme.textMuted, borderBottomColor: theme.border }]}>
+          {note}
+        </Text>
+      ) : null}
 
       <FlatList
         data={posts}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.listContent}
+        style={styles.list}
+        contentContainerStyle={[
+          styles.listContent,
+          { width: '100%', maxWidth: contentMax, alignSelf: 'center', paddingBottom: 8 + safeBottom },
+        ]}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor={TEXT} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={handleRefresh}
+            tintColor={theme.textMuted}
+          />
         }
         ListHeaderComponent={
           <View>
@@ -354,7 +386,7 @@ const Home = () => {
               onPressStory={handleOpenStory}
               onAddStory={handleAddStory}
             />
-            <View style={styles.langRow}>
+            <View style={[styles.langRow, { borderBottomColor: theme.border }]}>
               <LanguageMenu />
             </View>
           </View>
@@ -367,7 +399,7 @@ const Home = () => {
               <PostSkeleton />
             </View>
           ) : (
-            <Text style={styles.empty}>{t.home.noPosts}</Text>
+            <Text style={[styles.empty, { color: theme.textMuted }]}>{t.home.noPosts}</Text>
           )
         }
         viewabilityConfig={viewabilityConfig}
@@ -401,118 +433,117 @@ export default Home;
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: INK,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
-    paddingBottom: 8,
-    paddingHorizontal: 14,
-    backgroundColor: INK,
-    borderBottomWidth: 1,
-    borderBottomColor: LINE,
+    paddingVertical: 4,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexShrink: 1,
   },
   caret: {
     width: 14,
     height: 14,
     resizeMode: 'contain',
-    tintColor: TEXT,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 18,
+    gap: 4,
+  },
+  // Every header control is at least 48 x 48 for a comfortable tap.
+  iconButton: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   note: {
-    color: MUTED,
     fontSize: 12,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: LINE,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  list: {
+    flex: 1,
+  },
+  listContent: {
+    flexGrow: 1,
   },
   langRow: {
     alignItems: 'flex-end',
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: LINE,
-  },
-  listContent: {
-    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   loadingMore: {
     marginVertical: 16,
   },
-  firstLoad: {
-    marginTop: 40,
-  },
   empty: {
     marginTop: 40,
     textAlign: 'center',
-    color: MUTED,
     fontSize: 14,
+    paddingHorizontal: 24,
+  },
+  suggestedBlock: {
+    paddingTop: 8,
   },
   sectionTitle: {
     fontWeight: 'bold',
     fontSize: 16,
-    color: TEXT,
-    paddingHorizontal: 14,
     paddingTop: 18,
     paddingBottom: 6,
   },
   suggestionCard: {
     width: 150,
-    height: 200,
+    maxWidth: '45%',
     borderRadius: 12,
-    borderWidth: 1,
-    margin: 10,
-    borderColor: LINE,
-    backgroundColor: '#0F0F0F',
+    borderWidth: StyleSheet.hairlineWidth,
+    marginHorizontal: 6,
+    marginVertical: 10,
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    minHeight: 190,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  suggestionAvatar: {
-    width: 90,
-    height: 90,
-    borderRadius: 45,
   },
   suggestionIdentity: {
     alignItems: 'center',
     alignSelf: 'stretch',
   },
-  suggestionName: {
-    fontWeight: 'bold',
-    color: TEXT,
-    marginTop: 10,
-    paddingHorizontal: 8,
-  },
-  suggestionInitial: {
-    backgroundColor: '#1A1A1A',
+  suggestionAvatar: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  suggestionInitialText: {
-    color: TEXT,
-    fontSize: 34,
+  suggestionName: {
+    fontWeight: 'bold',
+    marginTop: 10,
+    paddingHorizontal: 4,
+    maxWidth: '100%',
+  },
+  suggestionInitial: {
+    fontSize: 32,
     fontWeight: '700',
   },
   followButton: {
-    backgroundColor: '#0095F6',
     borderRadius: 8,
-    paddingHorizontal: 28,
-    paddingVertical: 6,
+    paddingHorizontal: 16,
+    minHeight: 40,
+    minWidth: 96,
     marginTop: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   followLabel: {
-    color: '#FFFFFF',
     fontWeight: 'bold',
   },
 });

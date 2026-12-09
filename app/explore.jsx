@@ -3,12 +3,16 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { fetchExplore } from '@/lib/api';
 import { PostGrid } from '@/components/PostGrid';
 
 export default function ExploreScreen() {
   const router = useRouter();
   const { t } = useLanguage();
+  const theme = useTheme();
+  const { gutter } = useLayout();
 
   const [tiles, setTiles] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -31,33 +35,36 @@ export default function ExploreScreen() {
   }, [load]);
 
   const header = (
-    <View style={styles.header}>
-      <Pressable onPress={() => router.back()} hitSlop={10}>
+    <View style={[styles.header, { paddingHorizontal: gutter }]}>
+      <Pressable
+        onPress={() => router.back()}
+        style={styles.iconButton}
+        accessibilityRole="button"
+        accessibilityLabel="Back">
         <Image
           source={require('@/assets/images/arrow-left.png')}
-          style={styles.headerIcon}
+          style={[styles.headerIcon, { tintColor: theme.text }]}
         />
       </Pressable>
       <Pressable
-        style={styles.searchBar}
+        style={[styles.searchBar, { backgroundColor: theme.surface, borderColor: theme.border }]}
         onPress={() => router.push('/search')}
         accessibilityRole="button"
         accessibilityLabel={t.explore.searchPlaceholder}>
         <Image
           source={require('@/assets/images/search-gray.png')}
-          style={styles.searchIcon}
+          style={[styles.searchIcon, { tintColor: theme.textMuted }]}
         />
-        <Text style={styles.searchText} numberOfLines={1}>
+        <Text style={[styles.searchText, { color: theme.textMuted }]} numberOfLines={1}>
           {t.explore.searchPlaceholder}
         </Text>
       </Pressable>
-      <View style={styles.headerIcon} />
+      <View style={styles.iconButton} />
     </View>
   );
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
-<View style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <PostGrid
         tiles={tiles}
         header={header}
@@ -68,29 +75,32 @@ export default function ExploreScreen() {
         }
         empty={
           loading ? (
-            <ActivityIndicator style={styles.loading} color="#1877F2" />
+            <ActivityIndicator style={styles.loading} color={theme.textMuted} />
           ) : (
-            <Text style={styles.empty}>{t.explore.empty}</Text>
+            <Text style={[styles.empty, { color: theme.textMuted }]}>{t.explore.empty}</Text>
           )
         }
       />
-    </View>
-</SafeAreaView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#ffffff',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 8,
-    paddingBottom: 10,
-    paddingHorizontal: 14,
-    gap: 10,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 8,
+  },
+  iconButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerIcon: {
     width: 22,
@@ -101,11 +111,11 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    borderRadius: 8,
-    backgroundColor: '#f2f2f2',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    gap: 8,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    minHeight: 44,
   },
   searchIcon: {
     width: 16,
@@ -115,7 +125,6 @@ const styles = StyleSheet.create({
   searchText: {
     flex: 1,
     fontSize: 13,
-    color: '#8e8e8e',
   },
   loading: {
     marginTop: 40,
@@ -123,7 +132,7 @@ const styles = StyleSheet.create({
   empty: {
     marginTop: 40,
     textAlign: 'center',
-    color: '#8e8e8e',
     fontSize: 14,
+    paddingHorizontal: 24,
   },
 });

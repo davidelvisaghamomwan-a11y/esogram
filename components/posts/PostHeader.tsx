@@ -1,8 +1,8 @@
-import { Image, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
 import type { FeedPost } from '@/lib/feed';
-import { LINE, TEXT } from './theme';
+import { useTheme } from '@/lib/theme';
 
 type Props = {
   post: FeedPost;
@@ -14,6 +14,8 @@ type Props = {
 
 /** Avatar, username, blue check, place line and the three-dot button. */
 export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions, moreLabel }: Props) {
+  const theme = useTheme();
+
   return (
     <View style={styles.header}>
       <Pressable
@@ -22,12 +24,15 @@ export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions,
         accessibilityRole="button"
         accessibilityLabel={post.author.username}>
         <View style={styles.avatarWrap}>
-          <Avatar source={post.author.avatar} name={post.author.username} style={styles.avatar} />
-          <View style={styles.ring} pointerEvents="none" />
+          <Avatar source={post.author.avatar} name={post.author.username} size={34} />
+          <View
+            style={[styles.ring, { borderColor: theme.border }]}
+            pointerEvents="none"
+          />
         </View>
         <View style={styles.authorText}>
           <View style={styles.nameRow}>
-            <Text style={styles.username} numberOfLines={1}>
+            <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
               {post.author.username}
             </Text>
             {post.author.isVerified ? (
@@ -37,26 +42,28 @@ export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions,
                 accessibilityLabel="Verified"
               />
             ) : null}
-            {post.isSponsored ? <Text style={styles.sponsored}>{sponsoredLabel}</Text> : null}
+            {post.isSponsored ? (
+              <Text style={[styles.sponsored, { color: theme.textMuted }]}>{sponsoredLabel}</Text>
+            ) : null}
           </View>
           {post.location ? (
-            <Text style={styles.location} numberOfLines={1}>
+            <Text style={[styles.location, { color: theme.text }]} numberOfLines={1}>
               {post.location}
             </Text>
           ) : post.audio ? (
-            <Text style={styles.location} numberOfLines={1}>
+            <Text style={[styles.location, { color: theme.text }]} numberOfLines={1}>
               {post.audio.name} · {post.audio.artist}
             </Text>
           ) : null}
         </View>
       </Pressable>
-      <TouchableOpacity
+      <Pressable
         onPress={onOpenOptions}
-        hitSlop={12}
         accessibilityRole="button"
-        accessibilityLabel={moreLabel}>
-        <Icon name="more" size={20} color={TEXT} />
-      </TouchableOpacity>
+        accessibilityLabel={moreLabel}
+        style={styles.moreButton}>
+        <Icon name="more" size={20} color={theme.text} />
+      </Pressable>
     </View>
   );
 }
@@ -65,45 +72,41 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingLeft: 12,
+    paddingRight: 4,
+    paddingVertical: 6,
   },
   author: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 44,
   },
   avatarWrap: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#1A1A1A',
-  },
   ring: {
     position: 'absolute',
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: LINE,
   },
   authorText: {
     flex: 1,
     marginLeft: 10,
+    marginRight: 4,
   },
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    flexWrap: 'wrap',
   },
   username: {
-    color: TEXT,
     fontSize: 14,
     fontWeight: '700',
     flexShrink: 1,
@@ -113,12 +116,17 @@ const styles = StyleSheet.create({
     height: 13,
   },
   sponsored: {
-    color: '#A8A8A8',
     fontSize: 11,
   },
   location: {
-    color: TEXT,
     fontSize: 12,
     marginTop: 1,
+  },
+  // 48 x 48 keeps the three dots easy to hit without pushing the name.
+  moreButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

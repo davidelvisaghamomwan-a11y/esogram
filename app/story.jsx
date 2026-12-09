@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -12,10 +14,12 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
+import { useTheme } from '@/lib/theme';
 import { loadHomeFeed, toImageSource } from '@/lib/feed';
 
 // Every slide plays for five seconds, as on Instagram.
@@ -34,6 +38,8 @@ const MUTED = '#C7C7C7';
 const Story = () => {
   const { t } = useLanguage();
   const router = useRouter();
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
   const wantedUser = typeof params.user === 'string' ? params.user : '';
 
@@ -161,6 +167,10 @@ const Story = () => {
       <Scrim />
 
       <SafeAreaView style={styles.overlay} edges={['top', 'bottom']} pointerEvents="box-none">
+        <KeyboardAvoidingView
+          style={styles.overlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          pointerEvents="box-none">
         <View style={styles.progressRow}>
           {stories.map((story, position) => {
             const fill =
@@ -177,7 +187,7 @@ const Story = () => {
           <Pressable
             style={styles.author}
             onPress={() => router.push(`/profile?user=${encodeURIComponent(current.author.username)}`)}>
-            <Image source={toImageSource(current.author.avatar)} style={styles.avatar} />
+            <Avatar source={current.author.avatar} name={current.author.username} size={34} />
             <Text style={styles.username}>{current.author.username}</Text>
             <Text style={styles.time}>{formatAge(current.createdAt)}</Text>
             {storyContext?.location ? (
@@ -192,14 +202,14 @@ const Story = () => {
           <View style={styles.headerActions}>
             <Pressable
               onPress={() => router.back()}
-              hitSlop={10}
+              style={styles.iconButton}
               accessibilityRole="button"
               accessibilityLabel="Close story">
               <Text style={styles.close}>✕</Text>
             </Pressable>
             <Pressable
               onPress={() => setSheetOpen(true)}
-              hitSlop={10}
+              style={styles.iconButton}
               accessibilityRole="button"
               accessibilityLabel="Story and fact context">
               <Icon name="more" size={22} color={TEXT} />
@@ -263,28 +273,37 @@ const Story = () => {
             />
             <Pressable
               onPress={() => showNote(t.story.reactionSent)}
-              hitSlop={8}
+              style={styles.iconButton}
               accessibilityRole="button"
               accessibilityLabel="React">
               <Icon name="heart" size={26} color={TEXT} />
             </Pressable>
             <Pressable
               onPress={handleShare}
-              hitSlop={8}
+              style={styles.iconButton}
               accessibilityRole="button"
               accessibilityLabel="Share story">
               <Icon name="share" size={24} color={TEXT} />
             </Pressable>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </SafeAreaView>
 
       <Modal visible={sheetOpen} transparent animationType="slide" onRequestClose={() => setSheetOpen(false)}>
-        <View style={styles.sheetBackdrop}>
-          <View style={styles.sheet}>
-            <View style={styles.sheetHandle} />
+        <View style={[styles.sheetBackdrop, { backgroundColor: theme.scrim }]}>
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: theme.elevated,
+                borderColor: theme.border,
+                paddingBottom: 20 + insets.bottom,
+              },
+            ]}>
+            <View style={[styles.sheetHandle, { backgroundColor: theme.border }]} />
             <ScrollView showsVerticalScrollIndicator={false}>
-              <Text style={styles.sheetTitle}>{t.story.context}</Text>
+              <Text style={[styles.sheetTitle, { color: theme.text }]}>{t.story.context}</Text>
 
               {storyContext ? (
                 <>
@@ -294,36 +313,52 @@ const Story = () => {
                     </View>
                     <Text style={styles.cardSource}>{storyContext.publishedAt}</Text>
                   </View>
-                  <Text style={styles.sheetHeadline}>{storyContext.headline}</Text>
-                  <Text style={styles.sheetSummary}>{storyContext.summary}</Text>
+                  <Text style={[styles.sheetHeadline, { color: theme.text }]}>
+                    {storyContext.headline}
+                  </Text>
+                  <Text style={[styles.sheetSummary, { color: theme.textMuted }]}>
+                    {storyContext.summary}
+                  </Text>
 
-                  <Text style={styles.sheetSection}>{t.story.keyFacts}</Text>
+                  <Text style={[styles.sheetSection, { color: theme.text }]}>
+                    {t.story.keyFacts}
+                  </Text>
                   {storyContext.facts.map((fact) => (
-                    <Text key={fact} style={styles.sheetBullet}>
+                    <Text key={fact} style={[styles.sheetBullet, { color: theme.textMuted }]}>
                       • {fact}
                     </Text>
                   ))}
 
-                  <Text style={styles.sheetSection}>{t.story.sources}</Text>
-                  <Pressable onPress={() => Linking.openURL(storyContext.sourceUrl)}>
-                    <Text style={styles.sheetLink}>
+                  <Text style={[styles.sheetSection, { color: theme.text }]}>
+                    {t.story.sources}
+                  </Text>
+                  <Pressable
+                    onPress={() => Linking.openURL(storyContext.sourceUrl)}
+                    style={styles.sheetLinkButton}>
+                    <Text style={[styles.sheetLink, { color: theme.accent }]}>
                       {storyContext.source} · {storyContext.publishedAt}
                     </Text>
                   </Pressable>
                 </>
               ) : (
-                <Text style={styles.sheetSummary}>{t.story.coverage}: —</Text>
+                <Text style={[styles.sheetSummary, { color: theme.textMuted }]}>
+                  {t.story.coverage}: —
+                </Text>
               )}
 
-              <Text style={styles.sheetSection}>{t.story.howItWorks}</Text>
-              <Text style={styles.sheetBullet}>• {t.story.howTap}</Text>
-              <Text style={styles.sheetBullet}>• {t.story.howHold}</Text>
-              <Text style={styles.sheetBullet}>• {t.story.howTimer}</Text>
-              <Text style={styles.sheetBullet}>• {t.story.howLink}</Text>
+              <Text style={[styles.sheetSection, { color: theme.text }]}>
+                {t.story.howItWorks}
+              </Text>
+              <Text style={[styles.sheetBullet, { color: theme.textMuted }]}>• {t.story.howTap}</Text>
+              <Text style={[styles.sheetBullet, { color: theme.textMuted }]}>• {t.story.howHold}</Text>
+              <Text style={[styles.sheetBullet, { color: theme.textMuted }]}>• {t.story.howTimer}</Text>
+              <Text style={[styles.sheetBullet, { color: theme.textMuted }]}>• {t.story.howLink}</Text>
             </ScrollView>
 
-            <Pressable style={styles.sheetClose} onPress={() => setSheetOpen(false)}>
-              <Text style={styles.sheetCloseLabel}>OK</Text>
+            <Pressable
+              style={[styles.sheetClose, { backgroundColor: theme.surface, borderColor: theme.border }]}
+              onPress={() => setSheetOpen(false)}>
+              <Text style={[styles.sheetCloseLabel, { color: theme.text }]}>OK</Text>
             </Pressable>
           </View>
         </View>
@@ -482,10 +517,20 @@ const styles = StyleSheet.create({
     marginLeft: 10,
     flexShrink: 0,
   },
+  iconButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   close: {
     color: TEXT,
     fontSize: 22,
     lineHeight: 24,
+  },
+  sheetLinkButton: {
+    minHeight: 44,
+    justifyContent: 'center',
   },
   zones: {
     ...StyleSheet.absoluteFillObject,

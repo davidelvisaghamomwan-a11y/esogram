@@ -1,5 +1,5 @@
 import { StyleSheet, Text } from 'react-native';
-import { MUTED } from './theme';
+import { useTheme } from '@/lib/theme';
 
 type Props = {
   createdAt: string;
@@ -11,6 +11,7 @@ type Props = {
 
 /** "5 min ago", "3 h ago", "2 days ago". */
 export function PostTimestamp({ createdAt, minutesAgo, hoursAgo, daysAgo, today }: Props) {
+  const theme = useTheme();
   const created = new Date(createdAt).getTime();
   const minutes = Math.max(0, Math.floor((Date.now() - created) / 60_000));
   let label: string;
@@ -21,14 +22,13 @@ export function PostTimestamp({ createdAt, minutesAgo, hoursAgo, daysAgo, today 
     label = days === 0 ? today : `${days} ${daysAgo}`;
   }
 
-  return <Text style={styles.time}>{label}</Text>;
+  return <Text style={[styles.time, { color: theme.textMuted }]}>{label}</Text>;
 }
 
 const styles = StyleSheet.create({
   time: {
-    color: MUTED,
     fontSize: 11,
     paddingHorizontal: 12,
-    marginTop: 5,
+    marginTop: 4,
   },
 });

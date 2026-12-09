@@ -1,16 +1,16 @@
 import { useRef, useState } from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { toImageSource, type FeedPost } from '@/lib/feed';
+import { mediaAspectRatio, useLayout } from '@/lib/layout';
+import { useTheme } from '@/lib/theme';
 import { LikeAnimation } from './LikeAnimation';
 import { PostCarousel } from './PostCarousel';
 import { PostVideoPlayer } from './PostVideoPlayer';
-import { LINE } from './theme';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
 type Props = {
   post: FeedPost;
-  width: number;
   active: boolean;
   labels: Labels;
   burst: number;
@@ -18,14 +18,19 @@ type Props = {
 };
 
 /**
- * The media area: one photo, one video, or a carousel. A double tap on a photo
- * likes the post; videos handle their own taps inside the player.
+ * The media area: one photo, one video, or a carousel. The width follows the
+ * screen and the height follows the file's own ratio (1:1, 4:5 or 9:16), so
+ * nothing stretches and nothing overflows. A double tap on a photo likes it.
  */
-export function PostMedia({ post, width, active, labels, burst, onDoubleTapLike }: Props) {
+export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Props) {
+  const theme = useTheme();
+  const { mediaWidth } = useLayout();
   const [page, setPage] = useState(0);
   const lastTap = useRef(0);
   const single = post.media[0];
   const isCarousel = post.media.length > 1;
+  const ratio = mediaAspectRatio(single.type, single.width, single.height);
+  const height = Math.round(mediaWidth / ratio);
 
   const handlePhotoTap = () => {
     const now = Date.now();
@@ -38,11 +43,12 @@ export function PostMedia({ post, width, active, labels, burst, onDoubleTapLike 
   };
 
   return (
-    <View style={{ width, height: width }}>
+    <View style={{ width: mediaWidth, aspectRatio: ratio, maxWidth: '100%' }}>
       {isCarousel ? (
         <PostCarousel
           post={post}
-          width={width}
+          width={mediaWidth}
+          height={height}
           active={active}
           labels={labels}
           onDoubleTapLike={onDoubleTapLike}
@@ -53,16 +59,17 @@ export function PostMedia({ post, width, active, labels, burst, onDoubleTapLike 
         <PostVideoPlayer
           source={typeof single.url === 'string' ? { uri: single.url } : single.url}
           poster={single.thumbnail}
-          size={width}
+          width={mediaWidth}
+          height={height}
           active={active}
           labels={labels}
           onDoubleTapLike={onDoubleTapLike}
         />
       ) : (
-        <Pressable onPress={handlePhotoTap} style={{ width, height: width }}>
+        <Pressable onPress={handlePhotoTap} style={{ width: mediaWidth, height }}>
           <Image
             source={toImageSource(single.url)}
-            style={{ width, height: width, backgroundColor: LINE }}
+            style={{ width: '100%', height: '100%', backgroundColor: theme.skeleton }}
             resizeMode="cover"
             accessibilityLabel={single.altText}
           />
@@ -74,7 +81,10 @@ export function PostMedia({ post, width, active, labels, burst, onDoubleTapLike 
       {isCarousel ? (
         <View style={styles.dots} pointerEvents="none">
           {post.media.map((item, index) => (
-            <View key={`dot-${item.id}`} style={[styles.dot, index === page ? styles.dotActive : null]} />
+            <View
+              key={`dot-${item.id}`}
+              style={[styles.dot, index === page ? styles.dotActive : null]}
+            />
           ))}
         </View>
       ) : null}

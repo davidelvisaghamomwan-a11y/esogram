@@ -3,6 +3,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +14,8 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { ApiError, fetchProfile, updateMyProfile } from '@/lib/api';
 import { toImageSource } from '@/lib/feed';
 import { pickMedia, uploadAvatar } from '@/lib/uploads';
@@ -20,6 +24,9 @@ import { pickMedia, uploadAvatar } from '@/lib/uploads';
 export default function EditProfileScreen() {
   const router = useRouter();
   const { t } = useLanguage();
+  const theme = useTheme();
+  const { gutter, width, contentMax } = useLayout();
+  const avatarSize = Math.round(Math.min(112, Math.max(84, width * 0.24)));
 
   const [loading, setLoading] = useState(true);
   const [displayName, setDisplayName] = useState('');
@@ -88,80 +95,127 @@ export default function EditProfileScreen() {
   const avatarSource = toImageSource(avatar);
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10} accessibilityRole="button">
-          <Text style={styles.cancel}>{t.editProfile.cancel}</Text>
-        </Pressable>
-        <Text style={styles.headerTitle}>{t.editProfile.title}</Text>
-        <Pressable
-          onPress={handleSave}
-          disabled={busy || loading}
-          hitSlop={8}
-          accessibilityRole="button">
-          <Text style={[styles.save, (busy || loading) && styles.saveDisabled]}>
-            {busy ? t.editProfile.saving : t.editProfile.save}
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={[styles.header, { borderBottomColor: theme.border, paddingHorizontal: gutter }]}>
+          <Pressable
+            onPress={() => router.back()}
+            style={styles.headerButton}
+            accessibilityRole="button">
+            <Text style={[styles.cancel, { color: theme.text }]} numberOfLines={1}>
+              {t.editProfile.cancel}
+            </Text>
+          </Pressable>
+          <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
+            {t.editProfile.title}
           </Text>
-        </Pressable>
-      </View>
+          <Pressable
+            onPress={handleSave}
+            disabled={busy || loading}
+            style={styles.headerButton}
+            accessibilityRole="button">
+            <Text
+              style={[
+                styles.save,
+                { color: busy || loading ? theme.textMuted : theme.accent },
+              ]}
+              numberOfLines={1}>
+              {busy ? t.editProfile.saving : t.editProfile.save}
+            </Text>
+          </Pressable>
+        </View>
 
-      {loading ? (
-        <ActivityIndicator style={styles.loading} color="#1877F2" />
-      ) : (
-        <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-          <View style={styles.photoRow}>
-            {avatarSource ? (
-              <Image source={avatarSource} style={styles.avatar} />
-            ) : (
-              <View style={[styles.avatar, styles.avatarEmpty]}>
-                <Text style={styles.avatarInitial}>
-                  {(displayName || '?').slice(0, 1).toUpperCase()}
+        {loading ? (
+          <ActivityIndicator style={styles.loading} color={theme.accent} />
+        ) : (
+          <ScrollView
+            contentContainerStyle={[
+              styles.body,
+              {
+                paddingHorizontal: gutter,
+                width: '100%',
+                maxWidth: contentMax,
+                alignSelf: 'center',
+              },
+            ]}
+            keyboardShouldPersistTaps="handled">
+            <View style={styles.photoRow}>
+              {avatarSource ? (
+                <Image
+                  source={avatarSource}
+                  style={{ width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }}
+                />
+              ) : (
+                <View
+                  style={{
+                    width: avatarSize,
+                    height: avatarSize,
+                    borderRadius: avatarSize / 2,
+                    backgroundColor: theme.skeleton,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}>
+                  <Text style={{ fontSize: avatarSize * 0.36, fontWeight: '700', color: theme.textMuted }}>
+                    {(displayName || '?').slice(0, 1).toUpperCase()}
+                  </Text>
+                </View>
+              )}
+              <Pressable onPress={handleChangePhoto} style={styles.photoButton} accessibilityRole="button">
+                <Text style={[styles.changePhoto, { color: theme.accent }]}>
+                  {photoBusy ? t.editProfile.photoUploading : t.editProfile.changePhoto}
                 </Text>
-              </View>
-            )}
-            <Pressable onPress={handleChangePhoto} hitSlop={8} accessibilityRole="button">
-              <Text style={styles.changePhoto}>
-                {photoBusy ? t.editProfile.photoUploading : t.editProfile.changePhoto}
-              </Text>
-            </Pressable>
-          </View>
+              </Pressable>
+            </View>
 
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+            {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
 
-          <Text style={styles.label}>{t.editProfile.name}</Text>
-          <TextInput
-            value={displayName}
-            onChangeText={setDisplayName}
-            placeholder={t.editProfile.namePlaceholder}
-            placeholderTextColor="#8e8e8e"
-            style={styles.input}
-            maxLength={60}
-          />
+            <Text style={[styles.label, { color: theme.textMuted }]}>{t.editProfile.name}</Text>
+            <TextInput
+              value={displayName}
+              onChangeText={setDisplayName}
+              placeholder={t.editProfile.namePlaceholder}
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+              maxLength={60}
+            />
 
-          <Text style={styles.label}>{t.editProfile.bio}</Text>
-          <TextInput
-            value={bio}
-            onChangeText={setBio}
-            placeholder={t.editProfile.bioPlaceholder}
-            placeholderTextColor="#8e8e8e"
-            style={[styles.input, styles.multiline]}
-            multiline
-            maxLength={200}
-          />
+            <Text style={[styles.label, { color: theme.textMuted }]}>{t.editProfile.bio}</Text>
+            <TextInput
+              value={bio}
+              onChangeText={setBio}
+              placeholder={t.editProfile.bioPlaceholder}
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                styles.multiline,
+                { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+              multiline
+              maxLength={200}
+            />
 
-          <Text style={styles.label}>{t.editProfile.website}</Text>
-          <TextInput
-            value={website}
-            onChangeText={setWebsite}
-            placeholder={t.editProfile.websitePlaceholder}
-            placeholderTextColor="#8e8e8e"
-            style={styles.input}
-            autoCapitalize="none"
-            autoCorrect={false}
-            maxLength={120}
-          />
-        </ScrollView>
-      )}
+            <Text style={[styles.label, { color: theme.textMuted }]}>{t.editProfile.website}</Text>
+            <TextInput
+              value={website}
+              onChangeText={setWebsite}
+              placeholder={t.editProfile.websitePlaceholder}
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={120}
+            />
+          </ScrollView>
+        )}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -169,67 +223,55 @@ export default function EditProfileScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#ffffff',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#dbdbdb',
+  },
+  headerButton: {
+    minWidth: 72,
+    minHeight: 48,
+    justifyContent: 'center',
   },
   headerTitle: {
+    flex: 1,
+    textAlign: 'center',
     fontSize: 16,
     fontWeight: '700',
-    color: '#000000',
   },
   cancel: {
     fontSize: 14,
-    color: '#262626',
   },
   save: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1877F2',
-  },
-  saveDisabled: {
-    color: '#a8c9f5',
+    textAlign: 'right',
   },
   loading: {
     marginTop: 40,
   },
   body: {
-    padding: 20,
+    paddingTop: 20,
+    paddingBottom: 40,
   },
   photoRow: {
     alignItems: 'center',
     marginBottom: 20,
   },
-  avatar: {
-    width: 92,
-    height: 92,
-    borderRadius: 46,
-    backgroundColor: '#f2f2f2',
-  },
-  avatarEmpty: {
-    alignItems: 'center',
+  photoButton: {
+    minHeight: 44,
     justifyContent: 'center',
-  },
-  avatarInitial: {
-    fontSize: 34,
-    fontWeight: '700',
-    color: '#8e8e8e',
+    paddingHorizontal: 8,
   },
   changePhoto: {
-    marginTop: 10,
-    color: '#1877F2',
+    marginTop: 6,
     fontWeight: '600',
     fontSize: 14,
   },
   error: {
-    color: '#ED4956',
     fontSize: 13,
     marginBottom: 12,
     textAlign: 'center',
@@ -237,18 +279,16 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#8e8e8e',
     marginBottom: 6,
     marginTop: 14,
   },
   input: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#b3b3b3',
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    color: '#000000',
+    minHeight: 44,
   },
   multiline: {
     minHeight: 90,

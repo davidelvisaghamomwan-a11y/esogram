@@ -18,6 +18,7 @@ import {
 } from '@expo-google-fonts/roboto';
 import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
@@ -26,6 +27,8 @@ const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const Createaccount = () => {
+  const theme = useTheme();
+  const styles = makeStyles(theme);
   const [fontsLoaded, fontError] = useFonts({
     Roboto_500Medium,
     Roboto_400Regular,
@@ -130,7 +133,7 @@ const Createaccount = () => {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
 <View style={styles.screen}>
       <View style={styles.header}>
         <Pressable
@@ -175,7 +178,7 @@ const Createaccount = () => {
 
         <TextInput
           placeholder={t.createAccount.emailPlaceholder}
-          placeholderTextColor="#8E8E93"
+          placeholderTextColor={theme.textMuted}
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
@@ -185,7 +188,7 @@ const Createaccount = () => {
         />
         <TextInput
           placeholder="Full name (required)"
-          placeholderTextColor="#8E8E93"
+          placeholderTextColor={theme.textMuted}
           value={displayName}
           onChangeText={setDisplayName}
           autoCapitalize="words"
@@ -194,7 +197,7 @@ const Createaccount = () => {
         />
         <TextInput
           placeholder={t.createAccount.usernamePlaceholder}
-          placeholderTextColor="#8E8E93"
+          placeholderTextColor={theme.textMuted}
           value={username}
           onChangeText={(value) => { setUsername(value); setUsernameStatus(''); }}
           onEndEditing={() => checkUsername(username)}
@@ -206,7 +209,7 @@ const Createaccount = () => {
         <View style={styles.passwordRow}>
           <TextInput
             placeholder={t.createAccount.passwordPlaceholder}
-            placeholderTextColor="#8E8E93"
+            placeholderTextColor={theme.textMuted}
             value={password}
             onChangeText={setPassword}
             secureTextEntry={!showPassword}
@@ -250,10 +253,10 @@ const Createaccount = () => {
   );
 };
 
-const styles = {
+const makeStyles = (theme) => ({
   screen: {
     flex: 1,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: theme.background,
   },
   header: {
     flexDirection: 'row',
@@ -281,7 +284,7 @@ const styles = {
   helper: {
     fontFamily: 'Roboto_400Regular',
     fontSize: 14,
-    color: '#8E8E93',
+    color: theme.textMuted,
     textAlign: 'center',
     marginTop: 16,
     marginBottom: 18,
@@ -303,7 +306,7 @@ const styles = {
     justifyContent: 'center',
   },
   facebookBadgeText: {
-    color: '#FFFFFF',
+    color: theme.onAccent,
     fontSize: 15,
     fontWeight: '700',
     lineHeight: 18,
@@ -314,7 +317,7 @@ const styles = {
     fontWeight: '600',
   },
   facebookNote: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 13,
     textAlign: 'center',
     marginTop: 6,
@@ -329,47 +332,47 @@ const styles = {
   orLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#DBDBDB',
+    backgroundColor: theme.border,
   },
   orText: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
   },
   field: {
     borderBottomWidth: 1,
-    borderBottomColor: '#DBDBDB',
+    borderBottomColor: theme.border,
     paddingVertical: 14,
     fontSize: 15,
-    color: '#262626',
+    color: theme.text,
     fontFamily: 'Roboto_400Regular',
   },
-  usernameStatus: { color: '#6B7280', fontSize: 12, marginTop: 6 },
+  usernameStatus: { color: theme.textMuted, fontSize: 12, marginTop: 6 },
   passwordRow: {
     flexDirection: 'row',
     alignItems: 'center',
     borderBottomWidth: 1,
-    borderBottomColor: '#DBDBDB',
+    borderBottomColor: theme.border,
   },
   passwordInput: {
     flex: 1,
     paddingVertical: 14,
     fontSize: 15,
-    color: '#262626',
+    color: theme.text,
     fontFamily: 'Roboto_400Regular',
   },
   showLabel: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
   },
   error: {
-    color: '#ED4956',
+    color: theme.danger,
     fontSize: 13,
     marginTop: 12,
   },
   primaryButton: {
-    backgroundColor: '#0095F6',
+    backgroundColor: theme.accent,
     borderRadius: 8,
     height: 44,
     alignItems: 'center',
@@ -380,14 +383,14 @@ const styles = {
     opacity: 0.6,
   },
   primaryLabel: {
-    color: '#FFFFFF',
+    color: theme.onAccent,
     fontWeight: '600',
     fontSize: 15,
   },
   terms: {
     fontFamily: 'Roboto_400Regular',
     fontSize: 12,
-    color: '#8E8E93',
+    color: theme.textMuted,
     textAlign: 'center',
     marginTop: 18,
     lineHeight: 17,
@@ -399,17 +402,17 @@ const styles = {
     paddingTop: 12,
     paddingBottom: 24,
     borderTopWidth: 1,
-    borderTopColor: '#DBDBDB',
+    borderTopColor: theme.border,
   },
   footerText: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 14,
   },
   footerLink: {
-    color: '#0095F6',
+    color: theme.accent,
     fontSize: 14,
     fontWeight: '600',
   },
-};
+});
 
 export default Createaccount;

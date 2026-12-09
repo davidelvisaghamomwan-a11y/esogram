@@ -12,6 +12,7 @@ import {
 import { Roboto_400Regular, Roboto_500Medium, Roboto_600SemiBold, useFonts } from '@expo-google-fonts/roboto';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { isApiConfigured, sendPasswordReset } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
@@ -23,6 +24,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
  * the reset link itself, so this screen only needs the address.
  */
 const ForgottenLogin = () => {
+  const theme = useTheme();
+  const styles = makeStyles(theme);
   const [fontsLoaded, fontError] = useFonts({
     Roboto_500Medium,
     Roboto_400Regular,
@@ -79,7 +82,7 @@ const ForgottenLogin = () => {
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
 <View style={styles.screen}>
       <View style={styles.header}>
         <Pressable onPress={() => router.replace('/')} hitSlop={10}>
@@ -102,7 +105,7 @@ const ForgottenLogin = () => {
 
         <TextInput
           placeholder={t.forgotPassword.identifierPlaceholder}
-          placeholderTextColor="#8E8E93"
+          placeholderTextColor={theme.textMuted}
           value={email}
           onChangeText={setEmail}
           keyboardType="email-address"
@@ -145,10 +148,10 @@ const ForgottenLogin = () => {
   );
 };
 
-const styles = {
+const makeStyles = (theme) => ({
   screen: {
     flex: 1,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: theme.background,
   },
   header: {
     flexDirection: 'row',
@@ -171,7 +174,7 @@ const styles = {
     height: 84,
     borderRadius: 42,
     borderWidth: 2,
-    borderColor: '#262626',
+    borderColor: theme.border,
     alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
@@ -181,7 +184,7 @@ const styles = {
     width: 20,
     height: 16,
     borderWidth: 2,
-    borderColor: '#262626',
+    borderColor: theme.border,
     borderTopLeftRadius: 10,
     borderTopRightRadius: 10,
     borderBottomWidth: 0,
@@ -191,19 +194,19 @@ const styles = {
     width: 28,
     height: 20,
     borderWidth: 2,
-    borderColor: '#262626',
+    borderColor: theme.border,
     borderRadius: 4,
   },
   title: {
     fontFamily: 'Roboto_600SemiBold',
     fontSize: 20,
-    color: '#262626',
+    color: theme.text,
     textAlign: 'center',
   },
   body: {
     fontFamily: 'Roboto_400Regular',
     fontSize: 14,
-    color: '#262626',
+    color: theme.text,
     textAlign: 'center',
     lineHeight: 20,
     marginTop: 12,
@@ -211,14 +214,14 @@ const styles = {
   },
   field: {
     borderBottomWidth: 1,
-    borderBottomColor: '#DBDBDB',
+    borderBottomColor: theme.border,
     paddingVertical: 12,
     fontSize: 15,
-    color: '#262626',
+    color: theme.text,
     fontFamily: 'Roboto_400Regular',
   },
   primaryButton: {
-    backgroundColor: '#0095F6',
+    backgroundColor: theme.accent,
     borderRadius: 8,
     height: 44,
     alignItems: 'center',
@@ -229,18 +232,18 @@ const styles = {
     opacity: 0.6,
   },
   primaryLabel: {
-    color: '#FFFFFF',
+    color: theme.onAccent,
     fontWeight: '600',
     fontSize: 15,
   },
   error: {
-    color: '#ED4956',
+    color: theme.danger,
     fontSize: 13,
     marginTop: 12,
     textAlign: 'center',
   },
   notice: {
-    color: '#262626',
+    color: theme.text,
     fontSize: 13,
     marginTop: 12,
     textAlign: 'center',
@@ -256,15 +259,15 @@ const styles = {
   orLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#DBDBDB',
+    backgroundColor: theme.border,
   },
   orText: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
   },
   link: {
-    color: '#0095F6',
+    color: theme.accent,
     fontSize: 14,
     fontWeight: '600',
     textAlign: 'center',
@@ -272,6 +275,6 @@ const styles = {
   backRow: {
     marginTop: 26,
   },
-};
+});
 
 export default ForgottenLogin;

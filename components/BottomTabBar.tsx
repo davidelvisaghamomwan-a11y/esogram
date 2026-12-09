@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePathname, useRouter } from 'expo-router';
 import { Icon, type IconName } from '@/components/Icon';
 import { fetchSessionUser } from '@/lib/api';
 import { toImageSource, type MediaSource } from '@/lib/feed';
+import { useTheme } from '@/lib/theme';
+import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 
 type TabRoute = '/home' | '/search' | '/upload' | '/explore' | '/profile';
 
@@ -23,13 +24,11 @@ const TABS: Tab[] = [
   { key: 'profile', route: '/profile', icon: 'home', activeIcon: 'home' },
 ];
 
-const ACTIVE = '#FFFFFF';
-const IDLE = '#8E8E8E';
-
 export function BottomTabBar() {
   const router = useRouter();
   const pathname = usePathname();
-  const insets = useSafeAreaInsets();
+  const theme = useTheme();
+  const { safeBottom } = useLayout();
   const [avatar, setAvatar] = useState<MediaSource | null>(null);
 
   // The avatar comes from the signed-in profile, never from a bundled photo.
@@ -48,7 +47,16 @@ export function BottomTabBar() {
   const avatarSource = toImageSource(avatar);
 
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+    <View
+      style={[
+        styles.bar,
+        {
+          backgroundColor: theme.surface,
+          borderTopColor: theme.border,
+          // Stay above the gesture bar on every phone.
+          paddingBottom: Math.max(safeBottom, 10),
+        },
+      ]}>
       {TABS.map((tab) => {
         // /home is active for /home only; the other tabs match their own route.
         const active = pathname === tab.route;
@@ -63,12 +71,22 @@ export function BottomTabBar() {
               {avatarSource ? (
                 <Image
                   source={avatarSource}
-                  style={[styles.profileAvatar, active ? styles.profileAvatarActive : null]}
+                  style={[
+                    styles.profileAvatar,
+                    { borderColor: active ? theme.text : theme.textMuted },
+                    active ? styles.profileAvatarActive : null,
+                  ]}
                 />
               ) : (
                 <View
-                  style={[styles.profileFallback, active ? styles.profileAvatarActive : null]}>
-                  <Text style={styles.profileInitial}>?</Text>
+                  style={[
+                    styles.profileFallback,
+                    {
+                      backgroundColor: theme.skeleton,
+                      borderColor: active ? theme.text : theme.textMuted,
+                    },
+                  ]}>
+                  <Text style={[styles.profileInitial, { color: theme.textMuted }]}>?</Text>
                 </View>
               )}
             </Pressable>
@@ -81,7 +99,11 @@ export function BottomTabBar() {
             onPress={() => router.navigate(tab.route)}
             accessibilityRole="button"
             accessibilityLabel={tab.key}>
-            <Icon name={active ? tab.activeIcon : tab.icon} size={25} color={active ? ACTIVE : IDLE} />
+            <Icon
+              name={active ? tab.activeIcon : tab.icon}
+              size={25}
+              color={active ? theme.text : theme.textMuted}
+            />
           </Pressable>
         );
       })}
@@ -93,13 +115,12 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#000000',
-    borderTopWidth: 1,
-    borderTopColor: '#262626',
-    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 6,
   },
   tab: {
     flex: 1,
+    minHeight: TOUCH_TARGET,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -108,24 +129,19 @@ const styles = StyleSheet.create({
     height: 28,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#8E8E8E',
   },
   profileAvatarActive: {
     borderWidth: 2,
-    borderColor: '#FFFFFF',
   },
   profileFallback: {
     width: 28,
     height: 28,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#8E8E8E',
-    backgroundColor: '#1A1A1A',
     alignItems: 'center',
     justifyContent: 'center',
   },
   profileInitial: {
-    color: '#8E8E8E',
     fontSize: 13,
     fontWeight: '700',
   },

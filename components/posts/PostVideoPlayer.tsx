@@ -5,6 +5,7 @@ import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
 import { toImageSource, type MediaSource } from '@/lib/feed';
+import { useTheme } from '@/lib/theme';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -12,7 +13,9 @@ type Props = {
   source: VideoSource;
   /** Still frame shown before the first video frame is ready. */
   poster?: MediaSource | null;
-  size: number;
+  /** Width of the media column; the height keeps the video's own ratio. */
+  width: number;
+  height: number;
   /** True while this slide is on screen and its post is visible. */
   active: boolean;
   labels: Labels;
@@ -23,7 +26,16 @@ type Props = {
  * One feed video: muted, looping, plays only when in view. A tap pauses it,
  * a double tap likes the post, and the corner button toggles the sound.
  */
-export function PostVideoPlayer({ source, poster, size, active, labels, onDoubleTapLike }: Props) {
+export function PostVideoPlayer({
+  source,
+  poster,
+  width,
+  height,
+  active,
+  labels,
+  onDoubleTapLike,
+}: Props) {
+  const theme = useTheme();
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = true;
@@ -56,11 +68,11 @@ export function PostVideoPlayer({ source, poster, size, active, labels, onDouble
   };
 
   return (
-    <View style={{ width: size, height: size }}>
+    <View style={{ width, height }}>
       {poster ? (
         <Image
           source={toImageSource(poster)}
-          style={[styles.poster, { width: size, height: size }]}
+          style={[styles.poster, { width, height, backgroundColor: theme.skeleton }]}
           resizeMode="cover"
         />
       ) : null}
@@ -70,7 +82,7 @@ export function PostVideoPlayer({ source, poster, size, active, labels, onDouble
         accessibilityLabel={isPlaying ? labels.pause : labels.play}>
         <VideoView
           player={player}
-          style={{ width: size, height: size }}
+          style={{ width, height }}
           contentFit="cover"
           nativeControls={false}
           allowsFullscreen={false}
@@ -105,7 +117,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: 0,
-    backgroundColor: '#1A1A1A',
   },
   centered: {
     ...StyleSheet.absoluteFillObject,

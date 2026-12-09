@@ -1,0 +1,140 @@
+/**
+ * Light and dark theme tokens.
+ *
+ * One provider reads the phone's appearance (`useColorScheme`, which needs
+ * `userInterfaceStyle: "automatic"` in app.json) and follows it in real time.
+ * A manual Light / Dark / System choice is stored on the device, so the app
+ * reopens with the same look.
+ *
+ * Every screen and component takes colours from `useTheme()`. Do not put a hex
+ * value in a screen: the two palettes below are the only colour source.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useColorScheme } from 'react-native';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export type ThemeColors = {
+  /** True when the dark palette is active. */
+  isDark: boolean;
+  /** Screen background. */
+  background: string;
+  /** Cards, sheets and secondary surfaces. */
+  surface: string;
+  /** Modals and anything that must sit above `surface`. */
+  elevated: string;
+  /** Hairline dividers and outlines. */
+  border: string;
+  /** Primary text and icons. */
+  text: string;
+  /** Secondary text, timestamps and captions. */
+  textMuted: string;
+  /** Links, buttons and the active tab. */
+  accent: string;
+  /** Text on top of `accent`. */
+  onAccent: string;
+  /** Destructive actions (delete, errors). */
+  danger: string;
+  /** Message and sheet backdrop. */
+  scrim: string;
+  /** Loading placeholders. */
+  skeleton: string;
+  /** Text field background. */
+  input: string;
+};
+
+const LIGHT: ThemeColors = {
+  isDark: false,
+  background: '#FFFFFF',
+  surface: '#FAFAFA',
+  elevated: '#FFFFFF',
+  border: '#DBDBDB',
+  text: '#121212',
+  textMuted: '#737373',
+  accent: '#1877F2',
+  onAccent: '#FFFFFF',
+  danger: '#ED4956',
+  scrim: 'rgba(0, 0, 0, 0.45)',
+  skeleton: '#EFEFEF',
+  input: '#FAFAFA',
+};
+
+const DARK: ThemeColors = {
+  isDark: true,
+  background: '#000000',
+  surface: '#121212',
+  elevated: '#1E1E1E',
+  border: '#262626',
+  text: '#FFFFFF',
+  textMuted: '#A8A8A8',
+  accent: '#0095F6',
+  onAccent: '#FFFFFF',
+  danger: '#FF453A',
+  scrim: 'rgba(0, 0, 0, 0.65)',
+  skeleton: '#1E1E1E',
+  input: '#121212',
+};
+
+const STORAGE_KEY = 'esogram.themeMode';
+
+type ThemeContextValue = ThemeColors & {
+  mode: ThemeMode;
+  setMode: (mode: ThemeMode) => void;
+  palette: Record<ThemeMode, ThemeColors>;
+};
+
+const ThemeContext = createContext<ThemeContextValue | null>(null);
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const system = useColorScheme();
+  const [mode, setModeState] = useState<ThemeMode>('system');
+
+  useEffect(() => {
+    let alive = true;
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((stored) => {
+        if (alive && (stored === 'light' || stored === 'dark' || stored === 'system')) {
+          setModeState(stored);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const setMode = useCallback((next: ThemeMode) => {
+    setModeState(next);
+    AsyncStorage.setItem(STORAGE_KEY, next).catch(() => {});
+  }, []);
+
+  const resolved = mode === 'system' ? (system === 'dark' ? 'dark' : 'light') : mode;
+  const colors = resolved === 'dark' ? DARK : LIGHT;
+
+  const value = useMemo<ThemeContextValue>(
+    () => ({ ...colors, mode, setMode, palette: { light: LIGHT, dark: DARK, system: colors } }),
+    [colors, mode, setMode]
+  );
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+/** The active palette plus the manual mode setter. */
+export function useTheme(): ThemeContextValue {
+  const value = useContext(ThemeContext);
+  if (!value) {
+    // Screens mounted outside the provider (tests, a modal root) still get a
+    // palette instead of a crash.
+    return { ...LIGHT, mode: 'system', setMode: () => {}, palette: { light: LIGHT, dark: DARK, system: LIGHT } };
+  }
+  return value;
+}

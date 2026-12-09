@@ -1,6 +1,6 @@
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Icon } from '@/components/Icon';
-import { LIKED, TEXT } from './theme';
+import { useTheme } from '@/lib/theme';
 
 type Props = {
   liked: boolean;
@@ -13,39 +13,45 @@ type Props = {
 
 /** Heart, comment and share on the left; bookmark on the right. */
 export function PostActionBar({ liked, saved, onLike, onComment, onShare, onSave }: Props) {
+  const theme = useTheme();
+
   return (
     <View style={styles.actions}>
-      <TouchableOpacity
+      <Pressable
         onPress={onLike}
-        hitSlop={8}
+        style={styles.action}
         accessibilityRole="button"
         accessibilityLabel="Like"
         accessibilityState={{ selected: liked }}>
-        <Icon name={liked ? 'heart-filled' : 'heart'} size={26} color={liked ? LIKED : TEXT} />
-      </TouchableOpacity>
-      <TouchableOpacity
+        <Icon
+          name={liked ? 'heart-filled' : 'heart'}
+          size={26}
+          color={liked ? theme.danger : theme.text}
+        />
+      </Pressable>
+      <Pressable
         onPress={onComment}
-        hitSlop={8}
+        style={styles.action}
         accessibilityRole="button"
         accessibilityLabel="Comments">
-        <Icon name="comment" size={24} color={TEXT} />
-      </TouchableOpacity>
-      <TouchableOpacity
+        <Icon name="comment" size={24} color={theme.text} />
+      </Pressable>
+      <Pressable
         onPress={onShare}
-        hitSlop={8}
+        style={styles.action}
         accessibilityRole="button"
         accessibilityLabel="Share">
-        <Icon name="share" size={24} color={TEXT} />
-      </TouchableOpacity>
+        <Icon name="share" size={24} color={theme.text} />
+      </Pressable>
       <View style={styles.spacer} />
-      <TouchableOpacity
+      <Pressable
         onPress={onSave}
-        hitSlop={8}
+        style={styles.action}
         accessibilityRole="button"
         accessibilityLabel="Save"
         accessibilityState={{ selected: saved }}>
-        <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={24} color={TEXT} />
-      </TouchableOpacity>
+        <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={24} color={theme.text} />
+      </Pressable>
     </View>
   );
 }
@@ -54,10 +60,16 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 18,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 6,
+    paddingLeft: 6,
+    paddingRight: 6,
+    paddingTop: 2,
+  },
+  // Each icon sits in a 48 x 48 target so small screens are not a miss-tap.
+  action: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   spacer: {
     flex: 1,

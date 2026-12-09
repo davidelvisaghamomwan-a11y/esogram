@@ -3,15 +3,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { ApiError, fetchProfile, fetchUserPosts, setFollowing, signOut } from '@/lib/api';
-import { toImageSource } from '@/lib/feed';
+import { Avatar } from '@/components/Avatar';
 import { PostGrid } from '@/components/PostGrid';
 
 function Stat({ value, label }) {
+  const theme = useTheme();
   return (
     <View style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={[styles.statValue, { color: theme.text }]}>{value}</Text>
+      <Text style={[styles.statLabel, { color: theme.textMuted }]}>{label}</Text>
     </View>
   );
 }
@@ -20,6 +23,8 @@ export default function ProfileScreen() {
   const params = useLocalSearchParams();
   const router = useRouter();
   const { t } = useLanguage();
+  const theme = useTheme();
+  const { gutter } = useLayout();
   const username = typeof params.user === 'string' ? params.user : undefined;
 
   const [profile, setProfile] = useState(null);
@@ -79,21 +84,32 @@ export default function ProfileScreen() {
 
   const header = (
     <View>
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
+      <View style={[styles.header, { paddingHorizontal: gutter }]}>
+        <Pressable
+          onPress={() => router.back()}
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel="Back">
           <Image
             source={require('@/assets/images/arrow-left.png')}
-            style={styles.headerIcon}
+            style={[styles.headerIcon, { tintColor: theme.text }]}
           />
         </Pressable>
-        <Text style={styles.headerTitle}>{profile ? profile.username : ''}</Text>
-        <Image source={require('@/assets/images/dots.png')} style={styles.headerIcon} />
+        <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
+          {profile ? profile.username : ''}
+        </Text>
+        <Pressable style={styles.iconButton} accessibilityRole="button" accessibilityLabel="More">
+          <Image
+            source={require('@/assets/images/dots.png')}
+            style={[styles.headerIcon, { tintColor: theme.text }]}
+          />
+        </Pressable>
       </View>
 
       {profile ? (
-        <View style={styles.body}>
+        <View style={[styles.body, { paddingHorizontal: gutter }]}>
           <View style={styles.identityRow}>
-            <Image source={toImageSource(profile.avatar)} style={styles.avatar} />
+            <Avatar source={profile.avatar} name={profile.username} size={86} />
             <View style={styles.statsRow}>
               <Stat value={profile.posts} label={t.profile.posts} />
               <Stat value={followers} label={t.profile.followers} />
@@ -101,9 +117,13 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          <Text style={styles.displayName}>{profile.displayName}</Text>
-          {profile.bio ? <Text style={styles.bio}>{profile.bio}</Text> : null}
-          {profile.website ? <Text style={styles.website}>{profile.website}</Text> : null}
+          <Text style={[styles.displayName, { color: theme.text }]}>{profile.displayName}</Text>
+          {profile.bio ? (
+            <Text style={[styles.bio, { color: theme.text }]}>{profile.bio}</Text>
+          ) : null}
+          {profile.website ? (
+            <Text style={[styles.website, { color: theme.accent }]}>{profile.website}</Text>
+          ) : null}
 
           <View style={styles.actions}>
             <Pressable
@@ -111,12 +131,18 @@ export default function ProfileScreen() {
               accessibilityRole="button"
               style={[
                 styles.button,
-                isFollowing && !profile.isMe ? styles.secondaryButton : styles.primaryButton,
+                {
+                  backgroundColor:
+                    isFollowing && !profile.isMe ? theme.surface : theme.accent,
+                  borderColor: isFollowing && !profile.isMe ? theme.border : theme.accent,
+                },
               ]}>
               <Text
-                style={
-                  isFollowing && !profile.isMe ? styles.secondaryLabel : styles.primaryLabel
-                }>
+                style={[
+                  styles.buttonLabel,
+                  { color: isFollowing && !profile.isMe ? theme.text : theme.onAccent },
+                ]}
+                numberOfLines={1}>
                 {profile.isMe
                   ? t.profile.edit
                   : isFollowing
@@ -124,8 +150,15 @@ export default function ProfileScreen() {
                     : t.profile.follow}
               </Text>
             </Pressable>
-            <Pressable style={[styles.button, styles.secondaryButton]}>
-              <Text style={styles.secondaryLabel}>{t.profile.message}</Text>
+            <Pressable
+              style={[
+                styles.button,
+                styles.secondaryButton,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}>
+              <Text style={[styles.buttonLabel, { color: theme.text }]} numberOfLines={1}>
+                {t.profile.message}
+              </Text>
             </Pressable>
           </View>
 
@@ -133,14 +166,59 @@ export default function ProfileScreen() {
             <Pressable
               onPress={handleSignOut}
               accessibilityRole="button"
-              style={[styles.button, styles.secondaryButton, styles.signOutButton]}>
-              <Text style={styles.secondaryLabel}>{t.profile.signOut}</Text>
+              style={[
+                styles.button,
+                styles.signOutButton,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}>
+              <Text style={[styles.buttonLabel, { color: theme.danger }]}>
+                {t.profile.signOut}
+              </Text>
             </Pressable>
           ) : null}
 
-          <View style={styles.tabs}>
-            <Text style={styles.tabActive}>{t.profile.posts}</Text>
-            <Text style={styles.tab}>{t.profile.saved}</Text>
+          {profile.isMe ? (
+            <View
+              style={[
+                styles.appearance,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}>
+              <Text style={[styles.appearanceLabel, { color: theme.textMuted }]}>
+                {t.profile.appearance}
+              </Text>
+              <View style={styles.segments}>
+                {['system', 'light', 'dark'].map((mode) => {
+                  const selected = theme.mode === mode;
+                  return (
+                    <Pressable
+                      key={mode}
+                      onPress={() => theme.setMode(mode)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      style={[
+                        styles.segment,
+                        { backgroundColor: selected ? theme.accent : theme.elevated },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.segmentLabel,
+                          { color: selected ? theme.onAccent : theme.text },
+                        ]}
+                        numberOfLines={1}>
+                        {t.profile[mode]}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          <View style={[styles.tabs, { borderTopColor: theme.border }]}>
+            <Text style={[styles.tabActive, { color: theme.text, borderBottomColor: theme.text }]}>
+              {t.profile.posts}
+            </Text>
+            <Text style={[styles.tab, { color: theme.textMuted }]}>{t.profile.saved}</Text>
           </View>
         </View>
       ) : null}
@@ -148,8 +226,7 @@ export default function ProfileScreen() {
   );
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
-<View style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <PostGrid
         tiles={posts}
         header={header}
@@ -157,26 +234,29 @@ export default function ProfileScreen() {
           router.push(`/comments?postId=${encodeURIComponent(tile.id)}`)
         }
         empty={
-          loading ? <ActivityIndicator style={styles.loading} color="#1877F2" /> : null
+          loading ? <ActivityIndicator style={styles.loading} color={theme.textMuted} /> : null
         }
       />
-    </View>
-</SafeAreaView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#ffffff',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 8,
-    paddingBottom: 10,
-    paddingHorizontal: 14,
+    paddingTop: 4,
+    paddingBottom: 6,
+    gap: 6,
+  },
+  iconButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerIcon: {
     width: 22,
@@ -184,21 +264,17 @@ const styles = StyleSheet.create({
     resizeMode: 'contain',
   },
   headerTitle: {
+    flex: 1,
+    textAlign: 'center',
     fontSize: 16,
     fontWeight: '700',
   },
   body: {
-    paddingHorizontal: 16,
+    paddingBottom: 4,
   },
   identityRow: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  avatar: {
-    width: 86,
-    height: 86,
-    borderRadius: 43,
-    backgroundColor: '#f2f2f2',
   },
   statsRow: {
     flex: 1,
@@ -207,6 +283,8 @@ const styles = StyleSheet.create({
   },
   stat: {
     alignItems: 'center',
+    flexShrink: 1,
+    paddingHorizontal: 4,
   },
   statValue: {
     fontSize: 17,
@@ -214,7 +292,7 @@ const styles = StyleSheet.create({
   },
   statLabel: {
     fontSize: 12,
-    color: '#666666',
+    textAlign: 'center',
   },
   displayName: {
     marginTop: 10,
@@ -224,62 +302,80 @@ const styles = StyleSheet.create({
   bio: {
     marginTop: 2,
     fontSize: 13,
-    color: '#262626',
   },
   website: {
     marginTop: 2,
     fontSize: 13,
-    color: '#1877F2',
   },
   actions: {
     flexDirection: 'row',
     marginTop: 12,
     gap: 8,
+    flexWrap: 'wrap',
   },
   button: {
     flex: 1,
-    borderRadius: 6,
-    paddingVertical: 7,
+    minWidth: 120,
+    minHeight: 44,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  primaryButton: {
-    backgroundColor: '#1877F2',
-  },
-  primaryLabel: {
-    color: '#ffffff',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  secondaryButton: {
-    backgroundColor: '#efefef',
-  },
-  secondaryLabel: {
-    color: '#262626',
-    fontWeight: '700',
-    fontSize: 13,
-  },
+  secondaryButton: {},
   signOutButton: {
     marginTop: 8,
+    flexBasis: '100%',
+  },
+  buttonLabel: {
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  appearance: {
+    marginTop: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 10,
+    padding: 10,
+  },
+  appearanceLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  segments: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  segment: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  segmentLabel: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   tabs: {
     flexDirection: 'row',
     justifyContent: 'space-around',
-    marginTop: 16,
+    marginTop: 14,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#dbdbdb',
-    paddingTop: 10,
   },
   tabActive: {
     fontWeight: '700',
     fontSize: 13,
     borderBottomWidth: 1,
-    borderBottomColor: '#262626',
-    paddingBottom: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
   },
   tab: {
     fontSize: 13,
-    color: '#8e8e8e',
-    paddingBottom: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
   },
   loading: {
     marginTop: 40,

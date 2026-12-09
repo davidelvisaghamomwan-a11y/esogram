@@ -1,13 +1,8 @@
 import type { ReactElement } from 'react';
-import {
-  FlatList,
-  Image,
-  Pressable,
-  RefreshControl,
-  useWindowDimensions,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FlatList, Image, Pressable, RefreshControl, StyleSheet } from 'react-native';
 import { toImageSource, type MediaSource } from '@/lib/feed';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 
 /** What every grid in the app renders: a post id and one image. */
 export type GridTile = {
@@ -26,7 +21,8 @@ type PostGridProps = {
 
 /**
  * Three-column post grid shared by the profile, Explore and Search screens so
- * they cannot drift apart.
+ * they cannot drift apart. Squares are a share of the width, never a fixed
+ * pixel size, so they fit a 320-pixel phone and a tablet alike.
  */
 export function PostGrid({
   tiles,
@@ -36,36 +32,57 @@ export function PostGrid({
   refreshing = false,
   onRefresh,
 }: PostGridProps) {
-  const { width } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const columns = 3;
-  const size = Math.max(1, Math.floor(width / columns) - 2);
+  const theme = useTheme();
+  const { width, contentMax, safeBottom } = useLayout();
+  const columns = width >= 900 ? 5 : width >= 600 ? 4 : 3;
+  const available = Math.min(width, contentMax) - 2;
+  const size = Math.max(1, Math.floor(available / columns) - 2);
 
   return (
     <FlatList
       data={tiles}
       keyExtractor={(item) => item.id}
       numColumns={columns}
+      key={`grid-${columns}`}
       ListHeaderComponent={header}
       ListEmptyComponent={empty}
       showsVerticalScrollIndicator={false}
       refreshControl={
-        onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined
+        onRefresh ? (
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.textMuted}
+          />
+        ) : undefined
       }
+      columnWrapperStyle={styles.row}
       renderItem={({ item }) => (
         <Pressable
           onPress={() => onPressTile(item)}
           accessibilityRole="button"
-          accessibilityLabel={`Post ${item.id}`}>
+          accessibilityLabel={`Post ${item.id}`}
+          style={({ pressed }) => [{ opacity: pressed ? 0.85 : 1 }]}>
           <Image
             source={toImageSource(item.image)}
-            style={{ width: size, height: size, margin: 1 }}
+            style={{ width: size, height: size, backgroundColor: theme.skeleton }}
           />
         </Pressable>
       )}
-      style={{ flex: 1 }}
-      // Keep the last row above the phone navigation bar.
-      contentContainerStyle={{ paddingBottom: 24 + insets.bottom }}
+      style={{ flex: 1, backgroundColor: theme.background }}
+      contentContainerStyle={[
+        { paddingBottom: 24 + safeBottom, width: '100%', maxWidth: contentMax, alignSelf: 'center' },
+      ]}
     />
   );
 }
+
+const styles = StyleSheet.create({
+  row: {
+    gap: 2,
+    paddingHorizontal: 1,
+  },
+  emptyWrap: {
+    flexGrow: 1,
+  },
+});

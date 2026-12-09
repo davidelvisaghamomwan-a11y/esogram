@@ -58,6 +58,11 @@ need to be asked again. Record what was learned (not copied) in the commit messa
 6. Mocks live only in `lib/mocks.ts`; production modules must not embed fake responses.
 7. Every new backend dependency gets a line in `docs/api-contract.md`.
 8. Verify with `npx tsc --noEmit` and `npm run lint` before calling work done.
+9. Colours come from `lib/theme.tsx` and sizes from `lib/layout.ts`. Screens follow the
+   phone's light/dark setting (and the manual Light / Dark / System choice on the profile).
+   No screen keeps its own hex colours, fixed card widths or fixed text-block heights: use
+   a token, a share of the width, `aspectRatio` and `minHeight`. Touch targets are 48.
+   The status bar icon colour follows the active theme from `app/_layout.tsx`.
 
 ## Local development
 

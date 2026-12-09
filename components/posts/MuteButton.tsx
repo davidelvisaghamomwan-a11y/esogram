@@ -12,7 +12,6 @@ export function MuteButton({ muted, onPress, label }: Props) {
   return (
     <Pressable
       onPress={onPress}
-      hitSlop={10}
       accessibilityRole="button"
       accessibilityLabel={label}
       style={styles.wrap}>
@@ -24,10 +23,15 @@ export function MuteButton({ muted, onPress, label }: Props) {
 }
 
 const styles = StyleSheet.create({
+  // A 48 x 48 target around the small circle, so the corner stays easy to hit.
   wrap: {
     position: 'absolute',
-    right: 10,
-    bottom: 10,
+    right: 0,
+    bottom: 0,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   circle: {
     width: 30,

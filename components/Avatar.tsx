@@ -1,5 +1,6 @@
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { toImageSource, type MediaSource } from '@/lib/feed';
+import { useTheme } from '@/lib/theme';
 
 type Props = {
   /** Avatar URL or bundled asset. Empty shows the initial instead. */
@@ -18,12 +19,13 @@ type Props = {
  * is ever used in its place.
  */
 export function Avatar({ source, name, size = 32, style }: Props) {
+  const theme = useTheme();
   const image = toImageSource(source);
   const frame = {
     width: size,
     height: size,
     borderRadius: size / 2,
-    backgroundColor: '#2A2A2A',
+    backgroundColor: theme.skeleton,
   };
 
   if (image) {
@@ -32,7 +34,7 @@ export function Avatar({ source, name, size = 32, style }: Props) {
 
   return (
     <View style={[frame, styles.initialWrap, style]}>
-      <Text style={[styles.initial, { fontSize: Math.round(size * 0.42) }]}>
+      <Text style={[styles.initial, { color: theme.textMuted, fontSize: Math.round(size * 0.42) }]}>
         {(name ?? '?').slice(0, 1).toUpperCase()}
       </Text>
     </View>
@@ -45,7 +47,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   initial: {
-    color: '#A8A8A8',
     fontWeight: '700',
   },
 });

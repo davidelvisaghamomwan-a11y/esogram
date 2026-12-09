@@ -14,6 +14,8 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { createComment, fetchComments, fetchSessionUser } from '@/lib/api';
 import { Avatar } from '@/components/Avatar';
 import { daysSince } from '@/lib/feed';
@@ -27,6 +29,8 @@ export default function CommentsScreen() {
   const params = useLocalSearchParams();
   const router = useRouter();
   const { t } = useLanguage();
+  const theme = useTheme();
+  const { contentMax, safeBottom } = useLayout();
   const postId = typeof params.postId === 'string' ? params.postId : '';
 
   const [comments, setComments] = useState([]);
@@ -74,83 +78,118 @@ export default function CommentsScreen() {
   }, [draft, postId, sending]);
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
-<KeyboardAvoidingView
-      style={styles.screen}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} hitSlop={10}>
-          <Image
-            source={require('@/assets/images/arrow-left.png')}
-            style={styles.headerIcon}
-          />
-        </Pressable>
-        <Text style={styles.headerTitle}>{t.comments.title}</Text>
-        <View style={styles.headerIcon} />
-      </View>
-
-      <FlatList
-        data={comments}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.list}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
-          loading ? (
-            <ActivityIndicator style={styles.loading} color="#1877F2" />
-          ) : (
-            <Text style={styles.empty}>{t.comments.empty}</Text>
-          )
-        }
-        renderItem={({ item }) => (
-          <View style={styles.comment}>
-            <Avatar name={item.username} style={styles.avatar} />
-            <View style={styles.commentBody}>
-              <Text style={styles.commentText}>
-                <Text style={styles.commentUser}>{item.username} </Text>
-                {item.text}
-              </Text>
-              <Text style={styles.commentMeta}>{ageLabel(item)}</Text>
-            </View>
-          </View>
-        )}
-      />
-
-      <View style={styles.composer}>
-        <Avatar source={me?.avatar} name={me?.username} style={styles.composerAvatar} />
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={t.comments.placeholder}
-          placeholderTextColor="#8e8e8e"
-          style={styles.input}
-          onSubmitEditing={handleSend}
-          returnKeyType="send"
-        />
-        <Pressable onPress={handleSend} hitSlop={8} disabled={!draft.trim() || sending}>
-          <Text style={[styles.send, (!draft.trim() || sending) && styles.sendDisabled]}>
-            {t.comments.post}
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={[styles.header, { borderBottomColor: theme.border }]}>
+          <Pressable
+            onPress={() => router.back()}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back">
+            <Image
+              source={require('@/assets/images/arrow-left.png')}
+              style={[styles.headerIcon, { tintColor: theme.text }]}
+            />
+          </Pressable>
+          <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
+            {t.comments.title}
           </Text>
-        </Pressable>
-      </View>
-    </KeyboardAvoidingView>
-</SafeAreaView>
+          <View style={styles.iconButton} />
+        </View>
+
+        <FlatList
+          data={comments}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={[
+            styles.list,
+            { width: '100%', maxWidth: contentMax, alignSelf: 'center' },
+          ]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            loading ? (
+              <ActivityIndicator style={styles.loading} color={theme.textMuted} />
+            ) : (
+              <Text style={[styles.empty, { color: theme.textMuted }]}>{t.comments.empty}</Text>
+            )
+          }
+          renderItem={({ item }) => (
+            <View style={styles.comment}>
+              <Avatar name={item.username} size={34} />
+              <View style={styles.commentBody}>
+                <Text style={[styles.commentText, { color: theme.text }]}>
+                  <Text style={styles.commentUser}>{item.username} </Text>
+                  {item.text}
+                </Text>
+                <Text style={[styles.commentMeta, { color: theme.textMuted }]}>
+                  {ageLabel(item)}
+                </Text>
+              </View>
+            </View>
+          )}
+        />
+
+        <View
+          style={[
+            styles.composer,
+            {
+              borderTopColor: theme.border,
+              backgroundColor: theme.background,
+              // Keep the input above the home indicator and the keyboard.
+              paddingBottom: Math.max(safeBottom, 10),
+              maxWidth: contentMax,
+              alignSelf: 'center',
+              width: '100%',
+            },
+          ]}>
+          <Avatar source={me?.avatar} name={me?.username} size={32} />
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={t.comments.placeholder}
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { color: theme.text }]}
+            onSubmitEditing={handleSend}
+            returnKeyType="send"
+          />
+          <Pressable
+            onPress={handleSend}
+            disabled={!draft.trim() || sending}
+            style={styles.sendButton}
+            accessibilityRole="button">
+            <Text
+              style={[
+                styles.send,
+                { color: draft.trim() && !sending ? theme.accent : theme.textMuted },
+              ]}>
+              {t.comments.post}
+            </Text>
+          </Pressable>
+        </View>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#ffffff',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
-    paddingBottom: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: 4,
+    paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#dbdbdb',
+  },
+  iconButton: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerIcon: {
     width: 22,
@@ -158,22 +197,19 @@ const styles = StyleSheet.create({
     resizeMode: 'contain',
   },
   headerTitle: {
+    flex: 1,
+    textAlign: 'center',
     fontSize: 16,
     fontWeight: '700',
   },
   list: {
     padding: 14,
     paddingBottom: 24,
+    flexGrow: 1,
   },
   comment: {
     flexDirection: 'row',
     marginBottom: 16,
-  },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#f2f2f2',
   },
   commentBody: {
     flex: 1,
@@ -181,7 +217,6 @@ const styles = StyleSheet.create({
   },
   commentText: {
     fontSize: 13,
-    color: '#000000',
   },
   commentUser: {
     fontWeight: '700',
@@ -189,7 +224,6 @@ const styles = StyleSheet.create({
   commentMeta: {
     marginTop: 3,
     fontSize: 11,
-    color: '#8e8e8e',
   },
   loading: {
     marginTop: 40,
@@ -197,34 +231,31 @@ const styles = StyleSheet.create({
   empty: {
     marginTop: 40,
     textAlign: 'center',
-    color: '#8e8e8e',
+    paddingHorizontal: 24,
   },
   composer: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    paddingBottom: 24,
+    paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#dbdbdb',
-  },
-  composerAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#f2f2f2',
+    gap: 8,
   },
   input: {
     flex: 1,
-    marginHorizontal: 10,
-    fontSize: 13,
+    minHeight: 44,
+    maxHeight: 120,
+    fontSize: 14,
+    paddingVertical: 8,
+  },
+  sendButton: {
+    minWidth: 48,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   send: {
-    color: '#1877F2',
     fontWeight: '700',
     fontSize: 13,
-  },
-  sendDisabled: {
-    color: '#a8c9f5',
   },
 });

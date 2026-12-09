@@ -14,6 +14,7 @@ import {
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
+import { useTheme } from '@/lib/theme';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import {
@@ -33,6 +34,8 @@ import { GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFirebaseConfigured, i
 WebBrowser.maybeCompleteAuthSession();
 
 export default function App() {
+  const theme = useTheme();
+  const styles = makeStyles(theme);
   const router = useRouter();
   const { t } = useLanguage();
 
@@ -278,7 +281,7 @@ export default function App() {
         <View style={styles.field}>
           <TextInput
             placeholder={t.login.username}
-            placeholderTextColor="#8E8E93"
+            placeholderTextColor={theme.textMuted}
             value={identifier}
             onChangeText={setIdentifier}
             keyboardType="email-address"
@@ -291,7 +294,7 @@ export default function App() {
         <View style={styles.field}>
           <TextInput
             placeholder={t.login.password}
-            placeholderTextColor="#8E8E93"
+            placeholderTextColor={theme.textMuted}
             value={password}
             onChangeText={setPassword}
             secureTextEntry={!showPassword}
@@ -316,7 +319,7 @@ export default function App() {
             <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
             <TextInput
               placeholder="Full name (required)"
-              placeholderTextColor="#8E8E93"
+              placeholderTextColor={theme.textMuted}
               value={profileFullName}
               onChangeText={setProfileFullName}
               autoCapitalize="words"
@@ -324,7 +327,7 @@ export default function App() {
             />
             <TextInput
               placeholder={t.createAccount.usernamePlaceholder}
-              placeholderTextColor="#8E8E93"
+              placeholderTextColor={theme.textMuted}
               value={oldUsername}
               onChangeText={setOldUsername}
               autoCapitalize="none"
@@ -413,10 +416,11 @@ export default function App() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (theme: ReturnType<typeof useTheme>) =>
+  StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#FAFAFA',
+    backgroundColor: theme.background,
   },
   languageBar: {
     alignItems: 'center',
@@ -438,29 +442,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.elevated,
     borderWidth: 1,
-    borderColor: '#DBDBDB',
+    borderColor: theme.border,
     borderRadius: 8,
     paddingHorizontal: 14,
-    height: 48,
+    minHeight: 48,
     marginBottom: 12,
   },
   fieldInput: {
     flex: 1,
     height: '100%',
     fontSize: 15,
-    color: '#262626',
+    color: theme.text,
   },
   error: {
-    color: '#ED4956',
+    color: theme.danger,
     fontSize: 13,
     marginBottom: 10,
   },
   loginButton: {
-    backgroundColor: '#0095F6',
+    backgroundColor: theme.accent,
     borderRadius: 8,
-    height: 46,
+    minHeight: 46,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
@@ -469,7 +473,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   loginLabel: {
-    color: '#FFFFFF',
+    color: theme.onAccent,
     fontWeight: '600',
     fontSize: 15,
   },
@@ -479,37 +483,37 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   forgotLabel: {
-    color: '#262626',
+    color: theme.text,
     fontSize: 14,
     fontWeight: '500',
   },
   linkPanel: {
     borderWidth: 1,
-    borderColor: '#DBDBDB',
+    borderColor: theme.border,
     borderRadius: 8,
     padding: 14,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.elevated,
     marginTop: 4,
     marginBottom: 4,
     gap: 10,
   },
   linkNotice: {
     fontSize: 13,
-    color: '#262626',
+    color: theme.text,
     lineHeight: 18,
   },
   linkInput: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.elevated,
     borderWidth: 1,
-    borderColor: '#DBDBDB',
+    borderColor: theme.border,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 15,
-    color: '#262626',
+    color: theme.text,
   },
   showLabel: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -523,20 +527,20 @@ const styles = StyleSheet.create({
   orLine: {
     flex: 1,
     height: 1,
-    backgroundColor: '#DBDBDB',
+    backgroundColor: theme.border,
   },
   orText: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
   },
   googleRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-    paddingVertical: 12, marginBottom: 8, backgroundColor: '#FFFFFF', borderWidth: 1,
-    borderColor: '#DBDBDB', borderRadius: 8,
+    paddingVertical: 12, marginBottom: 8, backgroundColor: theme.elevated, borderWidth: 1,
+    borderColor: theme.border, borderRadius: 8,
   },
   googleG: { color: '#4285F4', fontSize: 20, fontWeight: '700' },
-  googleLabel: { color: '#262626', fontSize: 15, fontWeight: '600' },
+  googleLabel: { color: theme.text, fontSize: 15, fontWeight: '600' },
   facebookRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -553,7 +557,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   facebookBadgeText: {
-    color: '#FFFFFF',
+    color: theme.onAccent,
     fontSize: 15,
     fontWeight: '700',
     lineHeight: 18,
@@ -564,19 +568,19 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   facebookNote: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 13,
     textAlign: 'center',
     marginTop: 6,
   },
   linkAction: {
-    color: '#0095F6',
+    color: theme.accent,
     fontWeight: '600',
     textAlign: 'center',
     paddingVertical: 4,
   },
   linkCancel: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontWeight: '600',
     fontSize: 13,
     textAlign: 'center',
@@ -588,11 +592,11 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   footerText: {
-    color: '#8E8E93',
+    color: theme.textMuted,
     fontSize: 14,
   },
   footerLink: {
-    color: '#0095F6',
+    color: theme.accent,
     fontSize: 14,
     fontWeight: '600',
   },

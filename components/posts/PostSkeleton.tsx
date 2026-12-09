@@ -1,34 +1,35 @@
 import { StyleSheet, View } from 'react-native';
-import { LINE } from './theme';
+import { useTheme } from '@/lib/theme';
 
 /** Grey blocks in the shape of a post, shown on the first load. */
 export function PostSkeleton() {
+  const theme = useTheme();
+  const block = { backgroundColor: theme.skeleton };
+
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
       <View style={styles.header}>
-        <View style={styles.avatar} />
+        <View style={[styles.avatar, block]} />
         <View style={styles.lines}>
-          <View style={[styles.line, { width: 120 }]} />
-          <View style={[styles.line, { width: 80, marginTop: 6 }]} />
+          <View style={[styles.line, block, { width: '46%' }]} />
+          <View style={[styles.line, block, { width: '32%', marginTop: 6 }]} />
         </View>
       </View>
-      <View style={styles.media} />
+      <View style={[styles.media, block]} />
       <View style={styles.actions}>
-        <View style={styles.actionDot} />
-        <View style={styles.actionDot} />
-        <View style={styles.actionDot} />
+        <View style={[styles.actionDot, block]} />
+        <View style={[styles.actionDot, block]} />
+        <View style={[styles.actionDot, block]} />
       </View>
-      <View style={[styles.line, { width: 160, marginLeft: 12, marginTop: 8 }]} />
-      <View style={[styles.line, { width: 240, marginLeft: 12, marginTop: 8 }]} />
+      <View style={[styles.line, block, { width: '58%', marginLeft: 12, marginTop: 8 }]} />
+      <View style={[styles.line, block, { width: '80%', marginLeft: 12, marginTop: 8 }]} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#000000',
-    borderBottomWidth: 1,
-    borderBottomColor: LINE,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 16,
   },
   header: {
@@ -38,23 +39,21 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   avatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#1E1E1E',
+    width: 34,
+    height: 34,
+    borderRadius: 17,
   },
   lines: {
+    flex: 1,
     marginLeft: 10,
   },
   line: {
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#1E1E1E',
   },
   media: {
     width: '100%',
     aspectRatio: 1,
-    backgroundColor: '#151515',
   },
   actions: {
     flexDirection: 'row',
@@ -66,6 +65,5 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: '#1E1E1E',
   },
 });

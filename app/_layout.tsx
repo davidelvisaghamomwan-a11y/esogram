@@ -1,8 +1,11 @@
 import { router, Stack } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Pressable, Image, StyleSheet, View } from "react-native";
+import { Animated, Image, Pressable, StyleSheet, View } from "react-native";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
 import { LanguageProvider } from "@/lib/i18n";
+import { ThemeProvider, useTheme } from "@/lib/theme";
 import { SplashScreen } from "@/components/SplashScreen";
 import { useBrandFont } from "@/lib/brandFont";
 
@@ -10,7 +13,8 @@ import { useBrandFont } from "@/lib/brandFont";
 // white flash between them.
 NativeSplash.preventAutoHideAsync().catch(() => {});
 
-export default function RootLayout() {
+function RootNavigator() {
+  const theme = useTheme();
   const [splashVisible, setSplashVisible] = useState(true);
   const [fontDeadline, setFontDeadline] = useState(false);
   const opacity = useRef(new Animated.Value(1)).current;
@@ -40,36 +44,60 @@ export default function RootLayout() {
   }, [splashReady, opacity]);
 
   return (
-    <LanguageProvider>
-      <View style={styles.root}>
-        <Stack
-      screenOptions={{
-        headerShown: false, 
-        headerShadowVisible:false,  
-        title: "",           
-        headerLeft: () => (
-          <Pressable onPress={() => router.back()}>
-           <Image source={require('@/assets/images/arrow-left.png')}
-           style = {{ width: 24, height: 24, resizeMode: 'contain'}}/>
-          </Pressable>
-        ),
-            }}
+    <View style={[styles.root, { backgroundColor: theme.background }]}>
+      {/* Dark backgrounds get light icons, light backgrounds get dark icons. */}
+      <StatusBar style={theme.isDark ? "light" : "dark"} animated />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          headerShadowVisible: false,
+          title: "",
+          contentStyle: { backgroundColor: theme.background },
+          headerLeft: () => (
+            <Pressable
+              onPress={() => router.back()}
+              style={styles.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel="Back">
+              <Image
+                source={require('@/assets/images/arrow-left.png')}
+                style={{ width: 24, height: 24, resizeMode: 'contain', tintColor: theme.text }}
+              />
+            </Pressable>
+          ),
+        }}
       />
-        {splashVisible && splashReady && (
-          <Animated.View
-            style={[StyleSheet.absoluteFill, { opacity }]}
-            pointerEvents="none">
-            <SplashScreen />
-          </Animated.View>
-        )}
-      </View>
-    </LanguageProvider>
+      {splashVisible && splashReady && (
+        <Animated.View
+          style={[StyleSheet.absoluteFill, { opacity }]}
+          pointerEvents="none">
+          <SplashScreen />
+        </Animated.View>
+      )}
+    </View>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <ThemeProvider>
+      <SafeAreaProvider>
+        <LanguageProvider>
+          <RootNavigator />
+        </LanguageProvider>
+      </SafeAreaProvider>
+    </ThemeProvider>
   );
 }
 
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#07060E',
+  },
+  headerButton: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });
