@@ -18,7 +18,7 @@ import {
 import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import { ApiError, isApiConfigured, signUp } from '@/lib/api';
+import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
 
 const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
@@ -41,6 +41,8 @@ const Createaccount = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [facebookNote, setFacebookNote] = useState('');
+  const [usernameStatus, setUsernameStatus] = useState('');
+  const [checkingUsername, setCheckingUsername] = useState(false);
 
   const handleCreate = async () => {
     if (busy) return;
@@ -62,6 +64,10 @@ const Createaccount = () => {
       return;
     }
     const address = email.trim().toLowerCase();
+    if (!displayName.trim()) {
+      setError('Enter your full name.');
+      return;
+    }
     if (!EMAIL_PATTERN.test(address)) {
       setError(t.createAccount.invalidEmail);
       return;
@@ -73,7 +79,7 @@ const Createaccount = () => {
 
     setBusy(true);
     try {
-      await signUp(handle, password, displayName.trim() || undefined, address);
+      await signUp(handle, password, displayName.trim(), address);
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -82,6 +88,8 @@ const Createaccount = () => {
             ? t.createAccount.emailTaken
             : t.createAccount.usernameTaken
         );
+      } else if (err instanceof ApiError && err.code === 'missing_full_name') {
+        setError('Enter your full name.');
       } else if (err instanceof ApiError && err.code === 'invalid_email') {
         setError(t.createAccount.invalidEmail);
       } else if (err instanceof ApiError && err.code === 'weak_password') {
@@ -98,6 +106,21 @@ const Createaccount = () => {
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const checkUsername = async (value) => {
+    const handle = value.trim().toLowerCase();
+    setUsernameStatus('');
+    if (!USERNAME_PATTERN.test(handle) || !isApiConfigured) return;
+    setCheckingUsername(true);
+    try {
+      const available = await checkUsernameAvailability(handle);
+      setUsernameStatus(available ? 'Username is available' : 'That username is already taken');
+    } catch {
+      setUsernameStatus('Could not check username. It will be checked when you register.');
+    } finally {
+      setCheckingUsername(false);
     }
   };
 
@@ -159,21 +182,25 @@ const Createaccount = () => {
           style={styles.field}
         />
         <TextInput
-          placeholder={t.createAccount.namePlaceholder}
+          placeholder="Full name (required)"
           placeholderTextColor="#8E8E93"
           value={displayName}
           onChangeText={setDisplayName}
+          autoCapitalize="words"
+          autoCorrect={false}
           style={styles.field}
         />
         <TextInput
           placeholder={t.createAccount.usernamePlaceholder}
           placeholderTextColor="#8E8E93"
           value={username}
-          onChangeText={setUsername}
+          onChangeText={(value) => { setUsername(value); setUsernameStatus(''); }}
+          onEndEditing={() => checkUsername(username)}
           autoCapitalize="none"
           autoCorrect={false}
           style={styles.field}
         />
+        {checkingUsername ? <Text style={styles.usernameStatus}>Checking username…</Text> : usernameStatus ? <Text style={styles.usernameStatus}>{usernameStatus}</Text> : null}
         <View style={styles.passwordRow}>
           <TextInput
             placeholder={t.createAccount.passwordPlaceholder}
@@ -314,6 +341,7 @@ const styles = {
     color: '#262626',
     fontFamily: 'Roboto_400Regular',
   },
+  usernameStatus: { color: '#6B7280', fontSize: 12, marginTop: 6 },
   passwordRow: {
     flexDirection: 'row',
     alignItems: 'center',
