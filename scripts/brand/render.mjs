@@ -167,11 +167,7 @@ const orbitMark = (size) => {
 </g>`;
 };
 
-// Native splash image: the mark alone on transparency, on a dark background.
-await write('splash-icon.png', 1024, 1024, orbitMark(760));
-
-// Standalone mark for in-app use next to the wordmark.
-await write('esogram-orbit.png', 512, 512, orbitMark(512));
+// The native splash and the in-app lockup both use logo-mark-white.png below.
 
 /* -------------------------------------------------------------------------- */
 /* Monochrome logo mark for the login screen and the feed header.             */

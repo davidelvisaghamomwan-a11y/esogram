@@ -1,19 +1,20 @@
-import { useFonts, Roboto_500Medium, Roboto_700Bold } from '@expo-google-fonts/roboto';
+import { useFonts, Roboto_500Medium } from '@expo-google-fonts/roboto';
 import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { EsogramLogo } from '@/components/EsogramLogo';
 
 export function SplashScreen() {
   const { width, height } = useWindowDimensions();
-  const [fontsLoaded] = useFonts({ Roboto_500Medium, Roboto_700Bold });
+  const [fontsLoaded] = useFonts({ Roboto_500Medium });
 
   // Everything scales off a 375pt-wide reference so the lockup keeps its
   // proportions on small phones and tablets alike.
   const scale = Math.min(width / 375, 1.6);
-  const markSize = 104 * scale;
-  const wordSize = 52 * scale;
+  // Bigger than the login lockup, because the splash has the whole screen.
+  const markSize = 132 * scale;
+  const wordSize = 46 * scale;
   const taglineSize = 11.5 * scale;
-  // Roboto once it is ready, otherwise the platform's bold so the wordmark is
+  // Roboto once it is ready, otherwise the platform's weight so the tagline is
   // never rendered thin while the font loads.
-  const bold = fontsLoaded ? { fontFamily: 'Roboto_700Bold' } : { fontWeight: '700' as const };
   const medium = fontsLoaded ? { fontFamily: 'Roboto_500Medium' } : { fontWeight: '500' as const };
 
   return (
@@ -25,19 +26,7 @@ export function SplashScreen() {
       />
       <View style={styles.content}>
         <View style={styles.lockup}>
-          <Image
-            source={require('@/assets/images/esogram-orbit.png')}
-            style={{ width: markSize, height: markSize }}
-            accessibilityIgnoresInvertColors
-          />
-          <Text
-            style={[
-              styles.wordmark,
-              { fontSize: wordSize, marginLeft: 2 * scale },
-              bold,
-            ]}>
-            esogram
-          </Text>
+          <EsogramLogo tone="light" markWidth={markSize} fontSize={wordSize} />
         </View>
         <Text
           style={[
@@ -68,12 +57,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   lockup: {
-    flexDirection: 'row',
     alignItems: 'center',
-  },
-  wordmark: {
-    color: '#FFFFFF',
-    letterSpacing: -2.4,
   },
   tagline: {
     marginTop: 18,
