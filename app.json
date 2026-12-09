@@ -15,7 +15,7 @@
       "package": "com.esogram.app",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#0A0714",
+        "backgroundColor": "#0B0B12",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
