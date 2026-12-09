@@ -161,7 +161,7 @@ async function getFirebaseSigningKeys() {
   if (!response.ok) throw new Error(`Firebase signing-key request failed: ${response.status}`);
   const body = await response.json();
   const cacheControl = response.headers.get('cache-control') ?? '';
-  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/)?.[1] ?? 3600);
+  const maxAge = Number(cacheControl.match(/max-age=(\d+)/)?.[1] ?? 3600);
   firebaseSigningKeys = body.keys ?? [];
   firebaseSigningKeysExpiresAt = Date.now() + Math.max(60, maxAge) * 1000;
   return firebaseSigningKeys;
@@ -418,8 +418,8 @@ async function health(_request, env) {
 
 async function register(request, env) {
   const identity = await firebaseIdentity(request, env);
-  const username = String((await request.clone().json().catch(() => ({}))).username ?? '').trim().toLowerCase();
   const body = await request.json().catch(() => ({}));
+  const username = String(body.username ?? '').trim().toLowerCase();
   if (!/^[a-z0-9._]{3,30}$/.test(username)) {
     throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
   }
@@ -1255,6 +1255,7 @@ async function savePushToken(request, env) {
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
   ['POST', /^\/api\/auth\/register$/, register],
+  ['POST', /^\/api\/auth\/session$/, authSession],
   ['POST', /^\/api\/auth\/login$/, login],
   ['POST', /^\/api\/auth\/logout$/, logout],
   ['POST', /^\/api\/auth\/password-reset\/request$/, requestPasswordReset],
