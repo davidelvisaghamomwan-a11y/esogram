@@ -8,7 +8,7 @@
  */
 const apiKey = process.env.EXPO_PUBLIC_FIREBASE_API_KEY;
 const projectId = process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID;
-const workerUrl = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\\/+$/, '');
+const workerUrl = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
 
 if (!apiKey || !projectId || !workerUrl) {
   throw new Error('Missing Firebase API key/project ID or Worker URL');
