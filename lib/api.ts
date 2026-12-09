@@ -190,9 +190,10 @@ export async function signIn(email: string, password: string): Promise<UserProfi
  */
 export async function createProfileForSignedInAccount(
   username: string,
-  displayName?: string
+  displayName: string
 ): Promise<UserProfile> {
   const instance = authInstance();
+  if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
   if (!instance.currentUser) {
     throw new ApiError('Sign in again first', 401, 'sign_in_required');
   }
