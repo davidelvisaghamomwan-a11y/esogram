@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
@@ -174,7 +175,8 @@ export default function SearchScreen() {
   );
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+<View style={styles.screen}>
       <PostGrid
         tiles={results.posts}
         header={header}
@@ -190,6 +192,7 @@ export default function SearchScreen() {
         }
       />
     </View>
+</SafeAreaView>
   );
 }
 
@@ -201,7 +204,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 34,
+    paddingTop: 8,
     paddingBottom: 10,
     paddingHorizontal: 14,
     gap: 10,

@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
+import * as WebBrowser from 'expo-web-browser';
 import { StatusBar } from 'expo-status-bar';
 import {
   ActivityIndicator,
@@ -16,15 +18,19 @@ import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import {
   ApiError,
+  createProfileForSignedInAccount,
   isApiConfigured,
   isEmailVerified,
   linkAccount,
   refreshEmailVerified,
   sendVerificationEmail,
   signIn,
+  signInWithGoogleIdToken,
   signOut,
 } from '@/lib/api';
-import { isFirebaseConfigured } from '@/lib/config';
+import { GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+
+WebBrowser.maybeCompleteAuthSession();
 
 export default function App() {
   const router = useRouter();
@@ -44,8 +50,48 @@ export default function App() {
   // An old account is linked by its email, so the Firebase address must be verified.
   const [verified, setVerified] = useState(false);
   const [notice, setNotice] = useState('');
+  const [profileFullName, setProfileFullName] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleRequest, , promptGoogle] = useIdTokenAuthRequest({
+    androidClientId: GOOGLE_ANDROID_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
+    webClientId: GOOGLE_WEB_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
+    selectAccount: true,
+  }, { scheme: 'esogram' });
   // Facebook sign-in has no integration yet; the row says so instead of doing nothing.
   const [facebookNote, setFacebookNote] = useState('');
+
+  const onGoogleLoginPress = async () => {
+    if (busy || googleBusy) return;
+    setError('');
+    if (!isGoogleConfigured) {
+      setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
+      return;
+    }
+    if (!googleRequest) {
+      setError('Google sign-in is still loading. Try again in a moment.');
+      return;
+    }
+    setGoogleBusy(true);
+    try {
+      const result = await promptGoogle();
+      if (result.type !== 'success') return;
+      const idToken = result.params?.id_token;
+      if (!idToken) throw new Error('Google did not return an ID token.');
+      const signedIn = await signInWithGoogleIdToken(idToken);
+      if (signedIn.profile) {
+        router.replace('/home');
+      } else {
+        setProfileFullName(signedIn.displayName);
+        setVerified(true);
+        setLinking(true);
+        setNotice('Choose a username and confirm your full name, or link your existing account.');
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
 
   const onCreateAccountPress = () => {
     router.navigate('/createaccount');
@@ -97,9 +143,12 @@ export default function App() {
       } else if (err instanceof ApiError && err.status === 401) {
         setError(t.login.wrong);
         goToTroubleLogin();
+      } else if (err instanceof ApiError) {
+        // Preserve the actual Firebase/Worker failure instead of hiding setup
+        // errors (disabled provider, invalid API key, rejected ID token, etc.)
+        // behind the generic "could not reach the server" message.
+        setError(err.message || t.login.failed);
       } else {
-        // Network, server or setup fault: the Firebase session stays, so a retry
-        // can work.
         setError(t.login.failed);
       }
     } finally {
@@ -132,6 +181,42 @@ export default function App() {
         setError(t.login.linkWrong);
       } else {
         setError(t.login.failed);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onCreateProfilePress = async () => {
+    if (busy) return;
+    setError('');
+    setNotice('');
+    const username = oldUsername.trim().toLowerCase();
+    if (!profileFullName.trim()) {
+      setError('Enter your full name.');
+      return;
+    }
+    if (!username) {
+      setError(t.login.linkMissing);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      await createProfileForSignedInAccount(username, profileFullName.trim());
+      router.replace('/home');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'username_taken') {
+        setError(t.createAccount.usernameTaken);
+      } else if (err instanceof ApiError && err.code === 'email_taken') {
+        setError(t.createAccount.emailTaken);
+        setNotice(t.login.linkVerifyNeeded);
+      } else if (err instanceof ApiError && err.code === 'invalid_username') {
+        setError(t.createAccount.invalidUsername);
+      } else if (err instanceof ApiError) {
+        setError(err.message || t.createAccount.failed);
+      } else {
+        setError(t.createAccount.failed);
       }
     } finally {
       setBusy(false);
@@ -231,28 +316,33 @@ export default function App() {
 
         {linking ? (
           <View style={styles.linkPanel}>
-            {verified ? (
-              <>
-                <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
-                <TextInput
-                  placeholder={t.login.linkUsername}
-                  placeholderTextColor="#8E8E93"
-                  value={oldUsername}
-                  onChangeText={setOldUsername}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  onSubmitEditing={onLinkPress}
-                  style={styles.linkInput}
-                />
-                <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
-                  {busy ? (
-                    <ActivityIndicator color="#ffffff" />
-                  ) : (
-                    <Text style={styles.loginLabel}>{t.login.linkAction}</Text>
-                  )}
-                </TouchableOpacity>
-              </>
-            ) : (
+            <Text style={styles.linkNotice}>{t.login.noProfile}</Text>
+            <TextInput
+              placeholder="Full name (required)"
+              placeholderTextColor="#8E8E93"
+              value={profileFullName}
+              onChangeText={setProfileFullName}
+              autoCapitalize="words"
+              style={styles.linkInput}
+            />
+            <TextInput
+              placeholder={t.createAccount.usernamePlaceholder}
+              placeholderTextColor="#8E8E93"
+              value={oldUsername}
+              onChangeText={setOldUsername}
+              autoCapitalize="none"
+              autoCorrect={false}
+              onSubmitEditing={onCreateProfilePress}
+              style={styles.linkInput}
+            />
+            <TouchableOpacity onPress={onCreateProfilePress} disabled={busy} style={styles.loginButton}>
+              {busy ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <Text style={styles.loginLabel}>{t.createAccount.next}</Text>
+              )}
+            </TouchableOpacity>
+            {!verified ? (
               <>
                 <Text style={styles.linkNotice}>{t.login.linkVerifyNeeded}</Text>
                 <TouchableOpacity onPress={onSendVerify} disabled={busy} style={styles.loginButton}>
@@ -262,6 +352,10 @@ export default function App() {
                   <Text style={styles.linkAction}>{t.login.linkVerifyDone}</Text>
                 </TouchableOpacity>
               </>
+            ) : (
+              <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
+                <Text style={styles.loginLabel}>{t.login.linkAction}</Text>
+              </TouchableOpacity>
             )}
             {notice ? <Text style={styles.linkNotice}>{notice}</Text> : null}
             <TouchableOpacity onPress={onCancelLink} disabled={busy}>
@@ -290,6 +384,14 @@ export default function App() {
           <Text style={styles.orText}>{t.login.or}</Text>
           <View style={styles.orLine} />
         </View>
+
+        <TouchableOpacity
+          style={styles.googleRow}
+          onPress={onGoogleLoginPress}
+          disabled={busy || googleBusy}>
+          {googleBusy ? <ActivityIndicator color="#4285F4" /> : <Text style={styles.googleG}>G</Text>}
+          <Text style={styles.googleLabel}>Continue with Google</Text>
+        </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.facebookRow}
@@ -321,7 +423,7 @@ const styles = StyleSheet.create({
   },
   languageBar: {
     alignItems: 'center',
-    paddingTop: 48,
+    paddingTop: 12,
   },
   scrollBody: {
     flex: 1,
@@ -329,14 +431,14 @@ const styles = StyleSheet.create({
   body: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 28,
+    paddingHorizontal: 22,
   },
   logo: {
     width: 104,
     height: 104,
     borderRadius: 24,
     alignSelf: 'center',
-    marginBottom: 40,
+    marginBottom: 24,
   },
   field: {
     flexDirection: 'row',
@@ -434,6 +536,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  googleRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+    paddingVertical: 12, marginBottom: 8, backgroundColor: '#FFFFFF', borderWidth: 1,
+    borderColor: '#DBDBDB', borderRadius: 8,
+  },
+  googleG: { color: '#4285F4', fontSize: 20, fontWeight: '700' },
+  googleLabel: { color: '#262626', fontSize: 15, fontWeight: '600' },
   facebookRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -100,6 +100,10 @@ async function ensureSchema(env) {
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
+  // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
+  // Do not swallow this migration error; it must be visible if legacy data
+  // already contains case-only duplicates rather than silently weakening it.
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username))').run();
   // Accounts made before Firebase keep their id and get a `firebase_uid` when
   // they are linked, so their posts, follows and messages stay attached.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
@@ -135,13 +139,24 @@ const FIREBASE_JWKS_URL =
 let jwksCache = { keys: [], expires: 0 };
 
 /** Google's public keys for Firebase ID tokens, cached for one hour. */
-async function firebaseSigningKeys() {
-  if (jwksCache.keys.length > 0 && jwksCache.expires > Date.now()) return jwksCache.keys;
-  const response = await fetch(FIREBASE_JWKS_URL);
+async function firebaseSigningKeys(forceRefresh = false) {
+  if (!forceRefresh && jwksCache.keys.length > 0 && jwksCache.expires > Date.now()) {
+    return jwksCache.keys;
+  }
+  const response = await fetch(FIREBASE_JWKS_URL, {
+    headers: { Accept: 'application/json' },
+  });
   if (!response.ok) throw new HttpError(503, 'auth_unavailable', 'Cannot verify sign-in right now');
   const body = await response.json().catch(() => ({}));
   const keys = Array.isArray(body.keys) ? body.keys : [];
-  jwksCache = { keys, expires: Date.now() + 3_600_000 };
+  if (keys.length === 0) {
+    throw new HttpError(503, 'auth_unavailable', 'Firebase signing keys are temporarily unavailable');
+  }
+  // Respect Google's published key lifetime, with safe bounds for edge cases.
+  const cacheControl = response.headers.get('cache-control') ?? '';
+  const maxAge = Number(cacheControl.match(/max-age=(\d+)/i)?.[1] ?? 3600);
+  const ttl = Math.min(Math.max(maxAge, 300), 21_600) * 1000;
+  jwksCache = { keys, expires: Date.now() + ttl };
   return keys;
 }
 
@@ -172,9 +187,18 @@ async function verifyIdToken(token, env) {
   const head = b64urlJson(header);
   const claims = b64urlJson(payload);
   if (!head || !claims) throw new HttpError(401, 'invalid_token', 'Bad sign-in token');
+  if (head.alg !== 'RS256' || !head.kid) {
+    throw new HttpError(401, 'invalid_token', 'Unsupported signing algorithm');
+  }
 
-  const keys = await firebaseSigningKeys();
-  const jwk = keys.find((key) => key.kid === head.kid);
+  let keys = await firebaseSigningKeys();
+  let jwk = keys.find((key) => key.kid === head.kid);
+  // Google can rotate signing keys before this isolate's cache expires. Refresh
+  // once on an unknown kid so a valid new Firebase token is not rejected.
+  if (!jwk) {
+    keys = await firebaseSigningKeys(true);
+    jwk = keys.find((key) => key.kid === head.kid);
+  }
   if (!jwk) throw new HttpError(401, 'invalid_token', 'Unknown signing key');
 
   const key = await crypto.subtle.importKey(
@@ -492,6 +516,16 @@ async function insertUser(env, uid, username, email, displayName) {
  * `password_hash` column (D1 cannot always drop it); nothing reads it, and
  * `insertUser` keeps it empty when it exists.
  */
+async function usernameAvailability(request, env) {
+  const url = new URL(request.url);
+  const username = String(url.searchParams.get('username') ?? '').trim().toLowerCase();
+  if (!USERNAME_PATTERN.test(username)) {
+    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+  }
+  const existing = await one(env, 'SELECT id FROM users WHERE lower(username) = ? LIMIT 1', username);
+  return json({ username, available: !existing });
+}
+
 async function register(request, env) {
   const claims = await requireClaims(request, env);
 
@@ -499,6 +533,10 @@ async function register(request, env) {
   const username = String(body.username ?? '').trim().toLowerCase();
   if (!USERNAME_PATTERN.test(username)) {
     throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+  }
+  const displayName = String(body.display_name ?? '').trim();
+  if (!displayName || displayName.length > 80) {
+    throw new HttpError(400, 'missing_full_name', 'Enter your full name (up to 80 characters)');
   }
   const email = normaliseEmail(claims.email);
 
@@ -513,7 +551,7 @@ async function register(request, env) {
   // so the app never has to delete a good account.
   if (mine) return json({ user: mapUser(request, mine) });
 
-  const taken = await one(env, 'SELECT id FROM users WHERE username = ?', username);
+  const taken = await one(env, 'SELECT id FROM users WHERE lower(username) = ?', username);
   if (taken) throw new HttpError(409, 'username_taken', 'That username is taken');
   if (email) {
     const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
@@ -522,8 +560,16 @@ async function register(request, env) {
     }
   }
 
-  const displayName = String(body.display_name ?? '').trim() || username;
-  await insertUser(env, uid, username, email, displayName);
+  try {
+    await insertUser(env, uid, username, email, displayName);
+  } catch (err) {
+    // The unique expression index is the final authority under concurrent
+    // registrations; translate its conflict into a useful 409 response.
+    if (/users\.username|idx_users_username_ci|UNIQUE constraint failed/i.test(String(err?.message ?? ''))) {
+      throw new HttpError(409, 'username_taken', 'That username is taken');
+    }
+    throw err;
+  }
   const user = await one(env, 'SELECT * FROM users WHERE id = ?', uid);
   return json({ user: mapUser(request, user) }, 201);
 }
@@ -1296,6 +1342,7 @@ async function savePushToken(request, env) {
 
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
+  ['GET', /^\/api\/auth\/username-available$/, usernameAvailability],
   ['POST', /^\/api\/auth\/register$/, register],
   ['POST', /^\/api\/auth\/link$/, linkAccount],
   ['GET', /^\/api\/me$/, me],

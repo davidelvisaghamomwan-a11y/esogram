@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   FlatList,
@@ -208,7 +209,7 @@ const Home = () => {
   }
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={['top']}>
       <View style={styles.header}>
         <View style={styles.brandRow}>
           <Text style={styles.brand}>Esogram</Text>
@@ -285,7 +286,7 @@ const Home = () => {
       />
 
       <BottomTabBar />
-    </View>
+    </SafeAreaView>
   );
 };
 
@@ -300,7 +301,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 46,
+    paddingTop: 8,
     paddingBottom: 8,
     paddingHorizontal: 14,
     backgroundColor: INK,

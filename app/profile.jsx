@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator, Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
@@ -144,7 +145,8 @@ export default function ProfileScreen() {
   );
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+<View style={styles.screen}>
       <PostGrid
         tiles={posts}
         header={header}
@@ -156,6 +158,7 @@ export default function ProfileScreen() {
         }
       />
     </View>
+</SafeAreaView>
   );
 }
 
@@ -168,7 +171,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 34,
+    paddingTop: 8,
     paddingBottom: 10,
     paddingHorizontal: 14,
   },

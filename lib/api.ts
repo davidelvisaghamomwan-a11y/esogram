@@ -8,6 +8,8 @@
 import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  signInWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -32,6 +34,15 @@ import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
 
 export { isApiConfigured };
 
+/** Live case-insensitive username availability check (the Worker enforces it again on insert). */
+export async function checkUsernameAvailability(username: string): Promise<boolean> {
+  const handle = username.trim().toLowerCase();
+  const result = await apiRequest<{ available: boolean }>(
+    `/api/auth/username-available?username=${encodeURIComponent(handle)}`
+  );
+  return result.available;
+}
+
 export class ApiError extends Error {
   status: number;
   /** Worker error code (`email_taken`, `invalid_code`, ...) when the server sent one. */
@@ -47,7 +58,8 @@ export class ApiError extends Error {
 
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  // Firebase token verification may need a cold Google JWKS fetch on the Worker.
+  const timeout = setTimeout(() => controller.abort(), 20000);
   try {
     const token = await loadSession();
     setMediaAuthToken(token);
@@ -129,13 +141,56 @@ function authInstance() {
   return auth;
 }
 
+/** Exchanges a Google OpenID token for a Firebase session and loads its Esogram profile.
+ * A missing profile is returned as null so the login screen can collect a username/full name
+ * or securely link a legacy account.
+ */
+export async function signInWithGoogleIdToken(
+  idToken: string
+): Promise<{ profile: UserProfile | null; displayName: string }> {
+  const instance = authInstance();
+  try {
+    const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(instance, credential);
+    try {
+      const data = await apiRequest<AuthResponse>('/api/me');
+      return { profile: mapProfile(data.user), displayName: result.user.displayName ?? '' };
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'profile_missing') {
+        return { profile: null, displayName: result.user.displayName ?? '' };
+      }
+      throw err;
+    }
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
 /** Signs in with email and password, then loads the profile from the Worker. */
 export async function signIn(email: string, password: string): Promise<UserProfile> {
   const instance = authInstance();
   try {
     await signInWithEmailAndPassword(instance, email.trim(), password);
   } catch (err) {
-    throw firebaseError(err);
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+      // Older Esogram accounts predate Firebase Auth. Create the Firebase
+      // identity using the credentials entered on the login screen, then let
+      // the normal profile-missing flow securely link the legacy D1 row by
+      // verified email. If the Firebase identity already exists, preserve the
+      // original wrong-password error instead of creating or replacing it.
+      try {
+        const created = await createUserWithEmailAndPassword(instance, email.trim(), password);
+        await sendEmailVerification(created.user).catch(() => {});
+      } catch (createErr) {
+        if ((createErr as { code?: string })?.code === 'auth/email-already-in-use') {
+          throw firebaseError(err);
+        }
+        throw firebaseError(createErr);
+      }
+    } else {
+      throw firebaseError(err);
+    }
   }
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
@@ -156,14 +211,35 @@ export async function signIn(email: string, password: string): Promise<UserProfi
   }
 }
 
+/**
+ * Completes a profile for an already authenticated Firebase account.
+ * Used when sign-in succeeds but this account has no D1 profile yet.
+ */
+export async function createProfileForSignedInAccount(
+  username: string,
+  displayName: string
+): Promise<UserProfile> {
+  const instance = authInstance();
+  if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
+  if (!instance.currentUser) {
+    throw new ApiError('Sign in again first', 401, 'sign_in_required');
+  }
+  const data = await apiRequest<AuthResponse>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, display_name: displayName.trim() }),
+  });
+  return mapProfile(data.user);
+}
+
 /** Creates the Firebase account, then registers the profile row in D1. */
 export async function signUp(
   username: string,
   password: string,
-  displayName: string | undefined,
+  displayName: string,
   email: string
 ): Promise<UserProfile> {
   const instance = authInstance();
+  if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
   let credential;
   try {
     credential = await createUserWithEmailAndPassword(instance, email.trim(), password);
@@ -171,7 +247,7 @@ export async function signUp(
     throw firebaseError(err);
   }
   try {
-    if (displayName) await updateProfile(credential.user, { displayName });
+    await updateProfile(credential.user, { displayName: displayName.trim() });
     // Old D1 accounts are linked by email, so a verified address is useful from
     // the start. A failure here must not stop the sign-up itself.
     await sendEmailVerification(credential.user).catch(() => {});
