@@ -97,9 +97,12 @@ export default function App() {
       } else if (err instanceof ApiError && err.status === 401) {
         setError(t.login.wrong);
         goToTroubleLogin();
+      } else if (err instanceof ApiError) {
+        // Preserve the actual Firebase/Worker failure instead of hiding setup
+        // errors (disabled provider, invalid API key, rejected ID token, etc.)
+        // behind the generic "could not reach the server" message.
+        setError(err.message || t.login.failed);
       } else {
-        // Network, server or setup fault: the Firebase session stays, so a retry
-        // can work.
         setError(t.login.failed);
       }
     } finally {
