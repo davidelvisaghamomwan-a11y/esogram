@@ -211,9 +211,9 @@ export async function signUp(
   email: string
 ): Promise<UserProfile> {
   const instance = authInstance();
+  if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
   let credential;
   try {
-    if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
     credential = await createUserWithEmailAndPassword(instance, email.trim(), password);
   } catch (err) {
     throw firebaseError(err);
