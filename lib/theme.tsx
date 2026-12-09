@@ -50,6 +50,20 @@ export type ThemeColors = {
   skeleton: string;
   /** Text field background. */
   input: string;
+  /** Full-screen photo and video canvas. */
+  mediaBackground: string;
+  /** Text and icons drawn on top of a photo, in both themes. */
+  overlayText: string;
+  /** Secondary text on top of a photo. */
+  overlayMuted: string;
+  /** Hairline on top of a photo. */
+  overlayBorder: string;
+  /** Card and pill surfaces on top of a photo. */
+  overlaySurface: string;
+  /** Soft badge fill on top of a photo. */
+  overlayFill: string;
+  /** Text field fill on top of a photo. */
+  overlayScrim: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -66,6 +80,13 @@ const LIGHT: ThemeColors = {
   scrim: 'rgba(0, 0, 0, 0.45)',
   skeleton: '#EFEFEF',
   input: '#FAFAFA',
+  mediaBackground: '#000000',
+  overlayText: '#FFFFFF',
+  overlayMuted: '#C7C7C7',
+  overlayBorder: 'rgba(255, 255, 255, 0.22)',
+  overlaySurface: 'rgba(15, 15, 15, 0.72)',
+  overlayFill: 'rgba(255, 255, 255, 0.18)',
+  overlayScrim: 'rgba(0, 0, 0, 0.28)',
 };
 
 const DARK: ThemeColors = {
@@ -82,6 +103,13 @@ const DARK: ThemeColors = {
   scrim: 'rgba(0, 0, 0, 0.65)',
   skeleton: '#1E1E1E',
   input: '#121212',
+  mediaBackground: '#000000',
+  overlayText: '#FFFFFF',
+  overlayMuted: '#C7C7C7',
+  overlayBorder: 'rgba(255, 255, 255, 0.22)',
+  overlaySurface: 'rgba(15, 15, 15, 0.72)',
+  overlayFill: 'rgba(255, 255, 255, 0.18)',
+  overlayScrim: 'rgba(0, 0, 0, 0.28)',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';
