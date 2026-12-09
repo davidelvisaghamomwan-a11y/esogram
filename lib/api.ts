@@ -47,7 +47,7 @@ export class ApiError extends Error {
 
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  // Firebase token verification may need a cold Google JWKS fetch on the Worker.\n  const timeout = setTimeout(() => controller.abort(), 20000);
   try {
     const token = await loadSession();
     setMediaAuthToken(token);
