@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
@@ -78,7 +79,8 @@ const ForgottenLogin = () => {
   }
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+<View style={styles.screen}>
       <View style={styles.header}>
         <Pressable onPress={() => router.replace('/')} hitSlop={10}>
           <Image
@@ -139,6 +141,7 @@ const ForgottenLogin = () => {
         </TouchableOpacity>
       </View>
     </View>
+</SafeAreaView>
   );
 };
 
