@@ -174,8 +174,9 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/register` | Firebase ID token in `Authorization: Bearer`; body `{ username, email, display_name? }`; creates the D1 profile with Firebase UID as `users.id` and `users.firebase_uid` |
+| POST | `/api/auth/firebase/register` | Firebase ID token in `Authorization: Bearer`; body `{ username, email, display_name? }`; creates the D1 profile with Firebase UID as `users.id` and `users.firebase_uid` |
 | POST | `/api/auth/session` | Firebase ID token in `Authorization: Bearer`; resolves an existing D1 profile after Firebase sign-in |
+| POST | `/api/auth/register` | Legacy PBKDF2 registration retained for seed scripts and older clients |
 | POST | `/api/auth/login` | Legacy PBKDF2 login retained for older non-Firebase accounts; new mobile sign-in uses Firebase |
 | POST | `/api/auth/logout` | Revokes legacy D1 sessions; Firebase clients also sign out locally |
 
