@@ -89,7 +89,10 @@ export function getFirebaseUser(): User | null {
 }
 
 export async function getFirebaseIdToken(forceRefresh = false): Promise<string | null> {
-  const user = auth?.currentUser;
+  const instance = auth;
+  if (!instance) return null;
+  await instance.authStateReady();
+  const user = instance.currentUser;
   return user ? user.getIdToken(forceRefresh) : null;
 }
 
