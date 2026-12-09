@@ -6,6 +6,7 @@ import {
   getReactNativePersistence,
   initializeAuth,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -81,4 +82,8 @@ export async function createOrResumeFirebaseUser(email: string, password: string
 
 export async function signOutFirebase(): Promise<void> {
   if (auth?.currentUser) await signOut(auth);
+}
+
+export async function sendFirebasePasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(requireAuth(), email.trim().toLowerCase());
 }
