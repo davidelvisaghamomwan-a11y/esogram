@@ -1,4 +1,5 @@
 import { Image, StyleSheet, Text, View } from 'react-native';
+import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 
 type Props = {
   /** Width of the orbit mark in pixels; the height follows its aspect. */
@@ -24,6 +25,10 @@ export function EsogramLogo({
   stacked = false,
 }: Props) {
   const color = tone === 'light' ? '#FFFFFF' : '#0B0B12';
+  // Poppins is the geometric sans of the brand wordmark. Until it is ready the
+  // platform's bold keeps the lockup the right weight instead of rendering thin.
+  const fontReady = useBrandFont();
+  const wordFont = fontReady ? { fontFamily: BRAND_FONT } : { fontWeight: '700' as const };
 
   return (
     <View style={stacked ? styles.column : styles.row}>
@@ -34,7 +39,14 @@ export function EsogramLogo({
         accessibilityIgnoresInvertColors
         accessibilityLabel="Esogram"
       />
-      <Text style={[styles.wordmark, { fontSize, color }]}>esogram</Text>
+      <Text
+        style={[
+          styles.wordmark,
+          { fontSize, color, letterSpacing: fontSize * -0.045 },
+          wordFont,
+        ]}>
+        esogram
+      </Text>
     </View>
   );
 }
@@ -50,7 +62,6 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   wordmark: {
-    fontWeight: '800',
-    letterSpacing: -1.2,
+    includeFontPadding: false,
   },
 });

@@ -41,7 +41,12 @@
           }
         }
       ],
-      "expo-font",
+      [
+        "expo-font",
+        {
+          "fonts": ["./assets/fonts/Poppins_600SemiBold.ttf"]
+        }
+      ],
       "expo-web-browser",
       "expo-localization",
       "expo-video"
