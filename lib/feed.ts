@@ -25,6 +25,7 @@
 
 import { API_BASE_URL as API_BASE, isApiConfigured as isFeedApiConfigured } from './config';
 import { loadSession } from './session';
+import { getFirebaseIdToken } from './firebase';
 
 export { isFeedApiConfigured };
 
@@ -194,7 +195,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const token = await loadSession();
+    const token = (await getFirebaseIdToken()) ?? (await loadSession());
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
