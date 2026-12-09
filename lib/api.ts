@@ -156,6 +156,25 @@ export async function signIn(email: string, password: string): Promise<UserProfi
   }
 }
 
+/**
+ * Completes a profile for an already authenticated Firebase account.
+ * Used when sign-in succeeds but this account has no D1 profile yet.
+ */
+export async function createProfileForSignedInAccount(
+  username: string,
+  displayName?: string
+): Promise<UserProfile> {
+  const instance = authInstance();
+  if (!instance.currentUser) {
+    throw new ApiError('Sign in again first', 401, 'sign_in_required');
+  }
+  const data = await apiRequest<AuthResponse>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify({ username, display_name: displayName ?? username }),
+  });
+  return mapProfile(data.user);
+}
+
 /** Creates the Firebase account, then registers the profile row in D1. */
 export async function signUp(
   username: string,
