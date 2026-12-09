@@ -556,6 +556,13 @@ export async function createPost(
       post: {
         id: `local-${Date.now()}`,
         author: MOCK_ME,
+        media: [
+          {
+            id: `local-${Date.now()}-m0`,
+            type: input.mediaType === 'video' ? 'video' : 'image',
+            url: input.mediaUrl,
+          },
+        ],
         image: input.mediaUrl,
         caption: input.caption,
         tags: input.tags,

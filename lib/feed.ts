@@ -52,21 +52,50 @@ export type FeedComment = {
   createdAt: string;
 };
 
+export type PostMediaKind = 'image' | 'video';
+
+/** One slide of a post: a photo or a video. */
+export type PostMediaItem = {
+  id: string;
+  type: PostMediaKind;
+  url: MediaSource;
+  /** Poster frame for a video. */
+  thumbnail?: MediaSource;
+  width?: number;
+  height?: number;
+  /** Seconds, videos only. */
+  duration?: number;
+  altText?: string;
+};
+
+export type PostAudio = { id: string; name: string; artist: string };
+
+/** An author can carry the blue check; plain feed users do not. */
+export type FeedAuthor = FeedUser & { isVerified?: boolean };
+
 export type FeedPost = {
   id: string;
-  author: FeedUser;
-  image: MediaSource;
-  /** A carousel post carries several photos; `image` stays the first one. */
-  images?: MediaSource[];
-  /** Optional place tag shown under the author name. */
-  location?: string;
+  author: FeedAuthor;
+  /** Every photo and video in order. One item is a single post, more is a carousel. */
+  media: PostMediaItem[];
   caption: string;
   tags: string[];
+  mentions?: string[];
+  collaborators?: string[];
+  taggedUsers?: string[];
   createdAt: string;
   likes: number;
+  /** Name shown in “Liked by …”. */
+  likedBy?: string;
   likedByMe: boolean;
   savedByMe: boolean;
   comments: FeedComment[];
+  /** Optional place tag shown under the author name. */
+  location?: string;
+  isSponsored?: boolean;
+  audio?: PostAudio;
+  /** The first photo or poster frame, kept for grids and thumbnails. */
+  image?: MediaSource;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -173,6 +202,10 @@ function mapComment(row: CommentRow): FeedComment {
 }
 
 function mapPost(row: PostRow): FeedPost {
+  const url = mediaUrl(row.image_key);
+  const type: PostMediaKind = (row as PostRow & { media_type?: string }).media_type === 'video'
+    ? 'video'
+    : 'image';
   return {
     id: row.id,
     author: {
@@ -180,7 +213,8 @@ function mapPost(row: PostRow): FeedPost {
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
     },
-    image: mediaUrl(row.image_key),
+    media: [{ id: `${row.id}-media-0`, type, url }],
+    image: url,
     caption: row.caption ?? '',
     tags: splitTags(row.tags),
     createdAt: row.created_at,
@@ -373,20 +407,30 @@ function samplePage(): FeedPage {
           username: 'crabyatwork',
           avatar: require('@/assets/images/profile6.jpg'),
         },
-        image: require('@/assets/images/profile6.jpg'),
-        // Five photos, so the card shows the “1/5” badge and the page dots.
-        images: [
-          require('@/assets/images/profile6.jpg'),
-          require('@/assets/images/profile2.jpg'),
-          require('@/assets/images/profile3.jpg'),
-          require('@/assets/images/profile4.jpg'),
-          require('@/assets/images/profile5.jpg'),
+        // A mixed carousel: four photos and one video, so the card shows the
+        // “1/5” badge, the page dots and the player.
+        media: [
+          { id: 'sample-craby-m0', type: 'image', url: require('@/assets/images/profile6.jpg') },
+          { id: 'sample-craby-m1', type: 'image', url: require('@/assets/images/profile2.jpg') },
+          {
+            id: 'sample-craby-m2',
+            type: 'video',
+            url: require('@/assets/videos/sample-flower.mp4'),
+            thumbnail: require('@/assets/images/profile3.jpg'),
+            width: 1280,
+            height: 720,
+            duration: 6,
+          },
+          { id: 'sample-craby-m3', type: 'image', url: require('@/assets/images/profile4.jpg') },
+          { id: 'sample-craby-m4', type: 'image', url: require('@/assets/images/profile5.jpg') },
         ],
+        image: require('@/assets/images/profile6.jpg'),
         location: 'Terminal 3, Dubai',
         caption: 'Working as hard as my shell',
         tags: ['#2026', '#shellfish'],
         createdAt: hoursAgo(6),
         likes: 128,
+        likedBy: 'shinchan',
         likedByMe: false,
         savedByMe: false,
         comments: [
@@ -413,12 +457,16 @@ function samplePage(): FeedPage {
           username: 'billa_bad',
           avatar: require('@/assets/images/profile3.jpg'),
         },
+        media: [
+          { id: 'sample-billa-m0', type: 'image', url: require('@/assets/images/profile3.jpg') },
+        ],
         image: require('@/assets/images/profile3.jpg'),
         location: 'Mumbai, India',
         caption: 'Black orange',
         tags: ['#newyear'],
         createdAt: hoursAgo(30),
         likes: 64,
+        likedBy: 'stuartlittle',
         likedByMe: true,
         savedByMe: false,
         comments: [
@@ -430,6 +478,39 @@ function samplePage(): FeedPage {
             createdAt: hoursAgo(28),
           },
         ],
+      },
+      {
+        id: 'sample-orbit',
+        author: {
+          id: 'u-orbit',
+          username: 'orbit.music',
+          avatar: require('@/assets/images/profile5.jpg'),
+          isVerified: true,
+        },
+        media: [
+          {
+            id: 'sample-orbit-m0',
+            type: 'video',
+            url: require('@/assets/videos/sample-flower.mp4'),
+            thumbnail: require('@/assets/images/profile5.jpg'),
+            width: 1280,
+            height: 720,
+            duration: 6,
+            altText: 'A short film for Orbit Studio headphones.',
+          },
+        ],
+        image: require('@/assets/images/profile5.jpg'),
+        caption: 'Hear every layer. Orbit Studio, now in shops.',
+        tags: ['#orbitstudio'],
+        createdAt: hoursAgo(12),
+        likes: 2400,
+        likedBy: 'shinchan',
+        likedByMe: false,
+        savedByMe: false,
+        comments: [],
+        isSponsored: true,
+        audio: { id: 'a-orbit', name: 'Orbit Sessions', artist: 'orbit.music' },
+        collaborators: ['studio.orbit'],
       },
     ],
     stories: [

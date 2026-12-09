@@ -27,6 +27,8 @@ import { useLanguage } from '@/lib/i18n';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { Icon } from '@/components/Icon';
 import { PostCard } from '@/components/PostCard';
+import { PostSkeleton } from '@/components/posts/PostSkeleton';
+import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
 import { StoryTray } from '@/components/StoryTray';
 import { BottomTabBar } from '@/components/BottomTabBar';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
@@ -59,6 +61,7 @@ const Home = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');
   const noteTimer = useRef(null);
+  const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
 
   const showNote = useCallback((message) => {
     setNote(message);
@@ -79,6 +82,21 @@ const Home = () => {
     minutesAgo: t.home.minutesAgo,
     hoursAgo: t.home.hoursAgo,
     addComment: t.home.addComment,
+    more: t.home.more,
+    likedBy: t.home.likedBy,
+    and: t.home.and,
+    others: t.home.others,
+    sponsored: t.home.sponsored,
+    savePost: t.home.savePost,
+    unsavePost: t.home.unsavePost,
+    sharePost: t.home.sharePost,
+    report: t.home.report,
+    cancel: t.home.cancel,
+    reported: t.home.reported,
+    play: t.home.play,
+    pause: t.home.pause,
+    mute: t.home.mute,
+    unmute: t.home.unmute,
   };
 
   const loadFirstPage = useCallback(async () => {
@@ -161,9 +179,9 @@ const Home = () => {
     (post) => router.push(`/profile?user=${encodeURIComponent(post.author.username)}`),
     [router]
   );
-  const handleOpenMenu = useCallback(
-    () => showNote(t.home.optionsSoon),
-    [showNote, t.home.optionsSoon]
+  const handleReport = useCallback(
+    () => showNote(t.home.reported),
+    [showNote, t.home.reported]
   );
   const handleShare = useCallback(
     async (post) => {
@@ -264,21 +282,27 @@ const Home = () => {
         ListFooterComponent={footer}
         ListEmptyComponent={
           loading ? (
-            <ActivityIndicator style={styles.firstLoad} color={MUTED} />
+            <View>
+              <PostSkeleton />
+              <PostSkeleton />
+            </View>
           ) : (
             <Text style={styles.empty}>{t.home.noPosts}</Text>
           )
         }
+        viewabilityConfig={viewabilityConfig}
+        onViewableItemsChanged={onViewableItemsChanged}
         renderItem={({ item }) => (
           <PostCard
             post={item}
             labels={labels}
+            isVisible={visibleId === null || visibleId === item.id}
             onToggleLike={handleToggleLike}
             onToggleSave={handleToggleSave}
             onOpenComments={handleOpenComments}
-            onOpenMenu={handleOpenMenu}
             onOpenProfile={handleOpenProfile}
             onShare={handleShare}
+            onReport={handleReport}
           />
         )}
         onEndReached={handleLoadMore}

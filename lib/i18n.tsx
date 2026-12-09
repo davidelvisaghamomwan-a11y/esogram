@@ -101,6 +101,21 @@ export type Strings = {
     shareFailed: string;
     optionsSoon: string;
     noPosts: string;
+    more: string;
+    likedBy: string;
+    and: string;
+    others: string;
+    sponsored: string;
+    savePost: string;
+    unsavePost: string;
+    sharePost: string;
+    report: string;
+    cancel: string;
+    reported: string;
+    play: string;
+    pause: string;
+    mute: string;
+    unmute: string;
   };
   story: {
     reply: string;
@@ -258,6 +273,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       shareFailed: 'Could not share this post.',
       optionsSoon: 'Post options are not ready yet.',
       noPosts: 'No posts yet. Pull down to refresh.',
+      more: 'more',
+      likedBy: 'Liked by',
+      and: 'and',
+      others: 'others',
+      sponsored: 'Sponsored',
+      savePost: 'Save post',
+      unsavePost: 'Remove from saved',
+      sharePost: 'Share post',
+      report: 'Report',
+      cancel: 'Cancel',
+      reported: 'Report sent. Thanks.',
+      play: 'Play',
+      pause: 'Pause',
+      mute: 'Mute',
+      unmute: 'Unmute',
     },
     story: {
       reply: 'Send message…',
@@ -413,6 +443,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       shareFailed: 'No se pudo compartir esta publicación.',
       optionsSoon: 'Las opciones de la publicación aún no están listas.',
       noPosts: 'Aún no hay publicaciones. Desliza para actualizar.',
+      more: 'más',
+      likedBy: 'Le gusta a',
+      and: 'y',
+      others: 'personas más',
+      sponsored: 'Patrocinado',
+      savePost: 'Guardar publicación',
+      unsavePost: 'Quitar de guardados',
+      sharePost: 'Compartir publicación',
+      report: 'Denunciar',
+      cancel: 'Cancelar',
+      reported: 'Denuncia enviada. Gracias.',
+      play: 'Reproducir',
+      pause: 'Pausar',
+      mute: 'Silenciar',
+      unmute: 'Activar sonido',
     },
     story: {
       reply: 'Enviar mensaje…',
@@ -568,6 +613,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       shareFailed: 'Impossible de partager cette publication.',
       optionsSoon: "Les options de la publication ne sont pas encore prêtes.",
       noPosts: 'Aucune publication. Tire vers le bas pour actualiser.',
+      more: 'plus',
+      likedBy: 'Aimé par',
+      and: 'et',
+      others: 'autres personnes',
+      sponsored: 'Sponsorisé',
+      savePost: 'Enregistrer la publication',
+      unsavePost: 'Retirer des enregistrements',
+      sharePost: 'Partager la publication',
+      report: 'Signaler',
+      cancel: 'Annuler',
+      reported: 'Signalement envoyé. Merci.',
+      play: 'Lire',
+      pause: 'Pause',
+      mute: 'Couper le son',
+      unmute: 'Activer le son',
     },
     story: {
       reply: 'Envoyer un message…',
@@ -723,6 +783,21 @@ export const STRINGS: Record<LanguageKey, Strings> = {
       shareFailed: 'Dieser Beitrag konnte nicht geteilt werden.',
       optionsSoon: 'Beitragsoptionen sind noch nicht bereit.',
       noPosts: 'Noch keine Beiträge. Zum Aktualisieren nach unten ziehen.',
+      more: 'mehr',
+      likedBy: 'Gefällt',
+      and: 'und',
+      others: 'weiteren',
+      sponsored: 'Gesponsert',
+      savePost: 'Beitrag speichern',
+      unsavePost: 'Aus Gespeichert entfernen',
+      sharePost: 'Beitrag teilen',
+      report: 'Melden',
+      cancel: 'Abbrechen',
+      reported: 'Meldung gesendet. Danke.',
+      play: 'Abspielen',
+      pause: 'Pause',
+      mute: 'Stumm',
+      unmute: 'Ton an',
     },
     story: {
       reply: 'Nachricht senden…',

@@ -1,0 +1,34 @@
+import { StyleSheet, Text } from 'react-native';
+import { MUTED } from './theme';
+
+type Props = {
+  createdAt: string;
+  minutesAgo: string;
+  hoursAgo: string;
+  daysAgo: string;
+  today: string;
+};
+
+/** "5 min ago", "3 h ago", "2 days ago". */
+export function PostTimestamp({ createdAt, minutesAgo, hoursAgo, daysAgo, today }: Props) {
+  const created = new Date(createdAt).getTime();
+  const minutes = Math.max(0, Math.floor((Date.now() - created) / 60_000));
+  let label: string;
+  if (minutes < 60) label = `${Math.max(1, minutes)} ${minutesAgo}`;
+  else if (minutes < 1440) label = `${Math.floor(minutes / 60)} ${hoursAgo}`;
+  else {
+    const days = Math.floor(minutes / 1440);
+    label = days === 0 ? today : `${days} ${daysAgo}`;
+  }
+
+  return <Text style={styles.time}>{label}</Text>;
+}
+
+const styles = StyleSheet.create({
+  time: {
+    color: MUTED,
+    fontSize: 11,
+    paddingHorizontal: 12,
+    marginTop: 5,
+  },
+});

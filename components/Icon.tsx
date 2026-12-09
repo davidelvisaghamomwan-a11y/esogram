@@ -18,7 +18,12 @@ export type IconName =
   | 'create'
   | 'create-filled'
   | 'reels'
-  | 'reels-filled';
+  | 'reels-filled'
+  | 'volume-on'
+  | 'volume-off'
+  | 'play'
+  | 'pause'
+  | 'verified';
 
 const SOURCES: Record<IconName, number> = {
   'heart': require('@/assets/images/icons/heart.png'),
@@ -35,6 +40,11 @@ const SOURCES: Record<IconName, number> = {
   'create-filled': require('@/assets/images/icons/create-filled.png'),
   'reels': require('@/assets/images/icons/reels.png'),
   'reels-filled': require('@/assets/images/icons/reels-filled.png'),
+  'volume-on': require('@/assets/images/icons/volume-on.png'),
+  'volume-off': require('@/assets/images/icons/volume-off.png'),
+  'play': require('@/assets/images/icons/play.png'),
+  'pause': require('@/assets/images/icons/pause.png'),
+  'verified': require('@/assets/images/icons/verified.png'),
 };
 
 type Props = {
