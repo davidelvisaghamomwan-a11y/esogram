@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   FlatList,
@@ -65,7 +66,8 @@ export default function CommentsScreen() {
   }, [draft, postId, sending]);
 
   return (
-    <KeyboardAvoidingView
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#ffffff' }} edges={['top', 'bottom']}>
+<KeyboardAvoidingView
       style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View style={styles.header}>
@@ -126,6 +128,7 @@ export default function CommentsScreen() {
         </Pressable>
       </View>
     </KeyboardAvoidingView>
+</SafeAreaView>
   );
 }
 
@@ -138,7 +141,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 34,
+    paddingTop: 8,
     paddingBottom: 10,
     paddingHorizontal: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
