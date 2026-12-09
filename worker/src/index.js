@@ -135,13 +135,24 @@ const FIREBASE_JWKS_URL =
 let jwksCache = { keys: [], expires: 0 };
 
 /** Google's public keys for Firebase ID tokens, cached for one hour. */
-async function firebaseSigningKeys() {
-  if (jwksCache.keys.length > 0 && jwksCache.expires > Date.now()) return jwksCache.keys;
-  const response = await fetch(FIREBASE_JWKS_URL);
+async function firebaseSigningKeys(forceRefresh = false) {
+  if (!forceRefresh && jwksCache.keys.length > 0 && jwksCache.expires > Date.now()) {
+    return jwksCache.keys;
+  }
+  const response = await fetch(FIREBASE_JWKS_URL, {
+    headers: { Accept: 'application/json' },
+  });
   if (!response.ok) throw new HttpError(503, 'auth_unavailable', 'Cannot verify sign-in right now');
   const body = await response.json().catch(() => ({}));
   const keys = Array.isArray(body.keys) ? body.keys : [];
-  jwksCache = { keys, expires: Date.now() + 3_600_000 };
+  if (keys.length === 0) {
+    throw new HttpError(503, 'auth_unavailable', 'Firebase signing keys are temporarily unavailable');
+  }
+  // Respect Google's published key lifetime, with safe bounds for edge cases.
+  const cacheControl = response.headers.get('cache-control') ?? '';
+  const maxAge = Number(cacheControl.match(/max-age=(\\d+)/i)?.[1] ?? 3600);
+  const ttl = Math.min(Math.max(maxAge, 300), 21_600) * 1000;
+  jwksCache = { keys, expires: Date.now() + ttl };
   return keys;
 }
 
@@ -172,9 +183,18 @@ async function verifyIdToken(token, env) {
   const head = b64urlJson(header);
   const claims = b64urlJson(payload);
   if (!head || !claims) throw new HttpError(401, 'invalid_token', 'Bad sign-in token');
+  if (head.alg !== 'RS256' || !head.kid) {
+    throw new HttpError(401, 'invalid_token', 'Unsupported signing algorithm');
+  }
 
-  const keys = await firebaseSigningKeys();
-  const jwk = keys.find((key) => key.kid === head.kid);
+  let keys = await firebaseSigningKeys();
+  let jwk = keys.find((key) => key.kid === head.kid);
+  // Google can rotate signing keys before this isolate's cache expires. Refresh
+  // once on an unknown kid so a valid new Firebase token is not rejected.
+  if (!jwk) {
+    keys = await firebaseSigningKeys(true);
+    jwk = keys.find((key) => key.kid === head.kid);
+  }
   if (!jwk) throw new HttpError(401, 'invalid_token', 'Unknown signing key');
 
   const key = await crypto.subtle.importKey(
