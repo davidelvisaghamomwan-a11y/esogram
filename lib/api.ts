@@ -19,6 +19,7 @@ import {
 } from './mocks';
 
 import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
+import { createOrResumeFirebaseUser, getFirebaseIdToken, isFirebaseConfigured, signInFirebase, signOutFirebase } from './firebase';
 
 export { isApiConfigured };
 
@@ -39,7 +40,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const token = await loadSession();
+    const token = (await getFirebaseIdToken()) ?? (await loadSession());
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
@@ -81,39 +82,37 @@ export function mediaUrl(key: string | null | undefined): string {
 
 type AuthResponse = { token: string; user: UserRow };
 
-/** Signs in against the Worker and stores the returned session token. */
+/** Signs in with Firebase, then resolves the matching D1 profile. */
 export async function signIn(identifier: string, password: string): Promise<UserProfile> {
-  if (!isApiConfigured) {
-    throw new ApiError('No API configured', 503);
-  }
-  const data = await apiRequest<AuthResponse>('/api/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ identifier, password }),
-  });
-  await saveSession(data.token);
+  if (!isApiConfigured) throw new ApiError('No API configured', 503);
+  if (!isFirebaseConfigured) throw new ApiError('Firebase is not configured', 503, 'firebase_not_configured');
+  const credential = await signInFirebase(identifier.trim().toLowerCase(), password);
+  const token = await credential.getIdToken();
+  const data = await apiRequest<AuthResponse>('/api/auth/session', { method: 'POST' });
+  await saveSession(token);
   return mapProfile(data.user);
 }
 
-/** Creates an account and signs in. */
+/** Creates a Firebase account and its D1 profile. Failed profile creation is retryable. */
 export async function signUp(
   username: string,
   password: string,
   displayName: string | undefined,
   email: string
 ): Promise<UserProfile> {
-  if (!isApiConfigured) {
-    throw new ApiError('No API configured', 503);
-  }
+  if (!isApiConfigured) throw new ApiError('No API configured', 503);
+  if (!isFirebaseConfigured) throw new ApiError('Firebase is not configured', 503, 'firebase_not_configured');
+  const firebaseUser = await createOrResumeFirebaseUser(email.trim().toLowerCase(), password);
+  const token = await firebaseUser.getIdToken();
+  await saveSession(token);
   const data = await apiRequest<AuthResponse>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify({
       username,
-      password,
-      email,
+      email: email.trim().toLowerCase(),
       display_name: displayName ?? username,
     }),
   });
-  await saveSession(data.token);
   return mapProfile(data.user);
 }
 
@@ -148,15 +147,16 @@ export async function completePasswordReset(
   return mapProfile(data.user);
 }
 
-/** Revokes the server session and clears the local token. */
+/** Signs out of Firebase and clears the cached API token. */
 export async function signOut(): Promise<void> {
   if (isApiConfigured) {
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {
-      // A failed revoke must not keep the user signed in locally.
+      // Local Firebase sign-out must still complete if the Worker is offline.
     }
   }
+  await signOutFirebase();
   await saveSession(null);
 }
 
