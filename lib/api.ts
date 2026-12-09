@@ -8,6 +8,8 @@
 import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  signInWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -137,6 +139,31 @@ function authInstance() {
   if (!isApiConfigured) throw new ApiError('No API configured', 503, 'no_api');
   if (!auth) throw new ApiError('Firebase is not configured', 503, 'firebase_not_configured');
   return auth;
+}
+
+/** Exchanges a Google OpenID token for a Firebase session and loads its Esogram profile.
+ * A missing profile is returned as null so the login screen can collect a username/full name
+ * or securely link a legacy account.
+ */
+export async function signInWithGoogleIdToken(
+  idToken: string
+): Promise<{ profile: UserProfile | null; displayName: string }> {
+  const instance = authInstance();
+  try {
+    const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(instance, credential);
+    try {
+      const data = await apiRequest<AuthResponse>('/api/me');
+      return { profile: mapProfile(data.user), displayName: result.user.displayName ?? '' };
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'profile_missing') {
+        return { profile: null, displayName: result.user.displayName ?? '' };
+      }
+      throw err;
+    }
+  } catch (err) {
+    throw firebaseError(err);
+  }
 }
 
 /** Signs in with email and password, then loads the profile from the Worker. */
