@@ -44,6 +44,7 @@ const Forgotpassword = () => {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [firebaseResetSent, setFirebaseResetSent] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const handleRequest = async () => {
@@ -73,6 +74,12 @@ const Forgotpassword = () => {
     try {
       const result = await requestPasswordReset(handle);
       setIdentifier(handle);
+      if (result.firebase) {
+        setFirebaseResetSent(true);
+        setInfo(t.forgotPassword.emailSent);
+        setStep('complete');
+        return;
+      }
       if (result.code) {
         setCode(result.code);
         setInfo(t.forgotPassword.previewCodeLabel);
@@ -85,6 +92,8 @@ const Forgotpassword = () => {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'email_not_configured') {
         setError(t.forgotPassword.emailNotConfigured);
+      } else if (err instanceof ApiError && err.code === 'invalid_email') {
+        setError(t.forgotPassword.invalidEmail);
       } else if (err instanceof ApiError && err.code === 'email_send_failed') {
         setError(t.forgotPassword.emailSendFailed);
       } else {
@@ -237,7 +246,18 @@ const Forgotpassword = () => {
           </View>
         ) : (
           <View>
-            <Text style={{ fontFamily: 'Roboto_400Regular', marginTop: 15 }}>{info}</Text>
+            {firebaseResetSent ? (
+              <>
+                <Text style={{ fontFamily: 'Roboto_400Regular', marginTop: 15 }}>{info}</Text>
+                <TouchableOpacity onPress={() => router.replace('/')}>
+                  <Text style={{ fontFamily: 'Roboto_500Medium', color: '#3879e2ff', marginTop: 20 }}>
+                    Back to login
+                  </Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <Text style={{ fontFamily: 'Roboto_400Regular', marginTop: 15 }}>{info}</Text>
             {code ? (
               <Text
                 style={{
@@ -287,6 +307,7 @@ const Forgotpassword = () => {
                 setCode('');
                 setPassword('');
                 setInfo('');
+                setFirebaseResetSent(false);
                 setError('');
               }}>
               <Text
@@ -298,6 +319,8 @@ const Forgotpassword = () => {
                 {t.forgotPassword.startOver}
               </Text>
             </TouchableOpacity>
+              </>
+            )}
           </View>
         )}
 
