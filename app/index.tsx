@@ -423,7 +423,7 @@ const styles = StyleSheet.create({
   },
   languageBar: {
     alignItems: 'center',
-    paddingTop: 48,
+    paddingTop: 12,
   },
   scrollBody: {
     flex: 1,
@@ -431,14 +431,14 @@ const styles = StyleSheet.create({
   body: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 28,
+    paddingHorizontal: 22,
   },
   logo: {
     width: 104,
     height: 104,
     borderRadius: 24,
     alignSelf: 'center',
-    marginBottom: 40,
+    marginBottom: 24,
   },
   field: {
     flexDirection: 'row',
