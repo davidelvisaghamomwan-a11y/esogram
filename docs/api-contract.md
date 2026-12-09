@@ -230,7 +230,7 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 `GET /api/health` reports which of these the running Worker can see, as booleans, so a "did my secret reach the Worker?" check needs no dashboard digging:
 
 ```json
-{ "ok": true, "keys": { "db": true, "files": true, "email_provider": null, "email_sender": null, "reset_codes_in_response": true } }
+{ "ok": true, "keys": { "db": true, "files": true, "email_provider": null, "email_sender": null, "reset_codes_in_response": true, "firebase_project_id": true } }
 ```
 
 Secrets and bindings are per environment: preview and production keep separate copies, and a secret added to one is invisible to the other. Status (checked 2026-12-08): both environments have `DB` and `FILES`; preview sets `RESET_CODE_IN_RESPONSE=true`; neither has `RESEND_API_KEY` or `RESET_FROM`, so no reset email can be sent from either yet. Production returns 503 `email_not_configured` for reset requests until that key exists.
