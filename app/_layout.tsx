@@ -4,6 +4,7 @@ import { Animated, Pressable, Image, StyleSheet, View } from "react-native";
 import * as NativeSplash from "expo-splash-screen";
 import { LanguageProvider } from "@/lib/i18n";
 import { SplashScreen } from "@/components/SplashScreen";
+import { useBrandFont } from "@/lib/brandFont";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -11,9 +12,22 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
   const [splashVisible, setSplashVisible] = useState(true);
+  const [fontDeadline, setFontDeadline] = useState(false);
   const opacity = useRef(new Animated.Value(1)).current;
+  const brandFontReady = useBrandFont();
+
+  // The branded splash waits for the wordmark font, so "esogram" never shows in
+  // the system font first. A deadline keeps startup moving if the font fails.
+  const splashReady = brandFontReady || fontDeadline;
 
   useEffect(() => {
+    const timer = setTimeout(() => setFontDeadline(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!splashReady) return;
+    // The native splash stays up until the branded one can draw itself.
     NativeSplash.hideAsync().catch(() => {});
     const timer = setTimeout(() => {
       Animated.timing(opacity, {
@@ -21,9 +35,9 @@ export default function RootLayout() {
         duration: 420,
         useNativeDriver: true,
       }).start(() => setSplashVisible(false));
-    }, 1600);
+    }, 1400);
     return () => clearTimeout(timer);
-  }, [opacity]);
+  }, [splashReady, opacity]);
 
   return (
     <LanguageProvider>
@@ -41,7 +55,7 @@ export default function RootLayout() {
         ),
             }}
       />
-        {splashVisible && (
+        {splashVisible && splashReady && (
           <Animated.View
             style={[StyleSheet.absoluteFill, { opacity }]}
             pointerEvents="none">
