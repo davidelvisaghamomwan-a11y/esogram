@@ -129,7 +129,7 @@ export async function requestPasswordReset(identifier: string): Promise<Password
   if (!isApiConfigured) throw new ApiError('No API configured', 503);
   if (isFirebaseConfigured) {
     const email = identifier.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\\.[^\s@]{2,}$/.test(email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
       throw new ApiError('Enter the email address used for your Firebase account', 400, 'invalid_email');
     }
     await sendFirebasePasswordReset(email);
