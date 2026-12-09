@@ -64,6 +64,10 @@ export type ThemeColors = {
   overlayFill: string;
   /** Text field fill on top of a photo. */
   overlayScrim: string;
+  /** Google brand blue, the same in both themes. */
+  google: string;
+  /** Facebook brand blue, the same in both themes. */
+  facebook: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -87,6 +91,8 @@ const LIGHT: ThemeColors = {
   overlaySurface: 'rgba(15, 15, 15, 0.72)',
   overlayFill: 'rgba(255, 255, 255, 0.18)',
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
+  google: '#4285F4',
+  facebook: '#385185',
 };
 
 const DARK: ThemeColors = {
@@ -110,6 +116,8 @@ const DARK: ThemeColors = {
   overlaySurface: 'rgba(15, 15, 15, 0.72)',
   overlayFill: 'rgba(255, 255, 255, 0.18)',
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
+  google: '#4285F4',
+  facebook: '#5C7BAF',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';

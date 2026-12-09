@@ -19,6 +19,7 @@ import {
 import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
+import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
@@ -29,6 +30,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const Createaccount = () => {
   const theme = useTheme();
   const styles = makeStyles(theme);
+  const { width, gutter } = useLayout();
+  const logoSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
   const [fontsLoaded, fontError] = useFonts({
     Roboto_500Medium,
     Roboto_400Regular,
@@ -138,7 +141,9 @@ const Createaccount = () => {
       <View style={styles.header}>
         <Pressable
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-          hitSlop={10}>
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel="Back">
           <Image
             source={require('@/assets/images/arrow-left.png')}
             style={styles.backArrow}
@@ -148,12 +153,12 @@ const Createaccount = () => {
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingHorizontal: gutter }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <Image
           source={require('../assets/images/icon.png')}
-          style={styles.logo}
+          style={[styles.logo, { width: logoSize, height: logoSize }]}
           resizeMode="contain"
           accessibilityLabel="Esogram"
         />
@@ -163,7 +168,7 @@ const Createaccount = () => {
         <TouchableOpacity
           style={styles.facebookRow}
           onPress={() => setFacebookNote(t.login.facebookSoon)}>
-          <View style={styles.facebookBadge}>
+          <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
             <Text style={styles.facebookBadgeText}>f</Text>
           </View>
           <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
@@ -219,7 +224,8 @@ const Createaccount = () => {
           />
           <TouchableOpacity
             onPress={() => setShowPassword((shown) => !shown)}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            style={styles.showButton}
+            accessibilityRole="button">
             <Text style={styles.showLabel}>
               {showPassword ? t.login.hide : t.login.show}
             </Text>
@@ -233,7 +239,7 @@ const Createaccount = () => {
           onPress={handleCreate}
           disabled={busy}>
           {busy ? (
-            <ActivityIndicator color="#ffffff" />
+            <ActivityIndicator color={theme.onAccent} />
           ) : (
             <Text style={styles.primaryLabel}>{t.createAccount.next}</Text>
           )}
@@ -244,7 +250,7 @@ const Createaccount = () => {
 
       <View style={styles.footer}>
         <Text style={styles.footerText}>{t.createAccount.haveAccountLink} </Text>
-        <TouchableOpacity onPress={() => router.replace('/')}>
+        <TouchableOpacity onPress={() => router.replace('/')} style={styles.footerTap}>
           <Text style={styles.footerLink}>{t.createAccount.logIn}</Text>
         </TouchableOpacity>
       </View>
@@ -262,8 +268,14 @@ const makeStyles = (theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 44,
-    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingHorizontal: 8,
+  },
+  iconButton: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backArrow: {
     width: 24,
@@ -271,13 +283,10 @@ const makeStyles = (theme) => ({
     resizeMode: 'contain',
   },
   content: {
-    paddingHorizontal: 32,
     paddingTop: 8,
     paddingBottom: 24,
   },
   logo: {
-    width: 84,
-    height: 84,
     borderRadius: 20,
     alignSelf: 'center',
   },
@@ -295,13 +304,12 @@ const makeStyles = (theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    paddingVertical: 6,
+    minHeight: TOUCH_TARGET,
   },
   facebookBadge: {
     width: 22,
     height: 22,
     borderRadius: 4,
-    backgroundColor: '#385185',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -312,7 +320,7 @@ const makeStyles = (theme) => ({
     lineHeight: 18,
   },
   facebookLabel: {
-    color: '#385185',
+    color: theme.text,
     fontSize: 15,
     fontWeight: '600',
   },
@@ -342,6 +350,7 @@ const makeStyles = (theme) => ({
   field: {
     borderBottomWidth: 1,
     borderBottomColor: theme.border,
+    minHeight: TOUCH_TARGET,
     paddingVertical: 14,
     fontSize: 15,
     color: theme.text,
@@ -356,10 +365,18 @@ const makeStyles = (theme) => ({
   },
   passwordInput: {
     flex: 1,
+    minHeight: TOUCH_TARGET,
     paddingVertical: 14,
     fontSize: 15,
     color: theme.text,
     fontFamily: 'Roboto_400Regular',
+  },
+  showButton: {
+    minWidth: TOUCH_TARGET,
+    minHeight: TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 8,
   },
   showLabel: {
     color: theme.textMuted,
@@ -374,7 +391,7 @@ const makeStyles = (theme) => ({
   primaryButton: {
     backgroundColor: theme.accent,
     borderRadius: 8,
-    height: 44,
+    minHeight: TOUCH_TARGET,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 22,
@@ -399,10 +416,14 @@ const makeStyles = (theme) => ({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingTop: 12,
-    paddingBottom: 24,
+    paddingBottom: 12,
     borderTopWidth: 1,
     borderTopColor: theme.border,
+  },
+  footerTap: {
+    minHeight: TOUCH_TARGET,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
   },
   footerText: {
     color: theme.textMuted,

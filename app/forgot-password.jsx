@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Image,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
@@ -13,6 +14,7 @@ import { Roboto_400Regular, Roboto_500Medium, Roboto_600SemiBold, useFonts } fro
 import { router, useLocalSearchParams } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
+import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { isApiConfigured, sendPasswordReset } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
@@ -26,6 +28,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ForgottenLogin = () => {
   const theme = useTheme();
   const styles = makeStyles(theme);
+  const { width, gutter } = useLayout();
+  const lockSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
   const [fontsLoaded, fontError] = useFonts({
     Roboto_500Medium,
     Roboto_400Regular,
@@ -85,7 +89,11 @@ const ForgottenLogin = () => {
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
 <View style={styles.screen}>
       <View style={styles.header}>
-        <Pressable onPress={() => router.replace('/')} hitSlop={10}>
+        <Pressable
+          onPress={() => router.replace('/')}
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel="Back">
           <Image
             source={require('@/assets/images/arrow-left.png')}
             style={styles.backArrow}
@@ -94,8 +102,18 @@ const ForgottenLogin = () => {
         <LanguageMenu />
       </View>
 
-      <View style={styles.content}>
-        <View style={styles.lockCircle}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.content,
+          { paddingHorizontal: gutter, paddingBottom: 24 },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}>
+        <View
+          style={[
+            styles.lockCircle,
+            { width: lockSize, height: lockSize, borderRadius: lockSize / 2 },
+          ]}>
           <View style={styles.lockShackle} />
           <View style={styles.lockBody} />
         </View>
@@ -120,7 +138,7 @@ const ForgottenLogin = () => {
           onPress={handleRequest}
           disabled={busy}>
           {busy ? (
-            <ActivityIndicator color="#ffffff" />
+            <ActivityIndicator color={theme.onAccent} />
           ) : (
             <Text style={styles.primaryLabel}>{t.forgotPassword.submit}</Text>
           )}
@@ -135,14 +153,14 @@ const ForgottenLogin = () => {
           <View style={styles.orLine} />
         </View>
 
-        <TouchableOpacity onPress={() => router.replace('/createaccount')}>
+        <TouchableOpacity onPress={() => router.replace('/createaccount')} style={styles.linkRow}>
           <Text style={styles.link}>{t.forgotPassword.create}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={() => router.replace('/')} style={styles.backRow}>
+        <TouchableOpacity onPress={() => router.replace('/')} style={styles.linkRow}>
           <Text style={styles.link}>{t.forgotPassword.back}</Text>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
     </View>
 </SafeAreaView>
   );
@@ -157,8 +175,14 @@ const makeStyles = (theme) => ({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 44,
-    paddingHorizontal: 16,
+    paddingTop: 4,
+    paddingHorizontal: 8,
+  },
+  iconButton: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backArrow: {
     width: 24,
@@ -166,13 +190,9 @@ const makeStyles = (theme) => ({
     resizeMode: 'contain',
   },
   content: {
-    paddingHorizontal: 32,
-    paddingTop: 40,
+    paddingTop: 26,
   },
   lockCircle: {
-    width: 84,
-    height: 84,
-    borderRadius: 42,
     borderWidth: 2,
     borderColor: theme.border,
     alignSelf: 'center',
@@ -215,6 +235,7 @@ const makeStyles = (theme) => ({
   field: {
     borderBottomWidth: 1,
     borderBottomColor: theme.border,
+    minHeight: TOUCH_TARGET,
     paddingVertical: 12,
     fontSize: 15,
     color: theme.text,
@@ -223,7 +244,7 @@ const makeStyles = (theme) => ({
   primaryButton: {
     backgroundColor: theme.accent,
     borderRadius: 8,
-    height: 44,
+    minHeight: TOUCH_TARGET,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 22,
@@ -272,8 +293,10 @@ const makeStyles = (theme) => ({
     fontWeight: '600',
     textAlign: 'center',
   },
-  backRow: {
-    marginTop: 26,
+  linkRow: {
+    marginTop: 8,
+    minHeight: TOUCH_TARGET,
+    justifyContent: 'center',
   },
 });
 
