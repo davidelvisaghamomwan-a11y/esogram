@@ -19,7 +19,7 @@ import {
 } from './mocks';
 
 import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
-import { createOrResumeFirebaseUser, getFirebaseIdToken, isFirebaseConfigured, signInFirebase, signOutFirebase } from './firebase';
+import { createOrResumeFirebaseUser, getFirebaseIdToken, isFirebaseConfigured, signInFirebase, signOutFirebase, sendFirebasePasswordReset } from './firebase';
 
 export { isApiConfigured };
 
@@ -119,6 +119,7 @@ export async function signUp(
 export type PasswordResetRequest = {
   ok: boolean;
   delivery: 'none' | 'code' | 'email';
+  firebase?: boolean;
   /** Only present when the deployment allows returning codes (preview). */
   code?: string;
 };
@@ -126,6 +127,14 @@ export type PasswordResetRequest = {
 /** Asks the Worker for a reset code. Answers the same for unknown usernames. */
 export async function requestPasswordReset(identifier: string): Promise<PasswordResetRequest> {
   if (!isApiConfigured) throw new ApiError('No API configured', 503);
+  if (isFirebaseConfigured) {
+    const email = identifier.trim().toLowerCase();
+    if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$/.test(email)) {
+      throw new ApiError('Enter the email address used for your Firebase account', 400, 'invalid_email');
+    }
+    await sendFirebasePasswordReset(email);
+    return { ok: true, delivery: 'email', firebase: true };
+  }
   return apiRequest<PasswordResetRequest>('/api/auth/password-reset/request', {
     method: 'POST',
     body: JSON.stringify({ identifier }),
