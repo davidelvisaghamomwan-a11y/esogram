@@ -300,6 +300,14 @@ async function canViewUserContent(env, ownerId, viewerId) {
   ));
 }
 
+async function filterVisiblePosts(env, rows, viewerId) {
+  const visible = [];
+  for (const row of rows) {
+    if (await canViewUserContent(env, row.user_id, viewerId)) visible.push(row);
+  }
+  return visible;
+}
+
 async function profilePayload(request, env, userId, viewerId) {
   const row = await one(
     env,
@@ -681,9 +689,10 @@ async function home(request, env) {
     now()
   );
 
-  const last = rows[rows.length - 1];
+  const visibleRows = await filterVisiblePosts(env, rows, viewer?.id ?? null);
+  const last = visibleRows[visibleRows.length - 1];
   return json({
-    posts: await mapPosts(request, env, rows, viewer?.id ?? null),
+    posts: await mapPosts(request, env, visibleRows, viewer?.id ?? null),
     stories: stories.map((story) => ({
       id: story.id,
       user_id: story.user_id,
@@ -695,7 +704,7 @@ async function home(request, env) {
       seen: Boolean(story.seen),
       is_mine: viewer?.id === story.user_id,
     })),
-    next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    next_cursor: visibleRows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
   });
 }
 
@@ -837,7 +846,7 @@ async function explore(request, env) {
     viewer?.id ?? '',
     limit
   );
-  return json(await mapPosts(request, env, rows, viewer?.id ?? null));
+  return json(await mapPosts(request, env, await filterVisiblePosts(env, rows, viewer?.id ?? null), viewer?.id ?? null));
 }
 
 async function search(request, env) {
@@ -878,7 +887,7 @@ async function search(request, env) {
   return json({
     users: users.map((user) => mapUser(request, user)),
     hashtags,
-    posts: await mapPosts(request, env, postRows, viewer?.id ?? null),
+    posts: await mapPosts(request, env, await filterVisiblePosts(env, postRows, viewer?.id ?? null), viewer?.id ?? null),
   });
 }
 
@@ -916,9 +925,15 @@ async function listStories(request, env) {
     `SELECT s.*, u.username, u.avatar_key,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen
        FROM stories s JOIN users u ON u.id = s.user_id
-      WHERE s.expires_at > ? ORDER BY s.created_at DESC LIMIT 40`,
+      WHERE s.expires_at > ?
+        AND (u.is_private = 0 OR s.user_id = ? OR EXISTS (
+          SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = s.user_id
+        ))
+      ORDER BY s.created_at DESC LIMIT 40`,
     viewer?.id ?? '',
-    now()
+    now(),
+    viewer?.id ?? '',
+    viewer?.id ?? ''
   );
   return json(
     rows.map((story) => ({
