@@ -476,6 +476,40 @@ async function firebaseRegister(request, env) {
   return json({ token: request.headers.get('authorization').slice(7), user: mapUser(request, user) }, 201);
 }
 
+async function linkAccount(request, env) {
+  const identity = await firebaseIdentity(request, env);
+  const uid = String(identity.sub);
+  const email = normaliseEmail(identity.email);
+  if (!email) throw new HttpError(400, 'missing_email', 'This sign-in has no email address');
+  if (identity.email_verified !== true) {
+    throw new HttpError(403, 'email_not_verified', 'Verify your email address first');
+  }
+  const body = await request.json().catch(() => ({}));
+  const username = String(body.username ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9._]{3,30}$/.test(username)) {
+    throw new HttpError(400, 'invalid_username', 'Enter your old username');
+  }
+  const legacy = await one(env, 'SELECT * FROM users WHERE username = ?', username);
+  if (!legacy) throw new HttpError(404, 'not_found', 'No account with that username');
+  if (legacy.firebase_uid === uid || legacy.id === uid) return json({ user: mapUser(request, legacy) });
+  if (legacy.firebase_uid) throw new HttpError(409, 'already_linked', 'That old account is already linked');
+  if (normaliseEmail(legacy.email) !== email) {
+    throw new HttpError(403, 'email_mismatch', 'That username does not use this email address');
+  }
+  const existing = await one(env, 'SELECT id FROM users WHERE id = ? OR firebase_uid = ? LIMIT 1', uid, uid);
+  if (existing) throw new HttpError(409, 'already_registered', 'This sign-in already has a profile');
+  const result = await run(env,
+    'UPDATE users SET firebase_uid = ? WHERE id = ? AND (firebase_uid IS NULL OR firebase_uid = ?)',
+    uid, legacy.id, '');
+  if (Number(result?.meta?.changes ?? 0) === 0) {
+    const current = await one(env, 'SELECT * FROM users WHERE id = ?', legacy.id);
+    if (current?.firebase_uid === uid) return json({ user: mapUser(request, current) });
+    throw new HttpError(409, 'already_linked', 'That old account is already linked');
+  }
+  const linked = await one(env, 'SELECT * FROM users WHERE id = ?', legacy.id);
+  return json({ user: mapUser(request, linked) });
+}
+
 async function legacyRegister(request, env) {
   const body = await request.json().catch(() => ({}));
   const username = String(body.username ?? '').trim().toLowerCase();
@@ -1355,6 +1389,7 @@ const ROUTES = [
   ['GET', /^\/api\/health$/, health],
   ['POST', /^\/api\/auth\/register$/, legacyRegister],
   ['POST', /^\/api\/auth\/firebase\/register$/, firebaseRegister],
+  ['POST', /^\\/api\\/auth\\/link$/, linkAccount],
   ['POST', /^\/api\/auth\/session$/, authSession],
   ['POST', /^\/api\/auth\/login$/, login],
   ['POST', /^\/api\/auth\/logout$/, logout],
