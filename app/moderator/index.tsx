@@ -10,7 +10,6 @@ const links = [
   { title: 'User investigations', subtitle: 'Account profiles and report history', icon: '◉', route: '/moderator/users' },
   { title: 'Moderation audit log', subtitle: 'Review every moderator decision', icon: '▤', route: '/moderator/activity' },
   { title: 'Login & security activity', subtitle: 'Available security telemetry', icon: '⌁', route: '/moderator/login-activity' },
-  ...(data?.is_admin ? [{ title: 'Manage moderators', subtitle: 'Add or remove moderators by email', icon: '✚', route: '/moderator/team' }] : []),
 ];
 export default function ModeratorHome() {
  const theme=useTheme(), router=useRouter();
@@ -23,6 +22,7 @@ export default function ModeratorHome() {
  <View style={s.stats}><Stat label="Open reports" value={data?.counts?.open}/><Stat label="In review" value={data?.counts?.reviewing}/></View><View style={s.stats}><Stat label="Urgent" value={data?.counts?.urgent} color={theme.danger}/><Stat label="Resolved" value={data?.counts?.resolved}/></View>
  <Text style={[s.section,{color:theme.text}]}>Moderation tools</Text>
  {links.map(item=><Pressable key={item.route} onPress={()=>router.push(item.route as any)} style={[s.link,{backgroundColor:theme.surface,borderColor:theme.border}]}><Text style={s.icon}>{item.icon}</Text><View style={{flex:1}}><Text style={[s.linkTitle,{color:theme.text}]}>{item.title}</Text><Text style={[s.linkSub,{color:theme.textMuted}]}>{item.subtitle}</Text></View><Text style={{color:theme.textMuted,fontSize:22}}>›</Text></Pressable>)}
+ {data?.is_admin && <Pressable onPress={()=>router.push('/moderator/team' as any)} style={[s.link,{backgroundColor:theme.surface,borderColor:theme.border}]}><Text style={s.icon}>✚</Text><View style={{flex:1}}><Text style={[s.linkTitle,{color:theme.text}]}>Manage moderators</Text><Text style={[s.linkSub,{color:theme.textMuted}]}>Add or remove moderators by email</Text></View><Text style={{color:theme.textMuted,fontSize:22}}>›</Text></Pressable>}
  <Text style={[s.section,{color:theme.text}]}>Recent reports</Text>
  {(data?.recent_reports??[]).map((r:any)=><Pressable key={r.id} onPress={()=>router.push('/moderator/reports' as any)} style={[s.report,{borderBottomColor:theme.border}]}><View style={{flex:1}}><Text style={[s.linkTitle,{color:theme.text}]}>{r.reason} · {r.content_type}</Text><Text style={[s.linkSub,{color:theme.textMuted}]}>@{r.target_username||'Unknown user'} · {r.status}</Text></View><Text style={{color:r.priority==='high'?theme.danger:theme.textMuted}}>{r.priority==='high'?'HIGH':'›'}</Text></Pressable>)}
  </>}
