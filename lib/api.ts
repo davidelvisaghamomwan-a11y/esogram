@@ -58,19 +58,19 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000): Promise<T> {
+export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000, forceTokenRefresh = false): Promise<T> {
   const controller = new AbortController();
   // Firebase token verification may need a cold Google JWKS fetch on the Worker.
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const token = await loadSession();
+    const token = await loadSession(forceTokenRefresh);
     setMediaAuthToken(token);
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        ...(init?.body ? { 'Content-Type': 'application/json' } : null),
+        ...(init?.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : null),
         ...(token ? { Authorization: `Bearer ${token}` } : null),
         ...init?.headers,
       },
@@ -315,13 +315,29 @@ export async function signUp(
  */
 export async function linkAccount(username: string): Promise<UserProfile> {
   const instance = authInstance();
-  if (!instance.currentUser) {
+  const user = instance.currentUser;
+  if (!user) {
     throw new ApiError('Sign in again first', 401, 'sign_in_required');
   }
+
+  // Email verification happens in the browser/email app. Refresh the Firebase
+  // user record and force a new ID token so the Worker receives the updated
+  // email_verified claim rather than a cached, pre-verification token.
+  try {
+    await user.reload();
+    if (!instance.currentUser?.emailVerified) {
+      throw new ApiError('Verify your email address first, then tap “I have verified”.', 403, 'email_not_verified');
+    }
+    await instance.currentUser.getIdToken(true);
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw firebaseError(err);
+  }
+
   const data = await apiRequest<AuthResponse>('/api/auth/link', {
     method: 'POST',
     body: JSON.stringify({ username }),
-  });
+  }, 20000, true);
   return mapProfile(data.user);
 }
 
@@ -388,6 +404,44 @@ export async function fetchSessionUser(): Promise<UserProfile | null> {
     }
     throw err;
   }
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Account restrictions and appeals                                           */
+/* -------------------------------------------------------------------------- */
+export type AccountStatus = {
+  disabled: boolean;
+  status: 'active' | 'temporary' | 'permanent';
+  reason?: string;
+  created_at?: string;
+  expires_at?: string | null;
+  enforcement_id?: string;
+  appeal?: { id: string; status: 'pending' | 'approved' | 'rejected'; created_at: string; updated_at: string; reviewed_at?: string | null; review_note?: string | null } | null;
+};
+type AppealImage = { uri: string; name: string; type: string };
+export async function fetchAccountStatus(): Promise<AccountStatus> {
+  return apiRequest<AccountStatus>('/api/account/status');
+}
+export async function submitAccountAppeal(input: { reason: string; front: AppealImage; back: AppealImage; evidence?: AppealImage | null }) {
+  const form = new FormData();
+  form.append('reason', input.reason.trim());
+  form.append('id_front', { uri: input.front.uri, name: input.front.name, type: input.front.type } as any);
+  form.append('id_back', { uri: input.back.uri, name: input.back.name, type: input.back.type } as any);
+  if (input.evidence) form.append('evidence', { uri: input.evidence.uri, name: input.evidence.name, type: input.evidence.type } as any);
+  return apiRequest<{ success: boolean; appeal: { id: string; status: string; created_at: string } }>('/api/account/appeals', { method: 'POST', body: form });
+}
+export async function fetchAccountAppealAttachment(appealId: string, kind: 'front' | 'back' | 'evidence'): Promise<{ uri: string; contentType: string }> {
+  const token = await loadSession();
+  const response = await fetch(`${API_BASE}/api/moderation/account-appeals/${encodeURIComponent(appealId)}/attachments/${kind}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new ApiError('Could not load appeal attachment', response.status, 'attachment_unavailable');
+  const contentType = response.headers.get('content-type') || 'application/octet-stream';
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return { uri: `data:${contentType};base64,${btoa(binary)}`, contentType };
 }
 
 /* -------------------------------------------------------------------------- */

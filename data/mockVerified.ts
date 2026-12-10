@@ -27,7 +27,7 @@ export type VerifiedUser = {
 };
 
 /** The badge is a state, not a field the user edits. */
-export type VerifiedPlanId = 'monthly' | 'yearly';
+export type VerifiedPlanId = 'weekly' | 'monthly' | 'yearly';
 
 export type PaymentMethodId = 'card' | 'paypal' | 'apple';
 
@@ -86,12 +86,13 @@ export type VerifiedSubscription = {
 /* -------------------------------------------------------------------------- */
 
 export const VERIFIED_PRICES: Record<VerifiedPlanId, number> = {
-  monthly: 11.99,
-  yearly: 119.99,
+  weekly: 1.99,
+  monthly: 4.99,
+  yearly: 49.99,
 };
 
-/** 12 × $11.99 = $143.88, so a yearly plan saves about 17%. */
-export const YEARLY_SAVING_PERCENT = 17;
+/** Compared with twelve monthly payments (€59.88), yearly saves about 17%. */
+export const YEARLY_SAVING_PERCENT = Math.round((1 - VERIFIED_PRICES.yearly / (VERIFIED_PRICES.monthly * 12)) * 100);
 
 export const VERIFIED_PLANS: {
   id: VerifiedPlanId;
@@ -101,6 +102,13 @@ export const VERIFIED_PLANS: {
   note: string;
   saving?: string;
 }[] = [
+  {
+    id: 'weekly',
+    label: 'Weekly',
+    price: VERIFIED_PRICES.weekly,
+    per: 'week',
+    note: 'Billed every week. Cancel anytime.',
+  },
   {
     id: 'monthly',
     label: 'Monthly',
@@ -257,9 +265,9 @@ export function verificationChecklist(input: {
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
 
-/** "$11.99" — two decimals, US format, as the App Store shows it. */
+/** Euro pricing, formatted consistently for Esogram subscriptions. */
 export function money(value: number): string {
-  return `$${value.toFixed(2)}`;
+  return new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(value);
 }
 
 /** "Dec 10, 2026" */
@@ -275,12 +283,14 @@ export function formatVerifiedDate(iso: string | null | undefined): string {
 /** The next charge date for a plan, from now. */
 export function nextRenewal(plan: VerifiedPlanId, from = new Date()): string {
   const date = new Date(from);
-  if (plan === 'yearly') date.setFullYear(date.getFullYear() + 1);
+  if (plan === 'weekly') date.setDate(date.getDate() + 7);
+  else if (plan === 'yearly') date.setFullYear(date.getFullYear() + 1);
   else date.setMonth(date.getMonth() + 1);
   return date.toISOString();
 }
 
 export function planLabel(plan: VerifiedPlanId): string {
+  if (plan === 'weekly') return 'Weekly';
   return plan === 'yearly' ? 'Yearly' : 'Monthly';
 }
 

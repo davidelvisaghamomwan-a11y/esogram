@@ -28,6 +28,7 @@ import { useFeedPhotoStore } from "@/store/feedPhotoStore";
 import { useNotesStore } from "@/store/notesStore";
 import { useCallStore } from "@/store/callStore";
 import { startCallRealtime } from "@/lib/calls/realtime";
+import { fetchAccountStatus, isApiConfigured } from "@/lib/api";
 import { isAccountBlocked, useDisabledStore } from "@/store/disabledStore";
 import {
   accountStatusRoute,
@@ -431,6 +432,26 @@ function RootNavigator() {
     router.replace(accountStatusRoute(deletionInfo) as Href);
   }, [blocked, deletionBlocked, deletionInfo, inAccountFlow, pathname]);
 
+  /*
+   * The Worker is the authority for account restrictions. Recheck on route
+   * changes so an account disabled while the app is open is redirected too.
+   * The deletion flow skips the check: its pages are local while the backend
+   * routes are still being connected.
+   */
+  useEffect(() => {
+    if (!isApiConfigured || pathname.startsWith('/account/disabled') || deletionBlocked) return;
+    let active = true;
+    void fetchAccountStatus()
+      .then((status) => {
+        if (active && status.disabled) router.replace('/account/disabled');
+      })
+      .catch(() => {
+        // A network failure must not lock a user out or clear their session.
+      });
+    return () => {
+      active = false;
+    };
+  }, [deletionBlocked, pathname]);
 
   /*
    * Orientation: the feed, profile and DM stay portrait on every device. The

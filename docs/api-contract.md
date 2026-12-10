@@ -522,33 +522,18 @@ end the broadcast and are added to the moderator queue. Non-approved media is
 excluded from feeds and normal media serving until a moderator approves it. Provider failures
 fail closed when moderation is enabled.
 
-### Account disabled and appeals (client built — `lib/disabledApi.ts`)
-
-The client opens `/account/disabled` and blocks every other route while
-`account.disabled` is true. A login 403 with an `account_disabled`,
-`account_suspended` or `account_banned` code uses the same state. A 404/405 means
-the Worker route is not deployed yet; the screens fall back to the local demo
-fixture without faking a production-only decision.
+### Account restrictions and appeals (production)
+All normal API routes reject a verified Firebase identity with HTTP 403 `account_disabled` while the latest active account-level enforcement is a non-expired `suspend` or `ban`. The client must then route the user to the account recovery screens. The status and appeal submission routes are the only user-facing API exceptions; moderator decisions are protected by the existing moderator allowlist and audit log.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/account/status` | `{ disabled, account? }`; `account` matches `DisabledInfo` and carries `type`, `reason`, `disabledAt`, `restoreAt`, `appealDeadline`, `appealStatus` |
-| POST | `/account/appeal` | body `{ accountId, username, fullName, email, explanation, agreedToGuidelines, attachments }`; returns `{ appealId, status: "pending", submittedAt }` |
-| GET | `/account/appeal/:appealId` | returns `{ status: "pending" \| "approved" \| "rejected", reason?, decidedAt? }` |
-| POST | `/account/logout` | revokes the current session; the client also clears Firebase and SecureStore |
-| POST | `/account/reactivate` | self-disabled account returns to active |
-| POST | `/account/delete` | rejected appeal screen deletes the account |
-| POST | `/data/download` | body `{ email, source: "disabled_page" }`; returns `{ email }` after queueing the archive link |
+| GET | `/api/account/status` | Authenticated; returns active/disabled status, reason, start/expiry and latest appeal. |
+| POST | `/api/account/appeals` | Authenticated multipart form: `reason` (50–5000 chars), `id_front`, `id_back`, optional `evidence`. JPG/PNG/WEBP/PDF, max 8 MB each. Attachments are private R2 objects; no public URLs are issued. |
+| GET | `/api/moderation/account-appeals?status=pending` | Moderator-only appeal queue. |
+| GET | `/api/moderation/account-appeals/:id/attachments/:kind` | Moderator-only protected attachment stream; `:kind` is front, back or evidence. |
+| PATCH | `/api/moderation/account-appeals/:id` | Moderator-only JSON `{ decision: approved|rejected, note }`. Approval writes a restore enforcement and clears the active restriction; rejection leaves it in place. Every decision is audited. |
 
-The ID photos stay on the device in `expo-secure-store`; the demo sends only
-whether each attachment exists. A production upload must use an authenticated
-media endpoint and must never put an ID in AsyncStorage.
-
-The Worker owns the time-based rules: a temporary restriction returns to active
-at `restoreAt`, a suspension returns after 24 hours with no appeal, and a
-permanent account is deleted after the 30-day appeal deadline. The client shows
-the dates and timers, then clears its local state when the server confirms the
-account is active again.
+The moderation enforcement history remains append-only. A later `restore` decision supersedes an earlier `suspend` or `ban`; a suspension with an expiry automatically stops blocking requests once that timestamp has passed. A permanent ban has no expiry. Never use client-side state as the enforcement authority.
 
 ### Account deleted / deactivated (client built — `lib/deletedApi.ts`)
 

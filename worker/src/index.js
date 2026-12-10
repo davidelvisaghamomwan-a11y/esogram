@@ -117,6 +117,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS moderation_audit (id TEXT PRIMARY KEY, moderator_id TEXT NOT NULL, target_user_id TEXT, report_id TEXT, action TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_moderation_audit_created ON moderation_audit (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS moderation_enforcements (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL, expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS account_appeals (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, enforcement_id TEXT NOT NULL UNIQUE, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', front_key TEXT NOT NULL, back_key TEXT NOT NULL, evidence_key TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_account_appeals_status ON account_appeals (status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS platform_moderators (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, user_id TEXT, added_by TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_platform_moderators_user ON platform_moderators (user_id)`,
   `CREATE TABLE IF NOT EXISTS ai_moderation_items (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, content_type TEXT NOT NULL, content_id TEXT NOT NULL, media_key TEXT NOT NULL, preview_key TEXT, media_type TEXT NOT NULL, status TEXT NOT NULL, category TEXT NOT NULL, score REAL NOT NULL DEFAULT 0, provider TEXT NOT NULL, provider_request_id TEXT, evidence_json TEXT, created_at TEXT NOT NULL, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT)`,
@@ -2506,7 +2508,13 @@ async function updatePlatformReport(request,env,params){
 }
 async function moderationUsers(request,env){
   await requireModerator(request,env); const q=new URL(request.url).searchParams.get('q')?.trim()||'';
-  const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.location,u.created_at,(SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''} ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
+  const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.location,u.created_at,
+    (SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count,
+    (SELECT e.action FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS latest_enforcement,
+    (SELECT e.reason FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_reason,
+    (SELECT e.expires_at FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_expires_at
+    FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''}
+    ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
   return json({users});
 }
 async function moderationAudit(request,env){
@@ -2515,12 +2523,148 @@ async function moderationAudit(request,env){
 }
 async function enforceUser(request,env,params){
   const mod=await requireModerator(request,env),b=await request.json().catch(()=>({})),action=String(b.action??''),reason=String(b.reason??'').trim();
-  if(!['warning','restrict','suspend','ban','restore'].includes(action)||reason.length<5) throw new HttpError(400,'invalid_enforcement','Choose an action and provide a reason');
+  if(!['warning','restrict','suspend','ban','restore'].includes(action)||reason.length<5||reason.length>2000) throw new HttpError(400,'invalid_enforcement','Choose an action and provide a reason of 5–2000 characters');
   const target=await one(env,'SELECT id FROM users WHERE id=?',params.id); if(!target||target.id===mod.id) throw new HttpError(404,'not_found','Target account not found');
-  const ts=now(); await run(env,'INSERT INTO moderation_enforcements (id,user_id,moderator_id,action,reason,expires_at,status,created_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),target.id,mod.id,action,reason,b.expires_at??null,action==='restore'?'revoked':'active',ts);
+  let expiresAt = null;
+  if (action === 'suspend' && b.expires_at != null && b.expires_at !== '') {
+    const parsed = Date.parse(String(b.expires_at));
+    if (!Number.isFinite(parsed) || parsed <= Date.now()) throw new HttpError(400,'invalid_expiry','Suspension expiry must be a future date');
+    expiresAt = new Date(parsed).toISOString();
+  }
+  const ts=now(); await run(env,'INSERT INTO moderation_enforcements (id,user_id,moderator_id,action,reason,expires_at,status,created_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),target.id,mod.id,action,reason,expiresAt,action==='restore'?'revoked':'active',ts);
   await run(env,'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',crypto.randomUUID(),mod.id,target.id,action,reason,ts);
-  return json({success:true,action},201);
+  return json({success:true,action,expires_at:expiresAt},201);
 }
+
+/* Account disablement and appeals ----------------------------------------- */
+async function requireIdentityUser(request, env) {
+  const user = await currentUser(request, env);
+  if (!user) throw new HttpError(401, 'unauthorized', 'Sign in first');
+  return user;
+}
+async function activeAccountEnforcement(env, userId) {
+  const row = await one(env, `SELECT id, action, reason, expires_at, status, created_at
+    FROM moderation_enforcements
+    WHERE user_id = ? AND action IN ('suspend','ban','restore')
+    ORDER BY created_at DESC LIMIT 1`, userId);
+  if (!row || row.action === 'restore' || row.status !== 'active') return null;
+  if (row.action === 'suspend' && row.expires_at && Date.parse(row.expires_at) <= Date.now()) return null;
+  return row;
+}
+async function accountStatus(request, env) {
+  const user = await requireIdentityUser(request, env);
+  const enforcement = await activeAccountEnforcement(env, user.id);
+  if (!enforcement) {
+    const appeal = await one(env, `SELECT id, status, created_at, updated_at, reviewed_at, review_note
+      FROM account_appeals WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`, user.id);
+    return json({ disabled: false, status: 'active', appeal });
+  }
+  const appeal = await one(env, `SELECT id, status, created_at, updated_at, reviewed_at, review_note
+    FROM account_appeals WHERE enforcement_id = ? ORDER BY created_at DESC LIMIT 1`, enforcement.id);
+  return json({
+    disabled: true,
+    status: enforcement.action === 'ban' || !enforcement.expires_at ? 'permanent' : 'temporary',
+    reason: enforcement.reason,
+    created_at: enforcement.created_at,
+    expires_at: enforcement.expires_at,
+    enforcement_id: enforcement.id,
+    appeal,
+  });
+}
+async function submitAccountAppeal(request, env) {
+  const user = await requireIdentityUser(request, env);
+  const enforcement = await activeAccountEnforcement(env, user.id);
+  if (!enforcement) throw new HttpError(409, 'account_not_disabled', 'There is no active account restriction to appeal');
+  const form = await request.formData();
+  const reason = String(form.get('reason') ?? '').trim();
+  if (reason.length < 50 || reason.length > 5000) throw new HttpError(400, 'invalid_appeal_reason', 'Explain your appeal in at least 50 characters');
+  const existing = await one(env, 'SELECT id,status FROM account_appeals WHERE enforcement_id = ?', enforcement.id);
+  if (existing && existing.status !== 'rejected') throw new HttpError(409, 'appeal_exists', 'An appeal for this restriction has already been submitted');
+  if (existing?.status === 'rejected') throw new HttpError(409, 'appeal_already_decided', 'This appeal has already been decided');
+  const attachments = {};
+  const allowed = new Set(['image/jpeg','image/png','image/webp','application/pdf']);
+  for (const [field, key] of [['id_front','front_key'],['id_back','back_key'],['evidence','evidence_key']]) {
+    const file = form.get(field);
+    if (!file || typeof file === 'string') {
+      if (field !== 'evidence') throw new HttpError(400, 'attachment_required', 'Upload both sides of your identification');
+      continue;
+    }
+    if (!allowed.has(file.type) || !file.size || file.size > 8 * 1024 * 1024) {
+      throw new HttpError(400, 'invalid_attachment', 'Attachments must be JPG, PNG, WEBP or PDF and no larger than 8 MB each');
+    }
+    const objectKey = `private/account-appeals/${user.id}/${crypto.randomUUID()}`;
+    await env.FILES.put(objectKey, await file.arrayBuffer(), {
+      httpMetadata: { contentType: file.type },
+      customMetadata: { ownerId: user.id, purpose: field },
+    });
+    attachments[key] = objectKey;
+  }
+  const id = crypto.randomUUID(), ts = now();
+  try {
+    await run(env, `INSERT INTO account_appeals
+      (id,user_id,enforcement_id,reason,status,front_key,back_key,evidence_key,created_at,updated_at)
+      VALUES (?,?,?,?,'pending',?,?,?,?,?)`,
+      id,user.id,enforcement.id,reason,attachments.front_key,attachments.back_key,attachments.evidence_key ?? null,ts,ts);
+  } catch (err) {
+    await Promise.all(Object.values(attachments).map(key => env.FILES.delete(key).catch(() => {})));
+    throw err;
+  }
+  return json({ success: true, appeal: { id, status: 'pending', created_at: ts } }, 201);
+}
+async function moderationAccountAppeals(request, env) {
+  await requireModerator(request, env);
+  const status = new URL(request.url).searchParams.get('status') || 'all';
+  const rows = await all(env, `SELECT a.id,a.user_id,a.enforcement_id,a.reason,a.status,a.created_at,a.updated_at,a.reviewed_at,a.review_note,
+    u.username,u.email,u.display_name,e.action AS restriction_type,e.reason AS restriction_reason,e.expires_at
+    FROM account_appeals a JOIN users u ON u.id=a.user_id
+    JOIN moderation_enforcements e ON e.id=a.enforcement_id
+    ${status === 'all' ? '' : 'WHERE a.status=?'}
+    ORDER BY a.created_at DESC LIMIT 200`, ...(status === 'all' ? [] : [status]));
+  return json({ appeals: rows });
+}
+async function moderationAccountAppealAttachment(request, env, params) {
+  await requireModerator(request, env);
+  const row = await one(env, 'SELECT front_key,back_key,evidence_key FROM account_appeals WHERE id=?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'Appeal not found');
+  const column = params.kind === 'front' ? 'front_key' : params.kind === 'back' ? 'back_key' : params.kind === 'evidence' ? 'evidence_key' : null;
+  if (!column) throw new HttpError(404, 'not_found', 'Attachment not found');
+  const key = row[column];
+  if (!key) throw new HttpError(404, 'not_found', 'Attachment not found');
+  const object = await env.FILES.get(key);
+  if (!object) throw new HttpError(404, 'not_found', 'Attachment has expired');
+  return new Response(object.body, { headers: {
+    ...CORS,
+    'content-type': object.httpMetadata?.contentType || 'application/octet-stream',
+    'cache-control': 'private, no-store',
+    'content-disposition': 'inline',
+    'x-content-type-options': 'nosniff',
+  }});
+}
+async function decideAccountAppeal(request, env, params) {
+  const moderator = await requireModerator(request, env);
+  const body = await request.json().catch(() => ({}));
+  const decision = String(body.decision ?? '');
+  const note = String(body.note ?? '').trim().slice(0, 2000);
+  if (!['approved','rejected'].includes(decision) || note.length < 5) throw new HttpError(400, 'invalid_decision', 'Choose approve or reject and provide a review note');
+  const appeal = await one(env, 'SELECT * FROM account_appeals WHERE id=?', params.id);
+  if (!appeal) throw new HttpError(404, 'not_found', 'Appeal not found');
+  if (appeal.status !== 'pending') throw new HttpError(409, 'appeal_decided', 'This appeal has already been decided');
+  const ts = now();
+  const updateResult = await run(env, 'UPDATE account_appeals SET status=?,updated_at=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=? AND status=\'pending\'', decision,ts,moderator.id,ts,note,appeal.id);
+  if (Number(updateResult.meta?.changes ?? 0) !== 1) {
+    throw new HttpError(409, 'appeal_decided', 'Another moderator has already decided this appeal');
+  }
+  if (decision === 'approved') {
+    await run(env, `INSERT INTO moderation_enforcements
+      (id,user_id,moderator_id,action,reason,expires_at,status,created_at)
+      VALUES (?,?,?,'restore',?,NULL,'revoked',?)`,
+      crypto.randomUUID(),appeal.user_id,moderator.id,'Appeal approved: '+note,ts);
+  }
+  await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
+    crypto.randomUUID(),moderator.id,appeal.user_id,'account_appeal_'+decision,note,ts);
+  return json({ success: true, decision, user_restored: decision === 'approved' });
+}
+
 async function moderationLoginActivity(request,env){await requireModerator(request,env);return json({available:false,message:'Login IP and device history is not currently collected.',entries:[]});}
 
 /* Router                                                                     */
@@ -2582,6 +2726,11 @@ const ROUTES = [
   ['GET', /^\/api\/admin\/moderators$/, listPlatformModerators],
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
   ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
+  ['GET', /^\/api\/account\/status$/, accountStatus],
+  ['POST', /^\/api\/account\/appeals$/, submitAccountAppeal],
+  ['GET', /^\/api\/moderation\/account-appeals$/, moderationAccountAppeals],
+  ['GET', /^\/api\/moderation\/account-appeals\/(?<id>[^/]+)\/attachments\/(?<kind>front|back|evidence)$/, moderationAccountAppealAttachment],
+  ['PATCH', /^\/api\/moderation\/account-appeals\/(?<id>[^/]+)$/, decideAccountAppeal],
   ['GET', /^\/api\/moderation\/overview$/, moderationOverview],
   ['POST', /^\/api\/moderation\/sightengine\/live-callback$/, sightengineLiveCallback],
   ['GET', /^\/api\/moderation\/ai\/status$/, moderationAiStatus],
@@ -2676,6 +2825,19 @@ export default {
     try {
       await ensureSchema(env);
       const url = new URL(request.url);
+      const recoveryRoute =
+        (request.method === 'GET' && url.pathname === '/api/account/status') ||
+        (request.method === 'POST' && url.pathname === '/api/account/appeals');
+      if (url.pathname.startsWith('/api/') && !recoveryRoute) {
+        const claims = await requestClaims(request, env);
+        if (claims) {
+          const user = await userForClaims(claims, env);
+          if (user) {
+            const restriction = await activeAccountEnforcement(env, user.id);
+            if (restriction) throw new HttpError(403, 'account_disabled', 'This Esogram account is disabled');
+          }
+        }
+      }
       for (const [method, pattern, handler] of ROUTES) {
         if (method !== request.method) continue;
         const match = pattern.exec(url.pathname);

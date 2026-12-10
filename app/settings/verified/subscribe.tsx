@@ -11,8 +11,7 @@
  * "You're Verified!" and the screen moves to /settings/verified/status, where
  * the plan, the next charge and the cancel button live.
  *
- * A yearly plan is 12 × $11.99 = $143.88 at the monthly price, so $119.99
- * saves 17%.
+ * Esogram plans are €1.99 weekly, €4.99 monthly and €49.99 yearly.
  */
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
