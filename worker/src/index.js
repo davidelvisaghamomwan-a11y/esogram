@@ -1805,6 +1805,13 @@ async function addLiveComment(request, env, params) {
   } }, 201);
 }
 
+async function getLivePresence(request, env, params) {
+  await accessibleLiveSession(request, env, params.id);
+  const count = await one(env, 'SELECT COUNT(*) AS count FROM live_viewers WHERE live_id = ? AND last_seen_at >= ?',
+    params.id, new Date(Date.now() - 45000).toISOString());
+  return json({ viewer_count: Number(count?.count ?? 0) });
+}
+
 async function joinLiveSession(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
   const timestamp = now();
@@ -2092,6 +2099,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/comments$/, listLiveComments],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/presence$/, getLivePresence],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/join$/, joinLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/leave$/, leaveLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/hearts$/, getLiveHeartStats],
