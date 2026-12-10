@@ -1,0 +1,61 @@
+name: Deploy Esogram Worker
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker-deploy.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: esogram-worker-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy Cloudflare Worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      AUDIUS_API_KEY: ${{ secrets.AUDIUS_API_KEY }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify deployment credentials
+        shell: bash
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID repository secret"; exit 1; }
+          test -n "$AUDIUS_API_KEY" || { echo "::error::Missing AUDIUS_API_KEY repository secret"; exit 1; }
+      - name: Install Wrangler
+        run: npm install --global wrangler@4
+      - name: Set Audius API key on the Worker
+        working-directory: worker
+        shell: bash
+        run: printf '%s' "$AUDIUS_API_KEY" | wrangler secret put AUDIUS_API_KEY --config wrangler.toml
+      - name: Deploy Worker
+        working-directory: worker
+        run: wrangler deploy --config wrangler.toml
+      - name: Verify live Worker and Audius configuration
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const origin = 'https://esogram-api.davidelvisaghamomwan.workers.dev';
+          const response = await fetch(origin + '/api/health');
+          if (!response.ok) throw new Error('Worker health check failed: ' + response.status);
+          const health = await response.json();
+          if (!health.ok || !health.keys?.audius_api_key) {
+            throw new Error('Worker deployed but AUDIUS_API_KEY is not available');
+          }
+          console.log('Worker healthy; Audius key is configured (value not exposed).');
+          NODE
