@@ -8,7 +8,7 @@ import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { BottomTabBar } from '@/components/BottomTabBar';
 import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 import * as Haptics from 'expo-haptics';
-import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, saveLiveReplay } from '@/lib/api';
+import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, saveLiveReplay, moderateLiveUser } from '@/lib/api';
 
 const waitForIce = (pc) => new Promise((resolve, reject) => {
   if (pc.iceGatheringState === 'complete') return resolve();
@@ -185,6 +185,18 @@ export default function LiveScreen() {
     }
   };
 
+  const moderateComment = (comment) => {
+    if (!selected?.id || !isBroadcasting) return;
+    Alert.alert(`@${comment.username || 'viewer'}`, 'Choose a moderation action.', [
+      { text: 'Make moderator', onPress: () => moderateLiveUser(selected.id, 'make_moderator', comment.user_id).then(() => setMessage('Moderator added.')).catch((error) => setMessage(error?.message || 'Action failed.')) },
+      { text: 'Mute for this Live', onPress: () => moderateLiveUser(selected.id, 'mute', comment.user_id).then(() => setMessage('Viewer muted for this Live.')).catch((error) => setMessage(error?.message || 'Action failed.')) },
+      { text: 'Block from this Live', style: 'destructive', onPress: () => moderateLiveUser(selected.id, 'block', comment.user_id).then(() => setMessage('Viewer blocked from this Live.')).catch((error) => setMessage(error?.message || 'Action failed.')) },
+      { text: 'Pin comment', onPress: () => moderateLiveUser(selected.id, 'pin_comment', undefined, comment.id).then(() => setMessage('Comment pinned.')).catch((error) => setMessage(error?.message || 'Action failed.')) },
+      { text: 'Delete comment', style: 'destructive', onPress: () => moderateLiveUser(selected.id, 'delete_comment', undefined, comment.id).then(() => setMessage('Comment deleted.')).catch((error) => setMessage(error?.message || 'Action failed.')) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  };
+
   const reportCurrentLive = () => {
     if (!selected?.id) return;
     Alert.alert('Report Live', 'Choose a reason to report this broadcast.', [
@@ -344,9 +356,11 @@ export default function LiveScreen() {
               <Text style={styles.commentsTitle}>Live comments</Text>
               <ScrollView style={styles.commentsList} nestedScrollEnabled>
                 {comments.length ? comments.slice(-30).map((comment) => (
-                  <Text key={comment.id} style={styles.commentLine}>
-                    <Text style={styles.commentUser}>{comment.username || 'User'} </Text>{comment.text}
-                  </Text>
+                  <Pressable key={comment.id} onLongPress={() => moderateComment(comment)} delayLongPress={350}>
+                    <Text style={[styles.commentLine, comment.is_pinned && styles.pinnedComment]}>
+                      <Text style={styles.commentUser}>{comment.is_pinned ? '📌 ' : ''}{comment.username || 'User'} </Text>{comment.text}
+                    </Text>
+                  </Pressable>
                 )) : <Text style={styles.empty}>Be the first to comment.</Text>}
               </ScrollView>
               <View style={styles.commentComposer}>
@@ -445,6 +459,7 @@ function makeStyles(theme, gutter) {
     commentsList: { maxHeight: 190 },
     commentLine: { color: theme.text, fontSize: 13, lineHeight: 19, marginBottom: 7 },
     commentUser: { fontWeight: '800', color: theme.accent },
+    pinnedComment: { backgroundColor: '#5B4A13', borderRadius: 6, overflow: 'hidden', padding: 4 },
     commentComposer: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     commentInput: { flex: 1, minHeight: 42, borderRadius: 21, backgroundColor: theme.input, color: theme.text, paddingHorizontal: 14, borderWidth: 1, borderColor: theme.border },
     sendComment: { minHeight: 42, paddingHorizontal: 15, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.accent },
