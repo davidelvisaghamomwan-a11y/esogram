@@ -2416,14 +2416,16 @@ async function removePlatformModerator(request, env, params) {
 }
 async function moderationOverview(request, env) {
   const moderator = await requireModerator(request, env);
-  const [open, reviewing, resolved, urgent, recent] = await Promise.all([
+  const [open, reviewing, resolved, urgent, recent, aiPending, aiBlocked] = await Promise.all([
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='open'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='reviewing'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='resolved'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE priority='high' AND status!='resolved'"),
-    all(env, `SELECT r.id,r.content_type,r.reason,r.status,r.priority,r.created_at, p.username AS reporter_username,t.username AS target_username FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ORDER BY r.created_at DESC LIMIT 8`)
+    all(env, `SELECT r.id,r.content_type,r.reason,r.status,r.priority,r.created_at, p.username AS reporter_username,t.username AS target_username FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ORDER BY r.created_at DESC LIMIT 8`),
+    one(env, "SELECT COUNT(*) AS count FROM ai_moderation_items WHERE status='review'"),
+    one(env, "SELECT COUNT(*) AS count FROM ai_moderation_items WHERE status='blocked'")
   ]);
-  return json({is_admin: normalizedEmail(moderator.email) === ADMIN_EMAIL,counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0)},recent_reports:recent});
+  return json({is_admin: normalizedEmail(moderator.email) === ADMIN_EMAIL,counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0),ai_pending:Number(aiPending?.count??0),ai_blocked:Number(aiBlocked?.count??0)},recent_reports:recent});
 }
 async function moderationReports(request, env) {
   await requireModerator(request, env);
