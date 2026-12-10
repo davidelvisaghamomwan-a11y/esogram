@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { moderateLiveUser } from '@/lib/api';
+import { moderateLiveUser, fetchLiveModerationLog, type LiveModerationLogEntry } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 
@@ -21,6 +21,8 @@ export default function LiveModeration() {
   const [target, setTarget] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [log, setLog] = useState<LiveModerationLogEntry[]>([]);
+  useEffect(() => { if (liveId) fetchLiveModerationLog(liveId).then(setLog).catch(() => {}); }, [liveId]);
   const perform = async (action: typeof ACTIONS[number][0]) => {
     if (!liveId || !target.trim() || busy) return;
     const run = async () => {
@@ -48,6 +50,12 @@ export default function LiveModeration() {
           </Pressable>
         ))}
         <Pressable onPress={() => router.push(`/live/${liveId}/moderation/blocked`)} style={[styles.action, { backgroundColor: theme.surface }]}><Text style={[styles.actionText, { color: theme.text }]}>View blocked viewers</Text></Pressable>
+        <Text style={{ color: theme.text, fontSize: 15, fontWeight: '800', marginTop: 10 }}>Recent actions</Text>
+        {log.slice(0, 20).map((item) => <View key={item.id} style={[styles.logRow, { borderColor: theme.border }]}>
+          <Text style={{ color: theme.text, fontSize: 12, flex: 1 }}>{item.moderator_username} {item.action.replaceAll('_', ' ')} {item.target_username ? `@${item.target_username}` : ''}</Text>
+          <Text style={{ color: theme.textMuted, fontSize: 10 }}>{new Date(item.created_at).toLocaleTimeString()}</Text>
+        </View>)}
+        {!log.length && <Text style={{ color: theme.textMuted, fontSize: 12 }}>No moderation actions yet.</Text>}
         {busy && <ActivityIndicator />}
         {!!message && <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{message}</Text>}
       </View>
@@ -63,4 +71,5 @@ const styles = StyleSheet.create({
   input: { minHeight: 50, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14 },
   action: { minHeight: 50, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   actionText: { fontSize: 14, fontWeight: '700' },
+  logRow: { minHeight: 42, borderBottomWidth: StyleSheet.hairlineWidth, flexDirection: 'row', alignItems: 'center', gap: 8 },
 });
