@@ -68,7 +68,7 @@ export type PostMediaItem = {
   altText?: string;
 };
 
-export type PostAudio = { id: string; name: string; artist: string };
+export type PostAudio = { id: string; name: string; artist: string; artworkUrl?: string | null };
 
 /** An author can carry the blue check; plain feed users do not. */
 export type FeedAuthor = FeedUser & { isVerified?: boolean };
@@ -135,6 +135,7 @@ export type FeedPage = {
 /* -------------------------------------------------------------------------- */
 
 type PostRow = {
+  audio?: { id: string; name: string; artist: string; artwork_url?: string | null } | null;
   id: string;
   user_id: string;
   username: string;
@@ -223,6 +224,7 @@ function mapPost(row: PostRow): FeedPost {
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
     comments: (row.comments ?? []).map(mapComment),
+    audio: row.audio ? { id: row.audio.id, name: row.audio.name, artist: row.audio.artist, artworkUrl: row.audio.artwork_url ?? null } : undefined,
   };
 }
 

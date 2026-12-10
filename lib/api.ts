@@ -578,6 +578,7 @@ export type NewPostInput = {
   posterUrl?: string | null;
   caption: string;
   tags: string[];
+  audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
 };
 
 /**
@@ -611,6 +612,7 @@ export async function createPost(
         likedByMe: false,
         savedByMe: false,
         comments: [],
+        audio: input.audio ?? undefined,
       },
     };
   }
@@ -623,6 +625,7 @@ export async function createPost(
       media_type: input.mediaType,
       caption: input.caption,
       tags: input.tags,
+      audio: input.audio ?? null,
     }),
   });
   return { post: null, mocked: false };

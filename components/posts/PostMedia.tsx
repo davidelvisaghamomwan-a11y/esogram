@@ -59,6 +59,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
         <PostVideoPlayer
           source={typeof single.url === 'string' ? { uri: single.url } : single.url}
           poster={single.thumbnail}
+          audio={post.audio}
           width={mediaWidth}
           height={height}
           active={active}
