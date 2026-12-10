@@ -541,6 +541,25 @@ The secret never leaves the server. The app shows the setup key once, and stores
 device token (SecureStore). Spare codes are stored as SHA-256 hashes and each one works
 once. SMS and WhatsApp methods are refused (`method_unavailable`) until a provider exists.
 
+### Live translation (built)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/settings/translation` | `{ translateComments, translateCaptions, targetLang, showOriginal }`; defaults when the account has no row |
+| PATCH | `/api/settings/translation` | same fields, any subset; language codes like `en` or `pt-BR` |
+| POST | `/api/live/:id/translations` | body `{ text, type, comment_id?, targetLang? }`; `type` is `COMMENT` or `CAPTION`, text up to 2000 characters. Returns `{ translation, cached }` |
+| GET | `/api/live/:id/translations?target=en&type=COMMENT` | stored rows for one live, newest first, up to 200 |
+
+The Worker translates with Google Translate (`GOOGLE_TRANSLATE_API_KEY`) and keeps one row
+per live, text and target language in `live_translations`. `comment_id` is null for a
+caption. The unique index `idx_live_translations_one` stops duplicate comment rows under
+concurrent requests; a caption is matched by `original_text`. A missing provider answers
+`503 translation_unconfigured`, and the app shows the original text.
+
+`user_translation_settings` holds one row per account. No row means the defaults: both
+switches on, target `en`, show original on. D1 does not enforce the live relation, so a
+deleted live leaves its translation rows; add a delete step if that matters.
+
 ## Push tokens and optional Firebase
 
 | Method | Path | Notes |

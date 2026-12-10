@@ -44,6 +44,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { FloatingHearts, useFloatingHearts } from '@/components/live/FloatingHearts';
 import { GiftPicker } from '@/components/live/GiftPicker';
+import { TranslatedText } from '@/components/live/TranslatedText';
 import { Notice, Sheet, useNotice } from '@/components/profile/ui';
 import {
   LIVE,
@@ -561,7 +562,7 @@ export default function LiveRoomScreen() {
 
         {/* Comments, bottom-left */}
         <View style={styles.commentOverlay} pointerEvents="box-none">
-          {recentComments.map((comment) => (
+          {recentComments.map((comment, index) => (
             <Pressable
               key={comment.id}
               onPress={() => go(`/profile/${comment.username}`)}
@@ -569,11 +570,20 @@ export default function LiveRoomScreen() {
               accessibilityRole="button"
               accessibilityLabel={`Open ${comment.username}`}>
               <Image source={{ uri: comment.avatar }} style={styles.commentAvatar} />
-              <Text style={styles.commentText} numberOfLines={2}>
-                <Text style={styles.commentUser}>{comment.username}</Text>
-                {comment.fromHost ? <Text style={styles.hostTag}> HOST</Text> : null}
-                {`  ${comment.text}`}
-              </Text>
+              <View style={styles.commentBody}>
+                <Text style={styles.commentUser}>
+                  {comment.username}
+                  {comment.fromHost ? <Text style={styles.hostTag}> HOST</Text> : null}
+                </Text>
+                <TranslatedText
+                  liveId={session.id}
+                  commentId={comment.id}
+                  text={comment.text}
+                  style={styles.commentText}
+                  numberOfLines={2}
+                  translate={index >= recentComments.length - 3}
+                />
+              </View>
             </Pressable>
           ))}
           <Pressable
@@ -811,6 +821,7 @@ const styles = StyleSheet.create({
   endText: { color: LIVE.text, fontSize: 13, fontWeight: '800' },
   hostTools: { position: 'absolute', right: 12, bottom: 150, gap: 8 },
   commentOverlay: { paddingHorizontal: 12, paddingBottom: 8, gap: 8, maxWidth: '82%' },
+  commentBody: { flex: 1, minWidth: 0 },
   commentRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   commentAvatar: { width: 24, height: 24, borderRadius: 12 },
   commentText: { color: LIVE.text, fontSize: 13, lineHeight: 18, flex: 1 },

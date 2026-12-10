@@ -160,6 +160,33 @@ CREATE TABLE IF NOT EXISTS two_factor_devices (
   created_at TEXT NOT NULL
 );
 
+-- Live comment and caption translations. One row per text and target language;
+-- comment_id is null for a caption. D1 does not enforce the live relation.
+CREATE TABLE IF NOT EXISTS live_translations (
+  id TEXT PRIMARY KEY,
+  live_id TEXT NOT NULL,
+  original_text TEXT NOT NULL,
+  translated_text TEXT NOT NULL,
+  source_lang TEXT NOT NULL,
+  target_lang TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('COMMENT','CAPTION')),
+  comment_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_translations_live ON live_translations (live_id, target_lang);
+CREATE INDEX IF NOT EXISTS idx_live_translations_comment ON live_translations (comment_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_live_translations_one ON live_translations (live_id, comment_id, target_lang) WHERE comment_id IS NOT NULL;
+
+-- Per-account translation choices. One row per account; missing row means the defaults.
+CREATE TABLE IF NOT EXISTS user_translation_settings (
+  user_id TEXT PRIMARY KEY,
+  translate_comments INTEGER NOT NULL DEFAULT 1,
+  translate_captions INTEGER NOT NULL DEFAULT 1,
+  target_lang TEXT NOT NULL DEFAULT 'en',
+  show_original INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
+
 -- Device tokens for future FCM delivery; no Firebase SDK is wired yet.
 CREATE TABLE IF NOT EXISTS live_sessions (
   id TEXT PRIMARY KEY,

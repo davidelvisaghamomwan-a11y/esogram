@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useLocalSearchParams } from 'expo-router';
 import { LIVE, formatViewers } from '@/lib/mockLive';
+import { TranslatedText } from '@/components/live/TranslatedText';
 import { useLiveStore } from '@/store/liveStore';
 import { go, goBack } from '@/utils/navigation';
 
@@ -72,7 +73,7 @@ export default function LiveCommentsScreen() {
           {comments.length === 0 ? (
             <Text style={styles.empty}>No comments yet. Say hello first.</Text>
           ) : (
-            comments.map((comment) => (
+            comments.map((comment, index) => (
               <Pressable
                 key={comment.id}
                 onPress={() => go(`/profile/${comment.username}`)}
@@ -85,7 +86,13 @@ export default function LiveCommentsScreen() {
                     {comment.username}
                     {comment.fromHost ? <Text style={styles.hostTag}> HOST</Text> : null}
                   </Text>
-                  <Text style={styles.text}>{comment.text}</Text>
+                  <TranslatedText
+                    liveId={String(liveId ?? session?.id ?? '')}
+                    commentId={comment.id}
+                    text={comment.text}
+                    style={styles.text}
+                    translate={index >= comments.length - 12}
+                  />
                 </View>
               </Pressable>
             ))

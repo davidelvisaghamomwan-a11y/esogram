@@ -97,6 +97,11 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, key))`,
   `CREATE TABLE IF NOT EXISTS user_two_factor (user_id TEXT PRIMARY KEY, method TEXT NOT NULL DEFAULT 'authenticator', secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, backup_codes TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS two_factor_devices (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS live_translations (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, original_text TEXT NOT NULL, translated_text TEXT NOT NULL, source_lang TEXT NOT NULL, target_lang TEXT NOT NULL, type TEXT NOT NULL, comment_id TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_live_translations_live ON live_translations (live_id, target_lang)`,
+  `CREATE INDEX IF NOT EXISTS idx_live_translations_comment ON live_translations (comment_id)`,
+  `CREATE TABLE IF NOT EXISTS user_translation_settings (user_id TEXT PRIMARY KEY, translate_comments INTEGER NOT NULL DEFAULT 1, translate_captions INTEGER NOT NULL DEFAULT 1, target_lang TEXT NOT NULL DEFAULT 'en', show_original INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_live_translations_one ON live_translations (live_id, comment_id, target_lang) WHERE comment_id IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS live_sessions (id TEXT PRIMARY KEY, stream_uid TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, playback_hls TEXT, playback_whep TEXT, status TEXT NOT NULL DEFAULT 'created', created_at TEXT NOT NULL, ended_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS live_comments (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments (live_id, created_at DESC)`,
@@ -3358,6 +3363,157 @@ async function listAdInsights(request,env,params) {
   return json({ad,events,ctr:ad.impressions?Number(ad.clicks)/Number(ad.impressions):0,remainingCents:Math.max(0,Number(ad.budget_cents)-Number(ad.spent_cents))});
 }
 
+/* -------------------------------------------------------------------------- */
+/* Live translation (comments and captions)                                   */
+/* -------------------------------------------------------------------------- */
+
+const LIVE_TRANSLATION_TYPES = new Set(['COMMENT', 'CAPTION']);
+const LANG_CODE = /^[a-z]{2,3}(-[a-z0-9]{2,8})?$/i;
+
+/** Google Translate v2. The key is a Worker secret; it never reaches the app. */
+async function googleTranslate(env, text, source, target) {
+  if (!env.GOOGLE_TRANSLATE_API_KEY) {
+    throw new HttpError(503, 'translation_unconfigured', 'Translation is not configured on the server');
+  }
+  const params = new URLSearchParams({ q: text, target, format: 'text' });
+  if (source && source !== 'auto') params.set('source', source);
+  const response = await fetch(
+    'https://translation.googleapis.com/language/translate/v2?key=' +
+      encodeURIComponent(env.GOOGLE_TRANSLATE_API_KEY),
+    { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: params }
+  );
+  const result = await response.json().catch(() => ({}));
+  const row = result?.data?.translations?.[0];
+  if (!response.ok || !row?.translatedText) {
+    throw new HttpError(502, 'translation_failed', 'The translator did not answer');
+  }
+  return { text: row.translatedText, source: row.detectedSourceLanguage ?? source ?? 'auto' };
+}
+
+function translationSettingsPayload(row) {
+  return {
+    translateComments: row ? Number(row.translate_comments) === 1 : true,
+    translateCaptions: row ? Number(row.translate_captions) === 1 : true,
+    targetLang: row?.target_lang ?? 'en',
+    showOriginal: row ? Number(row.show_original) === 1 : true,
+  };
+}
+
+async function getTranslationSettings(request, env) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM user_translation_settings WHERE user_id = ?', user.id);
+  return json(translationSettingsPayload(row));
+}
+
+async function saveTranslationSettings(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const existing = await one(env, 'SELECT * FROM user_translation_settings WHERE user_id = ?', user.id);
+  const current = translationSettingsPayload(existing);
+  const next = {
+    translateComments: body.translateComments === undefined ? current.translateComments : Boolean(body.translateComments),
+    translateCaptions: body.translateCaptions === undefined ? current.translateCaptions : Boolean(body.translateCaptions),
+    targetLang: body.targetLang === undefined ? current.targetLang : String(body.targetLang),
+    showOriginal: body.showOriginal === undefined ? current.showOriginal : Boolean(body.showOriginal),
+  };
+  if (!LANG_CODE.test(next.targetLang)) {
+    throw new HttpError(400, 'invalid_language', 'Use a language code like en or pt-BR');
+  }
+  await run(
+    env,
+    `INSERT INTO user_translation_settings (user_id, translate_comments, translate_captions, target_lang, show_original, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET translate_comments = excluded.translate_comments, translate_captions = excluded.translate_captions, target_lang = excluded.target_lang, show_original = excluded.show_original, updated_at = excluded.updated_at`,
+    user.id,
+    next.translateComments ? 1 : 0,
+    next.translateCaptions ? 1 : 0,
+    next.targetLang,
+    next.showOriginal ? 1 : 0,
+    now()
+  );
+  return json({ saved: true, ...next });
+}
+
+/** POST /api/live/:id/translations — one comment or caption. */
+async function translateLiveText(request, env, params) {
+  await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim();
+  if (!text || text.length > 2000) {
+    throw new HttpError(400, 'invalid_text', 'Text must be 1 to 2000 characters');
+  }
+  const type = String(body.type ?? 'COMMENT').toUpperCase();
+  if (!LIVE_TRANSLATION_TYPES.has(type)) {
+    throw new HttpError(400, 'invalid_type', 'Type must be COMMENT or CAPTION');
+  }
+  const target = String(body.targetLang ?? body.target_lang ?? 'en');
+  if (!LANG_CODE.test(target)) {
+    throw new HttpError(400, 'invalid_language', 'Use a language code like en or pt-BR');
+  }
+  const commentId = body.commentId ?? body.comment_id ?? null;
+
+  const cached = commentId
+    ? await one(
+        env,
+        'SELECT * FROM live_translations WHERE live_id = ? AND comment_id = ? AND target_lang = ? LIMIT 1',
+        params.id,
+        String(commentId),
+        target
+      )
+    : await one(
+        env,
+        'SELECT * FROM live_translations WHERE live_id = ? AND original_text = ? AND target_lang = ? AND comment_id IS NULL LIMIT 1',
+        params.id,
+        text,
+        target
+      );
+  if (cached) return json({ translation: cached, cached: true });
+
+  const result = await googleTranslate(env, text, String(body.sourceLang ?? body.source_lang ?? 'auto'), target);
+  const id = crypto.randomUUID();
+  await run(
+    env,
+    'INSERT OR IGNORE INTO live_translations (id, live_id, original_text, translated_text, source_lang, target_lang, type, comment_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    id,
+    params.id,
+    text,
+    result.text,
+    result.source,
+    target,
+    type,
+    commentId ? String(commentId) : null,
+    now()
+  );
+  const row = commentId
+    ? await one(env, 'SELECT * FROM live_translations WHERE live_id = ? AND comment_id = ? AND target_lang = ?', params.id, String(commentId), target)
+    : await one(env, 'SELECT * FROM live_translations WHERE live_id = ? AND original_text = ? AND target_lang = ? AND comment_id IS NULL', params.id, text, target);
+  return json({ translation: row ?? null, cached: false });
+}
+
+/** GET /api/live/:id/translations?target=en&type=COMMENT */
+async function listLiveTranslations(request, env, params) {
+  await requireUser(request, env);
+  const url = new URL(request.url);
+  const target = String(url.searchParams.get('target') ?? 'en');
+  if (!LANG_CODE.test(target)) throw new HttpError(400, 'invalid_language', 'Bad target language');
+  const type = url.searchParams.get('type');
+  const rows = type
+    ? await all(
+        env,
+        'SELECT * FROM live_translations WHERE live_id = ? AND target_lang = ? AND type = ? ORDER BY created_at DESC LIMIT 200',
+        params.id,
+        target,
+        type.toUpperCase()
+      )
+    : await all(
+        env,
+        'SELECT * FROM live_translations WHERE live_id = ? AND target_lang = ? ORDER BY created_at DESC LIMIT 200',
+        params.id,
+        target
+      );
+  return json({ translations: rows });
+}
+
 const ROUTES = [
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
@@ -3433,6 +3589,10 @@ const ROUTES = [
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
   ['GET', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
   ['POST', /^\/api\/auth\/two-factor$/, verifyLoginTwoFactor],
+  ['GET', /^\/api\/settings\/translation$/, getTranslationSettings],
+  ['PATCH', /^\/api\/settings\/translation$/, saveTranslationSettings],
+  ['POST', /^\/api\/live\/(?<id>[^/]+)\/translations$/, translateLiveText],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/translations$/, listLiveTranslations],
   ['GET', /^\/api\/settings$/, getSettings],
   ['PATCH', /^\/api\/settings\/account$/, saveAccountDetails],
   ['POST', /^\/api\/settings\/two-factor\/setup$/, setupTwoFactor],
