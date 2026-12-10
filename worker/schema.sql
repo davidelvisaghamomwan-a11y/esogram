@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
   display_name TEXT,
   bio TEXT,
   website TEXT,
+  location TEXT,
   avatar_key TEXT,
   is_private INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
