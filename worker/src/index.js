@@ -2010,7 +2010,7 @@ async function saveLiveReplay(request, env, params) {
     'INSERT OR REPLACE INTO live_replay_comments (id, replay_id, username, avatar_key, body, timestamp_seconds, created_at, is_pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ).bind(comment.id, id, comment.username, comment.avatar_key ?? null, comment.body, Number(comment.timestamp_seconds ?? 0), comment.created_at, Number(comment.is_pinned ?? 0))));
   await run(env, 'UPDATE live_history SET replay_url = ? WHERE live_id = ? AND owner_id = ?', videoUrl, live.id, user.id);
-  return json({ replay: { id, live_id: live.id, title: live.title, video_url: videoUrl, thumbnail_url: ready.thumbnail ?? null, duration_seconds: Math.round(Number(ready.duration ?? 0)), created_at: createdAt, expires_at: null } }, 201);
+  return json({ replay: { id, live_id: live.id, title: live.title, video_url: videoUrl, thumbnail_url: ready.thumbnail ?? null, duration_seconds: Math.round(Number(ready.duration ?? 0)), created_at: createdAt, expires_at: null, comments: replayComments.map((comment) => ({ id: comment.id, username: comment.username, avatar_url: comment.avatar_key ? mediaUrl(request, comment.avatar_key) : null, text: comment.body, timestamp: Number(comment.timestamp_seconds ?? 0), created_at: comment.created_at, is_pinned: Boolean(comment.is_pinned) })) } }, 201);
 }
 
 async function getLiveReplay(request, env, params) {
