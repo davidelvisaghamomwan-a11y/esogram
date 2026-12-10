@@ -770,6 +770,9 @@ export type LiveGuestInvite = {
   host_id: string;
   guest_id: string;
   status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'left';
+  username?: string;
+  avatar_url?: string | null;
+  can_respond?: boolean;
   created_at: string;
 };
 
