@@ -21,6 +21,7 @@ import {
   FlatList,
   Platform,
   Pressable,
+  Linking,
   StyleSheet,
   Text,
   View,
@@ -30,6 +31,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfileStore } from '@/store/profileStore';
+import { fetchDeliveredAds, recordAdEvent, type DeliveredAd } from '@/lib/api';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
@@ -114,6 +116,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const [sheet, setSheet] = useState<Sheet>(null);
   const [progress, setProgress] = useState(0);
+  const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
+  const recordedAdImpressions=useRef(new Set<string>());
   const opened = useRef(false);
 
   // Explore hands over its wall order: those reels, in that order.
@@ -133,7 +137,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   useEffect(() => {
     if (status === 'idle') void load();
+    fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
   }, [status, load]);
+
+  useEffect(() => {
+    const ad=sponsoredAds[0];
+    if(!ad || currentIndex%5!==4 || recordedAdImpressions.current.has(ad.id)) return;
+    recordedAdImpressions.current.add(ad.id);
+    void recordAdEvent(ad.id,'impression','REELS').catch(()=>{});
+  },[currentIndex,sponsoredAds]);
 
   // A deep link opens on its reel, once the list has that reel.
   useEffect(() => {
@@ -393,6 +405,19 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onAudio={() => openAudio(item)}
               />
 
+              {active && currentIndex % 5 === 4 && sponsoredAds[0] ? (
+                <View style={{ position:'absolute',left:14,right:72,bottom:infoBottom+118,zIndex:6,borderRadius:12,backgroundColor:'rgba(0,0,0,0.82)',padding:12 }}>
+                  <Text style={{color:'#FFFFFF',fontSize:10,fontWeight:'900',marginBottom:4}}>SPONSORED</Text>
+                  <Text numberOfLines={1} style={{color:'#FFFFFF',fontSize:14,fontWeight:'800'}}>{sponsoredAds[0].title}</Text>
+                  {sponsoredAds[0].description ? <Text numberOfLines={2} style={{color:'#E6E6E6',fontSize:11,marginTop:3}}>{sponsoredAds[0].description}</Text> : null}
+                  <Pressable onPress={()=>{const ad=sponsoredAds[0];void recordAdEvent(ad.id,'click','REELS').catch(()=>{});void Linking.openURL(ad.cta_url).catch(()=>{});}} style={{alignSelf:'flex-start',marginTop:8,backgroundColor:'#0095F6',borderRadius:7,paddingHorizontal:12,paddingVertical:8}}>
+                    <Text style={{color:'#FFFFFF',fontSize:12,fontWeight:'800'}}>{sponsoredAds[0].cta_type.replaceAll('_',' ')}</Text>
+                  </Pressable>
+                  <Pressable onPress={()=>{const ad=sponsoredAds[0];setSponsoredAds(items=>items.filter(x=>x.id!==ad.id));void recordAdEvent(ad.id,'hide','REELS').catch(()=>{});}} style={{position:'absolute',right:8,top:8,padding:5}}>
+                    <Ionicons name="close" size={16} color="#FFFFFF"/>
+                  </Pressable>
+                </View>
+              ) : null}
               {active && item.video ? (
                 <View style={[styles.progress, { bottom: tabBarHeight }]}>
                   <ReelProgress progress={progress} paused={sheet !== null} />
