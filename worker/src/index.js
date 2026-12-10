@@ -716,7 +716,31 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
   }
 }
 
-async function notify(env, userId, actorId, type, postId = null, extra = {}) {
+/** Execution context of each in-flight request, so work can outlive it. */
+const requestContexts = new WeakMap();
+
+/**
+ * Runs a promise after the response goes out. `waitUntil` keeps the isolate
+ * alive for the push; without a context (tests) it still runs, unawaited, so a
+ * slow provider never slows the comment, follow or message that caused it.
+ */
+function inBackground(request, work) {
+  const settled = Promise.resolve(work).catch((err) => {
+    console.error('background work failed', String(err?.message ?? err));
+  });
+  const ctx = requestContexts.get(request);
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(settled);
+    return;
+  }
+  void settled;
+}
+
+/**
+ * Writes the notification row now, then sends the push after the response.
+ * The row is what the in-app list reads; the push is best effort.
+ */
+async function notify(request, env, userId, actorId, type, postId = null, extra = {}) {
   if (userId === actorId) return;
   await run(
     env,
@@ -728,7 +752,7 @@ async function notify(env, userId, actorId, type, postId = null, extra = {}) {
     postId,
     now()
   );
-  await sendPush(env, userId, actorId, type, postId, extra);
+  inBackground(request, sendPush(env, userId, actorId, type, postId, extra));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1142,7 +1166,7 @@ async function setFollow(request, env, params) {
     // Same rule as likes: only a follow that created a row is news, so repeat
     // requests and re-sent taps do not stack notifications on the profile owner.
     if (Number(inserted?.meta?.changes ?? 0) > 0) {
-      await notify(env, params.id, user.id, 'follow');
+      await notify(request, env, params.id, user.id, 'follow');
     }
   } else {
     await run(env, 'DELETE FROM follows WHERE follower_id = ? AND following_id = ?', user.id, params.id);
@@ -1226,7 +1250,7 @@ async function likePost(request, env, params) {
     // Only a like that created a row is news; retries and repeat taps must not
     // notify the author again.
     if (Number(inserted?.meta?.changes ?? 0) > 0) {
-      await notify(env, post.user_id, user.id, 'like', params.id);
+      await notify(request, env, post.user_id, user.id, 'like', params.id);
     }
   } else {
     await run(env, 'DELETE FROM likes WHERE post_id = ? AND user_id = ?', params.id, user.id);
@@ -1291,7 +1315,7 @@ async function addComment(request, env, params) {
     text.slice(0, 2000),
     now()
   );
-  await notify(env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
+  await notify(request, env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
   return json(
     {
       id,
@@ -1919,7 +1943,7 @@ async function sendMessage(request, env, params) {
     params.id,
     user.id
   );
-  if (recipient) await notify(env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
+  if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
   return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, created_at: createdAt }, 201);
 }
 
@@ -3300,7 +3324,9 @@ const ROUTES = [
 ];
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    // Push delivery uses this to finish after the response is sent.
+    requestContexts.set(request, ctx);
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS });
     }
