@@ -218,3 +218,11 @@ CREATE TABLE IF NOT EXISTS live_history (
   gifts_count INTEGER NOT NULL DEFAULT 0, gifts_coins INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, replay_url TEXT
 );
+
+CREATE TABLE IF NOT EXISTS live_pins (
+  live_id TEXT PRIMARY KEY, comment_id TEXT NOT NULL, moderator_id TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_moderation_log (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL, moderator_id TEXT NOT NULL,
+  target_user_id TEXT, action TEXT NOT NULL, created_at TEXT NOT NULL
+);
