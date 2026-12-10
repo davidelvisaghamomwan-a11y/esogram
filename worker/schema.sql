@@ -508,3 +508,28 @@ CREATE TABLE IF NOT EXISTS advertiser_payments (
   status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_advertiser_payments_ad ON advertiser_payments(ad_id,status);
+
+
+-- Boost campaign model (D1 equivalent of the Prisma Boost model).
+CREATE TABLE IF NOT EXISTS boosts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  target_type TEXT NOT NULL CHECK(target_type IN ('POST','REEL','LIVE','PROFILE')),
+  target_id TEXT NOT NULL,
+  goal TEXT NOT NULL CHECK(goal IN ('PROFILE_VISITS','WEBSITE_VISITS','MESSAGES','LIVE_VIEWERS')),
+  audience_json TEXT NOT NULL DEFAULT '{"type":"AUTOMATIC"}',
+  budget_cents INTEGER NOT NULL CHECK(budget_cents > 0),
+  spent_cents INTEGER NOT NULL DEFAULT 0,
+  duration_days INTEGER NOT NULL CHECK(duration_days BETWEEN 1 AND 90),
+  estimated_reach_min INTEGER NOT NULL DEFAULT 0,
+  estimated_reach_max INTEGER NOT NULL DEFAULT 0,
+  actual_reach INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','ACTIVE','PAUSED','ENDED')),
+  stripe_payment_id TEXT,
+  ad_id TEXT UNIQUE,
+  start_at TEXT,
+  end_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_boosts_target_status ON boosts(target_id,status);
+CREATE INDEX IF NOT EXISTS idx_boosts_owner_created ON boosts(user_id,created_at DESC);
