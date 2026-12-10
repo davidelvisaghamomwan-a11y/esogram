@@ -354,6 +354,13 @@ const Home = () => {
             accessibilityLabel="New post">
             <Icon name="create" size={26} color={theme.text} />
           </Pressable>
+          <Pressable
+            onPress={() => router.push('/live')}
+            style={[styles.iconButton, { minWidth: 42 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Go live">
+            <Text style={{ color: theme.danger, fontSize: 12, fontWeight: '800' }}>LIVE</Text>
+          </Pressable>
         </View>
       </View>
       {note ? (
