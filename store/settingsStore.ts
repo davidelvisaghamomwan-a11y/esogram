@@ -13,16 +13,12 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { DEMO_ME, DEMO_USERS } from '@/lib/profileData';
 import {
-  SEED_DELETED_POSTS,
-  SEED_DEVICES,
   STORAGE_CATEGORIES,
   type DeletedPost,
   type SettingsDevice,
 } from '@/lib/settingsData';
 import {
-  SEED_TRUSTED_DEVICES,
   type DownloadQuality,
   type TrustedDevice,
 } from '@/lib/mockAccount';
@@ -120,18 +116,17 @@ type SettingsState = SettingsData & {
   reset: () => void;
 };
 
-const STORAGE_KEY = 'instaclone.settings.v1';
+const STORAGE_KEY = 'esogram.settings.v2';
 
 const CACHE_BYTES = STORAGE_CATEGORIES.find((item) => item.key === 'cache')?.bytes ?? 74_000_000;
 
 function defaults(): SettingsData {
-  const me = DEMO_USERS[DEMO_ME];
   return {
     // Who can see your content.
-    privateAccount: me?.isPrivate ?? false,
+    privateAccount: false,
     hideStoryFrom: [],
-    closeFriends: ['lina_bakes', 'maya.films'],
-    restricted: ['sam_surfs'],
+    closeFriends: [],
+    restricted: [],
 
     // How others interact with you.
     activityStatus: true,
@@ -164,20 +159,20 @@ function defaults(): SettingsData {
     twoFactor: false,
     twoFactorMethod: null,
     backupCodes: [],
-    trustedDevices: SEED_TRUSTED_DEVICES.map((device) => ({ ...device })),
+    trustedDevices: [],
     biometric: false,
     savedLogin: true,
     emails: { security: true, updates: true, tips: false },
     dailyLimit: 0,
     dailyReminder: true,
     lastPasswordChange: new Date(Date.now() - 86 * 24 * 60 * 60 * 1000).toISOString(),
-    devices: SEED_DEVICES.map((device) => ({ ...device })),
-    deletedPosts: SEED_DELETED_POSTS.map((post) => ({ ...post })),
+    devices: [],
+    deletedPosts: [],
     personal: {
-      name: me?.displayName ?? 'Alex Rivera',
-      email: 'alex.rivera@example.com',
-      phone: '+351 912 345 678',
-      birthday: '1994-05-12',
+      name: '',
+      email: '',
+      phone: '',
+      birthday: '',
     },
   };
 }
