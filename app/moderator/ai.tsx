@@ -21,6 +21,7 @@ type AiItem = {
   created_at: string;
   appeal_reason?: string | null;
   appeal_status?: string | null;
+  evidence_json?: string | null;
 };
 
 export default function AiModerationScreen() {
@@ -95,10 +96,17 @@ export default function AiModerationScreen() {
           const previewUrl = API_BASE_URL + '/api/moderation/ai/' + encodeURIComponent(item.id) + '/media';
           return (
             <View key={item.id} style={[s.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              <Image source={{ uri: previewUrl, headers: token ? { Authorization: 'Bearer ' + token } : undefined }} style={s.preview} resizeMode="cover" />
+              {item.media_type === 'live' ? (
+                <View style={[s.preview, s.livePreview, { backgroundColor: theme.background, borderColor: theme.border }]}>
+                  <Text style={{ color: theme.text, fontWeight: '800' }}>Live broadcast safety alert</Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>Flagged frame · {(() => { try { const evidence = JSON.parse(item.evidence_json || '{}'); return evidence.frame_position_ms != null ? Math.round(Number(evidence.frame_position_ms) / 1000) + 's' : 'timestamp unavailable'; } catch { return 'timestamp unavailable'; } })()}</Text>
+                </View>
+              ) : (
+                <Image source={{ uri: previewUrl, headers: token ? { Authorization: 'Bearer ' + token } : undefined }} style={s.preview} resizeMode="cover" />
+              )}
               <View style={s.meta}>
                 <Text style={[s.itemTitle, { color: theme.text }]}>@{item.username} · {item.content_type} {item.media_type}</Text>
-                <Text style={[s.detail, { color: theme.textMuted }]}>Detection: {String(item.category).replaceAll('_', ' ')} · confidence {Math.round(Number(item.score || 0) * 100)}%</Text>
+                <Text style={[s.detail, { color: theme.textMuted }]}>Detection: {String(item.category).replace(/_/g, ' ')} · confidence {Math.round(Number(item.score || 0) * 100)}%</Text>
                 <Text style={[s.detail, { color: item.status === 'blocked' ? theme.danger : theme.textMuted }]}>AI decision: {item.status.toUpperCase()}</Text>
                 {item.appeal_reason ? <Text style={[s.appeal, { color: theme.text }]}>Appeal: {item.appeal_reason}</Text> : null}
                 <Text style={[s.detail, { color: theme.textMuted }]}>{new Date(item.created_at).toLocaleString()}</Text>
@@ -133,6 +141,7 @@ const s = StyleSheet.create({
   emptyTitle: { fontSize: 15, fontWeight: '800' },
   card: { borderWidth: 1, borderRadius: 14, padding: 12, marginBottom: 12 },
   preview: { width: '100%', height: 190, borderRadius: 9, backgroundColor: '#222' },
+  livePreview: { borderWidth: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   meta: { gap: 5, marginTop: 10 },
   itemTitle: { fontSize: 14, fontWeight: '900' },
   detail: { fontSize: 12, lineHeight: 17 },
