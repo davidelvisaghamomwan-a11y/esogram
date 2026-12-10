@@ -232,7 +232,7 @@ export const useProfileStore = create<ProfileState>()(
           ...(switched ? {
             following: {}, posts: [], reels: [], highlights: [], comments: {},
             likedPosts: {}, savedPostIds: [], collections: [], archivePosts: [],
-            archiveStories: [], blocked: [], activity: {}, linkClicks: {},
+            archiveStories: [], blocked: [], activity: [], linkClicks: {},
             likedStories: {}, likedReels: {},
           } : {}),
         });
