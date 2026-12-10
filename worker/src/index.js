@@ -91,6 +91,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_moderators (live_id TEXT NOT NULL, user_id TEXT NOT NULL, added_by TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (live_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS live_blocks (live_id TEXT NOT NULL, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (live_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS live_mutes (live_id TEXT NOT NULL, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (live_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS live_pins (live_id TEXT PRIMARY KEY, comment_id TEXT NOT NULL, moderator_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS live_moderation_log (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, moderator_id TEXT NOT NULL, target_user_id TEXT, action TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_guest_invites (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, host_id TEXT NOT NULL, guest_id TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_invites_guest ON live_guest_invites (guest_id, status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_reports (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, reporter_id TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
@@ -1825,6 +1827,129 @@ async function endLiveSession(request, env, params) {
 }
 
 /* -------------------------------------------------------------------------- */
+
+async function requireLiveModerator(env, liveId, userId) {
+  const live = await one(env, 'SELECT id, owner_id FROM live_sessions WHERE id = ?', liveId);
+  if (!live) throw new HttpError(404, 'not_found', 'No live session found');
+  const mod = live.owner_id === userId ? true : await one(env, 'SELECT user_id FROM live_moderators WHERE live_id = ? AND user_id = ?', liveId, userId);
+  if (!mod) throw new HttpError(403, 'forbidden', 'Only the host or a moderator can do that');
+  return live;
+}
+
+async function sendLiveHeart(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  if (await one(env, 'SELECT user_id FROM live_blocks WHERE live_id = ? AND user_id = ?', live.id, user.id)) throw new HttpError(403, 'live_blocked', 'You cannot interact with this live');
+  await run(env, 'INSERT INTO live_hearts (id, live_id, user_id, created_at) VALUES (?, ?, ?, ?)', crypto.randomUUID(), live.id, user.id, now());
+  const total = await one(env, 'SELECT COUNT(*) AS count FROM live_hearts WHERE live_id = ?', live.id);
+  return json({ total_hearts: Number(total?.count ?? 0) }, 201);
+}
+
+async function sendLiveGift(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  const body = await request.json().catch(() => ({}));
+  const catalog = { rose: ['Rose', '🌹', 10], heart: ['Heart', '💖', 20], star: ['Star', '⭐', 50], crown: ['Crown', '👑', 500] };
+  const gift = catalog[String(body.gift_id ?? '')];
+  if (!gift) throw new HttpError(400, 'invalid_gift', 'This gift is not available');
+  const debit = await env.DB.prepare('UPDATE live_wallets SET coin_balance = coin_balance - ?, updated_at = ? WHERE user_id = ? AND coin_balance >= ?')
+    .bind(gift[2], now(), user.id, gift[2]).run();
+  if (!debit.meta?.changes) throw new HttpError(402, 'insufficient_coins', 'You do not have enough coins');
+  const id = crypto.randomUUID(), createdAt = now();
+  await run(env, 'INSERT INTO live_gifts (id, live_id, sender_id, gift_id, gift_name, gift_emoji, coins, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    id, live.id, user.id, body.gift_id, gift[0], gift[1], gift[2], createdAt);
+  const wallet = await one(env, 'SELECT coin_balance FROM live_wallets WHERE user_id = ?', user.id);
+  return json({ gift: { id, live_id: live.id, sender_id: user.id, sender_username: user.username, gift_id: body.gift_id, gift_name: gift[0], gift_emoji: gift[1], coins: gift[2], created_at: createdAt }, wallet_balance: Number(wallet?.coin_balance ?? 0) }, 201);
+}
+
+async function liveGiftLeaderboard(request, env, params) {
+  await accessibleLiveSession(request, env, params.id);
+  const rows = await all(env, `SELECT u.id AS user_id, u.username, u.avatar_key, COUNT(g.id) AS gifts_count, SUM(g.coins) AS coins_sent
+    FROM live_gifts g JOIN users u ON u.id = g.sender_id WHERE g.live_id = ?
+    GROUP BY u.id, u.username, u.avatar_key ORDER BY coins_sent DESC, gifts_count DESC LIMIT 50`, params.id);
+  return json({ leaderboard: rows.map((r) => ({ user_id: r.user_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, gifts_count: Number(r.gifts_count ?? 0), coins_sent: Number(r.coins_sent ?? 0) })) });
+}
+
+async function moderateLive(request, env, params) {
+  const { user, live: session } = await accessibleLiveSession(request, env, params.id);
+  const live = await requireLiveModerator(env, params.id, user.id);
+  const body = await request.json().catch(() => ({}));
+  const action = String(body.action ?? ''), target = String(body.target_user_id ?? ''), commentId = String(body.comment_id ?? '');
+  const timestamp = now();
+  if (['block', 'unblock', 'mute', 'unmute', 'make_moderator', 'remove_moderator'].includes(action)) {
+    if (!target || target === live.owner_id || target === user.id) throw new HttpError(400, 'invalid_target', 'Choose a valid user');
+    const targetMod = await one(env, 'SELECT user_id FROM live_moderators WHERE live_id = ? AND user_id = ?', live.id, target);
+    if (targetMod && user.id !== live.owner_id) throw new HttpError(403, 'moderator_protected', 'Only the host can manage moderators');
+    if (action === 'block') { await run(env, 'INSERT OR REPLACE INTO live_blocks VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp); await run(env, 'DELETE FROM live_viewers WHERE live_id = ? AND user_id = ?', live.id, target); }
+    if (action === 'unblock') await run(env, 'DELETE FROM live_blocks WHERE live_id = ? AND user_id = ?', live.id, target);
+    if (action === 'mute') await run(env, 'INSERT OR REPLACE INTO live_mutes VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp);
+    if (action === 'unmute') await run(env, 'DELETE FROM live_mutes WHERE live_id = ? AND user_id = ?', live.id, target);
+    if (action === 'make_moderator') { if (user.id !== live.owner_id) throw new HttpError(403, 'forbidden', 'Only the host can add moderators'); await run(env, 'INSERT OR IGNORE INTO live_moderators VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp); }
+    if (action === 'remove_moderator') { if (user.id !== live.owner_id) throw new HttpError(403, 'forbidden', 'Only the host can remove moderators'); await run(env, 'DELETE FROM live_moderators WHERE live_id = ? AND user_id = ?', live.id, target); }
+  } else if (['pin_comment', 'unpin_comment', 'delete_comment'].includes(action)) {
+    if (!commentId) throw new HttpError(400, 'invalid_comment', 'Choose a comment');
+    const found = await one(env, 'SELECT id FROM live_comments WHERE id = ? AND live_id = ?', commentId, live.id);
+    if (!found) throw new HttpError(404, 'not_found', 'Comment not found');
+    if (action === 'pin_comment') await run(env, 'INSERT OR REPLACE INTO live_pins VALUES (?, ?, ?, ?)', live.id, commentId, user.id, timestamp);
+    if (action === 'unpin_comment') await run(env, 'DELETE FROM live_pins WHERE live_id = ? AND comment_id = ?', live.id, commentId);
+    if (action === 'delete_comment') { await run(env, 'DELETE FROM live_comments WHERE id = ?', commentId); await run(env, 'DELETE FROM live_pins WHERE live_id = ? AND comment_id = ?', live.id, commentId); }
+  } else throw new HttpError(400, 'invalid_action', 'Unsupported moderation action');
+  await run(env, 'INSERT INTO live_moderation_log VALUES (?, ?, ?, ?, ?, ?)', crypto.randomUUID(), session.id, user.id, target || null, action, timestamp);
+  return json({ success: true });
+}
+
+async function inviteLiveGuest(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  if (live.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the host can invite guests');
+  const body = await request.json().catch(() => ({})), guestId = String(body.user_id ?? '');
+  if (!guestId || guestId === user.id || !(await one(env, 'SELECT id FROM users WHERE id = ?', guestId))) throw new HttpError(400, 'invalid_guest', 'Choose a valid guest');
+  const active = await one(env, "SELECT COUNT(*) AS count FROM live_guest_invites WHERE live_id = ? AND status = 'accepted'", live.id);
+  if (Number(active?.count ?? 0) >= 3) throw new HttpError(409, 'guest_limit', 'This live already has three guests');
+  const id = crypto.randomUUID(), timestamp = now();
+  await run(env, "INSERT INTO live_guest_invites (id, live_id, host_id, guest_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)", id, live.id, user.id, guestId, timestamp, timestamp);
+  return json({ invite: { id, live_id: live.id, host_id: user.id, guest_id: guestId, status: 'pending', created_at: timestamp } }, 201);
+}
+
+async function respondLiveGuestInvite(request, env, params) {
+  const user = await requireUser(request, env);
+  const invite = await one(env, 'SELECT * FROM live_guest_invites WHERE id = ? AND live_id = ?', params.inviteId, params.id);
+  if (!invite) throw new HttpError(404, 'not_found', 'Invitation not found');
+  const body = await request.json().catch(() => ({})), response = String(body.response ?? '');
+  const host = invite.host_id === user.id, guest = invite.guest_id === user.id;
+  if (!host && !guest) throw new HttpError(403, 'forbidden', 'This invitation is not for you');
+  const states = { accept: ['accepted', guest && invite.status === 'pending'], decline: ['declined', guest && invite.status === 'pending'], cancel: ['cancelled', host && invite.status === 'pending'], leave: ['left', guest && invite.status === 'accepted'] };
+  const next = states[response];
+  if (!next || !next[1]) throw new HttpError(403, 'forbidden', 'This invitation cannot be changed');
+  await run(env, 'UPDATE live_guest_invites SET status = ?, updated_at = ? WHERE id = ?', next[0], now(), invite.id);
+  const updated = await one(env, 'SELECT * FROM live_guest_invites WHERE id = ?', invite.id);
+  return json({ invite: { id: updated.id, live_id: updated.live_id, host_id: updated.host_id, guest_id: updated.guest_id, status: updated.status, created_at: updated.created_at } });
+}
+
+async function reportLive(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  const body = await request.json().catch(() => ({})), reason = String(body.reason ?? '');
+  if (!['spam', 'harassment', 'nudity', 'violence', 'other'].includes(reason)) throw new HttpError(400, 'invalid_reason', 'Choose a valid report reason');
+  await run(env, 'INSERT INTO live_reports VALUES (?, ?, ?, ?, ?, ?)', crypto.randomUUID(), live.id, user.id, reason, String(body.details ?? '').slice(0, 1000), now());
+  return json({ reported: true }, 201);
+}
+
+async function getLiveReplay(request, env, params) {
+  await requireUser(request, env);
+  const replay = await one(env, 'SELECT * FROM live_replays WHERE live_id = ?', params.id);
+  if (!replay || (replay.expires_at && new Date(replay.expires_at).getTime() <= Date.now())) return json({ replay: null });
+  return json({ replay: { id: replay.id, live_id: replay.live_id, title: replay.title, video_url: replay.video_url, thumbnail_url: replay.thumbnail_url, duration_seconds: replay.duration_seconds, created_at: replay.created_at, expires_at: replay.expires_at } });
+}
+
+async function getLiveHistory(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env, 'SELECT * FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100', user.id);
+  return json({ history: rows.map((r) => ({ id: r.id, live_id: r.live_id, title: r.title, duration_seconds: r.duration_seconds, viewers_count: r.viewers_count, peak_viewers: r.peak_viewers, comments_count: r.comments_count, gifts_count: r.gifts_count, gifts_coins: r.gifts_coins, created_at: r.created_at, replay_url: r.replay_url })) });
+}
+
+async function deleteLiveHistory(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(env, 'DELETE FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
+  return json({ deleted: true });
+}
+
 /* Router                                                                     */
 /* -------------------------------------------------------------------------- */
 
@@ -1838,6 +1963,16 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/join$/, joinLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/leave$/, leaveLiveSession],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/hearts$/, sendLiveHeart],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/gifts$/, sendLiveGift],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/gifts\\/leaderboard$/, liveGiftLeaderboard],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/moderation$/, moderateLive],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/invites$/, inviteLiveGuest],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/invites\\/(?<inviteId>[^/]+)$/, respondLiveGuestInvite],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/report$/, reportLive],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/replay$/, getLiveReplay],
+  ['GET', /^\\/api\\/live\\/history$/, getLiveHistory],
+  ['DELETE', /^\\/api\\/live\\/history\\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['GET', /^\/api\/music\/trending$/, musicTrending],
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
