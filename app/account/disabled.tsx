@@ -2,7 +2,8 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { AccountStatus, fetchAccountStatus, signOut } from '@/lib/api';
+import { fetchAccountStatus, signOut } from '@/lib/api';
+import type { AccountStatus } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 
 export default function AccountDisabledScreen() {
