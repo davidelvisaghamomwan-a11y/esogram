@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as Haptics from 'expo-haptics';
 import { useEventListener } from 'expo';
-import { fetchLiveSession, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, fetchLiveHeartStats, reportLive } from '@/lib/api';
+import { fetchLiveSession, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, fetchLiveHeartStats, reportLive, fetchLivePresence } from '@/lib/api';
 import type { LiveSession, LiveComment } from '@/lib/api';
 import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 
@@ -54,11 +54,13 @@ export default function LiveViewerScreen() {
     }).catch((error) => { if (active) setMessage(error instanceof Error ? error.message : 'Could not join this Live.'); })
       .finally(() => { if (active) setLoading(false); });
     const commentsTimer = setInterval(loadComments, 4000);
-    const presenceTimer = setInterval(() => joinLiveSession(liveId).then((value) => active && setViewerCount(value.viewer_count)).catch(() => {}), 15000);
+    const heartbeatTimer = setInterval(() => joinLiveSession(liveId).catch(() => {}), 15000);
+    const presenceTimer = setInterval(() => fetchLivePresence(liveId).then((value) => active && setViewerCount(value.viewer_count)).catch(() => {}), 2000);
     return () => {
       active = false;
       mounted.current = false;
       clearInterval(commentsTimer);
+      clearInterval(heartbeatTimer);
       clearInterval(presenceTimer);
       leaveLiveSession(liveId).catch(() => {});
     };
