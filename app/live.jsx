@@ -87,6 +87,8 @@ export default function LiveScreen() {
   const [viewerCount, setViewerCount] = useState(0);
   const [sendingComment, setSendingComment] = useState(false);
   const [heartCount, setHeartCount] = useState(0);
+  const [micMuted, setMicMuted] = useState(false);
+  const [cameraOff, setCameraOff] = useState(false);
   const [endedLiveId, setEndedLiveId] = useState(null);
   const [heartVisible, setHeartVisible] = useState(false);
   const heartFloat = useRef(new Animated.Value(0)).current;
@@ -155,6 +157,25 @@ export default function LiveScreen() {
     }
   };
 
+
+  const toggleMic = () => {
+    const track = streamRef.current?.getAudioTracks?.()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    setMicMuted(!track.enabled);
+  };
+
+  const toggleCamera = () => {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (!track) return;
+    track.enabled = !track.enabled;
+    setCameraOff(!track.enabled);
+  };
+
+  const flipCamera = () => {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    if (track?._switchCamera) track._switchCamera();
+  };
 
   const handleHeart = async () => {
     if (!selected?.id || !isWatching) return;
@@ -382,12 +403,19 @@ export default function LiveScreen() {
             </View>
           ) : null}
           {isBroadcasting && selected ? (
+            <>
+            <View style={styles.liveActions}>
+              <Pressable onPress={toggleMic} style={styles.liveAction}><Text style={styles.liveActionText}>{micMuted ? 'Unmute mic' : 'Mute mic'}</Text></Pressable>
+              <Pressable onPress={toggleCamera} style={styles.liveAction}><Text style={styles.liveActionText}>{cameraOff ? 'Turn video on' : 'Turn video off'}</Text></Pressable>
+              <Pressable onPress={flipCamera} style={styles.liveAction}><Text style={styles.liveActionText}>Flip camera</Text></Pressable>
+            </View>
             <View style={styles.liveActions}>
               <Pressable onPress={() => router.push(`/live/${selected.id}/invite`)} style={styles.liveAction}><Text style={styles.liveActionText}>＋ Guest</Text></Pressable>
               <Pressable onPress={() => router.push(`/live/${selected.id}/moderation`)} style={styles.liveAction}><Text style={styles.liveActionText}>🛡 Moderation</Text></Pressable>
               <Pressable onPress={() => router.push('/settings/live')} style={styles.liveAction}><Text style={styles.liveActionText}>Settings</Text></Pressable>
               <Pressable onPress={() => router.push('/live/history')} style={styles.liveAction}><Text style={styles.liveActionText}>History</Text></Pressable>
             </View>
+            </>
           ) : null}
           <Text style={styles.status}>{message}</Text>
           {endedLiveId && !selected ? (
