@@ -203,28 +203,13 @@ export async function signIn(email: string, password: string): Promise<UserProfi
     const authenticatedEmail = credential.user.email?.trim().toLowerCase() ?? '';
     if (authenticatedEmail !== email.trim().toLowerCase()) {
       await firebaseSignOut(instance).catch(() => {});
-      throw new ApiError('The signed-in email does not match the email you entered. Please sign out and try again.', 403, 'identity_mismatch');
+      throw new ApiError('The signed-in email does not match the email you entered. Please sign out and choose the correct account.', 403, 'identity_mismatch');
     }
   } catch (err) {
-    const code = (err as { code?: string })?.code ?? '';
-    if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
-      // Older Esogram accounts predate Firebase Auth. Create the Firebase
-      // identity using the credentials entered on the login screen, then let
-      // the normal profile-missing flow securely link the legacy D1 row by
-      // verified email. If the Firebase identity already exists, preserve the
-      // original wrong-password error instead of creating or replacing it.
-      try {
-        const created = await createUserWithEmailAndPassword(instance, email.trim(), password);
-        await sendEmailVerification(created.user).catch(() => {});
-      } catch (createErr) {
-        if ((createErr as { code?: string })?.code === 'auth/email-already-in-use') {
-          throw firebaseError(err);
-        }
-        throw firebaseError(createErr);
-      }
-    } else {
-      throw firebaseError(err);
-    }
+    // Login must never create Firebase identities. Account creation belongs
+    // exclusively to signUp; otherwise a typo/legacy address can silently
+    // create a second identity and route the user into the wrong profile flow.
+    throw firebaseError(err);
   }
   try {
     const data = await apiRequest<AuthResponse>('/api/me');
