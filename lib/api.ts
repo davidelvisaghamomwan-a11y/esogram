@@ -803,10 +803,23 @@ export async function sendLiveHeart(id: string): Promise<{ total_hearts: number 
 }
 
 export async function sendLiveGift(id: string, giftId: string): Promise<{ gift: LiveGift; wallet_balance: number }> {
-  return apiRequest(`/api/live/${encodeURIComponent(id)}/gifts`, {
+  const result = await apiRequest<{ gift: {
+    id: string; live_id: string; sender_id: string; sender_username: string;
+    gift_id: string; gift_name: string; gift_emoji: string; coins: number; created_at: string;
+  }; wallet_balance: number }>(`/api/live/${encodeURIComponent(id)}/gifts`, {
     method: 'POST',
     body: JSON.stringify({ gift_id: giftId }),
   });
+  return {
+    wallet_balance: result.wallet_balance,
+    gift: {
+      id: result.gift.id, liveId: result.gift.live_id, senderId: result.gift.sender_id,
+      senderUsername: result.gift.sender_username, giftId: result.gift.gift_id,
+      giftName: result.gift.gift_name, giftEmoji: result.gift.gift_emoji,
+      coins: result.gift.coins, createdAt: result.gift.created_at,
+      isCombo: false, comboCount: 1,
+    },
+  };
 }
 
 export async function fetchLiveGiftLeaderboard(id: string): Promise<LiveGiftLeaderboardEntry[]> {
@@ -870,4 +883,11 @@ export async function fetchLiveHistory(): Promise<LiveHistoryEntry[]> {
 
 export async function deleteLiveHistory(id: string): Promise<void> {
   await apiRequest(`/api/live/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function reportLive(id: string, reason: 'spam' | 'harassment' | 'nudity' | 'violence' | 'other', details?: string): Promise<void> {
+  await apiRequest(`/api/live/${encodeURIComponent(id)}/report`, {
+    method: 'POST',
+    body: JSON.stringify({ reason, details }),
+  });
 }
