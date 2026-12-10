@@ -8,7 +8,7 @@ import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { BottomTabBar } from '@/components/BottomTabBar';
 import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 import * as Haptics from 'expo-haptics';
-import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, saveLiveReplay, moderateLiveUser, fetchLiveHeartStats } from '@/lib/api';
+import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, submitPlatformReport, saveLiveReplay, moderateLiveUser, fetchLiveHeartStats } from '@/lib/api';
 
 const waitForIce = (pc) => new Promise((resolve, reject) => {
   if (pc.iceGatheringState === 'complete') return resolve();
@@ -223,7 +223,7 @@ export default function LiveScreen() {
     Alert.alert('Report Live', 'Choose a reason to report this broadcast.', [
       ...['spam', 'harassment', 'nudity', 'violence', 'other'].map((reason) => ({
         text: reason.charAt(0).toUpperCase() + reason.slice(1),
-        onPress: () => reportLive(selected.id, reason).then(() => setMessage('Reported. Thank you.')).catch((error) => setMessage(error?.message || 'Could not send report.')),
+        onPress: () => submitPlatformReport({ content_type: 'live', content_id: selected.id, reason }).then(() => setMessage('Reported. Thank you.')).catch((error) => setMessage(error?.message || 'Could not send report.')),
       })),
       { text: 'Cancel', style: 'cancel' },
     ]);
