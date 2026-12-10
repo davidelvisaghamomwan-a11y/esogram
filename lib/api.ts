@@ -911,3 +911,16 @@ export async function fetchLiveBlockedUsers(id: string): Promise<Array<{ user_id
 export async function fetchLiveHeartStats(id: string): Promise<{ total_hearts: number; top_senders: Array<{ user_id: string; username: string; hearts: number }> }> {
   return apiRequest(`/api/live/${encodeURIComponent(id)}/hearts`);
 }
+
+export type LiveModerationLogEntry = {
+  id: string;
+  action: string;
+  created_at: string;
+  moderator_username: string;
+  target_username: string | null;
+};
+
+export async function fetchLiveModerationLog(id: string): Promise<LiveModerationLogEntry[]> {
+  const result = await apiRequest<{ actions: LiveModerationLogEntry[] }>(`/api/live/${encodeURIComponent(id)}/moderation/log`);
+  return result.actions ?? [];
+}
