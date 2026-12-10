@@ -190,7 +190,7 @@ export async function handleStripeWebhook(request, env) {
   if (event.type === 'account.updated') {
     await syncCreatorPayoutAccount(env, event.data?.object || {});
   }
-  if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+  if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') && event.data?.object?.metadata?.purchase_type !== 'advertiser_campaign') {
     try {
       await creditPaidPurchase(env, event.data?.object || {});
     } catch (error) {
