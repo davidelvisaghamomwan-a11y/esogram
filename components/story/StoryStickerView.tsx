@@ -15,7 +15,7 @@
  *   gif        decorative
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -59,11 +59,13 @@ export function StoryStickerView({ storyId, sticker }: Props) {
   const [draft, setDraft] = useState('');
   const [trackWidth, setTrackWidth] = useState(220);
   const [dragValue, setDragValue] = useState<number | null>(null);
+  const dragRef = useRef<number | null>(null);
 
   const slider = useMemo(
     () => {
       if (sticker.type !== 'slider') return null;
       const commit = (value: number) => {
+        dragRef.current = null;
         setDragValue(null);
         setSlider(storyId, sticker.id, Math.round(value));
         flash('Slider sent');
@@ -73,6 +75,7 @@ export function StoryStickerView({ storyId, sticker }: Props) {
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: (event) => {
           const next = Math.max(0, Math.min(100, (event.nativeEvent.locationX / trackWidth) * 100));
+          dragRef.current = next;
           setDragValue(next);
         },
         onPanResponderMove: (event) => {
@@ -80,15 +83,16 @@ export function StoryStickerView({ storyId, sticker }: Props) {
             0,
             Math.min(100, (event.nativeEvent.locationX / trackWidth) * 100)
           );
+          dragRef.current = next;
           setDragValue(next);
         },
         onPanResponderRelease: () => {
-          commit(dragValue ?? sticker.value);
+          commit(dragRef.current ?? sticker.value);
         },
       });
       return { responder };
     },
-    [dragValue, setSlider, storyId, sticker, trackWidth]
+    [setSlider, storyId, sticker, trackWidth]
   );
 
   const base = {
