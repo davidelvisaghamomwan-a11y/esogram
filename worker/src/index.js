@@ -1858,6 +1858,15 @@ async function requireLiveModerator(env, liveId, userId) {
   return live;
 }
 
+async function getLiveHeartStats(request, env, params) {
+  await accessibleLiveSession(request, env, params.id);
+  const total = await one(env, 'SELECT COUNT(*) AS count FROM live_hearts WHERE live_id = ?', params.id);
+  const senders = await all(env, `SELECT u.id AS user_id, u.username, COUNT(h.id) AS hearts
+    FROM live_hearts h JOIN users u ON u.id = h.user_id WHERE h.live_id = ?
+    GROUP BY u.id, u.username ORDER BY hearts DESC LIMIT 20`, params.id);
+  return json({ total_hearts: Number(total?.count ?? 0), top_senders: senders.map((row) => ({ user_id: row.user_id, username: row.username, hearts: Number(row.hearts ?? 0) })) });
+}
+
 async function sendLiveHeart(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
   if (await one(env, 'SELECT user_id FROM live_blocks WHERE live_id = ? AND user_id = ?', live.id, user.id)) throw new HttpError(403, 'live_blocked', 'You cannot interact with this live');
@@ -2056,6 +2065,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/join$/, joinLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/leave$/, leaveLiveSession],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/hearts$/, getLiveHeartStats],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/hearts$/, sendLiveHeart],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/gifts$/, sendLiveGift],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/gifts\/leaderboard$/, liveGiftLeaderboard],
