@@ -21,6 +21,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { apiRequest } from '@/lib/api';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
 import { useLiveStore } from '@/store/liveStore';
@@ -91,6 +92,7 @@ export function ProfileScreen() {
   const username = (typeof requested === 'string' && requested) || me;
   const account: ProfileUser | undefined = users[username];
   const isMe = username === me;
+  const [hasModeratorAccess, setHasModeratorAccess] = useState(false);
   const gone = goneAccounts[username];
   const publicStanding = useSuspendedStore((state) => state.publicStatuses[username]);
   const { notice, show } = useNotice();
@@ -104,6 +106,23 @@ export function ProfileScreen() {
     useCallback(() => {
       setTab(params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts');
     }, [params.tab])
+  );
+
+  // Ask the Worker whether this signed-in identity has moderator access.
+  // The server checks the verified Firebase identity; the client never grants
+  // itself admin access based on a locally cached email or username.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      if (!isMe) {
+        setHasModeratorAccess(false);
+        return () => { active = false; };
+      }
+      apiRequest('/api/moderation/overview')
+        .then(() => { if (active) setHasModeratorAccess(true); })
+        .catch(() => { if (active) setHasModeratorAccess(false); });
+      return () => { active = false; };
+    }, [isMe])
   );
 
   const myPosts = useMemo(
@@ -384,6 +403,20 @@ export function ProfileScreen() {
           onHighlightLongPress={(highlight) => setHighlightSheet(highlight)}
           onNewHighlight={() => go(`/profile/${account.username}/highlight/create`)}
         />
+        {isMe && hasModeratorAccess ? (
+          <Pressable
+            onPress={() => go('/moderator')}
+            accessibilityRole="button"
+            accessibilityLabel="Open Moderator Center"
+            style={[styles.moderatorBanner, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Ionicons name="shield-checkmark" size={20} color={theme.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.moderatorBannerTitle, { color: theme.text }]}>Moderator Center</Text>
+              <Text style={[styles.moderatorBannerSubtitle, { color: theme.textMuted }]}>Manage reports, account safety and moderation</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+          </Pressable>
+        ) : null}
         {/* Under the bio, only on another account: people similar to this
             profile. See All opens /profile/:username/suggested. */}
         {!isMe ? (
@@ -691,6 +724,19 @@ export function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
+  moderatorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 16,
+    marginTop: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 12,
+  },
+  moderatorBannerTitle: { fontSize: 14, fontWeight: '800' },
+  moderatorBannerSubtitle: { fontSize: 11, marginTop: 3 },
   privateBanner: {
     flexDirection: 'row',
     alignItems: 'center',
