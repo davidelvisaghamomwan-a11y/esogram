@@ -10,6 +10,7 @@ import type { LiveGift } from '../store/liveUpgradeStore';
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
+  FacebookAuthProvider,
   signInWithCredential,
   sendEmailVerification,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
@@ -107,6 +108,7 @@ type AuthResponse = { user: UserRow };
 
 /** Turns a Firebase error into the status/code the screens already handle. */
 function firebaseError(err: unknown): ApiError {
+  if (err instanceof ApiError) return err;
   const code = (err as { code?: string })?.code ?? '';
   switch (code) {
     case 'auth/invalid-credential':
@@ -152,6 +154,29 @@ export async function signInWithGoogleIdToken(
   const instance = authInstance();
   try {
     const credential = GoogleAuthProvider.credential(idToken);
+    const result = await signInWithCredential(instance, credential);
+    try {
+      const data = await apiRequest<AuthResponse>('/api/me');
+      return { profile: mapProfile(data.user), displayName: result.user.displayName ?? '' };
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'profile_missing') {
+        return { profile: null, displayName: result.user.displayName ?? '' };
+      }
+      throw err;
+    }
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Exchanges a Facebook access token for Firebase Auth and loads the Esogram profile. */
+export async function signInWithFacebookAccessToken(
+  accessToken: string
+): Promise<{ profile: UserProfile | null; displayName: string }> {
+  const instance = authInstance();
+  if (!accessToken) throw new ApiError('Facebook did not return an access token.', 401, 'facebook_token_missing');
+  try {
+    const credential = FacebookAuthProvider.credential(accessToken);
     const result = await signInWithCredential(instance, credential);
     try {
       const data = await apiRequest<AuthResponse>('/api/me');
