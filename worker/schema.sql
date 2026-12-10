@@ -242,5 +242,8 @@ CREATE TABLE IF NOT EXISTS live_settings (
   allow_guests INTEGER NOT NULL DEFAULT 1,
   guest_approval_required INTEGER NOT NULL DEFAULT 1,
   save_replay_by_default INTEGER NOT NULL DEFAULT 1,
+  show_gift_banner INTEGER NOT NULL DEFAULT 1,
+  heart_sound INTEGER NOT NULL DEFAULT 0,
+  auto_delete_replay_days INTEGER NOT NULL DEFAULT 7,
   updated_at TEXT NOT NULL
 );
