@@ -2099,7 +2099,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/comments$/, listLiveComments],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
-  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/presence$/, getLivePresence],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/presence$/, getLivePresence],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/join$/, joinLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/leave$/, leaveLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/hearts$/, getLiveHeartStats],
