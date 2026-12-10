@@ -924,3 +924,28 @@ export async function fetchLiveModerationLog(id: string): Promise<LiveModeration
   const result = await apiRequest<{ actions: LiveModerationLogEntry[] }>(`/api/live/${encodeURIComponent(id)}/moderation/log`);
   return result.actions ?? [];
 }
+
+export type LiveSettings = {
+  allow_gifts: boolean;
+  allow_hearts: boolean;
+  allow_comments: boolean;
+  allow_guests: boolean;
+  guest_approval_required: boolean;
+  save_replay_by_default: boolean;
+  show_gift_banner: boolean;
+  heart_sound: boolean;
+  auto_delete_replay_days: number;
+};
+
+export async function fetchLiveSettings(): Promise<LiveSettings> {
+  const result = await apiRequest<{ settings: LiveSettings }>('/api/live/settings');
+  return result.settings;
+}
+
+export async function updateLiveSettings(patch: Partial<LiveSettings>): Promise<LiveSettings> {
+  const result = await apiRequest<{ settings: LiveSettings }>('/api/live/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+  return result.settings;
+}
