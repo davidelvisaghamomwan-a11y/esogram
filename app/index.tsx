@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
+import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import {
   ActivityIndicator,
@@ -27,10 +28,11 @@ import {
   sendVerificationEmail,
   signIn,
   signInWithGoogleIdToken,
+  signInWithFacebookAccessToken,
   signOut,
   fetchSessionUser,
 } from '@/lib/api';
-import { GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+import { FACEBOOK_APP_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -59,13 +61,20 @@ export default function App() {
   const [notice, setNotice] = useState('');
   const [profileFullName, setProfileFullName] = useState('');
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [facebookBusy, setFacebookBusy] = useState(false);
   const [googleRequest, , promptGoogle] = useIdTokenAuthRequest({
     androidClientId: GOOGLE_ANDROID_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
     webClientId: GOOGLE_WEB_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
     selectAccount: true,
   }, { scheme: 'esogram' });
-  // Facebook sign-in has no integration yet; the row says so instead of doing nothing.
-  const [facebookNote, setFacebookNote] = useState('');
+  const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
+    clientId: FACEBOOK_APP_ID || 'not-configured',
+    responseType: AuthSession.ResponseType.Token,
+    scopes: ['public_profile', 'email'],
+    redirectUri: AuthSession.makeRedirectUri({ scheme: 'esogram' }),
+  }, {
+    authorizationEndpoint: 'https://www.facebook.com/v22.0/dialog/oauth',
+  });
   const [checkingSession, setCheckingSession] = useState(true);
 
   // Restore an existing Firebase session before showing the login form.
@@ -107,7 +116,7 @@ export default function App() {
     try {
       const result = await promptGoogle();
       if (result.type !== 'success') return;
-      const idToken = result.params?.id_token;
+      const idToken = result.authentication?.idToken ?? result.params?.id_token;
       if (!idToken) throw new Error('Google did not return an ID token.');
       const signedIn = await signInWithGoogleIdToken(idToken);
       if (signedIn.profile) {
@@ -122,6 +131,39 @@ export default function App() {
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {
       setGoogleBusy(false);
+    }
+  };
+
+  const onFacebookLoginPress = async () => {
+    if (busy || facebookBusy) return;
+    setError('');
+    if (!isFacebookConfigured) {
+      setError('Facebook sign-in is not configured yet. Add the Meta Facebook App ID to the Esogram Android build configuration.');
+      return;
+    }
+    if (!facebookRequest) {
+      setError('Facebook sign-in is still loading. Try again in a moment.');
+      return;
+    }
+    setFacebookBusy(true);
+    try {
+      const result = await promptFacebook();
+      if (result.type !== 'success') return;
+      const accessToken = result.authentication?.accessToken ?? result.params?.access_token;
+      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Meta OAuth redirect settings.');
+      const signedIn = await signInWithFacebookAccessToken(accessToken);
+      if (signedIn.profile) {
+        router.replace('/home');
+      } else {
+        setProfileFullName(signedIn.displayName);
+        setVerified(true);
+        setLinking(true);
+        setNotice('Choose a username and confirm your full name, or link your existing account.');
+      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+    } finally {
+      setFacebookBusy(false);
     }
   };
 
@@ -444,13 +486,15 @@ export default function App() {
 
         <TouchableOpacity
           style={styles.facebookRow}
-          onPress={() => setFacebookNote(t.login.facebookSoon)}>
-          <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-            <Text style={styles.facebookBadgeText}>f</Text>
-          </View>
+          onPress={onFacebookLoginPress}
+          disabled={busy || facebookBusy}>
+          {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
+            <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
+              <Text style={styles.facebookBadgeText}>f</Text>
+            </View>
+          )}
           <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
         </TouchableOpacity>
-        {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
       </ScrollView>
 
       <View style={styles.footer}>
