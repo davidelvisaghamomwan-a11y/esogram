@@ -1924,7 +1924,7 @@ async function listLiveInvites(request, env, params) {
   }
   const rows = await all(env, `SELECT i.*, u.username, u.avatar_key FROM live_guest_invites i
     JOIN users u ON u.id = i.guest_id WHERE i.live_id = ? ORDER BY i.created_at DESC LIMIT 50`, live.id);
-  return json({ invites: rows.map((r) => ({ id: r.id, live_id: r.live_id, host_id: r.host_id, guest_id: r.guest_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, status: r.status, created_at: r.created_at })) });
+  return json({ invites: rows.map((r) => ({ id: r.id, live_id: r.live_id, host_id: r.host_id, guest_id: r.guest_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, status: r.status, can_respond: r.guest_id === user.id, created_at: r.created_at })) });
 }
 
 async function listLiveBlockedUsers(request, env, params) {
