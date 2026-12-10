@@ -60,8 +60,13 @@ jobs:
           const healthResponse = await fetch(origin + '/api/health');
           if (!healthResponse.ok) throw new Error('Worker health check failed: ' + healthResponse.status);
           const health = await healthResponse.json();
-          if (!health.ok || !health.keys?.audius_api_key) {
-            throw new Error('Worker deployed but AUDIUS_API_KEY is not available');
+          if (!health.ok || !health.keys?.audius_api_key || !health.keys?.stream_api_token) {
+            throw new Error('Worker deployed but AUDIUS_API_KEY or CLOUDFLARE_STREAM_API_TOKEN is not available');
+          }
+
+          const liveAuth = await fetch(origin + '/api/live');
+          if (liveAuth.status !== 401) {
+            throw new Error('Live endpoint must require Firebase authentication; got ' + liveAuth.status);
           }
 
           const requestJson = async (path) => {
@@ -96,5 +101,5 @@ jobs:
           }
           await stream.body?.cancel();
 
-          console.log('Audius smoke test passed: trending, track search, artist search and ranged streaming.');
+          console.log('Worker smoke tests passed: Firebase-protected live endpoint plus Audius trending, search, artists and ranged streaming.');
           NODE
