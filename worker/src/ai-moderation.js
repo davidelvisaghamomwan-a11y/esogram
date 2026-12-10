@@ -105,6 +105,6 @@ export async function scanMediaWithSightengine(env, { bytes, mimeType, fileName 
     score: policy.score,
     scores: policy.scores,
     // Keep only moderation signals, not the uploaded media or a full provider payload.
-    evidence: { nudity: policy.scores, frame_count: policy.evidence.frame_count },
+    evidence: { nudity: policy.scores, frame_count: nudityObjects.length },
   };
 }
