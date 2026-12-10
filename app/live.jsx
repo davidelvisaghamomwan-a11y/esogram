@@ -385,6 +385,7 @@ export default function LiveScreen() {
             <View style={styles.liveActions}>
               <Pressable onPress={() => router.push(`/live/${selected.id}/invite`)} style={styles.liveAction}><Text style={styles.liveActionText}>＋ Guest</Text></Pressable>
               <Pressable onPress={() => router.push(`/live/${selected.id}/moderation`)} style={styles.liveAction}><Text style={styles.liveActionText}>🛡 Moderation</Text></Pressable>
+              <Pressable onPress={() => router.push('/settings/live')} style={styles.liveAction}><Text style={styles.liveActionText}>Settings</Text></Pressable>
               <Pressable onPress={() => router.push('/live/history')} style={styles.liveAction}><Text style={styles.liveActionText}>History</Text></Pressable>
             </View>
           ) : null}
