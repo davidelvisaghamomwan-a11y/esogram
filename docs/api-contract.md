@@ -354,6 +354,8 @@ All Live endpoints require a Firebase ID token in the Authorization header. The 
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| GET | `/api/live/settings` | Read the signed-in host's Live settings. |
+| PATCH | `/api/live/settings` | Update the signed-in host's gift, heart, comment, guest and replay preferences. |
 | GET | `/api/live/:id/hearts` | Read total hearts and the top heart senders. |
 | POST | `/api/live/:id/hearts` | Record one heart and return the total heart count. |
 | POST | `/api/live/:id/gifts` | Send a catalog gift only after an atomic wallet debit; returns `402 insufficient_coins` when the wallet has no verified balance. |
