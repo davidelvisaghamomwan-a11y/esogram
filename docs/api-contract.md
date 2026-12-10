@@ -354,6 +354,7 @@ All Live endpoints require a Firebase ID token in the Authorization header. The 
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| GET | `/api/live/:id/hearts` | Read total hearts and the top heart senders. |
 | POST | `/api/live/:id/hearts` | Record one heart and return the total heart count. |
 | POST | `/api/live/:id/gifts` | Send a catalog gift only after an atomic wallet debit; returns `402 insufficient_coins` when the wallet has no verified balance. |
 | GET | `/api/live/:id/gifts/leaderboard` | Return the top gift senders and coin totals. |
@@ -394,3 +395,16 @@ paths automatically:
 HTTPS App Links are not configured until the real Esogram public domain is supplied and its
 Android assetlinks / iOS apple-app-site-association files are hosted. Do not use the example
 `instaclone.app` domain for production.
+
+Live feature delivery notes:
+
+- The current client refreshes comments and viewer presence with authenticated HTTP polling. A
+  Durable Objects WebSocket room and socket event fan-out are not yet wired; do not describe the
+  current implementation as socket-realtime.
+- Guest invitations create in-app notification rows and support accept / decline / cancel /
+  leave. Push delivery and multi-party guest video composition are not enabled yet; accepted
+  invites do not by themselves publish a guest camera stream.
+- Replay comments are snapshotted at their original offsets when the Cloudflare recording is
+  saved, and the replay player reveals them according to the current playback time.
+- The current gift catalog is server-owned. Sending a gift requires a funded D1 wallet; there is
+  intentionally no client-side balance credit or simulated payment path.
