@@ -3240,7 +3240,7 @@ async function enforceTwoFactor(request, env, claims, user) {
 }
 
 
-// Growth systems — ads, boosts, event accounting and text translation.
+// Growth systems — ads, boosts, event accounting, text translation and short-lived live transcription credentials.
 function safeHttpUrl(value) {
   try { const u = new URL(String(value)); return u.protocol === 'https:' && u.username === '' && u.password === ''; }
   catch { return false; }
