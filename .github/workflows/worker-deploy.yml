@@ -51,11 +51,44 @@ jobs:
         run: |
           node --input-type=module <<'NODE'
           const origin = 'https://esogram-api.davidelvisaghamomwan.workers.dev';
-          const response = await fetch(origin + '/api/health');
-          if (!response.ok) throw new Error('Worker health check failed: ' + response.status);
-          const health = await response.json();
+          const healthResponse = await fetch(origin + '/api/health');
+          if (!healthResponse.ok) throw new Error('Worker health check failed: ' + healthResponse.status);
+          const health = await healthResponse.json();
           if (!health.ok || !health.keys?.audius_api_key) {
             throw new Error('Worker deployed but AUDIUS_API_KEY is not available');
           }
-          console.log('Worker healthy; Audius key is configured (value not exposed).');
+
+          const requestJson = async (path) => {
+            const response = await fetch(origin + path);
+            if (!response.ok) {
+              const body = await response.text();
+              throw new Error(path + ' failed (' + response.status + '): ' + body);
+            }
+            return response.json();
+          };
+
+          const trending = await requestJson('/api/music/trending?limit=3');
+          if (!Array.isArray(trending.tracks) || trending.tracks.length === 0) {
+            throw new Error('Audius trending endpoint returned no tracks');
+          }
+          const track = trending.tracks[0];
+          const [search, artists] = await Promise.all([
+            requestJson('/api/music/tracks/search?q=love&limit=2'),
+            requestJson('/api/music/artists/search?q=deadmau5&limit=2'),
+          ]);
+          if (!Array.isArray(search.tracks) || !Array.isArray(artists.artists)) {
+            throw new Error('Audius search endpoints returned an invalid response');
+          }
+
+          const stream = await fetch(
+            origin + '/api/music/tracks/' + encodeURIComponent(track.id) + '/stream',
+            { headers: { Range: 'bytes=0-1' } }
+          );
+          if (!stream.ok) throw new Error('Audius stream failed: ' + stream.status);
+          if (!(stream.headers.get('content-type') || '').startsWith('audio/')) {
+            throw new Error('Audius stream did not return an audio content type');
+          }
+          await stream.body?.cancel();
+
+          console.log('Audius smoke test passed: trending, track search, artist search and ranged streaming.');
           NODE
