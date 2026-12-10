@@ -82,6 +82,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS push_tokens (user_id TEXT NOT NULL, token TEXT NOT NULL, platform TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, token))`,
   `CREATE TABLE IF NOT EXISTS live_sessions (id TEXT PRIMARY KEY, stream_uid TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, playback_hls TEXT, playback_whep TEXT, status TEXT NOT NULL DEFAULT 'created', created_at TEXT NOT NULL, ended_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS live_comments (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments (live_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS live_viewers (live_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, PRIMARY KEY (live_id, user_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers (live_id, last_seen_at)`,
   `CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC)`,
@@ -1731,6 +1735,70 @@ async function getLiveSession(request, env, params) {
   });
 }
 
+async function accessibleLiveSession(request, env, id) {
+  const user = await requireUser(request, env);
+  const row = await one(env,
+    `SELECT l.id, l.owner_id, l.status, u.username, u.avatar_key
+       FROM live_sessions l JOIN users u ON u.id = l.owner_id WHERE l.id = ?`, id);
+  if (!row || (row.owner_id !== user.id && !(await canViewPrivateAccount(env, row.owner_id, user.id)))) {
+    throw new HttpError(404, 'not_found', 'No live session found');
+  }
+  if (row.status === 'ended') throw new HttpError(410, 'live_ended', 'This live video has ended');
+  return { user, live: row };
+}
+
+async function listLiveComments(request, env, params) {
+  await accessibleLiveSession(request, env, params.id);
+  const rows = await all(env,
+    `SELECT c.id, c.live_id, c.body, c.created_at, u.id AS user_id, u.username, u.avatar_key
+       FROM live_comments c JOIN users u ON u.id = c.user_id
+      WHERE c.live_id = ? ORDER BY c.created_at DESC LIMIT 50`, params.id);
+  return json({ comments: rows.reverse().map((row) => ({
+    id: row.id, live_id: row.live_id, user_id: row.user_id, username: row.username,
+    avatar_url: row.avatar_key ? mediaUrl(request, row.avatar_key) : null,
+    text: row.body, created_at: row.created_at,
+  })) });
+}
+
+async function addLiveComment(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim().slice(0, 500);
+  if (!text) throw new HttpError(400, 'empty_comment', 'Write a comment before sending');
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  await run(env, 'INSERT INTO live_comments (id, live_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
+    id, live.id, user.id, text, createdAt);
+  return json({ comment: {
+    id, live_id: live.id, user_id: user.id, username: user.username,
+    avatar_url: user.avatar_key ? mediaUrl(request, user.avatar_key) : null,
+    text, created_at: createdAt,
+  } }, 201);
+}
+
+async function joinLiveSession(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  const timestamp = now();
+  await run(env,
+    `INSERT INTO live_viewers (live_id, user_id, joined_at, last_seen_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(live_id, user_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+    live.id, user.id, timestamp, timestamp);
+  const count = await one(env,
+    'SELECT COUNT(*) AS count FROM live_viewers WHERE live_id = ? AND last_seen_at >= ?',
+    live.id, new Date(Date.now() - 45000).toISOString());
+  return json({ joined: true, viewer_count: Number(count?.count ?? 0) });
+}
+
+async function leaveLiveSession(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(env, 'DELETE FROM live_viewers WHERE live_id = ? AND user_id = ?', params.id, user.id);
+  const count = await one(env,
+    'SELECT COUNT(*) AS count FROM live_viewers WHERE live_id = ? AND last_seen_at >= ?',
+    params.id, new Date(Date.now() - 45000).toISOString());
+  return json({ left: true, viewer_count: Number(count?.count ?? 0) });
+}
+
+
 async function endLiveSession(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
@@ -1753,6 +1821,10 @@ const ROUTES = [
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/comments$/, listLiveComments],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/comments$/, addLiveComment],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/join$/, joinLiveSession],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/leave$/, leaveLiveSession],
   ['GET', /^\/api\/music\/trending$/, musicTrending],
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
