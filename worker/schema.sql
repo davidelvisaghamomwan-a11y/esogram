@@ -457,3 +457,44 @@ CREATE TABLE IF NOT EXISTS ai_live_moderation_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_live_moderation_status ON ai_live_moderation_jobs (status, updated_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_moderation_provider_event ON ai_moderation_items (provider_request_id) WHERE provider_request_id IS NOT NULL;
+
+
+-- Advertising, boosts, idempotent delivery events and translation cache.
+CREATE TABLE IF NOT EXISTS ads (
+  id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT,
+  media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')),
+  cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')),
+  cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}',
+  budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0,
+  bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')),
+  placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')),
+  status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')),
+  start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at);
+CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS ad_events (
+  id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  event_type TEXT NOT NULL CHECK(event_type IN ('IMPRESSION','CLICK','HIDE','REPORT')),
+  placement TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+  metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ad_events_ad ON ad_events(ad_id, event_type, created_at DESC);
+CREATE TABLE IF NOT EXISTS ad_reports (
+  id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL,
+  details TEXT, created_at TEXT NOT NULL, UNIQUE(ad_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS boost_campaigns (
+  id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL,
+  daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS growth_audit (
+  id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS translation_cache (
+  cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL,
+  translated_text TEXT NOT NULL, created_at TEXT NOT NULL
+);
