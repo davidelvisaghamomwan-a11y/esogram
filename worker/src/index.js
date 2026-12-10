@@ -2065,7 +2065,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/join$/, joinLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/leave$/, leaveLiveSession],
-  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/hearts$/, getLiveHeartStats],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/hearts$/, getLiveHeartStats],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/hearts$/, sendLiveHeart],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/gifts$/, sendLiveGift],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/gifts\/leaderboard$/, liveGiftLeaderboard],
