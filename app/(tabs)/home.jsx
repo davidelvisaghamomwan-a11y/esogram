@@ -9,6 +9,7 @@ import {
   RefreshControl,
   ScrollView,
   Share,
+  Linking,
   StyleSheet,
   Text,
   View,
@@ -44,6 +45,8 @@ import {
   fetchSessionUser,
   fetchLiveSessions,
   submitPlatformReport,
+  fetchDeliveredAds,
+  recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 import { registerForPushToken } from '@/lib/notificationApi';
@@ -92,6 +95,7 @@ const Home = () => {
   const storyBuckets = useStoryStore((state) => state.stories);
   const seenStories = useStoryStore((state) => state.seen);
   const [liveSessions, setLiveSessions] = useState([]);
+  const [sponsoredAds, setSponsoredAds] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -192,10 +196,12 @@ const Home = () => {
   };
 
   const loadFirstPage = useCallback(async () => {
-    const [page, liveNow] = await Promise.all([
+    const [page, liveNow, adResult] = await Promise.all([
       loadHomeFeed(null, PAGE_SIZE),
       fetchLiveSessions().catch(() => []),
+      fetchDeliveredAds('FEED').catch(() => ({ ads: [] })),
     ]);
+    setSponsoredAds(adResult.ads ?? []);
     setPosts(page.posts);
     setStories(page.stories);
     setLiveSessions(liveNow);
@@ -549,6 +555,26 @@ const Home = () => {
               canDelete={Boolean(myId) && item.author.id === myId}
               onDelete={handleDeletePost}
             />
+            {index === 2 && sponsoredAds[0] ? (
+              <View style={{ marginHorizontal: gutter, marginVertical: 12, borderRadius: 14, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border, backgroundColor: theme.card }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 10 }}>
+                  <Text style={{ color: theme.text, fontSize: 12, fontWeight: '800' }}>Sponsored</Text>
+                  <Pressable onPress={() => { const ad=sponsoredAds[0]; setSponsoredAds((items)=>items.filter((x)=>x.id!==ad.id)); void recordAdEvent(ad.id,'hide','FEED').catch(()=>{}); }} accessibilityRole="button"><Text style={{ color: theme.textMuted, fontSize: 12 }}>Hide ad</Text></Pressable>
+                </View>
+                <Pressable onPress={() => { const ad=sponsoredAds[0]; void recordAdEvent(ad.id,'click','FEED').catch(()=>{}); void Linking.openURL(ad.cta_url).catch(()=>{}); }} accessibilityRole="link">
+                  {sponsoredAds[0].media_type === 'VIDEO' ? (
+                    <View style={{ height: 190, backgroundColor: '#111', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontWeight: '700' }}>Video advertisement</Text></View>
+                  ) : (
+                    <Image source={{ uri: sponsoredAds[0].media_url }} style={{ width: '100%', height: 190, resizeMode: 'cover' }} />
+                  )}
+                  <View style={{ padding: 12, gap: 5 }}>
+                    <Text style={{ color: theme.text, fontWeight: '800' }}>{sponsoredAds[0].title}</Text>
+                    {sponsoredAds[0].description ? <Text numberOfLines={2} style={{ color: theme.textMuted, fontSize: 13 }}>{sponsoredAds[0].description}</Text> : null}
+                    <Text style={{ color: theme.accent, fontWeight: '800' }}>{sponsoredAds[0].cta_type.replaceAll('_',' ') }  ›</Text>
+                  </View>
+                </Pressable>
+              </View>
+            ) : null}
             {index === 2 || (posts.length < 3 && index === posts.length - 1) ? (
               <SuggestedSection variant="feed" />
             ) : null}
