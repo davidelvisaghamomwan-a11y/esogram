@@ -2133,10 +2133,10 @@ async function createCoinCheckoutRoute(request, env) {
 }
 
 const ROUTES = [
-  ['POST', /^\\/api\\/billing\\/coin-checkout$/, createCoinCheckoutRoute],
-  ['POST', /^\\/api\\/billing\\/stripe-webhook$/, handleStripeWebhook],
-  ['GET', /^\\/api\\/billing\\/return$/, checkoutReturn],
-  ['GET', /^\\/api\\/billing\\/cancel$/, checkoutCancel],
+  ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
+  ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
+  ['GET', /^\/api\/billing\/return$/, checkoutReturn],
+  ['GET', /^\/api\/billing\/cancel$/, checkoutCancel],
   ['GET', /^\/api\/health$/, health],
   ['GET', /^\/api\/live$/, listLiveSessions],
   ['GET', /^\/api\/live\/settings$/, getLiveSettings],
