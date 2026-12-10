@@ -70,7 +70,7 @@ async function run(env, sql, ...args) {
 /* -------------------------------------------------------------------------- */
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
@@ -136,6 +136,8 @@ async function ensureSchema(env) {
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
   // is ignored. The index needs the column, so it runs after the ALTER.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN email TEXT').run().catch(() => {});
+  // Optional user-declared city/region/country. Never populate this from GPS without consent.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN location TEXT').run().catch(() => {});
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
@@ -898,7 +900,7 @@ async function me(request, env) {
   const user = await requireProfileUser(request, env);
   const profile = await profilePayload(request, env, user.id, user.id);
   // The email address is private: it is only attached to the viewer's own account.
-  return json({ user: { ...profile, email: user.email ?? null } });
+  return json({ user: { ...profile, email: user.email ?? null, location: user.location ?? null } });
 }
 
 async function updateMe(request, env) {
@@ -913,16 +915,17 @@ async function updateMe(request, env) {
 
   await run(
     env,
-    'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), is_private = COALESCE(?, is_private) WHERE id = ?',
+    'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), location = ?, is_private = COALESCE(?, is_private) WHERE id = ?',
     body.display_name ?? null,
     body.bio ?? null,
     body.website ?? null,
+    body.location === undefined ? (user.location ?? null) : String(body.location ?? '').trim().slice(0, 120) || null,
     body.is_private === undefined ? null : body.is_private ? 1 : 0,
     user.id
   );
   const profile = await profilePayload(request, env, user.id, user.id);
-  const fresh = await one(env, 'SELECT email FROM users WHERE id = ?', user.id);
-  return json({ user: { ...profile, email: fresh?.email ?? null } });
+  const fresh = await one(env, 'SELECT email, location FROM users WHERE id = ?', user.id);
+  return json({ user: { ...profile, email: fresh?.email ?? null, location: fresh?.location ?? null } });
 }
 
 async function getUser(request, env, params) {
@@ -2179,7 +2182,7 @@ async function updatePlatformReport(request,env,params){
 }
 async function moderationUsers(request,env){
   await requireModerator(request,env); const q=new URL(request.url).searchParams.get('q')?.trim()||'';
-  const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.created_at,(SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''} ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
+  const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.location,u.created_at,(SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''} ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
   return json({users});
 }
 async function moderationAudit(request,env){
