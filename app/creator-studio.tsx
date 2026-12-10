@@ -167,5 +167,6 @@ const styles = StyleSheet.create({
   liveCoins: { alignItems: 'flex-end', marginLeft: 12 }, coinValue: { fontSize: 16, fontWeight: '800' },
   empty: { borderWidth: StyleSheet.hairlineWidth, borderStyle: 'dashed', borderRadius: 10, padding: 18 },
   emptyText: { fontSize: 13, textAlign: 'center' }, info: { marginTop: 22, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 16, gap: 6 },
-  infoTitle: { fontSize: 15, fontWeight: '800' }, infoText: { fontSize: 12, lineHeight: 18 },\n  countryInput: { minHeight: 46, borderWidth: 1, borderRadius: 9, paddingHorizontal: 12, fontSize: 14 }, refreshPayout: { alignSelf: 'flex-start', paddingTop: 4, paddingBottom: 2 },
+  infoTitle: { fontSize: 15, fontWeight: '800' }, infoText: { fontSize: 12, lineHeight: 18 },
+  countryInput: { minHeight: 46, borderWidth: 1, borderRadius: 9, paddingHorizontal: 12, fontSize: 14 }, refreshPayout: { alignSelf: 'flex-start', paddingTop: 4, paddingBottom: 2 },
 });
