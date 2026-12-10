@@ -394,6 +394,11 @@ export default function LiveScreen() {
               <Text style={styles.secondaryText}>{busy ? 'Saving replay…' : 'Save / open replay'}</Text>
             </Pressable>
           ) : null}
+          {endedLiveId && !selected ? (
+            <Pressable style={styles.secondary} onPress={() => router.push(`/live/${endedLiveId}/summary`)}>
+              <Text style={styles.secondaryText}>View live summary</Text>
+            </Pressable>
+          ) : null}
           {isBroadcasting ? (
             <Pressable style={[styles.primary, styles.stopButton]} onPress={finishBroadcast} disabled={busy}>
               <Text style={styles.primaryText}>{busy ? 'Ending…' : 'End live video'}</Text>
