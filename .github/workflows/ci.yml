@@ -9,9 +9,12 @@ on:
 
 # PR updates supersede older PR checks. Main-branch runs are unique and never
 # cancel one another, so a release verification is not silently discarded.
+# Every trigger gets an independent run. GitHub concurrency groups retain only
+# one pending run per group, even when cancel-in-progress is false; using the
+# unique run id prevents newer pushes from silently replacing older checks.
 concurrency:
-  group: esogram-ci-${{ github.event_name == 'pull_request' && github.ref || format('main-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
