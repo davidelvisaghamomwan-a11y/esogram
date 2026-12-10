@@ -1,4 +1,4 @@
-import { createCoinCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { createCoinCheckout, createAdvertiserCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
@@ -81,6 +81,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS boost_campaigns (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL, daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS growth_audit (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS translation_cache (cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL, translated_text TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS advertiser_payments (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'eur', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_advertiser_payments_ad ON advertiser_payments(ad_id,status)`,
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -3356,6 +3358,46 @@ async function listAdInsights(request,env,params) {
   if(!ad) throw new HttpError(404,'ad_not_found','Campaign not found');
   const events=await all(env,'SELECT event_type,COUNT(*) AS total FROM ad_events WHERE ad_id=? GROUP BY event_type',params.id);
   return json({ad,events,ctr:ad.impressions?Number(ad.clicks)/Number(ad.impressions):0,remainingCents:Math.max(0,Number(ad.budget_cents)-Number(ad.spent_cents))});
+}
+
+
+async function advertiserCheckout(request,env) {
+  const user=await requireUser(request,env);
+  return createAdvertiserCheckout(request,env,user);
+}
+async function deliverAds(request,env) {
+  const viewer=await requireUser(request,env), url=new URL(request.url);
+  const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
+  if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents
+    FROM ads a JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
+    WHERE a.status='ACTIVE' AND a.placement=? AND a.advertiser_id<>?
+      AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
+      AND a.spent_cents<a.budget_cents
+    ORDER BY a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
+  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:'Sponsored'}))});
+}
+async function moderationAds(request,env) {
+  await requireModerator(request,env);
+  const rows=await all(env,`SELECT a.id,a.advertiser_id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.budget_cents,a.spent_cents,a.placement,a.status,a.created_at,u.username,u.email,
+    EXISTS(SELECT 1 FROM advertiser_payments p WHERE p.ad_id=a.id AND p.status='paid') AS paid
+    FROM ads a LEFT JOIN users u ON u.id=a.advertiser_id WHERE a.status IN ('PENDING_REVIEW','ACTIVE','REJECTED')
+    ORDER BY CASE a.status WHEN 'PENDING_REVIEW' THEN 0 ELSE 1 END,a.created_at DESC LIMIT 100`);
+  return json({ads:rows});
+}
+async function reviewAd(request,env,params) {
+  const moderator=await requireModerator(request,env), body=await request.json().catch(()=>({}));
+  const status=String(body.status||'');
+  if(!['ACTIVE','REJECTED','PAUSED'].includes(status)) throw new HttpError(400,'invalid_status','Choose ACTIVE, REJECTED or PAUSED');
+  const ad=await one(env,'SELECT id,advertiser_id,status FROM ads WHERE id=?',params.id);
+  if(!ad) throw new HttpError(404,'ad_not_found','Ad not found');
+  if(status==='ACTIVE') {
+    const paid=await one(env,"SELECT id FROM advertiser_payments WHERE ad_id=? AND status='paid'",params.id);
+    if(!paid) throw new HttpError(409,'payment_required','Advertiser must pay before the campaign can run');
+  }
+  await run(env,'UPDATE ads SET status=?,updated_at=? WHERE id=?',status,now(),params.id);
+  await growthAudit(env,moderator.id,'AD_'+status,'AD',params.id,{reason:String(body.reason||'').slice(0,500)});
+  return json({updated:true,id:params.id,status});
 }
 
 const ROUTES = [
