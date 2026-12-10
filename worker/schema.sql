@@ -498,3 +498,13 @@ CREATE TABLE IF NOT EXISTS translation_cache (
   cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL,
   translated_text TEXT NOT NULL, created_at TEXT NOT NULL
 );
+
+
+-- Stripe advertiser prepayments (campaign budgets are charged in EUR).
+CREATE TABLE IF NOT EXISTS advertiser_payments (
+  id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL,
+  stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT,
+  amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'eur',
+  status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_advertiser_payments_ad ON advertiser_payments(ad_id,status);
