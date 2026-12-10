@@ -89,7 +89,10 @@ export default function App() {
       try {
         const profile = await fetchSessionUser();
         if (active && profile) router.replace('/home');
-      } catch {
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'account_disabled' && active) {
+          router.replace('/account/disabled');
+        }
         // A temporary network/server failure must not erase the saved Firebase session.
       } finally {
         if (active) setCheckingSession(false);
@@ -128,7 +131,8 @@ export default function App() {
         setNotice('Choose a username and confirm your full name, or link your existing account.');
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
+      if (err instanceof ApiError && err.code === 'account_disabled') router.replace('/account/disabled');
+      else setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {
       setGoogleBusy(false);
     }
@@ -161,7 +165,8 @@ export default function App() {
         setNotice('Choose a username and confirm your full name, or link your existing account.');
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
+      if (err instanceof ApiError && err.code === 'account_disabled') router.replace('/account/disabled');
+      else setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
     } finally {
       setFacebookBusy(false);
     }
@@ -205,7 +210,9 @@ export default function App() {
       await signIn(identifier.trim(), password);
       router.replace('/home');
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'profile_missing') {
+      if (err instanceof ApiError && err.code === 'account_disabled') {
+        router.replace('/account/disabled');
+      } else if (err instanceof ApiError && err.code === 'profile_missing') {
         // The Firebase session stays (see lib/api.ts signIn), so the link form
         // below can use its token.
         setError('');
