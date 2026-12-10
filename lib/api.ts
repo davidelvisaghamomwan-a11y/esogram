@@ -909,7 +909,7 @@ export async function fetchCreatorPayoutStatus(): Promise<CreatorPayoutStatus> {
 }
 
 export async function startCreatorPayoutOnboarding(country: string): Promise<{ connected: boolean; onboarding_url: string; expires_at: number }> {
-  return apiRequest('/api/creator/payouts/onboarding', {
+  return apiRequest<{ connected: boolean; onboarding_url: string; expires_at: number }>('/api/creator/payouts/onboarding', {
     method: 'POST',
     body: JSON.stringify({ country: country.trim().toUpperCase() }),
   });
