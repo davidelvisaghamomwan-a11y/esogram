@@ -713,7 +713,7 @@ async function hydrate() {
       const posts = (saved.posts ?? []).filter((post) => !demoHandles.has(post.username));
       const reels = (saved.reels ?? []).filter((reel) => !demoHandles.has(reel.username));
       const highlights = (saved.highlights ?? []).filter((item) => !demoHandles.has(item.ownerUsername));
-      useProfileStore.setState((state) => ({ ...state, ...saved, users, following, posts, reels, highlights }));
+      useProfileStore.setState((state) => ({ ...state, ...saved, me: demoHandles.has(saved.me ?? '') ? '' : (saved.me ?? state.me), users, following, posts, reels, highlights }));
     }
   } catch {
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
