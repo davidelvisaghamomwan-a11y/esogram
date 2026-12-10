@@ -278,6 +278,33 @@ secret added to one is invisible to the other. Both accounts of the Worker need
 public profiles and search never include it. `PATCH /api/me` refuses `email` with 400
 `email_managed`, because the address belongs to the Firebase account.
 
+
+### Audius music and video soundtracks
+
+The Expo client never receives the Audius API key. The Cloudflare Worker reads
+`AUDIUS_API_KEY` as a secret and sends it to Audius in the `x-api-key` header.
+Public catalogue reads do not require an OAuth Bearer token; an Audius user token is
+not needed for search, trending, artist lookup or public track streaming.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/music/trending?limit=25` | `{ tracks: AudiusTrack[] }` |
+| GET | `/api/music/tracks/search?q=&limit=25` | Track search |
+| GET | `/api/music/artists/search?q=&limit=20` | Artist profile search |
+| GET | `/api/music/tracks/:id/stream` | Streams audio bytes through the Worker; forwards HTTP Range requests for seeking |
+
+Tracks use `{ id, name, artist, artworkUrl, duration }`. Video posts may include
+`audio: { id, name, artist, artworkUrl }`; the Worker stores only this attribution
+metadata in D1 and resolves the stream through Audius when playback starts. Existing
+posts are migrated in place with nullable soundtrack columns. If Audius is unavailable,
+the video remains playable without its soundtrack.
+
+Required deployment secret: `AUDIUS_API_KEY`. The
+`.github/workflows/worker-deploy.yml` workflow maps the GitHub Actions secret of the
+same name into the Cloudflare Worker. It also requires `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID`. The health endpoint reports only whether the key exists,
+never its value.
+
 ## Push tokens and optional Firebase
 
 | Method | Path | Notes |
