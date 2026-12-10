@@ -949,3 +949,7 @@ export async function updateLiveSettings(patch: Partial<LiveSettings>): Promise<
   });
   return result.settings;
 }
+
+export async function fetchLivePresence(id: string): Promise<{ viewer_count: number }> {
+  return apiRequest(`/api/live/${encodeURIComponent(id)}/presence`);
+}
