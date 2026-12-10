@@ -3,6 +3,9 @@ main = "src/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
 
+[vars]
+CLOUDFLARE_ACCOUNT_ID = "deca4dcd6bb93b2b6344e01eefb3a1e5"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "Esogram"
