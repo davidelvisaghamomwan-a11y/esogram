@@ -142,6 +142,16 @@ Details the Worker must honour:
 - Both grids render through `components/PostGrid.tsx` (shared with the profile screen), so
   all three only need `{ id, image }` per tile.
 
+### Creator Studio (insights)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/creator/insights` | Authenticated creator summary for the last 30 days: follower and post totals, likes/comments received, Live sessions/viewers, gifts/coins, and five recent Live sessions. |
+
+Metrics are derived from existing D1 tables and scoped to the signed-in creator. Gift coins
+are activity metrics, not withdrawable cash. Subscription billing and payouts remain disabled
+until Stripe Connect onboarding and payout configuration are completed.
+
 ### Direct messages (not built yet)
 
 | Method | Path | Notes |
