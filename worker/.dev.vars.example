@@ -14,3 +14,6 @@ AUDIUS_API_KEY=your_audius_api_key
 
 # Optional Google Cloud Translation API key. Configure as a Worker secret in production.
 GOOGLE_TRANSLATE_API_KEY=your_google_translate_api_key
+
+# Deepgram Member-level API key; used only to mint short-lived live transcription tokens.
+DEEPGRAM_API_KEY=your_deepgram_api_key

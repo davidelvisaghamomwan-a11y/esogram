@@ -1137,12 +1137,31 @@ export async function fetchMyAdCampaigns() {
   return apiRequest<{ ads: Array<Record<string, unknown>> }>('/api/ads');
 }
 export async function createPostBoost(input: { postId: string; goal: 'PROFILE_VISITS' | 'WEBSITE_CLICKS' | 'MESSAGES'; dailyBudgetCents: number; days: number }) {
-  return apiRequest<{ boost: { id: string; adId: string; status: string; dailyBudgetCents: number; totalBudgetCents: number } }>(
+  const result=await apiRequest<{ boost: { id: string; adId: string; status: string; dailyBudgetCents: number; totalBudgetCents: number } }>(
     '/api/boosts', { method: 'POST', body: JSON.stringify(input) }
   );
+  const payment=await createAdvertiserCheckout(result.boost.adId);
+  return {...result,checkout_url:payment.checkout_url};
 }
 export async function translateText(input: { text: string; targetLanguage: string; sourceLanguage?: string }) {
   return apiRequest<{ translatedText: string; sourceLanguage: string; targetLanguage: string; cached: boolean }>(
     '/api/translate', { method: 'POST', body: JSON.stringify(input) }
   );
+}
+
+
+export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string };
+export async function fetchDeliveredAds(placement:'FEED'|'REELS'|'STORY'|'EXPLORE'='FEED') {
+  return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`);
+}
+export async function recordAdEvent(adId:string,event:'impression'|'click'|'hide'|'report',placement:string) {
+  const idempotencyKey=`${adId}:${event}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  return apiRequest(`/api/ads/${encodeURIComponent(adId)}/${event}`,{method:'POST',headers:{'idempotency-key':idempotencyKey},body:JSON.stringify({idempotencyKey,placement})});
+}
+export async function createAdvertiserCheckout(adId:string) {
+  return apiRequest<{checkout_url:string;session_id:string;amount_cents:number;currency:'eur'}>('/api/billing/advertiser-checkout',{method:'POST',body:JSON.stringify({ad_id:adId})});
+}
+
+export async function fetchLiveTranslationToken(liveId:string) {
+  return apiRequest<{token:string;expiresIn:number;liveId:string;languageModel:string}>(`/api/live/${encodeURIComponent(liveId)}/translation-token`,{method:'POST'});
 }

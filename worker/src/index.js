@@ -1,4 +1,4 @@
-import { createCoinCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { createCoinCheckout, createAdvertiserCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
@@ -79,8 +79,13 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_ad_events_ad ON ad_events(ad_id, event_type, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ad_reports (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL, UNIQUE(ad_id,user_id))`,
   `CREATE TABLE IF NOT EXISTS boost_campaigns (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL, daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS boosts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, target_type TEXT NOT NULL CHECK(target_type IN ('POST','REEL','LIVE','PROFILE')), target_id TEXT NOT NULL, goal TEXT NOT NULL CHECK(goal IN ('PROFILE_VISITS','WEBSITE_VISITS','MESSAGES','LIVE_VIEWERS')), audience_json TEXT NOT NULL DEFAULT '{\"type\":\"AUTOMATIC\"}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, duration_days INTEGER NOT NULL CHECK(duration_days BETWEEN 1 AND 90), estimated_reach_min INTEGER NOT NULL DEFAULT 0, estimated_reach_max INTEGER NOT NULL DEFAULT 0, actual_reach INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','ACTIVE','PAUSED','ENDED')), stripe_payment_id TEXT, ad_id TEXT UNIQUE, start_at TEXT, end_at TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_boosts_target_status ON boosts(target_id,status)`,
+  `CREATE INDEX IF NOT EXISTS idx_boosts_owner_created ON boosts(user_id,created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS growth_audit (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS translation_cache (cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL, translated_text TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS advertiser_payments (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'eur', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_advertiser_payments_ad ON advertiser_payments(ad_id,status)`,
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -2235,6 +2240,20 @@ async function accessibleLiveSession(request, env, id) {
   return { user, live: row };
 }
 
+
+async function liveTranslationToken(request,env,params) {
+  const {user,live}=await accessibleLiveSession(request,env,params.id);
+  if(!['live','reconnecting'].includes(live.status)) throw new HttpError(409,'live_not_active','Live audio translation is available while the broadcast is active');
+  if(!env.DEEPGRAM_API_KEY) throw new HttpError(503,'live_translation_unconfigured','Live speech transcription is not configured');
+  const response=await fetch('https://api.deepgram.com/v1/auth/grant',{
+    method:'POST',headers:{authorization:'Token '+env.DEEPGRAM_API_KEY,'content-type':'application/json'},
+    body:JSON.stringify({ttl_seconds:300})
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||!result?.access_token) throw new HttpError(502,'live_translation_unavailable','Could not start live audio transcription');
+  return json({token:result.access_token,expiresIn:result.expires_in,liveId:live.id,languageModel:'nova-3'});
+}
+
 async function listLiveComments(request, env, params) {
   await accessibleLiveSession(request, env, params.id);
   const rows = await all(env,
@@ -3229,7 +3248,7 @@ async function enforceTwoFactor(request, env, claims, user) {
 }
 
 
-// Growth systems — ads, boosts, event accounting and text translation.
+// Growth systems — ads, boosts, event accounting, text translation and short-lived live transcription credentials.
 function safeHttpUrl(value) {
   try { const u = new URL(String(value)); return u.protocol === 'https:' && u.username === '' && u.password === ''; }
   catch { return false; }
@@ -3330,10 +3349,14 @@ async function createBoost(request,env) {
   const adId=growthId('ad'), boostId=growthId('boost');
   const mediaUrl=new URL('/media/'+post.image_key, new URL(request.url).origin).toString();
   const budgetCents=dailyBudget*days;
+  const createdAt=now();
+  const audience={type:'AUTOMATIC'};
   await env.DB.batch([
     env.DB.prepare('INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(adId,user.id,'Promoted post',post.caption??null,mediaUrl,String(post.media_type).toLowerCase()==='video'?'VIDEO':'IMAGE',goal==='WEBSITE_CLICKS'?'LEARN_MORE':goal==='MESSAGES'?'SIGN_UP':'WATCH_MORE',new URL('/profile/'+encodeURIComponent(user.username),new URL(request.url).origin).toString(),'{}',budgetCents,10,'CPM','FEED','PENDING_REVIEW',now(),now()),
-    env.DB.prepare('INSERT INTO boost_campaigns (id,ad_id,owner_id,goal,daily_budget_cents,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(boostId,adId,user.id,goal,dailyBudget,'PENDING_REVIEW',now()),
+      .bind(adId,user.id,'Promoted post',post.caption??null,mediaUrl,String(post.media_type).toLowerCase()==='video'?'VIDEO':'IMAGE',goal==='WEBSITE_CLICKS'?'LEARN_MORE':goal==='MESSAGES'?'SIGN_UP':'WATCH_MORE',new URL('/profile/'+encodeURIComponent(user.username),new URL(request.url).origin).toString(),JSON.stringify(audience),budgetCents,10,'CPM','FEED','PENDING_REVIEW',createdAt,createdAt),
+    env.DB.prepare('INSERT INTO boost_campaigns (id,ad_id,owner_id,goal,daily_budget_cents,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(boostId,adId,user.id,goal,dailyBudget,'PENDING_REVIEW',createdAt),
+    env.DB.prepare("INSERT INTO boosts (id,user_id,target_type,target_id,goal,audience_json,budget_cents,spent_cents,duration_days,estimated_reach_min,estimated_reach_max,actual_reach,status,ad_id,created_at) VALUES (?,?, 'POST', ?, ?, ?, ?, 0, ?, 0, 0, 0, 'DRAFT', ?, ?)")
+      .bind(boostId,user.id,postId,goal==='WEBSITE_CLICKS'?'WEBSITE_VISITS':goal,JSON.stringify(audience),budgetCents,days,adId,createdAt),
   ]);
   await growthAudit(env,user.id,'BOOST_SUBMITTED','BOOST',boostId,{postId,dailyBudgetCents:dailyBudget,days});
   return json({boost:{id:boostId,adId,status:'PENDING_REVIEW',dailyBudgetCents:dailyBudget,totalBudgetCents:budgetCents}},201);
@@ -3514,9 +3537,56 @@ async function listLiveTranslations(request, env, params) {
   return json({ translations: rows });
 }
 
+
+async function advertiserCheckout(request,env) {
+  const user=await requireUser(request,env);
+  return createAdvertiserCheckout(request,env,user);
+}
+async function deliverAds(request,env) {
+  const viewer=await requireUser(request,env), url=new URL(request.url);
+  const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
+  if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents
+    FROM ads a JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
+    WHERE a.status='ACTIVE' AND a.placement=? AND a.advertiser_id<>?
+      AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
+      AND a.spent_cents<a.budget_cents
+    ORDER BY a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
+  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:'Sponsored'}))});
+}
+async function moderationAds(request,env) {
+  await requireModerator(request,env);
+  const rows=await all(env,`SELECT a.id,a.advertiser_id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.budget_cents,a.spent_cents,a.placement,a.status,a.created_at,u.username,u.email,
+    EXISTS(SELECT 1 FROM advertiser_payments p WHERE p.ad_id=a.id AND p.status='paid') AS paid
+    FROM ads a LEFT JOIN users u ON u.id=a.advertiser_id WHERE a.status IN ('PENDING_REVIEW','ACTIVE','REJECTED')
+    ORDER BY CASE a.status WHEN 'PENDING_REVIEW' THEN 0 ELSE 1 END,a.created_at DESC LIMIT 100`);
+  return json({ads:rows});
+}
+async function reviewAd(request,env,params) {
+  const moderator=await requireModerator(request,env), body=await request.json().catch(()=>({}));
+  const status=String(body.status||'');
+  if(!['ACTIVE','REJECTED','PAUSED'].includes(status)) throw new HttpError(400,'invalid_status','Choose ACTIVE, REJECTED or PAUSED');
+  const ad=await one(env,'SELECT id,advertiser_id,status FROM ads WHERE id=?',params.id);
+  if(!ad) throw new HttpError(404,'ad_not_found','Ad not found');
+  if(status==='ACTIVE') {
+    const paid=await one(env,"SELECT id FROM advertiser_payments WHERE ad_id=? AND status='paid'",params.id);
+    if(!paid) throw new HttpError(409,'payment_required','Advertiser must pay before the campaign can run');
+  }
+  await run(env,'UPDATE ads SET status=?,updated_at=? WHERE id=?',status,now(),params.id);
+  if(status==='ACTIVE') await run(env,"UPDATE boosts SET status='ACTIVE',start_at=COALESCE(start_at,?),end_at=COALESCE(end_at,datetime(?, '+' || duration_days || ' days')) WHERE ad_id=?",now(),now(),params.id);
+  else await run(env,'UPDATE boosts SET status=? WHERE ad_id=?',status==='PAUSED'?'PAUSED':'DRAFT',params.id);
+  await growthAudit(env,moderator.id,'AD_'+status,'AD',params.id,{reason:String(body.reason||'').slice(0,500)});
+  return json({updated:true,id:params.id,status});
+3
+}
+
 const ROUTES = [
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
+  ['GET', /^\/api\/ads\/delivery$/, deliverAds],
+  ['POST', /^\/api\/billing\/advertiser-checkout$/, advertiserCheckout],
+  ['GET', /^\/api\/moderation\/ads$/, moderationAds],
+  ['PATCH', /^\/api\/moderation\/ads\/(?<id>[^/]+)$/, reviewAd],
   ['POST', /^\/api\/ads\/(?<id>[^/]+)\/impression$/, (r,e,p)=>adEvent(r,e,p,'IMPRESSION')],
   ['POST', /^\/api\/ads\/(?<id>[^/]+)\/click$/, (r,e,p)=>adEvent(r,e,p,'CLICK')],
   ['POST', /^\/api\/ads\/(?<id>[^/]+)\/hide$/, hideAd],
@@ -3562,6 +3632,7 @@ const ROUTES = [
   ['PATCH', /^\/api\/live\/settings$/, updateLiveSettings],
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
+  ['POST', /^\/api\/live\/(?<id>[^/]+)\/translation-token$/, liveTranslationToken],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/comments$/, listLiveComments],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
