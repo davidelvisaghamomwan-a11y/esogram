@@ -281,3 +281,46 @@ CREATE TABLE IF NOT EXISTS coin_ledger (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC);
+
+
+-- Platform-wide moderation reports, actions and immutable audit history.
+CREATE TABLE IF NOT EXISTS platform_reports (
+  id TEXT PRIMARY KEY,
+  reporter_id TEXT NOT NULL,
+  target_user_id TEXT,
+  content_type TEXT NOT NULL,
+  content_id TEXT,
+  reason TEXT NOT NULL,
+  details TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  priority TEXT NOT NULL DEFAULT 'normal',
+  assigned_to TEXT,
+  resolution TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_platform_reports_status ON platform_reports (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_platform_reports_target ON platform_reports (target_user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS moderation_audit (
+  id TEXT PRIMARY KEY,
+  moderator_id TEXT NOT NULL,
+  target_user_id TEXT,
+  report_id TEXT,
+  action TEXT NOT NULL,
+  reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moderation_audit_created ON moderation_audit (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS moderation_enforcements (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  moderator_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  expires_at TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_moderation_enforcements_user ON moderation_enforcements (user_id, created_at DESC);
