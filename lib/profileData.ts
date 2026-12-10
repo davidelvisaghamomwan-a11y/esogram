@@ -124,10 +124,6 @@ export type ActivityItem = {
   at: string;
 };
 
-/** Deterministic photo URL, so a tile looks the same on every launch. */
-const photo = (seed: string, width = 800, height = 800) =>
-  `https://picsum.photos/seed/${encodeURIComponent(seed)}/${width}/${height}`;
-
 // Demo profiles and fixture content are intentionally disabled in production.
 export const DEMO_ME = '';
 export const DEMO_USERS: Record<string, ProfileUser> = {};
