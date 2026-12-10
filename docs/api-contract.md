@@ -435,3 +435,20 @@ Live feature delivery notes:
   saved, and the replay player reveals them according to the current playback time.
 - The current gift catalog is server-owned. Sending a gift requires a funded D1 wallet; there is
   intentionally no client-side balance credit or simulated payment path.
+
+
+### AI media moderation (added — Worker + Moderator Center)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/moderation/ai/status` | Moderator-only provider readiness status. |
+| GET | `/api/moderation/ai` | Moderator-only queue of AI-flagged media; supports `?status=all` or a specific status. |
+| GET | `/api/moderation/ai/:id/media` | Moderator-only protected preview of held media. |
+| PATCH | `/api/moderation/ai/:id` | Moderator-only `{ action: approve\|reject, note? }` decision. |
+| POST | `/api/moderation/ai/:id/appeal` | Owner-only appeal for blocked media. |
+| GET | `/api/moderation/ai/appeals` | Moderator-only appeal list. |
+
+Post images, post videos and poster frames, and story media are scanned before publication when
+`AI_MODERATION_ENABLED=true` and Sightengine secrets are configured. Non-approved media is
+excluded from feeds and normal media serving until a moderator approves it. Provider failures
+fail closed when moderation is enabled.
