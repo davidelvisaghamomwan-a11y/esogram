@@ -100,6 +100,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_gifts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, sender_id TEXT NOT NULL, gift_id TEXT NOT NULL, gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_gifts_live ON live_gifts (live_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_replays (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, video_url TEXT NOT NULL, thumbnail_url TEXT, duration_seconds INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, expires_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS live_replay_comments (id TEXT PRIMARY KEY, replay_id TEXT NOT NULL, username TEXT NOT NULL, avatar_key TEXT, body TEXT NOT NULL, timestamp_seconds REAL NOT NULL, created_at TEXT NOT NULL, is_pinned INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS idx_live_replay_comments_time ON live_replay_comments (replay_id, timestamp_seconds)`,
   `CREATE TABLE IF NOT EXISTS live_history (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, duration_seconds INTEGER NOT NULL DEFAULT 0, viewers_count INTEGER NOT NULL DEFAULT 0, peak_viewers INTEGER NOT NULL DEFAULT 0, comments_count INTEGER NOT NULL DEFAULT 0, gifts_count INTEGER NOT NULL DEFAULT 0, gifts_coins INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, replay_url TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC)`,
@@ -1997,6 +1999,16 @@ async function saveLiveReplay(request, env, params) {
     (id, live_id, owner_id, title, video_url, thumbnail_url, duration_seconds, created_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     id, live.id, user.id, live.title, videoUrl, ready.thumbnail ?? null, Math.round(Number(ready.duration ?? 0)), createdAt);
+  const replayComments = await all(env, `SELECT c.id, c.body, c.created_at, u.username, u.avatar_key,
+      MAX(0, (julianday(c.created_at) - julianday(l.created_at)) * 86400) AS timestamp_seconds,
+      CASE WHEN p.comment_id IS NULL THEN 0 ELSE 1 END AS is_pinned
+    FROM live_comments c JOIN users u ON u.id = c.user_id
+    JOIN live_sessions l ON l.id = c.live_id
+    LEFT JOIN live_pins p ON p.live_id = c.live_id AND p.comment_id = c.id
+    WHERE c.live_id = ? ORDER BY c.created_at ASC`, live.id);
+  await env.DB.batch(replayComments.map((comment) => env.DB.prepare(
+    'INSERT OR REPLACE INTO live_replay_comments (id, replay_id, username, avatar_key, body, timestamp_seconds, created_at, is_pinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(comment.id, id, comment.username, comment.avatar_key ?? null, comment.body, Number(comment.timestamp_seconds ?? 0), comment.created_at, Number(comment.is_pinned ?? 0))));
   await run(env, 'UPDATE live_history SET replay_url = ? WHERE live_id = ? AND owner_id = ?', videoUrl, live.id, user.id);
   return json({ replay: { id, live_id: live.id, title: live.title, video_url: videoUrl, thumbnail_url: ready.thumbnail ?? null, duration_seconds: Math.round(Number(ready.duration ?? 0)), created_at: createdAt, expires_at: null } }, 201);
 }
@@ -2009,7 +2021,8 @@ async function getLiveReplay(request, env, params) {
   }
   const replay = await one(env, 'SELECT * FROM live_replays WHERE live_id = ?', params.id);
   if (!replay || (replay.expires_at && new Date(replay.expires_at).getTime() <= Date.now())) return json({ replay: null });
-  return json({ replay: { id: replay.id, live_id: replay.live_id, title: replay.title, video_url: replay.video_url, thumbnail_url: replay.thumbnail_url, duration_seconds: replay.duration_seconds, created_at: replay.created_at, expires_at: replay.expires_at } });
+  const comments = await all(env, 'SELECT id, username, avatar_key, body, timestamp_seconds, created_at, is_pinned FROM live_replay_comments WHERE replay_id = ? ORDER BY timestamp_seconds ASC', replay.id);
+  return json({ replay: { id: replay.id, live_id: replay.live_id, title: replay.title, video_url: replay.video_url, thumbnail_url: replay.thumbnail_url, duration_seconds: replay.duration_seconds, created_at: replay.created_at, expires_at: replay.expires_at, comments: comments.map((comment) => ({ id: comment.id, username: comment.username, avatar_url: comment.avatar_key ? mediaUrl(request, comment.avatar_key) : null, text: comment.body, timestamp: Number(comment.timestamp_seconds ?? 0), created_at: comment.created_at, is_pinned: Boolean(comment.is_pinned) })) } });
 }
 
 async function getLiveHistory(request, env) {
