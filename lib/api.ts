@@ -1146,3 +1146,16 @@ export async function translateText(input: { text: string; targetLanguage: strin
     '/api/translate', { method: 'POST', body: JSON.stringify(input) }
   );
 }
+
+
+export type DeliveredAd = { id:string; title:string; description:string|null; media_url:string; media_type:'IMAGE'|'VIDEO'; cta_type:string; cta_url:string; placement:string; sponsored:true; advertiser_label:string };
+export async function fetchDeliveredAds(placement:'FEED'|'REELS'|'STORY'|'EXPLORE'='FEED') {
+  return apiRequest<{ads:DeliveredAd[]}>(`/api/ads/delivery?placement=${placement}`);
+}
+export async function recordAdEvent(adId:string,event:'impression'|'click'|'hide'|'report',placement:string) {
+  const idempotencyKey=`${adId}:${event}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  return apiRequest(`/api/ads/${encodeURIComponent(adId)}/${event}`,{method:'POST',headers:{'idempotency-key':idempotencyKey},body:JSON.stringify({idempotencyKey,placement})});
+}
+export async function createAdvertiserCheckout(adId:string) {
+  return apiRequest<{checkout_url:string;session_id:string;amount_cents:number;currency:'eur'}>('/api/billing/advertiser-checkout',{method:'POST',body:JSON.stringify({ad_id:adId})});
+}
