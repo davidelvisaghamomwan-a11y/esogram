@@ -156,6 +156,7 @@ jobs:
 
       # A public download that a phone can use: a plain .apk on a release, not a zip.
       - name: Publish the APK on the release page
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-apk
