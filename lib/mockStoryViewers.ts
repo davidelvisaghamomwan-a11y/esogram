@@ -97,9 +97,6 @@ function avatarFor(users: Record<string, ProfileUser>, username: string): string
   return `https://i.pravatar.cc/120?u=${encodeURIComponent(username)}`;
 }
 
-/** Extra people, so a seeded story has a believable list and not four rows. */
-const EXTRA_VIEWERS: string[] = [];
-
 /** Half of the like list, at most, so Viewers and Likes differ. */
 function likedNames(story: Story): string[] {
   const rows = story.viewers.map((viewer) => viewer.username);
