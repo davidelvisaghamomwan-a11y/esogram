@@ -35,12 +35,8 @@ function decide(nudityObjects) {
   const suggestive = max('suggestive');
   const score = Math.max(sexualActivity, sexualDisplay, erotica, verySuggestive, suggestive);
 
-  let category = 'none';
-  if (sexualActivity >= 0.01) category = 'sexual_activity';
-  else if (sexualDisplay >= 0.01) category = 'sexual_display';
-  else if (erotica >= 0.01) category = 'erotica';
-  else if (verySuggestive >= 0.01) category = 'very_suggestive';
-  else if (suggestive >= 0.01) category = 'suggestive';
+  const categoryScores = [['sexual_activity', sexualActivity], ['sexual_display', sexualDisplay], ['erotica', erotica], ['very_suggestive', verySuggestive], ['suggestive', suggestive]].sort((a, b) => b[1] - a[1]);
+  const category = categoryScores[0][1] >= 0.01 ? categoryScores[0][0] : 'none';
 
   // Explicit sexual activity/display is blocked at high confidence. Borderline
   // or contextual cases are held for a human moderator instead of auto-banned.
