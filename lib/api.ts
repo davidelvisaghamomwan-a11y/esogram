@@ -1120,3 +1120,29 @@ export async function updateLiveSettings(patch: Partial<LiveSettings>): Promise<
 export async function fetchLivePresence(id: string): Promise<{ viewer_count: number }> {
   return apiRequest(`/api/live/${encodeURIComponent(id)}/presence`);
 }
+
+
+export type AdCampaignInput = {
+  title: string; description?: string; mediaUrl: string; mediaType: 'IMAGE' | 'VIDEO';
+  ctaType: 'LEARN_MORE' | 'SHOP_NOW' | 'INSTALL_APP' | 'SIGN_UP' | 'WATCH_MORE';
+  ctaUrl: string; targetAudience?: Record<string, unknown>; budgetCents: number;
+  bidCents: number; pricing: 'CPM' | 'CPC'; placement: 'FEED' | 'REELS' | 'STORY' | 'EXPLORE';
+};
+export async function createAdCampaign(input: AdCampaignInput) {
+  return apiRequest<{ ad: { id: string; status: string; title: string; placement: string; budgetCents: number } }>(
+    '/api/ads', { method: 'POST', body: JSON.stringify(input) }
+  );
+}
+export async function fetchMyAdCampaigns() {
+  return apiRequest<{ ads: Array<Record<string, unknown>> }>('/api/ads');
+}
+export async function createPostBoost(input: { postId: string; goal: 'PROFILE_VISITS' | 'WEBSITE_CLICKS' | 'MESSAGES'; dailyBudgetCents: number; days: number }) {
+  return apiRequest<{ boost: { id: string; adId: string; status: string; dailyBudgetCents: number; totalBudgetCents: number } }>(
+    '/api/boosts', { method: 'POST', body: JSON.stringify(input) }
+  );
+}
+export async function translateText(input: { text: string; targetLanguage: string; sourceLanguage?: string }) {
+  return apiRequest<{ translatedText: string; sourceLanguage: string; targetLanguage: string; cached: boolean }>(
+    '/api/translate', { method: 'POST', body: JSON.stringify(input) }
+  );
+}
