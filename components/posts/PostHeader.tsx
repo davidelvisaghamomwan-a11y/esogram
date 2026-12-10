@@ -6,14 +6,17 @@ import { useTheme } from '@/lib/theme';
 
 type Props = {
   post: FeedPost;
-  sponsoredLabel: string;
   onOpenProfile: () => void;
+  onOpenLocation: () => void;
   onOpenOptions: () => void;
-  moreLabel: string;
 };
 
-/** Avatar, username, blue check, place line and the three-dot button. */
-export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions, moreLabel }: Props) {
+/**
+ * Avatar, username, blue check, place line, audio line and the three dots.
+ * The avatar is 32 px and the row is 12 px from the screen edge, as in the
+ * Instagram feed. The whole author block opens the profile.
+ */
+export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions }: Props) {
   const theme = useTheme();
 
   return (
@@ -23,13 +26,7 @@ export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions,
         onPress={onOpenProfile}
         accessibilityRole="button"
         accessibilityLabel={post.author.username}>
-        <View style={styles.avatarWrap}>
-          <Avatar source={post.author.avatar} name={post.author.username} size={34} />
-          <View
-            style={[styles.ring, { borderColor: theme.border }]}
-            pointerEvents="none"
-          />
-        </View>
+        <Avatar source={post.author.avatar} name={post.author.username} size={32} />
         <View style={styles.authorText}>
           <View style={styles.nameRow}>
             <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
@@ -43,15 +40,21 @@ export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions,
               />
             ) : null}
             {post.isSponsored ? (
-              <Text style={[styles.sponsored, { color: theme.textMuted }]}>{sponsoredLabel}</Text>
+              <Text style={[styles.sponsored, { color: theme.textMuted }]}>Sponsored</Text>
             ) : null}
           </View>
           {post.location ? (
-            <Text style={[styles.location, { color: theme.text }]} numberOfLines={1}>
-              {post.location}
-            </Text>
+            <Pressable
+              onPress={onOpenLocation}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${post.location}`}>
+              <Text style={[styles.secondary, { color: theme.text }]} numberOfLines={1}>
+                {post.location}
+              </Text>
+            </Pressable>
           ) : post.audio ? (
-            <Text style={[styles.location, { color: theme.text }]} numberOfLines={1}>
+            <Text style={[styles.secondary, { color: theme.text }]} numberOfLines={1}>
               {post.audio.name} · {post.audio.artist}
             </Text>
           ) : null}
@@ -60,7 +63,7 @@ export function PostHeader({ post, sponsoredLabel, onOpenProfile, onOpenOptions,
       <Pressable
         onPress={onOpenOptions}
         accessibilityRole="button"
-        accessibilityLabel={moreLabel}
+        accessibilityLabel="More options"
         style={styles.moreButton}>
         <Icon name="more" size={20} color={theme.text} />
       </Pressable>
@@ -73,7 +76,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingLeft: 12,
-    paddingRight: 4,
+    paddingRight: 2,
     paddingVertical: 6,
   },
   author: {
@@ -81,19 +84,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: 44,
-  },
-  avatarWrap: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ring: {
-    position: 'absolute',
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
   },
   authorText: {
     flex: 1,
@@ -118,11 +108,12 @@ const styles = StyleSheet.create({
   sponsored: {
     fontSize: 11,
   },
-  location: {
-    fontSize: 12,
+  secondary: {
+    fontSize: 11,
+    lineHeight: 14,
     marginTop: 1,
   },
-  // 48 x 48 keeps the three dots easy to hit without pushing the name.
+  // 48 x 48 keeps the three dots easy to hit.
   moreButton: {
     width: 48,
     height: 48,

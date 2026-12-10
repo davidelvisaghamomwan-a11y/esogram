@@ -58,7 +58,9 @@
           "cameraPermission": "Esogram uses your camera to broadcast live video.",
           "microphonePermission": "Esogram uses your microphone during live broadcasts."
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true,

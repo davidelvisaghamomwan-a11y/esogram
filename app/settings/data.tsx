@@ -1,0 +1,174 @@
+/**
+ * Data and storage — /settings/data
+ *
+ * Deep link: instaclone://settings/data
+ * Also reachable as /settings/data-usage (data-usage.tsx re-exports this file).
+ *
+ * Download your data (POST /api/settings/data-download), a storage breakdown
+ * with Clear cache, and the Data saver / auto-play switches.
+ */
+import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { useSettingsPalette } from '@/lib/settingsTheme';
+import { formatBytes, STORAGE_CATEGORIES } from '@/lib/settingsData';
+import { requestDataDownload } from '@/lib/settingsApi';
+import { useSettingsStore } from '@/store/settingsStore';
+import {
+  SectionHeader,
+  SettingsButton,
+  SettingsGroup,
+  SettingsNote,
+  SettingsRow,
+  SettingsScreen,
+  SettingsToggleRow,
+} from '@/components/settings/ui';
+import { Notice, useNotice } from '@/components/profile/ui';
+import { confirm } from '@/utils/confirm';
+
+export default function DataScreen() {
+  const palette = useSettingsPalette();
+  const cacheBytes = useSettingsStore((state) => state.cacheBytes);
+  const dataSaver = useSettingsStore((state) => state.dataSaver);
+  const autoPlay = useSettingsStore((state) => state.autoPlay);
+  const updateSetting = useSettingsStore((state) => state.updateSetting);
+  const clearCache = useSettingsStore((state) => state.clearCache);
+  const { notice, show } = useNotice();
+  const [requesting, setRequesting] = useState(false);
+
+  const categories = STORAGE_CATEGORIES.map((item) =>
+    item.key === 'cache' ? { ...item, bytes: cacheBytes } : item
+  );
+  const total = categories.reduce((sum, item) => sum + item.bytes, 0);
+
+  const download = async () => {
+    setRequesting(true);
+    const result = await requestDataDownload();
+    setRequesting(false);
+    show(
+      result.ok
+        ? 'Request received. A download link will arrive by email within 48 hours.'
+        : 'Request saved on this device. The email will send when the server route is live.'
+    );
+  };
+
+  return (
+    <SettingsScreen title="Data and storage">
+      <SectionHeader title="Download your data" />
+      <SettingsGroup footer="The archive includes photos, videos, comments and profile details. It never includes your password.">
+        <SettingsRow
+          title="Request a download"
+          subtitle={
+            requesting ? 'Sending the request…' : 'We email a link when the archive is ready.'
+          }
+          icon="cloud-download-outline"
+          onPress={requesting ? undefined : download}
+        />
+        <SettingsRow
+          title="Download history"
+          subtitle="No previous requests."
+          icon="time-outline"
+          showChevron={false}
+        />
+      </SettingsGroup>
+
+      <SectionHeader title="Storage usage" />
+      <View style={[styles.storage, { backgroundColor: palette.row, borderColor: palette.border }]}>
+        <Text style={[styles.totalLabel, { color: palette.secondary }]}>Used by Instaclone</Text>
+        <Text style={[styles.total, { color: palette.text }]}>{formatBytes(total)}</Text>
+        <View style={[styles.bar, { backgroundColor: palette.iconBackground }]}>
+          {categories.map((item, index) => (
+            <View
+              key={item.key}
+              style={{
+                width: `${total ? (item.bytes / total) * 100 : 0}%`,
+                height: '100%',
+                backgroundColor: index === 1 ? palette.accent : index === 0 ? '#8E8E8E' : '#C7C7C7',
+              }}
+            />
+          ))}
+        </View>
+        {categories.map((item) => (
+          <View key={item.key} style={styles.legendRow}>
+            <View style={styles.legendLeft}>
+              <View
+                style={[
+                  styles.legendDot,
+                  {
+                    backgroundColor:
+                      item.key === 'cache' ? palette.accent : item.key === 'photos' ? '#8E8E8E' : '#C7C7C7',
+                  },
+                ]}
+              />
+              <Text style={[styles.legendLabel, { color: palette.text }]}>{item.label}</Text>
+            </View>
+            <Text style={[styles.legendValue, { color: palette.secondary }]}>
+              {formatBytes(item.bytes)}
+            </Text>
+          </View>
+        ))}
+        <View style={styles.clearWrap}>
+          <SettingsButton
+            label={cacheBytes === 0 ? 'Cache is empty' : 'Clear cache'}
+            variant="secondary"
+            disabled={cacheBytes === 0}
+            onPress={() =>
+              void (async () => {
+                const ok = await confirm({
+                  title: 'Clear cache?',
+                  message: 'Downloaded previews are removed. Nothing you posted is deleted.',
+                  confirmLabel: 'Clear',
+                });
+                if (!ok) return;
+                clearCache();
+                show(
+                  `Cache cleared · ${formatBytes(
+                    STORAGE_CATEGORIES.find((item) => item.key === 'cache')?.bytes ?? 0
+                  )} freed`
+                );
+              })()
+            }
+          />
+        </View>
+      </View>
+
+      <SectionHeader title="Data use" />
+      <SettingsGroup>
+        <SettingsToggleRow
+          title="Data saver"
+          subtitle="Load lower-resolution photos and fewer videos on mobile data."
+          icon="cellular-outline"
+          value={dataSaver}
+          onChange={(value) => updateSetting('dataSaver', value)}
+        />
+        <SettingsToggleRow
+          title="Auto-play videos"
+          subtitle="Play videos in the feed without a tap."
+          icon="play-circle-outline"
+          value={autoPlay}
+          onChange={(value) => updateSetting('autoPlay', value)}
+        />
+      </SettingsGroup>
+      <SettingsNote text="Photos and videos you posted stay in your account. Clear cache removes local copies only." icon="information-circle-outline" />
+      <Notice message={notice} />
+    </SettingsScreen>
+  );
+}
+
+const styles = StyleSheet.create({
+  storage: {
+    marginHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: 16,
+    gap: 8,
+  },
+  totalLabel: { fontSize: 12, textTransform: 'uppercase', fontWeight: '700', letterSpacing: 0.4 },
+  total: { fontSize: 28, fontWeight: '700' },
+  bar: { height: 10, borderRadius: 5, flexDirection: 'row', overflow: 'hidden', marginVertical: 6 },
+  legendRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  legendLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  legendDot: { width: 9, height: 9, borderRadius: 5 },
+  legendLabel: { fontSize: 14 },
+  legendValue: { fontSize: 13 },
+  clearWrap: { paddingTop: 8 },
+});

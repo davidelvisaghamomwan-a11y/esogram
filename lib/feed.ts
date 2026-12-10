@@ -92,6 +92,8 @@ export type FeedPost = {
   comments: FeedComment[];
   /** Optional place tag shown under the author name. */
   location?: string;
+  /** Slug used by /explore/location/:locationId. */
+  locationId?: string;
   isSponsored?: boolean;
   audio?: PostAudio;
   /** The first photo or poster frame, kept for grids and thumbnails. */

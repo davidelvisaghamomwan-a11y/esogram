@@ -1,31 +1,75 @@
 import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useTheme } from '@/lib/theme';
+import { hashtagRoute, mentionRoute, parseCaption } from '@/lib/postText';
 
 type Props = {
   username: string;
   caption: string;
   tags: string[];
-  moreLabel: string;
+  moreLabel?: string;
+  onOpenProfile: () => void;
 };
 
-const COLLAPSE_AFTER = 90;
-
-/** Username, caption and blue hashtags, with "… more" for long text. */
-export function PostCaption({ username, caption, tags, moreLabel }: Props) {
+/**
+ * Username, caption, blue hashtags and mentions, and "more".
+ *
+ * The caption is clamped to two lines. "… more" appears only when the text is
+ * longer than two lines, which is checked with `onTextLayout` so a short
+ * caption never gets a useless link. A hashtag or a mention opens its own
+ * screen; the username opens the profile.
+ */
+export function PostCaption({
+  username,
+  caption,
+  tags,
+  moreLabel = 'more',
+  onOpenProfile,
+}: Props) {
   const theme = useTheme();
+  const router = useRouter();
   const [expanded, setExpanded] = useState(false);
-  const tagLine = tags.map((tag) => (tag.startsWith('#') ? tag : `#${tag}`)).join(' ');
-  const long = caption.length > COLLAPSE_AFTER;
+  const [clamped, setClamped] = useState(false);
+
+  // Tags live in their own column on the Worker; keep them visible in the text.
+  const extraTags = tags
+    .filter((tag) => !caption.toLowerCase().includes(`#${tag.toLowerCase()}`))
+    .map((tag) => (tag.startsWith('#') ? tag : `#${tag}`))
+    .join(' ');
+  const text = extraTags ? `${caption} ${extraTags}` : caption;
+  const segments = parseCaption(text);
 
   return (
     <Text
       style={[styles.caption, { color: theme.text }]}
-      numberOfLines={expanded || !long ? undefined : 2}>
-      <Text style={styles.username}>{username} </Text>
-      {caption}
-      {tagLine ? <Text style={{ color: theme.accent }}> {tagLine}</Text> : null}
-      {long && !expanded ? (
+      numberOfLines={expanded ? undefined : 2}
+      onTextLayout={(event) => {
+        if (!expanded && event.nativeEvent.lines.length > 2) setClamped(true);
+      }}>
+      <Text style={styles.username} onPress={onOpenProfile} suppressHighlighting>
+        {username}{' '}
+      </Text>
+      {segments.map((segment) => {
+        if (segment.type === 'text') return segment.value;
+        const isTag = segment.type === 'hashtag';
+        return (
+          <Text
+            key={segment.key}
+            style={{ color: theme.accent }}
+            onPress={() =>
+              router.push(
+                (isTag
+                  ? hashtagRoute(segment.value)
+                  : mentionRoute(segment.value)) as never
+              )
+            }
+            suppressHighlighting>
+            {isTag ? `#${segment.value}` : `@${segment.value}`}
+          </Text>
+        );
+      })}
+      {clamped && !expanded ? (
         <Text style={{ color: theme.textMuted }} onPress={() => setExpanded(true)}>
           {' '}
           … {moreLabel}

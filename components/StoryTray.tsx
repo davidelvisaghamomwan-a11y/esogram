@@ -1,6 +1,6 @@
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
-import type { FeedStory } from '@/lib/feed';
+import type { FeedStory, MediaSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 
@@ -8,10 +8,20 @@ type StoryTrayProps = {
   stories: FeedStory[];
   yourStoryLabel: string;
   onPressStory: (story: FeedStory) => void;
+  onLongPressStory?: (story: FeedStory) => void;
   onAddStory: () => void;
+  /** The signed-in avatar, shown in the "Your story" ring. */
+  yourAvatar?: MediaSource;
 };
 
-export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }: StoryTrayProps) {
+export function StoryTray({
+  stories,
+  yourStoryLabel,
+  onPressStory,
+  onLongPressStory,
+  onAddStory,
+  yourAvatar,
+}: StoryTrayProps) {
   const theme = useTheme();
   const { width, gutter } = useLayout();
   const mine = stories.find((story) => story.isMine);
@@ -35,7 +45,7 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
         accessibilityRole="button"
         accessibilityLabel={yourStoryLabel}>
         <View style={[styles.ringWrap, { width: tile, height: tile }]}>
-          <Avatar source={mine?.author.avatar} name={yourStoryLabel} size={avatar} />
+          <Avatar source={mine?.author.avatar ?? yourAvatar} name={yourStoryLabel} size={avatar} />
           <View
             style={[
               styles.plusBadge,
@@ -54,6 +64,8 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
           key={story.id}
           style={[styles.item, { width: tile }]}
           onPress={() => onPressStory(story)}
+          onLongPress={() => onLongPressStory?.(story)}
+          delayLongPress={400}
           accessibilityRole="button"
           accessibilityLabel={story.author.username}>
           <View style={[styles.ringWrap, { width: tile, height: tile }]}>
@@ -64,7 +76,13 @@ export function StoryTray({ stories, yourStoryLabel, onPressStory, onAddStory }:
                   width: avatar + 6,
                   height: avatar + 6,
                   borderRadius: (avatar + 6) / 2,
-                  borderColor: story.seen ? theme.border : theme.accent,
+                  // Unseen stories get the Instagram gradient ring. Four border
+                  // sides in four warm colours read as a gradient at 2px, with
+                  // no extra dependency; seen stories drop to a grey ring.
+                  borderTopColor: story.seen ? theme.border : '#F9CE34',
+                  borderRightColor: story.seen ? theme.border : '#EE2A7B',
+                  borderBottomColor: story.seen ? theme.border : '#6228D7',
+                  borderLeftColor: story.seen ? theme.border : '#EE2A7B',
                 },
               ]}
             />

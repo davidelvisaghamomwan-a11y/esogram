@@ -1,0 +1,226 @@
+/**
+ * One reel's video.
+ *
+ * - 9:16, `contentFit="cover"`, so the frame fills the phone with no bars.
+ * - Only the reel on screen plays; every other mounted reel pauses and buffers
+ *   its source, which is the preload for the next swipe.
+ * - A tap pauses or plays. The pause icon fades in and out, never a hard cut.
+ * - A double tap likes the reel and plays the big centred heart.
+ * - A photo reel (no video file) shows its poster instead of a player.
+ */
+import { useEvent } from 'expo';
+import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Icon } from '@/components/Icon';
+import { LikeAnimation } from '@/components/posts/LikeAnimation';
+import { toImageSource } from '@/lib/feed';
+import type { Reel } from '@/lib/reels';
+
+type Props = {
+  reel: Reel;
+  /** The reel is the one on screen. */
+  active: boolean;
+  muted: boolean;
+  labels: { play: string; pause: string; like: string };
+  onTap?: () => void;
+  onLongPress?: () => void;
+  onDoubleTapLike: () => void;
+  onProgress?: (progress: number) => void;
+  /** Web only: the browser refused a sound-on autoplay. */
+  onAutoplayBlocked?: () => void;
+};
+
+export function ReelVideo({
+  reel,
+  active,
+  muted,
+  labels,
+  onTap,
+  onLongPress,
+  onDoubleTapLike,
+  onProgress,
+  onAutoplayBlocked,
+}: Props) {
+  const player = useVideoPlayer((reel.video ?? null) as VideoSource, (instance) => {
+    instance.loop = true;
+    instance.muted = muted;
+  });
+  const [paused, setPaused] = useState(false);
+  const [burst, setBurst] = useState(0);
+  const lastTap = useRef(0);
+  const pauseFade = useRef(new Animated.Value(0)).current;
+
+  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  const { status } = useEvent(player, 'statusChange', { status: player.status });
+
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
+  useEffect(() => {
+    if (!active) {
+      player.pause();
+      return;
+    }
+    if (paused) {
+      player.pause();
+      return;
+    }
+    player.play();
+    // Chrome and Safari block an autoplay that carries sound. The player keeps
+    // the still frame; the screen then turns the sound off, which is allowed.
+    if (Platform.OS !== 'web') return;
+    const timer = setTimeout(() => {
+      if (!player.playing && active && !paused) onAutoplayBlocked?.();
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [active, paused, muted, player, onAutoplayBlocked]);
+
+  // Progress bar. The player has no event for "time changed", so poll while the
+  // reel is on screen; 0.2 s is smooth for a 2-pixel line.
+  useEffect(() => {
+    if (!onProgress) return;
+    const tick = () => {
+      const duration = Number(player.duration) || 0;
+      if (!active || duration <= 0) {
+        if (!active) onProgress(0);
+        return;
+      }
+      const current = Number(player.currentTime) || 0;
+      onProgress(Math.min(1, Math.max(0, current / duration)));
+    };
+    tick();
+    const timer = setInterval(tick, 200);
+    return () => clearInterval(timer);
+  }, [active, player, onProgress]);
+
+  // The first `play()` can arrive before the source is ready, so once the
+  // player reports ready the visible reel starts itself.
+  useEffect(() => {
+    if (status === 'readyToPlay' && active && !paused) player.play();
+  }, [status, active, paused, player]);
+
+  // The reel changed or the screen was left: start again from the top.
+  useEffect(() => {
+    if (active) return;
+    setPaused(false);
+    try {
+      player.currentTime = 0;
+    } catch {
+      // Some web players refuse a seek before the first frame: harmless.
+    }
+  }, [active, player]);
+
+  useEffect(() => {
+    Animated.timing(pauseFade, {
+      toValue: paused && active ? 1 : 0,
+      duration: 160,
+      useNativeDriver: true,
+    }).start();
+  }, [paused, active, pauseFade]);
+
+  const handlePress = () => {
+    const now = Date.now();
+    if (now - lastTap.current < 300) {
+      lastTap.current = 0;
+      onDoubleTapLike();
+      setBurst((value) => value + 1);
+      return;
+    }
+    lastTap.current = now;
+    onTap?.();
+    setPaused((value) => !value);
+  };
+
+  if (!reel.video) {
+    return (
+      <View style={StyleSheet.absoluteFill}>
+        <Image
+          source={toImageSource(reel.poster)}
+          style={StyleSheet.absoluteFill}
+          resizeMode="cover"
+          accessibilityLabel={`Reel by ${reel.username}`}
+        />
+        <Pressable
+          onPress={() => onDoubleTapLike()}
+          onLongPress={onLongPress}
+          delayLongPress={450}
+          style={StyleSheet.absoluteFill}
+          accessibilityRole="button"
+          accessibilityLabel={labels.like}
+        />
+        <LikeAnimation trigger={burst} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={StyleSheet.absoluteFill}>
+      <Pressable
+        onPress={handlePress}
+        onLongPress={onLongPress}
+        delayLongPress={450}
+        style={StyleSheet.absoluteFill}
+        accessibilityRole="button"
+        accessibilityLabel={isPlaying && !paused ? labels.pause : labels.play}>
+        <VideoView
+          player={player}
+          // `width/height: 100%` matters on web: a plain absolute fill keeps the
+          // video's own size and leaves bars. On native the style is the same.
+          style={[StyleSheet.absoluteFill, styles.video]}
+          contentFit="cover"
+          nativeControls={false}
+          allowsFullscreen={false}
+          // The player keeps buffering the next reel while paused.
+          allowsPictureInPicture={false}
+        />
+      </Pressable>
+
+      {status === 'loading' && active ? (
+        <View style={styles.spinner} pointerEvents="none">
+          <View style={styles.spinnerDot} />
+        </View>
+      ) : null}
+
+      {/* Fades in on tap, fades out when the reel plays again. */}
+      <Animated.View style={[styles.pauseWrap, { opacity: pauseFade }]} pointerEvents="none">
+        <View style={styles.pauseCircle}>
+          <Icon name="pause" size={28} color="#FFFFFF" />
+        </View>
+      </Animated.View>
+
+      <LikeAnimation trigger={burst} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  video: { width: '100%', height: '100%' },
+  pauseWrap: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pauseCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  spinner: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  spinnerDot: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.35)',
+    borderTopColor: '#FFFFFF',
+  },
+});

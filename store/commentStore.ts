@@ -1,0 +1,281 @@
+/**
+ * Comment state (Zustand + AsyncStorage).
+ *
+ * One flat list of comments for every post and reel. A reply is a comment with
+ * `parentId` set, so the same row, heart, delete and report code works at any
+ * depth. The store owns:
+ *
+ *   - likes      (`likedBy`, one entry per person, so the likes list is real)
+ *   - pins       (one pinned comment per post, post owner only)
+ *   - hiding     (a hidden comment stays hidden after a restart)
+ *   - reports    (`reported` plus the reason)
+ *   - settings   (Turn Off Commenting, who may comment, filters)
+ *
+ * A write also mirrors to `profileStore.addComment` when it is a new top-level
+ * comment, so the post preview and the profile grid stay in step.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { create } from 'zustand';
+import {
+  DEFAULT_COMMENT_SETTINGS,
+  SEED_COMMENTS,
+  type Comment,
+  type CommentReportReason,
+  type CommentSettings,
+  type CommentSort,
+} from '@/lib/mockComments';
+import {
+  deleteCommentRequest,
+  likeCommentRequest,
+  postComment,
+  postReply,
+  reportCommentRequest,
+  setCommentingOff,
+} from '@/lib/commentApi';
+import { useProfileStore } from '@/store/profileStore';
+
+const STORAGE_KEY = 'instaclone.comments.v1';
+
+type Persisted = {
+  comments: Comment[];
+  settings: Record<string, CommentSettings>;
+};
+
+type CommentState = Persisted & {
+  status: 'idle' | 'ready';
+  hydrate: () => Promise<void>;
+  /** Adds a comment, or a reply when `parentId` is given. */
+  addComment: (postId: string, text: string, parentId?: string | null) => Comment | null;
+  deleteComment: (id: string) => void;
+  likeComment: (id: string) => void;
+  /** Pins a comment and unpins any other on the same post. */
+  pinComment: (id: string) => void;
+  hideComment: (id: string) => void;
+  reportComment: (id: string, reason: CommentReportReason) => void;
+  settingsFor: (postId: string) => CommentSettings;
+  updateSettings: (postId: string, patch: Partial<CommentSettings>) => void;
+  reset: () => void;
+};
+
+function makeId(): string {
+  return `cm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function seedState(): Persisted {
+  return {
+    comments: SEED_COMMENTS.map((comment) => ({ ...comment, likedBy: [...comment.likedBy] })),
+    settings: {},
+  };
+}
+
+function save(data: Persisted) {
+  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+}
+
+function fire(promise: Promise<unknown>) {
+  void promise.catch(() => {});
+}
+
+export const useCommentStore = create<CommentState>((set, get) => ({
+  ...seedState(),
+  status: 'idle',
+
+  hydrate: async () => {
+    if (get().status !== 'idle') return;
+    let data = seedState();
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<Persisted>;
+        if (Array.isArray(saved.comments) && saved.comments.length) {
+          // Saved rows win; seeds fill anything they do not have.
+          const byId = new Map<string, Comment>();
+          data.comments.forEach((comment) => byId.set(comment.id, comment));
+          saved.comments.forEach((comment) => byId.set(comment.id, comment));
+          data = {
+            comments: Array.from(byId.values()),
+            settings: saved.settings ?? {},
+          };
+        }
+      }
+    } catch {
+      // A corrupt blob starts from the seeds.
+    }
+
+    // Comments added by other screens (feed, profile) join the same thread.
+    // A row already guessed from the seeds (same post, author and text) is
+    // skipped, so the demo thread does not show twice.
+    const profileComments = useProfileStore.getState().comments;
+    const known = new Set(data.comments.map((comment) => comment.id));
+    const signatures = new Set(
+      data.comments.map((comment) => `${comment.postId}|${comment.username}|${comment.text}`)
+    );
+    for (const [postId, list] of Object.entries(profileComments)) {
+      // A post with seeds already has a richer thread; the short demo rows for
+      // the same post would only repeat it.
+      if (data.comments.some((comment) => comment.postId === postId)) continue;
+      for (const row of list) {
+        if (known.has(row.id)) continue;
+        const signature = `${postId}|${row.username}|${row.text}`;
+        if (signatures.has(signature)) continue;
+        signatures.add(signature);
+        known.add(row.id);
+        data.comments.push({
+          id: row.id,
+          postId,
+          parentId: null,
+          username: row.username,
+          text: row.text,
+          createdAt: row.createdAt,
+          likedBy: [],
+          pinned: false,
+          hidden: false,
+          reported: false,
+        });
+      }
+    }
+
+    set({ ...data, status: 'ready' });
+  },
+
+  addComment: (postId, text, parentId = null) => {
+    const body = text.trim();
+    if (!body) return null;
+    const profile = useProfileStore.getState();
+    const comment: Comment = {
+      id: makeId(),
+      postId,
+      parentId,
+      username: profile.me,
+      text: body,
+      createdAt: new Date().toISOString(),
+      likedBy: [],
+      pinned: false,
+      hidden: false,
+      reported: false,
+    };
+    set({ comments: [...get().comments, comment] });
+    save({ comments: get().comments, settings: get().settings });
+    if (parentId) fire(postReply(parentId, body));
+    else {
+      fire(postComment(postId, body));
+      // The post's preview reads the profile store, so keep one list visible.
+      profile.addComment(postId, body);
+    }
+    return comment;
+  },
+
+  deleteComment: (id) => {
+    // A deleted parent takes its replies with it, as Instagram does.
+    const comments = get().comments.filter((comment) => comment.id !== id && comment.parentId !== id);
+    set({ comments });
+    save({ comments, settings: get().settings });
+    fire(deleteCommentRequest(id));
+  },
+
+  likeComment: (id) => {
+    const me = useProfileStore.getState().me;
+    const comments = get().comments.map((comment) => {
+      if (comment.id !== id) return comment;
+      const liked = comment.likedBy.includes(me);
+      return {
+        ...comment,
+        likedBy: liked ? comment.likedBy.filter((user) => user !== me) : [...comment.likedBy, me],
+      };
+    });
+    const liked = comments.find((comment) => comment.id === id)?.likedBy.includes(me) ?? false;
+    set({ comments });
+    save({ comments, settings: get().settings });
+    fire(likeCommentRequest(id, liked));
+  },
+
+  pinComment: (id) => {
+    const target = get().comments.find((comment) => comment.id === id);
+    if (!target) return;
+    const comments = get().comments.map((comment) => {
+      if (comment.id === id) return { ...comment, pinned: !comment.pinned };
+      if (comment.postId === target.postId && comment.pinned) return { ...comment, pinned: false };
+      return comment;
+    });
+    set({ comments });
+    save({ comments, settings: get().settings });
+  },
+
+  hideComment: (id) => {
+    const comments = get().comments.map((comment) =>
+      comment.id === id ? { ...comment, hidden: true } : comment
+    );
+    set({ comments });
+    save({ comments, settings: get().settings });
+  },
+
+  reportComment: (id, reason) => {
+    const comments = get().comments.map((comment) =>
+      comment.id === id ? { ...comment, reported: true, hidden: true } : comment
+    );
+    set({ comments });
+    save({ comments, settings: get().settings });
+    fire(reportCommentRequest(id, reason));
+  },
+
+  settingsFor: (postId) => get().settings[postId] ?? DEFAULT_COMMENT_SETTINGS,
+
+  updateSettings: (postId, patch) => {
+    const next = { ...(get().settings[postId] ?? DEFAULT_COMMENT_SETTINGS), ...patch };
+    const settings = { ...get().settings, [postId]: next };
+    set({ settings });
+    save({ comments: get().comments, settings });
+    if (patch.disabled !== undefined) fire(setCommentingOff(postId, patch.disabled));
+  },
+
+  reset: () => {
+    set({ ...seedState(), status: 'ready' });
+    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+  },
+}));
+
+if (typeof window !== 'undefined') {
+  void useCommentStore.getState().hydrate();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Selectors                                                                  */
+/* -------------------------------------------------------------------------- */
+
+const NO_COMMENTS: Comment[] = [];
+
+/** Replies to one comment, oldest first. */
+export function repliesFor(all: Comment[], parentId: string): Comment[] {
+  return all
+    .filter((comment) => comment.parentId === parentId && !comment.hidden)
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+}
+
+/** Top-level comments, pinned first, then Top (likes) or Newest. */
+export function topLevelFor(all: Comment[], postId: string, sort: CommentSort): Comment[] {
+  const rows = all.filter(
+    (comment) => comment.postId === postId && comment.parentId === null && !comment.hidden
+  );
+  const byLikes = (a: Comment, b: Comment) => b.likedBy.length - a.likedBy.length;
+  const byNewest = (a: Comment, b: Comment) =>
+    new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  return rows.sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+    return sort === 'top' ? byLikes(a, b) : byNewest(a, b);
+  });
+}
+
+/** Every comment on a post, replies included. */
+export function countFor(all: Comment[], postId: string): number {
+  return all.filter((comment) => comment.postId === postId && !comment.hidden).length;
+}
+
+/** One comment by id, for the replies and likes screens. */
+export function commentById(all: Comment[], id: string): Comment | undefined {
+  return all.find((comment) => comment.id === id);
+}
+
+/** Only the rows this screen should show; `[]` is stable for selectors. */
+export function visibleComments(all: Comment[] | undefined): Comment[] {
+  return all ?? NO_COMMENTS;
+}

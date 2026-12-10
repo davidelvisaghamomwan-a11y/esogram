@@ -1,0 +1,159 @@
+/**
+ * Comment sheet for a post or a reel.
+ *
+ * Tapping a commenter's name closes the sheet and opens that profile, which is
+ * the same route as `instaclone://profile/:username`. Sending a comment calls
+ * POST /posts/:id/comments through the store.
+ */
+import { useState } from 'react';
+import {
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '@/lib/theme';
+import { useProfileStore } from '@/store/profileStore';
+import { go } from '@/utils/navigation';
+
+/** Shared empty list: a selector must return the same reference for a stable store. */
+const NO_COMMENTS: never[] = [];
+
+export function CommentsSheet({
+  visible,
+  postId,
+  onClose,
+}: {
+  visible: boolean;
+  postId: string;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const me = useProfileStore((state) => state.me);
+  const users = useProfileStore((state) => state.users);
+  const comments = useProfileStore((state) => state.comments[postId] ?? NO_COMMENTS);
+  const addComment = useProfileStore((state) => state.addComment);
+  const [text, setText] = useState('');
+
+  const send = () => {
+    const body = text.trim();
+    if (!body) return;
+    addComment(postId, body);
+    setText('');
+  };
+
+  const openProfile = (username: string) => {
+    onClose();
+    go(`/profile/${username}`);
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.root}>
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close comments" />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[styles.sheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
+          <View style={styles.header}>
+            <Text style={[styles.title, { color: theme.text }]}>Comments</Text>
+            <Pressable onPress={onClose} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
+              <Text style={[styles.closeText, { color: theme.text }]}>✕</Text>
+            </Pressable>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
+            {comments.length === 0 ? (
+              <Text style={[styles.empty, { color: theme.textMuted }]}>No comments yet. Start the conversation.</Text>
+            ) : (
+              comments.map((comment) => (
+                <View key={comment.id} style={styles.comment}>
+                  <Image
+                    source={{ uri: users[comment.username]?.avatar ?? users[me]?.avatar }}
+                    style={styles.avatar}
+                  />
+                  <View style={styles.commentBody}>
+                    <Text style={[styles.commentText, { color: theme.text }]}>
+                      <Text
+                        style={styles.username}
+                        onPress={() => openProfile(comment.username)}
+                        suppressHighlighting>
+                        {comment.username}{' '}
+                      </Text>
+                      {comment.text}
+                    </Text>
+                    <Text style={[styles.meta, { color: theme.textMuted }]}>
+                      {new Date(comment.createdAt).toLocaleDateString()}
+                    </Text>
+                  </View>
+                </View>
+              ))
+            )}
+          </ScrollView>
+
+          <View style={[styles.inputRow, { borderTopColor: theme.border, paddingBottom: insets.bottom + 8 }]}>
+            <Image source={{ uri: users[me]?.avatar }} style={styles.avatar} />
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              placeholder="Add a comment…"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.input, { color: theme.text }]}
+              onSubmitEditing={send}
+              returnKeyType="send"
+            />
+            <Pressable onPress={send} disabled={!text.trim()} accessibilityRole="button">
+              <Text style={[styles.send, { color: text.trim() ? theme.accent : theme.textMuted }]}>Post</Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
+  sheet: {
+    maxHeight: '78%',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    paddingHorizontal: 12,
+  },
+  title: { fontSize: 15, fontWeight: '700' },
+  close: { position: 'absolute', right: 8, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  closeText: { fontSize: 17 },
+  list: { paddingHorizontal: 14, paddingBottom: 8 },
+  empty: { fontSize: 14, textAlign: 'center', paddingVertical: 24 },
+  comment: { flexDirection: 'row', gap: 10, paddingVertical: 8 },
+  avatar: { width: 32, height: 32, borderRadius: 16 },
+  commentBody: { flex: 1 },
+  commentText: { fontSize: 13, lineHeight: 18 },
+  username: { fontWeight: '700' },
+  meta: { fontSize: 11, marginTop: 3 },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  input: { flex: 1, fontSize: 14, minHeight: 40 },
+  send: { fontSize: 14, fontWeight: '700' },
+});

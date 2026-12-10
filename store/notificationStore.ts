@@ -1,0 +1,463 @@
+/**
+ * Notifications state (Zustand + AsyncStorage).
+ *
+ * One store for the Activity list, the follow requests, the unread badge, the
+ * mute list and every notification setting. Read state, deleted rows, mutes and
+ * settings survive a restart; the demo rows are rebuilt with fresh times and the
+ * stored ids decide which of them stay.
+ *
+ * Writes are optimistic and call the Worker afterwards. A 404 means the route
+ * is not live yet: the device state stands, exactly like the Reels and Explore
+ * stores.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { create } from 'zustand';
+import { useProfileStore } from '@/store/profileStore';
+import { setAppBadge } from '@/lib/notificationApi';
+import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  SEED_FOLLOW_REQUESTS,
+  actorAvatar,
+  filterForKind,
+  notificationSentence,
+  seedNotifications,
+  type AppNotification,
+  type FollowRequest,
+  type NotificationFilter,
+  type NotificationKind,
+  type NotificationSettingsState,
+} from '@/lib/notificationData';
+import { routeForNotification } from '@/utils/notificationDeepLink';
+import {
+  acceptFollowRequestRemote,
+  deleteNotificationRemote,
+  markAllNotificationsRead,
+  markNotificationRead,
+  muteNotificationUser,
+  rejectFollowRequestRemote,
+  saveNotificationSettings,
+} from '@/lib/notificationApi';
+
+const STORAGE_KEY = 'instaclone.notifications.v1';
+const PAGE_SIZE = 12;
+
+export type NotificationToast = {
+  id: string;
+  text: string;
+  avatar?: string;
+  route?: string;
+};
+
+type Persisted = {
+  readIds: string[];
+  deletedIds: string[];
+  mutedUsers: string[];
+  disabledKinds: NotificationKind[];
+  handledRequests: string[];
+  settings: NotificationSettingsState;
+};
+
+type NotificationState = {
+  notifications: AppNotification[];
+  followRequests: FollowRequest[];
+  status: 'idle' | 'loading' | 'ready';
+  refreshing: boolean;
+  loadingMore: boolean;
+  page: number;
+  hasMore: boolean;
+  filter: NotificationFilter;
+  mutedUsers: string[];
+  disabledKinds: NotificationKind[];
+  readIds: string[];
+  deletedIds: string[];
+  handledRequests: string[];
+  settings: NotificationSettingsState;
+  toast: NotificationToast | null;
+
+  hydrate: () => Promise<void>;
+  refresh: () => Promise<void>;
+  loadMore: () => Promise<void>;
+  setFilter: (filter: NotificationFilter) => void;
+  markAsRead: (id: string) => void;
+  markAllRead: () => void;
+  remove: (id: string) => void;
+  clearAll: () => void;
+  muteUser: (username: string) => void;
+  unmuteUser: (username: string) => void;
+  disableKind: (kind: NotificationKind) => void;
+  enableKind: (kind: NotificationKind) => void;
+  followBack: (username: string) => void;
+  acceptRequest: (id: string) => void;
+  rejectRequest: (id: string) => void;
+  acceptAllRequests: () => void;
+  rejectAllRequests: () => void;
+  /** A row from the socket or a push, added at the top with a toast. */
+  receive: (notification: AppNotification) => void;
+  /** A short message in the same banner: "Muted @x", "Link copied". */
+  flash: (text: string) => void;
+  dismissToast: () => void;
+  updateSettings: (patch: Partial<NotificationSettingsState>) => void;
+};
+
+/** Rows the viewer muted or turned off never reach the list. */
+function isVisible(
+  row: AppNotification,
+  state: Pick<NotificationState, 'mutedUsers' | 'disabledKinds'>
+): boolean {
+  if (row.actor && state.mutedUsers.includes(row.actor)) return false;
+  if (row.actor && useProfileStore.getState().blocked.includes(row.actor)) return false;
+  if (state.disabledKinds.includes(row.kind)) return false;
+  return true;
+}
+
+function unreadOf(state: Pick<NotificationState, 'notifications' | 'mutedUsers' | 'disabledKinds'>) {
+  return state.notifications.filter((row) => !row.read && isVisible(row, state)).length;
+}
+
+/** Keeps the app-icon number equal to the red badge. */
+function syncBadge(state: NotificationState) {
+  const count = state.settings.badge ? unreadOf(state) : 0;
+  void setAppBadge(count);
+}
+
+function persist(state: NotificationState) {
+  const data: Persisted = {
+    readIds: state.readIds,
+    deletedIds: state.deletedIds,
+    mutedUsers: state.mutedUsers,
+    disabledKinds: state.disabledKinds,
+    handledRequests: state.handledRequests,
+    settings: state.settings,
+  };
+  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {
+    // Best effort: the screen keeps the in-memory state.
+  });
+}
+
+export const useNotificationStore = create<NotificationState>((set, get) => ({
+  notifications: [],
+  followRequests: SEED_FOLLOW_REQUESTS,
+  status: 'idle',
+  refreshing: false,
+  loadingMore: false,
+  page: 1,
+  hasMore: false,
+  filter: 'all',
+  mutedUsers: [],
+  disabledKinds: [],
+  readIds: [],
+  deletedIds: [],
+  handledRequests: [],
+  settings: DEFAULT_NOTIFICATION_SETTINGS,
+  toast: null,
+
+  hydrate: async () => {
+    if (get().status !== 'idle') return;
+    set({ status: 'loading' });
+    let data: Partial<Persisted> = {};
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      if (raw) data = JSON.parse(raw) as Partial<Persisted>;
+    } catch {
+      // A corrupt blob must not block Activity.
+    }
+
+    const readIds = Array.isArray(data.readIds) ? data.readIds : [];
+    const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
+    const mutedUsers = Array.isArray(data.mutedUsers) ? data.mutedUsers : [];
+    const disabledKinds = Array.isArray(data.disabledKinds) ? data.disabledKinds : [];
+    const handledRequests = Array.isArray(data.handledRequests) ? data.handledRequests : [];
+    const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, ...(data.settings ?? {}) };
+
+    const notifications = seedNotifications()
+      .filter((row) => !deletedIds.includes(row.id))
+      .map((row) => (readIds.includes(row.id) ? { ...row, read: true } : row));
+
+    set({
+      notifications,
+      followRequests: SEED_FOLLOW_REQUESTS.filter(
+        (request) => !handledRequests.includes(request.username)
+      ),
+      readIds,
+      deletedIds,
+      mutedUsers,
+      disabledKinds,
+      handledRequests,
+      settings,
+      page: 1,
+      hasMore: notifications.length > PAGE_SIZE,
+      status: 'ready',
+    });
+    syncBadge(get());
+    persist(get());
+  },
+
+  refresh: async () => {
+    set({ refreshing: true });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const fresh = seedNotifications()
+      .filter((row) => !get().deletedIds.includes(row.id))
+      .map((row) => (get().readIds.includes(row.id) ? { ...row, read: true } : row));
+    const keep = get().notifications.filter(
+      (row) => !fresh.some((seed) => seed.id === row.id) && !get().deletedIds.includes(row.id)
+    );
+    set({
+      notifications: [...keep, ...fresh].sort((a, b) => (a.at < b.at ? 1 : -1)),
+      refreshing: false,
+      page: 1,
+      hasMore: fresh.length > PAGE_SIZE,
+    });
+    syncBadge(get());
+    persist(get());
+  },
+
+  loadMore: async () => {
+    const state = get();
+    if (state.loadingMore || !state.hasMore) return;
+    set({ loadingMore: true });
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    set({
+      page: state.page + 1,
+      hasMore: state.page * PAGE_SIZE < state.notifications.length,
+      loadingMore: false,
+    });
+  },
+
+  setFilter: (filter) => set({ filter }),
+
+  markAsRead: (id) => {
+    const row = get().notifications.find((item) => item.id === id);
+    if (!row || row.read) return;
+    set((state) => ({
+      notifications: state.notifications.map((item) =>
+        item.id === id ? { ...item, read: true } : item
+      ),
+      readIds: [...new Set([...state.readIds, id])],
+    }));
+    syncBadge(get());
+    persist(get());
+    markNotificationRead(id).catch(() => {
+      // The local read state holds while the route is missing.
+    });
+  },
+
+  markAllRead: () => {
+    const ids = get().notifications.map((row) => row.id);
+    set((state) => ({
+      notifications: state.notifications.map((row) => ({ ...row, read: true })),
+      readIds: [...new Set([...state.readIds, ...ids])],
+    }));
+    syncBadge(get());
+    persist(get());
+    markAllNotificationsRead().catch(() => {});
+  },
+
+  remove: (id) => {
+    set((state) => ({
+      notifications: state.notifications.filter((row) => row.id !== id),
+      deletedIds: [...new Set([...state.deletedIds, id])],
+    }));
+    syncBadge(get());
+    persist(get());
+    deleteNotificationRemote(id).catch(() => {});
+  },
+
+  clearAll: () => {
+    const ids = get().notifications.map((row) => row.id);
+    set((state) => ({
+      notifications: [],
+      deletedIds: [...new Set([...state.deletedIds, ...ids])],
+    }));
+    syncBadge(get());
+    persist(get());
+  },
+
+  muteUser: (username) => {
+    set((state) => ({ mutedUsers: [...new Set([...state.mutedUsers, username])], toast: null }));
+    syncBadge(get());
+    persist(get());
+    muteNotificationUser(username).catch(() => {});
+  },
+
+  unmuteUser: (username) => {
+    set((state) => ({ mutedUsers: state.mutedUsers.filter((item) => item !== username) }));
+    syncBadge(get());
+    persist(get());
+  },
+
+  disableKind: (kind) => {
+    set((state) => ({ disabledKinds: [...new Set([...state.disabledKinds, kind])] }));
+    syncBadge(get());
+    persist(get());
+  },
+
+  enableKind: (kind) => {
+    set((state) => ({ disabledKinds: state.disabledKinds.filter((item) => item !== kind) }));
+    syncBadge(get());
+    persist(get());
+  },
+
+  followBack: (username) => {
+    const profile = useProfileStore.getState();
+    const already = (profile.following[profile.me] ?? []).includes(username);
+    if (!already) profile.toggleFollow(username);
+    const related = get().notifications.filter(
+      (row) => row.actor === username && (row.kind === 'follow' || row.kind === 'suggested')
+    );
+    for (const row of related) get().markAsRead(row.id);
+    set({
+      toast: {
+        id: `${Date.now()}`,
+        text: already ? `Unfollowed @${username}` : `Following @${username}`,
+        avatar: profile.users[username]?.avatar,
+      },
+    });
+  },
+
+  acceptRequest: (id) => {
+    const request = get().followRequests.find((item) => item.id === id);
+    if (!request) return;
+    const { username } = request;
+    const profile = useProfileStore.getState();
+    const followers = profile.following[username] ?? [];
+    if (!followers.includes(profile.me)) {
+      useProfileStore.setState({
+        following: { ...profile.following, [username]: [...followers, profile.me] },
+      });
+    }
+    set((state) => ({
+      followRequests: state.followRequests.filter((item) => item.id !== id),
+      handledRequests: [...new Set([...state.handledRequests, username])],
+      notifications: state.notifications.map((row) =>
+        row.actor === username && row.kind === 'follow_request' ? { ...row, read: true } : row
+      ),
+      toast: {
+        id: `${Date.now()}`,
+        text: `Accepted @${username}`,
+        avatar: profile.users[username]?.avatar,
+      },
+    }));
+    syncBadge(get());
+    persist(get());
+    acceptFollowRequestRemote(username).catch(() => {});
+  },
+
+  rejectRequest: (id) => {
+    const request = get().followRequests.find((item) => item.id === id);
+    if (!request) return;
+    set((state) => ({
+      followRequests: state.followRequests.filter((item) => item.id !== id),
+      handledRequests: [...new Set([...state.handledRequests, request.username])],
+      notifications: state.notifications.filter(
+        (row) => !(row.actor === request.username && row.kind === 'follow_request')
+      ),
+      toast: { id: `${Date.now()}`, text: `Deleted request from @${request.username}` },
+    }));
+    syncBadge(get());
+    persist(get());
+    rejectFollowRequestRemote(request.username).catch(() => {});
+  },
+
+  acceptAllRequests: () => {
+    const requests = get().followRequests;
+    if (!requests.length) return;
+    const profile = useProfileStore.getState();
+    const following = { ...profile.following };
+    for (const request of requests) {
+      const list = following[request.username] ?? [];
+      if (!list.includes(profile.me)) following[request.username] = [...list, profile.me];
+    }
+    useProfileStore.setState({ following });
+    set((state) => ({
+      followRequests: [],
+      handledRequests: [...new Set([...state.handledRequests, ...requests.map((item) => item.username)])],
+      notifications: state.notifications.map((row) =>
+        row.kind === 'follow_request' ? { ...row, read: true } : row
+      ),
+      toast: { id: `${Date.now()}`, text: `Accepted ${requests.length} requests` },
+    }));
+    syncBadge(get());
+    persist(get());
+  },
+
+  rejectAllRequests: () => {
+    const requests = get().followRequests;
+    if (!requests.length) return;
+    set((state) => ({
+      followRequests: [],
+      handledRequests: [...new Set([...state.handledRequests, ...requests.map((item) => item.username)])],
+      notifications: state.notifications.filter((row) => row.kind !== 'follow_request'),
+      toast: { id: `${Date.now()}`, text: 'Follow requests deleted' },
+    }));
+    syncBadge(get());
+    persist(get());
+    for (const request of requests) rejectFollowRequestRemote(request.username).catch(() => {});
+  },
+
+  receive: (notification) => {
+    const row: AppNotification = { ...notification, read: false };
+    set((state) => ({
+      notifications: [row, ...state.notifications.filter((item) => item.id !== row.id)],
+      readIds: state.readIds.filter((id) => id !== row.id),
+      toast: {
+        id: row.id,
+        text: notificationSentence(row),
+        avatar: actorAvatar(row),
+        route: routeForNotification(row),
+      },
+    }));
+    syncBadge(get());
+    persist(get());
+  },
+
+  flash: (text) => set({ toast: { id: `${Date.now()}`, text } }),
+
+  dismissToast: () => set({ toast: null }),
+
+  updateSettings: (patch) => {
+    const settings = { ...get().settings, ...patch };
+    set({ settings });
+    persist(get());
+    syncBadge(get());
+    saveNotificationSettings(settings).catch(() => {});
+  },
+}));
+
+/* -------------------------------------------------------------------------- */
+/* Selectors                                                                  */
+/* -------------------------------------------------------------------------- */
+
+/** The number on the heart. Hidden rows and muted people do not count. */
+export function useUnreadNotifications(): number {
+  return useNotificationStore(
+    (state) =>
+      state.notifications.filter((row) => !row.read && isVisible(row, state)).length
+  );
+}
+
+/**
+ * The rows for the active tab, as a plain function.
+ *
+ * Not a selector that returns a new array: React calls a store selector twice
+ * per render, and two fresh arrays would spin the component forever.
+ */
+export function selectVisibleNotifications(
+  state: Pick<NotificationState, 'notifications' | 'filter' | 'mutedUsers' | 'disabledKinds'>
+): AppNotification[] {
+  return state.notifications.filter(
+    (row) =>
+      isVisible(row, state) && (state.filter === 'all' || filterForKind(row.kind) === state.filter)
+  );
+}
+
+/** The rows the list should show for the active tab. */
+export function visibleNotifications(
+  state: Pick<NotificationState, 'notifications' | 'filter' | 'mutedUsers' | 'disabledKinds'>
+): AppNotification[] {
+  return state.notifications.filter(
+    (row) =>
+      isVisible(row, state) && (state.filter === 'all' || filterForKind(row.kind) === state.filter)
+  );
+}
+
+export { PAGE_SIZE };

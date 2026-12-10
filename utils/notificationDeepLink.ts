@@ -1,0 +1,118 @@
+/**
+ * Where a notification goes.
+ *
+ * One function per direction:
+ *   - `routeForNotification` turns a row in the list into an app route, so a
+ *     tap and a push that carries the same id land on the same screen.
+ *   - `routeForPushData` reads a push payload: `url`, `notificationId`,
+ *     `postId`, `reelId`, `threadId` or `username`.
+ *   - `parseNotificationLink` reads `instaclone://notifications/:id`.
+ *
+ * Every target is an existing file route:
+ *   /post/:postId, /post/:postId/comments, /reel/:reelId, /profile/:username,
+ *   /story?user=:username, /direct/t/:threadId, /live/:username,
+ *   /notifications, /notifications/follow-requests, /settings/notifications.
+ */
+import type { AppNotification } from '@/lib/notificationData';
+import { INSTAGRAM_DOMAIN, parseDeepLink } from './deepLink';
+
+export function routeForNotification(notification: AppNotification): string {
+  const username = notification.actor ?? notification.suggestedUser;
+
+  switch (notification.kind) {
+    case 'like':
+    case 'tag_post':
+    case 'mention_post':
+    case 'memory':
+      return notification.postId ? `/post/${notification.postId}` : '/notifications';
+
+    case 'comment':
+    case 'comment_like':
+    case 'mention_comment':
+      return notification.postId ? `/post/${notification.postId}/comments` : '/notifications';
+
+    case 'like_reel':
+    case 'reel_remix':
+      return notification.reelId ? `/reel/${notification.reelId}` : '/notifications';
+
+    case 'follow':
+    case 'follow_request':
+    case 'suggested':
+    case 'birthday':
+      return notification.suggestedUser || username
+        ? `/profile/${notification.suggestedUser ?? username}`
+        : '/notifications';
+
+    case 'mention_story':
+    case 'story_like':
+      return `/story?user=${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
+
+    case 'dm':
+    case 'story_reply':
+      return notification.threadId ? `/direct/t/${notification.threadId}` : '/direct/inbox';
+
+    case 'live':
+      return notification.actor ? `/live/${notification.actor}` : '/notifications';
+
+    case 'system':
+      return notification.systemTarget ?? '/settings/notifications';
+
+    default:
+      return '/notifications';
+  }
+}
+
+/** The route for a push payload. Null when the payload names nothing. */
+export function routeForPushData(data: Record<string, unknown> | null | undefined): string | null {
+  if (!data) return null;
+
+  // A full link wins: the server can send one and the parser does the rest.
+  if (typeof data.url === 'string' && data.url) {
+    const parsed = parseDeepLink(data.url);
+    if (parsed) return parsed.path;
+  }
+
+  if (typeof data.notificationId === 'string' && data.notificationId) {
+    return `/notifications/${data.notificationId}`;
+  }
+  if (typeof data.postId === 'string' && data.postId) {
+    const comments = data.target === 'comments' ? '/comments' : '';
+    return `/post/${data.postId}${comments}`;
+  }
+  if (typeof data.reelId === 'string' && data.reelId) {
+    return `/reel/${data.reelId}`;
+  }
+  if (typeof data.threadId === 'string' && data.threadId) {
+    return `/direct/t/${data.threadId}`;
+  }
+  if (typeof data.username === 'string' && data.username) {
+    return `/profile/${data.username}`;
+  }
+  return null;
+}
+
+/** instaclone://notifications/123 or https://instaclone.app/notifications/123 */
+export function parseNotificationLink(url: string | null | undefined): string | null {
+  const parsed = parseDeepLink(url);
+  if (!parsed) return null;
+  if (
+    parsed.route === 'notifications' ||
+    parsed.route === 'notifications/follow-requests' ||
+    parsed.route === 'notifications/detail'
+  ) {
+    return parsed.path;
+  }
+  return null;
+}
+
+export function generateNotificationsLink(): string {
+  return `${INSTAGRAM_DOMAIN}/notifications`;
+}
+
+export function generateFollowRequestsLink(): string {
+  return `${INSTAGRAM_DOMAIN}/notifications/follow-requests`;
+}
+
+export function generateNotificationLink(notificationId: string): string {
+  return `${INSTAGRAM_DOMAIN}/notifications/${encodeURIComponent(notificationId)}`;
+}

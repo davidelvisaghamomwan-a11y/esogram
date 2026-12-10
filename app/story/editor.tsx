@@ -1,0 +1,1501 @@
+/**
+ * Story editor — /story/editor?uri=…&kind=…&duration=…
+ *
+ * The camera and the library both land here. Tools:
+ *   Text     add, colour, font, background, drag, pinch to resize
+ *   Draw     brush colours, eraser, undo
+ *   Sticker  11 types (location, mention, hashtag, poll, quiz, question,
+ *            slider, music, countdown, link, GIF), each with its own form
+ *   Music    pick a track for the story
+ *   Filter   Original, Clarendon, Juno, Gingham, Lark, Moon, Reyes
+ *   Effect   the camera's tint list
+ * Bottom: Your Story, Close Friends, Send to…, Save Draft, Download.
+ *
+ * Publish calls `addStory()` (POST /stories) and opens the new story at
+ * /story/:username.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import * as MediaLibrary from 'expo-media-library';
+import { useLocalSearchParams } from 'expo-router';
+import { useMemo, useRef, useState, type ComponentProps } from 'react';
+import {
+  Modal,
+  PanResponder,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Avatar } from '@/components/Avatar';
+import { StoryMedia } from '@/components/story/StoryMedia';
+import { STORY } from '@/lib/storyTheme';
+import {
+  STICKER_LABELS,
+  STICKER_TYPES,
+  STORY_EFFECTS,
+  STORY_FILTERS,
+  STORY_TRACKS,
+  type Story,
+  type StoryDrawing,
+  type StorySticker,
+  type StoryTextLayer,
+} from '@/lib/storyData';
+import { useProfileStore } from '@/store/profileStore';
+import { useStoryStore } from '@/store/storyStore';
+import { useDmStore } from '@/store/dmStore';
+import { useNotificationStore } from '@/store/notificationStore';
+import { go, goBack, goReplace } from '@/utils/navigation';
+
+const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954', '#FF8C42'];
+const FONTS: { id: StoryTextLayer['font']; label: string; family?: string }[] = [
+  { id: 'system', label: 'Modern' },
+  { id: 'serif', label: 'Serif', family: 'Georgia' },
+  { id: 'mono', label: 'Mono', family: 'Courier' },
+];
+const BRUSHES = ['#FFFFFF', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954'];
+
+type Tool = 'text' | 'draw' | 'sticker' | 'music' | 'filter' | 'effect' | null;
+type ConfigType = (typeof STICKER_TYPES)[number] | null;
+
+function flash(text: string) {
+  useNotificationStore.getState().flash(text);
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function newId(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+type StickerDefaults = {
+  a: string;
+  b: string;
+  c: string;
+  emoji: string;
+  correct: number;
+};
+
+const DEFAULTS: Record<string, StickerDefaults> = {
+  location: { a: 'Kyoto, Japan', b: 'kyoto', c: '', emoji: '📍', correct: 0 },
+  mention: { a: 'alex_travels', b: '', c: '', emoji: '@', correct: 0 },
+  hashtag: { a: 'travel', b: '', c: '', emoji: '#', correct: 0 },
+  poll: { a: 'Coffee or tea?', b: 'Coffee', c: 'Tea', emoji: '📊', correct: 0 },
+  quiz: { a: 'Where is this?', b: 'Kyoto', c: 'Lisbon', emoji: '❓', correct: 0 },
+  question: { a: 'Ask me anything', b: '', c: '', emoji: '💬', correct: 0 },
+  slider: { a: '🔥', b: '', c: '', emoji: '🔥', correct: 0 },
+  music: { a: 'Night Market', b: 'Kaito', c: '', emoji: '🎧', correct: 0 },
+  countdown: { a: 'Sunrise hike', b: '', c: '', emoji: '⏳', correct: 0 },
+  link: { a: 'https://instaclone.app', b: 'Open link', c: '', emoji: '🔗', correct: 0 },
+  gif: { a: '✨', b: 'GIF', c: '', emoji: '✨', correct: 0 },
+};
+
+export default function StoryEditorScreen() {
+  const params = useLocalSearchParams<{
+    uri?: string;
+    kind?: string;
+    duration?: string;
+    caption?: string;
+    sticker?: string;
+    effect?: string;
+    musicId?: string;
+    musicTitle?: string;
+    musicArtist?: string;
+  }>();
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+
+  const me = useProfileStore((state) => state.me);
+  const users = useProfileStore((state) => state.users);
+  const settings = useStoryStore((state) => state.settings);
+  const addStory = useStoryStore((state) => state.addStory);
+  const addDraft = useStoryStore((state) => state.addDraft);
+
+  const uri = typeof params.uri === 'string' ? params.uri : '';
+  const kind: 'photo' | 'video' | 'boomerang' =
+    params.kind === 'video' || params.kind === 'boomerang' ? params.kind : 'photo';
+  const isVideo = kind === 'video' || kind === 'boomerang';
+  const durationMs = Number(params.duration) > 0 ? Number(params.duration) : 5000;
+  const initialEffect = typeof params.effect === 'string' ? params.effect : 'None';
+  const initialMusic =
+    typeof params.musicId === 'string'
+      ? {
+          id: params.musicId,
+          title: params.musicTitle ?? 'Original audio',
+          artist: params.musicArtist ?? me,
+        }
+      : null;
+
+  const [tool, setTool] = useState<Tool>(null);
+  const [texts, setTexts] = useState<StoryTextLayer[]>(() =>
+    params.caption
+      ? [
+          {
+            id: newId('text'),
+            text: String(params.caption),
+            x: 0.5,
+            y: 0.3,
+            color: '#FFFFFF',
+            size: 26,
+            font: 'system',
+            background: false,
+          },
+        ]
+      : []
+  );
+  const [stickers, setStickers] = useState<StorySticker[]>(() =>
+    params.sticker
+      ? [
+          {
+            id: newId('gif'),
+            type: 'gif',
+            x: 0.5,
+            y: 0.5,
+            emoji: String(params.sticker),
+            label: 'STICKER',
+          },
+        ]
+      : []
+  );
+  const [drawings, setDrawings] = useState<StoryDrawing[]>([]);
+  const [currentStroke, setCurrentStroke] = useState<{ x: number; y: number }[]>([]);
+  const [brush, setBrush] = useState(BRUSHES[0]);
+  const [brushWidth, setBrushWidth] = useState(6);
+  const [eraser, setEraser] = useState(false);
+  const [filterIndex, setFilterIndex] = useState(0);
+  const [effectIndex, setEffectIndex] = useState(() =>
+    Math.max(0, STORY_EFFECTS.findIndex((effect) => effect === initialEffect))
+  );
+  const [music, setMusic] = useState<{ id: string; title: string; artist: string } | null>(initialMusic);
+  const [audience, setAudience] = useState<'everyone' | 'close_friends'>('everyone');
+  const [busy, setBusy] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+
+  // Text sheet.
+  const [textDraft, setTextDraft] = useState('');
+  const [textColor, setTextColor] = useState(TEXT_COLORS[0]);
+  const [textFont, setTextFont] = useState<StoryTextLayer['font']>('system');
+  const [textBackground, setTextBackground] = useState(false);
+
+  // Sticker sheet.
+  const [configType, setConfigType] = useState<ConfigType>(null);
+  const [config, setConfig] = useState<StickerDefaults>(DEFAULTS.poll);
+
+  const strokeRef = useRef<{ x: number; y: number }[]>([]);
+
+  const previewStory: Story = useMemo(
+    () => ({
+      id: 'editor-preview',
+      username: me,
+      kind,
+      image: isVideo ? undefined : uri,
+      video: isVideo ? uri : undefined,
+      durationMs,
+      createdAt: new Date().toISOString(),
+      audience,
+      stickers,
+      likes: 0,
+      replies: 0,
+      viewers: [],
+    }),
+    [audience, durationMs, isVideo, kind, me, stickers, uri]
+  );
+
+  const openText = () => {
+    setTextDraft('');
+    setTextColor(TEXT_COLORS[0]);
+    setTextFont('system');
+    setTextBackground(false);
+    setTool('text');
+  };
+
+  const addText = () => {
+    const clean = textDraft.trim();
+    if (!clean) return;
+    setTexts((list) => [
+      ...list,
+      {
+        id: newId('text'),
+        text: clean,
+        x: 0.5,
+        y: 0.35 + (list.length % 4) * 0.08,
+        color: textColor,
+        size: 26,
+        font: textFont,
+        background: textBackground,
+      },
+    ]);
+    setTool(null);
+    flash('Text added');
+  };
+
+  const openSticker = (type: ConfigType) => {
+    setConfigType(type);
+    if (type) setConfig(DEFAULTS[type]);
+  };
+
+  const addConfiguredSticker = () => {
+    if (!configType) return;
+    const id = newId(configType);
+    const base = { id, x: 0.5, y: 0.6 + (stickers.length % 3) * 0.06 };
+    let sticker: StorySticker;
+    switch (configType) {
+      case 'poll':
+        sticker = {
+          ...base,
+          type: 'poll',
+          question: config.a,
+          options: [
+            { id: 'yes', label: config.b || 'Yes', votes: 0 },
+            { id: 'no', label: config.c || 'No', votes: 0 },
+          ],
+        };
+        break;
+      case 'quiz':
+        sticker = {
+          ...base,
+          type: 'quiz',
+          question: config.a,
+          options: [
+            { id: 'q0', label: config.b || 'Option 1' },
+            { id: 'q1', label: config.c || 'Option 2' },
+          ],
+          answerId: config.correct === 1 ? 'q1' : 'q0',
+        };
+        break;
+      case 'question':
+        sticker = { ...base, type: 'question', question: config.a };
+        break;
+      case 'slider':
+        sticker = { ...base, type: 'slider', emoji: config.a || '🔥', value: 50 };
+        break;
+      case 'mention':
+        sticker = { ...base, type: 'mention', username: config.a.replace(/^@/, '') };
+        break;
+      case 'location':
+        sticker = {
+          ...base,
+          type: 'location',
+          name: config.a,
+          locationId: (config.b || config.a).toLowerCase().replace(/\s+/g, '-'),
+        };
+        break;
+      case 'hashtag':
+        sticker = { ...base, type: 'hashtag', tag: config.a.replace(/^#/, '') };
+        break;
+      case 'link':
+        sticker = { ...base, type: 'link', url: config.a || 'https://instaclone.app', label: config.b || 'Open link' };
+        break;
+      case 'music':
+        sticker = { ...base, type: 'music', audioId: 'audio-night-market', title: config.a, artist: config.b };
+        break;
+      case 'countdown':
+        sticker = {
+          ...base,
+          type: 'countdown',
+          title: config.a,
+          endsAt: new Date(Date.now() + 6 * 3_600_000).toISOString(),
+        };
+        break;
+      case 'gif':
+      default:
+        sticker = { ...base, type: 'gif', emoji: config.a || '✨', label: config.b || 'GIF' };
+        break;
+    }
+    setStickers((list) => [...list, sticker]);
+    setConfigType(null);
+    setTool(null);
+    flash('Sticker added');
+  };
+
+  const drawPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onStartShouldSetPanResponderCapture: () => true,
+        onMoveShouldSetPanResponderCapture: () => true,
+        onPanResponderGrant: (_event, gesture) => {
+          // Page coordinates work on the web and on a device; locationX is not
+          // always present in a synthetic mouse move.
+          const point = {
+            x: clamp(gesture.x0 / width, 0, 1),
+            y: clamp(gesture.y0 / height, 0, 1),
+          };
+          if (eraser) {
+            // The eraser removes whole strokes near the finger.
+            setDrawings((list) =>
+              list.filter(
+                (stroke) =>
+                  !stroke.points.some(
+                    (item) =>
+                      Math.abs(item.x - point.x) * width < 18 &&
+                      Math.abs(item.y - point.y) * height < 18
+                  )
+              )
+            );
+            strokeRef.current = [];
+            setCurrentStroke([]);
+            return;
+          }
+          strokeRef.current = [point];
+          setCurrentStroke([point]);
+        },
+        onPanResponderMove: (_event, gesture) => {
+          if (eraser) return;
+          const point = {
+            x: clamp(gesture.moveX / width, 0, 1),
+            y: clamp(gesture.moveY / height, 0, 1),
+          };
+          strokeRef.current = [...strokeRef.current, point];
+          setCurrentStroke(strokeRef.current);
+        },
+        onPanResponderRelease: () => {
+          if (eraser || strokeRef.current.length < 2) {
+            strokeRef.current = [];
+            setCurrentStroke([]);
+            return;
+          }
+          const stroke: StoryDrawing = {
+            id: newId('draw'),
+            color: brush,
+            width: brushWidth,
+            points: strokeRef.current,
+          };
+          setDrawings((list) => [...list, stroke]);
+          strokeRef.current = [];
+          setCurrentStroke([]);
+        },
+      }),
+    [brush, brushWidth, eraser, height, width]
+  );
+
+  const saveGallery = async () => {
+    if (!uri) return false;
+    try {
+      const permission = await MediaLibrary.requestPermissionsAsync();
+      if (!permission.granted) {
+        flash('Allow photo access to download');
+        return false;
+      }
+      await MediaLibrary.saveToLibraryAsync(uri);
+      flash('Saved to your gallery');
+      return true;
+    } catch {
+      flash('Could not save. Try the gallery instead.');
+      return false;
+    }
+  };
+
+  const publish = (mode: 'story' | 'send') => {
+    if (!uri || busy) {
+      flash('Add a photo or a video first');
+      return;
+    }
+    setBusy(true);
+    const id = addStory({
+      kind,
+      image: isVideo ? undefined : uri,
+      video: isVideo ? uri : undefined,
+      durationMs,
+      audience,
+      stickers,
+      texts,
+      drawings,
+      filter: STORY_FILTERS[filterIndex].name,
+      effect: STORY_EFFECTS[effectIndex],
+      music: music ?? undefined,
+    });
+    if (settings.saveToGallery) void saveGallery();
+    setBusy(false);
+
+    if (mode === 'send') {
+      setSendOpen(true);
+      return;
+    }
+    goReplace(`/story/${me}`);
+    setTimeout(() => flash('Your story is live'), 400);
+    void id;
+  };
+
+  const sendTo = (username: string) => {
+    const dm = useDmStore.getState();
+    const threadId = dm.ensureThreadWith(username);
+    const storyId = addStory({
+      kind,
+      image: isVideo ? undefined : uri,
+      video: isVideo ? uri : undefined,
+      durationMs,
+      audience: 'close_friends',
+      stickers,
+      texts,
+      drawings,
+      filter: STORY_FILTERS[filterIndex].name,
+      music: music ?? undefined,
+    });
+    if (threadId) {
+      dm.send(threadId, { kind: 'story', storyId, username: me, media: isVideo ? undefined : uri });
+      setSendOpen(false);
+      goReplace(`/direct/t/${threadId}`);
+    } else {
+      setSendOpen(false);
+      flash('Could not open that chat');
+    }
+  };
+
+  const saveDraft = () => {
+    if (!uri) {
+      flash('Nothing to save yet');
+      return;
+    }
+    addDraft({
+      uri,
+      kind,
+      durationMs,
+      caption: texts[0]?.text,
+      itemCount: texts.length + stickers.length + drawings.length,
+    });
+    flash('Draft saved');
+    go('/story/drafts');
+  };
+
+  const drawDot = (point: { x: number; y: number }, color: string, size: number, key: string) => (
+    <View
+      key={key}
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        left: point.x * width - size / 2,
+        top: point.y * height - size / 2,
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: color,
+      }}
+    />
+  );
+
+  return (
+    <View style={styles.screen}>
+      {/* Media. */}
+      {uri ? (
+        <StoryMedia story={previewStory} paused={false} />
+      ) : (
+        <View style={styles.mediaEmpty}>
+          <Ionicons name="image-outline" size={44} color={STORY.muted} />
+          <Text style={styles.mediaEmptyText}>No photo yet. Go back and take one.</Text>
+        </View>
+      )}
+
+      {/* Filter + effect tints. */}
+      {filterIndex > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: STORY_FILTERS[filterIndex].tint, opacity: STORY_FILTERS[filterIndex].opacity },
+          ]}
+        />
+      ) : null}
+      {effectIndex > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: effectColor(effectIndex), opacity: 0.14 }]}
+        />
+      ) : null}
+
+      {/* Draw layer. */}
+      {drawings.map((stroke) =>
+        stroke.points.map((point, index) => drawDot(point, stroke.color, stroke.width, `${stroke.id}-${index}`))
+      )}
+      {currentStroke.map((point, index) => drawDot(point, brush, brushWidth, `current-${index}`))}
+
+      {/* Text layers: drag to move, pinch to resize. */}
+      {texts.map((layer) => (
+        <DraggableText
+          key={layer.id}
+          layer={layer}
+          width={width}
+          height={height}
+          selected={selectedTextId === layer.id}
+          onSelect={() => setSelectedTextId(layer.id)}
+          onChange={(patch) =>
+            setTexts((list) => list.map((item) => (item.id === layer.id ? { ...item, ...patch } : item)))
+          }
+        />
+      ))}
+
+      {/* Sticker previews: drag to place. They become live in the viewer. */}
+      {stickers.map((sticker) => (
+        <DraggableSticker
+          key={sticker.id}
+          sticker={sticker}
+          width={width}
+          height={height}
+          onMove={(x, y) =>
+            setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))
+          }
+        />
+      ))}
+
+      {/* Draw mode overlay captures the gestures above the rest. */}
+      {tool === 'draw' ? (
+        <View style={styles.drawLayer} {...drawPan.panHandlers}>
+          <View style={[styles.drawToolbar, { top: insets.top + 62 }]}>
+            {BRUSHES.map((color) => (
+              <Pressable
+                key={color}
+                onPress={() => {
+                  setBrush(color);
+                  setEraser(false);
+                }}
+                style={[
+                  styles.brushDot,
+                  { backgroundColor: color },
+                  brush === color && !eraser && styles.brushActive,
+                ]}
+                accessibilityLabel={`Brush ${color}`}
+              />
+            ))}
+            <Pressable
+              onPress={() => setBrushWidth((value) => (value === 6 ? 12 : value === 12 ? 20 : 6))}
+              style={styles.drawChip}
+              accessibilityLabel="Brush size"
+            >
+              <Text style={styles.drawChipText}>{brushWidth}px</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setEraser((value) => !value)}
+              style={[styles.drawChip, eraser && styles.drawChipActive]}
+              accessibilityLabel="Eraser"
+            >
+              <Ionicons name="backspace-outline" size={16} color={eraser ? '#000000' : '#FFFFFF'} />
+            </Pressable>
+            <Pressable
+              onPress={() => setDrawings((list) => list.slice(0, -1))}
+              style={styles.drawChip}
+              accessibilityLabel="Undo stroke"
+            >
+              <Ionicons name="arrow-undo" size={16} color="#FFFFFF" />
+            </Pressable>
+            <Pressable onPress={() => setTool(null)} style={[styles.drawChip, styles.drawDone]}>
+              <Text style={styles.drawChipText}>Done</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Top: close + tools. */}
+      <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
+        <Pressable onPress={() => goBack('/story/camera')} style={styles.circle} accessibilityLabel="Close editor">
+          <Ionicons name="close" size={22} color={STORY.text} />
+        </Pressable>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRow}>
+          <EditorTool icon="text" label="Text" onPress={openText} />
+          <EditorTool icon="brush-outline" label="Draw" active={tool === 'draw'} onPress={() => setTool(tool === 'draw' ? null : 'draw')} />
+          <EditorTool icon="happy-outline" label="Sticker" onPress={() => setTool('sticker')} />
+          <EditorTool icon="musical-notes-outline" label="Music" onPress={() => setTool('music')} />
+          <EditorTool icon="color-filter-outline" label="Filter" onPress={() => setTool('filter')} />
+          <EditorTool icon="color-wand-outline" label="Effect" onPress={() => setTool('effect')} />
+        </ScrollView>
+      </View>
+
+      {/* Music chip. */}
+      {music ? (
+        <Pressable onPress={() => setTool('music')} style={[styles.musicChip, { top: insets.top + 62 }]}>
+          <Ionicons name="musical-note" size={14} color="#FFFFFF" />
+          <Text style={styles.musicChipText} numberOfLines={1}>
+            {music.title} · {music.artist}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {/* Bottom actions. */}
+      <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
+        <View style={styles.audienceRow}>
+          <Pressable
+            onPress={() => setAudience(audience === 'everyone' ? 'close_friends' : 'everyone')}
+            style={[styles.audience, audience === 'close_friends' && styles.audienceActive]}
+            accessibilityRole="button"
+            accessibilityLabel="Close friends audience"
+          >
+            <Ionicons name="people" size={14} color={audience === 'close_friends' ? '#000000' : '#FFFFFF'} />
+            <Text style={[styles.audienceText, audience === 'close_friends' && styles.audienceTextActive]}>
+              {audience === 'close_friends' ? 'Close Friends' : 'Everyone'}
+            </Text>
+          </Pressable>
+          <Text style={styles.audienceHint}>{texts.length + stickers.length} overlay(s)</Text>
+        </View>
+
+        <View style={styles.quickRow}>
+          <QuickAction icon="people-outline" label="Close Friends" onPress={() => setAudience('close_friends')} />
+          <QuickAction icon="paper-plane-outline" label="Send to…" onPress={() => setSendOpen(true)} />
+          <QuickAction icon="save-outline" label="Save Draft" onPress={saveDraft} />
+          <QuickAction icon="download-outline" label="Download" onPress={() => void saveGallery()} />
+        </View>
+
+        <Pressable
+          onPress={() => publish('story')}
+          style={[styles.publish, busy && styles.publishBusy]}
+          accessibilityRole="button"
+          accessibilityLabel="Add to your story"
+        >
+          <Ionicons name="add-circle" size={20} color="#000000" />
+          <Text style={styles.publishText}>{audience === 'close_friends' ? 'Close Friends story' : 'Your story'}</Text>
+          <Ionicons name="chevron-forward" size={17} color="#000000" />
+        </Pressable>
+        <Text style={styles.publishHint}>Posts with POST /stories and adds it to your ring.</Text>
+      </View>
+
+      {/* The one sheet, switched by `tool`. */}
+      <Modal
+        visible={tool !== null && tool !== 'draw'}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          setTool(null);
+          setConfigType(null);
+        }}
+      >
+        <Pressable
+          style={styles.sheetBackdrop}
+          onPress={() => {
+            setTool(null);
+            setConfigType(null);
+          }}
+        />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16, maxHeight: height * 0.72 }]}>
+          <View style={styles.handle} />
+
+          {tool === 'text' ? (
+            <ScrollView contentContainerStyle={styles.sheetContent}>
+              <Text style={styles.sheetTitle}>Text</Text>
+              <TextInput
+                value={textDraft}
+                onChangeText={setTextDraft}
+                placeholder="Type your text"
+                placeholderTextColor={STORY.muted}
+                style={styles.input}
+                autoFocus
+                multiline
+              />
+              <View style={styles.swatchRow}>
+                {TEXT_COLORS.map((color) => (
+                  <Pressable
+                    key={color}
+                    onPress={() => setTextColor(color)}
+                    style={[styles.swatch, { backgroundColor: color }, textColor === color && styles.swatchActive]}
+                    accessibilityLabel={`Text colour ${color}`}
+                  />
+                ))}
+              </View>
+              <View style={styles.chipRow}>
+                {FONTS.map((font) => (
+                  <Pressable
+                    key={font.id}
+                    onPress={() => setTextFont(font.id)}
+                    style={[styles.choiceChip, textFont === font.id && styles.choiceActive]}
+                  >
+                    <Text style={[styles.choiceText, textFont === font.id && styles.choiceTextActive, { fontFamily: font.family }]}>
+                      {font.label}
+                    </Text>
+                  </Pressable>
+                ))}
+                <Pressable
+                  onPress={() => setTextBackground((value) => !value)}
+                  style={[styles.choiceChip, textBackground && styles.choiceActive]}
+                >
+                  <Text style={[styles.choiceText, textBackground && styles.choiceTextActive]}>Background</Text>
+                </Pressable>
+              </View>
+              <Pressable onPress={addText} style={styles.primary}>
+                <Text style={styles.primaryText}>Add text</Text>
+              </Pressable>
+            </ScrollView>
+          ) : null}
+
+          {tool === 'sticker' && !configType ? (
+            <ScrollView contentContainerStyle={styles.sheetContent}>
+              <Text style={styles.sheetTitle}>Stickers</Text>
+              <View style={styles.stickerGrid}>
+                {STICKER_TYPES.map((type) => (
+                  <Pressable
+                    key={type}
+                    onPress={() => openSticker(type)}
+                    style={styles.stickerCell}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add a ${STICKER_LABELS[type]} sticker`}
+                  >
+                    <Text style={styles.stickerEmoji}>{stickerEmoji(type)}</Text>
+                    <Text style={styles.stickerName}>{STICKER_LABELS[type]}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </ScrollView>
+          ) : null}
+
+          {tool === 'sticker' && configType ? (
+            <ScrollView contentContainerStyle={styles.sheetContent}>
+              <Pressable onPress={() => setConfigType(null)} style={styles.backRow}>
+                <Ionicons name="chevron-back" size={18} color={STORY.text} />
+                <Text style={styles.backText}>All stickers</Text>
+              </Pressable>
+              <Text style={styles.sheetTitle}>{STICKER_LABELS[configType]}</Text>
+              <ConfigForm
+                type={configType}
+                config={config}
+                users={Object.keys(users)}
+                onChange={(patch) => setConfig((value) => ({ ...value, ...patch }))}
+              />
+              <Pressable onPress={addConfiguredSticker} style={styles.primary}>
+                <Text style={styles.primaryText}>Add sticker</Text>
+              </Pressable>
+            </ScrollView>
+          ) : null}
+
+          {tool === 'music' ? (
+            <ScrollView contentContainerStyle={styles.sheetContent}>
+              <Text style={styles.sheetTitle}>Music</Text>
+              {STORY_TRACKS.map((track) => (
+                <Pressable
+                  key={track.id}
+                  onPress={() => {
+                    setMusic(track);
+                    setTool(null);
+                    flash(`${track.title} added`);
+                  }}
+                  style={styles.trackRow}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use ${track.title}`}
+                >
+                  <View style={styles.trackIcon}>
+                    <Ionicons name="musical-note" size={16} color="#FFFFFF" />
+                  </View>
+                  <View style={styles.trackText}>
+                    <Text style={styles.trackTitle}>{track.title}</Text>
+                    <Text style={styles.trackArtist}>{track.artist}</Text>
+                  </View>
+                  {music?.id === track.id ? <Ionicons name="checkmark" size={18} color="#FFFFFF" /> : null}
+                </Pressable>
+              ))}
+              {music ? (
+                <Pressable onPress={() => setMusic(null)} style={styles.outline}>
+                  <Text style={styles.outlineText}>Remove music</Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
+          ) : null}
+
+          {tool === 'filter' ? (
+            <View style={styles.sheetContent}>
+              <Text style={styles.sheetTitle}>Filter</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                {STORY_FILTERS.map((filter, index) => (
+                  <Pressable
+                    key={filter.name}
+                    onPress={() => setFilterIndex(index)}
+                    style={styles.filterCell}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Filter ${filter.name}`}
+                  >
+                    <View style={[styles.filterSwatch, { backgroundColor: filter.tint === 'transparent' ? '#3A3A3A' : filter.tint }]}>
+                      {filterIndex === index ? <Ionicons name="checkmark" size={18} color="#FFFFFF" /> : null}
+                    </View>
+                    <Text style={[styles.filterName, filterIndex === index && styles.filterNameActive]}>
+                      {filter.name}
+                    </Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+          ) : null}
+
+          {tool === 'effect' ? (
+            <View style={styles.sheetContent}>
+              <Text style={styles.sheetTitle}>Effect</Text>
+              <View style={styles.stickerGrid}>
+                {STORY_EFFECTS.map((effect, index) => (
+                  <Pressable
+                    key={effect}
+                    onPress={() => {
+                      setEffectIndex(index);
+                      setTool(null);
+                    }}
+                    style={[styles.effectCell, effectIndex === index && styles.effectActive]}
+                  >
+                    <Text style={styles.effectText}>{effect}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
+
+          {tool !== 'draw' ? (
+            <Pressable
+              onPress={() => {
+                setTool(null);
+                setConfigType(null);
+              }}
+              style={styles.cancel}
+            >
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </Modal>
+
+      {/* Send to…: a chat picker. */}
+      <Modal visible={sendOpen} transparent animationType="slide" onRequestClose={() => setSendOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setSendOpen(false)} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.handle} />
+          <Text style={styles.sheetTitle}>Send to</Text>
+          {Object.values(users)
+            .filter((person) => person.username !== me)
+            .map((person) => (
+              <Pressable
+                key={person.username}
+                onPress={() => sendTo(person.username)}
+                style={styles.personRow}
+                accessibilityRole="button"
+                accessibilityLabel={`Send story to ${person.username}`}
+              >
+                <Avatar source={person.avatar} name={person.username} size={40} />
+                <Text style={styles.personName}>{person.username}</Text>
+                <Ionicons name="paper-plane-outline" size={18} color={STORY.text} />
+              </Pressable>
+            ))}
+          <Pressable onPress={() => setSendOpen(false)} style={styles.cancel}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </Pressable>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+/* A text layer: drag with one finger, pinch with two. */
+function DraggableText({
+  layer,
+  width,
+  height,
+  selected,
+  onSelect,
+  onChange,
+}: {
+  layer: StoryTextLayer;
+  width: number;
+  height: number;
+  selected: boolean;
+  onSelect: () => void;
+  onChange: (patch: Partial<StoryTextLayer>) => void;
+}) {
+  const [position, setPosition] = useState({ x: layer.x, y: layer.y });
+  const origin = useRef({ x: layer.x, y: layer.y });
+  const pinchDistance = useRef<number | null>(null);
+  const sizeAtPinch = useRef(layer.size);
+
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          origin.current = position;
+          pinchDistance.current = null;
+          sizeAtPinch.current = layer.size;
+          onSelect();
+        },
+        onPanResponderMove: (event, gesture) => {
+          const touches = event.nativeEvent.touches;
+          if (touches.length >= 2) {
+            const [a, b] = touches;
+            const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
+            if (pinchDistance.current === null) pinchDistance.current = distance;
+            const scale = distance / Math.max(1, pinchDistance.current);
+            onChange({ size: Math.round(clamp(sizeAtPinch.current * scale, 14, 64)) });
+            return;
+          }
+          setPosition({
+            x: clamp(origin.current.x + gesture.dx / width, 0.04, 0.96),
+            y: clamp(origin.current.y + gesture.dy / height, 0.04, 0.96),
+          });
+        },
+        onPanResponderRelease: () => {
+          onChange({ x: position.x, y: position.y });
+          pinchDistance.current = null;
+        },
+      }),
+    [height, layer.size, onSelect, onChange, position, width]
+  );
+
+  return (
+    <View
+      style={[
+        styles.textLayer,
+        {
+          left: `${position.x * 100}%` as `${number}%`,
+          top: `${position.y * 100}%` as `${number}%`,
+        },
+      ]}
+      {...pan.panHandlers}
+    >
+      <Text
+        style={{
+          color: layer.color,
+          fontSize: layer.size,
+          fontWeight: '700',
+          textAlign: 'center',
+          fontFamily:
+            layer.font === 'serif' ? 'Georgia' : layer.font === 'mono' ? 'Courier' : undefined,
+          backgroundColor: layer.background ? 'rgba(0,0,0,0.55)' : 'transparent',
+          paddingHorizontal: layer.background ? 8 : 0,
+          paddingVertical: layer.background ? 3 : 0,
+          borderRadius: 6,
+          overflow: 'hidden',
+        }}
+      >
+        {layer.text}
+      </Text>
+      {selected ? <View style={styles.textSelected} pointerEvents="none" /> : null}
+    </View>
+  );
+}
+
+/* A sticker placeholder in the editor; the viewer owns the live version. */
+function DraggableSticker({
+  sticker,
+  width,
+  height,
+  onMove,
+}: {
+  sticker: StorySticker;
+  width: number;
+  height: number;
+  onMove: (x: number, y: number) => void;
+}) {
+  const [position, setPosition] = useState({ x: sticker.x, y: sticker.y });
+  const origin = useRef({ x: sticker.x, y: sticker.y });
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          origin.current = position;
+        },
+        onPanResponderMove: (_event, gesture) => {
+          setPosition({
+            x: clamp(origin.current.x + gesture.dx / width, 0.04, 0.96),
+            y: clamp(origin.current.y + gesture.dy / height, 0.04, 0.96),
+          });
+        },
+        onPanResponderRelease: () => onMove(position.x, position.y),
+      }),
+    [height, onMove, position, width]
+  );
+
+  return (
+    <View
+      style={[
+        styles.stickerPreview,
+        {
+          left: `${position.x * 100}%` as `${number}%`,
+          top: `${position.y * 100}%` as `${number}%`,
+        },
+      ]}
+      {...pan.panHandlers}
+    >
+      <Text style={styles.stickerPreviewText} numberOfLines={2}>
+        {stickerPreview(sticker)}
+      </Text>
+      <View style={styles.stickerHandle} pointerEvents="none">
+        <Ionicons name="move" size={11} color="#000000" />
+      </View>
+    </View>
+  );
+}
+
+function stickerEmoji(type: string) {
+  return DEFAULTS[type]?.emoji ?? '✨';
+}
+
+function stickerPreview(sticker: StorySticker): string {
+  switch (sticker.type) {
+    case 'poll':
+      return `📊 ${sticker.question}`;
+    case 'quiz':
+      return `❓ ${sticker.question}`;
+    case 'question':
+      return `💬 ${sticker.question}`;
+    case 'slider':
+      return `${sticker.emoji} slider`;
+    case 'mention':
+      return `@${sticker.username}`;
+    case 'location':
+      return `📍 ${sticker.name}`;
+    case 'hashtag':
+      return `#${sticker.tag}`;
+    case 'link':
+      return `🔗 ${sticker.label}`;
+    case 'music':
+      return `🎧 ${sticker.title}`;
+    case 'countdown':
+      return `⏳ ${sticker.title}`;
+    default:
+      return `${sticker.emoji} ${sticker.label}`;
+  }
+}
+
+function effectColor(index: number) {
+  const colors = ['transparent', '#FFC478', '#FFFFFF', '#508CFF', '#FFA050', '#78B4FF'];
+  return colors[index % colors.length];
+}
+
+function ConfigForm({
+  type,
+  config,
+  users,
+  onChange,
+}: {
+  type: (typeof STICKER_TYPES)[number];
+  config: StickerDefaults;
+  users: string[];
+  onChange: (patch: Partial<StickerDefaults>) => void;
+}) {
+  if (type === 'mention') {
+    return (
+      <>
+        <Text style={styles.fieldLabel}>Choose an account</Text>
+        <View style={styles.chipRow}>
+          {users.map((username) => (
+            <Pressable
+              key={username}
+              onPress={() => onChange({ a: username })}
+              style={[styles.choiceChip, config.a === username && styles.choiceActive]}
+            >
+              <Text style={[styles.choiceText, config.a === username && styles.choiceTextActive]}>@{username}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </>
+    );
+  }
+
+  if (type === 'music') {
+    return (
+      <>
+        <Text style={styles.fieldLabel}>Track</Text>
+        <View style={styles.chipRow}>
+          {STORY_TRACKS.map((track) => (
+            <Pressable
+              key={track.id}
+              onPress={() => onChange({ a: track.title, b: track.artist })}
+              style={[styles.choiceChip, config.a === track.title && styles.choiceActive]}
+            >
+              <Text style={[styles.choiceText, config.a === track.title && styles.choiceTextActive]}>
+                {track.title}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </>
+    );
+  }
+
+  if (type === 'quiz') {
+    return (
+      <>
+        <Text style={styles.fieldLabel}>Question</Text>
+        <TextInput value={config.a} onChangeText={(a) => onChange({ a })} style={styles.inputSmall} placeholderTextColor={STORY.muted} />
+        <Text style={styles.fieldLabel}>Options</Text>
+        <TextInput value={config.b} onChangeText={(b) => onChange({ b })} style={styles.inputSmall} placeholder="Option 1" placeholderTextColor={STORY.muted} />
+        <TextInput value={config.c} onChangeText={(c) => onChange({ c })} style={styles.inputSmall} placeholder="Option 2" placeholderTextColor={STORY.muted} />
+        <Text style={styles.fieldLabel}>Correct answer</Text>
+        <View style={styles.chipRow}>
+          {[0, 1].map((index) => (
+            <Pressable
+              key={index}
+              onPress={() => onChange({ correct: index })}
+              style={[styles.choiceChip, config.correct === index && styles.choiceActive]}
+            >
+              <Text style={[styles.choiceText, config.correct === index && styles.choiceTextActive]}>
+                Option {index + 1}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </>
+    );
+  }
+
+  if (type === 'poll') {
+    return (
+      <>
+        <Text style={styles.fieldLabel}>Question</Text>
+        <TextInput value={config.a} onChangeText={(a) => onChange({ a })} style={styles.inputSmall} placeholderTextColor={STORY.muted} />
+        <Text style={styles.fieldLabel}>Options</Text>
+        <TextInput value={config.b} onChangeText={(b) => onChange({ b })} style={styles.inputSmall} placeholder="Yes" placeholderTextColor={STORY.muted} />
+        <TextInput value={config.c} onChangeText={(c) => onChange({ c })} style={styles.inputSmall} placeholder="No" placeholderTextColor={STORY.muted} />
+      </>
+    );
+  }
+
+  if (type === 'slider' || type === 'gif') {
+    return (
+      <>
+        <Text style={styles.fieldLabel}>{type === 'slider' ? 'Emoji' : 'Sticker emoji'}</Text>
+        <View style={styles.chipRow}>
+          {['🔥', '😍', '😂', '🌮', '✨', '💛', '🎉', '🍕'].map((emoji) => (
+            <Pressable
+              key={emoji}
+              onPress={() => onChange({ a: emoji })}
+              style={[styles.choiceChip, config.a === emoji && styles.choiceActive]}
+            >
+              <Text style={styles.emojiChip}>{emoji}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {type === 'gif' ? (
+          <>
+            <Text style={styles.fieldLabel}>Label</Text>
+            <TextInput value={config.b} onChangeText={(b) => onChange({ b })} style={styles.inputSmall} placeholder="GIF" placeholderTextColor={STORY.muted} />
+          </>
+        ) : null}
+      </>
+    );
+  }
+
+  if (type === 'link') {
+    return (
+      <>
+        <Text style={styles.fieldLabel}>URL</Text>
+        <TextInput
+          value={config.a}
+          onChangeText={(a) => onChange({ a })}
+          style={styles.inputSmall}
+          autoCapitalize="none"
+          keyboardType="url"
+          placeholder="https://…"
+          placeholderTextColor={STORY.muted}
+        />
+        <Text style={styles.fieldLabel}>Label</Text>
+        <TextInput value={config.b} onChangeText={(b) => onChange({ b })} style={styles.inputSmall} placeholder="Open link" placeholderTextColor={STORY.muted} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Text style={styles.fieldLabel}>
+        {type === 'location' ? 'Place name' : type === 'hashtag' ? 'Hashtag' : type === 'countdown' ? 'Title' : 'Text'}
+      </Text>
+      <TextInput
+        value={config.a}
+        onChangeText={(a) => onChange({ a })}
+        style={styles.inputSmall}
+        placeholder={type === 'hashtag' ? 'travel' : 'Type here'}
+        placeholderTextColor={STORY.muted}
+        autoCapitalize={type === 'hashtag' ? 'none' : 'sentences'}
+      />
+      {type === 'location' ? (
+        <>
+          <Text style={styles.fieldLabel}>Location id</Text>
+          <TextInput
+            value={config.b}
+            onChangeText={(b) => onChange({ b })}
+            style={styles.inputSmall}
+            autoCapitalize="none"
+            placeholder="kyoto"
+            placeholderTextColor={STORY.muted}
+          />
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function EditorTool({
+  icon,
+  label,
+  active,
+  onPress,
+}: {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  active?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={styles.editorTool} accessibilityRole="button" accessibilityLabel={label}>
+      <Ionicons name={icon} size={19} color={active ? '#000000' : '#FFFFFF'} />
+      <Text style={[styles.editorToolText, active && styles.editorToolTextActive]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function QuickAction({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={styles.quickAction} accessibilityRole="button" accessibilityLabel={label}>
+      <Ionicons name={icon} size={18} color="#FFFFFF" />
+      <Text style={styles.quickText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: STORY.background },
+  mediaEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  mediaEmptyText: { color: STORY.muted, fontSize: 14 },
+  top: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+  },
+  circle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolRow: { gap: 6, paddingRight: 10 },
+  editorTool: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    minWidth: 58,
+  },
+  editorToolText: { color: '#FFFFFF', fontSize: 10, fontWeight: '600' },
+  editorToolTextActive: { color: '#000000' },
+  musicChip: {
+    position: 'absolute',
+    left: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    maxWidth: '70%',
+  },
+  musicChipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  textLayer: {
+    position: 'absolute',
+    maxWidth: '80%',
+    transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
+  },
+  textSelected: {
+    position: 'absolute',
+    top: -6,
+    left: '-6%',
+    right: '-6%',
+    bottom: -6,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: 'rgba(255,255,255,0.8)',
+    borderRadius: 6,
+  },
+  stickerPreview: {
+    position: 'absolute',
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.5)',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    maxWidth: 230,
+    transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
+  },
+  stickerPreviewText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
+  stickerHandle: {
+    position: 'absolute',
+    right: -7,
+    top: -7,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawLayer: { ...StyleSheet.absoluteFillObject },
+  drawToolbar: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: 20,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  brushDot: { width: 22, height: 22, borderRadius: 11 },
+  brushActive: { borderWidth: 3, borderColor: '#0095F6' },
+  drawChip: {
+    height: 28,
+    minWidth: 28,
+    paddingHorizontal: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  drawChipActive: { backgroundColor: '#FFFFFF' },
+  drawDone: { backgroundColor: '#FFFFFF' },
+  drawChipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  bottom: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 14,
+    gap: 8,
+  },
+  audienceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  audience: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  audienceActive: { backgroundColor: '#FFFFFF' },
+  audienceText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  audienceTextActive: { color: '#000000' },
+  audienceHint: { color: 'rgba(255,255,255,0.7)', fontSize: 11 },
+  quickRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 6 },
+  quickAction: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  quickText: { color: '#FFFFFF', fontSize: 9, fontWeight: '600', textAlign: 'center' },
+  publish: {
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#FFFFFF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: 2,
+  },
+  publishBusy: { opacity: 0.6 },
+  publishText: { color: '#000000', fontSize: 15, fontWeight: '800' },
+  publishHint: { color: 'rgba(255,255,255,0.55)', fontSize: 10, textAlign: 'center' },
+  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
+  sheet: {
+    backgroundColor: STORY.sheet,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingTop: 8,
+    paddingHorizontal: 16,
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#5A5A5A',
+  },
+  sheetContent: { gap: 10, paddingBottom: 6 },
+  sheetTitle: { color: STORY.text, fontSize: 16, fontWeight: '700', textAlign: 'center', paddingVertical: 8 },
+  input: {
+    minHeight: 76,
+    backgroundColor: STORY.input,
+    borderRadius: 10,
+    color: '#FFFFFF',
+    padding: 12,
+    fontSize: 15,
+    textAlignVertical: 'top',
+  },
+  inputSmall: {
+    backgroundColor: STORY.input,
+    borderRadius: 9,
+    color: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  fieldLabel: { color: '#B0B0B0', fontSize: 12, fontWeight: '600' },
+  swatchRow: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
+  swatch: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: '#4A4A4A' },
+  swatchActive: { borderWidth: 3, borderColor: '#FFFFFF' },
+  chipRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  choiceChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 16,
+    backgroundColor: STORY.input,
+  },
+  choiceActive: { backgroundColor: '#FFFFFF' },
+  choiceText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
+  choiceTextActive: { color: '#000000' },
+  emojiChip: { fontSize: 18 },
+  primary: { backgroundColor: STORY.blue, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
+  primaryText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  outline: { borderWidth: 1, borderColor: '#4A4A4A', borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
+  outlineText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+  stickerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' },
+  stickerCell: {
+    width: '31%',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: STORY.input,
+  },
+  stickerEmoji: { fontSize: 22 },
+  stickerName: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  backRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
+  backText: { color: '#FFFFFF', fontSize: 13 },
+  trackRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+  trackIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: STORY.input, alignItems: 'center', justifyContent: 'center' },
+  trackText: { flex: 1 },
+  trackTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+  trackArtist: { color: STORY.muted, fontSize: 12, marginTop: 1 },
+  filterRow: { gap: 12, paddingVertical: 6 },
+  filterCell: { alignItems: 'center', gap: 5 },
+  filterSwatch: { width: 64, height: 64, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  filterName: { color: STORY.muted, fontSize: 11 },
+  filterNameActive: { color: '#FFFFFF', fontWeight: '700' },
+  effectCell: { width: '47%', paddingVertical: 12, borderRadius: 10, backgroundColor: STORY.input, alignItems: 'center' },
+  effectActive: { backgroundColor: '#FFFFFF' },
+  effectText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
+  cancel: { alignItems: 'center', paddingVertical: 12, borderRadius: 10, backgroundColor: STORY.input, marginTop: 8 },
+  cancelText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  personRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 9 },
+  personName: { flex: 1, color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+});

@@ -74,6 +74,20 @@ export type ThemeColors = {
   heartAccent: string;
   replayBadge: string;
   guestBadge: string;
+  /** DM: your own message bubble (Instagram blue). */
+  dmOwnBubble: string;
+  /** DM: text inside your own bubble. */
+  dmOwnText: string;
+  /** DM: the other person's bubble. */
+  dmOtherBubble: string;
+  /** DM: text inside the other person's bubble. */
+  dmOtherText: string;
+  /** DM: composer pill and secondary fills. */
+  dmInput: string;
+  /** DM: green presence dot. */
+  dmOnline: string;
+  /** DM: unread dot and selected check. */
+  dmUnread: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -105,6 +119,13 @@ const LIGHT: ThemeColors = {
   heartAccent: '#FF3040',
   replayBadge: '#737373',
   guestBadge: '#7C3AED',
+  dmOwnBubble: '#3797F0',
+  dmOwnText: '#FFFFFF',
+  dmOtherBubble: '#EFEFEF',
+  dmOtherText: '#000000',
+  dmInput: '#EFEFEF',
+  dmOnline: '#00D400',
+  dmUnread: '#3797F0',
 };
 
 const DARK: ThemeColors = {
@@ -136,6 +157,13 @@ const DARK: ThemeColors = {
   heartAccent: '#FF3040',
   replayBadge: '#737373',
   guestBadge: '#7C3AED',
+  dmOwnBubble: '#3797F0',
+  dmOwnText: '#FFFFFF',
+  dmOtherBubble: '#262626',
+  dmOtherText: '#FFFFFF',
+  dmInput: '#262626',
+  dmOnline: '#00D400',
+  dmUnread: '#3797F0',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';

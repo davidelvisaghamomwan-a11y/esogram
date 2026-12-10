@@ -1,0 +1,168 @@
+/**
+ * Privacy — /settings/privacy
+ *
+ * Deep link: instaclone://settings/privacy
+ *
+ * Private account is stored twice on purpose: `profileStore.setPrivate` draws
+ * the lock on the profile, and `settingsStore` keeps the switch value with the
+ * rest of the settings. Both write PATCH /users/me { is_private }.
+ */
+import { StyleSheet, View } from 'react-native';
+import { useSettingsStore } from '@/store/settingsStore';
+import { useProfileStore } from '@/store/profileStore';
+import { useNotificationStore } from '@/store/notificationStore';
+import {
+  SectionHeader,
+  SettingsGroup,
+  SettingsNote,
+  SettingsRow,
+  SettingsScreen,
+  SettingsToggleRow,
+} from '@/components/settings/ui';
+import { Notice, useNotice } from '@/components/profile/ui';
+import { go } from '@/utils/navigation';
+
+export default function PrivacySettingsScreen() {
+  const me = useProfileStore((state) => state.me);
+  const account = useProfileStore((state) => state.users[state.me]);
+  const setPrivate = useProfileStore((state) => state.setPrivate);
+  const blocked = useProfileStore((state) => state.blocked);
+
+  const settings = useSettingsStore();
+  const updateSetting = useSettingsStore((state) => state.updateSetting);
+  const mutedUsers = useNotificationStore((state) => state.mutedUsers);
+  const { notice, show } = useNotice();
+
+  const togglePrivate = (value: boolean) => {
+    setPrivate(value);
+    updateSetting('privateAccount', value);
+    show(
+      value
+        ? 'Account is private. Follow requests are required and your profile shows a lock.'
+        : 'Account is public. Anyone can see your posts.'
+    );
+  };
+
+  return (
+    <SettingsScreen title="Privacy">
+      <SectionHeader title="Who can see your content" />
+      <SettingsGroup footer="A private account needs follow requests. Your profile shows a lock next to the handle.">
+        <SettingsToggleRow
+          title="Private account"
+          subtitle="Only people you approve can see your posts and stories."
+          icon="lock-closed-outline"
+          value={account?.isPrivate ?? settings.privateAccount}
+          onChange={togglePrivate}
+        />
+        <SettingsRow
+          title="Close friends"
+          subtitle="A smaller list for stories"
+          icon="star-outline"
+          value={`${settings.closeFriends.length}`}
+          onPress={() => go('/settings/close-friends')}
+        />
+        <SettingsRow
+          title="Hide story from"
+          icon="eye-off-outline"
+          value={`${settings.hideStoryFrom.length}`}
+          onPress={() => go('/settings/hide-story')}
+        />
+        <SettingsRow
+          title="Blocked"
+          icon="ban-outline"
+          value={`${blocked.length}`}
+          onPress={() => go('/settings/blocked')}
+        />
+        <SettingsRow
+          title="Restricted accounts"
+          subtitle="Their comments stay hidden until you approve them"
+          icon="alert-circle-outline"
+          value={`${settings.restricted.length}`}
+          onPress={() => go('/settings/restricted')}
+        />
+        <SettingsRow
+          title="Muted accounts"
+          icon="notifications-off-outline"
+          value={`${mutedUsers.length}`}
+          onPress={() => go('/settings/muted')}
+        />
+      </SettingsGroup>
+
+      <SectionHeader title="Activity and re-sharing" />
+      <SettingsGroup>
+        <SettingsToggleRow
+          title="Show activity status"
+          subtitle="Let people see when you were last active."
+          icon="radio-outline"
+          value={settings.activityStatus}
+          onChange={(value) => updateSetting('activityStatus', value)}
+        />
+        <SettingsToggleRow
+          title="Show read receipts"
+          subtitle="Let people see when you read their message."
+          icon="checkmark-done-outline"
+          value={settings.readReceipts}
+          onChange={(value) => updateSetting('readReceipts', value)}
+        />
+        <SettingsToggleRow
+          title="Allow photo remixes"
+          subtitle="Let others remix your photos and reels."
+          icon="repeat-outline"
+          value={settings.allowRemixes}
+          onChange={(value) => updateSetting('allowRemixes', value)}
+        />
+        <SettingsToggleRow
+          title="Allow story sharing"
+          subtitle="Let people share your public story in a message."
+          icon="share-social-outline"
+          value={settings.allowStorySharing}
+          onChange={(value) => updateSetting('allowStorySharing', value)}
+        />
+        <SettingsToggleRow
+          title="Hide like counts"
+          subtitle="Hide the number of likes on your posts."
+          icon="heart-outline"
+          value={settings.hideLikeCounts}
+          onChange={(value) => updateSetting('hideLikeCounts', value)}
+        />
+        <SettingsToggleRow
+          title="Suggest account to others"
+          subtitle="Let Instagram suggest this account to people with similar interests."
+          icon="people-outline"
+          value={settings.suggestAccount}
+          onChange={(value) => updateSetting('suggestAccount', value)}
+        />
+      </SettingsGroup>
+
+      <SectionHeader title="Words to hide" />
+      <SettingsGroup footer="Comments with these words are hidden until you approve them.">
+        <SettingsToggleRow
+          title="Hide offensive comments"
+          subtitle="Filter comments that people often report."
+          icon="shield-outline"
+          value={settings.hideOffensiveComments}
+          onChange={(value) => updateSetting('hideOffensiveComments', value)}
+        />
+        <SettingsRow
+          title="Custom words"
+          subtitle="Add words or phrases to hide."
+          icon="text-outline"
+          value={`${settings.commentKeywords.length}`}
+          onPress={() => go('/settings/comments')}
+        />
+      </SettingsGroup>
+      <SettingsNote text={`Signed in as @${me}. These choices apply to this account, not the device.`} />
+      <SettingsNote
+        text="A private account shows a lock on the profile. People must send a follow request to see your posts."
+        icon="lock-closed-outline"
+      />
+
+      <View style={styles.spacer} />
+      <Notice message={notice} />
+    </SettingsScreen>
+  );
+}
+
+const styles = StyleSheet.create({
+  spacer: { height: 18 },
+});

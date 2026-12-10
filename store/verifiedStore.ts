@@ -1,0 +1,255 @@
+/**
+ * Meta Verified state (Zustand + AsyncStorage).
+ *
+ * One store answers every verification question in the app:
+ *   - `status`        none / pending / approved / rejected
+ *   - `request`       what was sent, and when
+ *   - `subscription`  plan, method, next charge
+ *   - `receipts`      one row per charge, newest first
+ *
+ * The blue tick is `isVerified`, and it is true only while a subscription is
+ * active. Subscribe sets it, cancel clears it, and the profile header reads the
+ * same flag, so the tick appears the moment the payment succeeds.
+ *
+ * The Worker has no verified routes yet (`lib/verifiedApi.ts`), so each action
+ * changes the device state first and then fires the request in the background.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { create } from 'zustand';
+import {
+  nextRenewal,
+  VERIFIED_PRICES,
+  type PaymentMethodId,
+  type VerifiedPlanId,
+  type VerifiedReceipt,
+  type VerifiedRequest,
+  type VerifiedStatus,
+  type VerifiedSubscription,
+} from '@/lib/mockVerified';
+import {
+  cancelVerification,
+  submitVerificationAppeal,
+  submitVerificationRequest,
+  subscribeVerification,
+  updateVerifiedPayment,
+} from '@/lib/verifiedApi';
+import { clearIdDocuments } from '@/lib/verifiedVault';
+import { useProfileStore } from '@/store/profileStore';
+
+const STORAGE_KEY = 'instaclone.verified.v1';
+
+type VerifiedData = {
+  status: VerifiedStatus;
+  request: VerifiedRequest | null;
+  subscription: VerifiedSubscription | null;
+  receipts: VerifiedReceipt[];
+  /** Why the last review said no. Empty for the other statuses. */
+  rejectionReason: string;
+  /** The text sent with an appeal, kept for the record. */
+  appeal: string;
+  isVerified: boolean;
+};
+
+type VerifiedState = VerifiedData & {
+  statusReady: boolean;
+  hydrate: () => Promise<void>;
+  /** POST /verified/request. The device state changes even when offline. */
+  requestVerification: (request: VerifiedRequest) => Promise<{ offline: boolean }>;
+  /** Withdraw a request that is still under review. */
+  cancelRequest: () => void;
+  /** POST /verified/subscribe. Sets the tick at once. */
+  subscribe: (
+    plan: VerifiedPlanId,
+    method: PaymentMethodId,
+    last4?: string
+  ) => Promise<{ offline: boolean }>;
+  /** Update payment: no charge and no new receipt. */
+  updatePayment: (method: PaymentMethodId, last4?: string) => void;
+  /** POST /verified/cancel. Removes the tick. */
+  cancelSubscription: () => void;
+  /** POST /verified/appeal. A rejected request returns to review. */
+  fileAppeal: (text: string) => void;
+  refreshStatus: () => Promise<VerifiedStatus>;
+  reset: () => void;
+};
+
+function defaults(): VerifiedData {
+  return {
+    status: 'none',
+    request: null,
+    subscription: null,
+    receipts: [],
+    rejectionReason: '',
+    appeal: '',
+    isVerified: false,
+  };
+}
+
+function dataOf(state: VerifiedState): VerifiedData {
+  const {
+    statusReady,
+    hydrate,
+    requestVerification,
+    cancelRequest,
+    subscribe,
+    updatePayment,
+    cancelSubscription,
+    fileAppeal,
+    refreshStatus,
+    reset,
+    ...data
+  } = state;
+  return data;
+}
+
+function persist(state: VerifiedState) {
+  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(dataOf(state))).catch(() => {});
+}
+
+/** The profile badge and the feed read the profile user, so keep it in step. */
+function syncProfile(verified: boolean) {
+  const profile = useProfileStore.getState();
+  if (profile.users[profile.me]) profile.updateUser({ isVerified: verified });
+}
+
+function receiptFor(
+  plan: VerifiedPlanId,
+  method: PaymentMethodId,
+  last4?: string
+): VerifiedReceipt {
+  return {
+    id: `rcpt-${Date.now().toString(36)}`,
+    paidAt: new Date().toISOString(),
+    amount: VERIFIED_PRICES[plan],
+    plan,
+    method,
+    last4,
+  };
+}
+
+export const useVerifiedStore = create<VerifiedState>((set, get) => ({
+  ...defaults(),
+  statusReady: false,
+
+  hydrate: async () => {
+    if (get().statusReady) return;
+    let data = defaults();
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<VerifiedData>;
+        data = { ...data, ...saved };
+        // A half-written blob must not claim a badge without a subscription.
+        data.isVerified = Boolean(saved.isVerified && saved.subscription);
+        data.receipts = Array.isArray(saved.receipts) ? saved.receipts : [];
+      }
+    } catch {
+      // A corrupt blob starts unverified.
+    }
+    set({ ...data, statusReady: true });
+    if (data.isVerified) syncProfile(true);
+  },
+
+  requestVerification: async (request) => {
+    const now = new Date().toISOString();
+    const next: VerifiedRequest = { ...request, submittedAt: now, updatedAt: now };
+    set({
+      status: 'pending',
+      request: next,
+      rejectionReason: '',
+      appeal: '',
+      isVerified: false,
+      subscription: null,
+    });
+    persist(get());
+    syncProfile(false);
+    const result = await submitVerificationRequest(next);
+    return { offline: !result.ok && result.offline };
+  },
+
+  cancelRequest: () => {
+    set({ status: 'none', request: null, rejectionReason: '', appeal: '' });
+    persist(get());
+    void clearIdDocuments();
+  },
+
+  subscribe: async (plan, method, last4) => {
+    const now = new Date();
+    const subscription: VerifiedSubscription = {
+      plan,
+      method,
+      last4,
+      startedAt: now.toISOString(),
+      renewsAt: nextRenewal(plan, now),
+      price: VERIFIED_PRICES[plan],
+    };
+    set({
+      status: 'approved',
+      subscription,
+      isVerified: true,
+      rejectionReason: '',
+      appeal: '',
+      receipts: [receiptFor(plan, method, last4), ...get().receipts],
+    });
+    persist(get());
+    // The tick must be on the profile before the toast fades.
+    syncProfile(true);
+    const result = await subscribeVerification(plan, method, last4);
+    return { offline: !result.ok && result.offline };
+  },
+
+  updatePayment: (method, last4) => {
+    const subscription = get().subscription;
+    if (!subscription) return;
+    set({ subscription: { ...subscription, method, last4 } });
+    persist(get());
+    void updateVerifiedPayment(method, last4).catch(() => {});
+  },
+
+  cancelSubscription: () => {
+    set({
+      status: 'none',
+      subscription: null,
+      isVerified: false,
+      request: null,
+      appeal: '',
+    });
+    persist(get());
+    syncProfile(false);
+    void cancelVerification().catch(() => {});
+    void clearIdDocuments();
+  },
+
+  fileAppeal: (text) => {
+    const body = text.trim();
+    if (!body) return;
+    const request = get().request;
+    const now = new Date().toISOString();
+    set({
+      status: 'pending',
+      appeal: body,
+      request: request ? { ...request, updatedAt: now } : request,
+    });
+    persist(get());
+    void submitVerificationAppeal(body).catch(() => {});
+  },
+
+  refreshStatus: async () => {
+    // The mock has no review worker, so the stored status is the answer.
+    return get().status;
+  },
+
+  reset: () => {
+    set({ ...defaults(), statusReady: true });
+    syncProfile(false);
+    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    void clearIdDocuments();
+  },
+}));
+
+if (typeof window !== 'undefined') {
+  void useVerifiedStore.getState().hydrate();
+}
+
+/** Read-only helper for code that is not a component. */
+export const verifiedStore = useVerifiedStore;

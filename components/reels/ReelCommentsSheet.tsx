@@ -1,0 +1,263 @@
+/**
+ * Reel comments.
+ *
+ * The same comments the post sheet shows, in the Reels colours. A name opens a
+ * profile, the heart likes a comment, and Send writes through
+ * `POST /api/reels/:id/comments` (through the store, so it is optimistic).
+ */
+import { Ionicons } from '@expo/vector-icons';
+import {
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useState } from 'react';
+import { useProfileStore } from '@/store/profileStore';
+import { useReelComments, useReelsStore } from '@/store/reelsStore';
+import { formatCount, reelTimeAgo } from '@/lib/reels';
+import { go } from '@/utils/navigation';
+
+type Props = {
+  visible: boolean;
+  reelId: string;
+  totalComments: number;
+  onClose: () => void;
+};
+
+export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: Props) {
+  const insets = useSafeAreaInsets();
+  const me = useProfileStore((state) => state.me);
+  const users = useProfileStore((state) => state.users);
+  const comments = useReelComments(reelId);
+  const addComment = useReelsStore((state) => state.addComment);
+  const commentLikes = useReelsStore((state) => state.commentLikes);
+  const toggleCommentLike = useReelsStore((state) => state.toggleCommentLike);
+  const showToast = useReelsStore((state) => state.showToast);
+
+  const [text, setText] = useState('');
+  const [replyTo, setReplyTo] = useState<string | null>(null);
+
+  const send = () => {
+    const body = text.trim();
+    if (!body) return;
+    addComment(reelId, replyTo ? `@${replyTo} ${body}` : body);
+    setText('');
+    setReplyTo(null);
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.root}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close comments"
+        />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+          <View style={styles.handle} />
+          <View style={styles.header}>
+            <Text style={styles.title}>
+              {comments.length
+                ? `${formatCount(comments.length)} ${comments.length === 1 ? 'comment' : 'comments'}`
+                : 'Comments'}
+            </Text>
+            <Pressable
+              onPress={onClose}
+              style={styles.close}
+              accessibilityRole="button"
+              accessibilityLabel="Close">
+              <Ionicons name="close" size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
+
+          <FlatList
+            data={comments}
+            keyExtractor={(item) => item.id}
+            style={styles.list}
+            keyboardShouldPersistTaps="handled"
+            ListEmptyComponent={
+              <View style={styles.empty}>
+                <Text style={styles.emptyTitle}>No comments yet</Text>
+                <Text style={styles.emptyBody}>Start the conversation.</Text>
+              </View>
+            }
+            renderItem={({ item }) => (
+              <View style={styles.comment}>
+                <Pressable
+                  onPress={() => {
+                    onClose();
+                    go(`/profile/${item.username}`);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${item.username}`}>
+                  <Image
+                    source={{ uri: users[item.username]?.avatar ?? users[me]?.avatar }}
+                    style={styles.avatar}
+                  />
+                </Pressable>
+                <View style={styles.body}>
+                  <Text style={styles.text}>
+                    <Text
+                      style={styles.bold}
+                      suppressHighlighting
+                      onPress={() => {
+                        onClose();
+                        go(`/profile/${item.username}`);
+                      }}>
+                      {item.username}{' '}
+                    </Text>
+                    {item.text}
+                  </Text>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.meta}>{reelTimeAgo(item.createdAt)}</Text>
+                    <Pressable
+                      onPress={() => {
+                        setReplyTo(item.username);
+                        showToast(`Replying to ${item.username}`);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Reply to ${item.username}`}>
+                      <Text style={styles.meta}>Reply</Text>
+                    </Pressable>
+                  </View>
+                </View>
+                <Pressable
+                  onPress={() => toggleCommentLike(item.id)}
+                  style={styles.heart}
+                  accessibilityRole="button"
+                  accessibilityLabel={commentLikes[item.id] ? 'Unlike comment' : 'Like comment'}>
+                  <Ionicons
+                    name={commentLikes[item.id] ? 'heart' : 'heart-outline'}
+                    size={16}
+                    color={commentLikes[item.id] ? '#FF3040' : '#D3D3D3'}
+                  />
+                </Pressable>
+              </View>
+            )}
+            ListFooterComponent={
+              comments.length > 0 && totalComments > comments.length ? (
+                <Text style={styles.footer}>
+                  {formatCount(totalComments - comments.length)} more comments on this reel
+                </Text>
+              ) : null
+            }
+          />
+
+          {replyTo ? (
+            <View style={styles.replyBar}>
+              <Text style={styles.replyText} numberOfLines={1}>
+                Replying to @{replyTo}
+              </Text>
+              <Pressable
+                onPress={() => setReplyTo(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel reply">
+                <Ionicons name="close" size={16} color="#D3D3D3" />
+              </Pressable>
+            </View>
+          ) : null}
+
+          <View style={styles.composer}>
+            <Image source={{ uri: users[me]?.avatar }} style={styles.avatar} />
+            <TextInput
+              value={text}
+              onChangeText={setText}
+              placeholder="Add a comment…"
+              placeholderTextColor="#737373"
+              style={styles.input}
+              onSubmitEditing={send}
+              returnKeyType="send"
+              accessibilityLabel="Comment text"
+            />
+            <Pressable
+              onPress={send}
+              disabled={!text.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="Post comment">
+              <Text style={[styles.send, { color: text.trim() ? '#0095F6' : '#737373' }]}>
+                Post
+              </Text>
+            </Pressable>
+          </View>
+        </KeyboardAvoidingView>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
+  sheet: {
+    maxHeight: '82%',
+    backgroundColor: '#121212',
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: '#262626',
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#3C3C3C',
+    marginTop: 8,
+  },
+  header: { alignItems: 'center', justifyContent: 'center', minHeight: 48 },
+  title: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  close: {
+    position: 'absolute',
+    right: 8,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // Content-sized: a short thread keeps a short sheet.
+  list: { flexGrow: 0, maxHeight: 380 },
+  comment: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 9 },
+  avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#262626' },
+  body: { flex: 1 },
+  text: { color: '#FFFFFF', fontSize: 13, lineHeight: 18 },
+  bold: { fontWeight: '700' },
+  metaRow: { flexDirection: 'row', gap: 14, marginTop: 4 },
+  meta: { color: '#D3D3D3', fontSize: 11 },
+  heart: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  footer: { color: '#737373', fontSize: 12, textAlign: 'center', paddingVertical: 14 },
+  empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },
+  emptyTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  emptyBody: { color: '#D3D3D3', fontSize: 13 },
+  replyBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#262626',
+  },
+  replyText: { flex: 1, color: '#D3D3D3', fontSize: 12 },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#262626',
+  },
+  input: { flex: 1, minHeight: 40, color: '#FFFFFF', fontSize: 14 },
+  send: { fontSize: 14, fontWeight: '700' },
+});
