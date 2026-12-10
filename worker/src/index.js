@@ -1640,7 +1640,7 @@ async function streamApi(env, path, method = 'GET', body) {
   return payload.result;
 }
 
-function liveSessionPayload(row, owner = false) {
+function liveSessionPayload(row, request) {
   return {
     id: row.id,
     title: row.title,
@@ -1650,7 +1650,7 @@ function liveSessionPayload(row, owner = false) {
     ended_at: row.ended_at,
     playback_url: row.playback_hls ?? null,
     playback_whep: row.playback_whep ?? null,
-    creator: { id: row.owner_id, username: row.username ?? null, avatar_url: row.avatar_key ? null : null },
+    creator: { id: row.owner_id, username: row.username ?? null, avatar_url: row.avatar_key ? mediaUrl(request, row.avatar_key) : null },
   };
 }
 
@@ -1664,7 +1664,7 @@ async function listLiveSessions(request, env) {
   const visible = [];
   for (const row of rows) {
     if (await canViewPrivateAccount(env, row.owner_id, viewer.id)) {
-      visible.push(liveSessionPayload(row));
+      visible.push(liveSessionPayload(row, request));
     }
   }
   return json({ live: visible });
@@ -1716,7 +1716,7 @@ async function getLiveSession(request, env, params) {
     await run(env, 'UPDATE live_sessions SET status = ? WHERE id = ?', status, row.id);
   }
   return json({
-    live: { ...liveSessionPayload({ ...row, status }), playback_url: input.playback?.hls ?? row.playback_hls,
+    live: { ...liveSessionPayload({ ...row, status }, request), playback_url: input.playback?.hls ?? row.playback_hls,
       playback_whep: input.webRTCPlayback?.url ?? row.playback_whep },
     ...(row.owner_id === viewer.id ? { publish_url: input.webRTC?.url ?? null } : {}),
   });
