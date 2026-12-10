@@ -165,6 +165,13 @@ export default function ProfileScreen() {
             </Pressable>
           </View>
 
+          {profile.isMe ? (
+            <Pressable onPress={() => router.push('/creator-studio')} accessibilityRole="button"
+              style={[styles.button, { marginTop: 10, backgroundColor: theme.surface, borderColor: theme.accent }]}>
+              <Text style={[styles.buttonLabel, { color: theme.accent }]}>📊  Creator Studio</Text>
+            </Pressable>
+          ) : null}
+
           {profile.isMe && profile.email?.toLowerCase() === 'davidelvisaghamomwan@gmail.com' ? (
             <Pressable
               onPress={() => router.push('/moderator')}
