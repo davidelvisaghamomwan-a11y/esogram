@@ -59,6 +59,13 @@ function decide(nudityObjects) {
   };
 }
 
+export function classifySightengineResult(result) {
+  const nudityObjects = collectNudity(result);
+  if (!nudityObjects.length) return { decision: 'approved', category: 'none', score: 0, scores: {}, evidence: { frame_count: 0 } };
+  const policy = decide(nudityObjects);
+  return { ...policy, evidence: { nudity: policy.scores, frame_count: nudityObjects.length } };
+}
+
 export async function scanMediaWithSightengine(env, { bytes, mimeType, fileName }) {
   const apiUser = String(env.SIGHTENGINE_API_USER ?? '').trim();
   const apiSecret = String(env.SIGHTENGINE_API_SECRET ?? '').trim();
@@ -88,11 +95,7 @@ export async function scanMediaWithSightengine(env, { bytes, mimeType, fileName 
     throw new Error('Sightengine could not complete the moderation scan');
   }
 
-  const nudityObjects = collectNudity(result);
-  if (!nudityObjects.length) {
-    throw new Error('Sightengine returned no usable nudity classification');
-  }
-  const policy = decide(nudityObjects);
+  const policy = classifySightengineResult(result);
   return {
     enabled: true,
     provider: 'sightengine',
