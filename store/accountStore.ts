@@ -13,7 +13,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { SEED_ACCOUNTS, MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
+import { MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
 import {
   deleteAccountToken,
   ensureAccountToken,
