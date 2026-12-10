@@ -11,7 +11,7 @@ export default function AccountDisabledScreen() {
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
   const load = useCallback(async () => {
     setLoading(true);
-    try { setStatus(await fetchAccountStatus()); setError(''); }
+    try { const next = await fetchAccountStatus(); setStatus(next); setError(''); if (!next.disabled) router.replace('/home'); }
     catch (e: any) { setError(e?.message || 'Could not load account status.'); }
     finally { setLoading(false); }
   }, []);
