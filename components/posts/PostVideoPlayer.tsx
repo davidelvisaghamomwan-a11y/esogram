@@ -6,6 +6,8 @@ import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
 import { toImageSource, type MediaSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
+import { getAudiusStreamUrl } from '@/lib/audius';
+import type { PostAudio } from '@/lib/feed';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -13,6 +15,7 @@ type Props = {
   source: VideoSource;
   /** Still frame shown before the first video frame is ready. */
   poster?: MediaSource | null;
+  audio?: PostAudio;
   /** Width of the media column; the height keeps the video's own ratio. */
   width: number;
   height: number;
@@ -29,6 +32,7 @@ type Props = {
 export function PostVideoPlayer({
   source,
   poster,
+  audio,
   width,
   height,
   active,
@@ -40,6 +44,8 @@ export function PostVideoPlayer({
     instance.loop = true;
     instance.muted = true;
   });
+  const audioPlayer = useVideoPlayer(null, (instance) => { instance.muted = false; });
+  const [audioReady, setAudioReady] = useState(false);
   const [muted, setMuted] = useState(true);
   const [pausedByUser, setPausedByUser] = useState(false);
   const lastTap = useRef(0);
@@ -52,9 +58,31 @@ export function PostVideoPlayer({
   }, [muted, player]);
 
   useEffect(() => {
-    if (active && !pausedByUser) player.play();
-    else player.pause();
-  }, [active, pausedByUser, player]);
+    let cancelled = false;
+    audioPlayer.pause();
+    setAudioReady(false);
+    if (!audio?.id) return () => { cancelled = true; };
+    try {
+      audioPlayer.replace({ uri: getAudiusStreamUrl(audio.id) });
+      if (!cancelled) setAudioReady(true);
+    } catch {
+      // A missing/unavailable soundtrack must never prevent the video itself from playing.
+    }
+    return () => {
+      cancelled = true;
+      audioPlayer.pause();
+    };
+  }, [audio?.id, audioPlayer]);
+
+  useEffect(() => {
+    if (active && !pausedByUser) {
+      player.play();
+      if (audioReady) audioPlayer.play();
+    } else {
+      player.pause();
+      audioPlayer.pause();
+    }
+  }, [active, pausedByUser, player, audioPlayer, audioReady]);
 
   const handlePress = () => {
     const now = Date.now();
