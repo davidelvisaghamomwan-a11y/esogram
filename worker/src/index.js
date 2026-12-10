@@ -72,6 +72,15 @@ async function run(env, sql, ...args) {
 /* -------------------------------------------------------------------------- */
 
 const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ad_events (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('IMPRESSION','CLICK','HIDE','REPORT')), placement TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_events_ad ON ad_events(ad_id, event_type, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ad_reports (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL, UNIQUE(ad_id,user_id))`,
+  `CREATE TABLE IF NOT EXISTS boost_campaigns (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL, daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS growth_audit (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS translation_cache (cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL, translated_text TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -3213,7 +3222,152 @@ async function enforceTwoFactor(request, env, claims, user) {
   throw new HttpError(403, 'two_factor_required', 'Enter your two-factor code');
 }
 
+
+// Growth systems — ads, boosts, event accounting and text translation.
+function safeHttpUrl(value) {
+  try { const u = new URL(String(value)); return u.protocol === 'https:' && u.username === '' && u.password === ''; }
+  catch { return false; }
+}
+function growthId(prefix) { return prefix + '_' + crypto.randomUUID().replaceAll('-', ''); }
+async function growthAudit(env, actorId, action, entityType, entityId, metadata = {}) {
+  await run(env, 'INSERT INTO growth_audit (id,actor_id,action,entity_type,entity_id,metadata_json,created_at) VALUES (?,?,?,?,?,?,?)',
+    growthId('ga'), actorId, action, entityType, entityId, JSON.stringify(metadata), now());
+}
+async function createAd(request, env) {
+  const user = await requireUser(request, env);
+  const b = await request.json().catch(() => ({}));
+  const title = String(b.title ?? '').trim().slice(0, 100);
+  const mediaUrl = String(b.mediaUrl ?? '').trim();
+  const ctaUrl = String(b.ctaUrl ?? '').trim();
+  const description = String(b.description ?? '').trim().slice(0, 2000) || null;
+  const budgetCents = Number(b.budgetCents), bidCents = Number(b.bidCents);
+  const placements = ['FEED','REELS','STORY','EXPLORE'];
+  const ctas = ['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'];
+  if (!title || !safeHttpUrl(mediaUrl) || !safeHttpUrl(ctaUrl)) throw new HttpError(400,'invalid_ad','A title and valid HTTPS media and destination URLs are required');
+  if (!Number.isSafeInteger(budgetCents) || budgetCents < 100 || budgetCents > 100000000 || !Number.isSafeInteger(bidCents) || bidCents < 1) throw new HttpError(400,'invalid_budget','Budget or bid is outside the allowed range');
+  if (!['IMAGE','VIDEO'].includes(b.mediaType) || !ctas.includes(b.ctaType) || !placements.includes(b.placement) || !['CPM','CPC'].includes(b.pricing)) throw new HttpError(400,'invalid_ad_options','Unsupported media, CTA, placement or pricing option');
+  const id = growthId('ad');
+  const audience = b.targetAudience && typeof b.targetAudience === 'object' && !Array.isArray(b.targetAudience) ? b.targetAudience : {};
+  const ageMin = Number(audience.ageMin ?? 18), ageMax = Number(audience.ageMax ?? 65);
+  if (!Number.isInteger(ageMin) || !Number.isInteger(ageMax) || ageMin < 18 || ageMax > 100 || ageMin > ageMax) throw new HttpError(400,'invalid_audience','Audience age range must be valid and 18+');
+  await run(env, 'INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id,user.id,title,description,mediaUrl,b.mediaType,b.ctaType,ctaUrl,JSON.stringify({...audience,ageMin,ageMax}),budgetCents,bidCents,b.pricing,b.placement,'PENDING_REVIEW',now(),now());
+  await growthAudit(env,user.id,'AD_SUBMITTED','AD',id,{placement:b.placement,budgetCents});
+  return json({ad:{id,status:'PENDING_REVIEW',title,placement:b.placement,budgetCents}},201);
+}
+async function listMyAds(request, env) {
+  const user=await requireUser(request,env);
+  const rows=await all(env,'SELECT id,title,description,media_url,media_type,cta_type,cta_url,budget_cents,spent_cents,bid_cents,pricing,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at FROM ads WHERE advertiser_id=? ORDER BY created_at DESC LIMIT 100',user.id);
+  return json({ads:rows});
+}
+async function adEvent(request,env,params,eventType) {
+  const user=await requireUser(request,env), id=params.id;
+  const ad=await one(env,'SELECT id,status,placement,budget_cents,spent_cents FROM ads WHERE id=?',id);
+  if(!ad || ad.status!=='ACTIVE') throw new HttpError(404,'ad_unavailable','This ad is not available');
+  const body=await request.json().catch(()=>({}));
+  const key=String(body.idempotencyKey ?? request.headers.get('idempotency-key') ?? '').trim();
+  if(!/^[A-Za-z0-9._:-]{12,128}$/.test(key)) throw new HttpError(400,'idempotency_required','A unique idempotency key is required');
+  const placement=String(body.placement ?? ad.placement);
+  if(placement!==ad.placement) throw new HttpError(400,'placement_mismatch','Ad placement does not match');
+  const existing=await one(env,'SELECT id FROM ad_events WHERE idempotency_key=?',key);
+  if(existing) return json({recorded:true,duplicate:true});
+  const eventId=growthId('evt');
+  const cost=eventType==='IMPRESSION'? (await one(env,'SELECT pricing,bid_cents FROM ads WHERE id=?',id)) : null;
+  const charge=eventType==='IMPRESSION' && cost?.pricing==='CPM' ? Math.max(1,Math.ceil(Number(cost.bid_cents)/1000)) : 0;
+  if(eventType==='CLICK' && (await one(env,'SELECT pricing,bid_cents FROM ads WHERE id=?',id))?.pricing==='CPC') {
+    const row=await one(env,'SELECT bid_cents FROM ads WHERE id=?',id);
+    // CPC click accounting is recorded; spend is capped by the campaign budget.
+    const cents=Number(row?.bid_cents??0);
+    const spent=Number(ad.spent_cents??0);
+    if(spent+cents>Number(ad.budget_cents)) throw new HttpError(409,'budget_exhausted','Campaign budget has been reached');
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO ad_events (id,ad_id,user_id,event_type,placement,idempotency_key,created_at) VALUES (?,?,?,?,?,?,?)').bind(eventId,id,user.id,eventType,placement,key,now()),
+      env.DB.prepare('UPDATE ads SET clicks=clicks+1,spent_cents=spent_cents+?,updated_at=? WHERE id=? AND spent_cents+?<=budget_cents').bind(cents,now(),id,cents)
+    ]);
+    await growthAudit(env,user.id,'AD_CLICK','AD',id,{cents});
+    return json({recorded:true});
+  }
+  if(charge>0 && Number(ad.spent_cents)+charge>Number(ad.budget_cents)) throw new HttpError(409,'budget_exhausted','Campaign budget has been reached');
+  const statements=[env.DB.prepare('INSERT INTO ad_events (id,ad_id,user_id,event_type,placement,idempotency_key,created_at) VALUES (?,?,?,?,?,?,?)').bind(eventId,id,user.id,eventType,placement,key,now())];
+  if(eventType==='IMPRESSION') statements.push(env.DB.prepare('UPDATE ads SET impressions=impressions+1,spent_cents=spent_cents+?,updated_at=? WHERE id=? AND spent_cents+?<=budget_cents').bind(charge,now(),id,charge));
+  else if(eventType==='CLICK') statements.push(env.DB.prepare('UPDATE ads SET clicks=clicks+1,updated_at=? WHERE id=?').bind(now(),id));
+  else statements.push(env.DB.prepare('SELECT 1'));
+  await env.DB.batch(statements);
+  await growthAudit(env,user.id,'AD_'+eventType,'AD',id,{placement,charge});
+  return json({recorded:true,chargeCents:charge});
+}
+async function reportAd(request,env,params) {
+  const user=await requireUser(request,env), b=await request.json().catch(()=>({}));
+  const reasons=['IRRELEVANT','OFFENSIVE','SPAM','MISLEADING'];
+  if(!reasons.includes(b.reason)) throw new HttpError(400,'invalid_reason','Choose a valid report reason');
+  const ad=await one(env,'SELECT id FROM ads WHERE id=?',params.id);
+  if(!ad) throw new HttpError(404,'ad_not_found','Ad not found');
+  await run(env,'INSERT OR IGNORE INTO ad_reports (id,ad_id,user_id,reason,details,created_at) VALUES (?,?,?,?,?,?)',growthId('adr'),params.id,user.id,b.reason,String(b.details??'').slice(0,500),now());
+  await growthAudit(env,user.id,'AD_REPORTED','AD',params.id,{reason:b.reason});
+  return json({reported:true});
+}
+async function hideAd(request,env,params) {
+  const user=await requireUser(request,env), b=await request.json().catch(()=>({}));
+  const key=String(b.idempotencyKey??'').trim();
+  if(!/^[A-Za-z0-9._:-]{12,128}$/.test(key)) throw new HttpError(400,'idempotency_required','A unique idempotency key is required');
+  await run(env,'INSERT OR IGNORE INTO ad_events (id,ad_id,user_id,event_type,placement,idempotency_key,created_at) SELECT ?,id,?,?,placement,?,? FROM ads WHERE id=?',
+    growthId('evt'),params.id,user.id,'HIDE',key,now(),params.id);
+  return json({hidden:true});
+}
+async function createBoost(request,env) {
+  const user=await requireUser(request,env), b=await request.json().catch(()=>({}));
+  const postId=String(b.postId??'').trim(), goal=String(b.goal??'PROFILE_VISITS');
+  const dailyBudget=Number(b.dailyBudgetCents), days=Number(b.days??7);
+  if(!postId || !['PROFILE_VISITS','WEBSITE_CLICKS','MESSAGES'].includes(goal) || !Number.isSafeInteger(dailyBudget) || dailyBudget<200 || dailyBudget>10000000 || !Number.isInteger(days) || days<1 || days>30) throw new HttpError(400,'invalid_boost','Boost goal, daily budget or duration is invalid');
+  const post=await one(env,'SELECT id,image_key,media_type,caption FROM posts WHERE id=? AND user_id=? AND deleted_at IS NULL',postId,user.id);
+  if(!post) throw new HttpError(404,'post_not_found','Only your own published post can be boosted');
+  const adId=growthId('ad'), boostId=growthId('boost');
+  const mediaUrl=new URL('/media/'+post.image_key, new URL(request.url).origin).toString();
+  const budgetCents=dailyBudget*days;
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .bind(adId,user.id,'Promoted post',post.caption??null,mediaUrl,String(post.media_type).toLowerCase()==='video'?'VIDEO':'IMAGE',goal==='WEBSITE_CLICKS'?'LEARN_MORE':goal==='MESSAGES'?'SIGN_UP':'WATCH_MORE',new URL('/profile/'+encodeURIComponent(user.username),new URL(request.url).origin).toString(),'{}',budgetCents,10,'CPM','FEED','PENDING_REVIEW',now(),now()),
+    env.DB.prepare('INSERT INTO boost_campaigns (id,ad_id,owner_id,goal,daily_budget_cents,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(boostId,adId,user.id,goal,dailyBudget,'PENDING_REVIEW',now()),
+  ]);
+  await growthAudit(env,user.id,'BOOST_SUBMITTED','BOOST',boostId,{postId,dailyBudgetCents:dailyBudget,days});
+  return json({boost:{id:boostId,adId,status:'PENDING_REVIEW',dailyBudgetCents:dailyBudget,totalBudgetCents:budgetCents}},201);
+}
+async function translateText(request,env) {
+  const user=await requireUser(request,env), b=await request.json().catch(()=>({}));
+  const textValue=String(b.text??'').trim(), target=String(b.targetLanguage??'').trim().toLowerCase(), source=String(b.sourceLanguage??'auto').trim().toLowerCase();
+  if(!textValue || textValue.length>5000 || !/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(target) || (source!=='auto'&&!/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(source))) throw new HttpError(400,'invalid_translation','Text (up to 5000 characters) and valid language codes are required');
+  const cacheKey=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source+'|'+target+'|'+textValue)).then(x=>[...new Uint8Array(x)].map(v=>v.toString(16).padStart(2,'0')).join(''));
+  const cached=await one(env,'SELECT translated_text FROM translation_cache WHERE cache_key=?',cacheKey);
+  if(cached) return json({translatedText:cached.translated_text,sourceLanguage:source,targetLanguage:target,cached:true});
+  if(!env.GOOGLE_TRANSLATE_API_KEY) throw new HttpError(503,'translation_unconfigured','Translation provider is not configured');
+  const response=await fetch('https://translation.googleapis.com/language/translate/v2?key='+encodeURIComponent(env.GOOGLE_TRANSLATE_API_KEY),{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({q:textValue,source:source==='auto'?undefined:source,target,format:'text'})
+  });
+  const result=await response.json().catch(()=>null);
+  const translated=result?.data?.translations?.[0]?.translatedText;
+  if(!response.ok || !translated) throw new HttpError(502,'translation_failed','Translation provider could not complete this request');
+  await run(env,'INSERT OR REPLACE INTO translation_cache (cache_key,source_language,target_language,translated_text,created_at) VALUES (?,?,?,?,?)',cacheKey,source,target,translated,now());
+  return json({translatedText:translated,sourceLanguage:result.data.translations[0].detectedSourceLanguage??source,targetLanguage:target,cached:false});
+}
+async function listAdInsights(request,env,params) {
+  const user=await requireUser(request,env);
+  const ad=await one(env,'SELECT id,title,status,budget_cents,spent_cents,impressions,clicks,created_at FROM ads WHERE id=? AND advertiser_id=?',params.id,user.id);
+  if(!ad) throw new HttpError(404,'ad_not_found','Campaign not found');
+  const events=await all(env,'SELECT event_type,COUNT(*) AS total FROM ad_events WHERE ad_id=? GROUP BY event_type',params.id);
+  return json({ad,events,ctr:ad.impressions?Number(ad.clicks)/Number(ad.impressions):0,remainingCents:Math.max(0,Number(ad.budget_cents)-Number(ad.spent_cents))});
+}
+
 const ROUTES = [
+  ['POST', /^\/api\/ads$/, createAd],
+  ['GET', /^\/api\/ads$/, listMyAds],
+  ['POST', /^\/api\/ads\/(?<id>[^/]+)\/impression$/, (r,e,p)=>adEvent(r,e,p,'IMPRESSION')],
+  ['POST', /^\/api\/ads\/(?<id>[^/]+)\/click$/, (r,e,p)=>adEvent(r,e,p,'CLICK')],
+  ['POST', /^\/api\/ads\/(?<id>[^/]+)\/hide$/, hideAd],
+  ['POST', /^\/api\/ads\/(?<id>[^/]+)\/report$/, reportAd],
+  ['GET', /^\/api\/ads\/(?<id>[^/]+)\/insights$/, listAdInsights],
+  ['POST', /^\/api\/boosts$/, createBoost],
+  ['POST', /^\/api\/translate$/, translateText],
+
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
   ['GET', /^\/api\/creator\/payouts\/return$/, creatorPayoutReturn],
