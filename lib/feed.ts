@@ -68,7 +68,7 @@ export type PostMediaItem = {
   altText?: string;
 };
 
-export type PostAudio = { id: string; name: string; artist: string };
+export type PostAudio = { id: string; name: string; artist: string; artworkUrl?: string | null };
 
 /** An author can carry the blue check; plain feed users do not. */
 export type FeedAuthor = FeedUser & { isVerified?: boolean };
