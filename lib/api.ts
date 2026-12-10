@@ -199,7 +199,12 @@ export async function signInWithFacebookAccessToken(
 export async function signIn(email: string, password: string): Promise<UserProfile> {
   const instance = authInstance();
   try {
-    await signInWithEmailAndPassword(instance, email.trim(), password);
+    const credential = await signInWithEmailAndPassword(instance, email.trim(), password);
+    const authenticatedEmail = credential.user.email?.trim().toLowerCase() ?? '';
+    if (authenticatedEmail !== email.trim().toLowerCase()) {
+      await firebaseSignOut(instance).catch(() => {});
+      throw new ApiError('The signed-in email does not match the email you entered. Please sign out and try again.', 403, 'identity_mismatch');
+    }
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
     if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
