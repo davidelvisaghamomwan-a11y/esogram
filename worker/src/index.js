@@ -1203,10 +1203,14 @@ async function saveAiModerationItem(env, input) {
     if (existing) return existing.id;
   }
   const id = crypto.randomUUID(), createdAt = now();
-  await run(env, 'INSERT INTO ai_moderation_items (id,user_id,content_type,content_id,media_key,preview_key,media_type,status,category,score,provider,provider_request_id,evidence_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+  await run(env, 'INSERT OR IGNORE INTO ai_moderation_items (id,user_id,content_type,content_id,media_key,preview_key,media_type,status,category,score,provider,provider_request_id,evidence_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     id, input.userId, input.contentType, input.contentId, input.mediaKey, input.previewKey || input.mediaKey,
     input.mediaType, result.decision, result.category, Number(result.score ?? 0), result.provider || 'sightengine',
     result.provider_request_id || null, JSON.stringify(result.evidence ?? {}), createdAt);
+  if (result.provider_request_id) {
+    const stored = await one(env, 'SELECT id FROM ai_moderation_items WHERE provider_request_id=?', result.provider_request_id);
+    if (stored && stored.id !== id) return stored.id;
+  }
   try {
     const recipients = await all(env, 'SELECT id FROM users WHERE lower(email)=? UNION SELECT u.id FROM platform_moderators m JOIN users u ON lower(u.email)=lower(m.email)', ADMIN_EMAIL);
     for (const recipient of recipients) await run(env, 'INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at,read_at) VALUES (?,?,?,?,?,?,NULL)',
