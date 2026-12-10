@@ -68,6 +68,12 @@ export type ThemeColors = {
   google: string;
   /** Facebook brand blue, the same in both themes. */
   facebook: string;
+  giftAccent: string;
+  giftSurface: string;
+  giftText: string;
+  heartAccent: string;
+  replayBadge: string;
+  guestBadge: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -93,6 +99,12 @@ const LIGHT: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#385185',
+  giftAccent: '#D69A00',
+  giftSurface: '#7A4A00',
+  giftText: '#FFE7A0',
+  heartAccent: '#FF3040',
+  replayBadge: '#737373',
+  guestBadge: '#7C3AED',
 };
 
 const DARK: ThemeColors = {
@@ -118,6 +130,12 @@ const DARK: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#5C7BAF',
+  giftAccent: '#FFC107',
+  giftSurface: '#5C3900',
+  giftText: '#FFE7A0',
+  heartAccent: '#FF3040',
+  replayBadge: '#737373',
+  guestBadge: '#7C3AED',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';
