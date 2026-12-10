@@ -69,7 +69,7 @@ async function run(env, sql, ...args) {
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
-  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -103,6 +103,11 @@ async function ensureSchema(env) {
   // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
   // Video posts store a poster frame next to the video; older rows have none.
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN poster_key TEXT').run().catch(() => {});
+  // Optional Audius soundtrack metadata; old posts remain unchanged.
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_track_id TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_title TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artist TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT').run().catch(() => {});
   // Do not swallow this migration error; it must be visible if legacy data
   // already contains case-only duplicates rather than silently weakening it.
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username))').run();
@@ -340,7 +345,7 @@ async function profilePayload(request, env, userId, viewerId) {
 
 const POST_SELECT = `
   SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.poster_key, p.media_type,
-         p.caption, p.tags, p.created_at,
+         p.caption, p.tags, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
@@ -407,6 +412,7 @@ async function mapPosts(request, env, rows, viewerId) {
     media_type: row.media_type ?? 'image',
     caption: row.caption ?? '',
     tags: row.tags ?? '',
+    audio: row.audio_track_id ? { id: row.audio_track_id, name: row.audio_title ?? '', artist: row.audio_artist ?? '', artwork_url: row.audio_artwork_url ?? null } : null,
     created_at: row.created_at,
     like_count: Number(row.like_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
@@ -571,9 +577,115 @@ async function health(_request, env) {
       db: Boolean(env.DB),
       files: Boolean(env.FILES),
       firebase_project: Boolean(env.FIREBASE_PROJECT_ID),
+      audius_api_key: Boolean(env.AUDIUS_API_KEY),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
     },
   });
+}
+
+const AUDIUS_API_BASE = 'https://api.audius.co/v1';
+
+/** Calls Audius from the Worker so the API key never reaches the app bundle. */
+async function audiusRequest(env, pathname, params = {}) {
+  if (!env.AUDIUS_API_KEY) {
+    throw new HttpError(503, 'music_not_configured', 'Audius music is not configured on the server');
+  }
+  const url = new URL(`${AUDIUS_API_BASE}${pathname}`);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+  }
+  let response;
+  try {
+    response = await fetch(url.toString(), {
+      headers: { Accept: 'application/json', 'x-api-key': env.AUDIUS_API_KEY },
+    });
+  } catch {
+    throw new HttpError(502, 'music_unavailable', 'Audius could not be reached');
+  }
+  if (response.status === 429) throw new HttpError(429, 'music_rate_limited', 'Audius is busy. Try again shortly.');
+  if (!response.ok) throw new HttpError(502, 'music_upstream_error', 'Audius could not complete the music request');
+  const payload = await response.json().catch(() => null);
+  if (!payload || payload.data === undefined) {
+    throw new HttpError(502, 'music_invalid_response', 'Audius returned an invalid response');
+  }
+  return payload.data;
+}
+
+function mapAudiusTrack(track) {
+  const artwork = track.artwork ?? {};
+  return {
+    id: String(track.id),
+    name: String(track.title ?? 'Untitled'),
+    artist: String(track.user?.name ?? track.user?.handle ?? 'Unknown artist'),
+    artworkUrl: artwork['480x480'] ?? artwork['150x150'] ?? artwork['1000x1000'] ?? null,
+    duration: Number(track.duration ?? 0),
+  };
+}
+
+async function musicTrending(request, env) {
+  const url = new URL(request.url);
+  const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
+  const data = await audiusRequest(env, '/tracks/trending', { limit });
+  return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
+}
+
+async function musicTrackSearch(request, env) {
+  const url = new URL(request.url);
+  const query = String(url.searchParams.get('q') ?? '').trim().slice(0, 120);
+  if (!query) return json({ tracks: [] });
+  const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
+  const data = await audiusRequest(env, '/tracks/search', { query, limit });
+  return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
+}
+
+async function musicArtistSearch(request, env) {
+  const url = new URL(request.url);
+  const query = String(url.searchParams.get('q') ?? '').trim().slice(0, 120);
+  if (!query) return json({ artists: [] });
+  const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 20), 30));
+  const data = await audiusRequest(env, '/users/search', { query, limit });
+  return json({
+    artists: (Array.isArray(data) ? data : []).map((artist) => ({
+      id: String(artist.id),
+      name: String(artist.name ?? artist.handle ?? 'Unknown artist'),
+      handle: String(artist.handle ?? ''),
+      artworkUrl: artist.profile_picture?.['150x150'] ?? artist.profile_picture?.['480x480'] ?? null,
+    })),
+  });
+}
+
+/** Stream bytes (including Range requests) through the Worker without exposing the API key. */
+async function musicTrackStream(request, env, params) {
+  if (!env.AUDIUS_API_KEY) {
+    throw new HttpError(503, 'music_not_configured', 'Audius music is not configured on the server');
+  }
+  const trackId = String(params.id ?? '');
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
+    throw new HttpError(400, 'invalid_track', 'Invalid Audius track ID');
+  }
+  const url = `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(trackId)}/stream`;
+  const headers = { 'x-api-key': env.AUDIUS_API_KEY };
+  const range = request.headers.get('range');
+  if (range) headers.Range = range;
+  let upstream;
+  try {
+    upstream = await fetch(url, { headers, redirect: 'follow' });
+  } catch {
+    throw new HttpError(502, 'music_stream_failed', 'Could not connect to the music stream');
+  }
+  if (!upstream.ok) {
+    if (upstream.status === 404) throw new HttpError(404, 'track_unavailable', 'This track is no longer available');
+    throw new HttpError(502, 'music_stream_failed', 'Audius could not stream this track');
+  }
+  const responseHeaders = new Headers(CORS);
+  responseHeaders.set('content-type', upstream.headers.get('content-type') ?? 'audio/mpeg');
+  responseHeaders.set('accept-ranges', upstream.headers.get('accept-ranges') ?? 'bytes');
+  responseHeaders.set('cache-control', 'public, max-age=3600');
+  for (const name of ['content-length', 'content-range', 'etag', 'last-modified']) {
+    const value = upstream.headers.get(name);
+    if (value) responseHeaders.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -1001,10 +1113,21 @@ async function createPost(request, env) {
   } else if (mediaType === 'video') {
     throw new HttpError(400, 'missing_poster', 'A video post needs a poster frame');
   }
+  const audio = mediaType === 'video' && body.audio && typeof body.audio === 'object' ? body.audio : null;
+  const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
+  const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
+  const audioArtist = audioTrackId ? String(audio?.artist ?? '').trim().slice(0, 160) : null;
+  let audioArtworkUrl = null;
+  if (audioTrackId && audio?.artworkUrl) {
+    try {
+      const artwork = new URL(String(audio.artworkUrl));
+      if (artwork.protocol === 'https:') audioArtworkUrl = artwork.toString().slice(0, 2048);
+    } catch { /* Ignore malformed artwork URLs; the soundtrack itself remains usable. */ }
+  }
   const id = crypto.randomUUID();
   await run(
     env,
-    'INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, tags, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    'INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
     id,
     user.id,
     imageKey,
@@ -1012,6 +1135,10 @@ async function createPost(request, env) {
     mediaType,
     String(body.caption ?? '').slice(0, 2200),
     Array.isArray(body.tags) ? body.tags.join(',') : String(body.tags ?? ''),
+    audioTrackId,
+    audioTitle,
+    audioArtist,
+    audioArtworkUrl,
     now()
   );
   return json(await postPayload(request, env, id, user.id), 201);
@@ -1474,6 +1601,10 @@ async function savePushToken(request, env) {
 
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
+  ['GET', /^\/api\/music\/trending$/, musicTrending],
+  ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
+  ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
+  ['GET', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
   ['GET', /^\/api\/auth\/username-available$/, usernameAvailability],
   ['POST', /^\/api\/auth\/register$/, register],
   ['POST', /^\/api\/auth\/link$/, linkAccount],
