@@ -85,6 +85,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_comments (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments (live_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_viewers (live_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, PRIMARY KEY (live_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS live_stats (live_id TEXT PRIMARY KEY, peak_viewers INTEGER NOT NULL DEFAULT 0, total_viewers INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers (live_id, last_seen_at)`,
   `CREATE TABLE IF NOT EXISTS live_hearts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_hearts_live ON live_hearts (live_id, created_at DESC)`,
@@ -1814,6 +1815,10 @@ async function joinLiveSession(request, env, params) {
   const count = await one(env,
     'SELECT COUNT(*) AS count FROM live_viewers WHERE live_id = ? AND last_seen_at >= ?',
     live.id, new Date(Date.now() - 45000).toISOString());
+  const total = await one(env, 'SELECT COUNT(DISTINCT user_id) AS count FROM live_viewers WHERE live_id = ?', live.id);
+  await run(env, 'INSERT OR IGNORE INTO live_stats (live_id, peak_viewers, total_viewers) VALUES (?, 0, 0)', live.id);
+  await run(env, 'UPDATE live_stats SET peak_viewers = MAX(peak_viewers, ?), total_viewers = ? WHERE live_id = ?',
+    Number(count?.count ?? 0), Number(total?.count ?? 0), live.id);
   return json({ joined: true, viewer_count: Number(count?.count ?? 0) });
 }
 
@@ -1842,11 +1847,12 @@ async function endLiveSession(request, env, params) {
       one(env, 'SELECT COUNT(*) AS count, COALESCE(SUM(coins), 0) AS coins FROM live_gifts WHERE live_id = ?', row.id),
     ]);
     const duration = Math.max(0, Math.floor((new Date(endedAt).getTime() - new Date(row.created_at).getTime()) / 1000));
+    const stats = await one(env, 'SELECT peak_viewers, total_viewers FROM live_stats WHERE live_id = ?', row.id);
     await run(env, `INSERT OR REPLACE INTO live_history
       (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      crypto.randomUUID(), row.id, row.owner_id, row.title, duration, Number(viewers?.count ?? 0),
-      0, Number(comments?.count ?? 0), Number(gifts?.count ?? 0), Number(gifts?.coins ?? 0), endedAt);
+      crypto.randomUUID(), row.id, row.owner_id, row.title, duration, Number(stats?.total_viewers ?? viewers?.count ?? 0),
+      Number(stats?.peak_viewers ?? 0), Number(comments?.count ?? 0), Number(gifts?.count ?? 0), Number(gifts?.coins ?? 0), endedAt);
   }
   return json({ ended: true, id: row.id });
 }
