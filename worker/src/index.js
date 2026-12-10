@@ -2085,7 +2085,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/invites$/, inviteLiveGuest],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/invites$/, listLiveInvites],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/moderation\/blocked$/, listLiveBlockedUsers],
-  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/moderation\\/log$/, listLiveModerationLog],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/moderation\/log$/, listLiveModerationLog],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/invites\/(?<inviteId>[^/]+)$/, respondLiveGuestInvite],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/report$/, reportLive],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/replay$/, getLiveReplay],
