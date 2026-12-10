@@ -37,6 +37,7 @@ import {
   fetchSessionUser,
   fetchLiveSessions,
   setFollowing,
+  submitPlatformReport,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved, toImageSource } from '@/lib/feed';
 
@@ -241,8 +242,29 @@ const Home = () => {
     [router]
   );
   const handleReport = useCallback(
-    () => showNote(t.home.reported),
-    [showNote, t.home.reported]
+    (post) => {
+      const reasons = ['spam', 'harassment', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'self_harm', 'other'];
+      Alert.alert('Report post', 'Why are you reporting this post?', [
+        ...reasons.map((reason) => ({
+          text: reason.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase()),
+          onPress: async () => {
+            try {
+              await submitPlatformReport({
+                content_type: post.media?.some((item) => item.type === 'video') ? 'reel' : 'post',
+                content_id: post.id,
+                target_user_id: post.author?.id,
+                reason,
+              });
+              showNote(t.home.reported);
+            } catch (error) {
+              showNote(error?.message || 'Could not submit report. Please try again.');
+            }
+          },
+        })),
+        { text: t.home.cancel, style: 'cancel' },
+      ]);
+    },
+    [showNote, t.home.cancel, t.home.reported]
   );
   const handleShare = useCallback(
     async (post) => {
