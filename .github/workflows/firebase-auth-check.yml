@@ -15,7 +15,8 @@ on:
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:
-\n# Every trigger gets an independent run. GitHub concurrency groups retain only
+
+# Every trigger gets an independent run. GitHub concurrency groups retain only
 # one pending run per group, even when cancel-in-progress is false; using the
 # unique run id prevents newer pushes from silently replacing older checks.
 concurrency:
