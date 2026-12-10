@@ -12,8 +12,11 @@ on:
 # Serialize builds for each ref. The active build finishes; if more commits
 # arrive while it runs, GitHub keeps only the newest pending build. This avoids
 # parallel native builds competing for runners and stale APKs racing to publish.
+# Every trigger gets an independent run. GitHub concurrency groups retain only
+# one pending run per group, even when cancel-in-progress is false; using the
+# unique run id prevents newer pushes from silently replacing older checks.
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.run_id }}
   cancel-in-progress: false
 
 permissions:
