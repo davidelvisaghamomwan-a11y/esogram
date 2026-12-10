@@ -40,7 +40,7 @@ export default function LiveModeration() {
         <View style={styles.back} />
       </View>
       <View style={{ padding: layout.gutter, gap: 14 }}>
-        <Text style={[styles.description, { color: theme.textMuted }]}>Only the host and assigned moderators can use these controls. Enter the viewer's account ID.</Text>
+        <Text style={[styles.description, { color: theme.textMuted }]}>Only the host and assigned moderators can use these controls. Enter the viewer&apos;s account ID.</Text>
         <TextInput value={target} onChangeText={setTarget} placeholder="Viewer account ID" placeholderTextColor={theme.textMuted} autoCapitalize="none" style={[styles.input, { color: theme.text, backgroundColor: theme.input, borderColor: theme.border }]} />
         {ACTIONS.map(([action, label]) => (
           <Pressable key={action} disabled={busy || !target.trim()} onPress={() => perform(action)} style={[styles.action, { backgroundColor: action === 'block' ? theme.danger : theme.surface, opacity: busy || !target.trim() ? 0.5 : 1 }]}>
