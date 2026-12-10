@@ -1,10 +1,7 @@
 /**
- * Story fixtures.
- *
- * Mocks live in `lib/` in this project (`lib/profileData.ts`, `lib/dmData.ts`).
- * The store is seeded from here, so the viewer, the rings, the viewers sheet and
- * every sticker have real rows before the Worker has story routes.
- *
+ * Story types and editor options. Production story content comes only from
+ * authenticated user-created stories and the Worker API; no demo stories are seeded.
+ */
  * Story kinds: photo, video, boomerang, text.
  * Sticker types: poll, quiz, question, slider, mention, location, hashtag,
  * link, music, countdown, gif.
@@ -137,42 +134,6 @@ export const DEFAULT_STORY_SETTINGS: StorySettings = {
   saveToGallery: false,
   saveViewers: true,
 };
-
-const photo = (seed: string, width = 720, height = 1280) =>
-  `https://picsum.photos/seed/${encodeURIComponent(seed)}/${width}/${height}`;
-
-function hoursAgo(hours: number): string {
-  return new Date(Date.now() - hours * 3_600_000).toISOString();
-}
-
-function viewers(...names: string[]): StoryViewer[] {
-  return names.map((username, index) => ({
-    username,
-    at: hoursAgo(1 + index * 0.4),
-  }));
-}
-
-const POLL = (id: string, question: string, yes: number, no: number): StorySticker => ({
-  id,
-  type: 'poll',
-  x: 0.5,
-  y: 0.68,
-  question,
-  options: [
-    { id: 'yes', label: 'Yes', votes: yes },
-    { id: 'no', label: 'No', votes: no },
-  ],
-});
-
-const QUIZ = (id: string, question: string, options: string[], answerIndex: number): StorySticker => ({
-  id,
-  type: 'quiz',
-  x: 0.5,
-  y: 0.66,
-  question,
-  options: options.map((label, index) => ({ id: `q${index}`, label })),
-  answerId: `q${answerIndex}`,
-});
 
 /**
  * Seven accounts with 1–3 live stories each: every kind and every sticker
