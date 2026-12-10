@@ -892,11 +892,23 @@ export async function deleteLiveHistory(id: string): Promise<void> {
   await apiRequest(`/api/live/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-export async function reportLive(id: string, reason: 'spam' | 'harassment' | 'nudity' | 'violence' | 'other', details?: string): Promise<void> {
-  await apiRequest(`/api/live/${encodeURIComponent(id)}/report`, {
+export type PlatformReportInput = {
+  content_type: 'user' | 'post' | 'reel' | 'comment' | 'message' | 'live';
+  content_id?: string;
+  target_user_id?: string;
+  reason: 'spam' | 'harassment' | 'hate' | 'nudity' | 'violence' | 'scam' | 'impersonation' | 'self_harm' | 'other';
+  details?: string;
+};
+
+export async function submitPlatformReport(input: PlatformReportInput): Promise<{ report: { id: string; status: string; created_at: string } }> {
+  return apiRequest('/api/reports', {
     method: 'POST',
-    body: JSON.stringify({ reason, details }),
+    body: JSON.stringify(input),
   });
+}
+
+export async function reportLive(id: string, reason: 'spam' | 'harassment' | 'nudity' | 'violence' | 'other', details?: string): Promise<void> {
+  await submitPlatformReport({ content_type: 'live', content_id: id, reason, details });
 }
 
 export async function fetchLiveInvites(id: string): Promise<LiveGuestInvite[]> {
