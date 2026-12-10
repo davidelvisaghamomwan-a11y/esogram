@@ -1,4 +1,4 @@
-import { createCoinCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { createCoinCheckout, createSubscriptionCheckout, getSubscriptionStatus, cancelSubscription, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
 
 /**
  * Esogram API — Cloudflare Worker over D1 (rows) and R2 (media).
@@ -110,6 +110,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS coin_purchases (id TEXT PRIMARY KEY, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, user_id TEXT NOT NULL, package_id TEXT NOT NULL, coins INTEGER NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_purchases_user ON coin_purchases (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS coin_ledger (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, reference_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS subscriptions (id TEXT PRIMARY KEY, stripe_subscription_id TEXT NOT NULL UNIQUE, stripe_customer_id TEXT, user_id TEXT NOT NULL, plan_id TEXT NOT NULL, status TEXT NOT NULL, current_period_start TEXT, current_period_end TEXT, cancel_at_period_end INTEGER NOT NULL DEFAULT 0, canceled_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_subscriptions_user ON subscriptions (user_id, updated_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC)`,
@@ -2132,8 +2134,28 @@ async function createCoinCheckoutRoute(request, env) {
   return createCoinCheckout(request, env, user);
 }
 
+
+async function createSubscriptionCheckoutRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createSubscriptionCheckout(request, env, user);
+}
+
+async function getSubscriptionStatusRoute(request, env) {
+  const user = await requireUser(request, env);
+  return getSubscriptionStatus(request, env, user);
+}
+
+
+async function cancelSubscriptionRoute(request, env) {
+  const user = await requireUser(request, env);
+  return cancelSubscription(request, env, user);
+}
+
 const ROUTES = [
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
+  ['POST', /^\/api\/billing\/subscription-checkout$/, createSubscriptionCheckoutRoute],
+  ['GET', /^\/api\/billing\/subscription$/, getSubscriptionStatusRoute],
+  ['POST', /^\/api\/billing\/subscription\/cancel$/, cancelSubscriptionRoute],
   ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
   ['GET', /^\/api\/billing\/return$/, checkoutReturn],
   ['GET', /^\/api\/billing\/cancel$/, checkoutCancel],
