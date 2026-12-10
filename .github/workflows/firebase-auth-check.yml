@@ -3,6 +3,7 @@ name: Firebase auth integration checks
 on:
   push:
     branches:
+      - main
       - 'feat/**'
   pull_request:
     paths:

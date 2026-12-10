@@ -28,7 +28,7 @@ import {
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { useSettingsPalette } from '@/lib/settingsTheme';
-import { deletePost, fetchUserPosts, isApiConfigured } from '@/lib/api';
+import { deleteAllMyPosts, isApiConfigured } from '@/lib/api';
 import { useProfileStore } from '@/store/profileStore';
 import { confirm } from '@/utils/confirm';
 
@@ -58,43 +58,24 @@ export default function MyPostsScreen() {
     if (!ok) return;
 
     setBusy(true);
-    const mineIds = mine.map((post) => post.id);
-    let removed: string[] = [];
-    let failed = 0;
-
-    if (isApiConfigured) {
-      try {
-        const rows = await fetchUserPosts();
-        for (const row of rows) {
-          try {
-            await deletePost(row.id);
-            removed.push(row.id);
-          } catch {
-            // One failed row must not stop the rest.
-            failed += 1;
-          }
-        }
-        // The server owns the list. No rows means nothing to confirm: keep the
-        // local tiles and say so instead of claiming a delete that did not happen.
-        if (rows.length === 0) failed = Math.max(failed, left);
-      } catch {
-        failed = Math.max(failed, left);
+    try {
+      let removed = left;
+      if (isApiConfigured) {
+        // The server is authoritative. Do not clear local state unless it
+        // confirms the authenticated account's posts were soft-deleted.
+        removed = await deleteAllMyPosts();
       }
-    } else {
-      // Offline demo: the store is the only copy.
-      removed = mineIds;
-    }
 
-    deleteAllPosts(removed);
-    setDeleted(removed.length);
-    setBusy(false);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    if (failed === 0) {
-      show(`Deleted ${removed.length} ${removed.length === 1 ? 'post' : 'posts'}.`);
-    } else if (removed.length === 0) {
-      show('Nothing was deleted. The server did not answer. Check your connection and try again.');
-    } else {
-      show(`Deleted ${removed.length}. ${failed} stayed because the server did not answer. Try again.`);
+      deleteAllPosts();
+      setDeleted(removed);
+      show(`Deleted ${removed} ${removed === 1 ? 'post' : 'posts'}.`);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Could not delete your posts. Please try again.';
+      show(message);
+    } finally {
+      setBusy(false);
     }
   };
 
