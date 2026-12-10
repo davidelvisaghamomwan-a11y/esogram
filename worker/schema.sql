@@ -226,3 +226,10 @@ CREATE TABLE IF NOT EXISTS live_moderation_log (
   id TEXT PRIMARY KEY, live_id TEXT NOT NULL, moderator_id TEXT NOT NULL,
   target_user_id TEXT, action TEXT NOT NULL, created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS live_replay_comments (
+  id TEXT PRIMARY KEY, replay_id TEXT NOT NULL, username TEXT NOT NULL, avatar_key TEXT,
+  body TEXT NOT NULL, timestamp_seconds REAL NOT NULL, created_at TEXT NOT NULL,
+  is_pinned INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_live_replay_comments_time ON live_replay_comments (replay_id, timestamp_seconds);
