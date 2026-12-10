@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useEventListener } from 'expo';
 import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,6 +15,7 @@ export default function LiveReplayScreen() {
   const [replay, setReplay] = useState<LiveReplay | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     let active = true;
     fetchLiveReplay(liveId).then((value) => { if (active) setReplay(value); })
@@ -22,7 +24,9 @@ export default function LiveReplayScreen() {
     return () => { active = false; };
   }, [liveId]);
   const player = useVideoPlayer(replay?.video_url ?? null, (instance) => { instance.loop = false; });
-  useEffect(() => { if (replay?.video_url) player.play(); }, [player, replay?.video_url]);
+  useEffect(() => { if (replay?.video_url) { player.timeUpdateEventInterval = 0.5; player.play(); } }, [player, replay?.video_url]);
+  useEventListener(player, 'timeUpdate', ({ currentTime }) => setElapsed(currentTime));
+  const currentComment = replay?.comments.filter((comment) => comment.timestamp <= elapsed).slice(-1)[0];
   const share = async () => {
     if (!replay) return;
     await Share.share({ message: `Watch this Esogram Live replay: esogram://live/${liveId}/replay` });
@@ -37,6 +41,7 @@ export default function LiveReplayScreen() {
       {loading ? <ActivityIndicator color="#FFFFFF" style={{ flex: 1 }} /> : replay ? (
         <VideoView player={player} style={styles.video} nativeControls allowsFullscreen contentFit="contain" />
       ) : <View style={styles.empty}><Text style={styles.emptyTitle}>Replay unavailable</Text><Text style={styles.emptyText}>{error || 'This live was not saved as a replay.'}</Text></View>}
+      {!!currentComment && <View style={styles.replayComment}><Text style={styles.replayCommentUser}>{currentComment.is_pinned ? '📌 ' : ''}{currentComment.username}</Text><Text style={styles.replayCommentText}>{currentComment.text}</Text></View>}
       <View style={[styles.footer, { paddingHorizontal: layout.gutter, paddingBottom: Math.max(layout.insets.bottom, 14) }]}>
         <Text style={styles.footerTitle}>{replay?.title ?? 'Esogram Live'}</Text>
         <Text style={styles.footerHint}>Comments, hearts and gifts are disabled during replay.</Text>
@@ -56,6 +61,9 @@ const styles = StyleSheet.create({
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 10 },
   emptyTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
   emptyText: { color: '#BDBDBD', textAlign: 'center', lineHeight: 20 },
+  replayComment: { marginHorizontal: 16, marginBottom: 8, padding: 12, borderRadius: 12, backgroundColor: '#222222' },
+  replayCommentUser: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  replayCommentText: { color: '#FFFFFF', fontSize: 13, marginTop: 3 },
   footer: { paddingTop: 14, gap: 5 },
   footerTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   footerHint: { color: '#BDBDBD', fontSize: 12 },
