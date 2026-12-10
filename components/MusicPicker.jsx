@@ -108,7 +108,7 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
         onPress={visible ? () => setVisible(false) : openPicker}
         style={[styles.openButton, { borderColor: theme.border, backgroundColor: theme.surface }]}
         accessibilityRole="button">
-        <Icon name="music" size={18} color={theme.accent} />
+        <Text style={[styles.musicGlyph, { color: theme.accent }]}>♫</Text>
         <View style={styles.buttonText}>
           <Text style={[styles.buttonTitle, { color: theme.text }]}>
             {selectedTrack ? selectedTrack.name : 'Add music'}
@@ -119,10 +119,10 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
         </View>
         {selectedTrack ? (
           <Pressable onPress={onClear} hitSlop={10} accessibilityRole="button" accessibilityLabel="Remove soundtrack">
-            <Icon name="x" size={19} color={theme.textMuted} />
+            <Text style={[styles.closeGlyph, { color: theme.textMuted }]}>×</Text>
           </Pressable>
         ) : (
-          <Icon name={visible ? 'chevron-up' : 'chevron-right'} size={18} color={theme.textMuted} />
+          <Text style={{ color: theme.textMuted, fontSize: 20 }}>{visible ? '⌃' : '›'}</Text>
         )}
       </Pressable>
 
@@ -175,7 +175,7 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
                     <Image source={{ uri: track.artworkUrl }} style={styles.artwork} />
                   ) : (
                     <View style={[styles.artwork, styles.artworkFallback, { backgroundColor: theme.elevated }]}>
-                      <Icon name="music" size={18} color={theme.textMuted} />
+                      <Text style={{ color: theme.textMuted, fontSize: 19 }}>♫</Text>
                     </View>
                   )}
                   <View style={styles.trackInfo}>
@@ -186,7 +186,7 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
                     <Icon name={previewId === track.id && isPlaying ? 'pause' : 'play'} size={18} color={theme.accent} />
                   </Pressable>
                   <Pressable onPress={() => choose(track)} style={[styles.addAction, { backgroundColor: theme.accent }]} accessibilityRole="button" accessibilityLabel="Select track">
-                    <Icon name="plus" size={17} color="#FFFFFF" />
+                    <Text style={{ color: "#FFFFFF", fontSize: 21, lineHeight: 23 }}>+</Text>
                   </Pressable>
                 </View>
               ))}
@@ -202,7 +202,7 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
                     <Image source={{ uri: artist.artworkUrl }} style={[styles.artwork, styles.artistArtwork]} />
                   ) : (
                     <View style={[styles.artwork, styles.artistArtwork, styles.artworkFallback, { backgroundColor: theme.elevated }]}>
-                      <Icon name="user" size={18} color={theme.textMuted} />
+                      <Text style={{ color: theme.textMuted, fontSize: 18 }}>◉</Text>
                     </View>
                   )}
                   <View style={styles.trackInfo}>
@@ -217,13 +217,13 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
           {previewId ? (
             <View style={[styles.playerBar, { borderTopColor: theme.border }]}>
               <Pressable onPress={() => player.seekBy(-10)} style={styles.seekButton} accessibilityRole="button" accessibilityLabel="Back ten seconds">
-                <Icon name="rotate-ccw" size={18} color={theme.text} />
+                <Text style={{ color: theme.text, fontSize: 10, fontWeight: "700" }}>−10</Text>
               </Pressable>
               <Pressable onPress={() => (isPlaying ? player.pause() : player.play())} style={styles.playButton} accessibilityRole="button" accessibilityLabel={isPlaying ? 'Pause music' : 'Play music'}>
                 <Icon name={isPlaying ? 'pause' : 'play'} size={19} color={theme.accent} />
               </Pressable>
               <Pressable onPress={() => player.seekBy(10)} style={styles.seekButton} accessibilityRole="button" accessibilityLabel="Forward ten seconds">
-                <Icon name="rotate-cw" size={18} color={theme.text} />
+                <Text style={{ color: theme.text, fontSize: 10, fontWeight: "700" }}>+10</Text>
               </Pressable>
               <View style={[styles.progressTrack, { backgroundColor: theme.border }]}>
                 <View style={[styles.progressFill, { backgroundColor: theme.accent, width: `${progress}%` }]} />
@@ -241,6 +241,8 @@ export default function MusicPicker({ selectedTrack, onSelect, onClear }) {
 const styles = StyleSheet.create({
   wrapper: { marginTop: 14 },
   openButton: { minHeight: 60, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  musicGlyph: { fontSize: 22, width: 22, textAlign: 'center' },
+  closeGlyph: { fontSize: 24, width: 22, textAlign: 'center' },
   buttonText: { flex: 1, minWidth: 0 },
   buttonTitle: { fontSize: 14, fontWeight: '700' },
   buttonSubtitle: { fontSize: 12, marginTop: 3 },
