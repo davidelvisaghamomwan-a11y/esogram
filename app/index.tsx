@@ -81,7 +81,7 @@ export default function App() {
     androidClientId: GOOGLE_ANDROID_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
     webClientId: GOOGLE_WEB_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
     selectAccount: true,
-  }, { scheme: 'esogram' });
+  }, { native: 'com.esogram.app:/oauthredirect' });
   const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
     clientId: FACEBOOK_APP_ID || 'not-configured',
     responseType: AuthSession.ResponseType.Token,
