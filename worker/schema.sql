@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS posts (
   audio_artist TEXT,
   audio_artwork_url TEXT,
   created_at TEXT NOT NULL,
-  deleted_at TEXT
+  deleted_at TEXT,
+  moderation_status TEXT NOT NULL DEFAULT 'approved'
 );
 
 CREATE TABLE IF NOT EXISTS likes (
@@ -85,7 +86,8 @@ CREATE TABLE IF NOT EXISTS stories (
   user_id TEXT NOT NULL,
   media_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  moderation_status TEXT NOT NULL DEFAULT 'approved'
 );
 
 CREATE TABLE IF NOT EXISTS story_views (
@@ -336,3 +338,42 @@ CREATE TABLE IF NOT EXISTS platform_moderators (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_platform_moderators_user ON platform_moderators (user_id);
+
+
+-- AI media moderation decisions. Non-approved posts and stories stay hidden until
+-- a moderator explicitly approves them. Media previews are served only through
+-- the moderator-authenticated Worker endpoint.
+CREATE TABLE IF NOT EXISTS ai_moderation_items (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  content_id TEXT NOT NULL,
+  media_key TEXT NOT NULL,
+  preview_key TEXT,
+  media_type TEXT NOT NULL,
+  status TEXT NOT NULL,
+  category TEXT NOT NULL,
+  score REAL NOT NULL DEFAULT 0,
+  provider TEXT NOT NULL,
+  provider_request_id TEXT,
+  evidence_json TEXT,
+  created_at TEXT NOT NULL,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_moderation_status ON ai_moderation_items (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_moderation_user ON ai_moderation_items (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_moderation_appeals (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_moderation_appeals_status ON ai_moderation_appeals (status, created_at DESC);
