@@ -243,7 +243,7 @@ const Home = () => {
   );
   const handleReport = useCallback(
     (post) => {
-      const reasons = ['spam', 'harassment', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'self_harm', 'other'] as const;
+      const reasons = ['spam', 'harassment', 'hate', 'nudity', 'violence', 'scam', 'impersonation', 'self_harm', 'other'];
       Alert.alert('Report post', 'Why are you reporting this post?', [
         ...reasons.map((reason) => ({
           text: reason.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase()),
