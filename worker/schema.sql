@@ -247,3 +247,9 @@ CREATE TABLE IF NOT EXISTS live_settings (
   auto_delete_replay_days INTEGER NOT NULL DEFAULT 7,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS live_stats (
+  live_id TEXT PRIMARY KEY,
+  peak_viewers INTEGER NOT NULL DEFAULT 0,
+  total_viewers INTEGER NOT NULL DEFAULT 0
+);
