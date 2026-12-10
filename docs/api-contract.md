@@ -435,3 +435,33 @@ Live feature delivery notes:
   saved, and the replay player reveals them according to the current playback time.
 - The current gift catalog is server-owned. Sending a gift requires a funded D1 wallet; there is
   intentionally no client-side balance credit or simulated payment path.
+
+
+## Stripe subscriptions (web checkout)
+
+Subscriptions are created server-side through `POST /api/billing/subscription-checkout`
+with a Firebase-authenticated request body `{ "plan_id": "creator_monthly" }`.
+The client never supplies a Stripe Price ID or an amount. The Worker resolves the
+requested plan key against the private Worker variable
+`STRIPE_SUBSCRIPTION_PRICE_IDS`, a JSON object mapping plan keys to Stripe Price IDs,
+for example `{"creator_monthly":"price_...","creator_yearly":"price_..."}`.
+Create the Products and recurring Prices in Stripe Test mode first, then configure
+the mapping in Cloudflare. Do not put Price IDs in Expo public variables.
+
+The response contains a hosted `checkout_url`. The app can read the current user's
+subscription using `GET /api/billing/subscription`. The response is informational;
+premium access must be enforced by server-side feature checks using the D1 status,
+not by trusting client state.
+
+The signed webhook synchronizes `checkout.session.completed`,
+`customer.subscription.created`, `customer.subscription.updated`,
+`customer.subscription.deleted`, `invoice.paid`, and
+`invoice.payment_failed`. It stores the Stripe subscription/customer IDs, plan key,
+status, billing period, and cancellation-at-period-end state. Full refunds of a
+Stripe coin purchase reverse the corresponding coin ledger entry exactly once.
+Partial refunds and disputes require manual review; they do not automatically
+remove subscription access.
+
+Native Android and iOS subscriptions for digital app features must use Google Play
+Billing and Apple In-App Purchase respectively unless a specific store-approved
+alternative applies. These Stripe subscription routes are for web checkout only.
