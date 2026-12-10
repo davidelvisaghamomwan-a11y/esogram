@@ -148,6 +148,7 @@ const Home = () => {
 
   const [myId, setMyId] = useState(null);
   const noteTimer = useRef(null);
+  const recordedAdImpressions = useRef(new Set());
   // The tab bar bumps this counter when Home is tapped while it is already on
   // screen: Instagram scrolls the feed to the top instead of reloading it.
   const listRef = useRef(null);
@@ -212,6 +213,13 @@ const Home = () => {
   useEffect(() => {
     loadFirstPage();
   }, [loadFirstPage]);
+
+  useEffect(() => {
+    const ad=sponsoredAds[0];
+    if (!ad || posts.length < 3 || recordedAdImpressions.current.has(ad.id)) return;
+    recordedAdImpressions.current.add(ad.id);
+    void recordAdEvent(ad.id,'impression','FEED').catch(()=>{});
+  }, [sponsoredAds,posts.length]);
 
   // The viewer id decides which posts show Delete; suggestions are real
   // accounts from the Worker, never a hard-coded list.
