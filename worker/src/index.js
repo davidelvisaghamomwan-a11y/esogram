@@ -329,7 +329,17 @@ async function userForClaims(claims, env) {
     claims.sub,
     claims.sub
   );
-  if (user) return user;
+  if (user) {
+    // Never let a valid Firebase UID silently resolve to a D1 profile whose
+    // email belongs to a different identity. This prevents cross-account
+    // profile switching when stale or mismatched credentials are presented.
+    const tokenEmail = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
+    const profileEmail = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+    if (tokenEmail && profileEmail && tokenEmail !== profileEmail) {
+      throw new HttpError(403, 'identity_mismatch', 'The signed-in email does not match this Esogram profile. Sign out and choose the correct account.');
+    }
+    return user;
+  }
 
   const email = typeof claims.email === 'string' ? claims.email.trim() : '';
   if (!email || claims.email_verified !== true) return null;
