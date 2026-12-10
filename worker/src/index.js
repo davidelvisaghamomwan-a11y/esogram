@@ -2508,7 +2508,13 @@ async function updatePlatformReport(request,env,params){
 }
 async function moderationUsers(request,env){
   await requireModerator(request,env); const q=new URL(request.url).searchParams.get('q')?.trim()||'';
-  const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.location,u.created_at,(SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''} ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
+  const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.location,u.created_at,
+    (SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count,
+    (SELECT e.action FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS latest_enforcement,
+    (SELECT e.reason FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_reason,
+    (SELECT e.expires_at FROM moderation_enforcements e WHERE e.user_id=u.id AND e.action IN ('suspend','ban','restore') ORDER BY e.created_at DESC LIMIT 1) AS enforcement_expires_at
+    FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''}
+    ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
   return json({users});
 }
 async function moderationAudit(request,env){
@@ -2517,11 +2523,17 @@ async function moderationAudit(request,env){
 }
 async function enforceUser(request,env,params){
   const mod=await requireModerator(request,env),b=await request.json().catch(()=>({})),action=String(b.action??''),reason=String(b.reason??'').trim();
-  if(!['warning','restrict','suspend','ban','restore'].includes(action)||reason.length<5) throw new HttpError(400,'invalid_enforcement','Choose an action and provide a reason');
+  if(!['warning','restrict','suspend','ban','restore'].includes(action)||reason.length<5||reason.length>2000) throw new HttpError(400,'invalid_enforcement','Choose an action and provide a reason of 5–2000 characters');
   const target=await one(env,'SELECT id FROM users WHERE id=?',params.id); if(!target||target.id===mod.id) throw new HttpError(404,'not_found','Target account not found');
-  const ts=now(); await run(env,'INSERT INTO moderation_enforcements (id,user_id,moderator_id,action,reason,expires_at,status,created_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),target.id,mod.id,action,reason,b.expires_at??null,action==='restore'?'revoked':'active',ts);
+  let expiresAt = null;
+  if (action === 'suspend' && b.expires_at != null && b.expires_at !== '') {
+    const parsed = Date.parse(String(b.expires_at));
+    if (!Number.isFinite(parsed) || parsed <= Date.now()) throw new HttpError(400,'invalid_expiry','Suspension expiry must be a future date');
+    expiresAt = new Date(parsed).toISOString();
+  }
+  const ts=now(); await run(env,'INSERT INTO moderation_enforcements (id,user_id,moderator_id,action,reason,expires_at,status,created_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),target.id,mod.id,action,reason,expiresAt,action==='restore'?'revoked':'active',ts);
   await run(env,'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',crypto.randomUUID(),mod.id,target.id,action,reason,ts);
-  return json({success:true,action},201);
+  return json({success:true,action,expires_at:expiresAt},201);
 }
 
 /* Account disablement and appeals ----------------------------------------- */
