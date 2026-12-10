@@ -31,12 +31,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Confirm this deployment is for the latest main commit
+        id: freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CURRENT_SHA=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).sha))")
+          if [ "$CURRENT_SHA" != "$GITHUB_SHA" ]; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping stale Worker deployment for $GITHUB_SHA; main is now $CURRENT_SHA."
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
       - name: Verify deployment credentials
-        if: ${{ github.sha == github.event.after || github.event_name == 'workflow_dispatch' }}
+        if: steps.freshness.outputs.deploy == 'true'
         shell: bash
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret"; exit 1; }
@@ -44,34 +56,18 @@ jobs:
           test -n "$AUDIUS_API_KEY" || { echo "::error::Missing AUDIUS_API_KEY repository secret"; exit 1; }
           test -n "$CLOUDFLARE_STREAM_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_STREAM_API_TOKEN repository secret"; exit 1; }
       - name: Install Wrangler
-        if: ${{ github.sha == github.event.after || github.event_name == 'workflow_dispatch' }}
+        if: steps.freshness.outputs.deploy == 'true'
         run: npm install --global wrangler@4
       - name: Set Audius API key on the Worker
-        if: ${{ github.sha == github.event.after || github.event_name == 'workflow_dispatch' }}
+        if: steps.freshness.outputs.deploy == 'true'
         working-directory: worker
         shell: bash
         run: printf '%s' "$AUDIUS_API_KEY" | wrangler secret put AUDIUS_API_KEY --config wrangler.toml
       - name: Set Cloudflare Stream API token on the Worker
-        if: ${{ github.sha == github.event.after || github.event_name == 'workflow_dispatch' }}
+        if: steps.freshness.outputs.deploy == 'true'
         working-directory: worker
         shell: bash
         run: printf '%s' "$CLOUDFLARE_STREAM_API_TOKEN" | wrangler secret put CLOUDFLARE_STREAM_API_TOKEN --config wrangler.toml
-      - name: Confirm this deployment is for the latest main commit
-        id: freshness
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          CURRENT_SHA=$(curl -fsSL \\
-            -H "Authorization: Bearer $GH_TOKEN" \\
-            -H "Accept: application/vnd.github+json" \\
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" \\
-            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).sha))")
-          if [ "$CURRENT_SHA" != "$GITHUB_SHA" ]; then
-            echo "deploy=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping stale Worker deployment for $GITHUB_SHA; main is now $CURRENT_SHA."
-          else
-            echo "deploy=true" >> "$GITHUB_OUTPUT"
-          fi
       - name: Deploy Worker
         if: steps.freshness.outputs.deploy == 'true'
         working-directory: worker
