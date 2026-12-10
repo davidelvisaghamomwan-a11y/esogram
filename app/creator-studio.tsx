@@ -143,7 +143,7 @@ export default function CreatorStudioScreen() {
           <Text style={[styles.infoTitle, { color: theme.text }]}>Creator earnings</Text>
           <Text style={[styles.infoText, { color: theme.textMuted }]}>
             Gift coins are activity metrics, not cash balances. Subscription payments, fees,
-            available earnings and withdrawals will appear here after secure payout onboarding is connected.
+            available earnings and withdrawals are not enabled yet. This setup only prepares your connected payout account; it does not move money.
           </Text>
         </View>
       </>}
