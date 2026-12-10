@@ -1,4 +1,5 @@
 import { createCoinCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
 /**
@@ -108,6 +109,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_replay_comments (id TEXT PRIMARY KEY, replay_id TEXT NOT NULL, username TEXT NOT NULL, avatar_key TEXT, body TEXT NOT NULL, timestamp_seconds REAL NOT NULL, created_at TEXT NOT NULL, is_pinned INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS idx_live_replay_comments_time ON live_replay_comments (replay_id, timestamp_seconds)`,
   `CREATE TABLE IF NOT EXISTS live_history (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, duration_seconds INTEGER NOT NULL DEFAULT 0, viewers_count INTEGER NOT NULL DEFAULT 0, peak_viewers INTEGER NOT NULL DEFAULT 0, comments_count INTEGER NOT NULL DEFAULT 0, gifts_count INTEGER NOT NULL DEFAULT 0, gifts_coins INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, replay_url TEXT)`,
+  `CREATE TABLE IF NOT EXISTS creator_payout_accounts (user_id TEXT PRIMARY KEY, stripe_account_id TEXT NOT NULL UNIQUE, country TEXT NOT NULL, details_submitted INTEGER NOT NULL DEFAULT 0, charges_enabled INTEGER NOT NULL DEFAULT 0, payouts_enabled INTEGER NOT NULL DEFAULT 0, requirements_due_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_creator_payout_accounts_stripe ON creator_payout_accounts (stripe_account_id)`,
   `CREATE TABLE IF NOT EXISTS coin_purchases (id TEXT PRIMARY KEY, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, user_id TEXT NOT NULL, package_id TEXT NOT NULL, coins INTEGER NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS platform_reports (id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, target_user_id TEXT, content_type TEXT NOT NULL, content_id TEXT, reason TEXT NOT NULL, details TEXT, status TEXT NOT NULL DEFAULT 'open', priority TEXT NOT NULL DEFAULT 'normal', assigned_to TEXT, resolution TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_platform_reports_status ON platform_reports (status, created_at DESC)`,
@@ -2380,6 +2383,29 @@ async function getLiveReplay(request, env, params) {
   return json({ replay: { id: replay.id, live_id: replay.live_id, title: replay.title, video_url: replay.video_url, thumbnail_url: replay.thumbnail_url, duration_seconds: replay.duration_seconds, created_at: replay.created_at, expires_at: replay.expires_at, comments: comments.map((comment) => ({ id: comment.id, username: comment.username, avatar_url: comment.avatar_key ? mediaUrl(request, comment.avatar_key) : null, text: comment.body, timestamp: Number(comment.timestamp_seconds ?? 0), created_at: comment.created_at, is_pinned: Boolean(comment.is_pinned) })) } });
 }
 
+async function creatorInsights(request, env) {
+  const user = await requireUser(request, env);
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const [followers, posts, likes, comments, live] = await Promise.all([
+    one(env, 'SELECT COUNT(*) AS count FROM follows WHERE following_id = ?', user.id),
+    one(env, 'SELECT COUNT(*) AS count FROM posts WHERE user_id = ? AND deleted_at IS NULL', user.id),
+    one(env, 'SELECT COUNT(*) AS count FROM likes l JOIN posts p ON p.id = l.post_id WHERE p.user_id = ? AND p.deleted_at IS NULL AND l.created_at >= ?', user.id, since),
+    one(env, 'SELECT COUNT(*) AS count FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.user_id = ? AND p.deleted_at IS NULL AND c.deleted_at IS NULL AND c.created_at >= ?', user.id, since),
+    one(env, `SELECT COUNT(*) AS sessions, COALESCE(SUM(viewers_count),0) AS viewers,
+      COALESCE(SUM(gifts_count),0) AS gifts, COALESCE(SUM(gifts_coins),0) AS gift_coins
+      FROM live_history WHERE owner_id = ? AND created_at >= ?`, user.id, since),
+  ]);
+  const recentLives = await all(env, `SELECT id, title, duration_seconds, viewers_count, peak_viewers,
+    comments_count, gifts_count, gifts_coins, created_at
+    FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 5`, user.id);
+  return json({ period: '30d', since, metrics: {
+    followers: Number(followers?.count ?? 0), posts: Number(posts?.count ?? 0),
+    likes: Number(likes?.count ?? 0), comments: Number(comments?.count ?? 0),
+    live_sessions: Number(live?.sessions ?? 0), live_viewers: Number(live?.viewers ?? 0),
+    gifts: Number(live?.gifts ?? 0), gift_coins: Number(live?.gift_coins ?? 0),
+  }, recent_lives: recentLives });
+}
+
 async function getLiveHistory(request, env) {
   const user = await requireUser(request, env);
   const rows = await all(env, 'SELECT * FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100', user.id);
@@ -2532,12 +2558,26 @@ async function updateLiveSettings(request, env) {
   return getLiveSettings(request, env);
 }
 
+async function creatorPayoutStatusRoute(request, env) {
+  const user = await requireUser(request, env);
+  return creatorPayoutStatus(request, env, user);
+}
+
+async function creatorPayoutOnboardingRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createCreatorPayoutOnboarding(request, env, user);
+}
+
 async function createCoinCheckoutRoute(request, env) {
   const user = await requireUser(request, env);
   return createCoinCheckout(request, env, user);
 }
 
 const ROUTES = [
+  ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
+  ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
+  ['GET', /^\/api\/creator\/payouts\/return$/, creatorPayoutReturn],
+  ['GET', /^\/api\/creator\/payouts\/refresh$/, creatorPayoutReturn],
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
   ['GET', /^\/api\/admin\/moderators$/, listPlatformModerators],
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
@@ -2585,6 +2625,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/report$/, reportLive],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/replay$/, getLiveReplay],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/replay$/, saveLiveReplay],
+  ['GET', /^\/api\/creator\/insights$/, creatorInsights],
   ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['GET', /^\/api\/music\/trending$/, musicTrending],

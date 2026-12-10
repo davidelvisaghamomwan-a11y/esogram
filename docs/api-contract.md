@@ -142,6 +142,16 @@ Details the Worker must honour:
 - Both grids render through `components/PostGrid.tsx` (shared with the profile screen), so
   all three only need `{ id, image }` per tile.
 
+### Creator Studio (insights)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/creator/insights` | Authenticated creator summary for the last 30 days: follower and post totals, likes/comments received, Live sessions/viewers, gifts/coins, and five recent Live sessions. |
+
+Metrics are derived from existing D1 tables and scoped to the signed-in creator. Gift coins
+are activity metrics, not withdrawable cash. Subscription billing and payouts remain disabled
+until Stripe Connect onboarding and payout configuration are completed.
+
 ### Direct messages (not built yet)
 
 | Method | Path | Notes |
@@ -393,14 +403,27 @@ Required Worker secrets are `STRIPE_SECRET_KEY` (test-mode `sk_test_` or restric
 `rk_test_` key) and `STRIPE_WEBHOOK_SECRET` (the `whsec_` signing secret). Keep both in
 Cloudflare Worker secrets; never put them in Expo public variables, source control, or app code.
 Configure the Stripe webhook endpoint to the deployed Worker URL plus
-`/api/billing/stripe-webhook`, subscribing to `checkout.session.completed` and
-`checkout.session.async_payment_succeeded`.
+`/api/billing/stripe-webhook`, subscribing to `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, and the connected-account `account.updated` event.
+
+Creator payout onboarding is now available in Stripe test mode through these authenticated endpoints:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/creator/payouts` | Refresh the signed-in creator's connected-account status from Stripe. |
+| POST | `/api/creator/payouts/onboarding` | Create/reuse an Express connected account and return a short-lived Stripe-hosted onboarding URL. Body: `{ "country": "IT" }` (ISO 3166-1 alpha-2 country code). |
+
+The Worker stores only the creator's own connected account ID and onboarding status in
+`creator_payout_accounts`. The creator's country is selected explicitly and cannot be changed
+after account creation through this endpoint. Stripe `account.updated` webhooks synchronize
+verification and payout capability status. Account creation uses a per-user idempotency key.
+No payout or transfer is initiated by onboarding.
 
 **Important store-policy boundary:** these Stripe endpoints are for purchases made on the web.
 Digital coins consumed inside the native Android/iOS app must use Google Play Billing / Apple
 In-App Purchase respectively, unless the app qualifies for a specific store-approved alternative.
 The Expo app does not yet include a web coin-purchase screen or native store billing integration.
-Stripe Connect creator payouts are also not implemented. Gift sends continue to require a funded
+Stripe Connect creator account onboarding is implemented in test mode; membership checkout, earnings settlement, and creator payouts are not yet enabled. Gift sends continue to require a funded
 D1 wallet. Tax collection has not been configured; confirm the business's VAT/tax obligations
 before enabling customer payments.
 

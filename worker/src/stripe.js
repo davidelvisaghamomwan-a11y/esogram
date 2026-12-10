@@ -1,3 +1,4 @@
+import { syncCreatorPayoutAccount } from './creator-payouts.js';
 /**
  * Stripe test-mode coin checkout for web purchases only.
  * Native iOS/Android digital coin purchases must use Apple/Google billing.
@@ -142,6 +143,9 @@ export async function handleStripeWebhook(request, env) {
   }
   let event;
   try { event = JSON.parse(payload); } catch { return json({ error: { code: 'invalid_payload', message: 'Invalid event payload' } }, 400); }
+  if (event.type === 'account.updated') {
+    await syncCreatorPayoutAccount(env, event.data?.object || {});
+  }
   if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
     try {
       await creditPaidPurchase(env, event.data?.object || {});
