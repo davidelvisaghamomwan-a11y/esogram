@@ -679,3 +679,46 @@ export async function createComment(postId: string, text: string): Promise<FeedC
   );
   return mapComment(row);
 }
+
+
+/* -------------------------------------------------------------------------- */
+/* Live video — Cloudflare Stream Live                                        */
+/* -------------------------------------------------------------------------- */
+
+export type LiveSession = {
+  id: string;
+  title: string;
+  stream_uid: string;
+  status: 'created' | 'live' | 'reconnecting' | 'ended';
+  created_at: string;
+  ended_at?: string | null;
+  playback_url?: string | null;
+  playback_whep?: string | null;
+  creator?: { id: string; username: string | null; avatar_url: string | null };
+};
+
+export async function fetchLiveSessions(): Promise<LiveSession[]> {
+  const result = await apiRequest<{ live: LiveSession[] }>('/api/live');
+  return result.live ?? [];
+}
+
+export async function createLiveSession(title: string): Promise<{
+  live: LiveSession;
+  publish_url: string;
+}> {
+  return apiRequest('/api/live', {
+    method: 'POST',
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function fetchLiveSession(id: string): Promise<{
+  live: LiveSession;
+  publish_url?: string | null;
+}> {
+  return apiRequest(`/api/live/${encodeURIComponent(id)}`);
+}
+
+export async function endLiveSession(id: string): Promise<void> {
+  await apiRequest(`/api/live/${encodeURIComponent(id)}/end`, { method: 'POST', body: '{}' });
+}
