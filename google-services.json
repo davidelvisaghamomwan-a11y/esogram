@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "70074875481",
+    "project_id": "esogram-fa6c6",
+    "storage_bucket": "esogram-fa6c6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:70074875481:android:8c930814af9ac85a927b48",
+        "android_client_info": {
+          "package_name": "com.esogram.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "70074875481-77l4594e8trrg0tom175rk6gu44bksde.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.esogram.app",
+            "certificate_hash": "9407b82db748e529c820454b4b12a5c7d19aabf4"
+          }
+        },
+        {
+          "client_id": "70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCFXD8-PSc-GIjIgVI2Z2xK0-FRavGSm0I"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

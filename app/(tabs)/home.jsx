@@ -46,6 +46,7 @@ import {
   submitPlatformReport,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
 
 // Same page size as the Android feed: 10 posts, then more on scroll.
@@ -91,6 +92,12 @@ const Home = () => {
   const [liveSessions, setLiveSessions] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  // Home only renders when someone is signed in, so the token reaches the
+  // account that should receive the pushes. A repeat call replaces the row.
+  useEffect(() => {
+    void registerForPushToken();
+  }, []);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');

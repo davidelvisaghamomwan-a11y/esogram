@@ -598,25 +598,58 @@ async function getFcmAccessToken(serviceAccount) {
   return fcmAccessToken.value;
 }
 
-async function sendPush(env, userId, actorId, type, postId = null) {
-  if (!env.FCM_SERVICE_ACCOUNT_JSON || !env.FIREBASE_PROJECT_ID) return;
-  try {
-    const serviceAccount = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON);
-    const tokens = await all(env, 'SELECT token FROM push_tokens WHERE user_id = ?', userId);
-    if (!tokens.length) return;
-    const accessToken = await getFcmAccessToken(serviceAccount);
-    const actor = await one(env, 'SELECT username FROM users WHERE id = ?', actorId);
-    const title = 'Esogram';
-    const body = type === 'message'
-      ? (actor?.username ?? 'Someone') + ' sent you a message'
-      : type === 'like'
-        ? (actor?.username ?? 'Someone') + ' liked your post'
-        : type === 'comment'
-          ? (actor?.username ?? 'Someone') + ' commented on your post'
-          : (actor?.username ?? 'Someone') + ' started following you';
-    const endpoint = 'https://fcm.googleapis.com/v1/projects/' +
-      encodeURIComponent(env.FIREBASE_PROJECT_ID) + '/messages:send';
-    await Promise.all(tokens.map(async ({ token }) => {
+const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
+
+/** Expo push tokens are issued by Expo; everything else is a native FCM token. */
+function isExpoPushToken(token) {
+  return /^Expo(nent)?PushToken\[/.test(String(token ?? ''));
+}
+
+/** Removes one dead token, so later sends do not retry it. */
+async function dropPushToken(env, userId, token) {
+  await run(env, 'DELETE FROM push_tokens WHERE user_id = ? AND token = ?', userId, token).catch(() => {});
+}
+
+/** Expo push service: it relays the message to FCM or APNs for this project. */
+async function sendExpoPush(env, userId, tokens, body, data) {
+  const response = await fetch(EXPO_PUSH_URL, {
+    method: 'POST',
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify(
+      tokens.map((to) => ({
+        to,
+        title: 'Esogram',
+        body,
+        data,
+        sound: 'default',
+        priority: 'high',
+        channelId: 'default',
+      }))
+    ),
+  });
+  const result = await response.json().catch(() => ({}));
+  const tickets = Array.isArray(result?.data) ? result.data : [];
+  await Promise.all(
+    tickets.map(async (ticket, index) => {
+      // A token from an uninstalled app must go; other errors are transient.
+      if (ticket?.status === 'error' && ticket?.details?.error === 'DeviceNotRegistered') {
+        await dropPushToken(env, userId, tokens[index]);
+      }
+    })
+  );
+}
+
+/** Firebase Cloud Messaging HTTP v1. Needs the service-account secret. */
+async function sendFcmPush(env, userId, tokens, body, data) {
+  if (!env.FCM_SERVICE_ACCOUNT_JSON) return;
+  const serviceAccount = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON);
+  const projectId = env.FIREBASE_PROJECT_ID || serviceAccount.project_id;
+  if (!projectId) return;
+  const accessToken = await getFcmAccessToken(serviceAccount);
+  const endpoint =
+    'https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(projectId) + '/messages:send';
+  await Promise.all(
+    tokens.map(async (token) => {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
@@ -626,26 +659,64 @@ async function sendPush(env, userId, actorId, type, postId = null) {
         body: JSON.stringify({
           message: {
             token,
-            notification: { title, body },
-            data: { type, actor_id: actorId, post_id: postId ?? '' },
-            android: { priority: 'high' },
+            notification: { title: 'Esogram', body },
+            // Every value must be a string for FCM data messages.
+            data: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value ?? '')])),
+            android: { priority: 'high', notification: { channelId: 'default', sound: 'default' } },
+            apns: { payload: { aps: { sound: 'default', badge: 1 } } },
           },
         }),
       });
       if (response.status === 404 || response.status === 400) {
         const detail = await response.clone().json().catch(() => ({}));
         if (/registration-token-not-registered|invalid-registration-token|UNREGISTERED|INVALID_ARGUMENT/i.test(JSON.stringify(detail))) {
-          await run(env, 'DELETE FROM push_tokens WHERE user_id = ? AND token = ?', userId, token);
+          await dropPushToken(env, userId, token);
         }
       }
-    }));
+    })
+  );
+}
+
+/**
+ * Push delivery for one notification. Expo tokens go through the Expo push
+ * service; native FCM tokens go straight to Firebase. A missing Firebase
+ * secret turns off only the FCM half, so an Expo token still arrives.
+ */
+async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
+  try {
+    const rows = await all(env, 'SELECT token FROM push_tokens WHERE user_id = ?', userId);
+    const tokens = rows.map((row) => row.token).filter(Boolean);
+    if (!tokens.length) return;
+    const actor = await one(env, 'SELECT username FROM users WHERE id = ?', actorId);
+    const handle = actor?.username ? '@' + actor.username : 'Someone';
+    const body =
+      type === 'message'
+        ? handle + ' sent you a message'
+        : type === 'like'
+          ? handle + ' liked your post'
+          : type === 'comment'
+            ? handle + ' commented on your post'
+            : handle + ' started following you';
+    // Keys match utils/notificationDeepLink.ts on the app side.
+    const data = {
+      type,
+      actor_id: actorId,
+      post_id: postId ?? '',
+      ...(type === 'follow' && actor?.username ? { username: actor.username } : null),
+      ...(extra.threadId ? { threadId: extra.threadId } : null),
+      ...(extra.target ? { target: extra.target } : null),
+    };
+    const expoTokens = tokens.filter(isExpoPushToken);
+    const fcmTokens = tokens.filter((token) => !isExpoPushToken(token));
+    if (expoTokens.length) await sendExpoPush(env, userId, expoTokens, body, data);
+    if (fcmTokens.length) await sendFcmPush(env, userId, fcmTokens, body, data);
   } catch (err) {
     // Push delivery must never make a successful like/comment/message fail.
     console.error('push delivery failed', String(err?.message ?? err));
   }
 }
 
-async function notify(env, userId, actorId, type, postId = null) {
+async function notify(env, userId, actorId, type, postId = null, extra = {}) {
   if (userId === actorId) return;
   await run(
     env,
@@ -657,7 +728,7 @@ async function notify(env, userId, actorId, type, postId = null) {
     postId,
     now()
   );
-  await sendPush(env, userId, actorId, type, postId);
+  await sendPush(env, userId, actorId, type, postId, extra);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1220,7 +1291,7 @@ async function addComment(request, env, params) {
     text.slice(0, 2000),
     now()
   );
-  await notify(env, post.user_id, user.id, 'comment', params.id);
+  await notify(env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
   return json(
     {
       id,
@@ -1848,7 +1919,7 @@ async function sendMessage(request, env, params) {
     params.id,
     user.id
   );
-  if (recipient) await notify(env, recipient.user_id, user.id, 'message');
+  if (recipient) await notify(env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
   return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, created_at: createdAt }, 201);
 }
 

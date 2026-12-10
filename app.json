@@ -20,6 +20,7 @@
     },
     "android": {
       "package": "com.esogram.app",
+      "googleServicesFile": "./google-services.json",
       "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#0B0B12",

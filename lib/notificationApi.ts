@@ -95,7 +95,7 @@ export async function muteNotificationUser(username: string) {
   });
 }
 
-/** POST /api/me/push-token — documented in docs/api-contract.md. */
+/** POST /api/me/push-token — one row per device; a repeat call replaces it. */
 export async function savePushToken(token: string) {
   return send('/api/me/push-token', {
     method: 'POST',
@@ -158,13 +158,27 @@ export async function ensureNotificationPermission(): Promise<boolean> {
   return permission;
 }
 
-/** The Expo push token, or null in Expo Go / on the web / without a project id. */
+/**
+ * Registers this device and saves its token.
+ *
+ * Android uses the native FCM token, which the Worker sends to directly with
+ * the Firebase service account. iOS keeps the Expo token, which Expo relays to
+ * APNs. Web has no push. Both are stored by POST /api/me/push-token.
+ */
 export async function registerForPushToken(): Promise<string | null> {
   if (Platform.OS === 'web') return null;
   const allowed = await ensureNotificationPermission();
   if (!allowed) return null;
   try {
     const Notifications = await import('expo-notifications');
+    if (Platform.OS === 'android') {
+      const native = await Notifications.getDevicePushTokenAsync();
+      const nativeToken = typeof native?.data === 'string' ? native.data : '';
+      if (nativeToken) {
+        await savePushToken(nativeToken).catch(() => {});
+        return nativeToken;
+      }
+    }
     const projectId =
       Constants.expoConfig?.extra?.eas?.projectId ??
       (Constants as unknown as { easConfig?: { projectId?: string } }).easConfig?.projectId;

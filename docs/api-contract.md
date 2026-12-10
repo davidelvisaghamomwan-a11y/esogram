@@ -545,19 +545,31 @@ once. SMS and WhatsApp methods are refused (`method_unavailable`) until a provid
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/me/push-token` | `{ token, platform }` → stores an FCM/APNs device token in `push_tokens` |
+| POST | `/api/me/push-token` | `{ token, platform }` → stores one device token in `push_tokens`; a repeat call replaces it |
 
-The storage side exists so notifications can be delivered later; **no messaging SDK is
-installed** and nothing is sent. The Firebase JS SDK is installed for Authentication only.
-Turning the optional messaging services on needs, from you:
+The Worker sends a push for comments, likes, follows and messages through the `notify()`
+helper. Two token kinds are accepted:
+
+- `ExponentPushToken[...]` and `ExpoPushToken[...]`: sent through the Expo push service.
+- Any other value: a native FCM registration token, sent through FCM HTTP v1. This half
+  needs the `FCM_SERVICE_ACCOUNT_JSON` secret. The app registers the native token on
+  Android, so Android delivery always uses Firebase.
+
+A dead token is deleted after FCM or Expo reports it as unregistered. Push failures never
+fail the comment, follow or message that caused them. Payload keys match
+`utils/notificationDeepLink.ts`: `type`, `actor_id`, `post_id`, `username`, `threadId`,
+`target`.
+
+Before the first real push, these are still needed:
 
 1. A Firebase project + `google-services.json` (Android) / `GoogleService-Info.plist` (iOS),
    added to the app config — these are per-app credentials I cannot create.
 2. Google sign-in: switch the provider on in Firebase, then call `signInWithPopup` (web) or
    the Google provider from `expo-auth-session`. The Worker already accepts the resulting
    Firebase ID token, so no extra endpoint is needed.
-3. FCM: device tokens registered through the endpoint above, plus a send path on the Worker
-   using the FCM HTTP v1 API and a service-account secret.
+3. FCM: `google-services.json` for package `com.esogram.app`, and the Worker secret
+   `FCM_SERVICE_ACCOUNT_JSON` (the private key file from Firebase → Project settings →
+   Service accounts). Health reports the secret as `fcm_service_account`.
 4. Crashlytics / Analytics: a native build with `@react-native-firebase/*`, which cannot run
    in the web preview used here.
 
