@@ -52,7 +52,7 @@ export default function LiveGiftPicker() {
           <Pressable key={gift.id} disabled={!!sending} onPress={() => send(gift.id, gift.name)} style={[styles.gift, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Text style={styles.emoji}>{gift.emoji}</Text>
             <Text style={[styles.giftName, { color: theme.text }]}>{gift.name}</Text>
-            <Text style={[styles.price, { color: '#D69A00' ]}>{gift.coins} 🪙</Text>
+            <Text style={[styles.price, { color: '#D69A00' }>{gift.coins} 🪙</Text>
             {sending === gift.id ? <ActivityIndicator /> : <Text style={[styles.send, { color: theme.accent }]}>Tap to send</Text>}
           </Pressable>
         ))}
