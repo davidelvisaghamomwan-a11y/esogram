@@ -165,6 +165,15 @@ export default function ProfileScreen() {
             </Pressable>
           </View>
 
+          {profile.isMe && profile.email?.toLowerCase() === 'davidelvisaghamomwan@gmail.com' ? (
+            <Pressable
+              onPress={() => router.push('/moderator')}
+              accessibilityRole="button"
+              style={[styles.button, { marginTop: 10, backgroundColor: theme.surface, borderColor: theme.accent }]}>
+              <Text style={[styles.buttonLabel, { color: theme.accent }]}>🛡  Moderator Center</Text>
+            </Pressable>
+          ) : null}
+
           {profile.isMe ? (
             <Pressable
               onPress={handleSignOut}
