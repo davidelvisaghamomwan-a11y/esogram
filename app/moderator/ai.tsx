@@ -101,6 +101,11 @@ export default function AiModerationScreen() {
                   <Text style={{ color: theme.text, fontWeight: '800' }}>Live broadcast safety alert</Text>
                   <Text style={{ color: theme.textMuted, fontSize: 12 }}>Flagged frame · {(() => { try { const evidence = JSON.parse(item.evidence_json || '{}'); return evidence.frame_position_ms != null ? Math.round(Number(evidence.frame_position_ms) / 1000) + 's' : 'timestamp unavailable'; } catch { return 'timestamp unavailable'; } })()}</Text>
                 </View>
+              ) : item.content_type === 'story' && item.media_type === 'video' ? (
+                <View style={[s.preview, s.livePreview, { backgroundColor: theme.background, borderColor: theme.border }]}>
+                  <Text style={{ color: theme.text, fontWeight: '800' }}>Story video held for review</Text>
+                  <Text style={{ color: theme.textMuted, fontSize: 12 }}>The original video is access-restricted while this decision is pending.</Text>
+                </View>
               ) : (
                 <Image source={{ uri: previewUrl, headers: token ? { Authorization: 'Bearer ' + token } : undefined }} style={s.preview} resizeMode="cover" />
               )}
