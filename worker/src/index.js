@@ -3403,6 +3403,10 @@ async function reviewAd(request,env,params) {
 const ROUTES = [
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
+  ['GET', /^\/api\/ads\/delivery$/, deliverAds],
+  ['POST', /^\/api\/billing\/advertiser-checkout$/, advertiserCheckout],
+  ['GET', /^\/api\/moderation\/ads$/, moderationAds],
+  ['PATCH', /^\/api\/moderation\/ads\/(?<id>[^/]+)$/, reviewAd],
   ['POST', /^\/api\/ads\/(?<id>[^/]+)\/impression$/, (r,e,p)=>adEvent(r,e,p,'IMPRESSION')],
   ['POST', /^\/api\/ads\/(?<id>[^/]+)\/click$/, (r,e,p)=>adEvent(r,e,p,'CLICK')],
   ['POST', /^\/api\/ads\/(?<id>[^/]+)\/hide$/, hideAd],
