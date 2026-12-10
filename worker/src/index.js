@@ -490,7 +490,7 @@ function base64UrlEncode(value) {
 }
 
 function pemBytes(pem) {
-  const body = String(pem).replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, '');
+  const body = String(pem).replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
   return Uint8Array.from(atob(body), (char) => char.charCodeAt(0));
 }
 
@@ -2125,7 +2125,7 @@ async function listPlatformModerators(request, env) {
 async function addPlatformModerator(request, env) {
   const admin = await requireAdmin(request, env), body = await request.json().catch(() => ({}));
   const email = normalizedEmail(body.email);
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
   if (email === ADMIN_EMAIL) throw new HttpError(400, 'already_admin', 'The administrator already has full moderator access');
   const account = await one(env, 'SELECT id FROM users WHERE lower(email)=?', email);
   const id = crypto.randomUUID(), ts = now();
