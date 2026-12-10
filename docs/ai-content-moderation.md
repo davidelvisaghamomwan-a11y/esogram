@@ -44,3 +44,5 @@ The current integration covers post images, post videos/reels, their poster fram
 This general nudity classifier is not a specialized child sexual exploitation detection or reporting system. Suspected child sexual exploitation must be handled through a restricted specialist safety and legal escalation workflow; do not treat this feature as sufficient for that purpose.
 
 The classifier is a signal, not a perfect judge. The app deliberately uses human review for uncertain cases and does not automatically ban an account based on a single media flag.
+
+Media bytes or the live HLS playback URL are sent from the Worker to Sightengine for analysis. Review the provider's data-processing and retention terms before enabling the feature for real users. Esogram stores moderation scores, categories, decisions and provider event identifiers in D1; it does not copy full provider frame payloads into the moderation record.
