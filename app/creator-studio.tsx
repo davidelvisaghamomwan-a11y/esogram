@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
-import { fetchCreatorInsights, type CreatorInsights } from '@/lib/api';
+import { fetchCreatorInsights, fetchCreatorPayoutStatus, startCreatorPayoutOnboarding, type CreatorInsights, type CreatorPayoutStatus } from '@/lib/api';
 
 function Metric({ label, value, theme }: { label: string; value?: number; theme: ThemeColors }) {
   return <View style={[styles.metric, { backgroundColor: theme.surface, borderColor: theme.border }]}>
@@ -16,6 +16,12 @@ export default function CreatorStudioScreen() {
   const router = useRouter(), theme = useTheme(), { gutter } = useLayout();
   const [data, setData] = useState<CreatorInsights | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState('');
+  const [payout, setPayout] = useState<CreatorPayoutStatus | null>(null);
+  const [country, setCountry] = useState('');
+  const [payoutLoading, setPayoutLoading] = useState(false);
+  const [payoutMessage, setPayoutMessage] = useState('');
+  const [payoutError, setPayoutError] = useState('');
+
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try { setData(await fetchCreatorInsights()); }
@@ -23,6 +29,37 @@ export default function CreatorStudioScreen() {
     finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  const refreshPayout = useCallback(async () => {
+    try {
+      const status = await fetchCreatorPayoutStatus();
+      setPayout(status);
+      if (status.country) setCountry(status.country);
+      setPayoutError('');
+    } catch (e) {
+      setPayoutError(e instanceof Error ? e.message : 'Could not refresh payout status.');
+    }
+  }, []);
+  useEffect(() => { refreshPayout(); }, [refreshPayout]);
+
+  const beginPayoutSetup = async () => {
+    if (!/^[A-Za-z]{2}$/.test(country.trim())) {
+      setPayoutError('Enter your legal country as a two-letter ISO code, for example IT.');
+      return;
+    }
+    setPayoutLoading(true);
+    setPayoutError('');
+    setPayoutMessage('');
+    try {
+      const result = await startCreatorPayoutOnboarding(country);
+      await Linking.openURL(result.onboarding_url);
+      setPayoutMessage('Stripe onboarding opened. Complete the steps, return to Esogram, then refresh your status.');
+    } catch (e) {
+      setPayoutError(e instanceof Error ? e.message : 'Could not open Stripe onboarding.');
+    } finally {
+      setPayoutLoading(false);
+    }
+  };
+
   const m = data?.metrics;
   return <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
     <View style={[styles.header, { paddingHorizontal: gutter, borderBottomColor: theme.border }]}>
@@ -73,6 +110,36 @@ export default function CreatorStudioScreen() {
           <Text style={[styles.emptyText, { color: theme.textMuted }]}>Your completed Live sessions will appear here.</Text>
         </View>}
         <View style={[styles.info, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+          <Text style={[styles.infoTitle, { color: theme.text }]}>Creator payouts</Text>
+          {payout?.onboarding_complete ? (
+            <Text style={[styles.infoText, { color: theme.textMuted }]}>Stripe account verified. Payouts are enabled for your connected account.</Text>
+          ) : payout?.connected ? (
+            <>
+              <Text style={[styles.infoText, { color: theme.textMuted }]}>Your Stripe account is created, but verification is not complete yet.</Text>
+              {payout.requirements_due?.length ? <Text style={[styles.infoText, { color: theme.textMuted }]}>Still required: {payout.requirements_due.join(', ')}</Text> : null}
+              <Pressable onPress={beginPayoutSetup} disabled={payoutLoading} style={[styles.retry, { backgroundColor: theme.accent }]}>
+                <Text style={{ color: theme.onAccent, fontWeight: '700' }}>{payoutLoading ? 'Opening Stripe…' : 'Continue Stripe verification'}</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Text style={[styles.infoText, { color: theme.textMuted }]}>Set up a secure Stripe Express account to prepare for creator payouts. Enter the country where you are legally resident or registered.</Text>
+              <TextInput value={country} onChangeText={(value) => setCountry(value.toUpperCase().slice(0, 2))}
+                autoCapitalize="characters" autoCorrect={false} maxLength={2} placeholder="Country code (e.g. IT)"
+                placeholderTextColor={theme.textMuted} accessibilityLabel="Legal country two-letter code"
+                style={[styles.countryInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
+              <Pressable onPress={beginPayoutSetup} disabled={payoutLoading} style={[styles.retry, { backgroundColor: theme.accent }]}>
+                <Text style={{ color: theme.onAccent, fontWeight: '700' }}>{payoutLoading ? 'Preparing…' : 'Set up creator payouts'}</Text>
+              </Pressable>
+            </>
+          )}
+          {payoutMessage ? <Text style={[styles.infoText, { color: theme.textMuted }]}>{payoutMessage}</Text> : null}
+          {payoutError ? <Text style={[styles.infoText, { color: '#D84A4A' }]}>{payoutError}</Text> : null}
+          <Pressable onPress={refreshPayout} style={styles.refreshPayout}>
+            <Text style={{ color: theme.accent, fontWeight: '700' }}>Refresh payout status</Text>
+          </Pressable>
+        </View>
+        <View style={[styles.info, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.infoTitle, { color: theme.text }]}>Creator earnings</Text>
           <Text style={[styles.infoText, { color: theme.textMuted }]}>
             Gift coins are activity metrics, not cash balances. Subscription payments, fees,
@@ -100,5 +167,5 @@ const styles = StyleSheet.create({
   liveCoins: { alignItems: 'flex-end', marginLeft: 12 }, coinValue: { fontSize: 16, fontWeight: '800' },
   empty: { borderWidth: StyleSheet.hairlineWidth, borderStyle: 'dashed', borderRadius: 10, padding: 18 },
   emptyText: { fontSize: 13, textAlign: 'center' }, info: { marginTop: 22, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 16, gap: 6 },
-  infoTitle: { fontSize: 15, fontWeight: '800' }, infoText: { fontSize: 12, lineHeight: 18 },
+  infoTitle: { fontSize: 15, fontWeight: '800' }, infoText: { fontSize: 12, lineHeight: 18 },\n  countryInput: { minHeight: 46, borderWidth: 1, borderRadius: 9, paddingHorizontal: 12, fontSize: 14 }, refreshPayout: { alignSelf: 'flex-start', paddingTop: 4, paddingBottom: 2 },
 });
