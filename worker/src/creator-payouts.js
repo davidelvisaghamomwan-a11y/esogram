@@ -74,9 +74,7 @@ export async function createCreatorPayoutOnboarding(request, env, user) {
     const params = new URLSearchParams();
     params.set('type', 'express');
     params.set('country', country);
-    params.set('business_type', 'individual');
     params.set('capabilities[transfers][requested]', 'true');
-    params.set('capabilities[card_payments][requested]', 'true');
     params.set('metadata[esogram_user_id]', user.id);
     params.set('metadata[platform]', 'esogram');
     const account = await stripeRequest(env, 'accounts', 'POST', params, `esogram-creator-connect-${user.id}`);
