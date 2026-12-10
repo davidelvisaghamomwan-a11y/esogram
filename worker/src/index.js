@@ -1759,19 +1759,24 @@ async function accessibleLiveSession(request, env, id) {
     throw new HttpError(404, 'not_found', 'No live session found');
   }
   if (row.status === 'ended') throw new HttpError(410, 'live_ended', 'This live video has ended');
+  if (row.owner_id !== user.id && await one(env, 'SELECT user_id FROM live_blocks WHERE live_id = ? AND user_id = ?', row.id, user.id)) {
+    throw new HttpError(403, 'live_blocked', 'You were removed from this live');
+  }
   return { user, live: row };
 }
 
 async function listLiveComments(request, env, params) {
   await accessibleLiveSession(request, env, params.id);
   const rows = await all(env,
-    `SELECT c.id, c.live_id, c.body, c.created_at, u.id AS user_id, u.username, u.avatar_key
+    `SELECT c.id, c.live_id, c.body, c.created_at, u.id AS user_id, u.username, u.avatar_key,
+            CASE WHEN p.comment_id IS NULL THEN 0 ELSE 1 END AS is_pinned
        FROM live_comments c JOIN users u ON u.id = c.user_id
-      WHERE c.live_id = ? ORDER BY c.created_at DESC LIMIT 50`, params.id);
+       LEFT JOIN live_pins p ON p.live_id = c.live_id AND p.comment_id = c.id
+      WHERE c.live_id = ? ORDER BY is_pinned DESC, c.created_at DESC LIMIT 50`, params.id);
   return json({ comments: rows.reverse().map((row) => ({
     id: row.id, live_id: row.live_id, user_id: row.user_id, username: row.username,
     avatar_url: row.avatar_key ? mediaUrl(request, row.avatar_key) : null,
-    text: row.body, created_at: row.created_at,
+    text: row.body, created_at: row.created_at, is_pinned: Boolean(row.is_pinned),
   })) });
 }
 
@@ -1780,6 +1785,9 @@ async function addLiveComment(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.text ?? '').trim().slice(0, 500);
   if (!text) throw new HttpError(400, 'empty_comment', 'Write a comment before sending');
+  if (await one(env, 'SELECT user_id FROM live_mutes WHERE live_id = ? AND user_id = ?', live.id, user.id)) {
+    throw new HttpError(403, 'live_muted', 'You are muted in this live');
+  }
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(env, 'INSERT INTO live_comments (id, live_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -1820,8 +1828,20 @@ async function endLiveSession(request, env, params) {
   if (!row) throw new HttpError(404, 'not_found', 'No live session found');
   if (row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the broadcaster can end this live session');
   if (row.status !== 'ended') {
+    const endedAt = now();
     await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
-    await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = ? WHERE id = ?", now(), row.id);
+    await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = ? WHERE id = ?", endedAt, row.id);
+    const [viewers, comments, gifts] = await Promise.all([
+      one(env, 'SELECT COUNT(DISTINCT user_id) AS count FROM live_viewers WHERE live_id = ?', row.id),
+      one(env, 'SELECT COUNT(*) AS count FROM live_comments WHERE live_id = ?', row.id),
+      one(env, 'SELECT COUNT(*) AS count, COALESCE(SUM(coins), 0) AS coins FROM live_gifts WHERE live_id = ?', row.id),
+    ]);
+    const duration = Math.max(0, Math.floor((new Date(endedAt).getTime() - new Date(row.created_at).getTime()) / 1000));
+    await run(env, `INSERT OR REPLACE INTO live_history
+      (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      crypto.randomUUID(), row.id, row.owner_id, row.title, duration, Number(viewers?.count ?? 0),
+      0, Number(comments?.count ?? 0), Number(gifts?.count ?? 0), Number(gifts?.coins ?? 0), endedAt);
   }
   return json({ ended: true, id: row.id });
 }
