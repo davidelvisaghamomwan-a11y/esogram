@@ -30,7 +30,6 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import { useTabStore } from '@/store/tabStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
-import { LanguageMenu } from '@/components/LanguageMenu';
 import { Icon } from '@/components/Icon';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import { PostCard } from '@/components/PostCard';
@@ -497,9 +496,6 @@ const Home = () => {
               onPressStory={handleOpenStory}
               onAddStory={handleAddStory}
             />
-            <View style={[styles.langRow, { borderBottomColor: theme.border }]}>
-              <LanguageMenu />
-            </View>
           </View>
         }
         ListFooterComponent={footer}
@@ -591,12 +587,6 @@ const styles = StyleSheet.create({
   },
   listContent: {
     flexGrow: 1,
-  },
-  langRow: {
-    alignItems: 'flex-end',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   loadingMore: {
     marginVertical: 16,

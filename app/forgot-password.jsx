@@ -15,7 +15,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
-import { LanguageMenu } from '@/components/LanguageMenu';
 import { isApiConfigured, sendPasswordReset } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
 
@@ -99,7 +98,6 @@ const ForgottenLogin = () => {
             style={styles.backArrow}
           />
         </Pressable>
-        <LanguageMenu />
       </View>
 
       <ScrollView

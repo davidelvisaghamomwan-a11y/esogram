@@ -20,7 +20,6 @@ import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
-import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -154,7 +153,6 @@ const Createaccount = () => {
             style={styles.backArrow}
           />
         </Pressable>
-        <LanguageMenu />
       </View>
 
       <ScrollView
