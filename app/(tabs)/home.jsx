@@ -416,7 +416,12 @@ const Home = () => {
           { borderBottomColor: theme.border, paddingHorizontal: gutter, backgroundColor: theme.background },
         ]}>
         <View style={styles.brandRow}>
-          <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} markWidth={48} fontSize={22} />
+          <EsogramLogo
+            tone={theme.isDark ? 'light' : 'dark'}
+            markWidth={48}
+            fontSize={22}
+            showWordmark={false}
+          />
           <Image
             source={require('@/assets/images/down-arrow.png')}
             style={[styles.caret, { tintColor: theme.text }]}

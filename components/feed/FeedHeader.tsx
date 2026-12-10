@@ -55,7 +55,12 @@ export function FeedHeader() {
         },
       ]}>
       <View style={styles.brand}>
-        <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} markWidth={44} fontSize={22} />
+        <EsogramLogo
+          tone={theme.isDark ? 'light' : 'dark'}
+          markWidth={44}
+          fontSize={22}
+          showWordmark={false}
+        />
       </View>
       <View style={styles.actions}>
         <Pressable

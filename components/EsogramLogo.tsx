@@ -8,6 +8,8 @@ type Props = {
   tone?: 'dark' | 'light';
   /** The new logo: mark on top, wordmark below. */
   stacked?: boolean;
+  /** Set false to show the orbit "e" mark alone (headers, compact bars). */
+  showWordmark?: boolean;
 };
 
 const MARKS = {
@@ -23,6 +25,7 @@ export function EsogramLogo({
   fontSize = 24,
   tone = 'dark',
   stacked = false,
+  showWordmark = true,
 }: Props) {
   const color = tone === 'light' ? '#FFFFFF' : '#0B0B12';
   // Poppins is the geometric sans of the brand wordmark. Until it is ready the
@@ -39,14 +42,16 @@ export function EsogramLogo({
         accessibilityIgnoresInvertColors
         accessibilityLabel="Esogram"
       />
-      <Text
-        style={[
-          styles.wordmark,
-          { fontSize, color, letterSpacing: fontSize * -0.045 },
-          wordFont,
-        ]}>
-        esogram
-      </Text>
+      {showWordmark ? (
+        <Text
+          style={[
+            styles.wordmark,
+            { fontSize, color, letterSpacing: fontSize * -0.045 },
+            wordFont,
+          ]}>
+          esogram
+        </Text>
+      ) : null}
     </View>
   );
 }
