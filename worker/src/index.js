@@ -2232,6 +2232,20 @@ async function accessibleLiveSession(request, env, id) {
   return { user, live: row };
 }
 
+
+async function liveTranslationToken(request,env,params) {
+  const {user,live}=await accessibleLiveSession(request,env,params.id);
+  if(!['live','reconnecting'].includes(live.status)) throw new HttpError(409,'live_not_active','Live audio translation is available while the broadcast is active');
+  if(!env.DEEPGRAM_API_KEY) throw new HttpError(503,'live_translation_unconfigured','Live speech transcription is not configured');
+  const response=await fetch('https://api.deepgram.com/v1/auth/grant',{
+    method:'POST',headers:{authorization:'Token '+env.DEEPGRAM_API_KEY,'content-type':'application/json'},
+    body:JSON.stringify({ttl_seconds:300})
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||!result?.access_token) throw new HttpError(502,'live_translation_unavailable','Could not start live audio transcription');
+  return json({token:result.access_token,expiresIn:result.expires_in,liveId:live.id,languageModel:'nova-3'});
+}
+
 async function listLiveComments(request, env, params) {
   await accessibleLiveSession(request, env, params.id);
   const rows = await all(env,
@@ -3452,6 +3466,7 @@ const ROUTES = [
   ['PATCH', /^\/api\/live\/settings$/, updateLiveSettings],
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
+  ['POST', /^\/api\/live\/(?<id>[^/]+)\/translation-token$/, liveTranslationToken],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/comments$/, listLiveComments],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
