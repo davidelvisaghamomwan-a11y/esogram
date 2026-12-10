@@ -1009,6 +1009,20 @@ async function getMyPosts(request, env) {
   return json(await mapPosts(request, env, rows, viewer.id));
 }
 
+async function deleteMyPosts(request, env) {
+  const viewer = await requireUser(request, env);
+  // Soft-delete every post owned by the authenticated account in one statement.
+  // Never accept a user ID or username from the client for this operation.
+  const result = await run(
+    env,
+    'UPDATE posts SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL',
+    now(),
+    viewer.id
+  );
+  const deleted = Number(result.meta?.changes ?? 0);
+  return json({ success: true, deleted });
+}
+
 async function getUserPosts(request, env, params) {
   const viewer = await currentUser(request, env);
   const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
@@ -2805,6 +2819,7 @@ const ROUTES = [
   ['POST', /^\/api\/auth\/link$/, linkAccount],
   ['GET', /^\/api\/me$/, me],
   ['GET', /^\/api\/me\/posts$/, getMyPosts],
+  ['DELETE', /^\/api\/me\/posts$/, deleteMyPosts],
   ['PATCH', /^\/api\/me$/, updateMe],
   ['POST', /^\/api\/me\/avatar$/, setAvatar],
   ['POST', /^\/api\/me\/push-token$/, savePushToken],
