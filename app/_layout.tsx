@@ -18,6 +18,7 @@ import { startNotificationRealtime } from "@/lib/notifications/realtime";
 import { startStoryRealtime } from "@/lib/story/realtime";
 import { configureNotificationHandler, registerForPushToken } from "@/lib/notificationApi";
 import { useNotificationStore } from "@/store/notificationStore";
+import { fetchAccountStatus } from "@/lib/api";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -296,6 +297,19 @@ function RootNavigator() {
   const iconsReady = useIconFont();
 
   useDeepLinks();
+
+  // The Worker is the authority for account restrictions. Recheck on route
+  // changes so an account disabled while the app is open is redirected too.
+  useEffect(() => {
+    if (pathname.startsWith('/account/disabled')) return;
+    let active = true;
+    void fetchAccountStatus().then((status) => {
+      if (active && status.disabled) router.replace('/account/disabled' as Href);
+    }).catch(() => {
+      // Network failures must not lock a user out or clear their session.
+    });
+    return () => { active = false; };
+  }, [pathname]);
 
   // One Socket.io connection for the whole app. Without
   // EXPO_PUBLIC_DM_SOCKET_URL this is a no-op; the DM store still works.
