@@ -28,7 +28,7 @@ import {
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { useSettingsPalette } from '@/lib/settingsTheme';
-import { deletePost, fetchUserPosts, isApiConfigured } from '@/lib/api';
+import { deleteAllMyPosts, isApiConfigured } from '@/lib/api';
 import { useProfileStore } from '@/store/profileStore';
 import { confirm } from '@/utils/confirm';
 
@@ -58,29 +58,25 @@ export default function MyPostsScreen() {
     if (!ok) return;
 
     setBusy(true);
-    let removed = 0;
-
-    if (isApiConfigured) {
-      try {
-        const rows = await fetchUserPosts();
-        for (const row of rows) {
-          try {
-            await deletePost(row.id);
-            removed += 1;
-          } catch {
-            // One failed row must not stop the rest.
-          }
-        }
-      } catch {
-        // The local rows still go, so the profile is clean on this device.
+    try {
+      let removed = left;
+      if (isApiConfigured) {
+        // The server is authoritative. Do not clear local state unless it
+        // confirms the authenticated account's posts were soft-deleted.
+        removed = await deleteAllMyPosts();
       }
-    }
 
-    deleteAllPosts();
-    setDeleted(Math.max(removed, left));
-    setBusy(false);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    show(`Deleted ${Math.max(removed, left)} ${Math.max(removed, left) === 1 ? 'post' : 'posts'}.`);
+      deleteAllPosts();
+      setDeleted(removed);
+      show(`Deleted ${removed} ${removed === 1 ? 'post' : 'posts'}.`);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Could not delete your posts. Please try again.';
+      show(message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
