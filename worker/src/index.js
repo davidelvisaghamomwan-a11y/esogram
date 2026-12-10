@@ -2554,7 +2554,11 @@ async function activeAccountEnforcement(env, userId) {
 async function accountStatus(request, env) {
   const user = await requireIdentityUser(request, env);
   const enforcement = await activeAccountEnforcement(env, user.id);
-  if (!enforcement) return json({ disabled: false, status: 'active', appeal: null });
+  if (!enforcement) {
+    const appeal = await one(env, `SELECT id, status, created_at, updated_at, reviewed_at, review_note
+      FROM account_appeals WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`, user.id);
+    return json({ disabled: false, status: 'active', appeal });
+  }
   const appeal = await one(env, `SELECT id, status, created_at, updated_at, reviewed_at, review_note
     FROM account_appeals WHERE enforcement_id = ? ORDER BY created_at DESC LIMIT 1`, enforcement.id);
   return json({
