@@ -21,15 +21,19 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import { useNotificationStore } from "@/store/notificationStore";
 import { useStoryViewersStore } from "@/store/storyViewersStore";
 import { usePrivateStore } from "@/store/privateStore";
+import { useFollowStore } from "@/store/followStore";
 import { useResponsiveStore } from "@/store/responsiveStore";
 import { useBlockedStore } from "@/store/blockedStore";
+import { useBlockMuteStore } from "@/store/blockMuteStore";
+import { useSuggestedStore } from "@/store/suggestedStore";
+import { useSearchStore } from "@/store/searchStore";
 import { useFeedVideoStore } from "@/store/feedVideoStore";
 import { useFeedPhotoStore } from "@/store/feedPhotoStore";
 import { useNotesStore } from "@/store/notesStore";
 import { useCallStore } from "@/store/callStore";
 import { startCallRealtime } from "@/lib/calls/realtime";
-import { fetchAccountStatus, isApiConfigured } from "@/lib/api";
-import { isAccountBlocked, useDisabledStore } from "@/store/disabledStore";
+import { isSuspensionBlocking, useSuspendedStore } from "@/store/suspendedStore";
+import { RestrictedToast } from "@/components/suspended/RestrictedToast";
 import {
   accountStatusRoute,
   isAccountDeletionBlocking,
@@ -55,6 +59,30 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /profile/:username/edit                   app/profile/[username]/edit.tsx
  *   /profile/:username/followers              app/profile/[username]/followers.tsx
  *   /profile/:username/following              app/profile/[username]/following.tsx
+ *   /profile/:username/followers/search       app/profile/[username]/followers/search.tsx
+ *   /profile/:username/following/search       app/profile/[username]/following/search.tsx
+ *   /profile/:username/following/categories   app/profile/[username]/following/categories.tsx
+ *   /profile/:username/mutual                 app/profile/[username]/mutual.tsx
+ *   /profile/:username/close-friends          app/profile/[username]/close-friends.tsx
+ *   /story/close-friends                      app/story/close-friends.tsx
+ *   /settings/follow                          app/settings/follow.tsx
+ *
+ * Suggested / Discover People. Every line below is a real file route and a
+ * deep link; `utils/deepLink.ts` maps the same paths to the `suggested`,
+ * `suggested/feed`, `suggested/profile` and `suggested/all` route names:
+ *   /explore/people                            app/explore/people.tsx
+ *   /explore/people/all                        app/explore/people/all.tsx
+ *   /feed/suggested                            app/feed/suggested.tsx
+ *   /profile/:username/suggested               app/profile/[username]/suggested.tsx
+ *   /settings/suggested                        app/settings/suggested.tsx
+ *
+ *   instaclone://explore/people
+ *   instaclone://explore/people/all
+ *   instaclone://feed/suggested
+ *   instaclone://profile/alex_travels/suggested
+ *   instaclone://settings/suggested
+ *   https://instaclone.app/explore/people
+ *
  *   /profile/:username/highlight/:highlightId app/profile/[username]/highlight/[highlightId].tsx
  *   /post/:postId                             app/post/[postId].tsx
  *   /reel/:reelId                             app/reel/[reelId].tsx
@@ -66,9 +94,16 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /settings/security                        app/settings/security.tsx
  *   /settings/notifications                   app/settings/notifications.tsx
  *   /settings/blocked                         app/settings/blocked.tsx
+ *   /settings/muted                           app/settings/muted.tsx
+ *   /settings/muted/stories                   app/settings/muted/stories.tsx
+ *   /settings/muted/posts                     app/settings/muted/posts.tsx
+ *   /settings/muted/messages                  app/settings/muted/messages.tsx
+ *   /profile/:username/block                  app/profile/[username]/block.tsx
+ *   /profile/:username/mute                   app/profile/[username]/mute.tsx
  *   /settings/activity                        app/settings/activity.tsx
  *   /settings/time-spent                      app/settings/time-spent.tsx
  *   /settings/close-friends                   app/settings/close-friends.tsx
+ *   /settings/close-friends/add               app/settings/close-friends/add.tsx
  *   /settings/hide-story                      app/settings/hide-story.tsx
  *   /settings/restricted                      app/settings/restricted.tsx
  *   /settings/muted                           app/settings/muted.tsx
@@ -117,6 +152,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /post/:postId/comments                    app/post/[postId]/comments.tsx
  *   /post/:postId/likes                       app/post/[postId]/likes.tsx
  *   /post/:postId/share                       app/post/[postId]/share.tsx
+ *   /post/:postId/gift                        app/post/[postId]/gift.tsx
   *   /post/:postId/report                    app/post/[postId]/report.tsx
  *   /notifications                            app/notifications.tsx
  *
@@ -149,6 +185,16 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /live/:liveId                app/live/[liveId].tsx host and viewer room
  *   /live/:liveId/comments       app/live/[liveId]/comments.tsx
  *   /live/:liveId/gifts          app/live/[liveId]/gifts.tsx
+ *   /live/:liveId/gift           app/live/[liveId]/gift/index.tsx  (gift picker)
+ *
+ * Gifts (every path below is a deep link, e.g. instaclone://gift/shop):
+ *   /gift/shop                   app/gift/shop.tsx     balance, grid, coin packs
+ *   /gift/history                app/gift/history.tsx  sent, received, claimed
+ *   /direct/t/:id/gift/send      app/direct/t/[threadId]/gift/send.tsx
+ *   /direct/t/:id/gift/:giftId    app/direct/t/[threadId]/gift/[giftId].tsx
+ *   /live/:liveId/gift           app/live/[liveId]/gift/index.tsx
+ *   /post/:postId/gift           app/post/[postId]/gift.tsx
+ *   /settings/gift               app/settings/gift.tsx
  *
  * `instaclone://live/123`, `https://instaclone.app/live/123` and
  * `instaclone://live/go` all work. An old `/live/:username` link still opens:
@@ -189,9 +235,32 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *
  * `instaclone://search`, `instaclone://search/travel`,
  * `instaclone://search/tags/travel` and `https://instaclone.app/search/travel`
- * all open the same screens. `store/searchStore.ts` holds the last 20 queries
- * and the pause switch; `lib/mockSearch.ts` answers every query from the posts,
+ * all open the same screens. `store/searchStore.ts` holds the last 20 rows and
+ * the pause switch; `lib/mockSearch.ts` answers every query from the posts,
  * reels and accounts on the device.
+ *
+ * Search (People / Hashtags / Places / Audio) — the brief's paths:
+ *   /explore/search                    app/explore/search.tsx
+ *   /explore/search/people             app/explore/search/people.tsx
+ *   /explore/search/tags               app/explore/search/tags.tsx
+ *   /explore/search/places             app/explore/search/places.tsx
+ *   /explore/search/audio              app/explore/search/audio.tsx
+ *   /explore/tag/:tag                  app/explore/tag/[tag].tsx
+ *   /explore/place/:placeId            app/explore/place/[placeId]/index.tsx
+ *   /explore/place/:placeId/map        app/explore/place/[placeId]/map.tsx
+ *
+ *   instaclone://explore/search
+ *   instaclone://explore/search?tab=tags
+ *   instaclone://explore/search/people?q=alex
+ *   instaclone://explore/tag/napoli
+ *   instaclone://explore/place/naples
+ *   instaclone://explore/place/naples/map
+ *   https://instaclone.app/explore/tag/napoli
+ *   https://instaclone.app/explore/search/places?q=naples
+ *
+ * One screen answers all four tabs (`components/discover/DiscoverSearchScreen`),
+ * and one pure matcher answers every group (`lib/searchData.ts`). A row tap
+ * writes a typed recent row; a deep link opens the page without touching it.
  *
  * Bottom tabs (one Expo Router Tabs group, custom bar):
  *   /home            app/(tabs)/home.jsx        Home tab
@@ -297,12 +366,42 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /direct/search                    app/direct/search.tsx
  *   /direct/new                       app/direct/new.tsx
  *   /direct/requests                  app/direct/requests.tsx
+ *   /direct/archived                  app/direct/archived.tsx
+ *   /direct/archived/t/:threadId      app/direct/archived/t/[threadId].tsx
+ *   /direct/muted                     app/direct/muted.tsx
+ *   /direct/pinned                    app/direct/pinned.tsx
+ *   /direct/requests/spam             app/direct/requests/spam.tsx
+ *   /direct/requests/hidden           app/direct/requests/hidden.tsx
+ *   /direct/requests/blocked          app/direct/requests/blocked.tsx
  *   /direct/requests/:threadId        app/direct/requests/[threadId].tsx
+ *   /settings/message-requests         app/settings/message-requests.tsx
+ *   /direct/forward/:messageId        app/direct/forward/[messageId].tsx
  *   /direct/group/create              app/direct/group/create.tsx
  *   /direct/settings                  app/direct/settings.tsx
  *   /direct/t/:threadId               app/direct/t/[threadId]/index.tsx
  *   /direct/t/:threadId/info          app/direct/t/[threadId]/info.tsx
  *   /direct/t/:threadId/media         app/direct/t/[threadId]/media.tsx
+ *   /direct/t/:threadId/theme         app/direct/t/[threadId]/theme.tsx
+ *   /direct/t/:threadId/wallpaper     app/direct/t/[threadId]/wallpaper.tsx
+ *   /direct/t/:threadId/emoji         app/direct/t/[threadId]/emoji.tsx
+ *   /direct/t/:threadId/voice/:id     app/direct/t/[threadId]/voice/[messageId].tsx
+ *   /direct/t/:threadId/voice/record  app/direct/t/[threadId]/voice/record.tsx
+ *   /direct/voice/history             app/direct/voice/history.tsx
+ *   /direct/t/:threadId/stickers      app/direct/t/[threadId]/stickers.tsx
+ *   /direct/t/:threadId/gifs          app/direct/t/[threadId]/gifs.tsx
+ *   /direct/t/:threadId/emojis        app/direct/t/[threadId]/emojis.tsx
+ *   /direct/t/:threadId/avatars       app/direct/t/[threadId]/avatars.tsx
+ *   /direct/stickers/pack/:packId     app/direct/stickers/pack/[packId].tsx
+ *   /direct/stickers/packs            app/direct/stickers/packs.tsx
+ *   /direct/t/:threadId/poll/:pollId  app/direct/t/[threadId]/poll/[pollId].tsx
+ *   /direct/t/:threadId/poll/create  app/direct/t/[threadId]/poll/create.tsx
+ *   /direct/t/:threadId/question/:id app/direct/t/[threadId]/question/[questionId].tsx
+ *   /direct/t/:threadId/question/create app/direct/t/[threadId]/question/create.tsx
+ *   /direct/t/:threadId/quiz/:quizId  app/direct/t/[threadId]/quiz/[quizId].tsx
+ *   /direct/t/:threadId/quiz/create  app/direct/t/[threadId]/quiz/create.tsx
+ *   /direct/theme                     app/direct/theme.tsx (latest chat)
+ *   /direct/wallpaper                 app/direct/wallpaper.tsx (latest chat)
+ *   /direct/emoji                     app/direct/emoji.tsx (latest chat)
  *   /direct/t/:threadId/call/audio    app/direct/t/[threadId]/call/audio.tsx
  *   /direct/t/:threadId/call/video    app/direct/t/[threadId]/call/video.tsx
  *   /direct/t/:threadId/call/group    app/direct/t/[threadId]/call/group.tsx
@@ -408,15 +507,30 @@ function RootNavigator() {
   useDeepLinks();
 
   /*
-   * Account guard. If GET /account/status, a login 403 or a stored restriction
-   * marks the account disabled, every route except the four disabled screens is
-   * replaced by /account/disabled. The white cover hides the old screen while
-   * the replace runs, so the feed is never tappable for those few frames.
+   * Suspension guard. A temporary or permanent suspension blocks every normal
+   * route and opens /account/suspended. A deep-link preview does not lock the
+   * device. The white cover hides the old screen until the replace finishes.
    */
   const pathname = usePathname();
-  const disabledInfo = useDisabledStore((state) => state.info);
-  const blocked = isAccountBlocked(disabledInfo);
-  const inDisabledArea = pathname.startsWith('/account/disabled');
+  const suspendedInfo = useSuspendedStore((state) => state.suspendedInfo);
+  const suspendedStatus = useSuspendedStore((state) => state.status);
+  const suspendedPreview = useSuspendedStore((state) => state.preview);
+  const suspendedBlocked =
+    suspendedStatus === 'suspended' && isSuspensionBlocking(suspendedInfo, suspendedPreview);
+  const inSuspendedFlow =
+    pathname.startsWith('/account/suspended') ||
+    pathname === '/login' ||
+    pathname === '/signup' ||
+    pathname === '/createaccount' ||
+    pathname === '/forgot-password' ||
+    pathname.startsWith('/settings/account-status') ||
+    pathname.startsWith('/settings/account/delete') ||
+    pathname.startsWith('/settings/data/download') ||
+    pathname.startsWith('/settings/help');
+  useEffect(() => {
+    if (!suspendedBlocked || inSuspendedFlow) return;
+    router.replace('/account/suspended' as never);
+  }, [inSuspendedFlow, pathname, suspendedBlocked]);
 
   /*
    * Deleted / deactivated guard. It is separate from the disabled guard, which
@@ -428,30 +542,9 @@ function RootNavigator() {
   const deletionBlocked = isAccountDeletionBlocking(deletionInfo);
   const inAccountFlow = isAccountFlowRoute(pathname);
   useEffect(() => {
-    if (blocked || !deletionBlocked || inAccountFlow) return;
+    if (suspendedBlocked || !deletionBlocked || inAccountFlow) return;
     router.replace(accountStatusRoute(deletionInfo) as Href);
-  }, [blocked, deletionBlocked, deletionInfo, inAccountFlow, pathname]);
-
-  /*
-   * The Worker is the authority for account restrictions. Recheck on route
-   * changes so an account disabled while the app is open is redirected too.
-   * The deletion flow skips the check: its pages are local while the backend
-   * routes are still being connected.
-   */
-  useEffect(() => {
-    if (!isApiConfigured || pathname.startsWith('/account/disabled') || deletionBlocked) return;
-    let active = true;
-    void fetchAccountStatus()
-      .then((status) => {
-        if (active && status.disabled) router.replace('/account/disabled');
-      })
-      .catch(() => {
-        // A network failure must not lock a user out or clear their session.
-      });
-    return () => {
-      active = false;
-    };
-  }, [deletionBlocked, pathname]);
+  }, [deletionBlocked, deletionInfo, inAccountFlow, pathname, suspendedBlocked]);
 
   /*
    * Orientation: the feed, profile and DM stay portrait on every device. The
@@ -481,18 +574,29 @@ function RootNavigator() {
     void useStoryViewersStore.getState().hydrate();
     // Private account: restore outgoing requests and mirror the incoming queue.
     void usePrivateStore.getState().hydrate();
+    // Follow-list preferences and new follow timestamps.
+    void useFollowStore.getState().hydrate();
     void useResponsiveStore.getState().hydrate();
     void useBlockedStore.getState().hydrate();
+    // Blocked + muted lists: the mute switches write through to the feed,
+    // stories, notes, notifications and DM filters.
+    void useBlockMuteStore.getState().hydrate();
+    // Suggested rows, the 30-day dismiss window, Undo and the four settings.
+    // It also adds the seed accounts to profileStore, so Follow opens a profile.
+    void useSuggestedStore.getState().hydrate();
+    // Search: the typed recent rows (profile / tag / place / audio) and the
+    // pause switch. Results are derived, never stored.
+    void useSearchStore.getState().hydrate();
     void useFeedVideoStore.getState().hydrate();
     void useFeedPhotoStore.getState().hydrate();
     void useNotesStore.getState().hydrate();
     void useCallStore.getState().hydrate();
-    // Restore a persisted restriction before the server check, so the guard
-    // cannot briefly show the feed after a restart.
-    void useDisabledStore
+    // Restore a persisted suspension or restriction before the server check,
+    // so the guard cannot briefly show the feed after a restart.
+    void useSuspendedStore
       .getState()
       .hydrate()
-      .then(() => useDisabledStore.getState().checkAccountStatus());
+      .then(() => useSuspendedStore.getState().checkAccountStatus());
     // Restore deactivated/deleted state before the guard can show the feed.
     // No remote status check here: a Worker without the new routes would wipe
     // a real local restriction.
@@ -560,7 +664,13 @@ function RootNavigator() {
         useNativeDriver: true,
       }).start(() => setSplashVisible(false));
     }, 1400);
-    return () => clearTimeout(timer);
+    // Web can skip the animation callback in a background tab. The app must
+    // still open, so a second timer removes the splash without the fade.
+    const fallback = setTimeout(() => setSplashVisible(false), 2400);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(fallback);
+    };
   }, [splashReady, opacity]);
 
   // Icons read `Font.isLoaded` when they mount, so the navigator waits for the
@@ -601,7 +711,9 @@ function RootNavigator() {
       />
       {/* One sheet for every blue tick in the app. */}
       <VerifiedInfoSheet />
-      {((blocked && !inDisabledArea) || (deletionBlocked && !inAccountFlow && !blocked)) ? (
+      <RestrictedToast />
+      {((suspendedBlocked && !inSuspendedFlow) ||
+        (deletionBlocked && !inAccountFlow && !suspendedBlocked)) ? (
         <View style={styles.guardCover}>
           <ActivityIndicator size="large" color="#0095F6" />
         </View>

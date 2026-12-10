@@ -13,6 +13,7 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useNotesStore } from '@/store/notesStore';
 import { useProfileStore } from '@/store/profileStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { PersonAvatar } from '@/components/dm/ui';
 import { ScreenHeader } from '@/components/profile/ui';
@@ -31,6 +32,10 @@ export default function NotesScreen() {
     const now = Date.now();
     return allNotes
       .filter((note) => new Date(note.expiresAt).getTime() > now && !muted.includes(note.username))
+      .filter(
+        (note) =>
+          note.audience !== 'close' || canSeeCloseFriendsContent(note.username, me)
+      )
       .sort((a, b) => {
         if (a.username === me) return -1;
         if (b.username === me) return 1;

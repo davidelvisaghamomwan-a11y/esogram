@@ -22,6 +22,7 @@ const KINDS: NotificationKind[] = [
   'comment_like',
   'follow',
   'follow_request',
+  'follow_accepted',
   'mention_post',
   'mention_comment',
   'mention_story',

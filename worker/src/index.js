@@ -918,10 +918,19 @@ async function linkAccount(request, env) {
   const legacy = await one(env, 'SELECT * FROM users WHERE username = ?', username);
   if (!legacy) throw new HttpError(404, 'not_found', 'No account with that username');
   if (legacy.firebase_uid === uid) return json({ user: mapUser(request, legacy) });
-  if (legacy.firebase_uid) {
-    throw new HttpError(409, 'already_linked', 'That old account is already linked');
-  }
+
+  /*
+   * The verified email is the proof of ownership, exactly as on a first link.
+   * A row can keep an old `firebase_uid` after that Firebase account was
+   * deleted, or after the owner signed in again with another method and got a
+   * new uid. The old code stopped here with `already_linked`, which locked the
+   * owner out of their own rows for good. When the addresses match, move the
+   * row to the caller's uid instead; when they differ, refuse as before.
+   */
   if (normaliseEmail(legacy.email) !== email) {
+    if (legacy.firebase_uid) {
+      throw new HttpError(409, 'already_linked', 'That old account is already linked');
+    }
     throw new HttpError(403, 'email_mismatch', 'That username does not use this email address');
   }
 
@@ -931,7 +940,7 @@ async function linkAccount(request, env) {
     uid,
     uid
   );
-  if (mine) {
+  if (mine && mine.id !== legacy.id) {
     throw new HttpError(409, 'already_registered', 'This sign-in already has a profile');
   }
 

@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
@@ -43,6 +44,13 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
               showUsername={false}
               size={14}
             />
+            {post.audience === 'close_friends' ? (
+              <View style={[styles.closePill, { backgroundColor: theme.closeFriendBg }]}
+                accessibilityLabel="Close Friends post">
+                <Ionicons name="star" size={9} color={theme.closeFriend} />
+                <Text style={[styles.closePillText, { color: theme.closeFriend }]}>Close Friends</Text>
+              </View>
+            ) : null}
             {post.isSponsored ? (
               <Text style={[styles.sponsored, { color: theme.textMuted }]}>Sponsored</Text>
             ) : null}
@@ -109,6 +117,15 @@ const styles = StyleSheet.create({
     width: 13,
     height: 13,
   },
+  closePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    height: 17,
+    borderRadius: 9,
+  },
+  closePillText: { fontSize: 9, fontWeight: '700' },
   sponsored: {
     fontSize: 11,
   },

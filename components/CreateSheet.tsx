@@ -18,6 +18,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTabStore } from '@/store/tabStore';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { go } from '@/utils/navigation';
 
 type Option = {
@@ -65,7 +66,11 @@ export function CreateSheet() {
   const open = useTabStore((state) => state.createSheetOpen);
   const close = useTabStore((state) => state.closeCreateSheet);
 
-  const pick = (path: string) => {
+  const pick = (path: string, action: 'post' | 'live') => {
+    if (!guardRestrictedAction(action)) {
+      close();
+      return;
+    }
     close();
     go(path);
   };
@@ -96,7 +101,7 @@ export function CreateSheet() {
           {OPTIONS.map((option) => (
             <Pressable
               key={option.key}
-              onPress={() => pick(option.path)}
+              onPress={() => pick(option.path, option.key === 'live' ? 'live' : 'post')}
               accessibilityRole="button"
               accessibilityLabel={option.title}
               style={({ pressed }) => [

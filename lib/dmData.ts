@@ -43,13 +43,23 @@ export type DmMessageKind =
   | 'photo'
   | 'video'
   | 'voice'
+  /** Interactive cards: poll, question and quiz, keyed by `interactionId`. */
+  | 'poll'
+  | 'question'
+  | 'quiz'
+  /** A gift card, keyed by `interactionId` in `store/giftStore.ts`. */
+  | 'gift'
   | 'post'
   | 'reel'
   | 'story'
   | 'location'
   | 'profile'
   | 'call'
-  | 'link';
+  | 'link'
+  | 'sticker'
+  | 'gif'
+  /** Vanish mode: the bubble counts down once the other person sees it. */
+  | 'disappearing';
 
 export type DmMessageStatus = 'sending' | 'sent' | 'delivered' | 'seen' | 'failed';
 
@@ -83,6 +93,8 @@ export type DmMessage = {
   locationName?: string;
   /** A logged audio or video call. */
   call?: DmCallLog;
+  /** Poll, question or quiz id in `store/pollStore.ts`. */
+  interactionId?: string;
   /** Quoted message. */
   replyToId?: string;
   /** A note that this message replies to. */
@@ -94,13 +106,38 @@ export type DmMessage = {
   editedAt?: string;
   /** "You unsent this message" placeholder. */
   deleted?: boolean;
+  /** A centred system line: "Theme changed to Love", "Wallpaper changed". */
+  system?: boolean;
   starred?: boolean;
   forwarded?: boolean;
   /** Pinned inside the conversation (not the same as a pinned thread). */
   pinned?: boolean;
+  /** Disappearing messages: when this passes, the bubble is removed. */
+  vanishAt?: string;
 };
 
-export type DmTheme = 'default' | 'midnight' | 'sunset' | 'mint' | 'love';
+/** The ten chat themes. See `data/mockThemes.ts`. */
+export type DmTheme =
+  | 'default'
+  | 'love'
+  | 'ocean'
+  | 'sunset'
+  | 'candy'
+  | 'forest'
+  | 'dark'
+  | 'mono'
+  | 'tie-dye'
+  | 'pride';
+
+/**
+ * Why a message request was filtered into Spam.
+ *
+ *   bulk             many messages in a short time
+ *   suspicious_link  a link from an unknown account
+ *   reported         other people already reported this account
+ *   new_account      an account younger than a week, with a link
+ */
+export type SpamReason = 'bulk' | 'suspicious_link' | 'reported' | 'new_account' | 'none';
 
 export type DmThread = {
   id: string;
@@ -117,14 +154,28 @@ export type DmThread = {
   lastActivity: string;
   unread: number;
   pinned: boolean;
+  /** When the pin was added. The Pinned section sorts on this, newest first. */
+  pinnedAt?: string;
   muted: boolean;
+  /** End of a timed mute. Empty means "forever". */
+  mutedUntil?: string;
+  muteType?: 'forever' | '8h' | '1w' | '1y';
   archived: boolean;
+  /** When it was archived, for the Archived list order. */
+  archivedAt?: string;
   /** Waiting for the receiver to accept the message request. */
   request: boolean;
   /** A request the receiver hid. It stays out of the main list. */
   hiddenRequest: boolean;
+  /** A request the spam filter moved to the Spam tab. It is never notified. */
+  spam?: boolean;
+  spamReason?: SpamReason;
   blocked: boolean;
   theme: DmTheme;
+  /** Your own wallpaper, over the theme background. Never shared. */
+  wallpaper?: import('@/data/mockThemes').WallpaperConfig;
+  /** Your quick reaction in this chat; empty means the theme's suggestion. */
+  quickEmoji?: string;
   /** Private name only you see. */
   nickname?: string;
   /** Time of the last read, for the unread divider. */
@@ -142,6 +193,16 @@ export type DmSettings = {
   whoCanMessage: 'everyone' | 'following' | 'no_one';
   whoCanAddToGroups: 'everyone' | 'following';
   messageRequests: boolean;
+  /** Show the collapsed Hidden Requests row at the bottom of Requests. */
+  showHiddenRequests: boolean;
+  /** New messages in an archived chat leave it archived (the default). */
+  keepArchived: boolean;
+  /** Show the Pinned section at the top of the inbox. */
+  showPinned: boolean;
+  /** Show the Archived row at the bottom of the inbox. */
+  showArchived: boolean;
+  /** Archive also mutes: no push for archived chats. */
+  muteArchived: boolean;
   readReceipts: boolean;
   activityStatus: boolean;
   typingIndicator: boolean;
@@ -171,18 +232,29 @@ const photo = (seed: string, width = 900, height = 900) =>
 
 export const DM_EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'] as const;
 
+/** Name and own-bubble colour per theme, for the details screen. */
 export const DM_THEMES: { key: DmTheme; name: string; bubble: string; text: string }[] = [
   { key: 'default', name: 'Default', bubble: '#3797F0', text: '#FFFFFF' },
-  { key: 'midnight', name: 'Midnight', bubble: '#1F2A44', text: '#FFFFFF' },
-  { key: 'sunset', name: 'Sunset', bubble: '#F27A5E', text: '#FFFFFF' },
-  { key: 'mint', name: 'Mint', bubble: '#3FB68B', text: '#FFFFFF' },
-  { key: 'love', name: 'Love', bubble: '#E0527E', text: '#FFFFFF' },
+  { key: 'love', name: 'Love', bubble: '#FF5C8A', text: '#FFFFFF' },
+  { key: 'ocean', name: 'Ocean', bubble: '#007AFF', text: '#FFFFFF' },
+  { key: 'sunset', name: 'Sunset', bubble: '#FF6B00', text: '#FFFFFF' },
+  { key: 'candy', name: 'Candy', bubble: '#8E5CF7', text: '#FFFFFF' },
+  { key: 'forest', name: 'Forest', bubble: '#1E8E5A', text: '#FFFFFF' },
+  { key: 'dark', name: 'Dark', bubble: '#3797F0', text: '#FFFFFF' },
+  { key: 'mono', name: 'Mono', bubble: '#111111', text: '#FFFFFF' },
+  { key: 'tie-dye', name: 'Tie-Dye', bubble: '#7B61FF', text: '#FFFFFF' },
+  { key: 'pride', name: 'Pride', bubble: '#E0245E', text: '#FFFFFF' },
 ];
 
 export const DEFAULT_DM_SETTINGS: DmSettings = {
   whoCanMessage: 'everyone',
   whoCanAddToGroups: 'everyone',
   messageRequests: true,
+  showHiddenRequests: true,
+  keepArchived: true,
+  showPinned: true,
+  showArchived: true,
+  muteArchived: true,
   readReceipts: true,
   activityStatus: true,
   typingIndicator: true,
@@ -224,6 +296,7 @@ export const DEMO_THREADS: DmThread[] = [
     lastActivity: '2026-12-09T08:41:00.000Z',
     unread: 0,
     pinned: true,
+    pinnedAt: '2026-12-09T09:00:00.000Z',
     muted: false,
     archived: false,
     request: false,
@@ -241,7 +314,8 @@ export const DEMO_THREADS: DmThread[] = [
     unread: 2,
     pinned: false,
     muted: false,
-    archived: false,
+    archived: true,
+    archivedAt: '2026-12-09T08:00:00.000Z',
     request: false,
     hiddenRequest: false,
     blocked: false,
@@ -257,13 +331,14 @@ export const DEMO_THREADS: DmThread[] = [
     createdAt: '2026-11-20T12:00:00.000Z',
     lastActivity: '2026-12-08T22:15:00.000Z',
     unread: 1,
-    pinned: false,
+    pinned: true,
+    pinnedAt: '2026-12-08T21:00:00.000Z',
     muted: false,
     archived: false,
     request: false,
     hiddenRequest: false,
     blocked: false,
-    theme: 'midnight',
+    theme: 'dark',
     lastReadAt: '2026-12-08T21:00:00.000Z',
   },
   {
@@ -328,6 +403,55 @@ export const DEMO_THREADS: DmThread[] = [
     blocked: false,
     theme: 'default',
   },
+  {
+    id: 'dm-sam',
+    kind: 'direct',
+    members: ['alex_travels', 'zara.styles'],
+    createdAt: '2026-12-09T10:05:00.000Z',
+    lastActivity: '2026-12-09T10:06:00.000Z',
+    unread: 2,
+    pinned: false,
+    muted: false,
+    archived: false,
+    request: true,
+    hiddenRequest: false,
+    blocked: false,
+    theme: 'default',
+  },
+  {
+    id: 'dm-zara',
+    kind: 'direct',
+    members: ['alex_travels', 'lux_deals'],
+    createdAt: '2026-12-10T06:10:00.000Z',
+    lastActivity: '2026-12-10T06:11:00.000Z',
+    unread: 1,
+    pinned: false,
+    muted: false,
+    archived: false,
+    request: true,
+    hiddenRequest: false,
+    blocked: false,
+    theme: 'default',
+    spam: true,
+    spamReason: 'suspicious_link',
+  },
+  {
+    id: 'dm-diego',
+    kind: 'direct',
+    members: ['alex_travels', 'crypto_max'],
+    createdAt: '2026-12-10T07:30:00.000Z',
+    lastActivity: '2026-12-10T07:31:00.000Z',
+    unread: 4,
+    pinned: false,
+    muted: false,
+    archived: false,
+    request: true,
+    hiddenRequest: false,
+    blocked: false,
+    theme: 'default',
+    spam: true,
+    spamReason: 'bulk',
+  },
 ];
 
 const alex = 'alex_travels';
@@ -379,6 +503,41 @@ export const DEMO_MESSAGES: Record<string, DmMessage[]> = {
       text: 'This one still makes me want to go back.',
       status: 'delivered',
     }),
+    // Voice notes: one from each side, so the bubble, the history list and the
+    // voice player screen all have something to show.
+    message('dm-jordan', 'm-j11', 'jordan_hikes', '2026-12-09T08:41:00.000Z', {
+      kind: 'voice',
+      media: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3',
+      durationMs: 12_000,
+      status: 'seen',
+    }),
+    message('dm-jordan', 'm-j12', alex, '2026-12-09T08:42:00.000Z', {
+      kind: 'voice',
+      media: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3',
+      durationMs: 7_400,
+      status: 'delivered',
+    }),
+    // Interactive cards. The state lives in `store/pollStore.ts`.
+    message('dm-jordan', 'm-j13', 'jordan_hikes', '2026-12-09T08:43:00.000Z', {
+      kind: 'poll',
+      interactionId: 'poll-dinner',
+      status: 'seen',
+    }),
+    message('dm-jordan', 'm-j14', 'jordan_hikes', '2026-12-09T08:50:00.000Z', {
+      kind: 'question',
+      interactionId: 'question-ama',
+      status: 'seen',
+    }),
+    message('dm-jordan', 'm-j15', 'jordan_hikes', '2026-12-09T08:55:00.000Z', {
+      kind: 'quiz',
+      interactionId: 'quiz-favourite',
+      status: 'seen',
+    }),
+    message('dm-jordan', 'm-j16', 'jordan_hikes', '2026-12-09T08:57:00.000Z', {
+      kind: 'gift',
+      interactionId: 'gift-demo-1',
+      status: 'seen',
+    }),
   ],
   'dm-lina': [
     message('dm-lina', 'm-l1', alex, '2026-12-08T18:55:00.000Z', {
@@ -396,6 +555,18 @@ export const DEMO_MESSAGES: Record<string, DmMessage[]> = {
     message('dm-lina', 'm-l4', 'lina_bakes', '2026-12-09T07:58:00.000Z', {
       kind: 'text',
       text: 'Bringing some to the studio later 🥐',
+    }),
+    message('dm-lina', 'm-l5', 'lina_bakes', '2026-12-09T07:58:30.000Z', {
+      kind: 'sticker',
+      media: photo('dm-bun-sticker', 320, 320),
+    }),
+    message('dm-lina', 'm-l6', 'lina_bakes', '2026-12-09T07:59:00.000Z', {
+      kind: 'disappearing',
+      text: 'Secret: the third tray is for you 👀',
+    }),
+    message('dm-lina', 'm-l7', alex, '2026-12-09T07:59:30.000Z', {
+      kind: 'gif',
+      media: photo('dm-gif-oven', 400, 300),
     }),
   ],
   'dm-kyoto': [
@@ -457,6 +628,37 @@ export const DEMO_MESSAGES: Record<string, DmMessage[]> = {
     message('dm-kai', 'm-kai1', 'kai_eats', '2026-12-04T20:02:00.000Z', {
       kind: 'text',
       text: 'Hi! We met at the night market. Sending you the bowl place I mentioned.',
+    }),
+  ],
+  'dm-sam': [
+    message('dm-sam', 'm-sam1', 'zara.styles', '2026-12-09T10:05:00.000Z', {
+      kind: 'text',
+      text: 'Hey Alex! Jordan said you were in Ericeira in October.',
+    }),
+    message('dm-sam', 'm-sam2', 'zara.styles', '2026-12-09T10:06:00.000Z', {
+      kind: 'text',
+      text: 'Any chance you still have the name of that board shop?',
+      status: 'delivered',
+    }),
+  ],
+  'dm-zara': [
+    message('dm-zara', 'm-zara1', 'lux_deals', '2026-12-10T06:11:00.000Z', {
+      kind: 'text',
+      text: 'You won a free growth bundle! Claim at http://bit.ly/grow-fast-now',
+    }),
+  ],
+  'dm-diego': [
+    message('dm-diego', 'm-diego1', 'crypto_max', '2026-12-10T07:30:30.000Z', {
+      kind: 'text',
+      text: 'promo promo promo check my page',
+    }),
+    message('dm-diego', 'm-diego2', 'crypto_max', '2026-12-10T07:30:45.000Z', {
+      kind: 'text',
+      text: 'follow for follow?',
+    }),
+    message('dm-diego', 'm-diego3', 'crypto_max', '2026-12-10T07:31:00.000Z', {
+      kind: 'text',
+      text: 'last chance today only',
     }),
   ],
 };

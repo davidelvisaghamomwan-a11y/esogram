@@ -37,6 +37,7 @@ import { attachPostLocation } from '@/lib/locationApi';
 import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
@@ -136,6 +137,7 @@ export default function CreateCaptionScreen() {
 
   const publish = async () => {
     if (publishing) return;
+    if (!guardRestrictedAction('post')) return;
     if (!media.length) {
       show('Add a photo first.');
       return;
@@ -180,6 +182,8 @@ export default function CreateCaptionScreen() {
         locationId: location?.id,
         locationName: location?.name,
         tagged: tags.map((tag) => tag.username),
+        // The audience sheet wrote “Close friends”; the post carries the rule.
+        audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
       });
       // Keep x/y points for the feed chips and the Tagged tab.
       useTagStore.getState().savePostTags(id, tags);

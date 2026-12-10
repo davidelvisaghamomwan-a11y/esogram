@@ -176,10 +176,27 @@ export const EXPLORE_LOCATIONS: ExploreLocation[] = [
   { id: 'algarve', name: 'Algarve', city: 'Portugal', address: 'Costa Vicentina, Algarve, Portugal', mapsQuery: 'Algarve, Portugal', basePosts: 58700, nearby: ['lisbon', 'evora', 'madeira'] },
   { id: 'evora', name: 'Évora', city: 'Portugal', address: 'Centro Histórico, Évora, Portugal', mapsQuery: 'Evora, Portugal', basePosts: 15900, nearby: ['lisbon', 'algarve', 'madeira'] },
   { id: 'osaka', name: 'Osaka', city: 'Japan', address: 'Namba, Osaka, Japan', mapsQuery: 'Osaka, Japan', basePosts: 73400, nearby: ['kyoto', 'lagos', 'lisbon'] },
+  // Search's place examples. They are real rows here, so /explore/place/napoli
+  // and /explore/place/rome open a full place page, not a fallback.
+  { id: 'napoli', name: 'Naples', city: 'Italy', address: 'Centro Storico, Naples, Italy', mapsQuery: 'Naples, Italy', basePosts: 124000, nearby: ['rome', 'lisbon', 'kyoto'] },
+  { id: 'rome', name: 'Rome', city: 'Italy', address: 'Trastevere, Rome, Italy', mapsQuery: 'Rome, Italy', basePosts: 189000, nearby: ['napoli', 'lisbon', 'kyoto'] },
 ];
 
+/**
+ * One place, two names. `naples` is the English handle a shared link may use;
+ * `napoli` is the id the app stores. Both open the same page.
+ */
+export const LOCATION_ALIASES: Record<string, string> = { naples: 'napoli' };
+
+export function resolveLocationId(id: string | undefined): string {
+  const key = (id ?? '').toLowerCase();
+  if (!key) return 'lagos';
+  return LOCATION_ALIASES[key] ?? key;
+}
+
 export function locationById(id: string | undefined): ExploreLocation {
-  return EXPLORE_LOCATIONS.find((item) => item.id === (id ?? '').toLowerCase()) ?? EXPLORE_LOCATIONS[0];
+  const key = resolveLocationId(id);
+  return EXPLORE_LOCATIONS.find((item) => item.id === key) ?? EXPLORE_LOCATIONS[0];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -242,6 +259,14 @@ const HASHTAG_COUNTS: Record<string, number> = {
   baking: 51900,
   portrait: 66400,
   slowliving: 18700,
+  // The Search catalogue's examples. One counter for both screens: the Tags
+  // row and the hashtag page must show the same number.
+  napoli: 1_240_000,
+  italy: 2_810_000,
+  streetphotography: 1_485_000,
+  architecture: 3_260_000,
+  art: 5_210_000,
+  mountains: 2_140_000,
 };
 
 export function hashtagPostCount(tiles: ExploreTile[], tag: string): number {

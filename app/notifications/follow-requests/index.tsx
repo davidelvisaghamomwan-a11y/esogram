@@ -37,6 +37,7 @@ import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import type { PrivateRequest } from '@/lib/mockPrivate';
 import { useNotificationStore } from '@/store/notificationStore';
 import { usePrivateStore } from '@/store/privateStore';
+import { useFollowStore } from '@/store/followStore';
 import { go, goBack } from '@/utils/navigation';
 
 export default function FollowRequestsScreen() {
@@ -44,9 +45,9 @@ export default function FollowRequestsScreen() {
   const { small } = useLayout();
   const hydrate = useNotificationStore((state) => state.hydrate);
   const requests = usePrivateStore((state) => state.followRequests);
-  const accept = usePrivateStore((state) => state.acceptRequest);
-  const decline = usePrivateStore((state) => state.declineRequest);
-  const acceptAll = usePrivateStore((state) => state.acceptAll);
+  const accept = useFollowStore((state) => state.acceptRequest);
+  const decline = useFollowStore((state) => state.declineRequest);
+  const acceptAll = useFollowStore((state) => state.acceptAll);
   const requestsStatus = usePrivateStore((state) => state.status);
 
   const [query, setQuery] = useState('');

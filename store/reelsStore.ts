@@ -27,6 +27,7 @@ import {
   type ReelComment,
 } from '@/lib/reels';
 import { useProfileStore } from '@/store/profileStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export type ReelToast = {
   id: number;
@@ -217,6 +218,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
   },
 
   toggleLike: (reelId) => {
+    if (!guardRestrictedAction('like')) return;
     const liked = !get().likedIds[reelId];
     const before = get().reels;
 
@@ -278,6 +280,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
   },
 
   addComment: (reelId, text) => {
+    if (!guardRestrictedAction('comment')) return;
     const body = text.trim();
     if (!body) return;
     // The comments live in the profile store too, so the post comment sheet and
@@ -295,10 +298,12 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     });
   },
 
-  toggleCommentLike: (commentId) =>
+  toggleCommentLike: (commentId) => {
+    if (!guardRestrictedAction('like')) return;
     set((state) => ({
       commentLikes: { ...state.commentLikes, [commentId]: !state.commentLikes[commentId] },
-    })),
+    }));
+  },
 
   setMuted: (muted) => set({ muted }),
 

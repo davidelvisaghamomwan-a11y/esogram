@@ -11,9 +11,16 @@ import type { SettingsIcon } from '@/lib/settingsData';
 /* Reports                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export type ReportType = 'post' | 'comment' | 'user' | 'reel' | 'story';
+export type ReportType = 'post' | 'comment' | 'user' | 'reel' | 'story' | 'hashtag';
 
-export const REPORT_TYPES: ReportType[] = ['post', 'user', 'comment', 'reel', 'story'];
+export const REPORT_TYPES: ReportType[] = [
+  'post',
+  'user',
+  'comment',
+  'reel',
+  'story',
+  'hashtag',
+];
 
 export const REPORT_TYPE_LABEL: Record<ReportType, string> = {
   post: 'post',
@@ -21,6 +28,7 @@ export const REPORT_TYPE_LABEL: Record<ReportType, string> = {
   user: 'account',
   reel: 'reel',
   story: 'story',
+  hashtag: 'hashtag',
 };
 
 export type ReportReasonId =

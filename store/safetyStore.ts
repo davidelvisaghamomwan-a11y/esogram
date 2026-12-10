@@ -18,6 +18,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { useNotificationStore } from '@/store/notificationStore';
+import { useBlockedStore } from '@/store/blockedStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
@@ -33,7 +34,6 @@ import {
   type Violation,
 } from '@/lib/mockSafety';
 import {
-  blockUser as blockRemote,
   saveSafetySetting,
   submitAppeal,
   submitReport,
@@ -233,8 +233,7 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
     get().reports.some((item) => item.type === type && item.targetId === targetId),
 
   block: (username) => {
-    useProfileStore.getState().blockUser(username);
-    void blockRemote(username).catch(() => {});
+    useBlockedStore.getState().blockUser(username, { reason: 'Other', alsoUnfollow: true });
   },
 
   unblock: (username) => {

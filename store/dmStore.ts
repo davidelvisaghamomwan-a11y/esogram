@@ -30,7 +30,10 @@ import {
   type DmThreadSummary,
 } from '@/lib/dmData';
 import { previewOf } from '@/lib/dm/format';
+import { notifyRequest } from '@/lib/dm/notifications';
+import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export type OutgoingMessage = {
   kind: DmMessageKind;
@@ -44,6 +47,8 @@ export type OutgoingMessage = {
   locationId?: string;
   locationName?: string;
   call?: DmMessage['call'];
+  /** Poll, question or quiz id for the interactive kinds. */
+  interactionId?: string;
   replyToId?: string;
   noteRef?: DmMessage['noteRef'];
 };
@@ -58,6 +63,8 @@ export type DmState = {
   recentSearches: string[];
   /** threadId -> usernames typing right now. */
   typing: Record<string, string[]>;
+  /** Who is online right now (the brief's `onlineUsers`). */
+  onlineUsers: string[];
   /** Set by the chat screen, so an incoming message is read at once. */
   activeThreadId: string | null;
 
@@ -68,6 +75,10 @@ export type DmState = {
   markSeenBy: (threadId: string, username: string) => void;
   setActiveThread: (threadId: string | null) => void;
   setTyping: (threadId: string, username: string, typing: boolean) => void;
+  /** Start the countdown on a seen disappearing message. */
+  armDisappearing: (threadId: string) => void;
+  /** Remove the disappearing messages whose countdown has ended. */
+  purgeVanished: (threadId: string) => void;
 
   toggleReaction: (threadId: string, messageId: string, emoji: string) => void;
   deleteMessage: (threadId: string, messageId: string) => void;
@@ -89,14 +100,37 @@ export type DmState = {
   declineRequest: (threadId: string) => void;
   hideRequest: (threadId: string) => void;
   unhideRequest: (threadId: string) => void;
+  /** Send a request to the Spam tab, with the reason the filter gives. */
+  markRequestSpam: (threadId: string, reason?: DmThread['spamReason']) => void;
+  /** Spam tab -> Requests: "Not spam". */
+  unspamRequest: (threadId: string) => void;
 
   togglePinThread: (threadId: string) => void;
   toggleMuteThread: (threadId: string) => void;
   toggleArchiveThread: (threadId: string) => void;
+  /** Pin, up to MAX_PINNED. Returns false when the top is full. */
+  pinThread: (threadId: string) => boolean;
+  unpinThread: (threadId: string) => void;
+  /** Mute for a length of time, or forever. */
+  muteThreadFor: (threadId: string, duration: MuteDuration) => void;
+  unmuteThread: (threadId: string) => void;
+  /** Archive also unpins: a chat cannot be both. */
+  archiveChat: (threadId: string) => void;
+  unarchiveChat: (threadId: string) => void;
+  /** Timed mutes end by themselves; the inbox calls this on open. */
+  clearExpiredMutes: () => void;
+  unpinAll: () => void;
+  unarchiveAll: () => void;
+  unmuteAll: () => void;
   markUnread: (threadId: string) => void;
   deleteThread: (threadId: string) => void;
   clearMessages: (threadId: string) => void;
   setTheme: (threadId: string, theme: DmTheme) => void;
+  /** Theme for both people: sets it, then adds the system line in the chat. */
+  applyTheme: (threadId: string, theme: DmTheme, name: string, by: string) => void;
+  /** Wallpaper for you only. `null` removes it. */
+  setWallpaper: (threadId: string, wallpaper: import('@/data/mockThemes').WallpaperConfig | null) => void;
+  setQuickEmoji: (threadId: string, emoji: string) => void;
   setNickname: (threadId: string, nickname: string) => void;
 
   setDraft: (threadId: string, text: string) => void;
@@ -119,6 +153,7 @@ function initialState() {
     settings: DEFAULT_DM_SETTINGS,
     recentSearches: DEMO_RECENT_SEARCHES,
     typing: {} as Record<string, string[]>,
+    onlineUsers: [...DM_ONLINE],
     activeThreadId: null,
   };
 }
@@ -143,7 +178,8 @@ export function sortThreads(threads: DmThread[]): DmThread[] {
 /** The values an inbox or request row needs, from one thread. */
 export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThread): DmThreadSummary {
   const handle = me();
-  const list = state.messages[thread.id] ?? [];
+  // A theme-change line is not a message: the row shows the last real one.
+  const list = (state.messages[thread.id] ?? []).filter((item) => !item.system);
   const lastMessage = list[list.length - 1];
   const other = thread.kind === 'direct' ? thread.members.find((member) => member !== handle) : undefined;
   const mine = lastMessage?.senderId === handle;
@@ -188,6 +224,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
   ...initialState(),
 
   send: (threadId, payload) => {
+    if (!guardRestrictedAction('dm')) return null;
     const thread = get().threads.find((item) => item.id === threadId);
     if (!thread) return null;
     const id = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -206,6 +243,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       locationId: payload.locationId,
       locationName: payload.locationName,
       call: payload.call,
+      interactionId: payload.interactionId,
       replyToId: payload.replyToId,
       noteRef: payload.noteRef,
       reactions: {},
@@ -260,6 +298,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       locationId: payload.locationId,
       locationName: payload.locationName,
       call: payload.call,
+      interactionId: payload.interactionId,
       replyToId: payload.replyToId,
       noteRef: payload.noteRef,
       reactions: {},
@@ -279,13 +318,35 @@ export const useDmStore = create<DmState>()((set, get) => ({
                 ...item,
                 lastActivity: message.createdAt,
                 unread: active ? 0 : item.unread + 1,
+                // Keep Archived ON (the default): a new message does not pull the
+                // chat back into the inbox. OFF: it returns and can notify.
+                archived: item.archived && state.settings.keepArchived,
+                archivedAt: item.archived && state.settings.keepArchived ? item.archivedAt : undefined,
                 lastReadAt: active ? message.createdAt : item.lastReadAt,
-                hiddenRequest: item.request && hidden ? true : item.hiddenRequest,
+                // A blocked keyword moves a request into Spam, never into the
+                // inbox: no push, no badge, the sender is not told.
+                spam: item.request && hidden ? true : item.spam,
+                spamReason: item.request && hidden ? 'none' : item.spamReason,
+                hiddenRequest: item.request && hidden ? false : item.hiddenRequest,
               }
             : item
         ),
       };
     });
+    // A request that is not spam and not hidden rings the phone. The banner
+    // opens the request screen, where Accept / Decline / Block live.
+    const state = get();
+    if (
+      thread.request &&
+      !thread.hiddenRequest &&
+      !thread.spam &&
+      state.settings.messageRequests &&
+      !state.settings.hiddenWords.some((word) =>
+        (payload.text ?? '').toLowerCase().includes(word.toLowerCase())
+      )
+    ) {
+      void notifyRequest(payload.senderId, threadId);
+    }
   },
 
   retry: (threadId, messageId) => {
@@ -348,6 +409,37 @@ export const useDmStore = create<DmState>()((set, get) => ({
         ? Array.from(new Set([...current, username]))
         : current.filter((item) => item !== username);
       return { typing: { ...state.typing, [threadId]: next } };
+    }),
+
+  /*
+   * Vanish mode: the sender writes `vanishAt` nothing; the receiver's chat
+   * starts the countdown the moment it opens, which is the "vanishes after
+   * seen" rule. Eight seconds gives the reader time to read it.
+   */
+  armDisappearing: (threadId) =>
+    set((state) => ({
+      messages: {
+        ...state.messages,
+        [threadId]: (state.messages[threadId] ?? []).map((item) =>
+          item.kind === 'disappearing' &&
+          item.senderId !== me() &&
+          !item.deleted &&
+          !item.vanishAt
+            ? { ...item, vanishAt: new Date(Date.now() + 8000).toISOString() }
+            : item
+        ),
+      },
+    })),
+
+  purgeVanished: (threadId) =>
+    set((state) => {
+      const list = state.messages[threadId] ?? [];
+      const now = Date.now();
+      const next = list.filter(
+        (item) => !(item.kind === 'disappearing' && item.vanishAt && new Date(item.vanishAt).getTime() <= now)
+      );
+      if (next.length === list.length) return {};
+      return { messages: { ...state.messages, [threadId]: next } };
     }),
 
   toggleReaction: (threadId, messageId, emoji) =>
@@ -549,7 +641,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
   acceptRequest: (threadId) =>
     set((state) => ({
       threads: state.threads.map((item) =>
-        item.id === threadId ? { ...item, request: false, hiddenRequest: false, unread: 0 } : item
+        item.id === threadId
+          ? { ...item, request: false, hiddenRequest: false, spam: false, spamReason: 'none', unread: 0 }
+          : item
       ),
     })),
 
@@ -572,24 +666,143 @@ export const useDmStore = create<DmState>()((set, get) => ({
       ),
     })),
 
-  togglePinThread: (threadId) =>
+  markRequestSpam: (threadId, reason) =>
     set((state) => ({
       threads: state.threads.map((item) =>
-        item.id === threadId ? { ...item, pinned: !item.pinned } : item
+        item.id === threadId ? { ...item, spam: true, spamReason: reason ?? 'none' } : item
       ),
     })),
 
-  toggleMuteThread: (threadId) =>
+  unspamRequest: (threadId) =>
     set((state) => ({
       threads: state.threads.map((item) =>
-        item.id === threadId ? { ...item, muted: !item.muted } : item
+        item.id === threadId ? { ...item, spam: false, spamReason: 'none' } : item
       ),
     })),
 
-  toggleArchiveThread: (threadId) =>
+  togglePinThread: (threadId) => {
+    const target = get().threads.find((item) => item.id === threadId);
+    if (!target) return;
+    if (target.pinned) get().unpinThread(threadId);
+    else get().pinThread(threadId);
+  },
+
+  toggleMuteThread: (threadId) => {
+    const target = get().threads.find((item) => item.id === threadId);
+    if (!target) return;
+    if (target.muted) get().unmuteThread(threadId);
+    else get().muteThreadFor(threadId, 'forever');
+  },
+
+  toggleArchiveThread: (threadId) => {
+    const target = get().threads.find((item) => item.id === threadId);
+    if (!target) return;
+    if (target.archived) get().unarchiveChat(threadId);
+    else get().archiveChat(threadId);
+  },
+
+  pinThread: (threadId) => {
+    const pinnedCount = get().threads.filter((item) => item.pinned).length;
+    const target = get().threads.find((item) => item.id === threadId);
+    if (!target || target.pinned) return true;
+    // Three is the cap: the top of the inbox must stay short.
+    if (pinnedCount >= MAX_PINNED) return false;
     set((state) => ({
       threads: state.threads.map((item) =>
-        item.id === threadId ? { ...item, archived: !item.archived } : item
+        item.id === threadId
+          ? { ...item, pinned: true, pinnedAt: nowIso(), archived: false, archivedAt: undefined }
+          : item
+      ),
+    }));
+    return true;
+  },
+
+  unpinThread: (threadId) =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.id === threadId ? { ...item, pinned: false, pinnedAt: undefined } : item
+      ),
+    })),
+
+  muteThreadFor: (threadId, duration) => {
+    const length = muteLength(duration);
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.id === threadId
+          ? {
+              ...item,
+              muted: true,
+              muteType: duration,
+              mutedUntil: length ? new Date(Date.now() + length).toISOString() : undefined,
+            }
+          : item
+      ),
+    }));
+  },
+
+  unmuteThread: (threadId) =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.id === threadId
+          ? { ...item, muted: false, mutedUntil: undefined, muteType: undefined }
+          : item
+      ),
+    })),
+
+  archiveChat: (threadId) =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.id === threadId
+          ? {
+              ...item,
+              archived: true,
+              archivedAt: nowIso(),
+              // A chat cannot be pinned and archived at the same time.
+              pinned: false,
+              pinnedAt: undefined,
+            }
+          : item
+      ),
+    })),
+
+  unarchiveChat: (threadId) =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.id === threadId ? { ...item, archived: false, archivedAt: undefined } : item
+      ),
+    })),
+
+  clearExpiredMutes: () =>
+    set((state) => {
+      const now = Date.now();
+      let changed = false;
+      const threads = state.threads.map((item) => {
+        if (!item.muted || !item.mutedUntil) return item;
+        if (new Date(item.mutedUntil).getTime() > now) return item;
+        changed = true;
+        return { ...item, muted: false, mutedUntil: undefined, muteType: undefined };
+      });
+      return changed ? { threads } : {};
+    }),
+
+  unpinAll: () =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.pinned ? { ...item, pinned: false, pinnedAt: undefined } : item
+      ),
+    })),
+
+  unarchiveAll: () =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.archived ? { ...item, archived: false, archivedAt: undefined } : item
+      ),
+    })),
+
+  unmuteAll: () =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.muted ? { ...item, muted: false, mutedUntil: undefined, muteType: undefined } : item
       ),
     })),
 
@@ -611,6 +824,43 @@ export const useDmStore = create<DmState>()((set, get) => ({
   setTheme: (threadId, theme) =>
     set((state) => ({
       threads: state.threads.map((item) => (item.id === threadId ? { ...item, theme } : item)),
+    })),
+
+  applyTheme: (threadId, theme, name, by) => {
+    // Both people see the change: the chat gets a centred system line that says
+    // who changed it, and to what. It is not a message from anyone.
+    const line: DmMessage = {
+      id: `sys-${Date.now()}`,
+      threadId,
+      senderId: by,
+      kind: 'text',
+      text: `${by === me() ? 'You' : by} changed the theme to ${name}`,
+      reactions: {},
+      status: 'seen',
+      createdAt: nowIso(),
+      system: true,
+    };
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.id === threadId ? { ...item, theme, lastActivity: line.createdAt } : item
+      ),
+      messages: {
+        ...state.messages,
+        [threadId]: [...(state.messages[threadId] ?? []), line],
+      },
+    }));
+  },
+
+  setWallpaper: (threadId, wallpaper) =>
+    set((state) => ({
+      threads: state.threads.map((item) =>
+        item.id === threadId ? { ...item, wallpaper: wallpaper ?? undefined } : item
+      ),
+    })),
+
+  setQuickEmoji: (threadId, emoji) =>
+    set((state) => ({
+      threads: state.threads.map((item) => (item.id === threadId ? { ...item, quickEmoji: emoji } : item)),
     })),
 
   setNickname: (threadId, nickname) =>
@@ -678,12 +928,14 @@ const STORAGE_KEY = 'instaclone.dm.v1';
  */
 function persistedFields(state: DmState): Record<string, unknown> {
   const {
-    send, receive, retry, markRead, markSeenBy, setActiveThread, setTyping, toggleReaction,
+    send, receive, retry, markRead, markSeenBy, setActiveThread, setTyping, armDisappearing, purgeVanished, toggleReaction,
     deleteMessage, unsendMessage, editMessage, toggleStar, togglePinMessage, forward,
     ensureThreadWith, createGroup, renameGroup, setGroupAvatar, addMembers, removeMember,
-    leaveGroup, acceptRequest, declineRequest, hideRequest, unhideRequest, togglePinThread,
+    leaveGroup, acceptRequest, declineRequest, hideRequest, unhideRequest, markRequestSpam, unspamRequest, togglePinThread,
+    pinThread, unpinThread, muteThreadFor, unmuteThread, archiveChat, unarchiveChat, clearExpiredMutes,
+    unpinAll, unarchiveAll, unmuteAll,
     toggleMuteThread, toggleArchiveThread, markUnread, deleteThread, clearMessages, setTheme,
-    setNickname, setDraft, setSettings, addHiddenWord, removeHiddenWord, setNote, clearNote,
+    applyTheme, setWallpaper, setQuickEmoji, setNickname, setDraft, setSettings, addHiddenWord, removeHiddenWord, setNote, clearNote,
     addRecentSearch, clearRecentSearches, reset, activeThreadId, typing, ...data
   } = state;
   return data;

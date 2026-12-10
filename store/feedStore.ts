@@ -25,7 +25,9 @@ import {
   type FeedPost,
 } from '@/lib/feed';
 import type { ProfilePost } from '@/lib/profileData';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useProfileStore } from '@/store/profileStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 /** Page size for the first load and for "load more". */
 export const FEED_PAGE_SIZE = 10;
@@ -132,6 +134,7 @@ export function mapProfilePost(
     comments: options.comments ?? [],
     location: post.locationName,
     locationId: post.locationId,
+    audience: post.audience,
   };
   return base;
 }
@@ -140,6 +143,11 @@ export function mapProfilePost(
 export function demoFeedPosts(): FeedPost[] {
   const profile = useProfileStore.getState();
   return [...profile.posts]
+    .filter(
+      (post) =>
+        post.audience !== 'close_friends' ||
+        canSeeCloseFriendsContent(post.username, profile.me)
+    )
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .map((post) => {
       const user = profile.users[post.username];
@@ -278,6 +286,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   },
 
   toggleLike: (postId) => {
+    if (!guardRestrictedAction('like')) return;
     const liked = !get().likedIds[postId];
     const before = get().posts;
 
@@ -333,6 +342,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   },
 
   addComment: (postId, text) => {
+    if (!guardRestrictedAction('comment')) return;
     const body = text.trim();
     if (!body) return;
     useProfileStore.getState().addComment(postId, body);
@@ -345,10 +355,12 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     }));
   },
 
-  toggleCommentLike: (commentId) =>
+  toggleCommentLike: (commentId) => {
+    if (!guardRestrictedAction('like')) return;
     set((state) => ({
       commentLikes: { ...state.commentLikes, [commentId]: !state.commentLikes[commentId] },
-    })),
+    }));
+  },
 
   hidePost: (postId) =>
     set((state) => ({
@@ -428,6 +440,12 @@ export function usePost(postId: string | undefined): FeedPost | undefined {
     if (fromFeed) return fromFeed;
     const seeded = profilePosts.find((post) => post.id === postId);
     if (!seeded) return undefined;
+    if (
+      seeded.audience === 'close_friends' &&
+      !canSeeCloseFriendsContent(seeded.username, useProfileStore.getState().me)
+    ) {
+      return undefined;
+    }
     const user = users[seeded.username];
     return mapProfilePost(seeded, {
       liked: Boolean(likedPosts[postId]),

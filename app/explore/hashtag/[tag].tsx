@@ -10,7 +10,7 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { TileGrid } from '@/components/explore/TileGrid';
@@ -31,6 +31,7 @@ import {
   tilesForTag,
   type ExploreTile,
 } from '@/lib/exploreData';
+import { tagImage } from '@/lib/searchData';
 import { generateHashtagLink } from '@/utils/deepLink';
 import { go } from '@/utils/navigation';
 import { useExploreStore } from '@/store/exploreStore';
@@ -72,6 +73,8 @@ export default function HashtagScreen() {
 
   const total = hashtagPostCount(pool, tag);
   const following = followedTags.includes(tag);
+  // The header tile: the best post that carries the tag, or the grey # tile.
+  const tile = useMemo(() => tagImage(pool, tag), [pool, tag]);
   const related = useMemo(() => relatedTags(pool, tag), [pool, tag]);
 
   const copy = async () => {
@@ -87,6 +90,16 @@ export default function HashtagScreen() {
   const header = (
     <View>
       <View style={[styles.card, { borderBottomColor: palette.border }]}>
+        {tile ? (
+          <Image
+            source={{ uri: tile }}
+            style={[styles.tagTile, { backgroundColor: palette.skeleton }]}
+          />
+        ) : (
+          <View style={[styles.tagTile, styles.tagTileEmpty, { backgroundColor: palette.searchBg }]}>
+            <Text style={[styles.tagTileMark, { color: palette.text }]}>#</Text>
+          </View>
+        )}
         <Text style={[styles.tag, { color: palette.text }]} numberOfLines={1}>
           #{tag}
         </Text>
@@ -170,7 +183,7 @@ export default function HashtagScreen() {
               {tab === 'reels' ? `No reels with #${tag} yet` : `No posts with #${tag} yet`}
             </Text>
             <Text style={[styles.emptyText, { color: palette.secondary }]}>
-              The tag is small right now. Explore more tags to find the big ones.
+              Posts from this device will appear here. Explore more tags to find the big ones.
             </Text>
             <PrimaryButton label="Explore tags" onPress={() => go('/explore')} />
           </View>
@@ -184,6 +197,9 @@ export default function HashtagScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   card: { alignItems: 'center', paddingVertical: 20, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth },
+  tagTile: { width: 64, height: 64, borderRadius: 12, marginBottom: 10 },
+  tagTileEmpty: { alignItems: 'center', justifyContent: 'center' },
+  tagTileMark: { fontSize: 30, fontWeight: '700' },
   tag: { fontSize: 34, fontWeight: '700' },
   count: { fontSize: 14, marginTop: 4 },
   cardActions: { flexDirection: 'row', gap: 8, marginTop: 14 },

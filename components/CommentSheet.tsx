@@ -38,6 +38,7 @@ import {
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import type { Comment, CommentSort } from '@/lib/mockComments';
 import { formatCount, hasBlockedWord } from '@/lib/mockComments';
 import { CommentRow } from '@/components/comments/CommentRow';
@@ -46,6 +47,7 @@ import { Sheet, Notice, useNotice } from '@/components/profile/ui';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export function CommentSheet({
   postId,
@@ -68,6 +70,7 @@ export function CommentSheet({
   const blockedWords = useSettingsStore((state) => state.commentKeywords);
   const blockedUsers = useProfileStore((state) => state.blocked);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const globalHideOffensive = useSettingsStore((state) => state.hideOffensiveComments);
 
   const comments = useCommentStore((state) => state.comments);
@@ -108,7 +111,7 @@ export function CommentSheet({
       }
       // A deactivated/deleted author's comments are hidden too. Reactivation
       // puts them back because the rows were never removed.
-      if (goneAccounts[row.username]) {
+      if (goneAccounts[row.username] || publicStatuses[row.username]?.status === 'suspended') {
         hidden += 1;
         continue;
       }
@@ -123,9 +126,10 @@ export function CommentSheet({
       kept.push(row);
     }
     return { rows: kept, hiddenByFilter: hidden };
-  }, [blockedUsers, blockedWords, comments, globalHideOffensive, goneAccounts, postId, settings.filterReported, settings.hideOffensive, sort]);
+  }, [blockedUsers, blockedWords, comments, globalHideOffensive, goneAccounts, postId, publicStatuses, settings.filterReported, settings.hideOffensive, sort]);
 
   const send = () => {
+    if (!guardRestrictedAction('comment')) return;
     const created = addComment(postId, draft, replyTo?.id ?? null);
     if (!created) return;
     setDraft('');
@@ -182,7 +186,9 @@ export function CommentSheet({
           avatar={users[item.username]?.avatar}
           liked={item.likedBy.includes(me)}
           replies={repliesFor(comments, item.id).filter(
-            (reply) => !goneAccounts[reply.username]
+            (reply) =>
+              !goneAccounts[reply.username] &&
+              publicStatuses[reply.username]?.status !== 'suspended'
           )}
           replyAvatars={Object.fromEntries(
             Object.keys(users).map((username) => [username, users[username]?.avatar])

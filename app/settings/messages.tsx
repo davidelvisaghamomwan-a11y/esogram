@@ -60,6 +60,36 @@ export default function MessageSettingsScreen() {
           onChange={(value) => updateSetting('showTyping', value)}
         />
         <SettingsRow
+          title="Chats"
+          subtitle="Pinned, archived and muted conversations."
+          icon="pin-outline"
+          onPress={() => go('/settings/chats')}
+        />
+        <SettingsRow
+          title="Stickers, GIFs and emojis"
+          subtitle="Picker tabs, auto-play, recent and packs."
+          icon="happy-outline"
+          onPress={() => go('/settings/stickers')}
+        />
+        <SettingsRow
+          title="Voice messages"
+          subtitle="Who can send them, transcription, quality and storage."
+          icon="mic-outline"
+          onPress={() => go('/settings/voice')}
+        />
+        <SettingsRow
+          title="Voice history"
+          subtitle="Every voice message you sent or received."
+          icon="pulse-outline"
+          onPress={() => go('/direct/voice/history')}
+        />
+        <SettingsRow
+          title="Gifts"
+          subtitle="Who can gift you, badge, notifications, coins and history."
+          icon="gift-outline"
+          onPress={() => go('/settings/gift')}
+        />
+        <SettingsRow
           title="Notes"
           subtitle="Row visibility, replies and muted people."
           icon="chatbubble-ellipses-outline"

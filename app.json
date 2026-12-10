@@ -12,7 +12,10 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "associatedDomains": [
+        "applinks:instaclone.app"
+      ]
     },
     "android": {
       "package": "com.esogram.app",

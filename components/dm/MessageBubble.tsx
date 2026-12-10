@@ -12,11 +12,11 @@
  * - drag a bubble to the right to reply
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useEffect, useRef } from 'react';
 import {
   Animated,
   Image,
+  Linking,
   PanResponder,
   Pressable,
   StyleSheet,
@@ -26,9 +26,13 @@ import {
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import type { DmMessage } from '@/lib/dmData';
-import { clockTime, duration, previewOf } from '@/lib/dm/format';
+import { clockTime, duration, previewOf, textTokens } from '@/lib/dm/format';
 import { useProfileStore } from '@/store/profileStore';
+import { emojiOnlyCount } from '@/data/mockStickers';
+import { PollBubble, QuestionBubble, QuizBubble } from '@/components/dm/InteractionBubbles';
+import { GiftBubble } from '@/components/dm/GiftBubble';
 import { PersonAvatar } from '@/components/dm/ui';
+import { VoiceBubble } from '@/components/dm/VoiceBubble';
 import { go } from '@/utils/navigation';
 
 type Props = {
@@ -41,6 +45,9 @@ type Props = {
   /** Own bubble colour for the active chat theme. */
   bubbleColor?: string;
   bubbleTextColor?: string;
+  /** Other bubble colour and text colour for the active chat theme. */
+  otherBubbleColor?: string;
+  otherBubbleTextColor?: string;
   /** Username of the person who has read this own message. */
   seenBy?: string;
   /** The message this one quotes, when it is a reply. */
@@ -49,6 +56,12 @@ type Props = {
   onDoubleTap: (message: DmMessage) => void;
   onSwipeReply: (message: DmMessage) => void;
   onRetry: (message: DmMessage) => void;
+  /** Tap the seen avatar: who read it, and when. */
+  onOpenSeen?: () => void;
+  /** Tap a reaction chip: who picked it. */
+  onOpenReactions?: () => void;
+  /** Tap a photo, video, GIF or sticker: the full-screen viewer. */
+  onOpenMedia?: (message: DmMessage) => void;
 };
 
 export function MessageBubble({
@@ -58,12 +71,17 @@ export function MessageBubble({
   showAvatar,
   bubbleColor,
   bubbleTextColor,
+  otherBubbleColor,
+  otherBubbleTextColor,
   seenBy,
   replyTo,
   onLongPress,
   onDoubleTap,
   onSwipeReply,
   onRetry,
+  onOpenSeen,
+  onOpenReactions,
+  onOpenMedia,
 }: Props) {
   const theme = useTheme();
   const { width } = useLayout();
@@ -72,6 +90,14 @@ export function MessageBubble({
   const heart = useRef(new Animated.Value(0)).current;
   const swipe = useRef(new Animated.Value(0)).current;
   const lastTap = useRef(0);
+  const mediaTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (mediaTimer.current) clearTimeout(mediaTimer.current);
+    },
+    []
+  );
 
   useEffect(() => {
     Animated.timing(enter, {
@@ -107,15 +133,23 @@ export function MessageBubble({
     ]).start();
   };
 
+  const mediaKinds: DmMessage['kind'][] = ['photo', 'video', 'gif', 'sticker'];
+
   const handleTap = () => {
     const now = Date.now();
     if (now - lastTap.current < 280) {
+      if (mediaTimer.current) clearTimeout(mediaTimer.current);
       lastTap.current = 0;
       popHeart();
       onDoubleTap(message);
       return;
     }
     lastTap.current = now;
+    // One tap on media waits for a possible second tap, then opens the viewer.
+    if (onOpenMedia && mediaKinds.includes(message.kind)) {
+      if (mediaTimer.current) clearTimeout(mediaTimer.current);
+      mediaTimer.current = setTimeout(() => onOpenMedia(message), 300);
+    }
   };
 
   // A call log is always a neutral grey bubble, even for your own call: a red
@@ -123,8 +157,10 @@ export function MessageBubble({
   const neutral = !mine || message.kind === 'call';
   const ownBubble = bubbleColor ?? theme.dmOwnBubble;
   const ownText = bubbleTextColor ?? theme.dmOwnText;
-  const background = neutral ? theme.dmOtherBubble : ownBubble;
-  const textColor = neutral ? theme.dmOtherText : ownText;
+  const otherBubble = otherBubbleColor ?? theme.dmOtherBubble;
+  const otherText = otherBubbleTextColor ?? theme.dmOtherText;
+  const background = neutral ? otherBubble : ownBubble;
+  const textColor = neutral ? otherText : ownText;
   // Bubble: 75% on a phone, 70% on a large phone or tablet.
   const maxWidth = Math.round(Math.min(width * (width > 430 ? 0.7 : 0.75), 520));
   const radius = 18;
@@ -178,6 +214,25 @@ export function MessageBubble({
               borderBottomRightRadius: mine && showTail ? tailRadius : radius,
             },
             message.kind === 'photo' || message.kind === 'video' ? styles.mediaBubble : null,
+            message.kind === 'sticker' ||
+            message.kind === 'gif' ||
+            message.kind === 'poll' ||
+            message.kind === 'question' ||
+            message.kind === 'quiz' ||
+            message.kind === 'gift'
+              ? styles.bareBubble
+              : null,
+            message.kind === 'sticker' ||
+            message.kind === 'gif' ||
+            message.kind === 'poll' ||
+            message.kind === 'question' ||
+            message.kind === 'quiz' ||
+            message.kind === 'gift'
+              ? { padding: 0, backgroundColor: 'transparent', maxWidth: 260 }
+              : null,
+            message.kind === 'text' && emojiOnlyCount(message.text) > 0
+              ? { paddingHorizontal: 0, paddingVertical: 0, backgroundColor: 'transparent' }
+              : null,
           ]}>
           {replyTo ? (
             <View
@@ -229,12 +284,20 @@ export function MessageBubble({
               mine={mine}
               textColor={textColor}
               maxWidth={maxWidth}
+              ownBubble={ownBubble}
+              otherBubble={otherBubble}
+              ownText={ownText}
+              otherText={otherText}
             />
           )}
         </Pressable>
 
         {Object.keys(message.reactions).length > 0 ? (
-          <View style={[styles.reactions, { backgroundColor: theme.elevated, borderColor: theme.border }]}>
+          <Pressable
+            onPress={onOpenReactions}
+            accessibilityRole="button"
+            accessibilityLabel="See who reacted"
+            style={[styles.reactions, { backgroundColor: theme.elevated, borderColor: theme.border }]}>
             {Object.entries(message.reactions)
               .filter(([, people]) => people.length > 0)
               .map(([emoji, people]) => (
@@ -243,7 +306,7 @@ export function MessageBubble({
                   {people.length > 1 ? <Text style={[styles.reactionCount, { color: theme.textMuted }]}> {people.length}</Text> : null}
                 </Text>
               ))}
-          </View>
+          </Pressable>
         ) : null}
 
         {showTail || seenBy ? (
@@ -262,10 +325,14 @@ export function MessageBubble({
               )
             ) : null}
             {seenBy ? (
-              <View style={styles.seen}>
-                <PersonAvatar username={seenBy} size={14} />
+              <Pressable
+                onPress={onOpenSeen}
+                style={styles.seen}
+                accessibilityRole="button"
+                accessibilityLabel={`Seen by ${seenBy}. Show who saw this`}>
+                <PersonAvatar username={seenBy} size={16} />
                 <Text style={[styles.seenText, { color: theme.textMuted }]}>Seen</Text>
-              </View>
+              </Pressable>
             ) : null}
           </View>
         ) : null}
@@ -292,23 +359,122 @@ export function MessageBubble({
   );
 }
 
+/**
+ * A text bubble with its links live: a URL opens the browser, an @mention opens
+ * the profile, a #hashtag opens the tag page.
+ */
+function MessageText({ text, color, big = 0 }: { text: string; color: string; big?: number }) {
+  const tokens = textTokens(text);
+  // 1 emoji alone is 64 px, 2–3 are 48 px, more are normal text.
+  const size = big === 1 ? 64 : big > 1 && big <= 3 ? 48 : 0;
+  if (tokens.length === 1 && tokens[0].type === 'text') {
+    return <Text style={[styles.text, { color }, size ? { fontSize: size, lineHeight: size * 1.15 } : null]}>{text}</Text>;
+  }
+  return (
+    <Text style={[styles.text, { color }, size ? { fontSize: size, lineHeight: size * 1.15 } : null]}>
+      {tokens.map((token, index) => {
+        if (token.type === 'text') return <Text key={index}>{token.text}</Text>;
+        return (
+          <Text
+            key={index}
+            style={[styles.link, { color }]}
+            onPress={() => {
+              if (token.type === 'url') {
+                const url = /^https?:/i.test(token.text) ? token.text : `https://${token.text}`;
+                void Linking.openURL(url);
+              } else if (token.type === 'mention') {
+                go(`/profile/${token.text.slice(1)}`);
+              } else {
+                go(`/explore/tag/${token.text.slice(1)}`);
+              }
+            }}>
+            {token.text}
+          </Text>
+        );
+      })}
+    </Text>
+  );
+}
+
 /** Message body by kind. Every tappable card links to a real screen. */
 function MessageContent({
   message,
   mine,
   textColor,
   maxWidth,
+  ownBubble,
+  otherBubble,
+  ownText,
+  otherText,
 }: {
   message: DmMessage;
   mine: boolean;
   textColor: string;
   maxWidth: number;
+  ownBubble: string;
+  otherBubble: string;
+  ownText: string;
+  otherText: string;
 }) {
   const theme = useTheme();
   const posts = useProfileStore((state) => state.posts);
   const reels = useProfileStore((state) => state.reels);
   if (message.kind === 'text' || message.kind === 'link') {
-    return <Text style={[styles.text, { color: textColor }]}>{message.text}</Text>;
+    return (
+      <MessageText text={message.text ?? ''} color={textColor} big={emojiOnlyCount(message.text)} />
+    );
+  }
+
+  if (message.kind === 'disappearing') {
+    return (
+      <View style={styles.disappearing}>
+        <Ionicons name="timer-outline" size={14} color={textColor} />
+        <Text style={[styles.text, { color: textColor, flexShrink: 1 }]}>{message.text}</Text>
+      </View>
+    );
+  }
+
+  // Poll, question and quiz cards read their state from `store/pollStore.ts`.
+  if (message.kind === 'poll' && message.interactionId) {
+    return <PollBubble pollId={message.interactionId} />;
+  }
+  if (message.kind === 'question' && message.interactionId) {
+    return <QuestionBubble questionId={message.interactionId} />;
+  }
+  if (message.kind === 'quiz' && message.interactionId) {
+    return <QuizBubble quizId={message.interactionId} />;
+  }
+
+  if (message.kind === 'gift' && message.interactionId) {
+    return <GiftBubble giftId={message.interactionId} />;
+  }
+
+  if (message.kind === 'sticker' || message.kind === 'gif') {
+    const isGif = message.kind === 'gif';
+    return (
+      <View
+        style={{
+          width: isGif ? 200 : 160,
+          height: isGif ? 150 : 160,
+          borderRadius: isGif ? 14 : 0,
+          overflow: 'hidden',
+          backgroundColor: isGif ? '#000000' : 'transparent',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}>
+        {message.media ? (
+          <Image source={{ uri: message.media }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        ) : (
+          // A sticker without art is drawn from its emoji at full size.
+          <Text style={{ fontSize: 96 }}>{message.text}</Text>
+        )}
+        {isGif ? (
+          <View style={styles.videoBadge}>
+            <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '800' }}>GIF</Text>
+          </View>
+        ) : null}
+      </View>
+    );
   }
 
   if (message.kind === 'photo' || message.kind === 'video') {
@@ -339,7 +505,18 @@ function MessageContent({
   }
 
   if (message.kind === 'voice') {
-    return <VoiceContent message={message} mine={mine} textColor={textColor} />;
+    // The full voice bubble: play, waveform progress, countdown, 1x chip,
+    // transcription. It reads `store/voiceStore.ts` for the personal parts.
+    return (
+      <VoiceBubble
+        message={message}
+        mine={mine}
+        ownBubble={ownBubble}
+        otherBubble={otherBubble}
+        ownText={ownText}
+        otherText={otherText}
+      />
+    );
   }
 
   if (message.kind === 'call') {
@@ -490,56 +667,6 @@ function MessageContent({
   return <Text style={[styles.text, { color: textColor }]}>{message.text}</Text>;
 }
 
-/** Voice bubble: play/pause, a fake-but-stable wave and the length. */
-function VoiceContent({
-  message,
-  mine,
-  textColor,
-}: {
-  message: DmMessage;
-  mine: boolean;
-  textColor: string;
-}) {
-  const theme = useTheme();
-  const player = useAudioPlayer(message.media ?? null);
-  const status = useAudioPlayerStatus(player);
-  const bars = [8, 14, 20, 12, 18, 10, 22, 14, 9, 16, 11, 19, 13, 8, 17, 12, 20, 9];
-  const playing = status.playing;
-
-  return (
-    <View style={styles.voiceRow}>
-      <Pressable
-        onPress={() => {
-          if (!message.media) return;
-          if (playing) player.pause();
-          else player.play();
-        }}
-        style={[styles.playButton, { backgroundColor: mine ? 'rgba(255,255,255,0.24)' : theme.background }]}
-        accessibilityRole="button"
-        accessibilityLabel={playing ? 'Pause voice message' : 'Play voice message'}>
-        <Ionicons name={playing ? 'pause' : 'play'} size={16} color={textColor} />
-      </Pressable>
-      <View style={styles.wave}>
-        {bars.map((height, index) => (
-          <View
-            key={index}
-            style={{
-              width: 2.5,
-              height,
-              borderRadius: 2,
-              backgroundColor: textColor,
-              opacity: playing ? 0.95 : 0.6,
-            }}
-          />
-        ))}
-      </View>
-      <Text style={{ color: textColor, fontSize: 11 }}>
-        {status.duration ? duration(status.duration * 1000) : duration(message.durationMs)}
-      </Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
@@ -551,7 +678,10 @@ const styles = StyleSheet.create({
   column: { flexShrink: 1, gap: 2 },
   bubble: { paddingHorizontal: 12, paddingVertical: 8, overflow: 'visible' },
   mediaBubble: { padding: 2, overflow: 'hidden' },
+  bareBubble: { padding: 0, backgroundColor: 'transparent' },
+  disappearing: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 230 },
   text: { fontSize: 15, lineHeight: 20 },
+  link: { textDecorationLine: 'underline', fontWeight: '600' },
   deleted: { fontStyle: 'italic', opacity: 0.8 },
   quote: { borderLeftWidth: 3, paddingLeft: 8, marginBottom: 6, opacity: 0.9 },
   quoteName: { fontSize: 12, fontWeight: '700' },

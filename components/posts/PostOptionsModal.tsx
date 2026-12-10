@@ -12,6 +12,11 @@ type Props = {
   onClose: () => void;
   onReport: () => void;
   onUnfollow: () => void;
+  /** Mute or unmute the author from this post. */
+  onMute: () => void;
+  /** Open the shared block confirmation. */
+  onBlock: () => void;
+  muted: boolean;
   onCopyLink: () => void;
   onShare: () => void;
   onNotInterested: () => void;
@@ -38,6 +43,9 @@ export function PostOptionsModal({
   onClose,
   onReport,
   onUnfollow,
+  onMute,
+  onBlock,
+  muted,
   onCopyLink,
   onShare,
   onNotInterested,
@@ -80,6 +88,8 @@ export function PostOptionsModal({
             <>
               <Row label={labels.report} onPress={onReport} />
               {following ? <Row label="Unfollow" onPress={onUnfollow} destructive /> : null}
+              <Row label={muted ? 'Unmute author' : 'Mute author'} onPress={onMute} />
+              <Row label="Block author" onPress={onBlock} destructive />
               <Row label="Copy link" onPress={onCopyLink} />
               <Row label="Share to…" onPress={onShare} />
               <Row label="Create reel from post" onPress={onCreateReel} />

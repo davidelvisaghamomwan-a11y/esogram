@@ -18,6 +18,8 @@ import type { Note } from '@/lib/mockAll';
 import { useNotesStore } from '@/store/notesStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
@@ -29,8 +31,8 @@ export function NotesRow() {
   const showInInbox = useNotesStore((state) => state.showInInbox);
   const hidden = useNotesStore((state) => state.hidden);
   const deleteNote = useNotesStore((state) => state.deleteNote);
-  const muted = useNotesStore((state) => state.muted);
-  const toggleMuted = useNotesStore((state) => state.toggleMuted);
+  const mutedUsers = useBlockMuteStore((state) => state.muted);
+  const setMuteFlags = useBlockMuteStore((state) => state.setMuteFlags);
   const closeFriends = useSettingsStore((state) => state.closeFriends);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
@@ -43,7 +45,15 @@ export function NotesRow() {
   const ordered = useMemo(() => {
     const now = Date.now();
     return notes
-      .filter((note) => new Date(note.expiresAt).getTime() > now && !muted.includes(note.username))
+      .filter(
+        (note) =>
+          new Date(note.expiresAt).getTime() > now &&
+          !mutedUsers.some((row) => row.username === note.username && row.muteNotes)
+      )
+      .filter(
+        (note) =>
+          note.audience !== 'close' || canSeeCloseFriendsContent(note.username, me)
+      )
       .sort((a, b) => {
         if (a.username === me) return -1;
         if (b.username === me) return 1;
@@ -52,7 +62,7 @@ export function NotesRow() {
         if (aClose !== bClose) return aClose ? -1 : 1;
         return a.createdAt < b.createdAt ? 1 : -1;
       });
-  }, [closeFriends, me, muted, notes]);
+  }, [closeFriends, me, mutedUsers, notes]);
 
   if (!showInInbox || hidden) return null;
 
@@ -152,10 +162,17 @@ export function NotesRow() {
               }}
             />
             <ListRow
-              title={muted.includes(menu.username) ? 'Unmute notes' : 'Mute notes from this user'}
+              title={
+                mutedUsers.some((row) => row.username === menu.username && row.muteNotes)
+                  ? 'Unmute notes'
+                  : 'Mute notes from this user'
+              }
               icon="notifications-off-outline"
               onPress={() => {
-                toggleMuted(menu.username);
+                const muted = mutedUsers.some(
+                  (row) => row.username === menu.username && row.muteNotes
+                );
+                setMuteFlags(menu.username, { muteNotes: !muted });
                 setMenu(null);
               }}
             />
@@ -205,6 +222,7 @@ function FriendNote({
         video={note.videoUrl}
         videoPoster={note.videoPoster}
         expiresAt={note.expiresAt}
+        closeFriend={note.audience === 'close'}
         onPress={onBubble}
         onLongPress={onLongPress}
       />
@@ -247,6 +265,7 @@ function Bubble({
   videoPoster,
   expiresAt,
   mutedText,
+  closeFriend = false,
   onPress,
   onLongPress,
 }: {
@@ -257,6 +276,8 @@ function Bubble({
   /** The bubble fades over its last five minutes. */
   expiresAt?: string;
   mutedText?: boolean;
+  /** Close Friends notes carry a small green star. */
+  closeFriend?: boolean;
   onPress: () => void;
   onLongPress?: () => void;
 }) {
@@ -337,6 +358,11 @@ function Bubble({
             <Ionicons name="play-circle" size={13} color="#0095F6" />
           </View>
         ) : null}
+        {closeFriend ? (
+          <View style={styles.noteStar} accessibilityLabel="Close Friends note">
+            <Ionicons name="star" size={8} color="#FFFFFF" />
+          </View>
+        ) : null}
         <View style={[styles.tail, { backgroundColor: theme.background, borderColor: '#DBDBDB' }]} />
       </Pressable>
     </Animated.View>
@@ -351,6 +377,17 @@ const styles = StyleSheet.create({
   letterText: { fontSize: 22, fontWeight: '700' },
   username: { fontSize: 12, maxWidth: 76, textAlign: 'center' },
   plus: { position: 'absolute', right: 2, top: 58, width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  noteStar: {
+    position: 'absolute',
+    right: -4,
+    top: -5,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#00D400',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   bubble: {
     maxWidth: 120,
     minWidth: 72,

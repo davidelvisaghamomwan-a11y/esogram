@@ -20,6 +20,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useNotesStore } from '@/store/notesStore';
 import { MOCK_AUDIO } from '@/lib/mockAll';
 import { useProfileStore } from '@/store/profileStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { Empty, ScreenHeader } from '@/components/profile/ui';
 import { generateNoteLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
@@ -48,6 +49,7 @@ export default function NoteViewerScreen() {
   const toggleMuted = useNotesStore((state) => state.toggleMuted);
   const muted = useNotesStore((state) => state.muted);
   const user = useProfileStore((state) => state.users[username]);
+  const me = useProfileStore((state) => state.me);
   const bubble = useRef(new Animated.Value(0.9)).current;
   const track = MOCK_AUDIO.find((item) => item.id === note?.music?.audioId);
   const player = useAudioPlayer(null);
@@ -72,7 +74,10 @@ export default function NoteViewerScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [track?.id]);
 
-  if (!note) {
+  if (
+    !note ||
+    (note.audience === 'close' && !canSeeCloseFriendsContent(note.username, me))
+  ) {
     return (
       <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
         <ScreenHeader title="Note" />

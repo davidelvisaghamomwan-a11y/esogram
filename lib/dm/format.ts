@@ -71,6 +71,14 @@ export function previewOf(message: DmMessage | undefined, mine = false): string 
       return `${prefix}Sent a video`;
     case 'voice':
       return `${prefix}Voice message${message.durationMs ? ` · ${duration(message.durationMs)}` : ''}`;
+    case 'gift':
+      return `${prefix}Sent a gift 🎁`;
+    case 'poll':
+      return `${prefix}Created a poll`;
+    case 'question':
+      return `${prefix}Asked a question`;
+    case 'quiz':
+      return `${prefix}Created a quiz`;
     case 'post':
       return `${prefix}Shared a post`;
     case 'reel':
@@ -88,6 +96,12 @@ export function previewOf(message: DmMessage | undefined, mine = false): string 
       return mine ? `Outgoing ${message.call.type} call` : `Incoming ${message.call.type} call`;
     case 'link':
       return `${prefix}${message.text ?? 'Shared a link'}`;
+    case 'sticker':
+      return `${prefix}Sent a sticker`;
+    case 'gif':
+      return `${prefix}Sent a GIF`;
+    case 'disappearing':
+      return `${prefix}Disappearing message`;
     default:
       return `${prefix}${message.text ?? ''}`;
   }
@@ -100,5 +114,33 @@ export function reactionSummary(message: DmMessage): string {
 
 /** True when the message has any media tile for the shared media grid. */
 export function isMediaMessage(message: DmMessage): boolean {
-  return message.kind === 'photo' || message.kind === 'video';
+  return message.kind === 'photo' || message.kind === 'video' || message.kind === 'gif';
+}
+
+/**
+ * Split message text into tappable pieces.
+ *
+ * A link opens the browser, an @mention opens a profile and a #hashtag opens
+ * the tag page, so a chat can carry a route without a card.
+ */
+export type TextToken = { text: string; type: 'text' | 'url' | 'mention' | 'tag' };
+
+export function textTokens(value: string): TextToken[] {
+  const pattern = /(https?:\/\/\S+|www\.\S+|@[A-Za-z0-9._]+|#[\p{L}0-9_]+)/gu;
+  const tokens: TextToken[] = [];
+  let last = 0;
+  for (const match of value.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    if (index > last) tokens.push({ text: value.slice(last, index), type: 'text' });
+    const piece = match[0];
+    const type: TextToken['type'] = piece.startsWith('@')
+      ? 'mention'
+      : piece.startsWith('#')
+        ? 'tag'
+        : 'url';
+    tokens.push({ text: piece, type });
+    last = index + piece.length;
+  }
+  if (last < value.length) tokens.push({ text: value.slice(last), type: 'text' });
+  return tokens.filter((token) => token.text.length > 0);
 }

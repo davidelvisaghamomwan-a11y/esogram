@@ -88,6 +88,10 @@ export type ThemeColors = {
   dmOnline: string;
   /** DM: unread dot and selected check. */
   dmUnread: string;
+  /** Close Friends: star, ring and badge. */
+  closeFriend: string;
+  /** Close Friends: soft green card background. */
+  closeFriendBg: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -126,6 +130,8 @@ const LIGHT: ThemeColors = {
   dmInput: '#EFEFEF',
   dmOnline: '#00D400',
   dmUnread: '#3797F0',
+  closeFriend: '#00D400',
+  closeFriendBg: '#E6FFE6',
 };
 
 const DARK: ThemeColors = {
@@ -164,6 +170,8 @@ const DARK: ThemeColors = {
   dmInput: '#262626',
   dmOnline: '#00D400',
   dmUnread: '#3797F0',
+  closeFriend: '#00D400',
+  closeFriendBg: 'rgba(0, 212, 0, 0.14)',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';

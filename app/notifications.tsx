@@ -268,7 +268,7 @@ export default function NotificationsScreen() {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
               setSheetFor(item);
             }}
-            onFollow={() => followBack(item.actor ?? '')}
+            onFollow={() => followBack(item.suggestedUser ?? item.actor ?? '')}
             onConfirm={() => confirmFromRow(item)}
             onReject={() => rejectFromRow(item)}
             onWatch={() => item.actor && go(`/live/${item.actor}`)}

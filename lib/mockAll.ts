@@ -82,7 +82,8 @@ export function seedNotes(): Note[] {
     music: NoteMusic | null = null,
     liked = false,
     videoUrl: string | null = null,
-    videoPoster: string | null = null
+    videoPoster: string | null = null,
+    audience: 'followers' | 'close' = 'followers'
   ): Note => ({
     id: `note-${username}`,
     username,
@@ -96,7 +97,7 @@ export function seedNotes(): Note[] {
     isOwn: false,
     hasReplied: false,
     liked,
-    audience: 'followers',
+    audience,
   });
   return [
     make('maya.films', 'Golden hour in Lisbon'),
@@ -106,6 +107,7 @@ export function seedNotes(): Note[] {
       audioId: 'audio-coast-road',
     }),
     make('nora_shoots', 'New roll, who dis', null, true),
+    make('lina_bakes', 'A small note for my close friends', null, false, null, null, 'close'),
     make(
       'kaito',
       'Tokyo, 2 a.m.',

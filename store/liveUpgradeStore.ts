@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
 
 export type LiveGift = {
   id: string;
@@ -148,9 +147,7 @@ const defaultPreferences: LiveUpgradePreferences = {
   autoDeleteReplayAfterDays: 7,
 };
 
-export const useLiveUpgradeStore = create<LiveUpgradeState>()(
-  persist(
-    (set, get) => ({
+export const useLiveUpgradeStore = create<LiveUpgradeState>()((set, get) => ({
       gifts: [],
       hearts: [],
       moderators: [],
@@ -225,18 +222,42 @@ export const useLiveUpgradeStore = create<LiveUpgradeState>()(
         guests: state.guests.filter((guest) => guest.liveId !== liveId),
         pendingInvites: state.pendingInvites.filter((invite) => invite.liveId !== liveId),
       })),
-    }),
-    {
-      name: 'esogram-live-upgrade-v1',
-      storage: createJSONStorage(() => AsyncStorage),
-      partialize: (state) => ({
+    })
+);
+
+/* -------------------------------------------------------------------------- */
+/* AsyncStorage persistence                                                   */
+/* -------------------------------------------------------------------------- */
+
+// `zustand/middleware` ships `import.meta`, which is not valid in the classic
+// script the Expo web dev server serves. Keep the same saved fields with a
+// small manual subscription instead.
+const STORAGE_KEY = 'esogram-live-upgrade-v1';
+
+if (typeof window !== 'undefined') {
+  AsyncStorage.getItem(STORAGE_KEY)
+    .then((raw) => {
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      useLiveUpgradeStore.setState({
+        preferences: { ...defaultPreferences, ...data.preferences },
+        replays: Array.isArray(data.replays) ? data.replays : [],
+        history: Array.isArray(data.history) ? data.history : [],
+      });
+    })
+    .catch(() => {});
+
+  useLiveUpgradeStore.subscribe((state) => {
+    AsyncStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
         preferences: state.preferences,
         replays: state.replays,
         history: state.history,
       }),
-    },
-  ),
-);
+    ).catch(() => {});
+  });
+}
 
 export function getReplayCommentsAt(comments: ReplayComment[], elapsedSeconds: number): ReplayComment[] {
   return comments

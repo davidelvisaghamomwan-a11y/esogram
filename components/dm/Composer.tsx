@@ -6,6 +6,15 @@
  * the mic; typed text turns it into a blue Send. A reply sits above the pill
  * with a quote and a close button.
  *
+ * Voice recording (hold the mic):
+ *   - the whole bar turns into a 56 px recording bar: red dot, live waveform,
+ *     bold timer, "Slide to cancel" and a lock
+ *   - release under 1 s: discarded, "Hold to record longer"
+ *   - release after 1 s: sent at once
+ *   - slide left past 90 px: cancelled with a haptic
+ *   - slide up past 50 px: locked, hands free, with pause / send / cancel
+ *   - 60 s: stops and sends by itself
+ *
  * Voice notes use `expo-audio` (expo-av was removed in SDK 54).
  */
 import { Ionicons } from '@expo/vector-icons';
@@ -15,9 +24,13 @@ import {
   setAudioModeAsync,
   useAudioRecorder,
 } from 'expo-audio';
+import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   Keyboard,
+  Linking,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
@@ -27,9 +40,11 @@ import {
 } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import type { DmMessage } from '@/lib/dmData';
-import { duration, previewOf } from '@/lib/dm/format';
+import { previewOf } from '@/lib/dm/format';
+import { MAX_VOICE_MS, MIN_VOICE_MS, voiceClock } from '@/data/mockVoice';
 
 const QUICK_EMOJIS = ['❤️', '😂', '😍', '🙌', '🔥', '👏', '🥐', '✈️'];
+const BAR_COUNT = 22;
 
 export function Composer({
   value,
@@ -43,6 +58,8 @@ export function Composer({
   onCancelReply,
   onNotice,
   onTyping,
+  onOpenStickers,
+  autoRecord = false,
 }: {
   value: string;
   onChangeText: (text: string) => void;
@@ -56,15 +73,28 @@ export function Composer({
   onCancelReply: () => void;
   onNotice: (message: string) => void;
   onTyping?: () => void;
+  /** Opens the sticker / GIF / emoji picker sheet. */
+  onOpenStickers: () => void;
+  /** Opened from /direct/t/:id/voice/record: start recording on mount. */
+  autoRecord?: boolean;
 }) {
   const theme = useTheme();
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [levels, setLevels] = useState<number[]>(Array(BAR_COUNT).fill(4));
+  const [permissionDenied, setPermissionDenied] = useState(false);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startedAt = useRef(0);
   const cancelRef = useRef(false);
+  const lockedRef = useRef(false);
+  const pausedRef = useRef(false);
+  const startedOnce = useRef(false);
   const inputRef = useRef<TextInput>(null);
+  const slide = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
 
   const canSend = value.trim().length > 0;
 
@@ -76,34 +106,76 @@ export function Composer({
   );
 
   const startRecording = async () => {
+    if (recording) return;
     try {
       const permission = await AudioModule.requestRecordingPermissionsAsync();
       if (!permission.granted) {
-        onNotice('Allow the microphone to send voice messages.');
+        setPermissionDenied(true);
+        onNotice('Allow the microphone to record a voice message.');
         return;
       }
+      setPermissionDenied(false);
       await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
       await recorder.prepareToRecordAsync();
       cancelRef.current = false;
-      recorder.record();
+      lockedRef.current = false;
+      pausedRef.current = false;
+      startedAt.current = Date.now();
+      await recorder.record();
       setSeconds(0);
+      setLocked(false);
+      setPaused(false);
       setRecording(true);
-      timer.current = setInterval(() => setSeconds((value) => value + 1), 1000);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+      timer.current = setInterval(() => {
+        if (pausedRef.current) return;
+        const elapsed = Date.now() - startedAt.current;
+        setSeconds(Math.floor(elapsed / 1000));
+        // A fresh set of levels: tall in the middle, short at the ends.
+        setLevels((current) =>
+          current.map((height, index) => {
+            const shape = 6 + Math.sin(((index + 1) / BAR_COUNT) * Math.PI) * 10;
+            return Math.max(4, Math.min(24, shape + Math.random() * 10 - 4));
+          })
+        );
+        if (elapsed >= MAX_VOICE_MS) {
+          void finish(true);
+        }
+      }, 220);
     } catch {
       onNotice('Could not start the microphone.');
     }
   };
 
-  const stopRecording = async (send: boolean) => {
+  const stopTimer = () => {
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
+  };
+
+  const finish = async (send: boolean) => {
+    stopTimer();
+    const elapsed = Date.now() - startedAt.current;
     setRecording(false);
+    setLocked(false);
+    lockedRef.current = false;
+    setPaused(false);
+    pausedRef.current = false;
+    slide.setValue({ x: 0, y: 0 });
     try {
       await recorder.stop();
       const uri = recorder.uri;
-      if (send && !cancelRef.current && uri) {
-        onSendVoice(uri, Math.max(1, seconds) * 1000);
+      if (!send || cancelRef.current) {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        if (cancelRef.current) onNotice('Cancelled');
+        return;
       }
+      // Shorter than a second is a mistake, not a message.
+      if (elapsed < MIN_VOICE_MS) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        onNotice('Hold to record longer');
+        return;
+      }
+      if (uri) onSendVoice(uri, Math.min(elapsed, MAX_VOICE_MS));
     } catch {
       onNotice('Could not save the voice message.');
     }
@@ -111,8 +183,150 @@ export function Composer({
 
   const cancelRecording = async () => {
     cancelRef.current = true;
-    await stopRecording(false);
+    await finish(false);
   };
+
+  const togglePause = async () => {
+    if (!recording) return;
+    if (pausedRef.current) {
+      pausedRef.current = false;
+      setPaused(false);
+      // The recorder cannot resume, so the remaining time is added back.
+      startedAt.current = Date.now() - seconds * 1000;
+      try {
+        await recorder.record();
+      } catch {
+        onNotice('Could not continue recording.');
+      }
+    } else {
+      pausedRef.current = true;
+      setPaused(true);
+      try {
+        recorder.pause();
+      } catch {
+        // Some platforms pause by stopping; the timer still holds the length.
+      }
+    }
+  };
+
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderMove: (_, gesture) => {
+        if (!recording || lockedRef.current) return;
+        slide.setValue({
+          x: Math.min(0, gesture.dx),
+          y: Math.min(0, gesture.dy),
+        });
+        if (gesture.dy < -50) {
+          lockedRef.current = true;
+          setLocked(true);
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+          slide.setValue({ x: 0, y: 0 });
+        }
+      },
+      onPanResponderRelease: (_, gesture) => {
+        if (!recording) return;
+        if (!lockedRef.current) {
+          if (gesture.dx < -90) {
+            void cancelRecording();
+          } else if (!lockedRef.current) {
+            void finish(true);
+          }
+        }
+        slide.setValue({ x: 0, y: 0 });
+      },
+    })
+  ).current;
+
+  // /direct/t/:id/voice/record starts the recording as soon as the chat opens.
+  useEffect(() => {
+    if (!autoRecord || startedOnce.current) return;
+    startedOnce.current = true;
+    void startRecording();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRecord]);
+
+  if (recording) {
+    return (
+      <View style={[styles.wrap, { backgroundColor: theme.background }]}>
+        <View
+          style={[styles.recordBar, { backgroundColor: '#FFF0F0', borderColor: theme.border }]}
+          {...pan.panHandlers}>
+          <Animated.View style={{ transform: slide.getTranslateTransform() }}>
+            <View style={styles.recordRow}>
+              <View style={[styles.redDot, { backgroundColor: '#FF3040' }]} />
+              <Text style={[styles.timer, { color: theme.text }]}>{voiceClock(seconds * 1000)}</Text>
+              <View style={styles.recordWave}>
+                {levels.map((height, index) => (
+                  <View
+                    key={index}
+                    style={{
+                      width: 2.5,
+                      height: locked && paused ? 4 : height,
+                      borderRadius: 2,
+                      backgroundColor: paused ? '#B0B0B0' : '#FF3040',
+                      opacity: 0.85,
+                    }}
+                  />
+                ))}
+              </View>
+              {locked ? (
+                <Text style={[styles.lockLabel, { color: theme.textMuted }]}>
+                  {paused ? 'Paused' : 'Locked'}
+                </Text>
+              ) : (
+                <Text style={[styles.slideHint, { color: theme.textMuted }]}>
+                  ‹ Slide to cancel
+                </Text>
+              )}
+              <Ionicons
+                name={locked ? 'lock-closed' : 'lock-open-outline'}
+                size={16}
+                color={locked ? '#FF3040' : theme.textMuted}
+              />
+            </View>
+          </Animated.View>
+        </View>
+
+        {locked ? (
+          <View style={styles.lockedRow}>
+            <Pressable
+              onPress={() => void togglePause()}
+              style={[styles.recordAction, { backgroundColor: theme.dmInput }]}
+              accessibilityRole="button"
+              accessibilityLabel={paused ? 'Resume recording' : 'Pause recording'}>
+              <Ionicons name={paused ? 'play' : 'pause'} size={18} color={theme.text} />
+            </Pressable>
+            <Pressable
+              onPress={() => void cancelRecording()}
+              style={[styles.recordAction, { backgroundColor: theme.dmInput }]}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel recording">
+              <Ionicons name="trash-outline" size={18} color={theme.danger} />
+            </Pressable>
+            <Text style={[styles.lockedHint, { color: theme.textMuted }]}>
+              Recording locked. Send when you are ready.
+            </Text>
+            <Pressable
+              onPress={() => void finish(true)}
+              style={[styles.sendButton, { backgroundColor: theme.dmOwnBubble }]}
+              accessibilityRole="button"
+              accessibilityLabel="Send voice message">
+              <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        ) : null}
+
+        {permissionDenied ? (
+          <Pressable onPress={() => Linking.openSettings()} style={styles.permissionRow} accessibilityRole="button">
+            <Text style={[styles.permissionText, { color: theme.accent }]}>Open Settings to allow the microphone</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.wrap, { backgroundColor: theme.background }]}>
@@ -149,95 +363,80 @@ export function Composer({
         </View>
       ) : null}
 
-      {recording ? (
+      <View style={styles.row}>
+        <Pressable
+          onPress={onAttach}
+          style={[styles.sideButton, { backgroundColor: theme.dmInput }]}
+          accessibilityRole="button"
+          accessibilityLabel="Add to message">
+          <Ionicons name="add" size={26} color={theme.text} />
+        </Pressable>
+
         <View style={[styles.pill, { backgroundColor: theme.dmInput }]}>
-          <View style={[styles.redDot, { backgroundColor: theme.danger }]} />
-          <Text style={[styles.timer, { color: theme.text }]}>{duration(seconds * 1000)}</Text>
-          <Text style={[styles.recordingText, { color: theme.textMuted }]}>Recording voice message</Text>
           <Pressable
-            onPress={() => void cancelRecording()}
+            onPress={() => setEmojiOpen((open) => !open)}
             style={styles.pillIcon}
             accessibilityRole="button"
-            accessibilityLabel="Cancel recording">
-            <Ionicons name="trash-outline" size={21} color={theme.text} />
+            accessibilityLabel="Emoji">
+            <Ionicons name={emojiOpen ? 'happy' : 'happy-outline'} size={23} color={theme.text} />
           </Pressable>
-          <Pressable
-            onPress={() => void stopRecording(true)}
-            style={[styles.sendButton, { backgroundColor: theme.dmOwnBubble }]}
-            accessibilityRole="button"
-            accessibilityLabel="Send voice message">
-            <Ionicons name="arrow-up" size={18} color="#FFFFFF" />
-          </Pressable>
-        </View>
-      ) : (
-        <View style={styles.row}>
-          <Pressable
-            onPress={onAttach}
-            style={[styles.sideButton, { backgroundColor: theme.dmInput }]}
-            accessibilityRole="button"
-            accessibilityLabel="Add to message">
-            <Ionicons name="add" size={26} color={theme.text} />
-          </Pressable>
-
-          <View style={[styles.pill, { backgroundColor: theme.dmInput }]}>
+          <TextInput
+            ref={inputRef}
+            value={value}
+            onChangeText={(text) => {
+              onChangeText(text);
+              onTyping?.();
+            }}
+            placeholder="Message…"
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { color: theme.text }]}
+            multiline
+            maxLength={1000}
+            onFocus={() => setEmojiOpen(false)}
+            returnKeyType="default"
+          />
+          {canSend ? (
             <Pressable
-              onPress={() => setEmojiOpen((open) => !open)}
-              style={styles.pillIcon}
-              accessibilityRole="button"
-              accessibilityLabel="Emoji">
-              <Ionicons
-                name={emojiOpen ? 'happy' : 'happy-outline'}
-                size={23}
-                color={theme.text}
-              />
-            </Pressable>
-            <TextInput
-              ref={inputRef}
-              value={value}
-              onChangeText={(text) => {
-                onChangeText(text);
-                onTyping?.();
+              onPress={() => {
+                Keyboard.dismiss();
+                onSend();
               }}
-              placeholder="Message…"
-              placeholderTextColor={theme.textMuted}
-              style={[styles.input, { color: theme.text }]}
-              multiline
-              maxLength={1000}
-              onFocus={() => setEmojiOpen(false)}
-              returnKeyType="default"
-            />
-            {canSend ? (
+              style={styles.sendTextButton}
+              accessibilityRole="button"
+              accessibilityLabel="Send message">
+              <Text style={[styles.sendLabel, { color: theme.accent }]}>Send</Text>
+            </Pressable>
+          ) : (
+            <>
               <Pressable
-                onPress={() => {
-                  Keyboard.dismiss();
-                  onSend();
-                }}
-                style={styles.sendTextButton}
+                onPress={onOpenStickers}
+                style={styles.pillIcon}
                 accessibilityRole="button"
-                accessibilityLabel="Send message">
-                <Text style={[styles.sendLabel, { color: theme.accent }]}>Send</Text>
+                accessibilityLabel="Open stickers and GIFs">
+                <Ionicons name="happy-outline" size={22} color={theme.text} />
               </Pressable>
-            ) : (
-              <>
-                <Pressable
-                  onPress={onPickPhoto}
-                  style={styles.pillIcon}
-                  accessibilityRole="button"
-                  accessibilityLabel="Choose a photo">
-                  <Ionicons name="image-outline" size={22} color={theme.text} />
-                </Pressable>
-                <Pressable
-                  onPress={() => void startRecording()}
-                  style={styles.pillIcon}
-                  accessibilityRole="button"
-                  accessibilityLabel="Record a voice message">
-                  <Ionicons name="mic-outline" size={23} color={theme.text} />
-                </Pressable>
-              </>
-            )}
-          </View>
+              <Pressable
+                onPress={onPickPhoto}
+                style={styles.pillIcon}
+                accessibilityRole="button"
+                accessibilityLabel="Choose a photo">
+                <Ionicons name="image-outline" size={22} color={theme.text} />
+              </Pressable>
+              {/* Hold to record, release to send. */}
+              <Pressable
+                onPressIn={() => void startRecording()}
+                onPressOut={() => {
+                  if (recording) void finish(true);
+                }}
+                style={styles.pillIcon}
+                accessibilityRole="button"
+                accessibilityLabel="Hold to record a voice message">
+                <Ionicons name="mic-outline" size={23} color={theme.text} />
+              </Pressable>
+            </>
+          )}
         </View>
-      )}
+      </View>
     </View>
   );
 }
@@ -302,8 +501,25 @@ const styles = StyleSheet.create({
   },
   sendTextButton: { minWidth: 56, height: 40, alignItems: 'center', justifyContent: 'center' },
   sendLabel: { fontSize: 15, fontWeight: '700' },
-  redDot: { width: 10, height: 10, borderRadius: 5, marginHorizontal: 8 },
-  timer: { fontSize: 13, fontWeight: '600', minWidth: 38 },
-  recordingText: { flex: 1, fontSize: 13 },
+  /* Recording */
+  recordBar: {
+    minHeight: 56,
+    marginHorizontal: 8,
+    borderRadius: 28,
+    borderWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  recordRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  redDot: { width: 10, height: 10, borderRadius: 5 },
+  timer: { fontSize: 16, fontWeight: '700', minWidth: 44 },
+  recordWave: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 2, height: 24, overflow: 'hidden' },
+  slideHint: { fontSize: 11 },
+  lockLabel: { fontSize: 11, fontWeight: '700' },
+  lockedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingTop: 8 },
+  recordAction: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  lockedHint: { flex: 1, fontSize: 12 },
   sendButton: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
+  permissionRow: { paddingHorizontal: 16, paddingTop: 8 },
+  permissionText: { fontSize: 12, fontWeight: '600' },
 });

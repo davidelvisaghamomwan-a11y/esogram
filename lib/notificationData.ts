@@ -19,6 +19,7 @@ export type NotificationKind =
   | 'comment_like'
   | 'follow'
   | 'follow_request'
+  | 'follow_accepted'
   | 'mention_post'
   | 'mention_comment'
   | 'mention_story'
@@ -125,6 +126,7 @@ export function filterForKind(kind: NotificationKind): NotificationFilter | 'all
       return 'comments';
     case 'follow':
     case 'follow_request':
+    case 'follow_accepted':
     case 'suggested':
     case 'birthday':
       return 'follows';
@@ -224,6 +226,14 @@ const SEEDS: Seed[] = [
     unread: true,
   },
   {
+    id: 'n-follow-accepted-1',
+    kind: 'follow_accepted',
+    actor: 'maya.films',
+    text: 'accepted your follow request',
+    minutes: 419,
+    unread: true,
+  },
+  {
     id: 'n-mention-story-1',
     kind: 'mention_story',
     actor: 'theo_wanders',
@@ -281,8 +291,9 @@ const SEEDS: Seed[] = [
   {
     id: 'n-suggested-1',
     kind: 'suggested',
-    actor: 'kai_eats',
-    text: 'Suggested for you',
+    // "lina_bakes started following @kai_eats" with a Follow button for kai.
+    actor: 'lina_bakes',
+    text: 'started following',
     detail: 'Followed by lina_bakes + 2 others',
     suggestedUser: 'kai_eats',
     minutes: 34 * 60,

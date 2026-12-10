@@ -40,6 +40,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { useExploreStore } from '@/store/exploreStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { Sheet } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
@@ -58,6 +59,7 @@ export function SearchResultsView({
   const me = useProfileStore((state) => state.me);
   const blocked = useProfileStore((state) => state.blocked);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const myFollowing = following[me] ?? [];
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const sendFollowRequest = usePrivateStore((state) => state.sendFollowRequest);
@@ -100,11 +102,29 @@ export function SearchResultsView({
     return {
       ...base,
       users: base.users.filter(
-        (user) => !blocked.includes(user.username) && !goneAccounts[user.username]
+        (user) =>
+          !blocked.includes(user.username) &&
+          !goneAccounts[user.username] &&
+          publicStatuses[user.username]?.status !== 'suspended'
       ),
-      posts: base.posts.filter((post) => !goneAccounts[post.username]),
+      posts: base.posts.filter(
+        (post) =>
+          !goneAccounts[post.username] &&
+          publicStatuses[post.username]?.status !== 'suspended'
+      ),
     };
-  }, [blocked, following, goneAccounts, posts, query, reels, sort, type, users]);
+  }, [
+    blocked,
+    following,
+    goneAccounts,
+    posts,
+    publicStatuses,
+    query,
+    reels,
+    sort,
+    type,
+    users,
+  ]);
 
   const sortLabel = SEARCH_SORTS.find((item) => item.id === sort)?.label ?? 'Relevance';
   const typeLabel = SEARCH_TYPES.find((item) => item.id === type)?.label ?? 'All';

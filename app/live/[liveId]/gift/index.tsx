@@ -1,102 +1,146 @@
-import { useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, router } from 'expo-router';
+/**
+ * Gifts during a live stream.
+ *
+ * Route: /live/:liveId/gift
+ * Deep links: instaclone://live/123/gift, https://instaclone.app/live/123/gift
+ *
+ * A tap sends at once: the gift floats up over the stream and a line joins the
+ * live chat. The host keeps 80% of the coins (20% platform fee). The
+ * leaderboard lists the top gifters of this stream.
+ */
+import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useRef, useState } from 'react';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { sendLiveGift } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
-import { useLayout, TOUCH_TARGET } from '@/lib/layout';
-import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
+import { useLayout } from '@/lib/layout';
+import { useGiftStore } from '@/store/giftStore';
+import { useProfileStore } from '@/store/profileStore';
+import { HOST_SHARE, coinsLabel, type GiftItem } from '@/data/mockGifts';
+import { GiftGrid } from '@/components/gift/GiftPicker';
+import { GiftGradient } from '@/components/dm/GiftBubble';
+import { Notice, useNotice } from '@/components/profile/ui';
+import { goBack } from '@/utils/navigation';
 
-const GIFTS = [
-  { id: 'rose', name: 'Rose', emoji: '🌹', coins: 10 },
-  { id: 'heart', name: 'Heart', emoji: '💖', coins: 20 },
-  { id: 'star', name: 'Star', emoji: '⭐', coins: 50 },
-  { id: 'crown', name: 'Crown', emoji: '👑', coins: 500 },
-] as const;
+const HOST = 'jordan_hikes';
 
-export default function LiveGiftPicker() {
-  const { liveId } = useLocalSearchParams<{ liveId: string }>();
+export default function LiveGiftRoute() {
+  const params = useLocalSearchParams<{ liveId: string }>();
+  return <LiveGift liveId={String(params.liveId)} />;
+}
+
+function LiveGift({ liveId }: { liveId: string }) {
   const theme = useTheme();
-  const layout = useLayout();
-  const [sending, setSending] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
-  const [giftBanner, setGiftBanner] = useState<{ emoji: string; name: string; combo: number } | null>(null);
-  const bannerProgress = useRef(new Animated.Value(0)).current;
-  const send = async (giftId: string, name: string) => {
-    if (!liveId || sending) return;
-    setSending(giftId);
-    setNotice('');
-    try {
-      const result = await sendLiveGift(liveId, giftId);
-      const storedGift = useLiveUpgradeStore.getState().addGift(result.gift);
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setGiftBanner({ emoji: storedGift.giftEmoji, name: storedGift.giftName, combo: storedGift.comboCount });
-      bannerProgress.setValue(0);
-      Animated.sequence([
-        Animated.spring(bannerProgress, { toValue: 1, useNativeDriver: true, speed: 18 }),
-        Animated.delay(3000),
-        Animated.timing(bannerProgress, { toValue: 0, duration: 350, useNativeDriver: true }),
-      ]).start();
-      setNotice(storedGift.isCombo ? `${name} x${storedGift.comboCount} COMBO!` : `Sent ${name}!`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not send this gift.';
-      setNotice(message);
-      if (message.toLowerCase().includes('coins')) Alert.alert('Not enough coins', 'Your coin balance is checked securely. Add coins through the official in-app purchase flow when it is available.');
-    } finally {
-      setSending(null);
+  const { safeBottom } = useLayout();
+  const me = useProfileStore((state) => state.me);
+  const balance = useGiftStore((state) => state.balance);
+  const gifts = useGiftStore((state) => state.gifts);
+  const sendGift = useGiftStore((state) => state.sendGift);
+  const { notice, show } = useNotice();
+  const [floating, setFloating] = useState<{ id: string; emoji: string }[]>([]);
+  const rise = useRef(new Animated.Value(0)).current;
+
+  const liveGifts = gifts.filter((gift) => gift.liveId === liveId);
+  const leaderboard = Object.entries(
+    liveGifts.reduce<Record<string, number>>((total, gift) => {
+      total[gift.senderId] = (total[gift.senderId] ?? 0) + 1;
+      return total;
+    }, {})
+  ).sort((a, b) => b[1] - a[1]);
+
+  const send = (item: GiftItem) => {
+    const gift = sendGift({ item, senderId: me, receiverId: HOST, message: '', liveId });
+    if (!gift) {
+      show('Not enough coins');
+      return;
     }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setFloating((current) => [...current, { id: gift.id, emoji: item.emoji }]);
+    rise.setValue(0);
+    Animated.timing(rise, { toValue: 1, duration: 1500, useNativeDriver: true }).start(() => {
+      setFloating((current) => current.filter((entry) => entry.id !== gift.id));
+    });
   };
+
   return (
-    <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]}>
-      <View style={[styles.header, { paddingHorizontal: layout.gutter, borderColor: theme.border }]}>
-        <Pressable onPress={() => router.back()} style={styles.iconButton}><Text style={{ color: theme.text, fontSize: 24 }}>×</Text></Pressable>
-        <Text style={[styles.title, { color: theme.text }]}>Send a gift</Text>
-        <Pressable onPress={() => router.push(`/live/${liveId}/gift/leaderboard`)} style={styles.link}><Text style={{ color: theme.accent, fontWeight: '700' }}>Top gifters</Text></Pressable>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+      <View style={[styles.header, { borderBottomColor: theme.border }]}>
+        <Pressable onPress={() => goBack(`/live/${liveId}`)} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Back">
+          <Ionicons name="chevron-back" size={26} color={theme.text} />
+        </Pressable>
+        <Text style={[styles.title, { color: theme.text }]}>Live gifts</Text>
+        <Text style={styles.balance}>{coinsLabel(balance)}</Text>
       </View>
-      {giftBanner ? <Animated.View style={[styles.giftBanner, {
-        backgroundColor: theme.giftSurface,
-        opacity: bannerProgress,
-        transform: [{ translateY: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) }, { scale: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
-      }]}><Text style={styles.bannerEmoji}>{giftBanner.emoji}</Text><View style={{ flex: 1 }}><Text style={[styles.bannerTitle, { color: theme.overlayText }]}>You sent {giftBanner.name}</Text><Text style={[styles.bannerMeta, { color: theme.giftText }]}>{giftBanner.combo > 1 ? `x${giftBanner.combo} COMBO!` : 'Gift sent to the host'}</Text></View><Text style={styles.bannerSparkle}>✨</Text></Animated.View> : null}
-      <View style={[styles.wallet, { backgroundColor: theme.surface, marginHorizontal: layout.gutter }]}>
-        <Text style={[styles.walletText, { color: theme.text }]}>🪙 Coins</Text>
-        <Text style={[styles.walletHint, { color: theme.textMuted }]}>Your live wallet balance is verified by Esogram before each gift.</Text>
-      </View>
-      <ScrollView contentContainerStyle={[styles.grid, { paddingHorizontal: layout.gutter }]}>
-        {GIFTS.map((gift) => (
-          <Pressable key={gift.id} disabled={!!sending} onPress={() => send(gift.id, gift.name)} style={[styles.gift, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <Text style={styles.emoji}>{gift.emoji}</Text>
-            <Text style={[styles.giftName, { color: theme.text }]}>{gift.name}</Text>
-            <Text style={[styles.price, { color: theme.giftAccent }]}>{gift.coins} 🪙</Text>
-            {sending === gift.id ? <ActivityIndicator /> : <Text style={[styles.send, { color: theme.accent }]}>Tap to send</Text>}
-          </Pressable>
-        ))}
+
+      <ScrollView contentContainerStyle={{ paddingBottom: safeBottom + 30 }}>
+        <View style={styles.stage}>
+          <GiftGradient />
+          <Text style={styles.stageTitle}>You are watching {HOST}</Text>
+          <Text style={styles.stageText}>
+            Gifts float up here. Host keeps {Math.round(HOST_SHARE * 100)}% of the coins.
+          </Text>
+          {floating.map((entry) => (
+            <Animated.Text
+              key={entry.id}
+              style={[
+                styles.float,
+                {
+                  opacity: rise,
+                  transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [0, -70] }) }],
+                },
+              ]}>
+              {entry.emoji}
+            </Animated.Text>
+          ))}
+        </View>
+
+        <Text style={[styles.section, { color: theme.textMuted }]}>Top gifters</Text>
+        {leaderboard.length ? (
+          leaderboard.map(([username, count], index) => (
+            <View key={username} style={[styles.leaderRow, { borderBottomColor: theme.border }]}>
+              <Text style={[styles.rank, { color: theme.textMuted }]}>{index + 1}</Text>
+              <Text style={[styles.leaderName, { color: theme.text }]}>{username}</Text>
+              <Text style={{ color: theme.textMuted, fontSize: 12 }}>{count} gifts</Text>
+            </View>
+          ))
+        ) : (
+          <Text style={{ color: theme.textMuted, paddingHorizontal: 16, fontSize: 12 }}>
+            No live gifts yet. Be the first.
+          </Text>
+        )}
+
+        <Pressable
+          onPress={() => router.push(`/live/${liveId}/gifts`)}
+          style={styles.historyLink}
+          accessibilityRole="button">
+          <Text style={{ color: theme.text, fontSize: 13, fontWeight: '600' }}>All gifts in this live</Text>
+          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+        </Pressable>
+
+        <Text style={[styles.section, { color: theme.textMuted }]}>Send a gift</Text>
+        <GiftGrid onPick={send} />
       </ScrollView>
-      {!!notice && <Text accessibilityLiveRegion="polite" style={[styles.notice, { color: theme.text }]}>{notice}</Text>}
+
+      <Notice message={notice} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
-  header: { minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth },
-  iconButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center' },
-  title: { fontSize: 17, fontWeight: '800' },
-  link: { minHeight: TOUCH_TARGET, justifyContent: 'center' },
-  giftBanner: { minHeight: 54, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  bannerEmoji: { fontSize: 28 },
-  bannerTitle: { fontSize: 13, fontWeight: '900' },
-  bannerMeta: { fontSize: 11, marginTop: 2 },
-  bannerSparkle: { fontSize: 22 },
-  wallet: { marginTop: 16, padding: 14, borderRadius: 14, gap: 5 },
-  walletText: { fontSize: 15, fontWeight: '800' },
-  walletHint: { fontSize: 12, lineHeight: 18 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingTop: 18, paddingBottom: 30 },
-  gift: { width: '48%', minHeight: 158, borderWidth: 1, borderRadius: 16, alignItems: 'center', justifyContent: 'center', gap: 7, padding: 12 },
-  emoji: { fontSize: 42 },
-  giftName: { fontSize: 14, fontWeight: '800' },
-  price: { fontSize: 13, fontWeight: '800' },
-  send: { fontSize: 12, fontWeight: '700' },
-  notice: { textAlign: 'center', padding: 14, fontSize: 13 },
+  screen: { flex: 1 },
+  header: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, fontSize: 16, fontWeight: '700' },
+  balance: { fontSize: 13, fontWeight: '700', color: '#FF5C8A', paddingRight: 14 },
+  stage: { margin: 16, borderRadius: 16, padding: 18, overflow: 'hidden', alignItems: 'center', minHeight: 110, justifyContent: 'center' },
+  stageTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  stageText: { color: 'rgba(255,255,255,0.9)', fontSize: 12, marginTop: 4, textAlign: 'center' },
+  float: { position: 'absolute', bottom: 12, right: 30, fontSize: 30 },
+  section: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8 },
+  leaderRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, minHeight: 44, borderBottomWidth: StyleSheet.hairlineWidth },
+  rank: { width: 16, fontSize: 13, fontWeight: '700' },
+  leaderName: { flex: 1, fontSize: 14, fontWeight: '600' },
+  historyLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginTop: 12, height: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#FFF0F5' },
 });

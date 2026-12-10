@@ -30,6 +30,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfileStore } from '@/store/profileStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
@@ -192,6 +193,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   };
 
   const likeCurrent = (reel: Reel) => {
+    if (!guardRestrictedAction('like')) return;
     if (!likedIds[reel.id]) toggleLike(reel.id);
     haptic();
   };
@@ -203,6 +205,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   };
 
   const followAuthor = (reel: Reel) => {
+    if (!guardRestrictedAction('follow')) return;
     toggleFollow(reel.username);
     showToast(isFollowing(reel) ? `Unfollowed ${reel.username}` : `Following ${reel.username}`);
   };

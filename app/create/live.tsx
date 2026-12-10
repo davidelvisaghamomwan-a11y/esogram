@@ -25,6 +25,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { CreateHeader } from '@/components/create/ui';
 import { ListRow, PrimaryButton, Sheet } from '@/components/profile/ui';
 import { goBack, goReplace } from '@/utils/navigation';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
 
@@ -69,6 +70,7 @@ export default function CreateLiveScreen() {
   }, [live]);
 
   const startLive = () => {
+    if (!guardRestrictedAction('live')) return;
     if (!title.trim()) {
       setTitle('Live with me');
     }

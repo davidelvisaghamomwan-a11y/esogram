@@ -21,6 +21,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -33,8 +34,11 @@ import type { DmMessage } from '@/lib/dmData';
 import { dayLabel, previewOf, sameDay } from '@/lib/dm/format';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
+import { isCloseFriendOf } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { goneAccountLabel } from '@/data/mockDeleted';
 import { ChatHeader } from '@/components/dm/ChatHeader';
 import { ActiveCallBar } from '@/components/dm/ActiveCallBar';
@@ -42,6 +46,12 @@ import { DmSidebar } from '@/components/dm/DmSidebar';
 import { Composer } from '@/components/dm/Composer';
 import { MessageActions } from '@/components/dm/MessageActions';
 import { MessageBubble } from '@/components/dm/MessageBubble';
+import { ChatBackground } from '@/components/dm/theme/ui';
+import { useVoiceStore } from '@/store/voiceStore';
+import { StickerPicker, type PickerTab } from '@/components/dm/StickerPicker';
+import { themeById, suggestedEmoji } from '@/data/mockThemes';
+import { TypingDots } from '@/components/dm/TypingDots';
+import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { EmptyDm, ThreadAvatar } from '@/components/dm/ui';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
@@ -69,13 +79,21 @@ const PLACES = [
   { id: 'evora', name: 'Évora, Portugal' },
 ];
 
-export default function ChatScreen() {
+export default function ChatScreen({ archivedOverride = false }: { archivedOverride?: boolean } = {}) {
   const params = useLocalSearchParams<{
     threadId?: string;
     noteReply?: string;
     noteUser?: string;
     noteId?: string;
     callReply?: string;
+    /** instaclone://direct/t/123?replyTo=456 opens with 456 quoted. */
+    replyTo?: string;
+    /** /direct/t/123?archived=true shows the archived banner. */
+    archived?: string;
+    /** /direct/t/123?record=true starts a voice recording on open. */
+    record?: string;
+    /** /direct/t/123?picker=stickers opens the picker on that tab. */
+    picker?: string;
   }>();
   const threadId = typeof params.threadId === 'string' ? params.threadId : '';
   const theme = useTheme();
@@ -98,13 +116,14 @@ export default function ChatScreen() {
   const retry = useDmStore((state) => state.retry);
   const setDraft = useDmStore((state) => state.setDraft);
   const setActiveThread = useDmStore((state) => state.setActiveThread);
+  const armDisappearing = useDmStore((state) => state.armDisappearing);
+  const purgeVanished = useDmStore((state) => state.purgeVanished);
   const toggleReaction = useDmStore((state) => state.toggleReaction);
   const togglePinMessage = useDmStore((state) => state.togglePinMessage);
   const toggleStar = useDmStore((state) => state.toggleStar);
   const editMessage = useDmStore((state) => state.editMessage);
   const unsendMessage = useDmStore((state) => state.unsendMessage);
   const deleteMessage = useDmStore((state) => state.deleteMessage);
-  const forward = useDmStore((state) => state.forward);
   const acceptRequest = useDmStore((state) => state.acceptRequest);
   const declineRequest = useDmStore((state) => state.declineRequest);
 
@@ -121,12 +140,15 @@ export default function ChatScreen() {
   );
   const [replyTo, setReplyTo] = useState<DmMessage | null>(null);
   const [actionsFor, setActionsFor] = useState<DmMessage | null>(null);
+  const [seenFor, setSeenFor] = useState<DmMessage | null>(null);
+  const [reactionsFor, setReactionsFor] = useState<DmMessage | null>(null);
+  const [viewerFor, setViewerFor] = useState<DmMessage | null>(null);
+  const [replyFromLink, setReplyFromLink] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<PickerTab | null>(null);
   const [postPicker, setPostPicker] = useState<'post' | 'reel' | null>(null);
   const [profilePicker, setProfilePicker] = useState(false);
   const [locationPicker, setLocationPicker] = useState(false);
-  const [forwardFor, setForwardFor] = useState<DmMessage | null>(null);
-  const [forwardTo, setForwardTo] = useState<string[]>([]);
   const [editFor, setEditFor] = useState<DmMessage | null>(null);
   const [editText, setEditText] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -141,6 +163,39 @@ export default function ChatScreen() {
     // POST /notes/:id/reply is also recorded by the viewer store.
   }, [noteReplyApplied, params.noteReply, params.noteUser]);
 
+  /*
+   * One screen serves every thread (/direct/t/:threadId). Moving from one
+   * thread to another must drop the state that belonged to the old one, or a
+   * reply target from the last chat would show above the new chat's composer.
+   */
+  useEffect(() => {
+    setReplyTo(null);
+    setReplyFromLink(false);
+    setActionsFor(null);
+    setSeenFor(null);
+    setReactionsFor(null);
+    setViewerFor(null);
+    setSearchOpen(false);
+    setSearchTerm('');
+  }, [threadId]);
+
+  // A `?replyTo=` link puts that message in the reply bar above the composer.
+  useEffect(() => {
+    if (replyFromLink || !params.replyTo) return;
+    const target = messages.find((item) => item.id === String(params.replyTo));
+    if (!target) return;
+    setReplyTo(target);
+    setReplyFromLink(true);
+  }, [messages, params.replyTo, replyFromLink]);
+
+  // Vanish mode: opening the chat starts the countdown, a tick removes it.
+  useEffect(() => {
+    if (!threadId) return;
+    armDisappearing(threadId);
+    const tick = setInterval(() => purgeVanished(threadId), 1000);
+    return () => clearInterval(tick);
+  }, [armDisappearing, purgeVanished, threadId]);
+
   useEffect(() => {
     if (callReplyApplied || !params.callReply) return;
     setText(String(params.callReply));
@@ -150,22 +205,28 @@ export default function ChatScreen() {
   const thread = useMemo(() => threads.find((item) => item.id === threadId), [threads, threadId]);
   const other = thread?.kind === 'direct' ? thread.members.find((member) => member !== me) : undefined;
   const otherGone = other ? goneAccounts[other] : undefined;
+  const otherStanding = useSuspendedStore((state) =>
+    other ? state.publicStatuses[other] : undefined
+  );
   const name = thread?.nickname || thread?.title || other || 'Conversation';
   const online = Boolean(other && !otherGone && isOnline(other));
-  const themeColor = useMemo(() => {
-    switch (thread?.theme) {
-      case 'midnight':
-        return '#1F2A44';
-      case 'sunset':
-        return '#F27A5E';
-      case 'mint':
-        return '#3FB68B';
-      case 'love':
-        return '#E0527E';
-      default:
-        return theme.dmOwnBubble;
+  // Archived: this route, `?archived=true`, or the thread itself.
+  const archivedView = archivedOverride || params.archived === 'true' || Boolean(thread?.archived);
+
+  // The chat theme paints the background and both bubble colours for everyone.
+  // The wallpaper is yours only and sits over the theme background.
+  const chatTheme = themeById(thread?.theme);
+  const chatWallpaper = thread?.wallpaper;
+  // Double-tap sends your quick reaction: your pick, else the theme's emoji.
+  const quickEmoji = suggestedEmoji(thread?.theme, thread?.quickEmoji);
+
+  // /direct/t/123/stickers, /gifs, /emojis and /avatars land here with ?picker=…
+  useEffect(() => {
+    const wanted = String(params.picker ?? '');
+    if (['recent', 'stickers', 'gifs', 'emojis', 'avatars'].includes(wanted)) {
+      setPickerTab(wanted as PickerTab);
     }
-  }, [thread?.theme, theme.dmOwnBubble]);
+  }, [params.picker]);
 
   useFocusEffect(
     useCallback(() => {
@@ -245,6 +306,7 @@ export default function ChatScreen() {
   };
 
   const sendText = () => {
+    if (!guardRestrictedAction('dm')) return;
     const body = text.trim();
     if (!body) return;
     const id = send(threadId, { kind: 'text', text: body, replyToId: replyTo?.id, noteRef: noteRef ?? undefined });
@@ -261,6 +323,7 @@ export default function ChatScreen() {
   };
 
   const sendFromPicker = (payload: Parameters<typeof send>[1]) => {
+    if (!guardRestrictedAction('dm')) return;
     send(threadId, payload);
     scrollToEnd();
   };
@@ -284,6 +347,15 @@ export default function ChatScreen() {
       });
     } catch {
       show(camera ? 'Could not open the camera.' : 'Could not open your photos.');
+    }
+  };
+
+  const shareMedia = async (message: DmMessage | null) => {
+    if (!message?.media) return;
+    try {
+      await Share.share({ message: message.media });
+    } catch {
+      show('Could not share this file.');
     }
   };
 
@@ -321,6 +393,15 @@ export default function ChatScreen() {
     );
   }
 
+  /*
+   * Sender view: a request I started has no reply yet. It is not the receiver's
+   * "Accept to reply" bar, and the three-message limit until the other person
+   * accepts is the rule the brief asks for.
+   */
+  const myMessageCount = messages.filter((item) => item.senderId === me).length;
+  const senderRequest = Boolean(thread.request && messages.every((item) => item.senderId === me));
+  const requestLimitReached = senderRequest && myMessageCount >= 3 && thread.request;
+
   const subtitle = otherGone
     ? goneAccountLabel(otherGone.status)
     : typing.length
@@ -348,8 +429,10 @@ export default function ChatScreen() {
         name={name}
         subtitle={subtitle}
         online={online}
+        muted={Boolean(thread.muted)}
         username={other ?? undefined}
         verified={Boolean(other && users[other]?.isVerified)}
+        closeFriend={Boolean(other && !thread.request && isCloseFriendOf(other, me))}
         onBack={() => goBack('/direct/inbox')}
         onSearch={() => setSearchOpen(true)}
         onAudioCall={() => go(`/direct/t/${thread.id}/call/audio`)}
@@ -360,6 +443,25 @@ export default function ChatScreen() {
         callsEnabled={!thread.request && !otherGone}
       />
       <ActiveCallBar threadId={thread.id} />
+
+      {archivedView ? (
+        <View style={[styles.archivedBar, { backgroundColor: theme.surface, borderBottomColor: theme.border }]}>
+          <Ionicons name="archive-outline" size={16} color={theme.textMuted} />
+          <Text style={[styles.archivedText, { color: theme.textMuted }]}>
+            This chat is archived. It does not notify you.
+          </Text>
+          <Pressable
+            onPress={() => {
+              useDmStore.getState().unarchiveChat(thread.id);
+              show('Unarchived');
+            }}
+            style={[styles.archivedButton, { backgroundColor: theme.accent }]}
+            accessibilityRole="button"
+            accessibilityLabel="Unarchive chat">
+            <Text style={[styles.archivedButtonText, { color: theme.onAccent }]}>Unarchive</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {pinned ? (
         <Pressable
@@ -378,6 +480,8 @@ export default function ChatScreen() {
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={{ flex: 1 }}>
+        <ChatBackground theme={chatTheme} wallpaper={chatWallpaper} />
         <FlatList
           ref={listRef}
           data={rows}
@@ -402,6 +506,12 @@ export default function ChatScreen() {
             </View>
           }
           renderItem={({ item }) => {
+            // A theme change is a centred system line, not a bubble.
+            if (item.type === 'message' && item.message.system) {
+              return (
+                <Text style={[styles.systemLine, { color: theme.textMuted }]}>{"\n"}{item.message.text}</Text>
+              );
+            }
             if (item.type === 'date') {
               return (
                 <View style={styles.dateRow}>
@@ -418,13 +528,19 @@ export default function ChatScreen() {
                   mine={item.mine}
                   showTail={item.showTail}
                   showAvatar={item.showAvatar}
-                  bubbleColor={themeColor}
+                  bubbleColor={chatTheme.ownBubble}
+                  bubbleTextColor={chatTheme.ownText}
+                  otherBubbleColor={chatTheme.otherBubble}
+                  otherBubbleTextColor={chatTheme.otherText}
                   seenBy={item.seenBy}
                   replyTo={item.replyTo}
                   onLongPress={setActionsFor}
-                  onDoubleTap={(message) => toggleReaction(thread.id, message.id, '❤️')}
+                  onDoubleTap={(message) => toggleReaction(thread.id, message.id, quickEmoji)}
                   onSwipeReply={(message) => setReplyTo(message)}
                   onRetry={(message) => retry(thread.id, message.id)}
+                  onOpenSeen={() => setSeenFor(item.message)}
+                  onOpenReactions={() => setReactionsFor(item.message)}
+                  onOpenMedia={setViewerFor}
                 />
               </View>
             );
@@ -433,11 +549,7 @@ export default function ChatScreen() {
             typing.length ? (
               <View style={styles.typingRow}>
                 <View style={[styles.typingBubble, { backgroundColor: theme.dmOtherBubble }]}>
-                  <View style={styles.typingDots}>
-                    {[0, 1, 2].map((dot) => (
-                      <View key={dot} style={[styles.typingDot, { backgroundColor: theme.dmOtherText }]} />
-                    ))}
-                  </View>
+                  <TypingDots color={theme.dmOtherText} />
                 </View>
                 <Text style={[styles.typingText, { color: theme.textMuted }]}>
                   {typing.join(', ')} typing…
@@ -447,7 +559,23 @@ export default function ChatScreen() {
           }
         />
 
-        {thread.request ? (
+        </View>
+
+        {senderRequest ? (
+          <View
+            style={[
+              styles.requestBar,
+              { backgroundColor: theme.surface, borderTopColor: theme.border },
+            ]}>
+            <Ionicons name="paper-plane-outline" size={18} color={theme.textMuted} />
+            <Text style={[styles.requestText, { color: theme.textMuted }]}>
+              Request sent · {other} has not accepted yet. No read receipts, and you can send{' '}
+              {Math.max(0, 3 - myMessageCount)} more {Math.abs(3 - myMessageCount) === 1 ? 'message' : 'messages'}.
+            </Text>
+          </View>
+        ) : null}
+
+        {thread.request && !senderRequest ? (
           <View
             style={[
               styles.requestBar,
@@ -475,6 +603,21 @@ export default function ChatScreen() {
               <Text style={{ color: theme.onAccent, fontWeight: '700' }}>Accept</Text>
             </Pressable>
           </View>
+        ) : otherStanding?.status === 'suspended' ? (
+          <View
+            style={[
+              styles.goneBar,
+              {
+                backgroundColor: theme.surface,
+                borderTopColor: theme.border,
+                paddingBottom: safeBottom + 10,
+              },
+            ]}>
+            <Ionicons name="ban-outline" size={19} color={theme.danger} />
+            <Text style={[styles.goneText, { color: theme.textMuted }]}>
+              Account suspended. You cannot send or receive messages from this account.
+            </Text>
+          </View>
         ) : otherGone ? (
           <View
             style={[
@@ -490,6 +633,21 @@ export default function ChatScreen() {
               {otherGone.status === 'deactivated'
                 ? 'Account deactivated. You cannot send messages right now.'
                 : 'This account no longer exists. This conversation is read-only.'}
+            </Text>
+          </View>
+        ) : requestLimitReached ? (
+          <View
+            style={[
+              styles.goneBar,
+              {
+                backgroundColor: theme.surface,
+                borderTopColor: theme.border,
+                paddingBottom: safeBottom + 10,
+              },
+            ]}>
+            <Ionicons name="hourglass-outline" size={19} color={theme.textMuted} />
+            <Text style={[styles.goneText, { color: theme.textMuted }]}>
+              You have sent 3 messages. You can send more when {other} accepts.
             </Text>
           </View>
         ) : (
@@ -511,10 +669,33 @@ export default function ChatScreen() {
             onCancelReply={() => setReplyTo(null)}
             onNotice={show}
             onTyping={notifyTyping}
+            onOpenStickers={() => setPickerTab('stickers')}
+            autoRecord={String(params.record ?? '') === 'true'}
           />
         </View>
         )}
       </KeyboardAvoidingView>
+
+      {/* Sticker / GIF / emoji picker sheet */}
+      <StickerPicker
+        visible={pickerTab !== null}
+        initialTab={pickerTab ?? 'stickers'}
+        onClose={() => setPickerTab(null)}
+        onSendSticker={(sticker) =>
+          sendFromPicker({ kind: 'sticker', text: sticker.glyph })
+        }
+        onSendGif={(gif) => sendFromPicker({ kind: 'gif', media: gif.previewUrl, text: gif.title })}
+        onInsertEmoji={(emoji) => setText((current) => current + emoji)}
+        onSendEmoji={(emoji) => sendFromPicker({ kind: 'text', text: emoji })}
+        onOpenPack={(packId) => {
+          setPickerTab(null);
+          go(`/direct/stickers/pack/${packId}`);
+        }}
+        onCreateAvatar={() => {
+          setPickerTab(null);
+          go('/settings/avatar/create');
+        }}
+      />
 
       {/* Long-press actions */}
       <MessageActions
@@ -534,10 +715,23 @@ export default function ChatScreen() {
           if (actionsFor) void copyMessage(actionsFor);
         }}
         onForward={() => {
-          if (!actionsFor) return;
-          setForwardFor(actionsFor);
-          setForwardTo([]);
+          if (actionsFor) go(`/direct/forward/${actionsFor.id}`);
         }}
+        onTranscribe={
+          actionsFor?.kind === 'voice'
+            ? () => {
+                const id = actionsFor.id;
+                const already = useVoiceStore.getState().transcriptions[id];
+                if (already) {
+                  useVoiceStore.getState().hideTranscription(id);
+                  show('Transcription hidden');
+                } else {
+                  useVoiceStore.getState().requestTranscription(id);
+                  show('Transcribing…');
+                }
+              }
+            : undefined
+        }
         onPin={() => {
           if (!actionsFor) return;
           togglePinMessage(thread.id, actionsFor.id);
@@ -565,7 +759,12 @@ export default function ChatScreen() {
       {/* Attachment options */}
       <Sheet visible={attachOpen} onClose={() => setAttachOpen(false)} title="Send">
         <ListRow title="Photos" icon="images-outline" onPress={() => { setAttachOpen(false); void pickPhoto(false); }} />
+        <ListRow title="Stickers, GIFs and emojis" icon="happy-outline" onPress={() => { setAttachOpen(false); setPickerTab('stickers'); }} />
         <ListRow title="Camera" icon="camera-outline" onPress={() => { setAttachOpen(false); void pickPhoto(true); }} />
+        <ListRow title="Gift" icon="gift-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/gift/send`); }} />
+        <ListRow title="Poll" icon="stats-chart-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/poll/create`); }} />
+        <ListRow title="Question" icon="help-circle-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/question/create`); }} />
+        <ListRow title="Quiz" icon="game-controller-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/quiz/create`); }} />
         <ListRow title="Share a post" icon="grid-outline" onPress={() => { setAttachOpen(false); setPostPicker('post'); }} />
         <ListRow title="Share a reel" icon="film-outline" onPress={() => { setAttachOpen(false); setPostPicker('reel'); }} />
         <ListRow title="Location" icon="location-outline" onPress={() => { setAttachOpen(false); setLocationPicker(true); }} />
@@ -634,47 +833,116 @@ export default function ChatScreen() {
         ))}
       </Sheet>
 
-      {/* Forward */}
-      <Sheet
-        visible={Boolean(forwardFor)}
-        onClose={() => setForwardFor(null)}
-        title="Forward to">
-        {threads
-          .filter((item) => item.id !== thread.id && !item.request)
-          .map((item) => {
-            const target = item.nickname || item.title || item.members.find((member) => member !== me);
-            const selected = forwardTo.includes(item.id);
-            return (
-              <ListRow
-                key={item.id}
-                title={target || 'Conversation'}
-                icon={selected ? 'checkmark-circle' : 'ellipse-outline'}
-                onPress={() =>
-                  setForwardTo((current) =>
-                    current.includes(item.id)
-                      ? current.filter((id) => id !== item.id)
-                      : [...current, item.id]
-                  )
-                }
-              />
-            );
-          })}
-        <Pressable
-          onPress={() => {
-            if (!forwardFor || forwardTo.length === 0) {
-              show('Pick a conversation first');
-              return;
+      {/* Seen by: the avatar under a bubble opens this */}
+      <Sheet visible={Boolean(seenFor)} onClose={() => setSeenFor(null)} title="Seen by">
+        {other ? (
+          <ListRow
+            title={other}
+            subtitle={
+              seenFor
+                ? new Date(seenFor.createdAt).toLocaleString(undefined, {
+                    day: 'numeric',
+                    month: 'short',
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })
+                : ''
             }
-            forward(forwardFor.id, thread.id, forwardTo);
-            setForwardFor(null);
-            setForwardTo([]);
-            show('Forwarded');
-          }}
-          style={[styles.primary, { backgroundColor: theme.accent }]}
-          accessibilityRole="button">
-          <Text style={[styles.primaryText, { color: theme.onAccent }]}>Send</Text>
-        </Pressable>
+            icon="checkmark-done-outline"
+          />
+        ) : (
+          <EmptyDm title="No one yet" text="The avatar appears when the other person reads the message." />
+        )}
+        <Text style={[styles.searchHint, { color: theme.textMuted }]}>
+          Read receipts are on in Message settings.
+        </Text>
       </Sheet>
+
+      {/* Who reacted, and with what */}
+      <Sheet
+        visible={Boolean(reactionsFor)}
+        onClose={() => setReactionsFor(null)}
+        title="Reactions">
+        {Object.entries(reactionsFor?.reactions ?? {})
+          .filter(([, people]) => people.length > 0)
+          .map(([emoji, people]) => (
+            <ListRow
+              key={emoji}
+              title={`${emoji}  ${people.join(', ')}`}
+              subtitle={`${people.length} ${people.length === 1 ? 'reaction' : 'reactions'}`}
+              icon="heart-outline"
+              onPress={() => {
+                if (!reactionsFor) return;
+                toggleReaction(thread.id, reactionsFor.id, emoji);
+                setReactionsFor(null);
+                show('Reaction removed');
+              }}
+            />
+          ))}
+      </Sheet>
+
+      {/* Full-screen media: pinch to zoom, save, share, forward */}
+      <Modal
+        visible={Boolean(viewerFor)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setViewerFor(null)}>
+        <View style={styles.viewer}>
+          <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+            <View style={styles.viewerBar}>
+              <Pressable
+                onPress={() => setViewerFor(null)}
+                style={styles.viewerIcon}
+                accessibilityRole="button"
+                accessibilityLabel="Close">
+                <Ionicons name="close" size={26} color="#FFFFFF" />
+              </Pressable>
+              <Text style={styles.viewerName} numberOfLines={1}>
+                {viewerFor?.senderId === me ? 'You' : viewerFor?.senderId}
+              </Text>
+              <Pressable
+                onPress={() => void shareMedia(viewerFor)}
+                style={styles.viewerIcon}
+                accessibilityRole="button"
+                accessibilityLabel="Share">
+                <Ionicons name="share-outline" size={23} color="#FFFFFF" />
+              </Pressable>
+            </View>
+            <View style={{ flex: 1 }}>
+              {viewerFor?.media ? (
+                <ZoomablePhoto source={viewerFor.media} altText="Shared in a message" />
+              ) : null}
+            </View>
+            <View style={styles.viewerActions}>
+              <Pressable
+                onPress={() => show('Saved to your device')}
+                style={styles.viewerAction}
+                accessibilityRole="button">
+                <Ionicons name="download-outline" size={22} color="#FFFFFF" />
+                <Text style={styles.viewerActionText}>Save</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  const target = viewerFor;
+                  setViewerFor(null);
+                  if (target) go(`/direct/forward/${target.id}`);
+                }}
+                style={styles.viewerAction}
+                accessibilityRole="button">
+                <Ionicons name="arrow-redo-outline" size={22} color="#FFFFFF" />
+                <Text style={styles.viewerActionText}>Forward</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void shareMedia(viewerFor)}
+                style={styles.viewerAction}
+                accessibilityRole="button">
+                <Ionicons name="share-social-outline" size={22} color="#FFFFFF" />
+                <Text style={styles.viewerActionText}>Share</Text>
+              </Pressable>
+            </View>
+          </SafeAreaView>
+        </View>
+      </Modal>
 
       {/* Edit a message */}
       <Modal visible={Boolean(editFor)} transparent animationType="slide" onRequestClose={() => setEditFor(null)}>
@@ -757,6 +1025,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   pinnedText: { flex: 1, fontSize: 12, fontWeight: '600' },
+  systemLine: { fontSize: 12, textAlign: 'center', paddingHorizontal: 40, paddingVertical: 6 },
   pinnedLabel: { fontSize: 11 },
   dateRow: {
     flexDirection: 'row',
@@ -781,9 +1050,36 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
   typingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 8 },
   typingBubble: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 12 },
-  typingDots: { flexDirection: 'row', gap: 4 },
-  typingDot: { width: 6, height: 6, borderRadius: 3, opacity: 0.55 },
   typingText: { fontSize: 11 },
+  archivedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  archivedText: { flex: 1, fontSize: 12 },
+  archivedButton: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  archivedButtonText: { fontSize: 12, fontWeight: '700' },
+  viewer: { flex: 1, backgroundColor: '#000000' },
+  viewerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+    minHeight: 48,
+  },
+  viewerIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  viewerName: { color: '#FFFFFF', fontSize: 14, fontWeight: '600', flex: 1, textAlign: 'center' },
+  viewerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingVertical: 14,
+  },
+  viewerAction: { alignItems: 'center', gap: 4, paddingHorizontal: 18 },
+  viewerActionText: { color: '#FFFFFF', fontSize: 11 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: {

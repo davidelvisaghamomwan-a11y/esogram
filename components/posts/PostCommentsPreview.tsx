@@ -4,6 +4,7 @@ import type { FeedComment } from '@/lib/feed';
 import { Icon } from '@/components/Icon';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
 type Props = {
@@ -32,7 +33,12 @@ export function PostCommentsPreview({
   const theme = useTheme();
   const users = useProfileStore((state) => state.users);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
-  const visible = comments.filter((comment) => !goneAccounts[comment.username]);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
+  const visible = comments.filter(
+    (comment) =>
+      !goneAccounts[comment.username] &&
+      publicStatuses[comment.username]?.status !== 'suspended'
+  );
   const shown = visible.slice(-2);
   // The server count can include hidden authors. Subtract the rows we know are
   // gone instead of showing their comments or an inflated number.

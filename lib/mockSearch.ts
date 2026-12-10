@@ -130,7 +130,7 @@ function normalise(value: string): string {
 }
 
 /** 0 for a prefix hit, 1 for a word hit, 2 for a loose hit. */
-function matchRank(haystack: string, needle: string): number | null {
+export function matchRank(haystack: string, needle: string): number | null {
   const value = haystack.toLowerCase();
   if (value === needle) return 0;
   if (value.startsWith(needle)) return 0;

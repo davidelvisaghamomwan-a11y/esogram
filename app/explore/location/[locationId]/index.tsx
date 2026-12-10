@@ -15,7 +15,7 @@ import * as Haptics from 'expo-haptics';
 import * as Linking from 'expo-linking';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { TileGrid } from '@/components/explore/TileGrid';
@@ -32,9 +32,11 @@ import {
   locationById,
   locationPostCount,
   postCountLabel,
+  resolveLocationId,
   tilesForLocation,
   type ExploreTile,
 } from '@/lib/exploreData';
+import { placeImage } from '@/lib/searchData';
 import { generateLocationLink } from '@/utils/deepLink';
 import { go } from '@/utils/navigation';
 import { useExploreStore } from '@/store/exploreStore';
@@ -43,8 +45,15 @@ import { useLocationStore } from '@/store/locationStore';
 type Tab = 'top' | 'recent';
 
 export default function LocationScreen() {
-  const { locationId: raw } = useLocalSearchParams<{ locationId?: string }>();
-  const rawId = typeof raw === 'string' ? raw : 'lagos';
+  // Two paths, one screen: /explore/location/:locationId and the brief's
+  // /explore/place/:placeId. Either param is enough to resolve the place.
+  const { locationId: raw, placeId: rawPlace } = useLocalSearchParams<{
+    locationId?: string;
+    placeId?: string;
+  }>();
+  const rawId = resolveLocationId(
+    typeof raw === 'string' ? raw : typeof rawPlace === 'string' ? rawPlace : 'lagos'
+  );
   const fallback = locationById(rawId);
   const palette = useExplorePalette();
   const hydrate = useExploreStore((state) => state.hydrate);
@@ -126,12 +135,20 @@ export default function LocationScreen() {
       />
 
       <View style={styles.info}>
-        <Text style={[styles.name, { color: palette.text }]}>{location.name}</Text>
+        <View style={styles.nameRow}>
+          <Image
+            source={{ uri: placeImage(pool, location.id) }}
+            style={[styles.placeThumb, { backgroundColor: palette.skeleton }]}
+          />
+          <View style={styles.nameBody}>
+            <Text style={[styles.name, { color: palette.text }]}>{location.name}</Text>
+            <Text style={[styles.place, { color: palette.secondary }]}>
+              {location.city}
+              {location.country ? `, ${location.country}` : ''}
+            </Text>
+          </View>
+        </View>
         <Text style={[styles.address, { color: palette.secondary }]}>{location.address}</Text>
-        <Text style={[styles.place, { color: palette.secondary }]}>
-          {location.city}
-          {location.country ? `, ${location.country}` : ''}
-        </Text>
         <Text style={[styles.count, { color: palette.secondary }]}>
           {postCountLabel(locationPostCount(pool, location.id))}
         </Text>
@@ -204,6 +221,13 @@ export default function LocationScreen() {
         right={
           <View style={styles.headerRight}>
             <Pressable
+              onPress={() => go(`/explore/location/${location.id}/map`)}
+              style={styles.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${location.name} map`}>
+              <Ionicons name="map-outline" size={22} color={palette.text} />
+            </Pressable>
+            <Pressable
               onPress={() => {
                 Haptics.selectionAsync().catch(() => {});
                 toggleSaved(location.id);
@@ -264,8 +288,11 @@ const styles = StyleSheet.create({
   headerRight: { flexDirection: 'row', alignItems: 'center' },
   headerButton: { width: 40, height: 44, alignItems: 'center', justifyContent: 'center' },
   info: { paddingHorizontal: 16, paddingTop: 16 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  nameBody: { flex: 1, minWidth: 0 },
+  placeThumb: { width: 44, height: 44, borderRadius: 8 },
   name: { fontSize: 18, fontWeight: '700' },
-  address: { fontSize: 14, marginTop: 4 },
+  address: { fontSize: 14, marginTop: 8 },
   place: { fontSize: 13, marginTop: 2 },
   count: { fontSize: 14, marginTop: 6 },
   actions: { flexDirection: 'row', gap: 8, marginTop: 14, alignItems: 'center' },

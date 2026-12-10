@@ -37,6 +37,7 @@ export function MessageActions({
   onUnsend,
   onDelete,
   onReport,
+  onTranscribe,
   myReaction,
 }: {
   visible: boolean;
@@ -53,6 +54,8 @@ export function MessageActions({
   onUnsend: () => void;
   onDelete: () => void;
   onReport: () => void;
+  /** Voice messages only: show or hide the transcription. */
+  onTranscribe?: () => void;
   /** The emoji this account already picked, if any. */
   myReaction?: string;
 }) {
@@ -74,6 +77,9 @@ export function MessageActions({
 
   const actions: Action[] = [
     { key: 'reply', label: 'Reply', icon: 'arrow-undo-outline', onPress: onReply },
+    ...(onTranscribe && message.kind === 'voice' && !message.deleted
+      ? [{ key: 'transcribe', label: 'Transcribe voice message', icon: 'text-outline' as const, onPress: onTranscribe }]
+      : []),
     {
       key: 'copy',
       label: 'Copy text',

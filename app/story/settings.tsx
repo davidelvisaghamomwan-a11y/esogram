@@ -9,8 +9,9 @@
  *   Save to archive     (ON by default)
  *   Save to gallery
  *
- * The two long lists also link to the full Settings screens, so there is one
- * source of truth for the account data.
+ * Close Friends membership is not stored here: this page reads and writes
+ * `settingsStore.closeFriends`, the one list that also drives posts, notes and
+ * the close-story viewer star.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useState, type ReactNode } from 'react';
@@ -20,6 +21,7 @@ import { Avatar } from '@/components/Avatar';
 import { STORY } from '@/lib/storyTheme';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { go, goBack } from '@/utils/navigation';
 
 export default function StorySettingsScreen() {
@@ -30,6 +32,8 @@ export default function StorySettingsScreen() {
   const following = followingList ?? [];
   const settings = useStoryStore((state) => state.settings);
   const updateSettings = useStoryStore((state) => state.updateSettings);
+  const closeFriends = useSettingsStore((state) => state.closeFriends);
+  const toggleInList = useSettingsStore((state) => state.toggleInList);
   const [openList, setOpenList] = useState<'hide' | 'close' | null>(null);
 
   const people = following.length
@@ -147,23 +151,17 @@ export default function StorySettingsScreen() {
           >
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>Close friends</Text>
-              <Text style={styles.rowHint}>{settings.closeFriends.length} people</Text>
+              <Text style={styles.rowHint}>{closeFriends.length} people</Text>
             </View>
             <Ionicons name={openList === 'close' ? 'chevron-up' : 'chevron-down'} size={19} color={STORY.muted} />
           </Pressable>
           {openList === 'close'
             ? people.map((username) => {
-                const included = settings.closeFriends.includes(username);
+                const included = closeFriends.includes(username);
                 return (
                   <Pressable
                     key={username}
-                    onPress={() =>
-                      updateSettings({
-                        closeFriends: included
-                          ? settings.closeFriends.filter((item) => item !== username)
-                          : [...settings.closeFriends, username],
-                      })
-                    }
+                    onPress={() => toggleInList('closeFriends', username)}
                     style={styles.personRow}
                     accessibilityRole="button"
                     accessibilityLabel={`${included ? 'Remove' : 'Add'} ${username} ${included ? 'from' : 'to'} close friends`}

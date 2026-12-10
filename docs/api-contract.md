@@ -85,6 +85,80 @@ feed shows `poster_url` until the player has its first frame.
 
 Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
 
+### Followers and following lists (viewer client built — `lib/followApi.ts`, `store/followStore.ts`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/users/:username/followers?page=1` | paged `FollowUser[]`; private owner-only for non-followers |
+| GET | `/users/:username/following?page=1` | paged `FollowUser[]`; same privacy rule |
+| POST | `/follow/:username` | follows a public account, or creates a request for a private one |
+| DELETE | `/follow/:username` | unfollows; removes only the caller's edge |
+| DELETE | `/followers/:username/remove` | owner only; removes their edge silently |
+| GET | `/users/:username/following/categories` | least interacted, most shown, close friends, verified |
+
+`FollowUser`: `id, username, name, avatarUrl, isVerified, isFollowing, isFollower,
+isRequested, isCloseFriend, followedAt, mutualFollowers, lastInteractionAt, feedWeight`.
+The app is local-first while these routes are absent. It keeps the optimistic
+graph in `profileStore`, the request queue in `privateStore` and writes through
+with a best-effort call.
+
+### Search: People, Hashtags, Places, Audio (viewer client built — `lib/searchApi.ts`, `lib/searchData.ts`, `store/searchStore.ts`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/search?q=alex&type=all` | `{ people, tags, places, audio }`; `type` is `all`, `accounts`, `tags`, `places` or `audio` |
+| GET | `/search?q=napoli&type=tags` | tags only; same shape with the other groups empty |
+| GET | `/search?q=naples&type=places` | places only |
+| GET | `/search/recent` | `{ recent: RecentRow[] }`, newest first, at most 20 |
+| POST | `/search/recent` | body `RecentRow`; a duplicate moves to the top |
+| DELETE | `/search/recent/:id` | removes one row |
+| DELETE | `/search/recent` | `Clear all` |
+| POST | `/tags/:tag/follow` | body `{ following }`; a followed tag puts its posts in the feed |
+| POST | `/follow/:username` | the row button; private accounts become a request |
+
+`RecentRow`: `id, kind ('user' | 'tag' | 'place' | 'audio'), label, subtitle,
+username?, tag?, placeId?, audioId?, image?, at`. The id is stable per target
+(`user:maya.films`, `tag:napoli`, `place:naples`, `audio:789`), so a duplicate
+moves instead of copying.
+`SearchPerson`: `id, username, name, avatarUrl, isVerified, isPrivate,
+isFollowing, isRequested, followersCount, mutualNames[], mutualCount,
+followsYou, category, reason`. `reason` is the sentence the row shows
+("Followed by john + 11 others", "New to Instagram", "Popular in Italy").
+`SearchTag`: `tag, postsCount, imageUrl, isFollowing`.
+`SearchPlace`: `id, name, city, country, postsCount, imageUrl, lat, lng`.
+`SearchAudio`: `id, name, artist, uses, coverUrl, previewUrl`.
+
+The app answers from the device while these routes are absent: accounts, posts
+and reels from `profileStore`, tags and places from `lib/searchData.ts` and
+`lib/exploreData.ts`. `type` only filters the answer; it never changes the
+match order.
+
+### Mutual followers and Close Friends (built — `lib/closeFriendsApi.ts`, `store/closeFriendsStore.ts`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/users/:username/mutual?page=1` | `MutualUser[]`; accounts both the viewer and `:username` follow |
+| GET | `/close-friends` | caller's own list; never another account's membership |
+| POST | `/close-friends/:username` | caller must follow the target; silent, no notification |
+| DELETE | `/close-friends/:username` | silent; no notification to the removed account |
+| GET | `/users/:username/close-friends` | **owner only**; everyone else gets **403** with no rows |
+
+`MutualUser`: `id, username, name, avatarUrl, isVerified, isFollowing,
+isRequested, mutualCount, mutualNames, followedAt`.
+`CloseFriend`: `id, username, name, avatarUrl, isVerified, isFollowing, addedAt,
+isCloseFriend`.
+
+Privacy rules:
+
+- The owner's list decides who sees a Close Friends story, post or note. A viewer
+  uses their own list only for their own content.
+- Add and Remove are silent. The target learns nothing until a green ring appears
+  on the next Close Friends story.
+- A Close Friends story push goes only to the owner's list and opens
+  `/story/:storyId`. A non-member receives no push.
+- `GET /users/:username/close-friends` answers **403** unless the caller is the
+  owner. The client shows "This list is private" without a member row.
+
 ### Comments (built — `lib/api.ts`)
 
 | Method | Path | Notes |
@@ -187,6 +261,70 @@ until Stripe Connect onboarding and payout configuration are completed.
 | GET | `/api/threads` | thread list with last message + members |
 | GET | `/api/threads/:id/messages?cursor=` | message page |
 | POST | `/api/threads/:id/messages` | body `{ body, media_key? }` |
+| POST | `/api/threads/:id/poll` | body `{ question, options, duration, allowMultiple }`; returns the poll |
+| POST | `/api/poll/:id/vote` | body `{ optionId }`; one vote each unless multiple is allowed |
+| POST | `/api/poll/:id/close` | creator only; returns the closed poll with the winner |
+| GET | `/api/poll/:id/results` | options with votes and voters |
+| POST | `/api/threads/:id/question` | body `{ question }` |
+| POST | `/api/question/:id/answer` | body `{ text }`, one answer per person |
+| POST | `/api/threads/:id/quiz` | body `{ question, options, correctIndex, timeLimit }` |
+| POST | `/api/quiz/:id/answer` | body `{ optionId, msLeft }`; returns `{ correct }` |
+| GET | `/api/stickers?search=love` | stickers, filtered by name or keyword |
+| GET | `/api/gifs?search=happy` | GIFs with `gifUrl` and `previewUrl` |
+| GET | `/api/emojis?search=heart` | emojis with name, category and keywords |
+| GET | `/api/stickers/packs` | sticker packs with cover, creator and count |
+| POST | `/api/stickers/:id/favorite` | adds the sticker to your favorites |
+| POST | `/api/threads/:id/voice` | multipart audio; returns the voice message with its waveform and length |
+| GET | `/api/threads/:id/voice/:messageId` | one voice message and its transcript, if any |
+| DELETE | `/api/voice/:id` | deletes a voice message for you, or for everyone when you sent it |
+| POST | `/api/voice/:id/transcribe` | returns `{ text }` after the speech-to-text run |
+| GET | `/api/voice/history` | voice messages across every thread, newest first |
+| GET | `/api/themes` | the ten chat themes, with gradient, bubble and emoji |
+| GET | `/api/threads/:id/theme` | the theme of one thread, for both people |
+| POST | `/api/threads/:id/theme` | body `{ theme: 'love' }`, then a system message for both |
+| POST | `/api/threads/:id/wallpaper` | body `{ wallpaperId, blur, opacity, brightness }`, yours only |
+| DELETE | `/api/threads/:id/wallpaper` | removes your wallpaper |
+| POST | `/api/threads/:id/emoji` | body `{ emoji: '💖' }`, your quick reaction |
+| GET | `/api/wallpapers` | the preset wallpapers |
+| GET | `/api/emojis` | the quick reactions, with their theme |
+| GET | `/api/threads/pinned` | pinned chats, newest pin first (max 3) |
+| GET | `/api/threads/archived` | archived chats, newest archive first |
+| POST | `/api/threads/:id/pin` | pins; 409 when three are already pinned |
+| DELETE | `/api/threads/:id/pin` | unpins |
+| POST | `/api/threads/:id/archive` | archives and unpins |
+| DELETE | `/api/threads/:id/archive` | unarchives |
+| POST | `/api/threads/:id/mute` | body `{ duration: '8h' \| '1w' \| '1y' \| 'forever' }` |
+| GET | `/api/gifts/shop` | the catalogue: 18 gifts with `category`, `priceCoins`, `isPremium` |
+| GET | `/api/gifts/balance` | `{ balance, earned, spent }` for the viewer |
+| POST | `/api/gifts/buy-coins` | body `{ coins }` (100, 500, 1000); mock payment, returns the new balance |
+| POST | `/api/threads/:id/gift` | body `{ giftId, message, receiverId }`; takes the coins, returns the gift |
+| POST | `/api/gift/:id/accept` | receiver only; status `accepted`, writes "Thank you! ❤️" in the chat |
+| POST | `/api/gift/:id/claim` | receiver only; moves an accepted gift to the collection (`claimed`) |
+| POST | `/api/gift/:id/thank` | receiver only; sends the message without accepting |
+| GET | `/api/gifts/history?tab=sent\|received\|claimed` | gifts with sender, receiver, status and time |
+| POST | `/api/gifts/withdraw` | body `{ coins }`; creator payout, 100 coins = $0.99 |
+| GET | `/api/gifts/settings` | `{ allow, showBadge, notify }` |
+| PATCH | `/api/gifts/settings` | body `{ allow?: 'everyone'\|'followers'\|'nobody', showBadge?, notify? }` |
+| POST | `/api/live/:id/gift` | body `{ giftId }`; host receives 80% of the coins |
+| POST | `/api/posts/:id/gift` | body `{ giftId }`; public, shows “Gifted by …” under the post |
+| DELETE | `/api/threads/:id/mute` | unmutes |
+| GET | `/api/requests` | pending requests: `Request` rows (see below) |
+| GET | `/api/requests/:id` | one request, with its messages |
+| POST | `/api/requests/:id/accept` | moves the thread to the inbox |
+| POST | `/api/requests/:id/decline` | deletes it; the sender is not told |
+| POST | `/api/requests/:id/block` | blocks the sender, deletes the request |
+| POST | `/api/requests/:id/spam` | moves it to Spam, no push, no badge |
+| POST | `/api/requests/:id/not-spam` | returns it to Requests |
+| GET | `/api/requests/hidden` | requests you hid |
+| GET | `/api/requests/spam` | requests the filter caught |
+| GET | `/api/requests/settings` | request settings |
+| PATCH | `/api/requests/settings` | `{ whoCanMessage, filterSpam, showHidden, keywords }` |
+
+`Request` = `{ id: threadId, username, name, avatarUrl, isVerified, messagePreview,
+messageType, messageCount, createdAt, status, isSpam, spamReason, isHidden,
+mutualFollowers, isFollower, isFollowing }`. `spamReason` is one of `bulk`,
+`suspicious_link`, `reported`, `new_account`, `none`. Spam and hidden requests
+never send a push and never add a badge.
 
 Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 
@@ -207,6 +345,20 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | POST | `/api/appeal` | body `{ violation_id, message, has_attachment }`; one open appeal per violation; status `pending` |
 | PATCH | `/api/settings/safety` | body `{ key, value }` for `sensitiveContent`, `tagsFrom`, `mentionsFrom`, `messagesFrom`, `hideOffensiveComments` |
 | POST | `/api/report/problem` | body `{ type, description, has_screenshot, include_logs }`; types `broken, abuse, suggestion` |
+
+### Blocked + Muted lists (client store is local-first)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/blocked` | `BlockedUser[]`: `{ id, username, name, avatarUrl, blockedAt, reason }` |
+| POST | `/block/:username` | body `{ reason, block_and_unfollow }`; removes both follow edges, likes, comments and the DM thread |
+| DELETE | `/block/:username` | removes the block; does not restore follows, likes, comments or the DM thread |
+| GET | `/muted` | `MutedUser[]`: `{ id, username, name, avatarUrl, mutedAt, muteStory, mutePosts, muteNotes, muteMessages, muteBroadcast }` |
+| POST | `/mute/:username` | body with the five mute switches |
+| PATCH | `/mute/:username` | body with one or more switches; used by the detail screen and the Unmute sheet |
+| DELETE | `/mute/:username` | clears every switch |
+
+A 404/405 on any of these routes means offline mode. The device store stays the source of truth, and the UI never blocks on the request.
 
 An approved appeal restores the content and sends an `appeal_approved` notification. Until these
 routes exist, the client keeps reports and appeals on the device (`instaclone.safety.v1`) and
@@ -292,7 +444,7 @@ username. The script creates the Firebase account when it is missing, then calls
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/link` | `Authorization: Bearer <idToken>`, body `{ username }` → `{ user }`; needs `email_verified: true` on the token (403 `email_not_verified`), the old row's `email` must equal the token email (403 `email_mismatch`), then `users.firebase_uid = token.sub`; 400 `missing_fields` / `missing_email`, 404 `not_found`, 409 `already_linked` / `already_registered` |
+| POST | `/api/auth/link` | `Authorization: Bearer <idToken>`, body `{ username }` → `{ user }`; needs `email_verified: true` on the token (403 `email_not_verified`), the old row's `email` must equal the token email (403 `email_mismatch`; also the answer when that row is linked to another address), then `users.firebase_uid = token.sub`; a row with a stale `firebase_uid` and the same verified email is re-linked, so a deleted or replaced Firebase account cannot lock the owner out; 400 `missing_fields` / `missing_email`, 404 `not_found`, 409 `already_linked` (different email) / `already_registered` (this uid already has a row) |
 
 A sign-up that gets `email_taken` keeps its Firebase account, so the user can sign in, meet
 `profile_missing` and link the old row. A 4xx that wrote nothing (`username_taken`, bad input)
@@ -304,6 +456,10 @@ old row to carry an email address; a row without one cannot be linked and must b
 The row keeps its id, so its posts, follows, likes, comments, stories, messages and
 notifications stay attached. Then sign in in the app with the email and password you passed to
 the script.
+
+A row that already carries a `firebase_uid` is re-linked when the verified email matches the
+row's email. This covers a Firebase account that was deleted and made again, and a second
+sign-in method that produced a new uid. The old uid loses access to the row.
 
 A `profile_missing` answer does not sign the user out: the Firebase session stays so the link
 form can send its ID token. "Not now" signs out again, and the next attempt starts clean. The
@@ -560,3 +716,37 @@ followers, saved posts and archive during that window so reactivation can
 restore them; `data/download` returns a signed ZIP URL that expires after four
 days. The client never clears AsyncStorage for these two flows, only the
 Firebase session, the account token and SecureStore secrets.
+
+### Suggested / Discover People (client built — `store/suggestedStore.ts`)
+
+The client is local-first: `data/mockSuggested.ts` holds 20 accounts, and
+`lib/suggestedApi.ts` keeps the Promise shape below. A missing route never
+blocks a follow, dismiss or Undo. `SuggestedUser` is:
+`id, username, name, avatarUrl, isVerified, reason, mutualNames[], mutualCount,
+followersCount, isFollowing, isRequested, category`.
+`reason` is `mutual | contacts | similar | new | popular`; a row that follows
+you sends `followsYou: true` and the label becomes "Follows you".
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/suggested?limit=20&page=1&reason=mutual&category=Travel` | `{ users: SuggestedUser[], page, hasMore }`; sorted by reason priority (mutual, contacts, similar, new, popular) |
+| GET | `/suggested/feed?limit=8` | Same rows for the horizontal Feed section |
+| POST | `/suggested/:username/dismiss` | body `{ until: ISO-8601 }`; default 30 days. The account is not suggested again before `until` |
+| POST | `/suggested/:username/undo-dismiss` | Removes the dismissal row |
+| POST | `/follow/:username` | Existing follow route; public is instant, private creates a request |
+| DELETE | `/follow/:username` | Existing unfollow route; the suggestion row stays and shows Follow again |
+
+Reason priority and copy:
+
+| Reason | Source | Label |
+| --- | --- | --- |
+| `mutual` | A followed account also follows this account | `Followed by john + 11 others` |
+| `contacts` | Uploaded contact hashes match an account | `From your contacts` |
+| `similar` | Same interest/category as the viewer or profile | `Because you like Travel` |
+| `new` | Recently joined near the viewer | `New to Instagram` |
+| `popular` | High follower count in the viewer's country | `Popular in Italy` / `Lives near you · Naples` |
+
+A block removes the account from suggestions forever and is enforced by the
+existing `/block` route plus `profileStore.blocked`. Settings are device-local:
+`showInFeed`, `showInProfile`, `useContacts`, `useLocation`. Explore People
+ignores the first two and still works when both are off.

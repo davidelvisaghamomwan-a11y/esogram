@@ -29,7 +29,7 @@ import {
 } from '@/lib/notificationData';
 import { registerForPushToken, showTestNotification } from '@/lib/notificationApi';
 import { useNotificationStore } from '@/store/notificationStore';
-import { goBack } from '@/utils/navigation';
+import { go, goBack } from '@/utils/navigation';
 
 type Picker = {
   title: string;
@@ -258,6 +258,14 @@ export default function NotificationsSettingsScreen() {
           subtitle="Show the unread number on the app icon."
           value={settings.badge}
           onChange={(value) => set('badge', value)}
+        />
+
+        <Text style={[styles.section, { color: palette.secondary }]}>Muted</Text>
+        <ListRow
+          icon="notifications-off-outline"
+          title="Muted notifications"
+          subtitle="Messages, stories and posts from muted accounts"
+          onPress={() => go('/settings/muted/messages')}
         />
 
         {mutedUsers.length ? (

@@ -22,8 +22,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState } from 'react';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { useReelComments, useReelsStore } from '@/store/reelsStore';
 import { formatCount, reelTimeAgo } from '@/lib/reels';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
@@ -40,7 +42,12 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
   const users = useProfileStore((state) => state.users);
   const comments = useReelComments(reelId);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
-  const visibleComments = comments.filter((comment) => !goneAccounts[comment.username]);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
+  const visibleComments = comments.filter(
+    (comment) =>
+      !goneAccounts[comment.username] &&
+      publicStatuses[comment.username]?.status !== 'suspended'
+  );
   const addComment = useReelsStore((state) => state.addComment);
   const commentLikes = useReelsStore((state) => state.commentLikes);
   const toggleCommentLike = useReelsStore((state) => state.toggleCommentLike);
@@ -52,6 +59,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
   const send = () => {
     const body = text.trim();
     if (!body) return;
+    if (!guardRestrictedAction('comment')) return;
     addComment(reelId, replyTo ? `@${replyTo} ${body}` : body);
     setText('');
     setReplyTo(null);

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { useTheme } from '@/lib/theme';
+import { guardRestrictedAction, useRestrictedActionBlocked } from '@/lib/restrictedActions';
 
 type Props = {
   liked: boolean;
@@ -30,6 +31,8 @@ export function PostActionBar({
   const theme = useTheme();
   const likeScale = useRef(new Animated.Value(1)).current;
   const saveScale = useRef(new Animated.Value(1)).current;
+  const likeShake = useRef(new Animated.Value(0)).current;
+  const likeBlocked = useRestrictedActionBlocked('like');
 
   const pop = (value: Animated.Value) => {
     value.setValue(0.8);
@@ -47,14 +50,24 @@ export function PostActionBar({
     <View style={styles.actions}>
       <Pressable
         onPress={() => {
+          if (likeBlocked && !guardRestrictedAction('like')) {
+            likeShake.setValue(0);
+            Animated.sequence([
+              Animated.timing(likeShake, { toValue: -6, duration: 45, useNativeDriver: true }),
+              Animated.timing(likeShake, { toValue: 6, duration: 45, useNativeDriver: true }),
+              Animated.timing(likeShake, { toValue: -3, duration: 45, useNativeDriver: true }),
+              Animated.timing(likeShake, { toValue: 0, duration: 45, useNativeDriver: true }),
+            ]).start();
+            return;
+          }
           pop(likeScale);
           onLike();
         }}
         style={styles.action}
         accessibilityRole="button"
         accessibilityLabel={liked ? 'Unlike' : 'Like'}
-        accessibilityState={{ selected: liked }}>
-        <Animated.View style={{ transform: [{ scale: likeScale }] }}>
+        accessibilityState={{ selected: liked, disabled: likeBlocked }}>
+        <Animated.View style={{ transform: [{ scale: likeScale }, { translateX: likeShake }] }}>
           <Icon
             name={liked ? 'heart-filled' : 'heart'}
             size={26}

@@ -32,6 +32,8 @@ import {
   type BlockReason,
 } from '@/lib/mockBlocked';
 import { useProfileStore } from '@/store/profileStore';
+import { useDmStore } from '@/store/dmStore';
+import { useFeedStore } from '@/store/feedStore';
 
 const STORAGE_KEY = 'instaclone.blocked.v1';
 
@@ -85,6 +87,42 @@ function recordFor(username: string, reason: BlockReason, alsoUnfollow: boolean)
     reason,
     blockAndUnfollow: alsoUnfollow,
   };
+}
+
+/**
+ * A block removes the account's comments and its direct thread. The follow
+ * edges are removed by `blockUser` below. Nothing here is restored on unblock.
+ */
+function purgeBlockedContent(username: string) {
+  const profile = useProfileStore.getState();
+  const comments: typeof profile.comments = {};
+  for (const [postId, rows] of Object.entries(profile.comments)) {
+    comments[postId] = rows.filter((row) => row.username !== username);
+  }
+  useProfileStore.setState({ comments });
+
+  useFeedStore.setState((state) => ({
+    comments: Object.fromEntries(
+      Object.entries(state.comments).map(([postId, rows]) => [
+        postId,
+        rows.filter((row) => row.username !== username),
+      ])
+    ),
+    posts: state.posts.map((post) => ({
+      ...post,
+      comments: post.comments.filter((row) => row.username !== username),
+    })),
+  }));
+
+  const dm = useDmStore.getState();
+  const me = profile.me;
+  const thread = dm.threads.find(
+    (item) =>
+      item.kind === 'direct' &&
+      item.members.includes(me) &&
+      item.members.includes(username)
+  );
+  if (thread) dm.deleteThread(thread.id);
 }
 
 function save(state: BlockedState) {
@@ -161,6 +199,7 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
 
     // 1. Hide the account everywhere. The blocked list is idempotent.
     profile.blockUser(username);
+    purgeBlockedContent(username);
 
     // 2. A block removes the follow in both directions. My follow goes, and
     //    they stop following me, so neither side keeps a stale edge.

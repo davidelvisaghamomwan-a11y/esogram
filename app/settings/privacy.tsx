@@ -10,8 +10,8 @@
 import { Alert, StyleSheet, View } from 'react-native';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useProfileStore } from '@/store/profileStore';
-import { useNotificationStore } from '@/store/notificationStore';
 import { usePrivateStore } from '@/store/privateStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
 import {
   SectionHeader,
   SettingsGroup,
@@ -31,7 +31,7 @@ export default function PrivacySettingsScreen() {
 
   const settings = useSettingsStore();
   const updateSetting = useSettingsStore((state) => state.updateSetting);
-  const mutedUsers = useNotificationStore((state) => state.mutedUsers);
+  const mutedUsers = useBlockMuteStore((state) => state.muted);
   const { notice, show } = useNotice();
 
   const privateStore = usePrivateStore();

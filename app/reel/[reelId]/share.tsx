@@ -8,7 +8,7 @@
  * https://instaclone.app/reel/:reelId.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useReel } from '@/store/reelsStore';
 import { useReelShare } from '@/components/reels/useReelShare';
@@ -94,6 +94,14 @@ export default function ReelShareScreen() {
           icon={<Ionicons name="add-circle-outline" size={21} color={REEL_COLORS.text} />}
           label="Add reel to your story"
           onPress={share.addToStory}
+        />
+        <ReelSheetRow
+          icon={<Ionicons name="gift-outline" size={21} color={REEL_COLORS.text} />}
+          label="Send a gift"
+          onPress={() => {
+            /* Gift a reel: /post/:reelId/gift -> app/post/[postId]/gift.tsx */
+            router.push(`/post/${reelId}/gift`);
+          }}
         />
         <ReelSheetRow
           icon={<Ionicons name="share-outline" size={21} color={REEL_COLORS.text} />}

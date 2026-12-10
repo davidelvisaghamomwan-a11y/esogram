@@ -23,6 +23,8 @@ export function ChatHeader({
   onOpenInfo,
   onSearch,
   callsEnabled = true,
+  closeFriend = false,
+  muted = false,
 }: {
   thread: DmThread;
   name: string;
@@ -38,6 +40,10 @@ export function ChatHeader({
   onSearch: () => void;
   /** A message request has no calls until it is accepted. */
   callsEnabled?: boolean;
+  /** Green star and label when this person is on your Close Friends list. */
+  closeFriend?: boolean;
+  /** Muted: the header says so, and the chat still works both ways. */
+  muted?: boolean;
 }) {
   const theme = useTheme();
   return (
@@ -67,10 +73,26 @@ export function ChatHeader({
               showUsername={false}
               size={13}
             />
+            {closeFriend ? (
+              <Ionicons name="star" size={12} color={theme.closeFriend} accessibilityLabel="Close friend" />
+            ) : null}
           </View>
-          <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
-            {subtitle}
-          </Text>
+          <View style={styles.subtitleRow}>
+            <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
+              {subtitle}
+            </Text>
+            {closeFriend ? (
+              <Text style={[styles.closeLabel, { color: theme.closeFriend }]} numberOfLines={1}>
+                Close Friend
+              </Text>
+            ) : null}
+            {muted ? (
+              <View style={styles.mutedTag}>
+                <Ionicons name="notifications-off-outline" size={11} color={theme.textMuted} />
+                <Text style={[styles.mutedText, { color: theme.textMuted }]}>Muted</Text>
+              </View>
+            ) : null}
+          </View>
         </View>
       </Pressable>
 
@@ -124,5 +146,9 @@ const styles = StyleSheet.create({
   identityText: { flex: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   name: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
-  subtitle: { fontSize: 11, marginTop: 1 },
+  subtitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 1 },
+  subtitle: { fontSize: 11, flexShrink: 1 },
+  closeLabel: { fontSize: 11, fontWeight: '700' },
+  mutedTag: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  mutedText: { fontSize: 11 },
 });

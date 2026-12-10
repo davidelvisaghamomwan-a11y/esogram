@@ -41,6 +41,55 @@ export async function prepareDmNotifications(): Promise<boolean> {
   return granted;
 }
 
+/**
+ * A new message request.
+ *
+ * The banner opens the REQUEST screen, not the chat: the three decisions
+ * (Accept, Decline, Block) live there. Spam and hidden requests never call
+ * this, so they stay silent and add no badge.
+ */
+export async function notifyRequest(username: string, threadId: string): Promise<boolean> {
+  if (Platform.OS === 'web' || !granted) return false;
+  try {
+    const Notifications = await import('expo-notifications');
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: `${username} wants to send you a message`,
+        body: 'Tap to review the request.',
+        data: { url: `instaclone://direct/requests/${threadId}` },
+        sound: 'default',
+      },
+      trigger: null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The sender's banner after an accept. It opens the new chat, because there is
+ * nothing left to decide. A decline sends nothing.
+ */
+export async function notifyRequestAccepted(username: string, threadId: string): Promise<boolean> {
+  if (Platform.OS === 'web' || !granted) return false;
+  try {
+    const Notifications = await import('expo-notifications');
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Your message request was accepted',
+        body: `${username} can now reply to you.`,
+        data: { url: `instaclone://direct/t/${threadId}` },
+        sound: 'default',
+      },
+      trigger: null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Shows one message banner. Returns false when notifications are off. */
 export async function notifyDm(title: string, body: string, threadId: string): Promise<boolean> {
   if (Platform.OS === 'web' || !granted) return false;

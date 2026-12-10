@@ -23,6 +23,7 @@ import { CommentText } from '@/components/comments/CommentText';
 import { CommentComposer } from '@/components/comments/CommentComposer';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export default function CommentRepliesScreen() {
   const { postId: rawPost, commentId: rawComment } = useLocalSearchParams<{
@@ -47,6 +48,7 @@ export default function CommentRepliesScreen() {
   const parentLiked = parent?.likedBy.includes(me) ?? false;
 
   const send = () => {
+    if (!guardRestrictedAction('comment')) return;
     const created = addComment(postId, draft, commentId);
     if (!created) return;
     setDraft('');

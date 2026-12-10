@@ -15,8 +15,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/lib/theme';
 import { BLOCK_DESCRIPTION, type BlockReason } from '@/lib/mockBlocked';
 import { useBlockedStore } from '@/store/blockedStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
 
 const REASONS: BlockReason[] = ['Spam', 'Harassment', 'Other'];
+
+const BLOCK_FACTS = [
+  "They won't see your profile",
+  "They can't DM you",
+  "They won't be notified",
+];
 
 export function BlockConfirmSheet({
   visible,
@@ -33,7 +40,7 @@ export function BlockConfirmSheet({
 }) {
   const theme = useTheme();
   const defaultUnfollow = useBlockedStore((state) => state.blockAndUnfollowByDefault);
-  const blockUser = useBlockedStore((state) => state.blockUser);
+  const blockUser = useBlockMuteStore((state) => state.blockUser);
   const [alsoUnfollow, setAlsoUnfollow] = useState(defaultUnfollow);
   const [reason, setReason] = useState<BlockReason>(initialReason ?? 'Other');
 
@@ -60,6 +67,15 @@ export function BlockConfirmSheet({
             Block @{username}?
           </Text>
           <Text style={[styles.body, { color: theme.textMuted }]}>{BLOCK_DESCRIPTION}</Text>
+
+          <View style={styles.facts}>
+            {BLOCK_FACTS.map((fact) => (
+              <View key={fact} style={styles.fact}>
+                <Ionicons name="checkmark-circle" size={16} color="#FF3040" />
+                <Text style={[styles.factText, { color: theme.text }]}>{fact}</Text>
+              </View>
+            ))}
+          </View>
 
           <Pressable
             onPress={() => setAlsoUnfollow((value) => !value)}
@@ -140,6 +156,9 @@ const styles = StyleSheet.create({
   card: { width: '100%', maxWidth: 340, borderRadius: 14, overflow: 'hidden' },
   title: { fontSize: 17, fontWeight: '700', textAlign: 'center', paddingTop: 20, paddingHorizontal: 20 },
   body: { fontSize: 13.5, lineHeight: 19, textAlign: 'center', paddingHorizontal: 20, paddingTop: 8 },
+  facts: { paddingHorizontal: 20, paddingTop: 12, gap: 6 },
+  fact: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  factText: { fontSize: 13, flex: 1 },
   checkRow: {
     flexDirection: 'row',
     alignItems: 'center',

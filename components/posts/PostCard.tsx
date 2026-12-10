@@ -11,7 +11,10 @@ import { useProfileStore } from '@/store/profileStore';
 import { useFeedStore, usePostComments } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { generatePostLink } from '@/utils/deepLink';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { PostActionBar } from './PostActionBar';
 import { PostCaption } from './PostCaption';
 import { PostCommentsPreview } from './PostCommentsPreview';
@@ -86,10 +89,14 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
   const showToast = useFeedStore((state) => state.showToast);
   const rememberPost = useFeedVideoStore((state) => state.rememberPost);
   const rememberPhotoPosts = useFeedPhotoStore((state) => state.rememberPosts);
+  const muteUser = useBlockMuteStore((state) => state.muteUser);
+  const unmuteUser = useBlockMuteStore((state) => state.unmuteUser);
+  const mutedFor = useBlockMuteStore((state) => state.mutedFor);
   const storeComments = usePostComments(post.id);
   const comments = storeComments.length ? storeComments : post.comments;
 
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
   const [burst, setBurst] = useState(0);
   const isVideo = post.media.some((item) => item.type === 'video');
 
@@ -110,11 +117,13 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
   };
 
   const like = () => {
+    if (!guardRestrictedAction('like')) return;
     haptic();
     toggleLike(post.id);
   };
 
   const doubleTapLike = () => {
+    if (!guardRestrictedAction('like')) return;
     if (!liked) toggleLike(post.id);
     haptic();
     setBurst((value) => value + 1);
@@ -138,6 +147,7 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
 
   // "Create reel from post": the post photo becomes the first frame of a reel.
   const createReel = () => {
+    if (!guardRestrictedAction('post')) return;
     setOptionsOpen(false);
     router.push(`/create/reel?postId=${post.id}` as never);
   };
@@ -157,6 +167,22 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
     setOptionsOpen(false);
     toggleFollow(post.author.username);
     showToast(`Unfollowed ${post.author.username}`);
+  };
+
+  const toggleMuteAuthor = () => {
+    setOptionsOpen(false);
+    if (mutedFor(post.author.username)) {
+      unmuteUser(post.author.username);
+      showToast(`Unmuted @${post.author.username}`);
+    } else {
+      muteUser(post.author.username);
+      showToast(`Muted @${post.author.username}`);
+    }
+  };
+
+  const openBlock = () => {
+    setOptionsOpen(false);
+    setBlockOpen(true);
   };
 
   const archive = () => {
@@ -281,6 +307,9 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
         onClose={() => setOptionsOpen(false)}
         onReport={openReport}
         onUnfollow={unfollow}
+        onMute={toggleMuteAuthor}
+        onBlock={openBlock}
+        muted={Boolean(mutedFor(post.author.username))}
         onCopyLink={() => void copyLink()}
         onShare={openShare}
         onNotInterested={notInterested}
@@ -295,6 +324,13 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
         }}
         onDelete={confirmDelete}
         onArchive={archive}
+      />
+
+      <BlockConfirmSheet
+        visible={blockOpen}
+        username={post.author.username}
+        onClose={() => setBlockOpen(false)}
+        onBlocked={() => showToast(`Blocked @${post.author.username}`)}
       />
     </View>
   );

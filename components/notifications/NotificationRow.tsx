@@ -105,7 +105,10 @@ export function NotificationRow({
   ).current;
 
   const actor = notification.actor ? users[notification.actor] : undefined;
-  const isFollowing = notification.actor ? following.includes(notification.actor) : false;
+  // A suggested row follows `suggestedUser` (the new account), not the actor
+  // who follows them. A normal follow row still follows the actor.
+  const followTarget = notification.suggestedUser ?? notification.actor;
+  const isFollowing = followTarget ? following.includes(followTarget) : false;
   const isRequest = notification.kind === 'follow_request';
 
   const handlePress = () => {
@@ -148,7 +151,7 @@ export function NotificationRow({
           ]}
           accessibilityRole="button"
           accessibilityLabel={
-            isFollowing ? `Following ${notification.actor}` : `Follow ${notification.actor}`
+            isFollowing ? `Following ${followTarget}` : `Follow ${followTarget}`
           }>
           <Text style={[styles.followText, { color: isFollowing ? palette.text : palette.onBlue }]}>
             {isFollowing ? 'Following' : 'Follow'}
@@ -286,7 +289,7 @@ export function NotificationRow({
               <Text style={[styles.sentenceRest, { color: palette.text }]}>
                 {actor
                   ? notification.kind === 'suggested'
-                    ? ` · @${actor.username}`
+                    ? ` ${notification.text} @${notification.suggestedUser ?? actor.username}`
                     : ` ${notification.text}`
                   : notification.text}
               </Text>

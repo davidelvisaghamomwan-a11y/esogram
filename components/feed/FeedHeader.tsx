@@ -22,8 +22,16 @@ export function FeedHeader() {
 
   // Both counts come from stores, so a read message or a new comment changes
   // the badge on the very next render.
+  // Requests that are not visible (spam, hidden) add no badge: the filter keeps
+  // them silent, exactly like Instagram.
   const unreadMessages = useDmStore((state) =>
-    state.threads.reduce((total, thread) => total + Math.max(0, thread.unread ?? 0), 0)
+    state.threads.reduce((total, thread) => {
+      if (thread.archived || thread.hiddenRequest || thread.spam) return total;
+      // Muted chats count inside the inbox, not on the app icon: the grey count
+      // is the whole point of muting.
+      if (thread.muted) return total;
+      return total + Math.max(0, thread.unread ?? 0);
+    }, 0)
   );
   // The heart carries the real notification badge. It pops once on a change.
   const activityCount = useUnreadNotifications();

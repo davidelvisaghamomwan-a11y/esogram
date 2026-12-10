@@ -33,6 +33,7 @@ import {
   setCommentingOff,
 } from '@/lib/commentApi';
 import { useProfileStore } from '@/store/profileStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 const STORAGE_KEY = 'instaclone.comments.v1';
 
@@ -139,6 +140,7 @@ export const useCommentStore = create<CommentState>((set, get) => ({
   },
 
   addComment: (postId, text, parentId = null) => {
+    if (!guardRestrictedAction('comment')) return null;
     const body = text.trim();
     if (!body) return null;
     const profile = useProfileStore.getState();
@@ -174,6 +176,7 @@ export const useCommentStore = create<CommentState>((set, get) => ({
   },
 
   likeComment: (id) => {
+    if (!guardRestrictedAction('like')) return;
     const me = useProfileStore.getState().me;
     const comments = get().comments.map((comment) => {
       if (comment.id !== id) return comment;

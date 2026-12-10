@@ -7,7 +7,7 @@
  * audio or post.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { toImageSource } from '@/lib/feed';
 import {
@@ -20,6 +20,7 @@ import { useExplorePalette } from '@/lib/exploreTheme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useExploreStore } from '@/store/exploreStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { go } from '@/utils/navigation';
 import { ExploreTileCell } from './Tile';
 import { FollowButton } from './ui';
@@ -136,11 +137,30 @@ function PostsGrid({ posts }: { posts: ExploreTile[] }) {
   );
 }
 
-export function SearchResults({ query, results }: { query: string; results: ExploreSearchResults }) {
+export function SearchResults({
+  query,
+  results: rawResults,
+}: {
+  query: string;
+  results: ExploreSearchResults;
+}) {
   const palette = useExplorePalette();
   const [tab, setTab] = useState<SearchTab>('top');
   const following = useProfileStore((state) => state.following[state.me] ?? []);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
+  const results = useMemo(
+    () => ({
+      ...rawResults,
+      users: rawResults.users.filter(
+        (user) => publicStatuses[user.username]?.status !== 'suspended'
+      ),
+      posts: rawResults.posts.filter(
+        (post) => publicStatuses[post.username]?.status !== 'suspended'
+      ),
+    }),
+    [publicStatuses, rawResults]
+  );
 
   const hasAnything =
     results.users.length ||

@@ -23,6 +23,7 @@ import { useLayout } from '@/lib/layout';
 import { usePost } from '@/store/feedStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { goBack, go } from '@/utils/navigation';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
@@ -38,13 +39,15 @@ export default function PostLikesScreen() {
   const followingMap = useProfileStore((state) => state.following);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
 
   const following = followingMap[me] ?? [];
   const likers = Object.values(users).filter(
     (user) =>
       user.username !== me &&
       user.username !== post?.author.username &&
-      !goneAccounts[user.username]
+      !goneAccounts[user.username] &&
+      publicStatuses[user.username]?.status !== 'suspended'
   );
   const count = post?.likes ?? 0;
 

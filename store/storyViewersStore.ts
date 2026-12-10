@@ -23,6 +23,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import {
   buildInsights,
   buildLikes,
@@ -98,7 +99,7 @@ function rowFor(storyId: string, username: string, at: string): ViewerRow {
   const user: ProfileUser | undefined = profile.users[username];
   const following = profile.following[profile.me] ?? [];
   const followers = followersOf({ users: profile.users, following: profile.following }, profile.me);
-  const closeFriends = useStoryStore.getState().settings.closeFriends;
+  const closeFriends = useSettingsStore.getState().closeFriends;
   return {
     id: `${storyId}-${username}`,
     username,
@@ -170,7 +171,7 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
       profile.users,
       following,
       followsMe,
-      useStoryStore.getState().settings.closeFriends
+      useSettingsStore.getState().closeFriends
     );
     const likes = buildLikes(rows);
     const replies = buildReplies(story, rows);

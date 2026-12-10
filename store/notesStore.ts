@@ -18,6 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
 import { seedNotes, type Note, type NoteMusic } from '@/lib/mockAll';
 import { useProfileStore } from '@/store/profileStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
   createNote as postNote,
@@ -158,9 +159,15 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   active: () => {
     const now = Date.now();
+    const me = useProfileStore.getState().me;
     return get()
       .notes.filter((note) => new Date(note.expiresAt).getTime() > now)
-      .filter((note) => !get().muted.includes(note.username));
+      .filter((note) => !get().muted.includes(note.username))
+      // A Close Friends note is visible only to that owner's list.
+      .filter(
+        (note) =>
+          note.audience !== 'close' || canSeeCloseFriendsContent(note.username, me)
+      );
   },
 
   ordered: () => {

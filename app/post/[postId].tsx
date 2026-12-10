@@ -338,6 +338,9 @@ export default function PostDetailScreen() {
               accessibilityLabel="Open comments">
               <Ionicons name="chatbubble-outline" size={25} color={theme.text} />
             </Pressable>
+            <Pressable onPress={() => go(`/post/${post.id}/gift`)} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Gift this post">
+              <Ionicons name="gift-outline" size={25} color={theme.text} />
+            </Pressable>
             <Pressable onPress={() => go(`/post/${post.id}/share`)} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Share post">
               <Ionicons name="paper-plane-outline" size={25} color={theme.text} />
             </Pressable>

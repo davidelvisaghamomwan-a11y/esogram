@@ -29,6 +29,7 @@ import {
 } from '@/lib/mockLive';
 import { useLiveStore } from '@/store/liveStore';
 import { useProfileStore } from '@/store/profileStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
 
@@ -52,6 +53,7 @@ export default function LiveArchiveScreen() {
   );
 
   const asReel = (item: LiveArchiveItem) => {
+    if (!guardRestrictedAction('post')) return;
     if (item.reelId) {
       go(`/reel/${item.reelId}`);
       return;

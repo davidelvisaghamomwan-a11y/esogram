@@ -98,6 +98,8 @@ export type FeedPost = {
   audio?: PostAudio;
   /** The first photo or poster frame, kept for grids and thumbnails. */
   image?: MediaSource;
+  /** Close Friends posts show only to that list and carry a green label. */
+  audience?: 'everyone' | 'close_friends';
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -123,6 +125,8 @@ export type FeedStory = {
   expiresAt: string;
   seen: boolean;
   isMine: boolean;
+  /** A Close Friends story keeps a green ring for the people on the list. */
+  audience?: 'everyone' | 'close_friends';
 };
 
 export type FeedPage = {

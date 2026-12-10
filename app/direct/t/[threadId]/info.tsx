@@ -24,9 +24,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { DM_THEMES, type DmTheme } from '@/lib/dmData';
+import { themeById } from '@/data/mockThemes';
 import { previewOf } from '@/lib/dm/format';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { EmptyDm, PersonAvatar, ThreadAvatar } from '@/components/dm/ui';
 import { ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
@@ -38,7 +41,8 @@ export default function ChatInfoScreen() {
   const { safeBottom } = useLayout();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
-  const blockUser = useProfileStore((state) => state.blockUser);
+  const mutedFor = useBlockMuteStore((state) => state.mutedFor);
+  const setMuteFlags = useBlockMuteStore((state) => state.setMuteFlags);
 
   const threads = useDmStore((state) => state.threads);
   const messages = useDmStore((state) => state.messages[threadId]) ?? [];
@@ -62,6 +66,7 @@ export default function ChatInfoScreen() {
   const [membersOpen, setMembersOpen] = useState(false);
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
 
   const thread = useMemo(() => threads.find((item) => item.id === threadId), [threads, threadId]);
   const other = thread?.members.find((member) => member !== me) ?? '';
@@ -216,15 +221,35 @@ export default function ChatInfoScreen() {
         <View style={styles.group}>
           <ListRow
             title="Mute notifications"
-          subtitle={thread.muted ? 'Muted' : 'On'}
-                        right={
+            subtitle={thread.muted ? 'Muted' : 'On'}
+            right={
+              <Switch
+                value={thread.muted}
+                onValueChange={() => toggleMuteThread(thread.id)}
+                trackColor={{ true: theme.accent, false: theme.border }}
+              />
+            }
+          />
+          {thread.kind === 'direct' ? (
+            <ListRow
+              title="Mute messages"
+              subtitle={
+                mutedFor(other)?.muteMessages
+                  ? 'Muted · moves to General, no push'
+                  : 'Their DMs stay in Messages with push'
+              }
+              right={
                 <Switch
-                  value={thread.muted}
-                  onValueChange={() => toggleMuteThread(thread.id)}
+                  value={Boolean(mutedFor(other)?.muteMessages)}
+                  onValueChange={(value) => {
+                    setMuteFlags(other, { muteMessages: value });
+                    show(value ? 'Messages muted' : 'Messages unmuted');
+                  }}
                   trackColor={{ true: theme.accent, false: theme.border }}
                 />
               }
             />
+          ) : null}
           <ListRow
             title="Pin to inbox"
             subtitle={thread.pinned ? 'Pinned' : 'Not pinned'}
@@ -238,9 +263,21 @@ export default function ChatInfoScreen() {
           />
           <ListRow
             title="Chat theme"
-            subtitle={DM_THEMES.find((item) => item.key === thread.theme)?.name ?? 'Default'}
+            subtitle={`${DM_THEMES.find((item) => item.key === thread.theme)?.name ?? 'Default'} · shared with both of you`}
             icon="color-palette-outline"
-            onPress={() => setThemeOpen(true)}
+            onPress={() => go(`/direct/t/${thread.id}/theme`)}
+          />
+          <ListRow
+            title="Wallpaper"
+            subtitle={thread.wallpaper ? 'Your own wallpaper' : 'Theme background'}
+            icon="image-outline"
+            onPress={() => go(`/direct/t/${thread.id}/wallpaper`)}
+          />
+          <ListRow
+            title="Quick reaction"
+            subtitle={`Double-tap sends ${thread.quickEmoji ?? themeById(thread.theme).emoji}`}
+            icon="heart-outline"
+            onPress={() => go(`/direct/t/${thread.id}/emoji`)}
           />
           <ListRow
             title="Shared media"
@@ -272,12 +309,7 @@ export default function ChatInfoScreen() {
             subtitle="They cannot message or call you."
             destructive
             icon="ban-outline"
-            onPress={() => {
-              blockUser(other);
-              deleteThread(thread.id);
-              show('Blocked');
-              go('/direct/inbox');
-            }}
+            onPress={() => setBlockOpen(true)}
           />
         ) : (
           <ListRow
@@ -461,6 +493,17 @@ export default function ChatInfoScreen() {
         />
         <ListRow title="Cancel" onPress={() => setDeleteOpen(false)} />
       </Sheet>
+
+      <BlockConfirmSheet
+        visible={blockOpen}
+        username={other}
+        onClose={() => setBlockOpen(false)}
+        onBlocked={() => {
+          deleteThread(thread.id);
+          show('Blocked');
+          go('/direct/inbox');
+        }}
+      />
 
       <Notice message={notice} />
     </SafeAreaView>

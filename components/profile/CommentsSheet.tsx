@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
@@ -43,7 +44,12 @@ export function CommentsSheet({
   const users = useProfileStore((state) => state.users);
   const comments = useProfileStore((state) => state.comments[postId] ?? NO_COMMENTS);
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
-  const visibleComments = comments.filter((comment) => !goneAccounts[comment.username]);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
+  const visibleComments = comments.filter(
+    (comment) =>
+      !goneAccounts[comment.username] &&
+      publicStatuses[comment.username]?.status !== 'suspended'
+  );
   const addComment = useProfileStore((state) => state.addComment);
   const [text, setText] = useState('');
 

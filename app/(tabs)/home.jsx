@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
@@ -23,25 +23,30 @@ import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
+import { useStoryStore } from '@/store/storyStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { useTabStore } from '@/store/tabStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { Icon } from '@/components/Icon';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import { PostCard } from '@/components/PostCard';
+import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
 import { StoryTray } from '@/components/StoryTray';
+import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import {
   deletePost,
-  fetchSearchSuggestions,
   fetchSessionUser,
   fetchLiveSessions,
-  setFollowing,
   submitPlatformReport,
 } from '@/lib/api';
-import { loadHomeFeed, setPostLiked, setPostSaved, toImageSource } from '@/lib/feed';
+import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 import { Image as ExpoImage } from 'expo-image';
 
 // Same page size as the Android feed: 10 posts, then more on scroll.
@@ -65,17 +70,71 @@ const Home = () => {
   // Blocked accounts never appear in the feed. The list is live, so a block
   // from a profile removes that author's posts at once, without a reload.
   const blockedUsers = useProfileStore((state) => state.blocked);
+  // Muted posts leave the feed; muted stories leave the ring. The switches are
+  // independent, so a person can be muted for stories only.
+  const mutedAccounts = useBlockMuteStore((state) => state.muted);
+  const mutedPosts = useMemo(
+    () => new Set(mutedAccounts.filter((row) => row.mutePosts).map((row) => row.username)),
+    [mutedAccounts]
+  );
+  const mutedStories = useMemo(
+    () => new Set(mutedAccounts.filter((row) => row.muteStory).map((row) => row.username)),
+    [mutedAccounts]
+  );
   // A deactivated/deleted account on this device stays out of the feed too.
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
   const following = useProfileStore((state) => state.following);
+  // The story store is local-first: merge it into the tray so a just-posted
+  // story and the seeded Close Friends stories keep their green ring.
+  const storyBuckets = useStoryStore((state) => state.stories);
+  const seenStories = useStoryStore((state) => state.seen);
   const [liveSessions, setLiveSessions] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');
+  const localStories = useMemo(() => {
+    const latestByUser = new Map();
+    for (const [username, list] of Object.entries(storyBuckets)) {
+      const latest = [...list]
+        .filter((story) => !story.archived)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+      if (!latest) continue;
+      if (
+        latest.audience === 'close_friends' &&
+        !canSeeCloseFriendsContent(username, me)
+      ) {
+        continue;
+      }
+      latestByUser.set(username, {
+        id: latest.id,
+        author: {
+          id: username,
+          username,
+          avatar: users[username]?.avatar ?? latest.image ?? '',
+        },
+        image: latest.image,
+        createdAt: latest.createdAt,
+        expiresAt: new Date(new Date(latest.createdAt).getTime() + 86_400_000).toISOString(),
+        seen: Boolean(seenStories[latest.id]),
+        isMine: username === me,
+        audience: latest.audience,
+      });
+    }
+    return [...latestByUser.values()];
+  }, [me, seenStories, storyBuckets, users]);
+
+  const trayStories = useMemo(() => {
+    const byUser = new Map(localStories.map((story) => [story.author.username, story]));
+    for (const story of stories) {
+      if (!byUser.has(story.author.username)) byUser.set(story.author.username, story);
+    }
+    return [...byUser.values()];
+  }, [localStories, stories]);
+
   const [myId, setMyId] = useState(null);
-  const [suggested, setSuggested] = useState([]);
   const noteTimer = useRef(null);
   // The tab bar bumps this counter when Home is tapped while it is already on
   // screen: Instagram scrolls the feed to the top instead of reloading it.
@@ -149,11 +208,6 @@ const Home = () => {
         if (alive) setMyId(user?.id ?? null);
       })
       .catch(() => {});
-    fetchSearchSuggestions()
-      .then((next) => {
-        if (alive) setSuggested(next.users);
-      })
-      .catch(() => {});
     return () => {
       alive = false;
     };
@@ -175,6 +229,7 @@ const Home = () => {
   }, [cursor, loadingMore]);
 
   const handleToggleLike = useCallback(async (post) => {
+    if (!guardRestrictedAction('like')) return;
     const liked = !post.likedByMe;
     setPosts((current) =>
       current.map((item) =>
@@ -209,15 +264,6 @@ const Home = () => {
           item.id === post.id ? { ...item, savedByMe: post.savedByMe } : item
         )
       );
-    }
-  }, []);
-
-  const handleFollowSuggestion = useCallback(async (user) => {
-    try {
-      await setFollowing(user.id, true);
-      setSuggested((current) => current.filter((item) => item.id !== user.id));
-    } catch {
-      // Leave the card in place so the tap can be tried again.
     }
   }, []);
 
@@ -265,7 +311,10 @@ const Home = () => {
     (story) => router.push(`/story?user=${encodeURIComponent(story.author.username)}`),
     [router]
   );
-  const handleAddStory = useCallback(() => router.push('/upload'), [router]);
+  const handleAddStory = useCallback(() => {
+    if (!guardRestrictedAction('post')) return;
+    router.push('/upload');
+  }, [router]);
   const handleOpenComments = useCallback(
     (post) => router.push(`/comments?postId=${encodeURIComponent(post.id)}`),
     [router]
@@ -312,65 +361,10 @@ const Home = () => {
     [showNote, t.home.shareFailed]
   );
 
-  const footer = (
-    <View>
-      {loadingMore ? <ActivityIndicator style={styles.loadingMore} color={theme.textMuted} /> : null}
-      {suggested.length > 0 ? (
-        <View style={styles.suggestedBlock}>
-          <Text style={[styles.sectionTitle, { color: theme.text, paddingHorizontal: gutter }]}>
-            {t.home.suggested}
-          </Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: gutter - 6 }}>
-            {suggested.map((user) => {
-              const avatar = toImageSource(user.avatar);
-              return (
-                <View
-                  key={user.id}
-                  style={[
-                    styles.suggestionCard,
-                    { backgroundColor: theme.surface, borderColor: theme.border },
-                  ]}>
-                  <Pressable
-                    style={styles.suggestionIdentity}
-                    onPress={() =>
-                      router.push(`/profile?user=${encodeURIComponent(user.username)}`)
-                    }
-                    accessibilityRole="button"
-                    accessibilityLabel={user.username}>
-                    {avatar ? (
-                      <Image source={avatar} style={styles.suggestionAvatar} />
-                    ) : (
-                      <View style={[styles.suggestionAvatar, { backgroundColor: theme.skeleton }]}>
-                        <Text style={[styles.suggestionInitial, { color: theme.textMuted }]}>
-                          {user.username.slice(0, 1).toUpperCase()}
-                        </Text>
-                      </View>
-                    )}
-                    <Text
-                      style={[styles.suggestionName, { color: theme.text }]}
-                      numberOfLines={1}>
-                      {user.username}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    style={[styles.followButton, { backgroundColor: theme.accent }]}
-                    onPress={() => handleFollowSuggestion(user)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${t.home.follow} ${user.username}`}>
-                    <Text style={[styles.followLabel, { color: theme.onAccent }]}>
-                      {t.home.follow}
-                    </Text>
-                  </Pressable>
-                </View>
-              );
-            })}
-          </ScrollView>
-        </View>
-      ) : null}
-    </View>
+  const footer = loadingMore ? (
+    <ActivityIndicator style={styles.loadingMore} color={theme.textMuted} />
+  ) : (
+    <View style={{ height: 8 }} />
   );
 
   if (!fontsLoaded && !fontError) {
@@ -409,14 +403,20 @@ const Home = () => {
             <Icon name="share" size={24} color={theme.text} />
           </Pressable>
           <Pressable
-            onPress={() => router.push('/upload')}
+            onPress={() => {
+              if (!guardRestrictedAction('post')) return;
+              router.push('/upload');
+            }}
             style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="New post">
             <Icon name="create" size={26} color={theme.text} />
           </Pressable>
           <Pressable
-            onPress={() => router.push('/live')}
+            onPress={() => {
+              if (!guardRestrictedAction('live')) return;
+              router.push('/live');
+            }}
             style={[styles.iconButton, { minWidth: 42 }]}
             accessibilityRole="button"
             accessibilityLabel="Go live">
@@ -424,6 +424,7 @@ const Home = () => {
           </Pressable>
         </View>
       </View>
+      <RestrictedBanner />
       {note ? (
         <Text style={[styles.note, { color: theme.textMuted, borderBottomColor: theme.border }]}>
           {note}
@@ -433,7 +434,11 @@ const Home = () => {
       <FlatList
         ref={listRef}
         data={posts.filter(
-          (post) => !blockedUsers.includes(post.username) && !goneAccounts[post.username]
+          (post) =>
+            !blockedUsers.includes(post.username) &&
+            !mutedPosts.has(post.username) &&
+            !goneAccounts[post.username] &&
+            publicStatuses[post.username]?.status !== 'suspended'
         )}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
@@ -468,7 +473,15 @@ const Home = () => {
               </View>
             ) : null}
             <StoryTray
-              stories={stories.filter((story) => {
+              stories={trayStories.filter((story) => {
+                if (publicStatuses[story.author.username]?.status === 'suspended') return false;
+                if (mutedStories.has(story.author.username)) return false;
+                if (
+                  story.audience === 'close_friends' &&
+                  !canSeeCloseFriendsContent(story.author.username, me)
+                ) {
+                  return false;
+                }
                 // Private ring rule: strangers do not see the ring at all.
                 const author = users[story.author.username];
                 if (!author?.isPrivate) return true;
@@ -476,6 +489,11 @@ const Home = () => {
                 return (following[me] ?? []).includes(story.author.username);
               })}
               yourStoryLabel={t.home.yourStory}
+              yourCloseFriendsStory={Boolean(
+                storyBuckets[me]?.some(
+                  (story) => story.audience === 'close_friends' && !story.archived
+                )
+              )}
               onPressStory={handleOpenStory}
               onAddStory={handleAddStory}
             />
@@ -498,20 +516,25 @@ const Home = () => {
         }
         viewabilityConfig={viewabilityConfig}
         onViewableItemsChanged={onViewableItemsChanged}
-        renderItem={({ item }) => (
-          <PostCard
-            post={item}
-            labels={labels}
-            isVisible={visibleId === item.id}
-            onToggleLike={handleToggleLike}
-            onToggleSave={handleToggleSave}
-            onOpenComments={handleOpenComments}
-            onOpenProfile={handleOpenProfile}
-            onShare={handleShare}
-            onReport={handleReport}
-            canDelete={Boolean(myId) && item.author.id === myId}
-            onDelete={handleDeletePost}
-          />
+        renderItem={({ item, index }) => (
+          <View>
+            <PostCard
+              post={item}
+              labels={labels}
+              isVisible={visibleId === item.id}
+              onToggleLike={handleToggleLike}
+              onToggleSave={handleToggleSave}
+              onOpenComments={handleOpenComments}
+              onOpenProfile={handleOpenProfile}
+              onShare={handleShare}
+              onReport={handleReport}
+              canDelete={Boolean(myId) && item.author.id === myId}
+              onDelete={handleDeletePost}
+            />
+            {index === 2 || (posts.length < 3 && index === posts.length - 1) ? (
+              <SuggestedSection variant="feed" />
+            ) : null}
+          </View>
         )}
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.6}

@@ -1,0 +1,113 @@
+/**
+ * Follow API calls.
+ *
+ * Routes used by the screens:
+ *   GET    /users/:username/followers?page=1
+ *   GET    /users/:username/following?page=1
+ *   POST   /follow/:username
+ *   DELETE /follow/:username
+ *   POST   /follow/request/:id/accept
+ *   POST   /follow/request/:id/decline
+ *   DELETE /followers/:username/remove
+ *   GET    /users/:username/following/categories
+ *
+ * The app is local-first: the follow graph is already on the device, so a
+ * missing route must not block a tap. Each call is best effort and the store
+ * keeps the optimistic result.
+ */
+import { ApiError, apiRequest, isApiConfigured } from '@/lib/api';
+import { FOLLOW_ENDPOINTS, type FollowMeta } from '@/data/mockFollowers';
+
+export type FollowListPage = {
+  users: unknown[];
+  nextPage: number | null;
+};
+
+function isMissingRoute(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 404 || error.status === 405 || error.status >= 500)
+  );
+}
+
+async function bestEffort(
+  path: string,
+  init?: RequestInit
+): Promise<{ ok: boolean; offline: boolean }> {
+  if (!isApiConfigured) return { ok: false, offline: true };
+  try {
+    await apiRequest(path, init);
+    return { ok: true, offline: false };
+  } catch (error) {
+    if (isMissingRoute(error)) return { ok: false, offline: true };
+    return { ok: false, offline: false };
+  }
+}
+
+/** GET /users/:username/followers?page=1 — returns null when offline. */
+export async function fetchFollowersRemote(
+  username: string,
+  page = 1
+): Promise<FollowListPage | null> {
+  if (!isApiConfigured) return null;
+  try {
+    return await apiRequest<FollowListPage>(FOLLOW_ENDPOINTS.followers(username, page));
+  } catch {
+    return null;
+  }
+}
+
+/** GET /users/:username/following?page=1 — returns null when offline. */
+export async function fetchFollowingRemote(
+  username: string,
+  page = 1
+): Promise<FollowListPage | null> {
+  if (!isApiConfigured) return null;
+  try {
+    return await apiRequest<FollowListPage>(FOLLOW_ENDPOINTS.following(username, page));
+  } catch {
+    return null;
+  }
+}
+
+/** POST /follow/:username */
+export function followRemote(username: string) {
+  return bestEffort(FOLLOW_ENDPOINTS.follow(username), { method: 'POST' });
+}
+
+/** DELETE /follow/:username */
+export function unfollowRemote(username: string) {
+  return bestEffort(FOLLOW_ENDPOINTS.follow(username), { method: 'DELETE' });
+}
+
+/** DELETE /followers/:username/remove */
+export function removeFollowerRemote(username: string) {
+  return bestEffort(FOLLOW_ENDPOINTS.removeFollower(username), { method: 'DELETE' });
+}
+
+/** POST /follow/request/:id/accept */
+export function acceptFollowRequestRemote(id: string) {
+  return bestEffort(FOLLOW_ENDPOINTS.acceptRequest(id), { method: 'POST' });
+}
+
+/** POST /follow/request/:id/decline */
+export function declineFollowRequestRemote(id: string) {
+  return bestEffort(FOLLOW_ENDPOINTS.declineRequest(id), { method: 'POST' });
+}
+
+/**
+ * GET /users/:username/following/categories
+ * The local seed already has the same fields, so a null answer is safe.
+ */
+export async function fetchFollowCategoriesRemote(
+  username: string
+): Promise<Record<string, Partial<FollowMeta>> | null> {
+  if (!isApiConfigured) return null;
+  try {
+    return await apiRequest<Record<string, Partial<FollowMeta>>>(
+      FOLLOW_ENDPOINTS.categories(username)
+    );
+  } catch {
+    return null;
+  }
+}

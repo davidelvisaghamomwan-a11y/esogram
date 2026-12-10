@@ -43,12 +43,14 @@ import { STORY_FILTERS, storyTimeAgo, type Story } from '@/lib/storyData';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryViewersStore } from '@/store/storyViewersStore';
 import { usePrivateStore } from '@/store/privateStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { go, goBack } from '@/utils/navigation';
 import { storyShareMessage, storyShareUrl, storyViewerParam } from '@/utils/storyDeepLink';
 
@@ -294,7 +296,12 @@ export default function StoryViewerScreen() {
     );
   }
 
-  if (story.audience === 'close_friends' && !isMine && !settings.closeFriends.includes(me)) {
+  if (
+    story.audience === 'close_friends' &&
+    !isMine &&
+    // The owner's list decides, not the viewer's own list.
+    !canSeeCloseFriendsContent(owner, me)
+  ) {
     return (
       <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
         <Ionicons name="star-outline" size={44} color={STORY.green} />
@@ -702,7 +709,7 @@ export default function StoryViewerScreen() {
                 icon="volume-mute-outline"
                 label="Mute story"
                 onPress={() => {
-                  useNotificationStore.getState().muteUser(owner);
+                  useBlockMuteStore.getState().muteUser(owner, { muteStory: true });
                   setMoreOpen(false);
                   flash(`Muted @${owner}'s stories`);
                   close();

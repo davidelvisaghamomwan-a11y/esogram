@@ -12,6 +12,7 @@ import { useEffect } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useReel, useReelsStore } from '@/store/reelsStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { formatCount } from '@/lib/reels';
 import { go } from '@/utils/navigation';
 import { REEL_COLORS, ReelPage, ReelPageHeader } from '@/components/reels/ReelPage';
@@ -33,10 +34,14 @@ export default function ReelLikesScreen() {
   const users = useProfileStore((state) => state.users);
   const followingMap = useProfileStore((state) => state.following);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
 
   const following = followingMap[me] ?? [];
   const likers = Object.values(users).filter(
-    (user) => user.username !== me && user.username !== reel?.username
+    (user) =>
+      user.username !== me &&
+      user.username !== reel?.username &&
+      publicStatuses[user.username]?.status !== 'suspended'
   );
   const count = reel?.likes ?? 0;
 

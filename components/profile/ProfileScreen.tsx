@@ -25,9 +25,10 @@ import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
 import { useLiveStore } from '@/store/liveStore';
 import { useSettingsStore } from '@/store/settingsStore';
-import { useSafetyStore } from '@/store/safetyStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
-import { usePrivateStore } from '@/store/privateStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { useFollowStore } from '@/store/followStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { VerifiedProfileCard } from '@/components/verified/VerifiedProfileCard';
 import { formatScheduleTime } from '@/lib/mockLive';
@@ -38,13 +39,18 @@ import {
 } from '@/utils/deepLink';
 import { go, goBack, goReplace } from '@/utils/navigation';
 import { ProfileHeader } from '@/components/ProfileHeader';
+import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { LockedProfile } from '@/components/profile/LockedProfile';
 import { UserNotFound } from '@/components/profile/UserNotFound';
 import { GoneProfile } from '@/components/profile/GoneProfile';
+import { SuspendedProfile } from '@/components/profile/SuspendedProfile';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { ProfileTabs, type ProfileTabKey } from '@/components/ProfileTabs';
 import { ProfileGrid, type GridItem } from '@/components/ProfileGrid';
+import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 
 export function ProfileScreen() {
@@ -62,7 +68,6 @@ export function ProfileScreen() {
   const posts = useProfileStore((state) => state.posts);
   const reels = useProfileStore((state) => state.reels);
   const highlights = useProfileStore((state) => state.highlights);
-  const toggleFollow = useProfileStore((state) => state.toggleFollow);
   // Upcoming Live: the soonest reminder kept by the live store.
   const nextLive = useLiveStore((state) =>
     state.scheduled
@@ -77,10 +82,8 @@ export function ProfileScreen() {
 
   // Safety Center actions. They write to profileStore/settingsStore, so the
   // feed, comments and DM screens react at once.
-  const toggleMute = useSafetyStore((state) => state.toggleMute);
-  const mutedPosts = useSafetyStore((state) => state.mutedPosts);
-  const mutedStories = useSafetyStore((state) => state.mutedStories);
-  const mutedNotes = useSafetyStore((state) => state.mutedNotes);
+  const muteUser = useBlockMuteStore((state) => state.muteUser);
+  const mutedFor = useBlockMuteStore((state) => state.mutedFor);
   const restricted = useSettingsStore((state) => state.restricted);
   const toggleRestricted = useSettingsStore((state) => state.toggleInList);
 
@@ -89,6 +92,7 @@ export function ProfileScreen() {
   const account: ProfileUser | undefined = users[username];
   const isMe = username === me;
   const gone = goneAccounts[username];
+  const publicStanding = useSuspendedStore((state) => state.publicStatuses[username]);
   const { notice, show } = useNotice();
 
   const initialTab: ProfileTabKey =
@@ -103,16 +107,32 @@ export function ProfileScreen() {
   );
 
   const myPosts = useMemo(
-    () => (account ? posts.filter((post) => post.username === account.username) : []),
-    [account, posts]
+    () =>
+      account
+        ? posts.filter(
+            (post) =>
+              post.username === account.username &&
+              (post.audience !== 'close_friends' ||
+                canSeeCloseFriendsContent(account.username, me))
+          )
+        : [],
+    [account, me, posts]
   );
   const myReels = useMemo(
     () => (account ? reels.filter((reel) => reel.username === account.username) : []),
     [account, reels]
   );
   const taggedPosts = useMemo(
-    () => (account ? posts.filter((post) => post.tagged.includes(account.username)) : []),
-    [account, posts]
+    () =>
+      account
+        ? posts.filter(
+            (post) =>
+              post.tagged.includes(account.username) &&
+              (post.audience !== 'close_friends' ||
+                canSeeCloseFriendsContent(post.username, me))
+          )
+        : [],
+    [account, me, posts]
   );
 
   const [accountSheet, setAccountSheet] = useState(false);
@@ -122,6 +142,7 @@ export function ProfileScreen() {
   const [highlightSheet, setHighlightSheet] = useState<Highlight | null>(null);
   const [switchSheet, setSwitchSheet] = useState(false);
   const [blockSheetOpen, setBlockSheetOpen] = useState(false);
+  const [muteSheetOpen, setMuteSheetOpen] = useState(false);
 
   /** Avatar on your own profile opens the photo picker (PUT /users/me/avatar). */
   const pickAvatar = useCallback(async () => {
@@ -239,6 +260,10 @@ export function ProfileScreen() {
    * A deactivated profile says so. A pending or permanent deletion looks like
    * any missing account, so a visitor learns nothing about the reason.
    */
+  if (!isMe && publicStanding?.status === 'suspended') {
+    return <SuspendedProfile account={account} />;
+  }
+
   if (!isMe && gone) {
     if (gone.status === 'deactivated') return <GoneProfile username={account.username} />;
     return (
@@ -307,6 +332,7 @@ export function ProfileScreen() {
         showsVerticalScrollIndicator={false}>
         {/* Child 0: banner + header, wrapped so the sticky tab index holds. */}
         <View>
+        {isMe ? <RestrictedBanner /> : null}
         {isMe && verified ? <VerifiedProfileCard username={account.username} /> : null}
         {isMe && account.isPrivate ? (
           <Pressable
@@ -333,13 +359,24 @@ export function ProfileScreen() {
           onEditProfile={() => go(`/profile/${account.username}/edit`)}
           onShareProfile={() => setShareSheet(true)}
           onFollowPress={() => {
-            // Private account: a tap asks to follow. Public: it follows now.
-            if (account.isPrivate && !isMe && !(following[me] ?? []).includes(account.username)) {
-              void usePrivateStore.getState().sendFollowRequest(account.username);
-              show('Follow request sent');
+            if (!guardRestrictedAction('follow')) return;
+            if ((following[me] ?? []).includes(account.username)) {
+              Alert.alert(`Unfollow @${account.username}?`, undefined, [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Unfollow',
+                  style: 'destructive',
+                  onPress: () => {
+                    useFollowStore.getState().unfollowUser(account.username);
+                    show(`Unfollowed @${account.username}`);
+                  },
+                },
+              ]);
               return;
             }
-            toggleFollow(account.username);
+            const result = useFollowStore.getState().followUser(account.username);
+            if (result === 'requested') show('Follow request sent');
+            if (result === 'following') show(`Following @${account.username}`);
           }}
           onMessagePress={() => go(`/direct/${account.username}`)}
           onLinksPress={() => go(`/profile/${account.username}/links`)}
@@ -347,6 +384,11 @@ export function ProfileScreen() {
           onHighlightLongPress={(highlight) => setHighlightSheet(highlight)}
           onNewHighlight={() => go(`/profile/${account.username}/highlight/create`)}
         />
+        {/* Under the bio, only on another account: people similar to this
+            profile. See All opens /profile/:username/suggested. */}
+        {!isMe ? (
+          <SuggestedSection variant="profile" username={account.username} />
+        ) : null}
         </View>
 
         {/* Upcoming Live: only on your own profile, and only when a reminder
@@ -410,27 +452,16 @@ export function ProfileScreen() {
           onPress={restrictAccount}
         />
         <ListRow
-          title={mutedPosts.includes(account.username) ? 'Unmute posts' : 'Mute posts'}
-          icon="eye-off-outline"
+          title={mutedFor(account.username) ? 'Mute settings' : 'Mute'}
+          subtitle={
+            mutedFor(account.username)
+              ? 'Change stories, posts, notes, messages or broadcast'
+              : 'Hide their stories, posts or notes without unfollowing'
+          }
+          icon="notifications-off-outline"
           onPress={() => {
-            toggleMute('posts', account.username);
-            show(mutedPosts.includes(account.username) ? 'Posts unmuted' : 'Posts muted');
-          }}
-        />
-        <ListRow
-          title={mutedStories.includes(account.username) ? 'Unmute stories' : 'Mute stories'}
-          icon="albums-outline"
-          onPress={() => {
-            toggleMute('stories', account.username);
-            show(mutedStories.includes(account.username) ? 'Stories unmuted' : 'Stories muted');
-          }}
-        />
-        <ListRow
-          title={mutedNotes.includes(account.username) ? 'Unmute notes' : 'Mute notes'}
-          icon="chatbox-ellipses-outline"
-          onPress={() => {
-            toggleMute('notes', account.username);
-            show(mutedNotes.includes(account.username) ? 'Notes unmuted' : 'Notes muted');
+            setSafetySheet(false);
+            setMuteSheetOpen(true);
           }}
         />
         <View style={styles.sheetGap} />
@@ -450,6 +481,63 @@ export function ProfileScreen() {
           }}
         />
         <ListRow title="Cancel" onPress={() => setSafetySheet(false)} />
+      </Sheet>
+
+      {/* Mute: one sheet with the four Instagram choices. */}
+      <Sheet
+        visible={muteSheetOpen}
+        onClose={() => setMuteSheetOpen(false)}
+        title={`Mute @${account.username}`}>
+        <ListRow
+          title="Mute Stories"
+          subtitle="Their ring leaves your Stories row"
+          icon="albums-outline"
+          onPress={() => {
+            muteUser(account.username, { muteStory: true });
+            setMuteSheetOpen(false);
+            show(`Muted @${account.username}'s stories`);
+          }}
+        />
+        <ListRow
+          title="Mute Posts"
+          subtitle="Their posts leave your feed"
+          icon="grid-outline"
+          onPress={() => {
+            muteUser(account.username, { mutePosts: true });
+            setMuteSheetOpen(false);
+            show(`Muted @${account.username}'s posts`);
+          }}
+        />
+        <ListRow
+          title="Mute Notes"
+          subtitle="Their notes leave the DM row"
+          icon="chatbox-ellipses-outline"
+          onPress={() => {
+            muteUser(account.username, { muteNotes: true });
+            setMuteSheetOpen(false);
+            show(`Muted @${account.username}'s notes`);
+          }}
+        />
+        <ListRow
+          title="Mute All"
+          subtitle="Stories, posts and notes"
+          icon="notifications-off-outline"
+          onPress={() => {
+            muteUser(account.username);
+            setMuteSheetOpen(false);
+            show(`Muted @${account.username}`);
+          }}
+        />
+        <ListRow
+          title="Mute settings"
+          subtitle="Messages and broadcast channel"
+          icon="options-outline"
+          onPress={() => {
+            setMuteSheetOpen(false);
+            go(`/profile/${account.username}/mute`);
+          }}
+        />
+        <ListRow title="Cancel" onPress={() => setMuteSheetOpen(false)} />
       </Sheet>
 
       {/* Account menu: switch, add, log out */}
@@ -493,10 +581,10 @@ export function ProfileScreen() {
 
       {/* Create menu */}
       <Sheet visible={createSheet} onClose={() => setCreateSheet(false)} title="Create">
-        <ListRow title="Post" icon="image-outline" onPress={() => { setCreateSheet(false); go('/create/post'); }} />
-        <ListRow title="Reel" icon="videocam-outline" onPress={() => { setCreateSheet(false); go('/create/reel'); }} />
-        <ListRow title="Story" icon="aperture-outline" onPress={() => { setCreateSheet(false); go('/create/story'); }} />
-        <ListRow title="Live" icon="radio-outline" onPress={() => { setCreateSheet(false); go('/create/live'); }} />
+        <ListRow title="Post" icon="image-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/post'); }} />
+        <ListRow title="Reel" icon="videocam-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/reel'); }} />
+        <ListRow title="Story" icon="aperture-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/story'); }} />
+        <ListRow title="Live" icon="radio-outline" onPress={() => { if (!guardRestrictedAction('live')) return; setCreateSheet(false); go('/create/live'); }} />
       </Sheet>
 
       {/* Share profile */}

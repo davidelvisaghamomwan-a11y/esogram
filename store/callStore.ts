@@ -15,6 +15,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useBlockedStore } from '@/store/blockedStore';
 import { notifyMissedCall } from '@/lib/calls/notifications';
 import {
   DEFAULT_CALL_SETTINGS,
@@ -380,7 +381,7 @@ export const useCallStore = create<CallState>((set, get) => ({
   },
 
   blockCaller: (username) => {
-    useProfileStore.getState().blockUser(username);
+    useBlockedStore.getState().blockUser(username, { reason: 'Other', alsoUnfollow: true });
     set({ history: get().history.filter((item) => item.username !== username) });
     persist(get());
   },

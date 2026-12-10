@@ -1,0 +1,200 @@
+/**
+ * Gifts and coins (Zustand + AsyncStorage).
+ *
+ * Coins: bought with the mock payment, spent when a gift is sent, and paid to a
+ * live host at 80%. Sending a gift in a chat writes a DM message with
+ * `kind: 'gift'` and `interactionId` = the gift id, so the bubble, the detail
+ * screen and the history read one record.
+ *
+ * Accepting a gift marks it accepted (and sends "Thank you! ❤️" in the chat).
+ * A gift that nobody accepts in seven days expires and the coins go back to
+ * the sender.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { create } from 'zustand';
+import {
+  DEMO_GIFTS,
+  GIFT_EXPIRY_MS,
+  HOST_SHARE,
+  itemById,
+  type Gift,
+  type GiftItem,
+} from '@/data/mockGifts';
+
+export type GiftSettings = {
+  allow: 'everyone' | 'followers' | 'nobody';
+  showBadge: boolean;
+  notify: boolean;
+};
+
+const DEFAULT_SETTINGS: GiftSettings = {
+  allow: 'everyone',
+  showBadge: true,
+  notify: true,
+};
+
+const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+type GiftState = {
+  gifts: Gift[];
+  balance: number;
+  earned: number;
+  spent: number;
+  settings: GiftSettings;
+  /**
+   * Who accepts gifts, by username. The demo seeds one person who does not,
+   * so the blocked state is reachable without a second account.
+   */
+  giftAllowance: Record<string, GiftSettings['allow']>;
+
+  /** POST /gifts/buy-coins */
+  buyCoins: (coins: number) => void;
+  /** POST /threads/:id/gift or /live/:id/gift or /post/:id/gift */
+  sendGift: (input: {
+    item: GiftItem;
+    senderId: string;
+    receiverId: string;
+    message: string;
+    threadId?: string;
+    liveId?: string;
+    postId?: string;
+  }) => Gift | null;
+  /** POST /gift/:id/accept */
+  acceptGift: (giftId: string) => void;
+  /** Sends the thank-you message without changing the status. */
+  thankGift: (giftId: string) => void;
+  /** POST /gift/:id/claim — a live or post gift lands in your collection. */
+  claimGift: (giftId: string) => void;
+  /** Expire old gifts and refund the sender. */
+  expireGifts: () => void;
+  /** Withdraw creator earnings as USD. */
+  withdraw: (coins: number) => void;
+  setSetting: <K extends keyof GiftSettings>(key: K, value: GiftSettings[K]) => void;
+  reset: () => void;
+};
+
+export const useGiftStore = create<GiftState>((set, get) => ({
+  gifts: DEMO_GIFTS,
+  balance: 120,
+  earned: 500,
+  spent: 380,
+  settings: DEFAULT_SETTINGS,
+  giftAllowance: { lina_bakes: 'nobody' },
+
+  buyCoins: (coins) => set((state) => ({ balance: state.balance + coins })),
+
+  sendGift: ({ item, senderId, receiverId, message, threadId, liveId, postId }) => {
+    if (get().balance < item.priceCoins) return null;
+    const gift: Gift = {
+      id: uid('gift'),
+      itemId: item.id,
+      name: item.name,
+      emoji: item.emoji,
+      priceCoins: item.priceCoins,
+      senderId,
+      senderUsername: senderId,
+      receiverId,
+      threadId,
+      liveId,
+      postId,
+      message: message.trim(),
+      createdAt: new Date().toISOString(),
+      status: liveId || postId ? 'accepted' : 'sent',
+      isPremium: item.isPremium,
+    };
+    const hostCoins = liveId ? Math.floor(item.priceCoins * HOST_SHARE) : 0;
+    set((state) => ({
+      gifts: [gift, ...state.gifts],
+      balance: state.balance - item.priceCoins,
+      spent: state.spent + item.priceCoins,
+      // A live host earns their share at once.
+      earned: state.earned + hostCoins,
+    }));
+    return gift;
+  },
+
+  acceptGift: (giftId) =>
+    set((state) => ({
+      gifts: state.gifts.map((gift) => (gift.id === giftId ? { ...gift, status: 'accepted' } : gift)),
+      earned: state.earned + (state.gifts.find((gift) => gift.id === giftId)?.priceCoins ?? 0),
+    })),
+
+  thankGift: (giftId) =>
+    set((state) => ({
+      gifts: state.gifts.map((gift) =>
+        gift.id === giftId ? { ...gift, thanked: true } as Gift : gift
+      ),
+    })),
+
+  claimGift: (giftId) =>
+    set((state) => ({
+      gifts: state.gifts.map((gift) =>
+        gift.id === giftId ? { ...gift, status: 'claimed' } : gift
+      ),
+    })),
+
+  expireGifts: () =>
+    set((state) => {
+      let refund = 0;
+      const gifts = state.gifts.map((gift) => {
+        if (gift.status !== 'sent') return gift;
+        if (Date.now() - new Date(gift.createdAt).getTime() < GIFT_EXPIRY_MS) return gift;
+        if (gift.senderId === 'alex_travels') refund += gift.priceCoins;
+        return { ...gift, status: 'expired' as const };
+      });
+      return { gifts, balance: state.balance + refund };
+    }),
+
+  withdraw: (coins) =>
+    set((state) => ({
+      balance: state.balance - coins,
+      earned: Math.max(0, state.earned - coins),
+    })),
+
+  setSetting: (key, value) => set((state) => ({ settings: { ...state.settings, [key]: value } })),
+
+  reset: () =>
+    set({ gifts: DEMO_GIFTS, balance: 120, earned: 500, spent: 380, settings: DEFAULT_SETTINGS }),
+}));
+
+/* AsyncStorage persistence                                                   */
+
+type Persisted = Pick<GiftState, 'gifts' | 'balance' | 'earned' | 'spent' | 'settings'>;
+
+function persistedFields(state: GiftState): Persisted {
+  return {
+    gifts: state.gifts,
+    balance: state.balance,
+    earned: state.earned,
+    spent: state.spent,
+    settings: state.settings,
+  };
+}
+
+export async function hydrateGiftStore(): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem('instaclone.gifts.v1');
+    if (!raw) return;
+    const saved = JSON.parse(raw) as Partial<Persisted>;
+    useGiftStore.setState({
+      gifts: saved.gifts ?? DEMO_GIFTS,
+      balance: saved.balance ?? 120,
+      earned: saved.earned ?? 500,
+      spent: saved.spent ?? 380,
+      settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
+    });
+  } catch {
+    // A bad record starts fresh.
+  }
+}
+
+useGiftStore.subscribe((state) => {
+  AsyncStorage.setItem('instaclone.gifts.v1', JSON.stringify(persistedFields(state))).catch(() => {});
+});
+
+void hydrateGiftStore();
+
+/** The gift shop item a stored gift came from. */
+export function giftItemOf(gift: Gift): GiftItem {
+  return { ...itemById(gift.itemId), name: gift.name, emoji: gift.emoji, priceCoins: gift.priceCoins };
+}

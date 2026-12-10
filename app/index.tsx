@@ -34,8 +34,9 @@ import {
   fetchSessionUser,
 } from '@/lib/api';
 import { FACEBOOK_APP_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
-import { disabledInfoFromError, isAccountDisabledError } from '@/lib/disabledApi';
-import { useDisabledStore } from '@/store/disabledStore';
+import { isAccountDisabledError } from '@/lib/disabledApi';
+import { suspendedInfoFromError } from '@/lib/suspendedApi';
+import { useSuspendedStore } from '@/store/suspendedStore';
 import { restoreDeletedAccountSession } from '@/lib/deletedActions';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -107,14 +108,14 @@ export default function App() {
   }, [cancelDeletionMode, reactivateMode]);
 
   /**
-   * A 403 from sign-in or session restore opens the full-screen disabled page.
+   * A 403 from sign-in or session restore opens the full-screen suspended page.
    * The root guard would also catch it, but routing here removes the login form
    * at once instead of leaving it under a cover.
    */
   const openDisabledPage = (err: unknown, handle: string): boolean => {
     if (!isAccountDisabledError(err)) return false;
-    useDisabledStore.getState().setDisabled(disabledInfoFromError(err, handle));
-    router.replace('/account/disabled');
+    useSuspendedStore.getState().setSuspended(suspendedInfoFromError(err, handle));
+    router.replace('/account/suspended' as never);
     return true;
   };
 
@@ -383,6 +384,9 @@ export default function App() {
         setError(t.login.linkVerifyNeeded);
       } else if (err instanceof ApiError && err.code === 'email_mismatch') {
         setError(t.login.linkEmailMismatch);
+      } else if (err instanceof ApiError && err.code === 'already_registered') {
+        // This sign-in already owns a profile row; /api/me will find it now.
+        router.replace('/home');
       } else if (err instanceof ApiError && (err.code ?? '').includes('already_')) {
         setError(t.login.linkAlready);
       } else if (err instanceof ApiError && err.status === 404) {

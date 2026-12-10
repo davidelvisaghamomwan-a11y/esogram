@@ -13,6 +13,8 @@ type StoryTrayProps = {
   onAddStory: () => void;
   /** The signed-in avatar, shown in the "Your story" ring. */
   yourAvatar?: MediaSource;
+  /** True when any live story of yours uses the Close Friends audience. */
+  yourCloseFriendsStory?: boolean;
 };
 
 export function StoryTray({
@@ -22,11 +24,13 @@ export function StoryTray({
   onLongPressStory,
   onAddStory,
   yourAvatar,
+  yourCloseFriendsStory = false,
 }: StoryTrayProps) {
   const theme = useTheme();
   const { width, gutter, small } = useLayout();
   const { storySize } = useResponsive();
   const mine = stories.find((story) => story.isMine);
+  const mineIsClose = yourCloseFriendsStory || mine?.audience === 'close_friends';
   const others = stories.filter((story) => !story.isMine);
 
   // Tile and avatar follow the screen width: 5 fit on a phone, 6-7 on a tablet.
@@ -49,6 +53,19 @@ export function StoryTray({
         accessibilityRole="button"
         accessibilityLabel={yourStoryLabel}>
         <View style={[styles.ringWrap, { width: tile, height: tile }]}>
+          {mineIsClose ? (
+            <View
+              style={[
+                styles.ring,
+                {
+                  width: avatar + 6,
+                  height: avatar + 6,
+                  borderRadius: (avatar + 6) / 2,
+                  borderColor: theme.closeFriend,
+                },
+              ]}
+            />
+          ) : null}
           <Avatar source={mine?.author.avatar ?? yourAvatar} name={yourStoryLabel} size={avatar} />
           <View
             style={[
@@ -63,7 +80,9 @@ export function StoryTray({
         </Text>
       </TouchableOpacity>
 
-      {others.map((story) => (
+      {others.map((story) => {
+        const closeFriendsStory = story.audience === 'close_friends';
+        return (
         <TouchableOpacity
           key={story.id}
           style={[styles.item, { width: tile }]}
@@ -80,13 +99,28 @@ export function StoryTray({
                   width: avatar + 6,
                   height: avatar + 6,
                   borderRadius: (avatar + 6) / 2,
-                  // Unseen stories get the Instagram gradient ring. Four border
-                  // sides in four warm colours read as a gradient at 2px, with
-                  // no extra dependency; seen stories drop to a grey ring.
-                  borderTopColor: story.seen ? theme.border : '#F9CE34',
-                  borderRightColor: story.seen ? theme.border : '#EE2A7B',
-                  borderBottomColor: story.seen ? theme.border : '#6228D7',
-                  borderLeftColor: story.seen ? theme.border : '#EE2A7B',
+                  // Close Friends stories keep a solid green ring. Other unseen
+                  // stories get the four-colour gradient; seen stories grey.
+                  borderTopColor: closeFriendsStory
+                    ? theme.closeFriend
+                    : story.seen
+                      ? theme.border
+                      : '#F9CE34',
+                  borderRightColor: closeFriendsStory
+                    ? theme.closeFriend
+                    : story.seen
+                      ? theme.border
+                      : '#EE2A7B',
+                  borderBottomColor: closeFriendsStory
+                    ? theme.closeFriend
+                    : story.seen
+                      ? theme.border
+                      : '#6228D7',
+                  borderLeftColor: closeFriendsStory
+                    ? theme.closeFriend
+                    : story.seen
+                      ? theme.border
+                      : '#EE2A7B',
                 },
               ]}
             />
@@ -96,7 +130,8 @@ export function StoryTray({
             {story.author.username}
           </Text>
         </TouchableOpacity>
-      ))}
+        );
+      })}
     </ScrollView>
   );
 }

@@ -117,6 +117,7 @@ export type StoryDraft = {
 export type StorySettings = {
   /** People who never see a story. */
   hideFrom: string[];
+  /** @deprecated Membership lives in settingsStore.closeFriends. */
   closeFriends: string[];
   replies: 'everyone' | 'followers' | 'off';
   allowSharing: boolean;
@@ -129,7 +130,8 @@ export type StorySettings = {
 
 export const DEFAULT_STORY_SETTINGS: StorySettings = {
   hideFrom: [],
-  closeFriends: ['lina_bakes', 'maya.films'],
+  // Kept for already-saved blobs; nothing reads it for membership any more.
+  closeFriends: [],
   replies: 'everyone',
   allowSharing: true,
   saveToArchive: true,

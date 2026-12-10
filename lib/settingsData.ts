@@ -90,6 +90,22 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'private public followers requests',
       },
       {
+        key: 'follow',
+        title: 'Follow and followers',
+        subtitle: 'Requests, suggestions and follower labels',
+        icon: 'people-outline',
+        path: '/settings/follow',
+        keywords: 'followers following requests remove suggested follows you',
+      },
+      {
+        key: 'suggested',
+        title: 'Suggested accounts',
+        subtitle: 'Discover People, Feed, profile, contacts and location',
+        icon: 'sparkles-outline',
+        path: '/settings/suggested',
+        keywords: 'suggested discover people suggestions dismiss contacts location feed profile',
+      },
+      {
         key: 'close-friends',
         title: 'Close friends',
         subtitle: 'Share stories with a smaller list',

@@ -36,9 +36,16 @@ export function routeForNotification(notification: AppNotification): string {
       return notification.reelId ? `/reel/${notification.reelId}` : '/notifications';
 
     case 'follow':
+      // A new follower opens the person, not the request queue.
+      return username ? `/profile/${username}` : '/notifications';
+
     case 'follow_request':
       // A request is a decision: open the queue, where Confirm and Delete are.
       return '/notifications/follow-requests';
+
+    case 'follow_accepted':
+      // "Your request was accepted" opens the account that accepted it.
+      return username ? `/profile/${username}` : '/notifications';
 
     case 'suggested':
     case 'birthday':

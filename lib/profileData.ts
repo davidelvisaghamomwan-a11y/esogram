@@ -41,6 +41,8 @@ export type PostComment = {
   createdAt: string;
 };
 
+export type PostAudience = 'everyone' | 'close_friends';
+
 export type ProfilePost = {
   id: string;
   username: string;
@@ -52,6 +54,8 @@ export type ProfilePost = {
   tagged: string[];
   likes: number;
   createdAt: string;
+  /** Missing means everyone, which keeps older rows valid. */
+  audience?: PostAudience;
 };
 
 export type ProfileReel = {
@@ -252,7 +256,7 @@ export const DEMO_USERS: Record<string, ProfileUser> = {
 export const DEMO_FOLLOWING: Record<string, string[]> = {
   alex_travels: ['jordan_hikes', 'maya.films', 'lina_bakes'],
   jordan_hikes: ['alex_travels', 'maya.films', 'theo_wanders'],
-  'maya.films': ['alex_travels', 'nora_shoots'],
+  'maya.films': ['alex_travels', 'lina_bakes', 'nora_shoots'],
   theo_wanders: ['jordan_hikes'],
   lina_bakes: ['alex_travels', 'jordan_hikes', 'kai_eats'],
   sam_surfs: ['alex_travels', 'jordan_hikes'],
@@ -381,6 +385,8 @@ export const DEMO_POSTS: ProfilePost[] = [
     tagged: ['alex_travels'],
     likes: 431,
     createdAt: '2026-11-30T17:55:00.000Z',
+    // Only accounts on maya.films's Close Friends list see this post.
+    audience: 'close_friends',
   },
   {
     id: '401',
@@ -393,6 +399,19 @@ export const DEMO_POSTS: ProfilePost[] = [
     tagged: [],
     likes: 389,
     createdAt: '2026-12-04T10:12:00.000Z',
+  },
+  {
+    id: '403',
+    username: 'lina_bakes',
+    image: photo('lina-buns'),
+    caption: 'A small test batch, only for the people I trust. #baking #closefriends',
+    locationId: 'lisbon',
+    locationName: 'Lisbon, Portugal',
+    hashtags: ['baking', 'closefriends'],
+    tagged: [],
+    likes: 54,
+    createdAt: '2026-12-09T09:40:00.000Z',
+    audience: 'close_friends',
   },
   {
     id: '402',

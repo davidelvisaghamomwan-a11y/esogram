@@ -31,6 +31,7 @@ import { Platform } from 'react-native';
 import { getRealtimeSocket } from '@/lib/dm/realtime';
 import type { Story } from '@/lib/storyData';
 import { useNotificationStore } from '@/store/notificationStore';
+import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useStoryViewersStore } from '@/store/storyViewersStore';
@@ -76,7 +77,35 @@ export function startStoryRealtime(): () => void {
     // The server may send the row itself or wrap it in `{ story }`.
     const story = (payload as { story?: Story }).story ?? (payload as Story);
     if (!story?.id || !story.username) return;
+    const me = useProfileStore.getState().me;
+    const ownerIsMe = story.username === me;
+    /*
+     * A Close Friends story reaches only that owner's list. The server should
+     * never send it to anyone else, and the device refuses it as well.
+     */
+    if (
+      story.audience === 'close_friends' &&
+      !ownerIsMe &&
+      !canSeeCloseFriendsContent(story.username, me)
+    ) {
+      return;
+    }
     useStoryStore.getState().receiveStory(story);
+    if (story.audience === 'close_friends' && !ownerIsMe) {
+      // The green-ring story gets one row; its route is the story itself.
+      useNotificationStore.getState().receive({
+        id: `close-story-${story.id}`,
+        kind: 'system',
+        actor: story.username,
+        text: 'shared a Close Friends story',
+        at: story.createdAt,
+        read: false,
+        storyId: story.id,
+        storyUser: story.username,
+        thumbnail: story.image,
+        systemTarget: `/story/${encodeURIComponent(story.id)}`,
+      });
+    }
   };
 
   /** `new_viewer` + legacy `new_view`: one row, one count, one toast. */

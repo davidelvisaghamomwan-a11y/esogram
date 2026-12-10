@@ -29,11 +29,49 @@ paths for the cold-start and warm-start listeners in `app/_layout.tsx`.
 
 | Link | Screen |
 | --- | --- |
-| `/direct/inbox` | threads, notes, requests banner, search, settings |
+| `/direct/inbox` | Pinned (max 3), normal inbox, Archived row, notes, requests tab |
+| `/direct/pinned` | pin / unpin every chat, the 3-chat cap |
+| `/direct/archived` | archived chats, Keep archived toggle |
+| `/direct/archived/t/:threadId` | a chat opened from Archived, with its banner |
+| `/direct/muted` | muted chats, still in the inbox |
+| `/direct/t/:threadId/theme` | the 10 chat themes, full-screen preview, Apply for both people |
+| `/direct/t/:threadId/wallpaper` | preset and custom wallpapers, blur / opacity / brightness |
+| `/direct/t/:threadId/emoji` | the quick reaction a double-tap sends |
+| `/direct/theme`, `/direct/wallpaper`, `/direct/emoji` | the same three screens on your latest chat |
+| `/direct/t/:threadId/voice/:messageId` | one voice message, full screen: waveform, speed, transcription |
+| `/direct/t/:threadId/voice/record` | opens the chat and starts a recording |
+| `/direct/voice/history` | every voice message, grouped by day, searchable by transcription |
+| `/settings/voice` | who can send, auto-transcribe, quality, auto-play, storage |
+| `/direct/t/:threadId/stickers` | opens the picker on Stickers |
+| `/direct/t/:threadId/gifs` | opens the picker on GIFs |
+| `/direct/t/:threadId/emojis` | opens the picker on Emojis |
+| `/direct/t/:threadId/avatars` | opens the picker on Avatars |
+| `/direct/stickers/pack/:packId` | one sticker pack: Add pack, every sticker |
+| `/direct/stickers/packs` | add or remove packs |
+| `/direct/t/:threadId/poll/:pollId` | poll detail: results, voters, close, share |
+| `/direct/t/:threadId/poll/create` | create a poll: 2–4 options, duration, multiple votes |
+| `/direct/t/:threadId/question/:questionId` | answers, likes, answer field |
+| `/direct/t/:threadId/question/create` | ask a question |
+| `/direct/t/:threadId/quiz/:quizId` | quiz result and leaderboard |
+| `/direct/t/:threadId/quiz/create` | create a quiz: correct option and time limit |
+| `/direct/t/:threadId/gift/send` | gift picker, message (100), send for the coin price |
+| `/direct/t/:threadId/gift/:giftId` | one gift, full screen: unwrap, Accept, Thank you |
+| `/gift/shop` | balance, category tabs, 3-column grid, preview, coin packs |
+| `/gift/history` | Sent / Received / Claimed, balance, earned, spent, buy, withdraw |
+| `/live/:liveId/gift` | live picker, instant send, float-up, top gifters |
+| `/post/:postId/gift` | gift a post or reel, “Gifted by Alex 🌹” |
+| `/settings/gift` | allow gifts, badge, notifications, coins, blocked gifters |
+| `/settings/stickers` | picker tabs, auto-play, recent, packs |
+| `/settings/avatar/create` | avatar creator |
+| `/settings/chats` | pin/archive/mute settings and the three clear actions |
 | `/direct/search` | recent searches, people, conversations, message hits |
 | `/direct/new` | pick one person, or several for a group |
-| `/direct/requests` | requests and hidden requests |
-| `/direct/requests/:threadId` | one request, accept / delete / block |
+| `/direct/requests` | requests: All Requests / Spam / Hidden tabs, hidden row |
+| `/direct/requests/spam` | spam-filtered requests, with the reason on each row |
+| `/direct/requests/hidden` | requests you hid; unhide or delete |
+| `/direct/requests/blocked` | forwards to `/settings/blocked` |
+| `/direct/requests/:threadId` | one request, accept / decline / block, blurred spam media |
+| `/settings/message-requests` | who can message you, spam filter, keywords, clear all |
 | `/direct/group/create` | group name, photo, members |
 | `/direct/settings` | message controls, requests, privacy, media, hidden words |
 | `/direct/t/:threadId` | the chat |

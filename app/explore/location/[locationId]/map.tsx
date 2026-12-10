@@ -14,14 +14,26 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeLocationMap } from '@/components/location/NativeMap';
-import { locationById, postCountLabel, locationPostCount } from '@/lib/exploreData';
+import {
+  locationById,
+  postCountLabel,
+  locationPostCount,
+  resolveLocationId,
+} from '@/lib/exploreData';
 import { useLocationStore } from '@/store/locationStore';
 import { useExploreStore } from '@/store/exploreStore';
 import { go, goBack } from '@/utils/navigation';
 
 export default function LocationMapScreen() {
-  const params = useLocalSearchParams<{ locationId?: string }>();
-  const rawId = typeof params.locationId === 'string' ? params.locationId : 'lagos';
+  // /explore/location/:locationId/map and /explore/place/:placeId/map.
+  const params = useLocalSearchParams<{ locationId?: string; placeId?: string }>();
+  const rawId = resolveLocationId(
+    typeof params.locationId === 'string'
+      ? params.locationId
+      : typeof params.placeId === 'string'
+        ? params.placeId
+        : 'lagos'
+  );
   const fallback = locationById(rawId);
   const stored = useLocationStore((state) => state.locations[rawId.toLowerCase()]);
   const hydrate = useLocationStore((state) => state.hydrate);

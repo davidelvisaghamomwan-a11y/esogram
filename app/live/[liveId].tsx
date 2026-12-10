@@ -53,6 +53,7 @@ import {
   type Gift,
   type LiveComment,
 } from '@/lib/mockLive';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLiveStore } from '@/store/liveStore';
 import { useProfileStore } from '@/store/profileStore';
 import { go, goBack, goReplace } from '@/utils/navigation';
@@ -189,6 +190,7 @@ export default function LiveRoomScreen() {
   const recentComments = useMemo(() => comments.slice(-5), [comments]);
 
   const doubleTap = () => {
+    if (!guardRestrictedAction('like')) return;
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;
@@ -200,12 +202,14 @@ export default function LiveRoomScreen() {
   };
 
   const send = () => {
+    if (!guardRestrictedAction('comment')) return;
     const comment = addComment(draft);
     if (comment) setDraft('');
     push('❤️');
   };
 
   const sendHeart = () => {
+    if (!guardRestrictedAction('like')) return;
     void Haptics.selectionAsync().catch(() => {});
     push(Math.random() > 0.7 ? '💖' : '❤️');
   };
@@ -239,6 +243,7 @@ export default function LiveRoomScreen() {
 
   const shareAsReel = () => {
     if (!session || !ended) return;
+    if (!guardRestrictedAction('post')) return;
     const reelId = addReel(
       session.poster || `https://picsum.photos/seed/${session.id}/900/1600`,
       `${session.title} · Live replay`,
@@ -615,7 +620,7 @@ export default function LiveRoomScreen() {
               </Pressable>
             ) : (
               <Pressable
-                onPress={() => setGiftsOpen(true)}
+                onPress={() => go(`/live/${session.id}/gift`)}
                 style={styles.roundButton}
                 accessibilityRole="button"
                 accessibilityLabel="Send a gift">

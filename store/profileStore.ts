@@ -37,6 +37,7 @@ import {
   type SavedCollection,
   type StorySlide,
 } from '@/lib/profileData';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export type NotificationSettings = {
   likes: boolean;
@@ -94,7 +95,12 @@ export type ProfileState = {
   addPost: (
     image: string,
     caption: string,
-    meta?: { locationId?: string; locationName?: string; tagged?: string[] }
+    meta?: {
+      locationId?: string;
+      locationName?: string;
+      tagged?: string[];
+      audience?: 'everyone' | 'close_friends';
+    }
   ) => string;
   /** POST /reels — used by the create flow. */
   addReel: (
@@ -247,7 +253,8 @@ export const useProfileStore = create<ProfileState>()(
       },
 
       /** POST /follow/:username or DELETE /follow/:username. */
-      toggleFollow: (username) =>
+      toggleFollow: (username) => {
+        if (!guardRestrictedAction('follow')) return;
         set((state) => {
           if (username === state.me || !state.users[username]) return {};
           const current = state.following[state.me] ?? [];
@@ -255,7 +262,8 @@ export const useProfileStore = create<ProfileState>()(
             ? current.filter((item) => item !== username)
             : [...current, username];
           return { following: { ...state.following, [state.me]: next } };
-        }),
+        });
+      },
 
       removeFollower: (username) =>
         set((state) => ({
@@ -323,7 +331,8 @@ export const useProfileStore = create<ProfileState>()(
             : [postId, ...state.savedPostIds],
         })),
 
-      toggleLikePost: (postId) =>
+      toggleLikePost: (postId) => {
+        if (!guardRestrictedAction('like')) return;
         set((state) => ({
           likedPosts: { ...state.likedPosts, [postId]: !state.likedPosts[postId] },
           posts: state.posts.map((post) =>
@@ -331,20 +340,26 @@ export const useProfileStore = create<ProfileState>()(
               ? { ...post, likes: Math.max(0, post.likes + (state.likedPosts[postId] ? -1 : 1)) }
               : post
           ),
-        })),
+        }));
+      },
 
-      toggleLikeReel: (reelId) =>
+      toggleLikeReel: (reelId) => {
+        if (!guardRestrictedAction('like')) return;
         set((state) => ({
           likedReels: { ...state.likedReels, [reelId]: !state.likedReels[reelId] },
-        })),
+        }));
+      },
 
-      toggleLikeStory: (storyId) =>
+      toggleLikeStory: (storyId) => {
+        if (!guardRestrictedAction('like')) return;
         set((state) => ({
           likedStories: { ...state.likedStories, [storyId]: !state.likedStories[storyId] },
-        })),
+        }));
+      },
 
       /** POST /posts/:id/comments */
-      addComment: (postId, text) =>
+      addComment: (postId, text) => {
+        if (!guardRestrictedAction('comment')) return;
         set((state) => {
           const body = text.trim();
           if (!body) return {};
@@ -357,9 +372,11 @@ export const useProfileStore = create<ProfileState>()(
           return {
             comments: { ...state.comments, [postId]: [...(state.comments[postId] ?? []), comment] },
           };
-        }),
+        });
+      },
 
       addPost: (image, caption, meta) => {
+        if (!guardRestrictedAction('post')) return '';
         const id = `${Date.now()}`;
         set((state) => ({
           posts: [
@@ -374,6 +391,7 @@ export const useProfileStore = create<ProfileState>()(
               tagged: meta?.tagged ?? [],
               likes: 0,
               createdAt: new Date().toISOString(),
+              audience: meta?.audience ?? 'everyone',
             },
             ...state.posts,
           ],
@@ -382,6 +400,7 @@ export const useProfileStore = create<ProfileState>()(
       },
 
       addReel: (image, caption, meta) => {
+        if (!guardRestrictedAction('post')) return '';
         const id = `${Date.now()}`;
         set((state) => ({
           reels: [

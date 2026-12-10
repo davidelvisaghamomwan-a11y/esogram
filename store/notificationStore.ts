@@ -302,7 +302,9 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const already = (profile.following[profile.me] ?? []).includes(username);
     if (!already) profile.toggleFollow(username);
     const related = get().notifications.filter(
-      (row) => row.actor === username && (row.kind === 'follow' || row.kind === 'suggested')
+      (row) =>
+        (row.actor === username || row.suggestedUser === username) &&
+        (row.kind === 'follow' || row.kind === 'suggested')
     );
     for (const row of related) get().markAsRead(row.id);
     set({

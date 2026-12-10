@@ -27,13 +27,20 @@ export type DeepLinkRoute =
   | 'profile'
   | 'profile/edit'
   | 'profile/followers'
+  | 'profile/followers/search'
   | 'profile/following'
+  | 'profile/following/search'
+  | 'profile/following/categories'
+  | 'profile/mutual'
+  | 'profile/close-friends'
   | 'profile/highlight'
   | 'profile/saved'
   | 'profile/saved/collection'
   | 'profile/archive'
   | 'profile/links'
   | 'profile/blocked'
+  | 'profile/block'
+  | 'profile/mute'
   | 'post'
   | 'post/comments'
   | 'post/likes'
@@ -46,6 +53,7 @@ export type DeepLinkRoute =
   | 'create'
   | 'feed/saved'
   | 'story'
+  | 'story/close-friends'
   | 'reels'
   | 'reels/saved'
   | 'reels/effects'
@@ -69,6 +77,10 @@ export type DeepLinkRoute =
   | 'settings/help'
   | 'settings/safety'
   | 'settings/blocked'
+  | 'settings/muted'
+  | 'settings/muted/stories'
+  | 'settings/muted/posts'
+  | 'settings/muted/messages'
   | 'settings/privacy/blocked'
   | 'settings/appeal'
   | 'settings/verified'
@@ -80,10 +92,20 @@ export type DeepLinkRoute =
   | 'location'
   | 'explore'
   | 'explore/search'
+  | 'explore/search/people'
+  | 'explore/search/tags'
+  | 'explore/search/places'
+  | 'explore/search/audio'
+  | 'explore/tag'
+  | 'explore/place'
   | 'explore/search-results'
   | 'explore/category'
   | 'explore/trending'
   | 'explore/people'
+  | 'suggested'
+  | 'suggested/feed'
+  | 'suggested/profile'
+  | 'suggested/all'
   | 'notifications'
   | 'notifications/follow-requests'
   | 'notifications/detail'
@@ -91,6 +113,17 @@ export type DeepLinkRoute =
   | 'create'
   | 'login'
   | 'signup'
+  | 'suspended'
+  | 'suspended/appeal'
+  | 'suspended/status'
+  | 'suspended/learn'
+  | 'restricted'
+  | 'restricted/learn'
+  | 'settings/account-status'
+  | 'settings/follow'
+  | 'settings/suggested'
+  | 'settings/close-friends'
+  | 'settings/close-friends/add'
   | 'disabled'
   | 'disabled/appeal'
   | 'disabled/status'
@@ -102,15 +135,56 @@ export type DeepLinkRoute =
   | 'dm/thread'
   | 'dm/thread/info'
   | 'dm/thread/media'
+  | 'dm/thread/theme'
+  | 'dm/thread/voice'
+  | 'dm/thread/gift'
+  | 'dm/thread/gift-send'
+  | 'dm/gift-shop'
+  | 'dm/gift-history'
+  | 'live/gift'
+  | 'post/gift'
+  | 'settings/gift'
+  | 'dm/thread/poll'
+  | 'dm/thread/poll-create'
+  | 'dm/thread/question'
+  | 'dm/thread/question-create'
+  | 'dm/thread/quiz'
+  | 'dm/thread/quiz-create'
+  | 'dm/thread/stickers'
+  | 'dm/thread/gifs'
+  | 'dm/thread/emojis'
+  | 'dm/thread/avatars'
+  | 'dm/sticker-pack'
+  | 'dm/sticker-packs'
+  | 'settings/stickers'
+  | 'settings/avatar/create'
+  | 'dm/thread/voice-record'
+  | 'dm/voice/history'
+  | 'settings/voice'
+  | 'dm/thread/wallpaper'
+  | 'dm/thread/emoji'
+  | 'dm/theme'
+  | 'dm/wallpaper'
+  | 'dm/emoji'
   | 'dm/thread/call'
   | 'dm/thread/group-call'
   | 'dm/call/incoming'
   | 'dm/call/history'
   | 'dm/user'
   | 'dm/new'
+  | 'dm/archived'
+  | 'dm/archived/thread'
+  | 'dm/muted'
+  | 'dm/pinned'
+  | 'dm/forward'
   | 'dm/search'
   | 'dm/requests'
+  | 'dm/requests/spam'
+  | 'dm/requests/hidden'
+  | 'dm/requests/blocked'
   | 'dm/request'
+  | 'settings/message-requests'
+  | 'settings/chats'
   | 'dm/group/create'
   | 'dm/settings'
   | 'dm/blocked'
@@ -228,7 +302,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
 
   if (parts[0] === 'report' && parts[1] && parts[2]) {
     const type = parts[1];
-    if (['post', 'user', 'comment', 'reel', 'story'].includes(type)) {
+    if (['post', 'user', 'comment', 'reel', 'story', 'hashtag'].includes(type)) {
       return {
         route: 'report',
         path: withQuery(`/report/${type}/${encodeURIComponent(parts[2])}`),
@@ -304,6 +378,79 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
 
   if (parts[0] === 'settings') {
     if (parts.length === 1) return { route: 'settings', path: '/settings', params };
+    if (parts[1] === 'account-status') {
+      return {
+        route: 'settings/account-status',
+        path: withQuery('/settings/account-status'),
+        params,
+      };
+    }
+    /*
+     * Close Friends settings:
+     *   /settings/close-friends       app/settings/close-friends.tsx
+     *   /settings/close-friends/add   app/settings/close-friends/add.tsx
+     *   instaclone://settings/close-friends
+     *   https://instaclone.app/settings/close-friends
+     */
+    if (parts[1] === 'close-friends') {
+      if (parts[2] === 'add') {
+        return {
+          route: 'settings/close-friends/add',
+          path: '/settings/close-friends/add',
+          params,
+        };
+      }
+      return { route: 'settings/close-friends', path: '/settings/close-friends', params };
+    }
+    if (parts[1] === 'follow') {
+      return { route: 'settings/follow', path: '/settings/follow', params };
+    }
+    /*
+     * Message request settings:
+     *   /settings/message-requests   app/settings/message-requests.tsx
+     *   instaclone://settings/message-requests
+     */
+    if (parts[1] === 'message-requests') {
+      return { route: 'settings/message-requests', path: '/settings/message-requests', params };
+    }
+    /*
+     * Chat organisation:
+     *   /settings/chats   app/settings/chats.tsx
+     *   instaclone://settings/chats
+     */
+    if (parts[1] === 'chats') {
+      return { route: 'settings/chats', path: '/settings/chats', params };
+    }
+    /*
+     * Voice settings:
+     *   /settings/voice   app/settings/voice.tsx
+     *   instaclone://settings/voice
+     */
+    if (parts[1] === 'voice') {
+      return { route: 'settings/voice', path: '/settings/voice', params };
+    }
+    /*
+     * Stickers and the avatar creator:
+     *   /settings/stickers       app/settings/stickers.tsx
+     *   /settings/avatar/create  app/settings/avatar/create.tsx
+     */
+    /*
+     * Gift settings:
+     *   /settings/gift   app/settings/gift.tsx
+     *   instaclone://settings/gift
+     */
+    if (parts[1] === 'gift') {
+      return { route: 'settings/gift', path: '/settings/gift', params };
+    }
+    if (parts[1] === 'stickers') {
+      return { route: 'settings/stickers', path: '/settings/stickers', params };
+    }
+    if (parts[1] === 'avatar' && parts[2] === 'create') {
+      return { route: 'settings/avatar/create', path: '/settings/avatar/create', params };
+    }
+    if (parts[1] === 'suggested') {
+      return { route: 'settings/suggested', path: '/settings/suggested', params };
+    }
 
     /*
      * Safety pages parse as their own routes so a link knows where it lands:
@@ -329,6 +476,25 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     }
     if (parts[1] === 'help') return { route: 'settings/help', path: '/settings/help', params };
     if (parts[1] === 'safety') return { route: 'settings/safety', path: '/settings/safety', params };
+    /*
+     * Muted accounts and its three sub-lists:
+     *   /settings/muted            app/settings/muted.tsx
+     *   /settings/muted/stories    app/settings/muted/stories.tsx
+     *   /settings/muted/posts      app/settings/muted/posts.tsx
+     *   /settings/muted/messages   app/settings/muted/messages.tsx
+     */
+    if (parts[1] === 'muted') {
+      if (parts[2] === 'stories') {
+        return { route: 'settings/muted/stories', path: '/settings/muted/stories', params };
+      }
+      if (parts[2] === 'posts') {
+        return { route: 'settings/muted/posts', path: '/settings/muted/posts', params };
+      }
+      if (parts[2] === 'messages') {
+        return { route: 'settings/muted/messages', path: '/settings/muted/messages', params };
+      }
+      return { route: 'settings/muted', path: '/settings/muted', params };
+    }
     if (parts[1] === 'blocked') return { route: 'settings/blocked', path: '/settings/blocked', params };
     if (parts[1] === 'appeal') return { route: 'settings/appeal', path: '/settings/appeal', params };
     /*
@@ -390,12 +556,28 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (parts[1] === 'saved') {
       return { route: 'feed/saved', path: '/feed/saved', params };
     }
+    /*
+     * Suggested in Feed:
+     *   /feed/suggested    app/feed/suggested.tsx
+     *   instaclone://feed/suggested
+     */
+    if (parts[1] === 'suggested') {
+      return { route: 'suggested/feed', path: '/feed/suggested', params };
+    }
     return { route: 'feed', path: '/home', params };
   }
 
   if (parts[0] === 'post' && parts[1]) {
     const postId = parts[1];
     const sub = parts[2];
+    /* Gifts under a post: instaclone://post/123/gift -> app/post/[postId]/gift.tsx */
+    if (sub === 'gift') {
+      return {
+        route: 'post/gift',
+        path: withQuery(`/post/${encodeURIComponent(postId)}/gift`),
+        params: { ...params, postId },
+      };
+    }
     /*
      * Comments under a post:
      *
@@ -646,6 +828,34 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'explore', path: withQuery('/explore'), params };
     }
     if (parts[1] === 'search') {
+      /*
+       * The four tab pages are real routes, so they are checked before the
+       * generic query path. A search for the word "places" now opens the
+       * Places tab instead of a result page with that word.
+       *
+       *   /explore/search/people   app/explore/search/people.tsx
+       *   /explore/search/tags     app/explore/search/tags.tsx
+       *   /explore/search/places   app/explore/search/places.tsx
+       *   /explore/search/audio    app/explore/search/audio.tsx
+       */
+      const group = parts[2];
+      const groupRoute: DeepLinkRoute | null =
+        group === 'people'
+          ? 'explore/search/people'
+          : group === 'tags'
+            ? 'explore/search/tags'
+            : group === 'places'
+              ? 'explore/search/places'
+              : group === 'audio'
+                ? 'explore/search/audio'
+                : null;
+      if (groupRoute && group) {
+        return {
+          route: groupRoute,
+          path: withQuery(`/explore/search/${group}`),
+          params: { ...params, tab: group === 'people' ? 'accounts' : group },
+        };
+      }
       if (parts[2]) {
         return {
           route: 'explore/search-results',
@@ -654,6 +864,37 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         };
       }
       return { route: 'explore/search', path: withQuery('/explore/search'), params };
+    }
+    /*
+     * Hashtag page, short path:
+     *   /explore/tag/napoli    app/explore/tag/[tag].tsx
+     *   instaclone://explore/tag/napoli
+     */
+    if (parts[1] === 'tag' && parts[2]) {
+      return {
+        route: 'explore/tag',
+        path: withQuery(`/explore/tag/${parts[2]}`),
+        params: { ...params, tag: parts[2] },
+      };
+    }
+    /*
+     * Place page and its map:
+     *   /explore/place/:placeId        app/explore/place/[placeId]/index.tsx
+     *   /explore/place/:placeId/map    app/explore/place/[placeId]/map.tsx
+     */
+    if (parts[1] === 'place' && parts[2]) {
+      if (parts[3] === 'map') {
+        return {
+          route: 'explore/place',
+          path: withQuery(`/explore/place/${parts[2]}/map`),
+          params: { ...params, placeId: parts[2] },
+        };
+      }
+      return {
+        route: 'explore/place',
+        path: withQuery(`/explore/place/${parts[2]}`),
+        params: { ...params, placeId: parts[2] },
+      };
     }
     if (parts[1] === 'hashtag' && parts[2]) {
       return {
@@ -704,7 +945,10 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'explore/trending', path: withQuery('/explore/trending'), params };
     }
     if (parts[1] === 'people') {
-      return { route: 'explore/people', path: withQuery('/explore/people'), params };
+      if (parts[2] === 'all') {
+        return { route: 'suggested/all', path: '/explore/people/all', params };
+      }
+      return { route: 'suggested', path: withQuery('/explore/people'), params };
     }
   }
 
@@ -739,6 +983,15 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         params: { ...params, storyId: segment, username: segment },
       };
     }
+    /*
+     * Close Friends stories:
+     *   /story/close-friends   app/story/close-friends.tsx
+     *   instaclone://story/close-friends
+     * Checked before the generic handle, so "close-friends" never opens a profile.
+     */
+    if (segment === 'close-friends') {
+      return { route: 'story/close-friends', path: '/story/close-friends', params };
+    }
     if (segment === 'camera' || segment === 'editor' || segment === 'drafts' || segment === 'settings') {
       return {
         route: 'story',
@@ -762,6 +1015,31 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   // /story with no segment is a cold start on the camera, not a blank screen.
   if (parts[0] === 'story') {
     return { route: 'story', path: '/story/camera', params };
+  }
+
+  /*
+   * Suspended and restricted accounts. A suspension blocks all normal routes;
+   * a restriction leaves browsing on. Keep these before the legacy disabled
+   * block so /account/suspended never falls into that page.
+   */
+  if (parts[0] === 'account' && parts[1] === 'suspended') {
+    if (parts[2] === 'appeal') {
+      return { route: 'suspended/appeal', path: withQuery('/account/suspended/appeal'), params };
+    }
+    if (parts[2] === 'status') {
+      return { route: 'suspended/status', path: withQuery('/account/suspended/status'), params };
+    }
+    if (parts[2] === 'learn') {
+      return { route: 'suspended/learn', path: withQuery('/account/suspended/learn'), params };
+    }
+    return { route: 'suspended', path: withQuery('/account/suspended'), params };
+  }
+
+  if (parts[0] === 'account' && parts[1] === 'restricted') {
+    if (parts[2] === 'learn') {
+      return { route: 'restricted/learn', path: withQuery('/account/restricted/learn'), params };
+    }
+    return { route: 'restricted', path: withQuery('/account/restricted'), params };
   }
 
   /*
@@ -877,6 +1155,14 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'live', path: withQuery('/live/archive'), params };
     }
     const liveId = parts[1];
+    /* Gifts during a stream: instaclone://live/123/gift -> app/live/[liveId]/gift.tsx */
+    if (parts[2] === 'gift') {
+      return {
+        route: 'live/gift',
+        path: withQuery(`/live/${encodeURIComponent(liveId)}/gift`),
+        params: { ...params, liveId },
+      };
+    }
     if (parts[2] === 'comments' || parts[2] === 'gifts') {
       return {
         route: 'live',
@@ -900,6 +1186,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /direct/new                       app/direct/new.tsx
    *   /direct/requests                  app/direct/requests.tsx
    *   /direct/requests/:threadId        app/direct/requests/[threadId].tsx
+   *   /direct/forward/:messageId        app/direct/forward/[messageId].tsx
    *   /direct/group/create              app/direct/group/create.tsx
    *   /direct/settings                  app/direct/settings.tsx
    *   /direct/t/:threadId               app/direct/t/[threadId]/index.tsx
@@ -942,6 +1229,92 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'dm/new', path: withQuery('/direct/new'), params };
     }
     /*
+     * Organisation:
+     *   /direct/archived            app/direct/archived.tsx
+     *   /direct/archived/t/:id      app/direct/archived/t/[threadId].tsx
+     *   /direct/muted               app/direct/muted.tsx
+     *   /direct/pinned              app/direct/pinned.tsx
+     */
+    if (rest[0] === 'archived') {
+      if (rest[1] === 't' && rest[2]) {
+        return {
+          route: 'dm/archived/thread',
+          path: withQuery(`/direct/archived/t/${encodeURIComponent(rest[2])}`),
+          params: { ...params, threadId: rest[2] },
+        };
+      }
+      return { route: 'dm/archived', path: withQuery('/direct/archived'), params };
+    }
+    if (rest[0] === 'muted') {
+      return { route: 'dm/muted', path: withQuery('/direct/muted'), params };
+    }
+    if (rest[0] === 'pinned') {
+      return { route: 'dm/pinned', path: withQuery('/direct/pinned'), params };
+    }
+    /*
+     * Theme / wallpaper / emoji without a chat in the path. They open on your
+     * most recent chat:
+     *   /direct/theme      instaclone://direct/theme
+     *   /direct/wallpaper  instaclone://direct/wallpaper
+     *   /direct/emoji      instaclone://direct/emoji
+     */
+    /*
+     * Voice history:
+     *   /direct/voice/history   app/direct/voice/history.tsx
+     */
+    /*
+     * Sticker packs:
+     *   /direct/stickers/pack/:packId  app/direct/stickers/pack/[packId].tsx
+     *   /direct/stickers/packs         app/direct/stickers/packs.tsx
+     *   instaclone://direct/stickers/pack/456
+     */
+    /*
+     * The gift shop and history:
+     *   /gift/shop      app/gift/shop.tsx
+     *   /gift/history   app/gift/history.tsx
+     *   instaclone://gift/shop
+     */
+    if (rest[0] === 'gift' && rest[1] === 'shop') {
+      return { route: 'dm/gift-shop', path: '/gift/shop', params };
+    }
+    if (rest[0] === 'gift' && rest[1] === 'history') {
+      return { route: 'dm/gift-history', path: '/gift/history', params };
+    }
+    if (rest[0] === 'stickers' && rest[1] === 'pack' && rest[2]) {
+      return {
+        route: 'dm/sticker-pack',
+        path: `/direct/stickers/pack/${encodeURIComponent(rest[2])}`,
+        params: { ...params, packId: rest[2] },
+      };
+    }
+    if (rest[0] === 'stickers' && rest[1] === 'packs') {
+      return { route: 'dm/sticker-packs', path: '/direct/stickers/packs', params };
+    }
+    if (rest[0] === 'voice' && rest[1] === 'history') {
+      return { route: 'dm/voice/history', path: withQuery('/direct/voice/history'), params };
+    }
+    if (rest[0] === 'theme' && !rest[1]) {
+      return { route: 'dm/theme', path: withQuery('/direct/theme'), params };
+    }
+    if (rest[0] === 'wallpaper' && !rest[1]) {
+      return { route: 'dm/wallpaper', path: withQuery('/direct/wallpaper'), params };
+    }
+    if (rest[0] === 'emoji' && !rest[1]) {
+      return { route: 'dm/emoji', path: withQuery('/direct/emoji'), params };
+    }
+    /*
+     * Forward one message:
+     *   /direct/forward/:messageId   app/direct/forward/[messageId].tsx
+     *   instaclone://direct/forward/456
+     */
+    if (rest[0] === 'forward' && rest[1]) {
+      return {
+        route: 'dm/forward',
+        path: `/direct/forward/${encodeURIComponent(rest[1])}`,
+        params: { ...params, messageId: rest[1] },
+      };
+    }
+    /*
      * Blocked conversation:
      *   /direct/blocked/:username   app/direct/blocked/[username].tsx
      *   instaclone://direct/blocked/alex_travels
@@ -976,6 +1349,23 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'dm/group/create', path: withQuery('/direct/group/create'), params };
     }
     if (rest[0] === 'requests') {
+      /*
+       * The three pre-set views. They must come before the :threadId branch,
+       * or "spam" would be read as a thread id.
+       *
+       *   /direct/requests/spam      app/direct/requests/spam.tsx
+       *   /direct/requests/hidden    app/direct/requests/hidden.tsx
+       *   /direct/requests/blocked   app/direct/requests/blocked.tsx
+       */
+      if (rest[1] === 'spam') {
+        return { route: 'dm/requests/spam', path: withQuery('/direct/requests/spam'), params };
+      }
+      if (rest[1] === 'hidden') {
+        return { route: 'dm/requests/hidden', path: withQuery('/direct/requests/hidden'), params };
+      }
+      if (rest[1] === 'blocked') {
+        return { route: 'dm/requests/blocked', path: '/direct/requests/blocked', params };
+      }
       if (rest[1]) {
         return {
           route: 'dm/request',
@@ -993,6 +1383,128 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       }
       if (rest[2] === 'media') {
         return { route: 'dm/thread/media', path: withQuery(`${base}/media`), params: { ...params, threadId } };
+      }
+      /*
+       * Chat theme, wallpaper and quick reaction:
+       *   /direct/t/:id/theme      app/direct/t/[threadId]/theme.tsx
+       *   /direct/t/:id/wallpaper  app/direct/t/[threadId]/wallpaper.tsx
+       *   /direct/t/:id/emoji      app/direct/t/[threadId]/emoji.tsx
+       */
+      /*
+       * Voice messages:
+       *   /direct/t/:id/voice/:messageId  app/direct/t/[threadId]/voice/[messageId].tsx
+       *   /direct/t/:id/voice/record      app/direct/t/[threadId]/voice/record.tsx
+       */
+      /*
+       * The picker tabs as links. Each opens the chat with `?picker=`:
+       *   /direct/t/:id/stickers   app/direct/t/[threadId]/stickers.tsx
+       *   /direct/t/:id/gifs       app/direct/t/[threadId]/gifs.tsx
+       *   /direct/t/:id/emojis     app/direct/t/[threadId]/emojis.tsx
+       *   /direct/t/:id/avatars    app/direct/t/[threadId]/avatars.tsx
+       */
+      /*
+       * Polls, questions and quizzes:
+       *   /direct/t/:id/poll/:pollId          app/direct/t/[threadId]/poll/[pollId].tsx
+       *   /direct/t/:id/poll/create           app/direct/t/[threadId]/poll/create.tsx
+       *   /direct/t/:id/question/:questionId  app/direct/t/[threadId]/question/[questionId].tsx
+       *   /direct/t/:id/question/create       app/direct/t/[threadId]/question/create.tsx
+       *   /direct/t/:id/quiz/:quizId          app/direct/t/[threadId]/quiz/[quizId].tsx
+       *   /direct/t/:id/quiz/create           app/direct/t/[threadId]/quiz/create.tsx
+       */
+      /*
+       * Gifts in a chat:
+       *   /direct/t/:id/gift/:giftId  app/direct/t/[threadId]/gift/[giftId].tsx
+       *   /direct/t/:id/gift/send     app/direct/t/[threadId]/gift/send.tsx
+       */
+      if (rest[2] === 'gift' && rest[3] === 'send') {
+        return {
+          route: 'dm/thread/gift-send',
+          path: `${base}/gift/send`,
+          params: { ...params, threadId },
+        };
+      }
+      if (rest[2] === 'gift' && rest[3]) {
+        return {
+          route: 'dm/thread/gift',
+          path: `${base}/gift/${encodeURIComponent(rest[3])}`,
+          params: { ...params, threadId, giftId: rest[3] },
+        };
+      }
+      if (rest[2] === 'poll' && rest[3] === 'create') {
+        return {
+          route: 'dm/thread/poll-create',
+          path: `${base}/poll/create`,
+          params: { ...params, threadId },
+        };
+      }
+      if (rest[2] === 'poll' && rest[3]) {
+        return {
+          route: 'dm/thread/poll',
+          path: `${base}/poll/${encodeURIComponent(rest[3])}`,
+          params: { ...params, threadId, pollId: rest[3] },
+        };
+      }
+      if (rest[2] === 'question' && rest[3] === 'create') {
+        return {
+          route: 'dm/thread/question-create',
+          path: `${base}/question/create`,
+          params: { ...params, threadId },
+        };
+      }
+      if (rest[2] === 'question' && rest[3]) {
+        return {
+          route: 'dm/thread/question',
+          path: `${base}/question/${encodeURIComponent(rest[3])}`,
+          params: { ...params, threadId, questionId: rest[3] },
+        };
+      }
+      if (rest[2] === 'quiz' && rest[3] === 'create') {
+        return {
+          route: 'dm/thread/quiz-create',
+          path: `${base}/quiz/create`,
+          params: { ...params, threadId },
+        };
+      }
+      if (rest[2] === 'quiz' && rest[3]) {
+        return {
+          route: 'dm/thread/quiz',
+          path: `${base}/quiz/${encodeURIComponent(rest[3])}`,
+          params: { ...params, threadId, quizId: rest[3] },
+        };
+      }
+      if (rest[2] === 'stickers' || rest[2] === 'gifs' || rest[2] === 'emojis' || rest[2] === 'avatars') {
+        return {
+          route: `dm/thread/${rest[2]}` as DeepLinkRoute,
+          path: `${base}/${rest[2]}`,
+          params: { ...params, threadId },
+        };
+      }
+      if (rest[2] === 'voice' && rest[3] === 'record') {
+        return {
+          route: 'dm/thread/voice-record',
+          path: withQuery(`${base}/voice/record`),
+          params: { ...params, threadId },
+        };
+      }
+      if (rest[2] === 'voice' && rest[3]) {
+        return {
+          route: 'dm/thread/voice',
+          path: withQuery(`${base}/voice/${encodeURIComponent(rest[3])}`),
+          params: { ...params, threadId, messageId: rest[3] },
+        };
+      }
+      if (rest[2] === 'theme') {
+        return { route: 'dm/thread/theme', path: withQuery(`${base}/theme`), params: { ...params, threadId } };
+      }
+      if (rest[2] === 'wallpaper') {
+        return {
+          route: 'dm/thread/wallpaper',
+          path: withQuery(`${base}/wallpaper`),
+          params: { ...params, threadId },
+        };
+      }
+      if (rest[2] === 'emoji') {
+        return { route: 'dm/thread/emoji', path: withQuery(`${base}/emoji`), params: { ...params, threadId } };
       }
       if (rest[2] === 'call' && (rest[3] === 'audio' || rest[3] === 'video')) {
         return {
@@ -1066,10 +1578,65 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
      * Reached from the Blocked accounts row. The normal profile keeps showing
      * "User not found", so the block stays private to the owner.
      */
+    /*
+     * Mutual followers:
+     *   /profile/:username/mutual   app/profile/[username]/mutual.tsx
+     *   instaclone://profile/alex_travels/mutual
+     */
+    if (parts[2] === 'mutual') {
+      return {
+        route: 'profile/mutual',
+        path: `/profile/${encodeURIComponent(username)}/mutual`,
+        params: baseParams,
+      };
+    }
+    /*
+     * Profile Close Friends (owner only):
+     *   /profile/:username/close-friends   app/profile/[username]/close-friends.tsx
+     *   instaclone://profile/alex_travels/close-friends
+     */
+    if (parts[2] === 'close-friends') {
+      return {
+        route: 'profile/close-friends',
+        path: `/profile/${encodeURIComponent(username)}/close-friends`,
+        params: baseParams,
+      };
+    }
+    /*
+     * Suggested on a profile:
+     *   /profile/:username/suggested   app/profile/[username]/suggested.tsx
+     *   instaclone://profile/alex_travels/suggested
+     */
+    if (parts[2] === 'suggested') {
+      return {
+        route: 'suggested/profile',
+        path: `/profile/${encodeURIComponent(username)}/suggested`,
+        params: baseParams,
+      };
+    }
     if (parts[2] === 'blocked') {
       return {
         route: 'profile/blocked',
         path: `/profile/${encodeURIComponent(username)}/blocked`,
+        params: baseParams,
+      };
+    }
+    /*
+     * Block and mute action pages:
+     *   /profile/:username/block   app/profile/[username]/block.tsx
+     *   /profile/:username/mute    app/profile/[username]/mute.tsx
+     */
+    if (parts[2] === 'block') {
+      return {
+        route: 'profile/block',
+        path: `/profile/${encodeURIComponent(username)}/block`,
+        params: baseParams,
+      };
+    }
+    if (parts[2] === 'mute') {
+      return {
+        route: 'profile/mute',
+        path: `/profile/${encodeURIComponent(username)}/mute`,
         params: baseParams,
       };
     }
@@ -1090,10 +1657,39 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'profile/edit', path: `/profile/${username}/edit`, params: baseParams };
     }
     if (parts[2] === 'followers') {
-      return { route: 'profile/followers', path: `/profile/${username}/followers`, params: baseParams };
+      if (parts[3] === 'search') {
+        return {
+          route: 'profile/followers/search',
+          path: withQuery(`/profile/${encodeURIComponent(username)}/followers/search`),
+          params: baseParams,
+        };
+      }
+      return {
+        route: 'profile/followers',
+        path: `/profile/${encodeURIComponent(username)}/followers`,
+        params: baseParams,
+      };
     }
     if (parts[2] === 'following') {
-      return { route: 'profile/following', path: `/profile/${username}/following`, params: baseParams };
+      if (parts[3] === 'search') {
+        return {
+          route: 'profile/following/search',
+          path: withQuery(`/profile/${encodeURIComponent(username)}/following/search`),
+          params: baseParams,
+        };
+      }
+      if (parts[3] === 'categories') {
+        return {
+          route: 'profile/following/categories',
+          path: `/profile/${encodeURIComponent(username)}/following/categories`,
+          params: baseParams,
+        };
+      }
+      return {
+        route: 'profile/following',
+        path: withQuery(`/profile/${encodeURIComponent(username)}/following`),
+        params: baseParams,
+      };
     }
     if (parts[2] === 'saved') {
       if (parts[3] === 'collection' && parts[4]) {
@@ -1145,6 +1741,51 @@ export function generateProfileLink(username: string): string {
   return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}`;
 }
 
+/** https://instaclone.app/profile/alex_travels/followers */
+export function generateFollowersLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/followers`;
+}
+
+/** https://instaclone.app/profile/alex_travels/following */
+export function generateFollowingLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/following`;
+}
+
+/** https://instaclone.app/profile/alex_travels/followers/search */
+export function generateFollowersSearchLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/followers/search`;
+}
+
+/** https://instaclone.app/profile/alex_travels/following/categories */
+export function generateFollowingCategoriesLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/following/categories`;
+}
+
+/** https://instaclone.app/profile/alex_travels/mutual */
+export function generateMutualLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/mutual`;
+}
+
+/** https://instaclone.app/settings/close-friends */
+export function generateCloseFriendsLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/close-friends`;
+}
+
+/** https://instaclone.app/profile/alex_travels/close-friends (owner only) */
+export function generateProfileCloseFriendsLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/close-friends`;
+}
+
+/** https://instaclone.app/settings/close-friends/add */
+export function generateAddCloseFriendsLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/close-friends/add`;
+}
+
+/** https://instaclone.app/story/close-friends */
+export function generateCloseFriendsStoryLink(): string {
+  return `${INSTAGRAM_DOMAIN}/story/close-friends`;
+}
+
 /** https://instaclone.app/profile/alex_travels/verified — a shareable badge page. */
 export function generateVerifiedBadgeLink(username: string): string {
   return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/verified`;
@@ -1190,6 +1831,30 @@ export function generateLocationLink(locationId: string): string {
   return `${INSTAGRAM_DOMAIN}/explore/location/${encodeURIComponent(locationId)}`;
 }
 
+/** https://instaclone.app/explore/tag/napoli — the brief's short tag link. */
+export function generateTagLink(tag: string): string {
+  return `${INSTAGRAM_DOMAIN}/explore/tag/${encodeURIComponent(tag.replace(/^#/, ''))}`;
+}
+
+/** https://instaclone.app/explore/place/naples — the brief's place link. */
+export function generatePlaceLink(placeId: string): string {
+  return `${INSTAGRAM_DOMAIN}/explore/place/${encodeURIComponent(placeId)}`;
+}
+
+/** https://instaclone.app/explore/place/naples/map */
+export function generatePlaceMapLink(placeId: string): string {
+  return `${INSTAGRAM_DOMAIN}/explore/place/${encodeURIComponent(placeId)}/map`;
+}
+
+/** https://instaclone.app/explore/search/people?q=alex — one tab, linkable. */
+export function generateSearchTabLink(
+  group: 'people' | 'tags' | 'places' | 'audio',
+  query: string
+): string {
+  const base = `${INSTAGRAM_DOMAIN}/explore/search/${group}`;
+  return query ? `${base}?q=${encodeURIComponent(query)}` : base;
+}
+
 /** https://instaclone.app/explore/category/food */
 export function generateCategoryLink(categoryId: string): string {
   return `${INSTAGRAM_DOMAIN}/explore/category/${encodeURIComponent(categoryId)}`;
@@ -1200,9 +1865,34 @@ export function generateTrendingLink(): string {
   return `${INSTAGRAM_DOMAIN}/explore/trending`;
 }
 
-/** https://instaclone.app/explore/people */
+/** https://instaclone.app/explore/people — Discover People. */
 export function generatePeopleLink(): string {
   return `${INSTAGRAM_DOMAIN}/explore/people`;
+}
+
+/** https://instaclone.app/explore/people — the suggested route name. */
+export function generateSuggestedLink(): string {
+  return `${INSTAGRAM_DOMAIN}/explore/people`;
+}
+
+/** https://instaclone.app/explore/people/all */
+export function generateSuggestedAllLink(): string {
+  return `${INSTAGRAM_DOMAIN}/explore/people/all`;
+}
+
+/** https://instaclone.app/feed/suggested */
+export function generateSuggestedFeedLink(): string {
+  return `${INSTAGRAM_DOMAIN}/feed/suggested`;
+}
+
+/** https://instaclone.app/profile/alex_travels/suggested */
+export function generateSuggestedProfileLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/suggested`;
+}
+
+/** https://instaclone.app/settings/suggested */
+export function generateSuggestedSettingsLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/suggested`;
 }
 
 /** https://instaclone.app/reels/audio/:audioId — the audio page. */
@@ -1227,6 +1917,32 @@ export function generateDisabledLink(type: DisabledLinkType = 'main'): string {
 /** instaclone://account/disabled?type=permanent — a preview of another state. */
 export function generateDisabledPreviewLink(type: 'temporary' | 'permanent' | 'suspended' | 'self'): string {
   return `${INSTAGRAM_DOMAIN}/account/disabled?type=${encodeURIComponent(type)}`;
+}
+
+export type SuspendedLinkType = 'main' | 'appeal' | 'status' | 'learn';
+
+/** instaclone://account/suspended or https://instaclone.app/account/suspended */
+export function generateSuspendedLink(type: SuspendedLinkType = 'main'): string {
+  return type === 'main'
+    ? `${INSTAGRAM_DOMAIN}/account/suspended`
+    : `${INSTAGRAM_DOMAIN}/account/suspended/${type}`;
+}
+
+/** instaclone://account/suspended?type=permanent */
+export function generatePermanentSuspensionLink(): string {
+  return `${INSTAGRAM_DOMAIN}/account/suspended?type=permanent`;
+}
+
+/** instaclone://account/restricted or /account/restricted/learn */
+export function generateRestrictedLink(type: 'main' | 'learn' = 'main'): string {
+  return type === 'main'
+    ? `${INSTAGRAM_DOMAIN}/account/restricted`
+    : `${INSTAGRAM_DOMAIN}/account/restricted/learn`;
+}
+
+/** instaclone://settings/account-status */
+export function generateAccountStatusLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/account-status`;
 }
 
 export type DeletedAccountLinkType = 'deactivated' | 'deleted' | 'reactivate' | 'signup';
@@ -1312,6 +2028,11 @@ export function generateDmInboxLink(): string {
   return `${INSTAGRAM_DOMAIN}/direct/inbox`;
 }
 
+/** https://instaclone.app/direct/forward/456 — forward one message. */
+export function generateForwardLink(messageId: string): string {
+  return `${INSTAGRAM_DOMAIN}/direct/forward/${encodeURIComponent(messageId)}`;
+}
+
 /** https://instaclone.app/direct/t/:threadId — used by "share conversation". */
 export function generateThreadLink(threadId: string): string {
   return `${INSTAGRAM_DOMAIN}/direct/t/${encodeURIComponent(threadId)}`;
@@ -1357,4 +2078,43 @@ export function parseCreateLink(
   const parsed = parseDeepLink(url);
   if (!parsed || parsed.route !== 'create') return null;
   return { path: parsed.path, params: parsed.params };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Blocked + Muted links                                                      */
+/* -------------------------------------------------------------------------- */
+
+/** https://instaclone.app/settings/blocked */
+export function generateBlockedLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/blocked`;
+}
+
+/** https://instaclone.app/settings/muted */
+export function generateMutedLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/muted`;
+}
+
+/** https://instaclone.app/settings/muted/stories */
+export function generateMutedStoriesLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/muted/stories`;
+}
+
+/** https://instaclone.app/settings/muted/posts */
+export function generateMutedPostsLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/muted/posts`;
+}
+
+/** https://instaclone.app/settings/muted/messages */
+export function generateMutedMessagesLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/muted/messages`;
+}
+
+/** https://instaclone.app/profile/alex_travels/block */
+export function generateBlockUserLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/block`;
+}
+
+/** https://instaclone.app/profile/alex_travels/mute */
+export function generateMuteUserLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/mute`;
 }

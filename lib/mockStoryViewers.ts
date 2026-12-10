@@ -137,11 +137,18 @@ export function buildViewers(
   closeFriends: string[]
 ): ViewerRow[] {
   const seen = new Set<string>();
-  const base: StoryViewer[] = [...story.viewers];
+  const closeOnly = story.audience === 'close_friends';
+  // A Close Friends story can only have Close Friends viewers. Filter the seed
+  // instead of padding it with accounts that could not see the story.
+  const base: StoryViewer[] = closeOnly
+    ? story.viewers.filter((row) => closeFriends.includes(row.username))
+    : [...story.viewers];
 
   // Pad the list when likes or the demo count are higher than seed viewers.
-  const target = Math.max(base.length, Math.min(story.likes + 2, EXTRA_VIEWERS.length + base.length));
-  for (const username of EXTRA_VIEWERS) {
+  const target = closeOnly
+    ? base.length
+    : Math.max(base.length, Math.min(story.likes + 2, EXTRA_VIEWERS.length + base.length));
+  for (const username of closeOnly ? [] : EXTRA_VIEWERS) {
     if (base.length >= target) break;
     if (base.some((row) => row.username === username)) continue;
     base.push({
