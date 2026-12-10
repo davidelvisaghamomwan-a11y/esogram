@@ -327,3 +327,22 @@ Turning the optional messaging services on needs, from you:
 
 Firebase is the authentication provider only, never the data backend: users, posts, comments,
 likes, follows, messages and notifications live in D1, and media lives in R2.
+
+
+### Live video — Cloudflare Stream Live
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/live` | Authenticated list of live sessions visible to the viewer; private creators are filtered using the existing follow/privacy rule. |
+| POST | `/api/live` | Authenticated body `{ title }`; creates a Cloudflare Stream Live Input with automatic recording and low-latency WebRTC. Returns `{ live, publish_url }`. The WHIP publish URL is a broadcast credential and is returned only to the creator. |
+| GET | `/api/live/:id` | Returns session status and playback URLs. The creator also receives the current WHIP publish URL; other viewers never receive it. |
+| POST | `/api/live/:id/end` | Creator-only; disables the Cloudflare Live Input and marks the D1 session ended. Automatic recording is retained as a VOD. |
+
+D1 stores the Cloudflare input UID, creator, title, HLS/WHEP playback URLs and lifecycle state in
+`live_sessions`. The Cloudflare API token is held only as Worker secret
+`CLOUDFLARE_STREAM_API_TOKEN`; it is never sent to the mobile app. The Worker uses the existing
+`CLOUDFLARE_ACCOUNT_ID` secret. The token requires **Account → Stream → Edit**.
+
+Broadcast uses Cloudflare Stream Live WebRTC (WHIP); playback uses WebRTC (WHEP) for low latency
+and HLS as a compatibility fallback. Native camera/microphone publishing requires a custom Expo
+development/production build with `react-native-webrtc`; it does not run inside Expo Go.
