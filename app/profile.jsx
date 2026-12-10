@@ -39,7 +39,7 @@ export default function ProfileScreen() {
     useCallback(() => {
       let active = true;
       setLoading(true);
-      Promise.all([fetchProfile(username), fetchUserPosts(username)])
+      Promise.all([fetchProfile(username), fetchUserPosts(username).catch(() => [])])
         .then(([nextProfile, nextPosts]) => {
           if (!active) return;
           setLoadError('');
