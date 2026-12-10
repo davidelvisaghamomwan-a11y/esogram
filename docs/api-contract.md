@@ -448,7 +448,7 @@ for example `{"creator_monthly":"price_...","creator_yearly":"price_..."}`.
 Create the Products and recurring Prices in Stripe Test mode first, then configure
 the mapping in Cloudflare. Do not put Price IDs in Expo public variables.
 
-The response contains a hosted `checkout_url`. The app can read the current user's
+The response contains a hosted `checkout_url`. A signed-in user can request cancellation at period end with `POST /api/billing/subscription/cancel`; the Worker calls Stripe and the subscription remains active through the paid period. The app can read the current user's
 subscription using `GET /api/billing/subscription`. The response is informational;
 premium access must be enforced by server-side feature checks using the D1 status,
 not by trusting client state.
