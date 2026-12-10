@@ -478,3 +478,17 @@ are also submitted to Sightengine's asynchronous HLS analyzer; high-confidence e
 end the broadcast and are added to the moderator queue. Non-approved media is
 excluded from feeds and normal media serving until a moderator approves it. Provider failures
 fail closed when moderation is enabled.
+
+
+### Account restrictions and appeals (production)
+All normal API routes reject a verified Firebase identity with HTTP 403 `account_disabled` while the latest active account-level enforcement is a non-expired `suspend` or `ban`. The client must then route the user to the account recovery screens. The status and appeal submission routes are the only user-facing API exceptions; moderator decisions are protected by the existing moderator allowlist and audit log.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/account/status` | Authenticated; returns active/disabled status, reason, start/expiry and latest appeal. |
+| POST | `/api/account/appeals` | Authenticated multipart form: `reason` (50–5000 chars), `id_front`, `id_back`, optional `evidence`. JPG/PNG/WEBP/PDF, max 8 MB each. Attachments are private R2 objects; no public URLs are issued. |
+| GET | `/api/moderation/account-appeals?status=pending` | Moderator-only appeal queue. |
+| GET | `/api/moderation/account-appeals/:id/attachments/:kind` | Moderator-only protected attachment stream; `:kind` is front, back or evidence. |
+| PATCH | `/api/moderation/account-appeals/:id` | Moderator-only JSON `{ decision: approved|rejected, note }`. Approval writes a restore enforcement and clears the active restriction; rejection leaves it in place. Every decision is audited. |
+
+The moderation enforcement history remains append-only. A later `restore` decision supersedes an earlier `suspend` or `ban`; a suspension with an expiry automatically stops blocking requests once that timestamp has passed. A permanent ban has no expiry. Never use client-side state as the enforcement authority.
