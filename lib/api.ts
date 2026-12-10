@@ -722,3 +722,34 @@ export async function fetchLiveSession(id: string): Promise<{
 export async function endLiveSession(id: string): Promise<void> {
   await apiRequest(`/api/live/${encodeURIComponent(id)}/end`, { method: 'POST', body: '{}' });
 }
+
+export type LiveComment = {
+  id: string;
+  live_id: string;
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  text: string;
+  created_at: string;
+};
+
+export async function fetchLiveComments(id: string): Promise<LiveComment[]> {
+  const result = await apiRequest<{ comments: LiveComment[] }>(`/api/live/${encodeURIComponent(id)}/comments`);
+  return result.comments ?? [];
+}
+
+export async function sendLiveComment(id: string, text: string): Promise<LiveComment> {
+  const result = await apiRequest<{ comment: LiveComment }>(
+    `/api/live/${encodeURIComponent(id)}/comments`,
+    { method: 'POST', body: JSON.stringify({ text }) }
+  );
+  return result.comment;
+}
+
+export async function joinLiveSession(id: string): Promise<{ joined: boolean; viewer_count: number }> {
+  return apiRequest(`/api/live/${encodeURIComponent(id)}/join`, { method: 'POST', body: '{}' });
+}
+
+export async function leaveLiveSession(id: string): Promise<{ left: boolean; viewer_count: number }> {
+  return apiRequest(`/api/live/${encodeURIComponent(id)}/leave`, { method: 'POST', body: '{}' });
+}
