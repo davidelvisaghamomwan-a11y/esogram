@@ -370,6 +370,7 @@ export type UserProfile = FeedUser & {
   displayName: string;
   bio: string;
   website: string | null;
+  location?: string | null;
   posts: number;
   followers: number;
   following: number;
@@ -397,6 +398,7 @@ type UserRow = {
   is_following: number;
   is_me: number;
   email?: string | null;
+  location?: string | null;
 };
 
 type PostTileRow = {
@@ -430,6 +432,7 @@ function mapProfile(row: UserRow): UserProfile {
     isFollowing: Boolean(row.is_following),
     isMe: Boolean(row.is_me),
     email: row.email ?? null,
+    location: row.location ?? null,
   };
 }
 
@@ -543,9 +546,10 @@ export type ProfileChanges = {
   displayName?: string;
   bio?: string;
   website?: string;
+  location?: string;
 };
 
-/** Saves the signed-in user's name, bio and website (PATCH /api/me). */
+/** Saves the signed-in user's name, bio, website and optional declared location (PATCH /api/me). */
 export async function updateMyProfile(changes: ProfileChanges): Promise<UserProfile> {
   if (!isApiConfigured) {
     return {
@@ -561,6 +565,7 @@ export async function updateMyProfile(changes: ProfileChanges): Promise<UserProf
       display_name: changes.displayName,
       bio: changes.bio,
       website: changes.website,
+      location: changes.location,
     }),
   });
   return mapProfile(data.user);
