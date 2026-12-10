@@ -32,6 +32,7 @@ export default function ProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [isFollowing, setIsFollowing] = useState(false);
   const [followers, setFollowers] = useState(0);
+  const [loadError, setLoadError] = useState('');
 
   // Reload on focus so an edit made on the Edit profile screen shows here.
   useFocusEffect(
@@ -41,14 +42,18 @@ export default function ProfileScreen() {
       Promise.all([fetchProfile(username), fetchUserPosts(username)])
         .then(([nextProfile, nextPosts]) => {
           if (!active) return;
+          setLoadError('');
           setProfile(nextProfile);
           setPosts(nextPosts);
           setIsFollowing(nextProfile.isFollowing);
           setFollowers(nextProfile.followers);
           setLoading(false);
         })
-        .catch(() => {
-          if (active) setLoading(false);
+        .catch((error) => {
+          if (active) {
+            setLoadError(error?.message || 'Your profile could not be loaded.');
+            setLoading(false);
+          }
         });
       return () => {
         active = false;
@@ -230,6 +235,19 @@ export default function ProfileScreen() {
             <Text style={[styles.postsIcon, { color: theme.text }]}>▦</Text>
             <Text style={[styles.postsHeadingText, { color: theme.text }]}>{t.profile.posts.toUpperCase()}</Text>
           </View>
+        </View>
+      ) : !loading ? (
+        <View style={[styles.body, { paddingHorizontal: gutter, paddingTop: 28 }]}>
+          <Text style={[styles.displayName, { color: theme.text }]}>Profile unavailable</Text>
+          <Text style={[styles.bio, { color: theme.textMuted, marginTop: 8 }]}>
+            {loadError || 'Your Esogram profile could not be loaded. Your signed-in account has not been removed.'}
+          </Text>
+          <Pressable
+            onPress={() => router.replace('/')}
+            accessibilityRole="button"
+            style={[styles.button, { marginTop: 18, backgroundColor: theme.accent, borderColor: theme.accent }]}>
+            <Text style={[styles.buttonLabel, { color: theme.onAccent }]}>Return to sign in and restore profile</Text>
+          </Pressable>
         </View>
       ) : null}
     </View>
