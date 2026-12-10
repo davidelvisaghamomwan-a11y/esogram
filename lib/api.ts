@@ -1137,9 +1137,11 @@ export async function fetchMyAdCampaigns() {
   return apiRequest<{ ads: Array<Record<string, unknown>> }>('/api/ads');
 }
 export async function createPostBoost(input: { postId: string; goal: 'PROFILE_VISITS' | 'WEBSITE_CLICKS' | 'MESSAGES'; dailyBudgetCents: number; days: number }) {
-  return apiRequest<{ boost: { id: string; adId: string; status: string; dailyBudgetCents: number; totalBudgetCents: number } }>(
+  const result=await apiRequest<{ boost: { id: string; adId: string; status: string; dailyBudgetCents: number; totalBudgetCents: number } }>(
     '/api/boosts', { method: 'POST', body: JSON.stringify(input) }
   );
+  const payment=await createAdvertiserCheckout(result.boost.adId);
+  return {...result,checkout_url:payment.checkout_url};
 }
 export async function translateText(input: { text: string; targetLanguage: string; sourceLanguage?: string }) {
   return apiRequest<{ translatedText: string; sourceLanguage: string; targetLanguage: string; cached: boolean }>(
