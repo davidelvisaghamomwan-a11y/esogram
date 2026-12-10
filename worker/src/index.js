@@ -2650,7 +2650,10 @@ async function decideAccountAppeal(request, env, params) {
   if (!appeal) throw new HttpError(404, 'not_found', 'Appeal not found');
   if (appeal.status !== 'pending') throw new HttpError(409, 'appeal_decided', 'This appeal has already been decided');
   const ts = now();
-  await run(env, 'UPDATE account_appeals SET status=?,updated_at=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=? AND status=\'pending\'', decision,ts,moderator.id,ts,note,appeal.id);
+  const updateResult = await run(env, 'UPDATE account_appeals SET status=?,updated_at=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=? AND status=\'pending\'', decision,ts,moderator.id,ts,note,appeal.id);
+  if (Number(updateResult.meta?.changes ?? 0) !== 1) {
+    throw new HttpError(409, 'appeal_decided', 'Another moderator has already decided this appeal');
+  }
   if (decision === 'approved') {
     await run(env, `INSERT INTO moderation_enforcements
       (id,user_id,moderator_id,action,reason,expires_at,status,created_at)
