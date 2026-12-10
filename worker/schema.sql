@@ -171,3 +171,50 @@ CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_stories_user ON stories (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_id, created_at);
+
+
+CREATE TABLE IF NOT EXISTS live_hearts (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_hearts_live ON live_hearts (live_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS live_moderators (
+  live_id TEXT NOT NULL, user_id TEXT NOT NULL, added_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (live_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS live_blocks (
+  live_id TEXT NOT NULL, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (live_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS live_mutes (
+  live_id TEXT NOT NULL, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (live_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS live_guest_invites (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL, host_id TEXT NOT NULL, guest_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_invites_guest ON live_guest_invites (guest_id, status, created_at DESC);
+CREATE TABLE IF NOT EXISTS live_reports (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL, reporter_id TEXT NOT NULL, reason TEXT NOT NULL,
+  details TEXT, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_wallets (
+  user_id TEXT PRIMARY KEY, coin_balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS live_gifts (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL, sender_id TEXT NOT NULL, gift_id TEXT NOT NULL,
+  gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_gifts_live ON live_gifts (live_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS live_replays (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL,
+  video_url TEXT NOT NULL, thumbnail_url TEXT, duration_seconds INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, expires_at TEXT
+);
+CREATE TABLE IF NOT EXISTS live_history (
+  id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL,
+  duration_seconds INTEGER NOT NULL DEFAULT 0, viewers_count INTEGER NOT NULL DEFAULT 0,
+  peak_viewers INTEGER NOT NULL DEFAULT 0, comments_count INTEGER NOT NULL DEFAULT 0,
+  gifts_count INTEGER NOT NULL DEFAULT 0, gifts_coins INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, replay_url TEXT
+);
