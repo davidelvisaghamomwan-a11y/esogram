@@ -32,6 +32,7 @@ export default function EditProfileScreen() {
   const [displayName, setDisplayName] = useState('');
   const [bio, setBio] = useState('');
   const [website, setWebsite] = useState('');
+  const [location, setLocation] = useState('');
   const [avatar, setAvatar] = useState(null);
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -45,6 +46,7 @@ export default function EditProfileScreen() {
         setDisplayName(profile.displayName ?? '');
         setBio(profile.bio ?? '');
         setWebsite(profile.website ?? '');
+        setLocation(profile.location ?? '');
         setAvatar(profile.avatar ?? null);
         setLoading(false);
       })
@@ -84,6 +86,7 @@ export default function EditProfileScreen() {
         displayName: displayName.trim(),
         bio: bio.trim(),
         website: website.trim(),
+        location: location.trim(),
       });
       router.back();
     } catch (err) {
@@ -198,6 +201,22 @@ export default function EditProfileScreen() {
               multiline
               maxLength={200}
             />
+
+            <Text style={[styles.label, { color: theme.textMuted }]}>Location (optional)</Text>
+            <TextInput
+              value={location}
+              onChangeText={setLocation}
+              placeholder="City, region or country"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.input,
+                { color: theme.text, backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+              maxLength={120}
+            />
+            <Text style={{ color: theme.textMuted, fontSize: 11, marginTop: -4, marginBottom: 12 }}>
+              This is a location you choose to share. It is not your live GPS location.
+            </Text>
 
             <Text style={[styles.label, { color: theme.textMuted }]}>{t.editProfile.website}</Text>
             <TextInput
