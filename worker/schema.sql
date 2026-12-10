@@ -324,3 +324,14 @@ CREATE TABLE IF NOT EXISTS moderation_enforcements (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_moderation_enforcements_user ON moderation_enforcements (user_id, created_at DESC);
+
+
+-- Platform moderator allowlist. Invitations may be added before account registration.
+CREATE TABLE IF NOT EXISTS platform_moderators (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  user_id TEXT,
+  added_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_platform_moderators_user ON platform_moderators (user_id);
