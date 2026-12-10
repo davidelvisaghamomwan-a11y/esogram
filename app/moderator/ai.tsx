@@ -55,9 +55,7 @@ export default function AiModerationScreen() {
   }, []);
 
   useFocusEffect(useCallback(() => {
-    let alive = true;
     refresh().catch(() => {});
-    return () => { alive = false; };
   }, [refresh]));
 
   const decide = async (item: AiItem, action: 'approve' | 'reject') => {
