@@ -375,6 +375,7 @@ export type UserProfile = FeedUser & {
   following: number;
   isFollowing: boolean;
   isMe: boolean;
+  email?: string | null;
 };
 
 /** What the profile grid needs: a post id and one image. */
@@ -395,6 +396,7 @@ type UserRow = {
   following_count: number;
   is_following: number;
   is_me: number;
+  email?: string | null;
 };
 
 type PostTileRow = {
@@ -427,6 +429,7 @@ function mapProfile(row: UserRow): UserProfile {
     following: Number(row.following_count ?? 0),
     isFollowing: Boolean(row.is_following),
     isMe: Boolean(row.is_me),
+    email: row.email ?? null,
   };
 }
 
