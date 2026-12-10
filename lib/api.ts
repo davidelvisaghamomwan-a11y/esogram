@@ -1159,3 +1159,7 @@ export async function recordAdEvent(adId:string,event:'impression'|'click'|'hide
 export async function createAdvertiserCheckout(adId:string) {
   return apiRequest<{checkout_url:string;session_id:string;amount_cents:number;currency:'eur'}>('/api/billing/advertiser-checkout',{method:'POST',body:JSON.stringify({ad_id:adId})});
 }
+
+export async function fetchLiveTranslationToken(liveId:string) {
+  return apiRequest<{token:string;expiresIn:number;liveId:string;languageModel:string}>(`/api/live/${encodeURIComponent(liveId)}/translation-token`,{method:'POST'});
+}
