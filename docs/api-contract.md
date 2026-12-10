@@ -447,8 +447,11 @@ Live feature delivery notes:
 | PATCH | `/api/moderation/ai/:id` | Moderator-only `{ action: approve\|reject, note? }` decision. |
 | POST | `/api/moderation/ai/:id/appeal` | Owner-only appeal for blocked media. |
 | GET | `/api/moderation/ai/appeals` | Moderator-only appeal list. |
+| POST | `/api/moderation/sightengine/live-callback?token=...` | Provider callback authenticated by a per-stream random token; not a client route. |
 
 Post images, post videos and poster frames, and story media are scanned before publication when
-`AI_MODERATION_ENABLED=true` and Sightengine secrets are configured. Non-approved media is
+`AI_MODERATION_ENABLED=true` and Sightengine secrets are configured. Cloudflare Stream live broadcasts
+are also submitted to Sightengine's asynchronous HLS analyzer; high-confidence explicit-content events
+end the broadcast and are added to the moderator queue. Non-approved media is
 excluded from feeds and normal media serving until a moderator approves it. Provider failures
 fail closed when moderation is enabled.
