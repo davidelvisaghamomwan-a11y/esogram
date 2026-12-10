@@ -226,7 +226,32 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     return { route: 'audio', path: withQuery(`/audio/${parts[1]}`), params: { ...params, audioId: parts[1] } };
   }
 
+  /*
+   * Create flow. The media picker adds nested routes, so they are matched
+   * before the flat step names:
+   *
+   *   /create/story/picker    app/create/story/picker.tsx
+   *   /create/reel/picker     app/create/reel/picker.tsx
+   *   /create/post/picker     app/create/post/picker.tsx
+   *   /create/camera          app/create/camera.tsx
+   *   /create/albums          app/create/albums.tsx
+   *   /create/preview/:id     app/create/preview/[mediaId].tsx
+   */
   if (parts[0] === 'create' && parts[1]) {
+    if (parts[1] === 'preview' && parts[2]) {
+      return {
+        route: 'create',
+        path: withQuery(`/create/preview/${parts[2]}`),
+        params: { ...params, mediaId: parts[2] },
+      };
+    }
+    if ((parts[1] === 'story' || parts[1] === 'reel' || parts[1] === 'post') && parts[2] === 'picker') {
+      return {
+        route: 'create',
+        path: withQuery(`/create/${parts[1]}/picker`),
+        params: { ...params, kind: parts[1] },
+      };
+    }
     return {
       route: 'create',
       path: withQuery(`/create/${parts[1]}`),

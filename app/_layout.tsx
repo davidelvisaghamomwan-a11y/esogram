@@ -119,6 +119,18 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  * A push with `{ url: "instaclone://reel/456" }` or `{ reelId: "456" }` opens
  * the player on that reel.
  *
+ * Media picker (all of these are deep links, with or without the prefix):
+ *   /create/story/picker         app/create/story/picker.tsx  (9:16, black, 4 columns)
+ *   /create/reel/picker          app/create/reel/picker.tsx   (timeline, length chips)
+ *   /create/post/picker          app/create/post/picker.tsx   (1:1, white, 3 columns)
+ *   /create/camera               app/create/camera.tsx        (back/front, tap/hold)
+ *   /create/albums               app/create/albums.tsx        (album list)
+ *   /create/preview/:mediaId     app/create/preview/[mediaId].tsx
+ *
+ * `instaclone://create/story/picker`, `instaclone://create/reel/picker` and
+ * `https://instaclone.app/create/post/picker` all work from a cold start and
+ * while the app is open. After a pick, Next opens the editor with `mediaId`.
+ *
  * Create flow (all of these are deep links, with or without the prefix):
  *   /create/post                 app/create/post.tsx      (opens the picker)
  *   /create/select               app/create/select.tsx

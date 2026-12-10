@@ -1,0 +1,977 @@
+/**
+ * MediaPickerScreen — the one layout Story, Reel and Post share.
+ *
+ *   ┌──────────────────────────────────┐
+ *   │ [X]      Add to Story      [Next] │  50px
+ *   ├──────────────────────────────────┤
+ *   │      LARGE PREVIEW  9:16 / 1:1   │  ~50% of the screen
+ *   │   [Crop] [Filter] [Mute] [Trim]  │
+ *   ├──────────────────────────────────┤
+ *   │  [Gallery] [Camera] [Boomerang]  │  40px
+ *   ├──────────────────────────────────┤
+ *   │ [Recents ▼]      [Select multi]  │  44px
+ *   ├──────────────────────────────────┤
+ *   │ GRID 4 (Story/Reel) or 3 (Post)  │  the rest, scrolls
+ *   ├──────────────────────────────────┤
+ *   │ [Your Story] [Close Friends] …   │  bottom bar
+ *   └──────────────────────────────────┘
+ *
+ * Why: the preview is big so the photo/video is checked before posting; the
+ * grid is small thumbs so the user picks fast without leaving the page; the
+ * tabs change the source (gallery / camera) in place; the albums row filters
+ * without a new screen; Next stays disabled until one item is picked, so an
+ * empty post can never be sent.
+ *
+ * Story has Your Story / Close Friends / Send to… for a quick publish. Reel has
+ * the clip timeline, length chips, speed and templates. Post has the ratio
+ * toggle and the carousel counter.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import * as MediaLibrary from 'expo-media-library';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AlbumSheet } from '@/components/AlbumSheet';
+import { CropEditor } from '@/components/CropEditor';
+import { MediaGrid } from '@/components/MediaGrid';
+import { MediaPreview } from '@/components/MediaPreview';
+import { TrimSlider } from '@/components/TrimSlider';
+import { PickerCamera } from '@/components/media-picker/PickerCamera';
+import { PrimaryButton, Sheet } from '@/components/profile/ui';
+import {
+  PICKER_CONFIG,
+  PICKER_TEMPLATES,
+  REEL_LENGTHS,
+  TAB_LABELS,
+  formatDuration,
+  type PickerAlbum,
+  type PickerAsset,
+  type PickerKind,
+} from '@/lib/mediaPickerData';
+import { PICKER_BLUE, PICKER_LAYOUT, PICKER_TOKENS } from '@/lib/mediaPickerTheme';
+import { mockAssetsForAlbum, MOCK_ALBUMS } from '@/lib/mockMedia';
+import { useLayout } from '@/lib/layout';
+import { useCreateStore } from '@/store/createStore';
+import { useMediaPickerStore } from '@/store/mediaPickerStore';
+import { useStoryStore } from '@/store/storyStore';
+import { go, goBack } from '@/utils/navigation';
+import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
+
+type Props = { kind: PickerKind };
+
+/** Maps an expo-media-library asset to the type the picker uses. */
+function toAsset(asset: MediaLibrary.Asset): PickerAsset {
+  return {
+    id: asset.id,
+    uri: asset.uri,
+    type: asset.mediaType === 'video' ? 'video' : 'image',
+    width: asset.width,
+    height: asset.height,
+    duration: asset.mediaType === 'video' ? asset.duration : 0,
+    albumId: asset.albumId,
+    creationTime: asset.creationTime,
+  };
+}
+
+export function MediaPickerScreen({ kind }: Props) {
+  const config = PICKER_CONFIG[kind];
+  const tokens = PICKER_TOKENS[kind];
+  const { width, height } = useLayout();
+  const insets = useSafeAreaInsets();
+
+  /* ------------------------------ Store state ----------------------------- */
+  const tab = useMediaPickerStore((state) => state.tab);
+  const setTab = useMediaPickerStore((state) => state.setTab);
+  const albums = useMediaPickerStore((state) => state.albums);
+  const setAlbums = useMediaPickerStore((state) => state.setAlbums);
+  const currentAlbum = useMediaPickerStore((state) => state.currentAlbum);
+  const selectedAlbumId = useMediaPickerStore((state) => state.selectedAlbumId);
+  const setAlbum = useMediaPickerStore((state) => state.setAlbum);
+  const selected = useMediaPickerStore((state) => state.selected);
+  const previewIndex = useMediaPickerStore((state) => state.previewIndex);
+  const setPreviewIndex = useMediaPickerStore((state) => state.setPreviewIndex);
+  const multiSelect = useMediaPickerStore((state) => state.multiSelect);
+  const setMultiSelect = useMediaPickerStore((state) => state.setMultiSelect);
+  const toggleSelect = useMediaPickerStore((state) => state.toggleSelect);
+  const remove = useMediaPickerStore((state) => state.remove);
+  const reorder = useMediaPickerStore((state) => state.reorder);
+  const clear = useMediaPickerStore((state) => state.clear);
+  const configure = useMediaPickerStore((state) => state.configure);
+  const updateEdit = useMediaPickerStore((state) => state.updateEdit);
+  const replaceUri = useMediaPickerStore((state) => state.replaceUri);
+  const addCaptured = useMediaPickerStore((state) => state.addCaptured);
+  const length = useMediaPickerStore((state) => state.length);
+  const setLength = useMediaPickerStore((state) => state.setLength);
+
+  /* ------------------------------- Local state ---------------------------- */
+  const [rawAssets, setRawAssets] = useState<PickerAsset[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [albumSheet, setAlbumSheet] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [trimId, setTrimId] = useState<string | null>(null);
+  const [cropId, setCropId] = useState<string | null>(null);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
+  const [permission, requestPermission] = MediaLibrary.usePermissions();
+
+  // Prepare the store for this mode (a mode change starts clean).
+  useEffect(() => {
+    configure(kind, { maxSelect: config.maxSelect, maxSeconds: config.maxSeconds });
+  }, [kind, config.maxSelect, config.maxSeconds, configure]);
+
+  /* ------------------------------- Library -------------------------------- */
+  const loadAlbums = useCallback(
+    async (cover?: string) => {
+      if (Platform.OS === 'web') {
+        setAlbums(MOCK_ALBUMS);
+        return;
+      }
+      try {
+        const list = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: true });
+        const rows: PickerAlbum[] = [
+          { id: 'recents', title: 'Recents', count: 0, cover },
+          ...list.map((album) => ({ id: album.id, title: album.title, count: album.assetCount ?? 0 })),
+        ];
+        setAlbums(rows);
+      } catch {
+        setAlbums([{ id: 'recents', title: 'Recents', count: 0, cover }]);
+      }
+    },
+    [setAlbums]
+  );
+
+  const loadLibrary = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      const list = mockAssetsForAlbum(selectedAlbumId);
+      setRawAssets(list);
+      void loadAlbums(list[0]?.thumbnail);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const page = await MediaLibrary.getAssetsAsync({
+        first: 100,
+        mediaType: ['photo', 'video'],
+        sortBy: ['creationTime'],
+        ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
+      });
+      const list = page.assets.map(toAsset);
+      setRawAssets(list);
+      void loadAlbums(list[0]?.thumbnail ?? list[0]?.uri);
+    } catch (cause) {
+      // A full disk is a different problem from a denied permission.
+      const message = cause instanceof Error ? cause.message : '';
+      if (/storage|space|disk/i.test(message)) {
+        Alert.alert('Storage is full', 'Free some space on your phone, then try again.');
+      } else {
+        setError('Could not read your photos. Try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedAlbumId, loadAlbums]);
+
+  // Ask for access once, then load. A granted permission skips the prompt.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      if (Platform.OS === 'web') {
+        await loadLibrary();
+        return;
+      }
+      const status = permission?.granted ? permission : await requestPermission();
+      if (alive && status?.granted) await loadLibrary();
+    })();
+    return () => {
+      alive = false;
+    };
+    // The granted flag is the trigger; the permission object is read inside.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permission?.granted, requestPermission, loadLibrary]);
+
+  /* ------------------------------- Derived -------------------------------- */
+  const assets = useMemo(() => {
+    if (tab === 'photo') return rawAssets.filter((item) => item.type === 'image');
+    if (tab === 'video' || tab === 'boomerang') return rawAssets.filter((item) => item.type === 'video');
+    return rawAssets;
+  }, [rawAssets, tab]);
+
+  const preview = selected[previewIndex] ?? null;
+  const trimTarget = selected.find((item) => item.id === trimId) ?? null;
+  const cropTarget = selected.find((item) => item.id === cropId) ?? null;
+  const limit = kind === 'reel' ? length : config.maxSeconds;
+  const galleryUri = rawAssets.find((item) => item.type === 'image')?.thumbnail ?? rawAssets[0]?.uri ?? null;
+  const totalSeconds = selected.reduce(
+    (sum, item) => sum + (item.type === 'video' ? item.edit.trimEnd - item.edit.trimStart || item.duration : item.edit.photoDuration),
+    0
+  );
+
+  // A wide browser window keeps a phone-width column, like every other screen.
+  const contentWidth = Math.min(width, 620);
+  /*
+   * The preview takes the top of the screen and the grid keeps the rest.
+   * Story and Reel: 55% of the window, so the 9:16 box is as tall as possible.
+   * Post: 62%, so a 1:1 or 4:5 box fills the width on a phone.
+   */
+  const previewHeight = Math.round(
+    Math.min(height * (kind === 'post' ? 0.62 : PICKER_LAYOUT.previewShare), contentWidth)
+  );
+
+  /* ------------------------------- Actions -------------------------------- */
+  const openSettings = () => {
+    void Linking.openSettings().catch(() => setError('Open Settings from your phone to allow access.'));
+  };
+
+  const onSelect = (asset: PickerAsset) => {
+    toggleSelect(asset);
+    setError(null);
+    if (templateId) {
+      // A template fills its slots in order; the last slot closes the template.
+      const template = PICKER_TEMPLATES.find((item) => item.id === templateId);
+      if (template && selected.length + 1 >= template.slots) setTemplateId(null);
+    }
+  };
+
+  const onTooLong = (asset: PickerAsset) => {
+    Alert.alert(
+      'Video is too long',
+      `A ${kind === 'reel' ? 'reel' : kind === 'story' ? 'story' : 'post'} video must be under ${limit}s.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Trim now',
+          onPress: () => {
+            const index = toggleSelect(asset);
+            if (index >= 0) {
+              updateEdit(asset.id, {
+                trimEnd: Math.min(asset.duration, limit),
+                trimStart: 0,
+              });
+              setTrimId(asset.id);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  /** Header Next: hand the pick to the editor with the media id attached. */
+  const next = () => {
+    if (!selected.length) {
+      setError('Pick a photo or a video to continue.');
+      return;
+    }
+    const primary = selected[previewIndex] ?? selected[0];
+
+    // The editors read createStore; the picker also passes mediaId in the URL.
+    const create = useCreateStore.getState();
+    create.setKind(kind);
+    create.setMedia(
+      selected.map((item) => ({
+        uri: item.uri,
+        type: item.type,
+        width: item.width,
+        height: item.height,
+        duration:
+          item.type === 'video' ? Math.max(1, Math.round(item.edit.trimEnd - item.edit.trimStart || item.duration)) : undefined,
+      }))
+    );
+
+    if (kind === 'story') {
+      const storyKind = primary.type === 'video' ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo';
+      const durationMs = Math.round(
+        (primary.type === 'video'
+          ? primary.edit.trimEnd - primary.edit.trimStart || primary.duration || 15
+          : primary.edit.photoDuration || 5) * 1000
+      );
+      go(
+        editorHrefFor('story', primary.id, {
+          uri: primary.uri,
+          kind: storyKind,
+          duration: durationMs,
+          filter: primary.edit.filter,
+        })
+      );
+      return;
+    }
+
+    go(editorHrefFor(kind, primary.id, kind === 'reel' ? { seconds: Math.round(totalSeconds), templateId: templateId ?? '' } : {}));
+  };
+
+  /**
+   * Story quick publish: Your Story or Close Friends sends the selection
+   * straight to the ring, without the editor. The story is stored locally and
+   * the home tray updates on return.
+   */
+  const quickPublish = (audience: 'everyone' | 'close_friends') => {
+    if (!selected.length) {
+      setError('Pick a photo or a video to add to your story.');
+      return;
+    }
+    setPublishing(true);
+    const store = useStoryStore.getState();
+    for (const item of selected) {
+      const isVideo = item.type === 'video';
+      store.addStory({
+        kind: isVideo ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo',
+        image: item.thumbnail ?? item.uri,
+        video: isVideo ? item.uri : undefined,
+        durationMs: Math.round(
+          (isVideo ? item.edit.trimEnd - item.edit.trimStart || item.duration || 15 : item.edit.photoDuration || 5) * 1000
+        ),
+        audience,
+        filter: item.edit.filter,
+      });
+    }
+    clear();
+    setPublishing(false);
+    go('/home');
+  };
+
+  const pickAlbum = (album: PickerAlbum) => {
+    setAlbum(album.id === 'recents' ? null : album.id, album.title);
+    setAlbumSheet(false);
+  };
+
+  /* -------------------------------- Header -------------------------------- */
+  const header = (
+    <View style={[styles.header, { height: PICKER_LAYOUT.header, backgroundColor: tokens.bar }]}>
+      <Pressable
+        onPress={() => goBack('/home')}
+        style={styles.headerSide}
+        accessibilityRole="button"
+        accessibilityLabel="Close picker">
+        <Ionicons name="close" size={26} color={tokens.text} />
+      </Pressable>
+      <Text style={[styles.headerTitle, { color: tokens.text }]} numberOfLines={1}>
+        {config.title}
+      </Text>
+      <Pressable
+        onPress={next}
+        disabled={!selected.length}
+        style={[styles.headerSide, styles.headerRight]}
+        accessibilityRole="button"
+        accessibilityLabel={selected.length ? `Next, ${selected.length} selected` : 'Next, pick media first'}>
+        <Text style={[styles.next, { color: selected.length ? PICKER_BLUE : tokens.muted }]}>
+          {selected.length > 1 ? `Next (${selected.length})` : 'Next'}
+        </Text>
+      </Pressable>
+    </View>
+  );
+
+  /* --------------------------------- Tabs --------------------------------- */
+  const tabs = (
+    <View style={[styles.tabs, { borderColor: tokens.border, backgroundColor: tokens.bar }]}>
+      {config.tabs.map((item) => {
+        const active = tab === item;
+        return (
+          <Pressable
+            key={item}
+            onPress={() => {
+              setTab(item);
+              setError(null);
+              if (item !== 'boomerang') setTemplateId(null);
+            }}
+            style={styles.tab}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}>
+            <Text style={[styles.tabText, { color: active ? tokens.text : tokens.tabInactive }]}>
+              {TAB_LABELS[item]}
+            </Text>
+            {active ? <View style={styles.tabUnderline} /> : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  /* ------------------------------ Albums row ------------------------------ */
+  const albumsRow = (
+    <View style={[styles.albumsRow, { backgroundColor: tokens.bar, borderColor: tokens.border }]}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.albumsScroll}>
+        <Pressable
+          onPress={() => setAlbumSheet(true)}
+          style={styles.albumButton}
+          accessibilityRole="button"
+          accessibilityLabel={`Album: ${currentAlbum}. Change album`}>
+          <Text style={[styles.albumText, { color: tokens.text }]} numberOfLines={1}>
+            {currentAlbum}
+          </Text>
+          <Ionicons name="chevron-down" size={14} color={tokens.text} />
+        </Pressable>
+
+        {/* Reel length chips filter clips by duration. */}
+        {kind === 'reel'
+          ? REEL_LENGTHS.map((value) => (
+              <Pressable
+                key={value}
+                onPress={() => setLength(value)}
+                style={[styles.lengthChip, length === value ? styles.lengthChipActive : null]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: length === value }}>
+                <Text style={[styles.lengthText, length === value ? styles.lengthTextActive : null]}>
+                  {value}s
+                </Text>
+              </Pressable>
+            ))
+          : null}
+      </ScrollView>
+
+      <Pressable
+        onPress={() => setMultiSelect(!multiSelect)}
+        style={styles.multiButton}
+        accessibilityRole="switch"
+        accessibilityLabel="Select multiple"
+        accessibilityState={{ checked: multiSelect }}>
+        <Ionicons
+          name={multiSelect ? 'checkbox' : 'square-outline'}
+          size={18}
+          color={multiSelect ? PICKER_BLUE : tokens.muted}
+        />
+        <Text style={[styles.multiText, { color: multiSelect ? PICKER_BLUE : tokens.muted }]}>Select</Text>
+      </Pressable>
+    </View>
+  );
+
+  /* -------------------------------- Timeline ------------------------------ */
+  const timeline =
+    kind === 'reel' && selected.length > 1 ? (
+      <View style={styles.timeline}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.timelineScroll}>
+          {selected.map((item, index) => (
+            <View
+              key={item.id}
+              style={[
+                styles.clip,
+                { borderColor: index === previewIndex ? PICKER_BLUE : 'transparent' },
+              ]}>
+              <Pressable onPress={() => setPreviewIndex(index)} accessibilityRole="button" accessibilityLabel={`Clip ${index + 1}`}>
+                <Image source={{ uri: item.thumbnail ?? item.uri }} style={styles.clipImage} />
+                <View style={styles.clipOrder}>
+                  <Text style={styles.clipOrderText}>{index + 1}</Text>
+                </View>
+              </Pressable>
+              <View style={styles.clipTools}>
+                <Pressable
+                  onPress={() => reorder(index, index - 1)}
+                  disabled={index === 0}
+                  style={styles.clipTool}
+                  accessibilityRole="button"
+                  accessibilityLabel="Move clip left">
+                  <Ionicons name="chevron-back" size={12} color={index === 0 ? '#555555' : '#FFFFFF'} />
+                </Pressable>
+                <Pressable
+                  onPress={() => reorder(index, index + 1)}
+                  disabled={index === selected.length - 1}
+                  style={styles.clipTool}
+                  accessibilityRole="button"
+                  accessibilityLabel="Move clip right">
+                  <Ionicons
+                    name="chevron-forward"
+                    size={12}
+                    color={index === selected.length - 1 ? '#555555' : '#FFFFFF'}
+                  />
+                </Pressable>
+                <Pressable
+                  onPress={() => remove(item.id)}
+                  style={styles.clipTool}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove clip">
+                  <Ionicons name="close" size={12} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            </View>
+          ))}
+          <Text style={styles.timelineTotal}>
+            Total: {formatDuration(totalSeconds)} / {formatDuration(config.maxSeconds)}
+          </Text>
+        </ScrollView>
+      </View>
+    ) : null;
+
+  /* -------------------------------- Bottom bar ---------------------------- */
+  const bottomBar =
+    kind === 'story' ? (
+      <View style={[styles.bottomBar, { backgroundColor: tokens.bar, borderColor: tokens.border, paddingBottom: insets.bottom + 8 }]}>
+        <Pressable
+          onPress={() => quickPublish('everyone')}
+          disabled={!selected.length || publishing}
+          style={[styles.quickButton, { backgroundColor: selected.length ? PICKER_BLUE : '#2A2A2A' }]}
+          accessibilityRole="button"
+          accessibilityLabel="Your Story, publish now">
+          <Text style={[styles.quickText, { color: selected.length ? '#FFFFFF' : tokens.muted }]}>Your Story</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => quickPublish('close_friends')}
+          disabled={!selected.length || publishing}
+          style={[styles.quickButton, styles.quickOutline, { borderColor: tokens.border }]}
+          accessibilityRole="button"
+          accessibilityLabel="Close Friends, publish now">
+          <Text style={[styles.quickText, { color: tokens.text }]}>Close Friends</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => go('/direct/new')}
+          disabled={!selected.length}
+          style={[styles.quickIcon]}
+          accessibilityRole="button"
+          accessibilityLabel="Send to a direct message">
+          <Ionicons name="paper-plane-outline" size={22} color={selected.length ? tokens.text : tokens.muted} />
+        </Pressable>
+      </View>
+    ) : kind === 'reel' ? (
+      <View style={[styles.bottomBar, { backgroundColor: tokens.bar, borderColor: tokens.border, paddingBottom: insets.bottom + 8 }]}>
+        <Pressable onPress={() => go('/create/add-music')} style={styles.bottomAction} accessibilityRole="button">
+          <Ionicons name="musical-notes-outline" size={20} color={tokens.text} />
+          <Text style={[styles.bottomActionText, { color: tokens.text }]}>Add Audio</Text>
+        </Pressable>
+        <Pressable onPress={() => go('/create/caption?kind=reel&tab=text')} style={styles.bottomAction} accessibilityRole="button">
+          <Ionicons name="text-outline" size={20} color={tokens.text} />
+          <Text style={[styles.bottomActionText, { color: tokens.text }]}>Add Text</Text>
+        </Pressable>
+        <PrimaryButton
+          label={selected.length > 1 ? `Next (${selected.length})` : 'Next'}
+          onPress={next}
+          disabled={!selected.length}
+          compact
+        />
+      </View>
+    ) : (
+      <View style={[styles.bottomBar, { backgroundColor: tokens.bar, borderColor: tokens.border, paddingBottom: insets.bottom + 8 }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.bottomHint, { color: tokens.muted }]}>
+            {selected.length ? `${selected.length} selected` : 'Pick photos or videos'}
+          </Text>
+        </View>
+        <PrimaryButton
+          label={selected.length > 1 ? `Next (${selected.length})` : 'Next'}
+          onPress={next}
+          disabled={!selected.length}
+          compact
+        />
+      </View>
+    );
+
+  /* ------------------------------- Permission ----------------------------- */
+  if (Platform.OS !== 'web' && permission && !permission.granted) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: tokens.background }]} edges={['top']}>
+        {header}
+        <View style={styles.permission}>
+          <Ionicons name="images-outline" size={54} color={tokens.muted} />
+          <Text style={[styles.permissionTitle, { color: tokens.text }]}>Allow access to photos</Text>
+          <Text style={[styles.permissionBody, { color: tokens.muted }]}>
+            The picker needs your gallery to show photos and videos. You can change this at any time.
+          </Text>
+          <View style={{ height: 12 }} />
+          <PrimaryButton label="Allow access" onPress={() => void requestPermission()} />
+          <Pressable onPress={openSettings} style={styles.settingsButton} accessibilityRole="button" accessibilityLabel="Open Settings">
+            <Text style={[styles.settingsText, { color: tokens.muted }]}>Open Settings</Text>
+          </Pressable>
+          {permission.canAskAgain ? null : (
+            <Text style={[styles.permissionBody, { color: tokens.muted }]}>
+              Access was denied. Open Settings to turn it on.
+            </Text>
+          )}
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  /* --------------------------------- Render ------------------------------- */
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: tokens.background }]} edges={['top']}>
+      <View style={[styles.column, { width: contentWidth }]}>
+      {header}
+
+      {tab === 'camera' ? (
+        <>
+          {tabs}
+          <PickerCamera
+            tokens={tokens}
+            maxSeconds={config.maxSeconds}
+            galleryUri={galleryUri}
+            onOpenGallery={() => setTab('gallery')}
+            onClose={() => setTab('gallery')}
+            onCaptured={(asset) => {
+              addCaptured(asset);
+              setTab('gallery');
+              setError(null);
+            }}
+          />
+        </>
+      ) : tab === 'templates' ? (
+        <>
+          {tabs}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.templates}>
+            {PICKER_TEMPLATES.map((template) => (
+              <Pressable
+                key={template.id}
+                onPress={() => {
+                  setTemplateId(template.id);
+                  setTab('gallery');
+                }}
+                style={[styles.template, templateId === template.id ? { borderColor: PICKER_BLUE } : null]}
+                accessibilityRole="button"
+                accessibilityLabel={`${template.name} template, ${template.slots} clips`}>
+                <Image source={{ uri: template.cover }} style={styles.templateCover} />
+                <Text style={styles.templateName}>{template.name}</Text>
+                <Text style={styles.templateMeta}>
+                  {template.slots} clips · {template.seconds}s
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View style={styles.templateHint}>
+            <Ionicons name="sparkles-outline" size={16} color={tokens.muted} />
+            <Text style={[styles.templateHintText, { color: tokens.muted }]}>
+              Pick a template, then fill each slot from your gallery.
+            </Text>
+          </View>
+        </>
+      ) : (
+        <>
+          <MediaPreview
+            kind={kind}
+            selection={preview}
+            width={contentWidth}
+            height={previewHeight}
+            tokens={tokens}
+            position={selected.length ? previewIndex + 1 : 0}
+            total={selected.length}
+            hint={kind === 'post' ? 'Pick a photo for your post' : 'Pick a photo or video'}
+            onCrop={() => preview && setCropId(preview.id)}
+            onFilter={() => preview && setFilterOpen(true)}
+            onTrim={() => preview && setTrimId(preview.id)}
+            onMute={() => preview && updateEdit(preview.id, { muted: !preview.edit.muted })}
+            onBrowse={(direction) => setPreviewIndex(previewIndex + direction)}
+            onOpenPreview={() => preview && go(`/create/preview/${encodeURIComponent(preview.id)}`)}
+          />
+
+          {tabs}
+
+          {albumsRow}
+
+          {templateId ? (
+            <View style={[styles.templateBanner, { borderColor: tokens.border }]}>
+              <Ionicons name="sparkles" size={14} color={PICKER_BLUE} />
+              <Text style={[styles.templateBannerText, { color: tokens.text }]} numberOfLines={1}>
+                {PICKER_TEMPLATES.find((item) => item.id === templateId)?.name} · slot{' '}
+                {Math.min(selected.length + 1, PICKER_TEMPLATES.find((item) => item.id === templateId)?.slots ?? 1)} of{' '}
+                {PICKER_TEMPLATES.find((item) => item.id === templateId)?.slots}
+              </Text>
+              <Pressable onPress={() => setTemplateId(null)} accessibilityRole="button" accessibilityLabel="Clear template">
+                <Ionicons name="close" size={16} color={tokens.muted} />
+              </Pressable>
+            </View>
+          ) : null}
+
+          <MediaGrid
+            assets={assets}
+            columns={config.columns}
+            width={contentWidth}
+            selectedIds={selected.map((item) => item.id)}
+            tokens={tokens}
+            maxSeconds={limit}
+            emptyLabel={tab === 'video' ? 'No videos yet' : tab === 'photo' ? 'No photos yet' : 'No media yet'}
+            onSelect={onSelect}
+            onTooLong={onTooLong}
+            onEmptyAction={() => setTab('camera')}
+            header={timeline}
+            footer={
+              kind === 'reel' && selected.length ? (
+                <Text style={[styles.gridFooter, { color: tokens.muted }]}>
+                  Total: {formatDuration(totalSeconds)} / {formatDuration(config.maxSeconds)}
+                </Text>
+              ) : null
+            }
+          />
+
+          {loading ? (
+            <View style={styles.loading} pointerEvents="none">
+              <ActivityIndicator color={tokens.text} />
+            </View>
+          ) : null}
+
+          {error ? (
+            <Pressable onPress={() => setError(null)} style={styles.errorBar} accessibilityRole="button" accessibilityLabel="Dismiss error">
+              <Text style={styles.errorText} numberOfLines={2}>
+                {error}
+              </Text>
+            </Pressable>
+          ) : null}
+
+          {bottomBar}
+        </>
+      )}
+
+      {/* Albums bottom sheet. */}
+      <AlbumSheet
+        visible={albumSheet}
+        onClose={() => setAlbumSheet(false)}
+        albums={albums}
+        selectedAlbumId={selectedAlbumId}
+        tokens={tokens}
+        onSelect={pickAlbum}
+      />
+
+      {/* Filter sheet. */}
+      <Sheet visible={filterOpen} onClose={() => setFilterOpen(false)} title="Filter">
+        <View style={styles.filters}>
+          {(
+            [
+              { name: 'Original', tint: 'transparent', opacity: 0 },
+              { name: 'Clarendon', tint: '#B9D4FF', opacity: 0.18 },
+              { name: 'Juno', tint: '#FFD9A0', opacity: 0.16 },
+              { name: 'Lark', tint: '#CFF5D8', opacity: 0.14 },
+              { name: 'Moon', tint: '#D8D8D8', opacity: 0.3 },
+              { name: 'Gingham', tint: '#FFF2D6', opacity: 0.22 },
+              { name: 'Valencia', tint: '#FFC9A3', opacity: 0.2 },
+            ] as const
+          ).map((filter) => (
+            <Pressable
+              key={filter.name}
+              onPress={() => {
+                if (preview) updateEdit(preview.id, { filter: filter.name });
+                setFilterOpen(false);
+              }}
+              style={styles.filterTile}
+              accessibilityRole="button"
+              accessibilityLabel={filter.name}>
+              <View style={styles.filterImage}>
+                {preview ? (
+                  <Image source={{ uri: preview.thumbnail ?? preview.uri }} style={StyleSheet.absoluteFill} />
+                ) : null}
+                {filter.opacity > 0 ? (
+                  <View
+                    style={[StyleSheet.absoluteFill, { backgroundColor: filter.tint, opacity: filter.opacity }]}
+                  />
+                ) : null}
+                {preview?.edit.filter === filter.name ? (
+                  <View style={styles.filterCheck}>
+                    <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                  </View>
+                ) : null}
+              </View>
+              <Text style={[styles.filterName, { color: tokens.text }]} numberOfLines={1}>
+                {filter.name}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </Sheet>
+
+      {/* Trim sheet: start/end handles, clip length choices for a reel. */}
+      <Sheet visible={!!trimTarget} onClose={() => setTrimId(null)} title="Trim">
+        {trimTarget ? (
+          <View style={{ gap: 14 }}>
+            <TrimSlider
+              duration={trimTarget.type === 'video' ? trimTarget.duration : trimTarget.edit.photoDuration}
+              start={trimTarget.type === 'video' ? trimTarget.edit.trimStart : 0}
+              end={trimTarget.type === 'video' ? trimTarget.edit.trimEnd : trimTarget.edit.photoDuration}
+              tokens={tokens}
+              onChange={(start, end) => updateEdit(trimTarget.id, { trimStart: start, trimEnd: end })}
+            />
+            {trimTarget.type === 'video' ? (
+              <View style={styles.speeds}>
+                {REEL_LENGTHS.map((value) => (
+                  <Pressable
+                    key={value}
+                    onPress={() => {
+                      setLength(value);
+                      updateEdit(trimTarget.id, { trimStart: 0, trimEnd: Math.min(trimTarget.duration, value) });
+                    }}
+                    style={[styles.speedChip, length === value ? styles.speedChipActive : null]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: length === value }}>
+                    <Text style={[styles.speedText, length === value ? styles.speedTextActive : null]}>
+                      {value}s
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            {trimTarget.type === 'video' ? (
+              <View style={styles.speeds}>
+                {[0.3, 0.5, 1, 2].map((speed) => (
+                  <Pressable
+                    key={speed}
+                    onPress={() => updateEdit(trimTarget.id, { speed })}
+                    style={[styles.speedChip, trimTarget.edit.speed === speed ? styles.speedChipActive : null]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: trimTarget.edit.speed === speed }}>
+                    <Text style={[styles.speedText, trimTarget.edit.speed === speed ? styles.speedTextActive : null]}>
+                      {speed}x
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : (
+              <Text style={{ color: tokens.muted, fontSize: 13 }}>
+                A photo stays on screen for {trimTarget.edit.photoDuration}s.
+              </Text>
+            )}
+            <PrimaryButton label="Done" onPress={() => setTrimId(null)} />
+          </View>
+        ) : null}
+      </Sheet>
+
+      {/* Crop step. */}
+      <CropEditor
+        visible={!!cropTarget}
+        asset={cropTarget}
+        ratio={cropTarget?.edit.cropRatio ?? 'original'}
+        tokens={tokens}
+        onCancel={() => setCropId(null)}
+        onDone={(ratio, uri) => {
+          if (cropTarget) {
+            updateEdit(cropTarget.id, { cropRatio: ratio });
+            if (uri) replaceUri(cropTarget.id, uri);
+          }
+          setCropId(null);
+        }}
+      />
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, alignItems: 'center' },
+  column: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  headerSide: { minWidth: 64, height: 50, alignItems: 'flex-start', justifyContent: 'center', paddingHorizontal: 8 },
+  headerRight: { alignItems: 'flex-end' },
+  headerTitle: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700' },
+  next: { fontSize: 16, fontWeight: '700' },
+  tabs: { flexDirection: 'row', height: PICKER_LAYOUT.tabs, borderBottomWidth: StyleSheet.hairlineWidth },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  tabText: { fontSize: 13, fontWeight: '700' },
+  tabUnderline: {
+    position: 'absolute',
+    bottom: 0,
+    left: '22%',
+    right: '22%',
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: PICKER_BLUE,
+  },
+  albumsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: PICKER_LAYOUT.albums,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  albumsScroll: { alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  albumButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
+  albumText: { fontSize: 16, fontWeight: '700', maxWidth: 150 },
+  lengthChip: { minHeight: 28, borderRadius: 14, paddingHorizontal: 10, justifyContent: 'center', borderWidth: 1, borderColor: '#3A3A3A' },
+  lengthChipActive: { backgroundColor: '#FFFFFF' },
+  lengthText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  lengthTextActive: { color: '#000000' },
+  multiButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, minHeight: 44 },
+  multiText: { fontSize: 12, fontWeight: '700' },
+  timeline: { paddingVertical: 8 },
+  timelineScroll: { gap: 8, paddingHorizontal: 8, alignItems: 'center' },
+  clip: { borderWidth: 2, borderRadius: 8, overflow: 'hidden', backgroundColor: '#121212' },
+  clipImage: { width: 56, height: 56 },
+  clipOrder: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: PICKER_BLUE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  clipOrderText: { color: '#FFFFFF', fontSize: 9, fontWeight: '700' },
+  clipTools: { flexDirection: 'row', justifyContent: 'space-between', backgroundColor: 'rgba(0,0,0,0.6)' },
+  clipTool: { width: 18, height: 20, alignItems: 'center', justifyContent: 'center' },
+  timelineTotal: { color: '#737373', fontSize: 11, fontWeight: '600', marginLeft: 4 },
+  templates: { gap: 10, padding: 12 },
+  template: { width: 120, borderRadius: 10, borderWidth: 1, borderColor: '#262626', overflow: 'hidden', backgroundColor: '#121212' },
+  templateCover: { width: '100%', height: 160 },
+  templateName: { color: '#FFFFFF', fontSize: 13, fontWeight: '700', paddingHorizontal: 8, paddingTop: 6 },
+  templateMeta: { color: '#8E8E8E', fontSize: 11, paddingHorizontal: 8, paddingBottom: 8 },
+  templateHint: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 16 },
+  templateHintText: { fontSize: 13, flex: 1 },
+  templateBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  templateBannerText: { flex: 1, fontSize: 12, fontWeight: '600' },
+  gridFooter: { fontSize: 12, paddingVertical: 12, textAlign: 'center' },
+  loading: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  errorBar: { position: 'absolute', left: 12, right: 12, bottom: 84, backgroundColor: 'rgba(255,48,64,0.92)', borderRadius: 8, padding: 10 },
+  errorText: { color: '#FFFFFF', fontSize: 12, textAlign: 'center' },
+  bottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  quickButton: { flex: 1, minHeight: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  quickOutline: { borderWidth: 1, backgroundColor: 'transparent' },
+  quickText: { fontSize: 13, fontWeight: '700' },
+  quickIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  bottomAction: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 48 },
+  bottomActionText: { fontSize: 11, fontWeight: '600' },
+  bottomHint: { fontSize: 12 },
+  permission: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 28 },
+  permissionTitle: { fontSize: 18, fontWeight: '700', marginTop: 6 },
+  permissionBody: { fontSize: 13, textAlign: 'center', lineHeight: 19 },
+  settingsButton: { minHeight: 44, justifyContent: 'center' },
+  settingsText: { fontSize: 13, textDecorationLine: 'underline' },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingVertical: 8 },
+  filterTile: { width: 76 },
+  filterImage: { width: 76, height: 76, borderRadius: 8, overflow: 'hidden', backgroundColor: '#262626' },
+  filterCheck: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: PICKER_BLUE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterName: { fontSize: 11, marginTop: 4, textAlign: 'center' },
+  speeds: { flexDirection: 'row', gap: 8, justifyContent: 'center' },
+  speedChip: {
+    minWidth: 52,
+    minHeight: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: '#3A3A3A',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  speedChipActive: { backgroundColor: '#FFFFFF' },
+  speedText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  speedTextActive: { color: '#000000' },
+});

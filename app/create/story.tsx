@@ -1,12 +1,12 @@
 /**
- * /create/story and instaclone://create/story.
+ * Deep link: instaclone://create/story and https://instaclone.app/create/story
  *
- * The story flow moved to its own camera (`/story/camera`) and its own editor
- * (`/story/editor`). This route forwards, so old links, the create tab and a
- * notification all reach the same camera.
+ * Opens the Story media picker. The picker's Camera tab (and /create/camera)
+ * covers the direct-to-camera case, so the short link never lands on an empty
+ * screen.
  */
 import { Redirect } from 'expo-router';
 
-export default function CreateStoryScreen() {
-  return <Redirect href="/story/camera" />;
+export default function CreateStoryRoute() {
+  return <Redirect href="/create/story/picker" />;
 }
