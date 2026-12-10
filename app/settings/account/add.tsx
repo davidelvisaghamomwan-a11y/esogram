@@ -16,7 +16,7 @@
  */
 import { StyleSheet, Text, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
-import { MAX_ACCOUNTS, SEED_ACCOUNTS } from '@/lib/mockAccount';
+import { MAX_ACCOUNTS } from '@/lib/mockAccount';
 import { useAccountStore } from '@/store/accountStore';
 import {
   SectionHeader,
@@ -37,28 +37,7 @@ export default function AddAccountScreen() {
   const { notice, show } = useNotice();
 
   const full = accounts.length >= MAX_ACCOUNTS;
-  const candidates = SEED_ACCOUNTS.filter(
-    (seed) => !accounts.some((account) => account.username === seed.username)
-  );
 
-  const add = async (username: string) => {
-    const seed = SEED_ACCOUNTS.find((item) => item.username === username);
-    if (!seed) return;
-    const ok = await addAccount({
-      username: seed.username,
-      name: seed.name,
-      avatar: seed.avatar,
-      email: seed.email,
-      phone: seed.phone,
-      birthday: seed.birthday,
-    });
-    if (!ok) {
-      show(full ? `You can add ${MAX_ACCOUNTS} accounts.` : 'That account is already on this device.');
-      return;
-    }
-    show(`@${seed.username} added`);
-    goReplace(`/profile/${seed.username}`);
-  };
 
   return (
     <SettingsScreen title="Add account" subtitle={`${accounts.length} of ${MAX_ACCOUNTS}`}>
@@ -86,29 +65,7 @@ export default function AddAccountScreen() {
         />
       </SettingsGroup>
 
-      <SectionHeader title="Add a demo account" />
-      <SettingsGroup footer="No password is needed for these. They use the profiles already in this build.">
-        {candidates.length === 0 ? (
-          <SettingsRow title="Every demo account is already added" showChevron={false} />
-        ) : (
-          candidates.map((seed) => (
-            <SettingsRow
-              key={seed.username}
-              title={`@${seed.username}`}
-              subtitle={seed.name}
-              icon="person-circle-outline"
-              showChevron={false}
-              right={
-                <SettingsInlineButton
-                  label={full ? 'Full' : 'Add'}
-                  onPress={() => void add(seed.username)}
-                  accessibilityLabel={`Add ${seed.username}`}
-                />
-              }
-            />
-          ))
-        )}
-      </SettingsGroup>
+
 
       <View style={styles.actions}>
         <SettingsButton label="Switch account" variant="secondary" onPress={() => go('/settings/account/switch')} />

@@ -97,22 +97,6 @@ function avatarFor(users: Record<string, ProfileUser>, username: string): string
   return `https://i.pravatar.cc/120?u=${encodeURIComponent(username)}`;
 }
 
-/** Extra people, so a seeded story has a believable list and not four rows. */
-const EXTRA_VIEWERS = [
-  'nora_shoots',
-  'kai_eats',
-  'maya.films',
-  'theo_wanders',
-  'lina_bakes',
-  'jordan_hikes',
-  'sam_surfs',
-  'zara_creates',
-  'omar_codes',
-  'ines_reads',
-  'tobi_music',
-  'grace_art',
-];
-
 /** Half of the like list, at most, so Viewers and Likes differ. */
 function likedNames(story: Story): string[] {
   const rows = story.viewers.map((viewer) => viewer.username);
@@ -144,18 +128,7 @@ export function buildViewers(
     ? story.viewers.filter((row) => closeFriends.includes(row.username))
     : [...story.viewers];
 
-  // Pad the list when likes or the demo count are higher than seed viewers.
-  const target = closeOnly
-    ? base.length
-    : Math.max(base.length, Math.min(story.likes + 2, EXTRA_VIEWERS.length + base.length));
-  for (const username of closeOnly ? [] : EXTRA_VIEWERS) {
-    if (base.length >= target) break;
-    if (base.some((row) => row.username === username)) continue;
-    base.push({
-      username,
-      at: new Date(Date.now() - (base.length + 1) * 22 * 60_000).toISOString(),
-    });
-  }
+
 
   const liked = likedNames(story);
 

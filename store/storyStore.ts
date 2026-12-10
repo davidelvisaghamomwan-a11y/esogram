@@ -25,6 +25,7 @@ import {
   type StoryViewer,
 } from '@/lib/storyData';
 import { STORY_DURATION } from '@/lib/storyTheme';
+import { useProfileStore } from '@/store/profileStore';
 import {
   answerQuestion,
   answerQuiz,
@@ -37,7 +38,8 @@ import {
   votePoll,
 } from '@/lib/storyApi';
 
-const STORAGE_KEY = 'instaclone.stories.v1';
+const STORAGE_KEY = 'esogram.stories.v2';
+const LEGACY_STORAGE_KEY = 'instaclone.stories.v1';
 
 export type NewStoryInput = {
   username?: string;
@@ -179,8 +181,16 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     if (get().status !== 'idle') return;
     let data: Partial<Persisted> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) data = JSON.parse(raw) as Partial<Persisted>;
+      // Migrate saved user-created stories, excluding only the known fixture accounts.
+      const current = await AsyncStorage.getItem(STORAGE_KEY);
+      const legacy = current ? null : await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
+      const raw = current ?? legacy;
+      if (raw) {
+        data = JSON.parse(raw) as Partial<Persisted>;
+        const demoHandles = new Set(['alex_travels', 'jordan_hikes', 'maya.films', 'theo_wanders', 'lina_bakes', 'sam_surfs', 'nora_shoots', 'kai_eats']);
+        data.createdStories = (data.createdStories ?? []).filter((story) => !demoHandles.has(story.username));
+      }
+      if (!current) await AsyncStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
       // A corrupt blob starts from the seeds.
     }
@@ -206,7 +216,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   },
 
   addStory: (input) => {
-    const username = input.username ?? 'alex_travels';
+    const username = input.username ?? useProfileStore.getState().me;
+    if (!username) return '';
     const id = `story-user-${Date.now()}`;
     const story: Story = {
       id,

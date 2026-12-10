@@ -704,7 +704,16 @@ async function hydrate() {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ProfileState>;
-      useProfileStore.setState((state) => ({ ...state, ...saved }));
+      // Strip fixture accounts and their local-only content from upgrades of demo builds.
+      const demoHandles = new Set(['alex_travels', 'jordan_hikes', 'maya.films', 'theo_wanders', 'lina_bakes', 'sam_surfs', 'nora_shoots', 'kai_eats']);
+      const users = Object.fromEntries(Object.entries(saved.users ?? {}).filter(([username]) => !demoHandles.has(username)));
+      const following = Object.fromEntries(Object.entries(saved.following ?? {})
+        .filter(([username]) => !demoHandles.has(username))
+        .map(([username, handles]) => [username, handles.filter((handle) => !demoHandles.has(handle))]));
+      const posts = (saved.posts ?? []).filter((post) => !demoHandles.has(post.username));
+      const reels = (saved.reels ?? []).filter((reel) => !demoHandles.has(reel.username));
+      const highlights = (saved.highlights ?? []).filter((item) => !demoHandles.has(item.ownerUsername));
+      useProfileStore.setState((state) => ({ ...state, ...saved, me: demoHandles.has(saved.me ?? '') ? '' : (saved.me ?? state.me), users, following, posts, reels, highlights }));
     }
   } catch {
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});

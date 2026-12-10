@@ -13,7 +13,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { SEED_ACCOUNTS, MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
+import { MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
 import {
   deleteAccountToken,
   ensureAccountToken,
@@ -63,7 +63,7 @@ type AccountState = {
 };
 
 function seedState(): Persisted {
-  return { accounts: SEED_ACCOUNTS.map((account) => ({ ...account })), activeId: SEED_ACCOUNTS[0].id };
+  return { accounts: [], activeId: '' };
 }
 
 function save(data: Persisted) {
@@ -84,18 +84,20 @@ export const useAccountStore = create<AccountState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status !== 'idle') return;
-    let data = seedState();
+    let data: Persisted = seedState();
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<Persisted>;
-        if (Array.isArray(saved.accounts) && saved.accounts.length) {
+        if (Array.isArray(saved.accounts)) {
+          // Remove the known fixture accounts from devices upgraded from demo builds.
+          const demoHandles = new Set(['alex_travels', 'lina_bakes', 'maya.films']);
+          const accounts = saved.accounts.filter((account) => !demoHandles.has(account.username));
           data = {
-            accounts: saved.accounts,
-            activeId:
-              saved.activeId && saved.accounts.some((account) => account.id === saved.activeId)
-                ? saved.activeId
-                : saved.accounts[0].id,
+            accounts,
+            activeId: saved.activeId && accounts.some((account) => account.id === saved.activeId)
+              ? saved.activeId
+              : (accounts[0]?.id ?? ''),
           };
         }
       }
@@ -103,8 +105,9 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       // A corrupt blob starts from the seeds.
     }
 
-    // Every account needs a keychain token, including the seeded ones.
+    // Only real accounts restored from this device receive keychain tokens.
     await Promise.all(data.accounts.map((account) => ensureAccountToken(account.id)));
+    save(data);
 
     set({ ...data, status: 'ready' });
     // The active account is the profile the app shows after a restart.
