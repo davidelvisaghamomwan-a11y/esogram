@@ -27,6 +27,7 @@ import { useSettingsPalette } from '@/lib/settingsTheme';
 import { DELETE_ACCOUNT_REASONS } from '@/lib/settingsData';
 import { deactivateAccount, deleteAccount } from '@/lib/settingsApi';
 import { clearSecureTokens } from '@/lib/secureTokens';
+import { useAccountStore } from '@/store/accountStore';
 import { signOut } from '@/lib/api';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import {
@@ -72,6 +73,8 @@ export default function DeleteAccountScreen() {
     setBusy(true);
     if (which === 'delete') {
       await deleteAccount(password, reason);
+      // Every account token is in the keychain, so wipe them by name first.
+      await useAccountStore.getState().clearAll();
       await clearSecureTokens();
       await AsyncStorage.clear().catch(() => {});
       await signOut().catch(() => {});
@@ -79,6 +82,7 @@ export default function DeleteAccountScreen() {
       return;
     }
     await deactivateAccount(password, reason);
+    await useAccountStore.getState().clearAll();
     await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
     await clearSecureTokens();
     await signOut().catch(() => {});

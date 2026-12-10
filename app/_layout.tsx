@@ -63,6 +63,16 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /settings/about                           app/settings/about.tsx
  *   /settings/account-status                  app/settings/account-status.tsx
  *   /settings/delete-account                  app/settings/delete-account.tsx
+ *   /settings/account/personal-details        app/settings/account/personal-details.tsx
+ *   /settings/account/password                app/settings/account/password.tsx
+ *   /settings/account/switch                  app/settings/account/switch.tsx
+ *   /settings/account/add                     app/settings/account/add.tsx
+ *   /settings/account/deactivate              app/settings/account/deactivate.tsx
+ *   /settings/account/delete                  app/settings/account/delete.tsx
+ *   /settings/account/profile                 app/settings/account/profile.tsx
+ *   /settings/security/2fa                    app/settings/security/2fa.tsx
+ *   /settings/security/login-activity         app/settings/security/login-activity.tsx
+ *   /settings/data/download                   app/settings/data/download.tsx
  *   /profile/:username/saved                  app/profile/[username]/saved/index.tsx
  *   /profile/:username/archive                app/profile/[username]/archive.tsx
  *   /profile/:username/links                  app/profile/[username]/links.tsx
@@ -82,7 +92,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /notifications/follow-requests    app/notifications/follow-requests.tsx
  *   /notifications/:notificationId    app/notifications/[notificationId].tsx
  *   /settings/notifications           app/settings/notifications.tsx
- *   /live/:username                   app/live/[username].tsx
+ *   /live/:liveId                     app/live/[liveId].tsx
  *
  * A push payload may carry `url`, `notificationId`, `postId`, `reelId`,
  * `threadId` or `username`; `utils/notificationDeepLink.ts` maps each one.
@@ -99,9 +109,35 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /explore/people                           app/explore/people.tsx
  *   /reels/audio/:audioId                     app/reels/audio/[audioId].tsx
  *
+ * Live (every path is a file route, cold start and warm link):
+ *   /live/go                     app/live/go.tsx       camera, audience, Go Live
+ *   /live/schedule               app/live/schedule.tsx calendar and reminder
+ *   /live/archive                app/live/archive.tsx  past lives and insights
+ *   /live/:liveId                app/live/[liveId].tsx host and viewer room
+ *   /live/:liveId/comments       app/live/[liveId]/comments.tsx
+ *   /live/:liveId/gifts          app/live/[liveId]/gifts.tsx
+ *
+ * `instaclone://live/123`, `https://instaclone.app/live/123` and
+ * `instaclone://live/go` all work. An old `/live/:username` link still opens:
+ * the room resolves the handle to the seeded live, or says it has ended.
+ * `utils/liveDeepLink.ts` holds the table and builds the share link.
+ *
+ * Account Settings (every path is a file route, cold start and warm link):
+ *   instaclone://settings/account             Account Center
+ *   instaclone://profile/alex_travels/edit    Edit Profile
+ *   instaclone://settings/account/personal-details
+ *   instaclone://settings/account/password
+ *   instaclone://settings/security/2fa
+ *   instaclone://settings/blocked
+ *   instaclone://settings/account/delete
+ *   https://instaclone.app/settings/account   same screen, web prefix
+ *   https://instaclone.app/profile/alex_travels  Share Profile
+ *
  * Expo Router builds the prefix table (instaclone://, https://instaclone.app)
  * from `app.json` and this file tree. `utils/deepLink.ts` mirrors that table so
  * a link can be parsed, shared and tested without a native build.
+ * `utils/accountDeepLink.ts` holds the Account Settings table, builds the
+ * `instaclone://` and https forms and parses them back to a route.
  *
  * Reels (all of these are deep links, with or without the prefix):
  *   /reels                                    app/reels/index.tsx (the tab)

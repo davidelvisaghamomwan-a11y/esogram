@@ -34,7 +34,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import type { ProfileLink } from '@/lib/profileData';
+import {
+  BIO_LIMIT,
+  CATEGORY_LABELS,
+  CATEGORY_OPTIONS,
+  MAX_PROFILE_LINKS,
+  NAME_LIMIT,
+} from '@/lib/mockAccount';
 import { useProfileStore } from '@/store/profileStore';
+import { useAccountStore } from '@/store/accountStore';
 import {
   Empty,
   ListRow,
@@ -64,6 +72,12 @@ export default function EditProfileScreen() {
   const addLink = useProfileStore((state) => state.addLink);
   const updateLink = useProfileStore((state) => state.updateLink);
   const removeLink = useProfileStore((state) => state.removeLink);
+  // Category and the pronoun switch belong to the account record, not the
+  // public profile row, because they are account settings.
+  const accountRecord = useAccountStore((state) =>
+    state.accounts.find((item) => item.id === state.activeId)
+  );
+  const updateActive = useAccountStore((state) => state.updateActive);
   const { notice, show } = useNotice();
 
   const username = typeof rawUsername === 'string' && rawUsername ? rawUsername : me;
@@ -83,6 +97,9 @@ export default function EditProfileScreen() {
   const [linkError, setLinkError] = useState('');
   const [pronounSheet, setPronounSheet] = useState(false);
   const [genderSheet, setGenderSheet] = useState(false);
+  const [categorySheet, setCategorySheet] = useState(false);
+  const [category, setCategory] = useState(accountRecord?.category ?? 'personal');
+  const [showPronouns, setShowPronouns] = useState(accountRecord?.showPronouns ?? true);
   const [saving, setSaving] = useState(false);
   const savedRef = useRef(false);
 
@@ -91,7 +108,7 @@ export default function EditProfileScreen() {
   const handleValid = USERNAME_PATTERN.test(normalizedHandle);
   const handleTaken = Boolean(users[normalizedHandle]) && normalizedHandle !== account.username;
   const handleOk = handleValid && !handleTaken;
-  const bioLeft = 150 - bio.length;
+  const bioLeft = BIO_LIMIT - bio.length;
 
   const dirty = useMemo(
     () =>
@@ -136,6 +153,11 @@ export default function EditProfileScreen() {
   };
 
   const openAddLink = () => {
+    // Five is the Instagram limit. A sixth would be dropped on save.
+    if (linksDraft.length >= MAX_PROFILE_LINKS) {
+      show(`You can add ${MAX_PROFILE_LINKS} links.`);
+      return;
+    }
     setLinkTitle('');
     setLinkUrl('');
     setLinkError('');
@@ -198,6 +220,9 @@ export default function EditProfileScreen() {
       }
     }
     updateUser({ displayName: displayName.trim() || normalizedHandle, bio, pronouns, gender, avatar });
+    // Account-level fields: the profile shows the category label and the
+    // pronoun row only when the switch is on.
+    updateActive({ category, showPronouns, pronouns });
     // The links were edited locally above; push them, then add/remove the difference.
     account.links.forEach((link) => {
       if (!linksDraft.some((item) => item.id === link.id)) removeLink(link.id);
@@ -258,7 +283,7 @@ export default function EditProfileScreen() {
           <TextInput
             value={displayName}
             onChangeText={setDisplayName}
-            maxLength={60}
+            maxLength={NAME_LIMIT}
             placeholder="Your name"
             placeholderTextColor={theme.textMuted}
             style={[styles.input, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
@@ -301,9 +326,9 @@ export default function EditProfileScreen() {
           <SectionLabel>Bio</SectionLabel>
           <TextInput
             value={bio}
-            onChangeText={(value) => setBio(value.slice(0, 150))}
+            onChangeText={(value) => setBio(value.slice(0, BIO_LIMIT))}
             multiline
-            maxLength={150}
+            maxLength={BIO_LIMIT}
             placeholder="Tell people about yourself"
             placeholderTextColor={theme.textMuted}
             style={[styles.input, styles.multiline, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
@@ -349,6 +374,36 @@ export default function EditProfileScreen() {
           <ListRow
             title={pronouns || 'Select pronouns'}
             onPress={() => setPronounSheet(true)}
+            right={<Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+          />
+          <View style={styles.switchRow}>
+            <Text style={[styles.switchLabel, { color: theme.text }]}>Show pronouns on profile</Text>
+            <Switch
+              value={showPronouns}
+              onValueChange={setShowPronouns}
+              accessibilityLabel="Show pronouns on profile"
+              trackColor={{ true: theme.accent, false: theme.border }}
+              thumbColor={theme.background}
+            />
+          </View>
+
+          <SectionLabel>Category</SectionLabel>
+          <ListRow
+            title={
+              category === 'creator'
+                ? `Creator · ${CATEGORY_LABELS[0]}`
+                : category === 'business'
+                  ? 'Business'
+                  : 'Personal'
+            }
+            subtitle={
+              category === 'creator'
+                ? 'Your category label shows on your profile.'
+                : category === 'business'
+                  ? 'Contact buttons show on your profile.'
+                  : 'No label on your profile.'
+            }
+            onPress={() => setCategorySheet(true)}
             right={<Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
           />
 
@@ -407,6 +462,23 @@ export default function EditProfileScreen() {
                 setPronounSheet(false);
               }}
               right={pronouns === option ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : undefined}
+            />
+          ))}
+          {/* Custom pronouns: the same list plus a free field would need a
+              second modal, so "Prefer not to say" covers the case here. */}
+        </Sheet>
+
+        <Sheet visible={categorySheet} onClose={() => setCategorySheet(false)} title="Category">
+          {CATEGORY_OPTIONS.map((option) => (
+            <ListRow
+              key={option.value}
+              title={option.label}
+              subtitle={option.body}
+              onPress={() => {
+                setCategory(option.value);
+                setCategorySheet(false);
+              }}
+              right={category === option.value ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : undefined}
             />
           ))}
         </Sheet>
@@ -472,6 +544,14 @@ const styles = StyleSheet.create({
   linkUrl: { fontSize: 12, marginTop: 2 },
   linkIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   addLink: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48 },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 48,
+    gap: 12,
+  },
+  switchLabel: { fontSize: 15 },
   addLinkText: { fontSize: 14, fontWeight: '600' },
   sheetGap: { height: 8 },
 });

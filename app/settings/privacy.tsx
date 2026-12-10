@@ -125,8 +125,37 @@ export default function PrivacySettingsScreen() {
           value={settings.hideLikeCounts}
           onChange={(value) => updateSetting('hideLikeCounts', value)}
         />
+        <SettingsToggleRow
+          title="Suggest account to others"
+          subtitle="Let Instagram suggest this account to people with similar interests."
+          icon="people-outline"
+          value={settings.suggestAccount}
+          onChange={(value) => updateSetting('suggestAccount', value)}
+        />
+      </SettingsGroup>
+
+      <SectionHeader title="Words to hide" />
+      <SettingsGroup footer="Comments with these words are hidden until you approve them.">
+        <SettingsToggleRow
+          title="Hide offensive comments"
+          subtitle="Filter comments that people often report."
+          icon="shield-outline"
+          value={settings.hideOffensiveComments}
+          onChange={(value) => updateSetting('hideOffensiveComments', value)}
+        />
+        <SettingsRow
+          title="Custom words"
+          subtitle="Add words or phrases to hide."
+          icon="text-outline"
+          value={`${settings.commentKeywords.length}`}
+          onPress={() => go('/settings/comments')}
+        />
       </SettingsGroup>
       <SettingsNote text={`Signed in as @${me}. These choices apply to this account, not the device.`} />
+      <SettingsNote
+        text="A private account shows a lock on the profile. People must send a follow request to see your posts."
+        icon="lock-closed-outline"
+      />
 
       <View style={styles.spacer} />
       <Notice message={notice} />

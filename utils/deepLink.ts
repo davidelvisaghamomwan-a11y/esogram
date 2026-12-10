@@ -137,9 +137,24 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     return { route: 'profile', path: '/profile', params };
   }
 
+  /*
+   * Settings. Nested paths keep every segment, because Account Settings has
+   * real sub-pages:
+   *
+   *   /settings                      app/settings/index.tsx
+   *   /settings/account              app/settings/account.tsx
+   *   /settings/account/password     app/settings/account/password.tsx
+   *   /settings/account/personal-details
+   *   /settings/security/2fa         app/settings/security/2fa.tsx
+   *   /settings/security/login-activity
+   *   /settings/account/switch, /add, /deactivate, /delete
+   *   /settings/data/download        app/settings/data/download.tsx
+   *
+   * The whole tail is joined, so a new sub-page needs no parser change.
+   */
   if (parts[0] === 'settings') {
     if (parts.length === 1) return { route: 'settings', path: '/settings', params };
-    return { route: 'settings', path: withQuery(`/settings/${parts[1]}`), params };
+    return { route: 'settings', path: withQuery(`/settings/${parts.slice(1).join('/')}`), params };
   }
 
   /*
@@ -394,12 +409,45 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     };
   }
 
-  // A live broadcast link: /live/:username.
-  if (parts[0] === 'live' && parts[1]) {
+  /*
+   * Live. The static screens are checked before the id, so "go" is never an
+   * id. Every path below is a file route:
+   *
+   *   /live/go                     app/live/go.tsx
+   *   /live/schedule               app/live/schedule.tsx
+   *   /live/archive                app/live/archive.tsx
+   *   /live/:liveId                app/live/[liveId].tsx
+   *   /live/:liveId/comments       app/live/[liveId]/comments.tsx
+   *   /live/:liveId/gifts          app/live/[liveId]/gifts.tsx
+   *
+   * An old `/live/:username` link still opens: the room resolves a handle to
+   * the seeded live, or shows "This live has ended".
+   */
+  if (parts[0] === 'live') {
+    if (!parts[1]) {
+      return { route: 'live', path: withQuery('/live/schedule'), params };
+    }
+    if (parts[1] === 'go') {
+      return { route: 'live', path: withQuery('/live/go'), params };
+    }
+    if (parts[1] === 'schedule') {
+      return { route: 'live', path: withQuery('/live/schedule'), params };
+    }
+    if (parts[1] === 'archive') {
+      return { route: 'live', path: withQuery('/live/archive'), params };
+    }
+    const liveId = parts[1];
+    if (parts[2] === 'comments' || parts[2] === 'gifts') {
+      return {
+        route: 'live',
+        path: withQuery(`/live/${encodeURIComponent(liveId)}/${parts[2]}`),
+        params: { ...params, liveId },
+      };
+    }
     return {
       route: 'live',
-      path: withQuery(`/live/${parts[1]}`),
-      params: { ...params, username: parts[1] },
+      path: withQuery(`/live/${encodeURIComponent(liveId)}`),
+      params: { ...params, liveId, username: liveId },
     };
   }
 

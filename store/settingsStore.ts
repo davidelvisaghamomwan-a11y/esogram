@@ -21,6 +21,11 @@ import {
   type DeletedPost,
   type SettingsDevice,
 } from '@/lib/settingsData';
+import {
+  SEED_TRUSTED_DEVICES,
+  type DownloadQuality,
+  type TrustedDevice,
+} from '@/lib/mockAccount';
 import { loadRemoteSettings, saveAccountField, saveSetting } from '@/lib/settingsApi';
 import {
   logOutDevice as logOutDeviceRemote,
@@ -54,6 +59,8 @@ export type SettingsData = {
   allowRemixes: boolean;
   allowStorySharing: boolean;
   hideLikeCounts: boolean;
+  /** Let Instagram suggest this account to people with similar interests. */
+  suggestAccount: boolean;
   commentsFrom: Audience;
   hideOffensiveComments: boolean;
   commentKeywords: string[];
@@ -67,9 +74,16 @@ export type SettingsData = {
   language: string;
   dataSaver: boolean;
   autoPlay: boolean;
+  downloadQuality: DownloadQuality;
+  /** ISO time of the last data-download request, or null. */
+  downloadRequestedAt: string | null;
   accountType: AccountKind;
   twoFactor: boolean;
   twoFactorMethod: TwoFactorMethod | null;
+  /** Eight one-time codes, made on the 2FA screen. Never sent to the server. */
+  backupCodes: string[];
+  /** Devices that skip the 2FA step. Removing one asks again next login. */
+  trustedDevices: TrustedDevice[];
   biometric: boolean;
   savedLogin: boolean;
   emails: EmailPreferences;
@@ -98,6 +112,8 @@ type SettingsState = SettingsData & {
   removeKeyword: (word: string) => void;
   removeDevice: (id: string) => void;
   logoutOtherDevices: () => void;
+  setBackupCodes: (codes: string[]) => void;
+  removeTrustedDevice: (id: string) => void;
   restoreDeleted: (id: string) => void;
   deleteForever: (id: string) => void;
   clearCache: () => void;
@@ -132,18 +148,23 @@ function defaults(): SettingsData {
     allowRemixes: true,
     allowStorySharing: true,
     hideLikeCounts: false,
+    suggestAccount: true,
 
     // App and media.
     theme: 'system',
     language: 'en',
     dataSaver: false,
     autoPlay: true,
+    downloadQuality: 'high',
+    downloadRequestedAt: null,
     cacheBytes: CACHE_BYTES,
 
     // Account.
     accountType: 'personal',
     twoFactor: false,
     twoFactorMethod: null,
+    backupCodes: [],
+    trustedDevices: SEED_TRUSTED_DEVICES.map((device) => ({ ...device })),
     biometric: false,
     savedLogin: true,
     emails: { security: true, updates: true, tips: false },
@@ -176,6 +197,8 @@ function persistedFields(state: SettingsState): SettingsData {
     removeKeyword,
     removeDevice,
     logoutOtherDevices,
+    setBackupCodes,
+    removeTrustedDevice,
     restoreDeleted,
     deleteForever,
     clearCache,
@@ -232,7 +255,13 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       ...saved,
       emails: { ...seeded.emails, ...(saved.emails ?? {}) },
       personal: { ...seeded.personal, ...(saved.personal ?? {}) },
-      devices: Array.isArray(saved.devices) ? saved.devices : seeded.devices,
+      // A saved device from an older build has no client or IP: fill the gaps
+      // from the seed with the same id, so Login activity never shows
+      // "undefined".
+      devices: (Array.isArray(saved.devices) ? saved.devices : seeded.devices).map((device) => ({
+        ...SEED_DEVICES.find((seed) => seed.id === device.id),
+        ...device,
+      })),
       deletedPosts: Array.isArray(saved.deletedPosts) ? saved.deletedPosts : seeded.deletedPosts,
       closeFriends: Array.isArray(saved.closeFriends) ? saved.closeFriends : seeded.closeFriends,
       hideStoryFrom: Array.isArray(saved.hideStoryFrom) ? saved.hideStoryFrom : seeded.hideStoryFrom,
@@ -240,6 +269,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       commentKeywords: Array.isArray(saved.commentKeywords)
         ? saved.commentKeywords
         : seeded.commentKeywords,
+      backupCodes: Array.isArray(saved.backupCodes) ? saved.backupCodes : seeded.backupCodes,
+      trustedDevices: Array.isArray(saved.trustedDevices)
+        ? saved.trustedDevices
+        : seeded.trustedDevices,
     };
 
     const remote = await loadRemoteSettings();
@@ -306,6 +339,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ devices: get().devices.filter((item) => item.current) });
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
     void logOutOtherDevicesRemote().catch(() => {});
+  },
+
+  setBackupCodes: (codes) => {
+    set({ backupCodes: codes });
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+  },
+
+  removeTrustedDevice: (id) => {
+    set({ trustedDevices: get().trustedDevices.filter((device) => device.id !== id) });
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   restoreDeleted: (id) => {

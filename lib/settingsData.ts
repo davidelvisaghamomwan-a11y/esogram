@@ -270,11 +270,19 @@ export const ACCOUNT_LINKS: SettingsLink[] = [
     keywords: 'email phone birthday password',
   },
   {
+    key: 'switch-account',
+    title: 'Switch account',
+    subtitle: 'Change to another account on this device',
+    icon: 'people-outline',
+    path: '/settings/account/switch',
+    keywords: 'multi account change profile',
+  },
+  {
     key: 'add-account',
     title: 'Add account',
     icon: 'add-circle-outline',
-    path: '/login',
-    keywords: 'switch account login',
+    path: '/settings/account/add',
+    keywords: 'switch account login signup',
   },
   {
     key: 'logout',
@@ -288,7 +296,7 @@ export const ACCOUNT_LINKS: SettingsLink[] = [
     title: 'Delete account',
     subtitle: 'Deactivate or delete permanently',
     icon: 'trash-outline',
-    path: '/settings/delete-account',
+    path: '/settings/account/delete',
     destructive: true,
     keywords: 'deactivate delete permanently',
   },
@@ -357,7 +365,10 @@ export type SettingsDevice = {
   id: string;
   name: string;
   meta: string;
+  /** Browser and version, shown on the device detail. */
+  client: string;
   location: string;
+  ip: string;
   /** Human time, e.g. "Active now". */
   lastActive: string;
   current: boolean;
@@ -369,7 +380,9 @@ export const SEED_DEVICES: SettingsDevice[] = [
     id: 'device-iphone',
     name: 'iPhone 15 Pro',
     meta: 'iOS 18 · Expo Go',
+    client: 'Instagram for iOS 349.0',
     location: 'Lisbon, Portugal',
+    ip: '188.250.14.32',
     lastActive: 'Active now',
     current: true,
     platform: 'phone',
@@ -378,7 +391,9 @@ export const SEED_DEVICES: SettingsDevice[] = [
     id: 'device-mac',
     name: 'MacBook Pro',
     meta: 'Safari · web',
+    client: 'Safari 18.1 · web',
     location: 'Lisbon, Portugal',
+    ip: '188.250.14.32',
     lastActive: '2 hours ago',
     current: false,
     platform: 'laptop',
@@ -387,7 +402,9 @@ export const SEED_DEVICES: SettingsDevice[] = [
     id: 'device-pixel',
     name: 'Pixel 8',
     meta: 'Android 15',
+    client: 'Instagram for Android 350.0',
     location: 'Porto, Portugal',
+    ip: '94.132.77.10',
     lastActive: '3 days ago',
     current: false,
     platform: 'phone',
@@ -396,7 +413,9 @@ export const SEED_DEVICES: SettingsDevice[] = [
     id: 'device-ipad',
     name: 'iPad Air',
     meta: 'iPadOS 18',
+    client: 'Instagram for iPad 340.1',
     location: 'Madrid, Spain',
+    ip: '88.17.203.44',
     lastActive: 'Last week',
     current: false,
     platform: 'tablet',

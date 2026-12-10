@@ -18,11 +18,13 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Image, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
+import { useLiveStore } from '@/store/liveStore';
+import { formatScheduleTime } from '@/lib/mockLive';
 import {
   generateHighlightLink,
   generateLinkInBioLink,
@@ -46,6 +48,12 @@ export function ProfileScreen() {
   const reels = useProfileStore((state) => state.reels);
   const highlights = useProfileStore((state) => state.highlights);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  // Upcoming Live: the soonest reminder kept by the live store.
+  const nextLive = useLiveStore((state) =>
+    state.scheduled
+      .filter((item) => new Date(item.startsAt).getTime() > Date.now())
+      .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0]
+  );
   const updateAvatar = useProfileStore((state) => state.updateAvatar);
   const deleteHighlight = useProfileStore((state) => state.deleteHighlight);
 
@@ -201,7 +209,9 @@ export function ProfileScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <ScrollView
         ref={scrollRef}
-        stickyHeaderIndices={[1]}
+        // The tabs stay sticky; the Upcoming Live card adds one child before
+        // them only on your own profile.
+        stickyHeaderIndices={[isMe && nextLive ? 2 : 1]}
         contentContainerStyle={{ paddingBottom: 48 }}
         showsVerticalScrollIndicator={false}>
         {/* Child 0: header */}
@@ -223,6 +233,29 @@ export function ProfileScreen() {
           onHighlightLongPress={(highlight) => setHighlightSheet(highlight)}
           onNewHighlight={() => go(`/profile/${account.username}/highlight/create`)}
         />
+
+        {/* Upcoming Live: only on your own profile, and only when a reminder
+            exists. A tap goes to Go live with the title already filled. */}
+        {isMe && nextLive ? (
+          <Pressable
+            onPress={() => go('/live/schedule')}
+            accessibilityRole="button"
+            accessibilityLabel="Upcoming live"
+            style={[styles.upcomingCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <View style={styles.upcomingIcon}>
+              <Ionicons name="videocam" size={18} color="#FFFFFF" />
+            </View>
+            <View style={styles.upcomingBody}>
+              <Text style={[styles.upcomingTitle, { color: theme.text }]} numberOfLines={1}>
+                Upcoming Live · {nextLive.title}
+              </Text>
+              <Text style={[styles.upcomingMeta, { color: theme.textMuted }]} numberOfLines={1}>
+                {formatScheduleTime(nextLive.startsAt)}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+          </Pressable>
+        ) : null}
 
         {/* Child 1: sticky tabs */}
         <ProfileTabs active={tab} onChange={changeTab} />
@@ -377,6 +410,27 @@ export function ProfileScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  upcomingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginHorizontal: 16,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  upcomingIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#ED4956',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  upcomingBody: { flex: 1, minWidth: 0 },
+  upcomingTitle: { fontSize: 14, fontWeight: '700' },
+  upcomingMeta: { fontSize: 12, marginTop: 2 },
   sharePreview: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
   shareAvatar: { width: 48, height: 48, borderRadius: 24 },
   sharePreviewText: { flex: 1 },

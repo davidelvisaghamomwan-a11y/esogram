@@ -35,6 +35,7 @@ import {
   SettingsToggleRow,
 } from '@/components/settings/ui';
 import { Notice, Sheet, useNotice } from '@/components/profile/ui';
+import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
 
 const METHODS: { value: TwoFactorMethod; label: string; body: string }[] = [
@@ -250,6 +251,34 @@ export default function SecurityScreen() {
 
   return (
     <SettingsScreen title="Security">
+      {/* Each step below has its own screen and its own deep link:
+            instaclone://settings/account/password
+            instaclone://settings/security/2fa
+            instaclone://settings/security/login-activity */}
+      <SectionHeader title="Security shortcuts" />
+      <SettingsGroup footer="The same steps are also in the Account Center, under Security.">
+        <SettingsRow
+          title="Change password"
+          subtitle={`Last changed ${new Date(settings.lastPasswordChange).toLocaleDateString()}`}
+          icon="key-outline"
+          onPress={() => go('/settings/account/password')}
+        />
+        <SettingsRow
+          title="Two-factor authentication"
+          subtitle={settings.twoFactor ? 'On for this account' : 'Off'}
+          icon="shield-checkmark-outline"
+          value={settings.twoFactor ? 'On' : 'Off'}
+          onPress={() => go('/settings/security/2fa')}
+        />
+        <SettingsRow
+          title="Login activity"
+          subtitle="Where this account is signed in"
+          icon="phone-portrait-outline"
+          value={`${settings.devices.length}`}
+          onPress={() => go('/settings/security/login-activity')}
+        />
+      </SettingsGroup>
+
       <SectionHeader title="Password" />
       <SettingsGroup footer="Use at least 8 characters. A password manager makes a long, unique password easy.">
         {showPassword ? (

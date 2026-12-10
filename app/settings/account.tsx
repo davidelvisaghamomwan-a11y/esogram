@@ -1,193 +1,278 @@
 /**
  * Account Center — /settings/account
  *
- * Deep link: instaclone://settings/account
+ * Deep links: instaclone://settings/account
+ *             https://instaclone.app/settings/account
  *
- * Personal details open one at a time in a sheet. Save writes the store (so
- * every screen sees the new name at once), AsyncStorage and
- * PATCH /api/settings/account.
+ * Why this screen looks like this:
+ *   - The profile card is first, so you know which account you are editing
+ *     before you change anything (the app can hold five accounts);
+ *   - Six section titles (Account, Security, Privacy, Notifications, Content,
+ *     Login) let the eye jump to a group instead of reading 30 rows;
+ *   - Each row shows its live value on the right (English, On, 3 blocked), so
+ *     most questions are answered without opening a screen;
+ *   - Log out and Delete sit last, in red, away from the normal rows.
+ *
+ * Sub-links: Edit Profile, Share Profile, Personal details, Password, 2FA,
+ * Login activity, Privacy, Blocked, Close friends, Language, Theme, Data
+ * download, Switch account, Add account, Deactivate and Delete.
+ *
+ * The menu is data (`ACCOUNT_CENTER_GROUPS`), so the settings search and the
+ * Account Center never drift apart.
  */
+import * as ImagePicker from 'expo-image-picker';
 import { useState } from 'react';
-import { Image, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
-import type { PersonalDetails } from '@/store/settingsStore';
-import { useSettingsStore } from '@/store/settingsStore';
+import {
+  ACCOUNT_CENTER_GROUPS,
+  resolveAccountPath,
+  type AccountRow,
+} from '@/lib/mockAccount';
+import { SETTINGS_LANGUAGES } from '@/lib/settingsData';
+import { clearSecureTokens } from '@/lib/secureTokens';
+import { signOut } from '@/lib/api';
+import { useAccountStore } from '@/store/accountStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import {
   SectionHeader,
   SettingsButton,
   SettingsGroup,
-  SettingsNote,
+  SettingsInlineButton,
   SettingsRow,
   SettingsScreen,
+  SettingsSearchLink,
 } from '@/components/settings/ui';
 import { Notice, Sheet, useNotice } from '@/components/profile/ui';
-import { go } from '@/utils/navigation';
-
-type Field = keyof PersonalDetails;
-
-const FIELDS: {
-  key: Field;
-  label: string;
-  icon: 'person-outline' | 'mail-outline' | 'call-outline' | 'calendar-outline';
-  placeholder: string;
-  keyboard: 'default' | 'email-address' | 'phone-pad' | 'numbers-and-punctuation';
-}[] = [
-  { key: 'name', label: 'Name', icon: 'person-outline', placeholder: 'Your name', keyboard: 'default' },
-  { key: 'email', label: 'Email', icon: 'mail-outline', placeholder: 'you@example.com', keyboard: 'email-address' },
-  { key: 'phone', label: 'Phone number', icon: 'call-outline', placeholder: '+351 900 000 000', keyboard: 'phone-pad' },
-  { key: 'birthday', label: 'Date of birth', icon: 'calendar-outline', placeholder: '1994-05-12', keyboard: 'numbers-and-punctuation' },
-];
+import { go, goReplace } from '@/utils/navigation';
+import { shareProfileLink } from '@/utils/accountDeepLink';
+import { confirm } from '@/utils/confirm';
 
 export default function AccountCenterScreen() {
   const palette = useSettingsPalette();
   const me = useProfileStore((state) => state.me);
-  const account = useProfileStore((state) => state.users[state.me]);
-  const personal = useSettingsStore((state) => state.personal);
-  const updatePersonal = useSettingsStore((state) => state.updatePersonal);
+  const users = useProfileStore((state) => state.users);
+  const profile = users[me];
+  const accounts = useAccountStore((state) => state.accounts);
+  const activeId = useAccountStore((state) => state.activeId);
+  const account = accounts.find((item) => item.id === activeId);
+  const updateActive = useAccountStore((state) => state.updateActive);
+  const logout = useAccountStore((state) => state.logout);
+
+  const language = useSettingsStore((state) => state.language);
+  const theme = useSettingsStore((state) => state.theme);
   const twoFactor = useSettingsStore((state) => state.twoFactor);
-  const lastPasswordChange = useSettingsStore((state) => state.lastPasswordChange);
+  const closeFriends = useSettingsStore((state) => state.closeFriends);
+  const blocked = useProfileStore((state) => state.blocked);
+  const privateAccount = profile?.isPrivate ?? false;
+
   const { notice, show } = useNotice();
-  const [editing, setEditing] = useState<Field | null>(null);
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
+  const [photoOpen, setPhotoOpen] = useState(false);
 
-  const field = FIELDS.find((item) => item.key === editing);
-
-  const startEdit = (key: Field) => {
-    setEditing(key);
-    setDraft(personal[key]);
-    setError('');
+  /** Live value for the right side of a row. */
+  const valueFor = (row: AccountRow): string | undefined => {
+    switch (row.valueKey) {
+      case 'language':
+        return SETTINGS_LANGUAGES.find((item) => item.code === language)?.label.replace(/\s*\(.*\)/, '') ?? 'English';
+      case 'theme':
+        return theme.charAt(0).toUpperCase() + theme.slice(1);
+      case 'private':
+        return privateAccount ? 'Private' : 'Public';
+      case 'twoFactor':
+        return twoFactor ? 'On' : 'Off';
+      case 'blocked':
+        return `${blocked.length}`;
+      case 'closeFriends':
+        return `${closeFriends.length}`;
+      case 'activeAccounts':
+        return `${accounts.length}`;
+      default:
+        return undefined;
+    }
   };
 
-  const save = () => {
-    if (!field) return;
-    const value = draft.trim();
-    if (!value) {
-      setError('This field cannot be empty.');
+  const open = (row: AccountRow) => {
+    if (row.key === 'logout') {
+      void confirmLogOut();
       return;
     }
-    if (field.key === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
-      setError('Enter a valid email address.');
+    if (row.key === 'delete-account') {
+      go('/settings/account/delete');
       return;
     }
-    if (field.key === 'phone' && value.replace(/\D/g, '').length < 7) {
-      setError('Enter a valid phone number.');
+    go(resolveAccountPath(row.path, me));
+  };
+
+  const confirmLogOut = async () => {
+    const ok = await confirm({
+      title: `Log out of @${me}?`,
+      message:
+        accounts.length > 1
+          ? 'The next account on this device signs in. Nothing is deleted.'
+          : 'You will need to log in again on this device.',
+      confirmLabel: 'Log Out',
+      destructive: true,
+    });
+    if (!ok) return;
+
+    const remaining = accounts.filter((item) => item.id !== activeId);
+    await logout();
+    await clearSecureTokens();
+    await signOut().catch(() => {});
+    show(`Logged out of @${me}`);
+    if (remaining.length > 0) {
+      goReplace(`/profile/${remaining[0].username}`);
       return;
     }
-    if (field.key === 'birthday' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-      setError('Use the form YYYY-MM-DD.');
+    goReplace('/login');
+  };
+
+  const shareProfile = async () => {
+    const url = shareProfileLink(me);
+    try {
+      await Share.share({
+        message: `Follow @${me} on Instagram · ${url}`,
+        url,
+        title: `@${me}`,
+      });
+    } catch {
+      show('Could not open the share sheet.');
+    }
+  };
+
+  /** Gallery choice. The camera choice opens /create/camera. */
+  const pickPhoto = async () => {
+    setPhotoOpen(false);
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      show('Photo access is needed to change your photo.');
       return;
     }
-    updatePersonal({ [field.key]: value });
-    setEditing(null);
-    show(`${field.label} updated`);
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.85,
+    });
+    if (result.canceled || !result.assets[0]) return;
+    const uri = result.assets[0].uri;
+    updateActive({ avatar: uri });
+    useProfileStore.getState().updateAvatar(uri);
+    show('Profile photo updated');
   };
 
   return (
-    <SettingsScreen title="Account Center">
-      <SettingsGroup>
-        <Pressable
-          onPress={() => go(`/profile/${me}`)}
-          accessibilityRole="button"
-          accessibilityLabel={`Open profile ${me}`}
-          style={({ pressed }) => [
-            styles.profileRow,
-            { backgroundColor: pressed ? palette.pressed : palette.row },
-          ]}>
-          <Image source={{ uri: account?.avatar }} style={styles.avatar} />
+    <SettingsScreen title="Account Center" scroll={false}>
+      <SettingsSearchLink onPress={() => go('/settings/search')} label="Search settings" />
+
+      <View style={styles.body}>
+        {/* Profile card: avatar, name, handle, then the two primary actions. */}
+        <View style={[styles.profileCard, { backgroundColor: palette.row, borderColor: palette.border }]}>
+          <Pressable
+            onPress={() => setPhotoOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Change profile photo"
+            style={styles.avatarWrap}>
+            <Image source={{ uri: account?.avatar ?? profile?.avatar }} style={styles.avatar} />
+            <View style={[styles.cameraBadge, { backgroundColor: palette.accent, borderColor: palette.row }]}>
+              <Text style={styles.cameraBadgeText}>+</Text>
+            </View>
+          </Pressable>
           <View style={styles.profileBody}>
             <Text style={[styles.name, { color: palette.text }]} numberOfLines={1}>
-              {personal.name}
+              {account?.name ?? profile?.displayName ?? me}
             </Text>
-            <Text style={[styles.handle, { color: palette.secondary }]}>@{me}</Text>
-            <Text style={[styles.hint, { color: palette.accent }]}>View profile</Text>
+            <Text style={[styles.handle, { color: palette.secondary }]} numberOfLines={1}>
+              @{me}
+              {privateAccount ? ' · Private' : ''}
+            </Text>
+            <View style={styles.profileActions}>
+              <SettingsInlineButton
+                label="Edit Profile"
+                onPress={() => go(`/profile/${me}/edit`)}
+                accessibilityLabel="Edit profile"
+              />
+              <SettingsInlineButton
+                label="Share Profile"
+                onPress={() => void shareProfile()}
+                accessibilityLabel="Share profile"
+              />
+            </View>
           </View>
-          <Text style={{ color: palette.secondary, fontSize: 20 }}>›</Text>
-        </Pressable>
-      </SettingsGroup>
+        </View>
 
-      <SectionHeader title="Personal details" />
-      <SettingsGroup footer="Changes here also save to the server with PATCH /api/settings/account.">
-        {FIELDS.map((item) => (
-          <SettingsRow
-            key={item.key}
-            title={item.label}
-            icon={item.icon}
-            value={personal[item.key]}
-            onPress={() => startEdit(item.key)}
-            accessibilityLabel={`Edit ${item.label}`}
-          />
+        {ACCOUNT_CENTER_GROUPS.map((group) => (
+          <View key={group.title}>
+            <SectionHeader title={group.title} />
+            <SettingsGroup>
+              {group.rows.map((row) => (
+                <SettingsRow
+                  key={row.key}
+                  title={row.title}
+                  icon={row.icon}
+                  value={valueFor(row)}
+                  destructive={row.destructive}
+                  onPress={() => open(row)}
+                  accessibilityLabel={`${row.title}${valueFor(row) ? `: ${valueFor(row)}` : ''}`}
+                />
+              ))}
+            </SettingsGroup>
+          </View>
         ))}
-      </SettingsGroup>
-      <SettingsNote text="Your email and phone stay private. They are only used for login and security alerts." icon="lock-closed-outline" />
 
-      <SectionHeader title="Security and accounts" />
-      <SettingsGroup>
-        <SettingsRow
-          title="Password and security"
-          subtitle={
-            twoFactor
-              ? 'Two-factor authentication is on.'
-              : 'Last password change on this account.'
-          }
-          icon="key-outline"
-          value={new Date(lastPasswordChange).toLocaleDateString()}
-          onPress={() => go('/settings/security')}
-        />
-        <SettingsRow
-          title="Meta Accounts Center"
-          subtitle="Connected accounts and payments"
-          icon="link-outline"
-          onPress={() =>
-            void Linking.openURL('https://instaclone.app/accounts-center').catch(() =>
-              show('Could not open that page.')
-            )
-          }
-        />
-        <SettingsRow
-          title="Deactivation or deletion"
-          subtitle="Deactivate for now, or delete permanently"
-          icon="trash-outline"
-          destructive
-          onPress={() => go('/settings/delete-account')}
-        />
-      </SettingsGroup>
+        {/* Danger zone, kept apart from the normal rows. */}
+        <SectionHeader title="Account" />
+        <SettingsGroup footer="Log out keeps the account. Deactivate hides it. Delete removes it for good.">
+          <SettingsRow
+            title="Deactivate account"
+            subtitle="Hide the profile until you log in again."
+            icon="pause-circle-outline"
+            onPress={() => go('/settings/account/deactivate')}
+          />
+          <SettingsRow
+            title="Log out"
+            icon="log-out-outline"
+            destructive
+            onPress={() => void confirmLogOut()}
+            showChevron={false}
+          />
+        </SettingsGroup>
 
-      <View style={styles.footer}>
-        <SettingsButton label="Back to settings" variant="secondary" onPress={() => go('/settings')} />
+        <View style={styles.footer}>
+          <SettingsButton
+            label={`Signed in as @${me}`}
+            variant="secondary"
+            onPress={() => go('/settings/account/switch')}
+          />
+        </View>
       </View>
 
-      <Sheet
-        visible={editing !== null}
-        onClose={() => setEditing(null)}
-        title={field ? `Edit ${field.label.toLowerCase()}` : undefined}>
-        <Text style={[styles.sheetLabel, { color: palette.secondary }]}>{field?.label}</Text>
-        <TextInput
-          value={draft}
-          onChangeText={(value) => {
-            setDraft(value);
-            setError('');
+      <Sheet visible={photoOpen} onClose={() => setPhotoOpen(false)} title="Change profile photo">
+        <Pressable
+          onPress={() => {
+            setPhotoOpen(false);
+            go('/create/camera');
           }}
-          placeholder={field?.placeholder}
-          placeholderTextColor={palette.secondary}
-          keyboardType={field?.keyboard}
-          autoCapitalize={field?.key === 'email' ? 'none' : 'words'}
-          autoCorrect={false}
-          accessibilityLabel={field?.label}
-          style={[
-            styles.input,
-            {
-              color: palette.text,
-              backgroundColor: palette.input,
-              borderColor: error ? palette.danger : palette.border,
-            },
-          ]}
-        />
-        {error ? <Text style={[styles.error, { color: palette.danger }]}>{error}</Text> : null}
-        <View style={styles.sheetActions}>
-          <SettingsButton label="Save" onPress={save} />
-        </View>
+          accessibilityRole="button"
+          style={[styles.sheetRow, { borderBottomColor: palette.border }]}>
+          <Text style={[styles.sheetLabel, { color: palette.accent }]}>Take Photo</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => void pickPhoto()}
+          accessibilityRole="button"
+          style={[styles.sheetRow, { borderBottomColor: palette.border }]}>
+          <Text style={[styles.sheetLabel, { color: palette.accent }]}>Choose from Gallery</Text>
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            setPhotoOpen(false);
+            show('A profile photo is required. Choose another photo.');
+          }}
+          accessibilityRole="button"
+          style={[styles.sheetRow, { borderBottomColor: palette.border }]}>
+          <Text style={[styles.sheetLabel, { color: palette.danger }]}>Remove Photo</Text>
+        </Pressable>
       </Sheet>
 
       <Notice message={notice} />
@@ -196,28 +281,36 @@ export default function AccountCenterScreen() {
 }
 
 const styles = StyleSheet.create({
-  profileRow: {
+  body: { flex: 1 },
+  profileCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 16,
-  },
-  avatar: { width: 64, height: 64, borderRadius: 32, backgroundColor: '#EFEFEF' },
-  profileBody: { flex: 1, minWidth: 0 },
-  name: { fontSize: 17, fontWeight: '700' },
-  handle: { fontSize: 14, marginTop: 2 },
-  hint: { fontSize: 13, fontWeight: '600', marginTop: 4 },
-  footer: { paddingHorizontal: 16, paddingTop: 26 },
-  sheetLabel: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
-  input: {
-    minHeight: 48,
+    gap: 16,
+    marginHorizontal: 16,
+    marginTop: 14,
+    padding: 16,
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    fontSize: 16,
-    marginTop: 8,
   },
-  error: { fontSize: 12, marginTop: 6 },
-  sheetActions: { paddingTop: 14 },
+  avatarWrap: { width: 60, height: 60 },
+  avatar: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#EFEFEF' },
+  cameraBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cameraBadgeText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700', lineHeight: 15 },
+  profileBody: { flex: 1, minWidth: 0 },
+  name: { fontSize: 16, fontWeight: '700' },
+  handle: { fontSize: 14, marginTop: 2 },
+  profileActions: { flexDirection: 'row', gap: 18, marginTop: 8 },
+  footer: { paddingHorizontal: 16, paddingTop: 22 },
+  sheetRow: { paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth, minHeight: 48 },
+  sheetLabel: { fontSize: 16, fontWeight: '600' },
 });
