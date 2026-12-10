@@ -58,12 +58,12 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000): Promise<T> {
+export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000, forceTokenRefresh = false): Promise<T> {
   const controller = new AbortController();
   // Firebase token verification may need a cold Google JWKS fetch on the Worker.
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const token = await loadSession();
+    const token = await loadSession(forceTokenRefresh);
     setMediaAuthToken(token);
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
@@ -312,13 +312,29 @@ export async function signUp(
  */
 export async function linkAccount(username: string): Promise<UserProfile> {
   const instance = authInstance();
-  if (!instance.currentUser) {
+  const user = instance.currentUser;
+  if (!user) {
     throw new ApiError('Sign in again first', 401, 'sign_in_required');
   }
+
+  // Email verification happens in the browser/email app. Refresh the Firebase
+  // user record and force a new ID token so the Worker receives the updated
+  // email_verified claim rather than a cached, pre-verification token.
+  try {
+    await user.reload();
+    if (!instance.currentUser?.emailVerified) {
+      throw new ApiError('Verify your email address first, then tap “I have verified”.', 403, 'email_not_verified');
+    }
+    await instance.currentUser.getIdToken(true);
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw firebaseError(err);
+  }
+
   const data = await apiRequest<AuthResponse>('/api/auth/link', {
     method: 'POST',
     body: JSON.stringify({ username }),
-  });
+  }, 20000, true);
   return mapProfile(data.user);
 }
 

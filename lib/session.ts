@@ -11,7 +11,7 @@ import { auth } from './firebase';
 export const SESSION_STORAGE_KEY = 'esogram.session';
 
 /** Current Firebase ID token, or null when nobody is signed in. */
-export async function loadSession(): Promise<string | null> {
+export async function loadSession(forceRefresh = false): Promise<string | null> {
   const instance = auth;
   if (!instance) return null;
   // Firebase restores the saved user after start-up on its own. Wait for that
@@ -20,7 +20,7 @@ export async function loadSession(): Promise<string | null> {
   const user = instance.currentUser;
   if (!user) return null;
   try {
-    return await user.getIdToken();
+    return await user.getIdToken(forceRefresh);
   } catch {
     return null;
   }
