@@ -1678,9 +1678,15 @@ async function createLiveSession(request, env) {
   if (!title) throw new HttpError(400, 'missing_title', 'Add a title for your live video');
   // A creator may have only one unfinished input at a time.
   const existing = await one(env,
-    "SELECT id FROM live_sessions WHERE owner_id = ? AND status IN ('created','live','reconnecting') LIMIT 1",
+    "SELECT * FROM live_sessions WHERE owner_id = ? AND status IN ('created','live','reconnecting') LIMIT 1",
     user.id);
-  if (existing) throw new HttpError(409, 'live_already_exists', 'End your current live session before starting another');
+  if (existing) {
+    const currentInput = await streamApi(env, `/live_inputs/${encodeURIComponent(existing.stream_uid)}`);
+    if (['connected', 'reconnected', 'reconnecting'].includes(currentInput.status)) {
+      throw new HttpError(409, 'live_already_exists', 'End your current live session before starting another');
+    }
+    await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE id = ?", now(), existing.id);
+  }
   const input = await streamApi(env, '/live_inputs', 'POST', {
     meta: { name: title.slice(0, 100), esogram_user_id: user.id },
     recording: { mode: 'automatic', requireSignedURLs: false, hideLiveViewerCount: false },
@@ -1712,9 +1718,11 @@ async function getLiveSession(request, env, params) {
   }
   const input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
   const status = input.status === 'connected' || input.status === 'reconnected' ? 'live'
-    : input.status === 'reconnecting' ? 'reconnecting' : row.status;
+    : input.status === 'reconnecting' ? 'reconnecting'
+    : ['client_disconnect', 'ttl_exceeded', 'failed_to_connect', 'failed_to_reconnect'].includes(input.status)
+      ? 'ended' : row.status;
   if (status !== row.status) {
-    await run(env, 'UPDATE live_sessions SET status = ? WHERE id = ?', status, row.id);
+    await run(env, "UPDATE live_sessions SET status = ?, ended_at = CASE WHEN ? = 'ended' THEN COALESCE(ended_at, ?) ELSE ended_at END WHERE id = ?", status, status, now(), row.id);
   }
   return json({
     live: { ...liveSessionPayload({ ...row, status }, request), playback_url: input.playback?.hls ?? row.playback_hls,
