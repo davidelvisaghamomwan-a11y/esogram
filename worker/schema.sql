@@ -258,6 +258,20 @@ CREATE TABLE IF NOT EXISTS live_stats (
 );
 
 
+-- Stripe Connect creator payout onboarding state. Account IDs are server-owned and unique.
+CREATE TABLE IF NOT EXISTS creator_payout_accounts (
+  user_id TEXT PRIMARY KEY,
+  stripe_account_id TEXT NOT NULL UNIQUE,
+  country TEXT NOT NULL,
+  details_submitted INTEGER NOT NULL DEFAULT 0,
+  charges_enabled INTEGER NOT NULL DEFAULT 0,
+  payouts_enabled INTEGER NOT NULL DEFAULT 0,
+  requirements_due_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_creator_payout_accounts_stripe ON creator_payout_accounts (stripe_account_id);
+
 -- Stripe test-mode web coin purchases. Native iOS/Android purchases use store billing.
 CREATE TABLE IF NOT EXISTS coin_purchases (
   id TEXT PRIMARY KEY,
