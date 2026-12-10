@@ -113,6 +113,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS moderation_audit (id TEXT PRIMARY KEY, moderator_id TEXT NOT NULL, target_user_id TEXT, report_id TEXT, action TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_moderation_audit_created ON moderation_audit (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS moderation_enforcements (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL, expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS platform_moderators (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, user_id TEXT, added_by TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_platform_moderators_user ON platform_moderators (user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_purchases_user ON coin_purchases (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS coin_ledger (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, reference_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC)`,
@@ -2098,11 +2100,47 @@ async function deleteLiveHistory(request, env, params) {
 }
 
 
-const MODERATOR_EMAIL = 'davidelvisaghamomwan@gmail.com';
+const ADMIN_EMAIL = 'davidelvisaghamomwan@gmail.com';
+const normalizedEmail = (value) => String(value ?? '').trim().toLowerCase();
+async function requireAdmin(request, env) {
+  const user = await requireUser(request, env);
+  if (normalizedEmail(user.email) !== ADMIN_EMAIL) throw new HttpError(403, 'admin_required', 'Only the Esogram administrator can manage moderators');
+  return user;
+}
 async function requireModerator(request, env) {
   const user = await requireUser(request, env);
-  if (String(user.email ?? '').trim().toLowerCase() !== MODERATOR_EMAIL) throw new HttpError(403, 'moderator_required', 'Moderator access is restricted');
+  const email = normalizedEmail(user.email);
+  if (email !== ADMIN_EMAIL && !(await one(env, 'SELECT id FROM platform_moderators WHERE email = ? LIMIT 1', email))) {
+    throw new HttpError(403, 'moderator_required', 'Moderator access is restricted');
+  }
   return user;
+}
+async function listPlatformModerators(request, env) {
+  const admin = await requireAdmin(request, env);
+  const rows = await all(env, `SELECT m.id,m.email,m.user_id,m.added_by,m.created_at,u.username,u.display_name
+    FROM platform_moderators m LEFT JOIN users u ON lower(u.email)=lower(m.email)
+    ORDER BY m.created_at DESC`);
+  return json({ moderators: rows, is_admin: true, admin_email: admin.email });
+}
+async function addPlatformModerator(request, env) {
+  const admin = await requireAdmin(request, env), body = await request.json().catch(() => ({}));
+  const email = normalizedEmail(body.email);
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254) throw new HttpError(400, 'invalid_email', 'Enter a valid email address');
+  if (email === ADMIN_EMAIL) throw new HttpError(400, 'already_admin', 'The administrator already has full moderator access');
+  const account = await one(env, 'SELECT id FROM users WHERE lower(email)=?', email);
+  const id = crypto.randomUUID(), ts = now();
+  await run(env, 'INSERT OR IGNORE INTO platform_moderators (id,email,user_id,added_by,created_at) VALUES (?,?,?,?,?)', id, email, account?.id ?? null, admin.id, ts);
+  const row = await one(env, 'SELECT id,email,user_id,added_by,created_at FROM platform_moderators WHERE email=?', email);
+  await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)', crypto.randomUUID(), admin.id, account?.id ?? null, 'moderator_added', email, ts);
+  return json({ success: true, moderator: row, account_exists: Boolean(account) }, 201);
+}
+async function removePlatformModerator(request, env, params) {
+  const admin = await requireAdmin(request, env);
+  const row = await one(env, 'SELECT * FROM platform_moderators WHERE id=?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'Moderator not found');
+  await run(env, 'DELETE FROM platform_moderators WHERE id=?', row.id);
+  await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)', crypto.randomUUID(), admin.id, row.user_id, 'moderator_removed', row.email, now());
+  return json({ success: true });
 }
 async function moderationOverview(request, env) {
   await requireModerator(request, env);
@@ -2200,6 +2238,9 @@ async function createCoinCheckoutRoute(request, env) {
 
 const ROUTES = [
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
+  ['GET', /^\/api\/admin\/moderators$/, listPlatformModerators],
+  ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
+  ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
   ['GET', /^\/api\/moderation\/overview$/, moderationOverview],
   ['GET', /^\/api\/moderation\/reports$/, moderationReports],
   ['POST', /^\/api\/reports$/, createPlatformReport],
