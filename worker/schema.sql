@@ -340,6 +340,23 @@ CREATE TABLE IF NOT EXISTS moderation_enforcements (
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS account_appeals (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  enforcement_id TEXT NOT NULL UNIQUE,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  front_key TEXT NOT NULL,
+  back_key TEXT NOT NULL,
+  evidence_key TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  review_note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_account_appeals_status ON account_appeals (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_moderation_enforcements_user ON moderation_enforcements (user_id, created_at DESC);
 
 
