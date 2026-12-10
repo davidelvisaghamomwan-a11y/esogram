@@ -6,7 +6,7 @@ import { RTCView, mediaDevices, RTCPeerConnection } from 'react-native-webrtc';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { BottomTabBar } from '@/components/BottomTabBar';
-import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions } from '@/lib/api';
+import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession } from '@/lib/api';
 
 const waitForIce = (pc) => new Promise((resolve, reject) => {
   if (pc.iceGatheringState === 'complete') return resolve();
@@ -80,6 +80,10 @@ export default function LiveScreen() {
   const [message, setMessage] = useState('Create a live video or join someone who is broadcasting.');
   const [isBroadcasting, setIsBroadcasting] = useState(false);
   const [isWatching, setIsWatching] = useState(false);
+  const [comments, setComments] = useState([]);
+  const [commentText, setCommentText] = useState('');
+  const [viewerCount, setViewerCount] = useState(0);
+  const [sendingComment, setSendingComment] = useState(false);
   const peerRef = useRef(null);
   const streamRef = useRef(null);
   const mounted = useRef(true);
@@ -102,6 +106,47 @@ export default function LiveScreen() {
       streamRef.current?.getTracks?.().forEach((track) => track.stop());
     };
   }, [refresh]);
+
+  useEffect(() => {
+    if (!isWatching || !selected?.id) return undefined;
+    let active = true;
+    const loadComments = async () => {
+      try {
+        const items = await fetchLiveComments(selected.id);
+        if (active && mounted.current) setComments(items);
+      } catch {
+        // Keep the last received comments visible during brief network loss.
+      }
+    };
+    loadComments();
+    const commentsTimer = setInterval(loadComments, 3500);
+    const presenceTimer = setInterval(() => {
+      joinLiveSession(selected.id).then((result) => {
+        if (active && mounted.current) setViewerCount(result.viewer_count);
+      }).catch(() => {});
+    }, 15000);
+    return () => {
+      active = false;
+      clearInterval(commentsTimer);
+      clearInterval(presenceTimer);
+      leaveLiveSession(selected.id).catch(() => {});
+    };
+  }, [isWatching, selected?.id]);
+
+  const submitComment = async () => {
+    const text = commentText.trim();
+    if (!selected?.id || !text || sendingComment) return;
+    setSendingComment(true);
+    try {
+      const comment = await sendLiveComment(selected.id, text);
+      setComments((current) => [...current, comment].slice(-50));
+      setCommentText('');
+    } catch (error) {
+      setMessage(error?.message || 'Could not send your comment.');
+    } finally {
+      setSendingComment(false);
+    }
+  };
 
   const startBroadcast = async (session, publishUrl) => {
     setBusy(true);
@@ -196,6 +241,9 @@ export default function LiveScreen() {
     try {
       const result = await fetchLiveSession(session.id);
       if (!result.live.playback_whep) throw new Error('Playback is not ready yet.');
+      const presence = await joinLiveSession(session.id);
+      setViewerCount(presence.viewer_count);
+      setComments(await fetchLiveComments(session.id));
       const pc = await watchWhep(result.live.playback_whep, (stream) => {
         if (mounted.current) setRemote(stream);
       });
@@ -226,6 +274,25 @@ export default function LiveScreen() {
             <View style={styles.videoFrame}>
               <RTCView streamURL={(preview || remote)?.toURL()} style={StyleSheet.absoluteFill} objectFit="cover" />
               <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveBadgeText}>{isBroadcasting ? 'LIVE · YOU' : 'LIVE'}</Text></View>
+              {isWatching ? <View style={styles.viewerPill}><Text style={styles.viewerText}>● {viewerCount} watching</Text></View> : null}
+            </View>
+          ) : null}
+          {isWatching ? (
+            <View style={styles.commentsCard}>
+              <Text style={styles.commentsTitle}>Live comments</Text>
+              <ScrollView style={styles.commentsList} nestedScrollEnabled>
+                {comments.length ? comments.slice(-30).map((comment) => (
+                  <Text key={comment.id} style={styles.commentLine}>
+                    <Text style={styles.commentUser}>{comment.username || 'User'} </Text>{comment.text}
+                  </Text>
+                )) : <Text style={styles.empty}>Be the first to comment.</Text>}
+              </ScrollView>
+              <View style={styles.commentComposer}>
+                <TextInput value={commentText} onChangeText={setCommentText} placeholder="Add a comment…" placeholderTextColor={theme.textMuted} maxLength={500} style={styles.commentInput} returnKeyType="send" onSubmitEditing={submitComment} />
+                <Pressable onPress={submitComment} disabled={!commentText.trim() || sendingComment} style={[styles.sendComment, (!commentText.trim() || sendingComment) && styles.disabled]}>
+                  <Text style={styles.sendCommentText}>{sendingComment ? '…' : 'Send'}</Text>
+                </Pressable>
+              </View>
             </View>
           ) : null}
           <Text style={styles.status}>{message}</Text>
@@ -285,6 +352,17 @@ function makeStyles(theme, gutter) {
     headerTitle: { color: theme.text, fontSize: 18, fontWeight: '700' },
     content: { padding: gutter, gap: 16 },
     status: { color: theme.textMuted, fontSize: 14, lineHeight: 20 },
+    viewerPill: { position: 'absolute', top: 14, right: 14, backgroundColor: '#00000099', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 7 },
+    viewerText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+    commentsCard: { backgroundColor: theme.surface, borderRadius: 16, borderWidth: 1, borderColor: theme.border, padding: 12, gap: 10 },
+    commentsTitle: { color: theme.text, fontSize: 15, fontWeight: '700' },
+    commentsList: { maxHeight: 190 },
+    commentLine: { color: theme.text, fontSize: 13, lineHeight: 19, marginBottom: 7 },
+    commentUser: { fontWeight: '800', color: theme.accent },
+    commentComposer: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    commentInput: { flex: 1, minHeight: 42, borderRadius: 21, backgroundColor: theme.input, color: theme.text, paddingHorizontal: 14, borderWidth: 1, borderColor: theme.border },
+    sendComment: { minHeight: 42, paddingHorizontal: 15, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.accent },
+    sendCommentText: { color: theme.onAccent, fontWeight: '700', fontSize: 13 },
     createCard: { backgroundColor: theme.surface, borderRadius: 18, borderWidth: 1, borderColor: theme.border, padding: 16, gap: 12 },
     sectionTitle: { color: theme.text, fontSize: 17, fontWeight: '700' },
     helper: { color: theme.textMuted, fontSize: 13, lineHeight: 19 },
