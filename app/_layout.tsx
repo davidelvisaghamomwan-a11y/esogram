@@ -288,6 +288,7 @@ function useDeepLinks() {
 
 function RootNavigator() {
   const theme = useTheme();
+  const pathname = usePathname();
   const [splashVisible, setSplashVisible] = useState(true);
   const [fontDeadline, setFontDeadline] = useState(false);
   const opacity = useRef(new Animated.Value(1)).current;
