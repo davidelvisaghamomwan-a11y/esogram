@@ -25,6 +25,7 @@ import {
   type StoryViewer,
 } from '@/lib/storyData';
 import { STORY_DURATION } from '@/lib/storyTheme';
+import { useProfileStore } from '@/store/profileStore';
 import {
   answerQuestion,
   answerQuiz,
