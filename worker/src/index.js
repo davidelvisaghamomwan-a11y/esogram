@@ -2014,7 +2014,7 @@ async function deleteLiveHistory(request, env, params) {
   const user = await requireUser(request, env);
   const replay = await one(env, 'SELECT r.video_url FROM live_replays r JOIN live_sessions l ON l.id = r.live_id WHERE r.live_id = ? AND l.owner_id = ?', params.id, user.id);
   if (replay?.video_url) {
-    const match = replay.video_url.match(/cloudflarestream\\.com\\/([a-f0-9]{32})\\/manifest\\//i);
+    const match = replay.video_url.match(/cloudflarestream\.com\/([a-f0-9]{32})\/manifest\//i);
     if (match?.[1]) await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
   }
   await run(env, 'DELETE FROM live_replays WHERE live_id = ? AND owner_id = ?', params.id, user.id);
