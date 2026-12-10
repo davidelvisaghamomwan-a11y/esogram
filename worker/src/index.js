@@ -2143,7 +2143,7 @@ async function removePlatformModerator(request, env, params) {
   return json({ success: true });
 }
 async function moderationOverview(request, env) {
-  await requireModerator(request, env);
+  const moderator = await requireModerator(request, env);
   const [open, reviewing, resolved, urgent, recent] = await Promise.all([
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='open'"),
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='reviewing'"),
@@ -2151,7 +2151,7 @@ async function moderationOverview(request, env) {
     one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE priority='high' AND status!='resolved'"),
     all(env, `SELECT r.id,r.content_type,r.reason,r.status,r.priority,r.created_at, p.username AS reporter_username,t.username AS target_username FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ORDER BY r.created_at DESC LIMIT 8`)
   ]);
-  return json({counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0)},recent_reports:recent});
+  return json({is_admin: normalizedEmail(moderator.email) === ADMIN_EMAIL,counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0)},recent_reports:recent});
 }
 async function moderationReports(request, env) {
   await requireModerator(request, env);
