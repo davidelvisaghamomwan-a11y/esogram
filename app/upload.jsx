@@ -53,6 +53,7 @@ export default function UploadScreen() {
   const [selectedTrack, setSelectedTrack] = useState(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [moderationNotice, setModerationNotice] = useState(null);
 
   const issueText = (code) => {
     if (code === 'tooLarge') return t.upload.tooLarge;
@@ -62,6 +63,7 @@ export default function UploadScreen() {
 
   const handlePick = async (source) => {
     setFailed(false);
+    setModerationNotice(null);
     const picked = source === 'camera' ? await capturePhoto() : await pickMedia(source);
     if (!picked) return;
     const problem = validateMedia(picked);
@@ -85,7 +87,7 @@ export default function UploadScreen() {
         if (!frame) throw new Error('No poster frame');
         posterUpload = await uploadMedia(frame);
       }
-      const { post } = await createPost({
+      const { post, moderation } = await createPost({
         imageKey: uploaded.key,
         mediaUrl: uploaded.url,
         mediaType: media.kind,
@@ -98,6 +100,12 @@ export default function UploadScreen() {
           .map((tag) => tag.trim())
           .filter(Boolean),
       });
+      if (moderation) {
+        setModerationNotice(moderation);
+        setMedia(null);
+        setPoster(null);
+        return;
+      }
       if (post) prependLocalPost(post);
       router.replace('/home');
     } catch {
@@ -218,6 +226,13 @@ export default function UploadScreen() {
           ) : null}
           {issue ? <Text style={[styles.error, { color: theme.danger }]}>{issueText(issue)}</Text> : null}
           {failed ? <Text style={[styles.error, { color: theme.danger }]}>{t.upload.failed}</Text> : null}
+          {moderationNotice ? (
+            <View style={[styles.moderationNotice, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+              <Text style={[styles.moderationTitle, { color: theme.text }]}>{moderationNotice.status === 'blocked' ? 'Upload blocked by Esogram AI' : 'Upload held for moderator review'}</Text>
+              <Text style={[styles.note, { color: theme.textMuted }]}>This content is not visible to other users. Reason: {String(moderationNotice.category || 'sensitive content').replaceAll('_', ' ')}.</Text>
+              {moderationNotice.id ? <Pressable onPress={() => router.push({ pathname: '/moderation/appeal', params: { id: moderationNotice.id } })} style={styles.appealButton}><Text style={{ color: theme.accent, fontWeight: '800' }}>Appeal this decision</Text></Pressable> : null}
+            </View>
+          ) : null}
 
           <TextInput
             value={caption}
@@ -398,4 +413,7 @@ const styles = StyleSheet.create({
   spinner: {
     marginTop: 16,
   },
+  moderationNotice: { borderWidth: 1, borderRadius: 12, padding: 14, marginTop: 14, gap: 8 },
+  moderationTitle: { fontSize: 14, fontWeight: '800' },
+  appealButton: { alignSelf: 'flex-start', paddingVertical: 8 },
 });

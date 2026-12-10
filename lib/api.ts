@@ -57,10 +57,10 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000): Promise<T> {
   const controller = new AbortController();
   // Firebase token verification may need a cold Google JWKS fetch on the Worker.
-  const timeout = setTimeout(() => controller.abort(), 20000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const token = await loadSession();
     setMediaAuthToken(token);
@@ -598,7 +598,7 @@ export type NewPostInput = {
  */
 export async function createPost(
   input: NewPostInput
-): Promise<{ post: FeedPost | null; mocked: boolean }> {
+): Promise<{ post: FeedPost | null; mocked: boolean; moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number } }> {
   if (!isApiConfigured) {
     return {
       mocked: true,
@@ -626,7 +626,7 @@ export async function createPost(
     };
   }
 
-  await apiRequest('/api/posts', {
+  const result = await apiRequest<{ moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number } }>('/api/posts', {
     method: 'POST',
           body: JSON.stringify({
       image_key: input.imageKey,
@@ -636,8 +636,8 @@ export async function createPost(
       tags: input.tags,
       audio: input.audio ?? null,
     }),
-  });
-  return { post: null, mocked: false };
+  }, 90000);
+  return { post: null, mocked: false, moderation: result.moderation };
 }
 
 /* -------------------------------------------------------------------------- */
