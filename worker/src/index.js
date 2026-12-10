@@ -1940,10 +1940,15 @@ async function inviteLiveGuest(request, env, params) {
   if (live.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the host can invite guests');
   const body = await request.json().catch(() => ({})), guestId = String(body.user_id ?? '');
   if (!guestId || guestId === user.id || !(await one(env, 'SELECT id FROM users WHERE id = ?', guestId))) throw new HttpError(400, 'invalid_guest', 'Choose a valid guest');
+  if (!(await one(env, 'SELECT follower_id FROM follows WHERE follower_id = ? AND following_id = ?', guestId, user.id))) {
+    throw new HttpError(403, 'guest_must_follow', 'Guests must follow the host before they can be invited');
+  }
   const active = await one(env, "SELECT COUNT(*) AS count FROM live_guest_invites WHERE live_id = ? AND status = 'accepted'", live.id);
   if (Number(active?.count ?? 0) >= 3) throw new HttpError(409, 'guest_limit', 'This live already has three guests');
   const id = crypto.randomUUID(), timestamp = now();
   await run(env, "INSERT INTO live_guest_invites (id, live_id, host_id, guest_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', ?, ?)", id, live.id, user.id, guestId, timestamp, timestamp);
+  await run(env, 'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    crypto.randomUUID(), guestId, user.id, 'live_invite', live.id, timestamp);
   return json({ invite: { id, live_id: live.id, host_id: user.id, guest_id: guestId, status: 'pending', created_at: timestamp } }, 201);
 }
 
@@ -1957,7 +1962,10 @@ async function respondLiveGuestInvite(request, env, params) {
   const states = { accept: ['accepted', guest && invite.status === 'pending'], decline: ['declined', guest && invite.status === 'pending'], cancel: ['cancelled', host && invite.status === 'pending'], leave: ['left', guest && invite.status === 'accepted'] };
   const next = states[response];
   if (!next || !next[1]) throw new HttpError(403, 'forbidden', 'This invitation cannot be changed');
-  await run(env, 'UPDATE live_guest_invites SET status = ?, updated_at = ? WHERE id = ?', next[0], now(), invite.id);
+  const updatedAt = now();
+  await run(env, 'UPDATE live_guest_invites SET status = ?, updated_at = ? WHERE id = ?', next[0], updatedAt, invite.id);
+  await run(env, 'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+    crypto.randomUUID(), host ? invite.guest_id : invite.host_id, user.id, `live_guest_${next[0]}`, invite.live_id, updatedAt);
   const updated = await one(env, 'SELECT * FROM live_guest_invites WHERE id = ?', invite.id);
   return json({ invite: { id: updated.id, live_id: updated.live_id, host_id: updated.host_id, guest_id: updated.guest_id, status: updated.status, created_at: updated.created_at } });
 }
