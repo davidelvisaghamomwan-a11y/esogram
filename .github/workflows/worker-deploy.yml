@@ -64,6 +64,22 @@ jobs:
             throw new Error('Worker deployed but AUDIUS_API_KEY or CLOUDFLARE_STREAM_API_TOKEN is not available');
           }
 
+          // Recovery routes must exist but remain authenticated. This smoke
+          // test verifies route registration and that unauthenticated callers
+          // cannot read status, submit an appeal, or inspect moderator appeals.
+          const accountStatus = await fetch(origin + '/api/account/status');
+          if (accountStatus.status !== 401) {
+            throw new Error('Account status must require Firebase authentication; got ' + accountStatus.status);
+          }
+          const appealSubmit = await fetch(origin + '/api/account/appeals', { method: 'POST' });
+          if (appealSubmit.status !== 401) {
+            throw new Error('Appeal submission must require Firebase authentication; got ' + appealSubmit.status);
+          }
+          const moderatorAppeals = await fetch(origin + '/api/moderation/account-appeals');
+          if (moderatorAppeals.status !== 401) {
+            throw new Error('Moderator appeal queue must require authentication; got ' + moderatorAppeals.status);
+          }
+
           const liveAuth = await fetch(origin + '/api/live');
           if (liveAuth.status !== 401) {
             throw new Error('Live endpoint must require Firebase authentication; got ' + liveAuth.status);
