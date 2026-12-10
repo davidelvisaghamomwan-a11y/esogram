@@ -67,7 +67,7 @@ export default function LiveGiftPicker() {
           <Pressable key={gift.id} disabled={!!sending} onPress={() => send(gift.id, gift.name)} style={[styles.gift, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             <Text style={styles.emoji}>{gift.emoji}</Text>
             <Text style={[styles.giftName, { color: theme.text }]}>{gift.name}</Text>
-            <Text style={[styles.price, { color: '#D69A00' }]}>{gift.coins} 🪙</Text>
+            <Text style={[styles.price, { color: theme.giftAccent }]}>{gift.coins} 🪙</Text>
             {sending === gift.id ? <ActivityIndicator /> : <Text style={[styles.send, { color: theme.accent }]}>Tap to send</Text>}
           </Pressable>
         ))}
@@ -83,10 +83,10 @@ const styles = StyleSheet.create({
   iconButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center' },
   title: { fontSize: 17, fontWeight: '800' },
   link: { minHeight: TOUCH_TARGET, justifyContent: 'center' },
-  giftBanner: { minHeight: 54, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: '#7A4A00', flexDirection: 'row', alignItems: 'center', gap: 10 },
+  giftBanner: { minHeight: 54, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.giftSurface, flexDirection: 'row', alignItems: 'center', gap: 10 },
   bannerEmoji: { fontSize: 28 },
-  bannerTitle: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
-  bannerMeta: { color: '#FFE7A0', fontSize: 11, marginTop: 2 },
+  bannerTitle: { color: theme.overlayText, fontSize: 13, fontWeight: '900' },
+  bannerMeta: { color: theme.giftText, fontSize: 11, marginTop: 2 },
   bannerSparkle: { fontSize: 22 },
   wallet: { marginTop: 16, padding: 14, borderRadius: 14, gap: 5 },
   walletText: { fontSize: 15, fontWeight: '800' },
