@@ -3417,7 +3417,7 @@ async function reviewAd(request,env,params) {
     if(!paid) throw new HttpError(409,'payment_required','Advertiser must pay before the campaign can run');
   }
   await run(env,'UPDATE ads SET status=?,updated_at=? WHERE id=?',status,now(),params.id);
-  if(status==='ACTIVE') await run(env,\"UPDATE boosts SET status='ACTIVE',start_at=COALESCE(start_at,?),end_at=COALESCE(end_at,datetime(?, '+' || duration_days || ' days')) WHERE ad_id=?\",now(),now(),params.id);
+  if(status==='ACTIVE') await run(env,"UPDATE boosts SET status='ACTIVE',start_at=COALESCE(start_at,?),end_at=COALESCE(end_at,datetime(?, '+' || duration_days || ' days')) WHERE ad_id=?",now(),now(),params.id);
   else await run(env,'UPDATE boosts SET status=? WHERE ad_id=?',status==='PAUSED'?'PAUSED':'DRAFT',params.id);
   await growthAudit(env,moderator.id,'AD_'+status,'AD',params.id,{reason:String(body.reason||'').slice(0,500)});
   return json({updated:true,id:params.id,status});
