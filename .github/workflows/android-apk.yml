@@ -79,8 +79,8 @@ jobs:
             throw new Error(`Android versionCode is outside the supported range: ${versionCode}`);
           }
           config.expo.android.versionCode = versionCode;
-          fs.writeFileSync('app.json', JSON.stringify(config, null, 2) + '\\n');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${versionCode}\\n`);
+          fs.writeFileSync('app.json', JSON.stringify(config, null, 2) + '\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${versionCode}\n`);
           console.log(`Android versionCode=${versionCode} (workflow run ${runNumber})`);
           NODE
 
@@ -144,8 +144,8 @@ jobs:
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1)
           test -n "$AAPT" || { echo "::error::Android aapt was not found"; exit 1; }
           BADGING=$("$AAPT" dump badging "$APK")
-          ACTUAL_PACKAGE=$(printf '%s\\n' "$BADGING" | sed -n "1s/^package: name='\\([^']*\\)'.*/\\1/p")
-          ACTUAL_VERSION_CODE=$(printf '%s\\n' "$BADGING" | sed -n "1s/.*versionCode='\\([^']*\\)'.*/\\1/p")
+          ACTUAL_PACKAGE=$(printf '%s\n' "$BADGING" | sed -n "1s/^package: name='\\([^']*\\)'.*/\\1/p")
+          ACTUAL_VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "1s/.*versionCode='\\([^']*\\)'.*/\\1/p")
           test "$ACTUAL_PACKAGE" = "com.esogram.app" || { echo "::error::Unexpected APK package: $ACTUAL_PACKAGE"; exit 1; }
           test "$ACTUAL_VERSION_CODE" = "$ANDROID_VERSION_CODE" || { echo "::error::APK versionCode $ACTUAL_VERSION_CODE does not match expected $ANDROID_VERSION_CODE"; exit 1; }
           unzip -o -q "$APK" assets/index.android.bundle -d /tmp/apkcheck
