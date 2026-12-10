@@ -399,10 +399,10 @@ const Home = () => {
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: gutter, gap: 14 }}>
                   {liveSessions.map((item) => (
                     <Pressable key={item.id} onPress={() => router.push(`/live/${item.id}`)} style={{ width: 66, alignItems: 'center', gap: 5 }}>
-                      <View style={{ width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: '#FF3040', padding: 2, alignItems: 'center', justifyContent: 'center' }}>
+                      <View style={{ width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: theme.heartAccent, padding: 2, alignItems: 'center', justifyContent: 'center' }}>
                         {item.creator?.avatar_url ? <Image source={{ uri: item.creator.avatar_url }} style={{ width: 48, height: 48, borderRadius: 24 }} /> : <View style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: theme.text, fontWeight: '900' }}>{(item.creator?.username || 'E').slice(0, 1).toUpperCase()}</Text></View>}
                       </View>
-                      <Text style={{ color: '#FF3040', fontSize: 10, fontWeight: '900' }}>LIVE</Text>
+                      <Text style={{ color: theme.heartAccent, fontSize: 10, fontWeight: '900' }}>LIVE</Text>
                       <Text numberOfLines={1} style={{ color: theme.text, fontSize: 11, maxWidth: 66 }}>{item.creator?.username || 'Creator'}</Text>
                     </Pressable>
                   ))}
