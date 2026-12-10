@@ -19,6 +19,8 @@ import {
 } from 'react-native';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { effectById, type Reel } from '@/lib/reels';
+import { useProfileStore } from '@/store/profileStore';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 type Props = {
   reel: Reel;
@@ -43,6 +45,7 @@ export function ReelInfo({
   onLocation,
 }: Props) {
   const { width } = useWindowDimensions();
+  const users = useProfileStore((state) => state.users);
   const [expanded, setExpanded] = useState(false);
   const effect = effectById(reel.effects[0]);
   const longCaption = reel.caption.length > 64;
@@ -56,6 +59,12 @@ export function ReelInfo({
           accessibilityLabel={`Open ${reel.username}`}>
           <Text style={styles.username}>{reel.username}</Text>
         </Pressable>
+        <VerifiedBadge
+          username={reel.username}
+          isVerified={Boolean(users[reel.username]?.isVerified)}
+          showUsername={false}
+          size={14}
+        />
         <View style={styles.dot} />
         <Pressable
           onPress={onFollow}
@@ -174,7 +183,7 @@ const styles = StyleSheet.create({
     gap: 8,
     zIndex: 3,
   },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   username: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
   dot: { width: 3, height: 3, borderRadius: 2, backgroundColor: '#D3D3D3' },
   follow: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },

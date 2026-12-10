@@ -37,6 +37,9 @@ export function routeForNotification(notification: AppNotification): string {
 
     case 'follow':
     case 'follow_request':
+      // A request is a decision: open the queue, where Confirm and Delete are.
+      return '/notifications/follow-requests';
+
     case 'suggested':
     case 'birthday':
       return notification.suggestedUser || username
@@ -44,12 +47,22 @@ export function routeForNotification(notification: AppNotification): string {
         : '/notifications';
 
     case 'mention_story':
+      return `/story?user=${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
+
     case 'story_like':
+      // "Alex liked your story" opens the Likes tab of that story.
+      if (notification.storyId) {
+        return `/story/${encodeURIComponent(notification.storyId)}/likes`;
+      }
       return `/story?user=${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
 
     case 'dm':
-    case 'story_reply':
       return notification.threadId ? `/direct/t/${notification.threadId}` : '/direct/inbox';
+
+    case 'story_reply':
+      // "Alex replied to your story" opens the DM thread, or Alex's thread.
+      if (notification.threadId) return `/direct/t/${notification.threadId}`;
+      return notification.actor ? `/direct/${encodeURIComponent(notification.actor)}` : '/direct/inbox';
 
     case 'live':
       return notification.actor ? `/live/${notification.actor}` : '/notifications';
@@ -72,6 +85,9 @@ export function routeForPushData(data: Record<string, unknown> | null | undefine
     if (parsed) return parsed.path;
   }
 
+  if (typeof data.callId === 'string' && data.callId) {
+    return `/direct/call/incoming/${encodeURIComponent(data.callId)}`;
+  }
   if (typeof data.notificationId === 'string' && data.notificationId) {
     return `/notifications/${data.notificationId}`;
   }

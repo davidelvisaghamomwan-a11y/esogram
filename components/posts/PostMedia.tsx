@@ -1,11 +1,30 @@
+/**
+ * The media area: one photo, one video, or a carousel.
+ *
+ * Photo rules (Instagram):
+ *   - Full media width, own ratio (1:1 or 4:5), no card border.
+ *   - One tap: show or hide the tag chips. A photo with no tags does nothing.
+ *   - Two taps: like, with the big heart and a haptic.
+ *   - Long press: the Alt Text sheet.
+ *   - A carousel shows dots, a "1/4" counter and a smooth swipe.
+ *
+ * A video keeps the same width as a photo; the player owns its own controls.
+ */
 import { useRef, useState } from 'react';
-import { Image, Pressable, StyleSheet, View } from 'react-native';
-import { toImageSource, type FeedPost } from '@/lib/feed';
+import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { useRouter } from 'expo-router';
+import type { FeedPost } from '@/lib/feed';
 import { mediaAspectRatio, useLayout } from '@/lib/layout';
-import { useTheme } from '@/lib/theme';
+import { useProfileStore } from '@/store/profileStore';
+import { useFeedPhotoStore } from '@/store/feedPhotoStore';
+import { useTagStore } from '@/store/tagStore';
 import { LikeAnimation } from './LikeAnimation';
 import { PostCarousel } from './PostCarousel';
 import { PostVideoPlayer } from './PostVideoPlayer';
+import { FeedPhoto } from './FeedPhoto';
+import { PhotoTags } from './PhotoTags';
+import { AltTextSheet } from './AltTextSheet';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -17,22 +36,26 @@ type Props = {
   onDoubleTapLike: () => void;
 };
 
-/**
- * The media area: one photo, one video, or a carousel. The width follows the
- * screen and the height follows the file's own ratio (1:1, 4:5 or 9:16), so
- * nothing stretches and nothing overflows. A double tap on a photo likes it.
- */
 export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Props) {
-  const theme = useTheme();
   const { mediaWidth } = useLayout();
+  const router = useRouter();
+  const me = useProfileStore((state) => state.me);
+  const showTags = useFeedPhotoStore((state) => state.showTags === post.id);
+  const toggleTags = useFeedPhotoStore((state) => state.toggleTags);
+  const savedTags = useTagStore((state) => state.tags[post.id]) ?? [];
   const [page, setPage] = useState(0);
+  const [altOpen, setAltOpen] = useState(false);
   const lastTap = useRef(0);
+
   const single = post.media[0];
   const isCarousel = post.media.length > 1;
   const ratio = mediaAspectRatio(single.type, single.width, single.height);
   const height = Math.round(mediaWidth / ratio);
+  const hasTags = savedTags.length > 0 || Boolean(post.taggedUsers?.length);
+  const altText = (isCarousel ? post.media[page] : single)?.altText;
 
-  const handlePhotoTap = () => {
+  /** One tap shows tags; a second tap within 300ms likes the post. */
+  const handleTap = () => {
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;
@@ -40,6 +63,12 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
       return;
     }
     lastTap.current = now;
+    if (hasTags) toggleTags(post.id);
+  };
+
+  const handleLongPress = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setAltOpen(true);
   };
 
   return (
@@ -51,8 +80,10 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
           height={height}
           active={active}
           labels={labels}
+          postId={post.id}
           onDoubleTapLike={onDoubleTapLike}
-          onDoubleTapMedia={handlePhotoTap}
+          onTapMedia={handleTap}
+          onLongPressMedia={handleLongPress}
           onPageChange={setPage}
         />
       ) : single.type === 'video' ? (
@@ -65,30 +96,57 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
           active={active}
           labels={labels}
           onDoubleTapLike={onDoubleTapLike}
+          postId={post.id}
+          taggedUsers={post.taggedUsers}
         />
       ) : (
-        <Pressable onPress={handlePhotoTap} style={{ width: mediaWidth, height }}>
-          <Image
-            source={toImageSource(single.url)}
-            style={{ width: '100%', height: '100%', backgroundColor: theme.skeleton }}
-            resizeMode="cover"
-            accessibilityLabel={single.altText}
-          />
+        <Pressable
+          onPress={handleTap}
+          onLongPress={handleLongPress}
+          delayLongPress={350}
+          style={{ width: mediaWidth, height }}
+          accessibilityRole="button"
+          accessibilityLabel={
+            post.taggedUsers?.length
+              ? 'Photo. Tap to show tagged people, double tap to like, long press for alt text'
+              : 'Photo. Double tap to like, long press for alt text'
+          }>
+          <FeedPhoto source={single.url} altText={single.altText} />
         </Pressable>
       )}
 
       <LikeAnimation trigger={burst} />
 
+      {/* Tag chips sit on the photo, not in a list under it. */}
+      {hasTags ? (
+        <PhotoTags tags={savedTags} usernames={post.taggedUsers ?? []} visible={showTags} />
+      ) : null}
+
       {isCarousel ? (
         <View style={styles.dots} pointerEvents="none">
           {post.media.map((item, index) => (
-            <View
+            <Animated.View
               key={`dot-${item.id}`}
-              style={[styles.dot, index === page ? styles.dotActive : null]}
+              style={[
+                styles.dot,
+                index === page ? styles.dotActive : null,
+                { transform: [{ scale: index === page ? 1 : 0.85 }] },
+              ]}
             />
           ))}
         </View>
       ) : null}
+
+      <AltTextSheet
+        visible={altOpen}
+        altText={altText}
+        isOwn={post.author.username === me}
+        onClose={() => setAltOpen(false)}
+        onEdit={() => {
+          setAltOpen(false);
+          router.push(`/create/edit?postId=${post.id}` as never);
+        }}
+      />
     </View>
   );
 }
@@ -107,9 +165,9 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: 'rgba(255,255,255,0.45)',
+    backgroundColor: 'rgba(255,255,255,0.5)',
   },
   dotActive: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#0095F6',
   },
 });

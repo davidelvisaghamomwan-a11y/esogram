@@ -125,7 +125,8 @@ export function MessageBubble({
   const ownText = bubbleTextColor ?? theme.dmOwnText;
   const background = neutral ? theme.dmOtherBubble : ownBubble;
   const textColor = neutral ? theme.dmOtherText : ownText;
-  const maxWidth = Math.round(Math.min(width * 0.75, 520));
+  // Bubble: 75% on a phone, 70% on a large phone or tablet.
+  const maxWidth = Math.round(Math.min(width * (width > 430 ? 0.7 : 0.75), 520));
   const radius = 18;
   const tailRadius = 4;
 
@@ -194,6 +195,27 @@ export function MessageBubble({
                 numberOfLines={1}>
                 {previewOf(replyTo)}
               </Text>
+            </View>
+          ) : null}
+
+          {message.noteRef ? (
+            <View
+              style={[
+                styles.noteRef,
+                {
+                  backgroundColor: mine ? 'rgba(255,255,255,0.18)' : theme.background,
+                  borderColor: mine ? 'rgba(255,255,255,0.28)' : theme.border,
+                },
+              ]}>
+              <Ionicons name="chatbubble-ellipses" size={14} color={textColor} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.noteRefTitle, { color: textColor }]} numberOfLines={1}>
+                  Replied to @{message.noteRef.username || 'their'}’s note
+                </Text>
+                <Text style={[styles.noteRefText, { color: textColor }]} numberOfLines={1}>
+                  {message.noteRef.text}
+                </Text>
+              </View>
             </View>
           ) : null}
 
@@ -322,26 +344,54 @@ function MessageContent({
 
   if (message.kind === 'call') {
     const missed = message.call?.status === 'missed';
-    const label = message.call?.type === 'video' ? 'Video call' : 'Audio call';
+    const declined = message.call?.status === 'declined';
+    const label =
+      message.call?.type === 'group'
+        ? 'Group video call'
+        : message.call?.type === 'video'
+          ? 'Video call'
+          : 'Audio call';
     return (
       <Pressable
         onPress={() =>
-          go(`/direct/t/${message.threadId}/call/${message.call?.type === 'video' ? 'video' : 'audio'}`)
+          go(
+            `/direct/t/${message.threadId}/call/${
+              message.call?.type === 'group'
+                ? 'group'
+                : message.call?.type === 'video'
+                  ? 'video'
+                  : 'audio'
+            }`
+          )
         }
         style={styles.callRow}
         accessibilityRole="button"
         accessibilityLabel={missed ? `Call ${message.call?.type} back` : 'Call back'}>
-        <Ionicons
-          name={message.call?.type === 'video' ? 'videocam' : 'call'}
-          size={18}
-          color={missed ? theme.danger : textColor}
-        />
+        {message.call?.thumbnail && !missed ? (
+          <Image source={{ uri: message.call.thumbnail }} style={styles.callThumb} />
+        ) : (
+          <Ionicons
+            name={
+              message.call?.type === 'group'
+                ? 'people'
+                : message.call?.type === 'video'
+                  ? 'videocam'
+                  : 'call'
+            }
+            size={18}
+            color={missed ? theme.danger : textColor}
+          />
+        )}
         <View>
           <Text style={{ color: missed ? theme.danger : textColor, fontSize: 14, fontWeight: '600' }}>
-            {missed ? `Missed ${label.toLowerCase()}` : label}
+            {missed ? `Missed ${label.toLowerCase()}` : declined ? 'Declined call' : label}
           </Text>
           <Text style={{ color: textColor, fontSize: 11, opacity: 0.75 }}>
-            {missed ? 'Tap to call back' : `Ended · ${duration(message.call?.durationMs)}`}
+            {missed
+              ? 'Tap to call back'
+              : declined
+                ? 'Tap to call back'
+                : `Ended · ${duration(message.call?.durationMs)}`}
           </Text>
         </View>
       </Pressable>
@@ -506,6 +556,9 @@ const styles = StyleSheet.create({
   quote: { borderLeftWidth: 3, paddingLeft: 8, marginBottom: 6, opacity: 0.9 },
   quoteName: { fontSize: 12, fontWeight: '700' },
   quoteText: { fontSize: 12, opacity: 0.85 },
+  noteRef: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 9, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 8, paddingVertical: 6, marginBottom: 6 },
+  noteRefTitle: { fontSize: 11, fontWeight: '700' },
+  noteRefText: { fontSize: 11, opacity: 0.85, marginTop: 1 },
   reactions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -539,6 +592,7 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   callRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 2, maxWidth: 220 },
+  callThumb: { width: 34, height: 44, borderRadius: 7, backgroundColor: '#DBDBDB' },
   card: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,4 +1,4 @@
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { STORY } from '@/lib/storyTheme';
 
 type Props = {
@@ -14,13 +14,21 @@ type Props = {
  * bar fills as the story plays, the rest stay at 35% white.
  */
 export function StoryProgress({ count, index, progress }: Props) {
+  // Small phone: 3px bars. Normal, large and tablet: 4px bars.
+  const { width } = useWindowDimensions();
+  const barHeight = width < 380 ? 3 : 4;
   return (
     <View style={styles.row}>
       {Array.from({ length: Math.max(count, 1) }).map((_, i) => {
         const fill = i < index ? 1 : i === index ? Math.min(1, Math.max(0, progress)) : 0;
         return (
-          <View key={i} style={styles.track}>
-            <View style={[styles.fill, { width: `${fill * 100}%` }]} />
+          <View key={i} style={[styles.track, { height: barHeight, borderRadius: barHeight / 2 }]}>
+            <View
+              style={[
+                styles.fill,
+                { width: `${fill * 100}%`, height: barHeight, borderRadius: barHeight / 2 },
+              ]}
+            />
           </View>
         );
       })}

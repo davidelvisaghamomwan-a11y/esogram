@@ -1,8 +1,12 @@
 /**
- * /feed — the same screen as the home tab.
+ * /feed — the deep link alias for the Home tab.
  *
- * `instaclone://feed` and `https://instaclone.app/feed` land here. The app has
- * one feed: this file re-exports it instead of building a second one, so a
- * like, a save or a hidden post is the same state everywhere.
+ * `instaclone://feed` and `https://instaclone.app/feed` land here. The feed
+ * lives inside the tab group at /home, so this route redirects instead of
+ * mounting a second copy without a tab bar.
  */
-export { default } from './home';
+import { Redirect } from 'expo-router';
+
+export default function FeedAlias() {
+  return <Redirect href="/home" />;
+}

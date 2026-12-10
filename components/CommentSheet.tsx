@@ -37,11 +37,13 @@ import {
 } from '@/store/commentStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import type { Comment, CommentSort } from '@/lib/mockComments';
 import { formatCount, hasBlockedWord } from '@/lib/mockComments';
 import { CommentRow } from '@/components/comments/CommentRow';
 import { CommentComposer } from '@/components/comments/CommentComposer';
 import { Sheet, Notice, useNotice } from '@/components/profile/ui';
+import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
 
@@ -64,6 +66,8 @@ export function CommentSheet({
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const blockedWords = useSettingsStore((state) => state.commentKeywords);
+  const blockedUsers = useProfileStore((state) => state.blocked);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const globalHideOffensive = useSettingsStore((state) => state.hideOffensiveComments);
 
   const comments = useCommentStore((state) => state.comments);
@@ -86,6 +90,7 @@ export function CommentSheet({
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [menuFor, setMenuFor] = useState<Comment | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
+  const [blockTarget, setBlockTarget] = useState<string | null>(null);
 
   const isPostOwner = postAuthor === me;
   const total = countFor(comments, postId);
@@ -96,6 +101,17 @@ export function CommentSheet({
     const kept: Comment[] = [];
     let hidden = 0;
     for (const row of top) {
+      // A blocked author disappears from the thread, old comment or new.
+      if (blockedUsers.includes(row.username)) {
+        hidden += 1;
+        continue;
+      }
+      // A deactivated/deleted author's comments are hidden too. Reactivation
+      // puts them back because the rows were never removed.
+      if (goneAccounts[row.username]) {
+        hidden += 1;
+        continue;
+      }
       if (settings.filterReported && row.reported) {
         hidden += 1;
         continue;
@@ -107,7 +123,7 @@ export function CommentSheet({
       kept.push(row);
     }
     return { rows: kept, hiddenByFilter: hidden };
-  }, [blockedWords, comments, globalHideOffensive, postId, settings.filterReported, settings.hideOffensive, sort]);
+  }, [blockedUsers, blockedWords, comments, globalHideOffensive, goneAccounts, postId, settings.filterReported, settings.hideOffensive, sort]);
 
   const send = () => {
     const created = addComment(postId, draft, replyTo?.id ?? null);
@@ -165,7 +181,9 @@ export function CommentSheet({
           comment={item}
           avatar={users[item.username]?.avatar}
           liked={item.likedBy.includes(me)}
-          replies={repliesFor(comments, item.id)}
+          replies={repliesFor(comments, item.id).filter(
+            (reply) => !goneAccounts[reply.username]
+          )}
           replyAvatars={Object.fromEntries(
             Object.keys(users).map((username) => [username, users[username]?.avatar])
           )}
@@ -281,15 +299,29 @@ export function CommentSheet({
         {menuFor ? (
           <>
             {menuFor.username !== me ? (
-              <MenuRow
-                icon="flag-outline"
-                label="Report this comment"
-                onPress={() => {
-                  const id = menuFor.id;
-                  setMenuFor(null);
-                  go(`/comments/${id}/report`);
-                }}
-              />
+              <>
+                <MenuRow
+                  icon="flag-outline"
+                  label="Report this comment"
+                  onPress={() => {
+                    const id = menuFor.id;
+                    setMenuFor(null);
+                    go(`/comments/${id}/report`);
+                  }}
+                />
+                {/* Block hides this comment at once (the render filter reads the
+                    blocked list) and keeps the account out of the feed. */}
+                <MenuRow
+                  icon="ban-outline"
+                  label={`Block @${menuFor.username}`}
+                  destructive
+                  onPress={() => {
+                    const username = menuFor.username;
+                    setMenuFor(null);
+                    setBlockTarget(username);
+                  }}
+                />
+              </>
             ) : null}
             {isPostOwner ? (
               <MenuRow
@@ -329,6 +361,14 @@ export function CommentSheet({
       </Sheet>
 
       <Notice message={notice} />
+      <BlockConfirmSheet
+        visible={blockTarget !== null}
+        username={blockTarget ?? ''}
+        onClose={() => setBlockTarget(null)}
+        onBlocked={() => {
+          if (blockTarget) show(`@${blockTarget} blocked`);
+        }}
+      />
     </KeyboardAvoidingView>
   );
 

@@ -3,13 +3,13 @@
  * Explore tiles. The avatar and the name open the profile; Follow writes to the
  * same follow graph as the profile screen, so both update together.
  */
-import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { toImageSource } from '@/lib/feed';
 import { useExplorePalette } from '@/lib/exploreTheme';
 import { useProfileStore } from '@/store/profileStore';
 import { useExploreStore } from '@/store/exploreStore';
 import { go } from '@/utils/navigation';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export function SuggestedPeopleCard() {
   const palette = useExplorePalette();
@@ -50,15 +50,18 @@ export function SuggestedPeopleCard() {
                 source={toImageSource(user.avatar)}
                 style={[styles.avatar, { backgroundColor: palette.skeleton }]}
               />
-              {user.isVerified ? (
-                <View style={styles.verified}>
-                  <Ionicons name="checkmark-circle" size={14} color="#0095F6" />
-                </View>
-              ) : null}
             </Pressable>
-            <Text style={[styles.username, { color: palette.text }]} numberOfLines={1}>
-              {user.username}
-            </Text>
+            <View style={styles.nameRow}>
+              <Text style={[styles.username, { color: palette.text }]} numberOfLines={1}>
+                {user.username}
+              </Text>
+              <VerifiedBadge
+                username={user.username}
+                isVerified={Boolean(user.isVerified)}
+                showUsername={false}
+                size={13}
+              />
+            </View>
             <Pressable
               onPress={() => toggleFollow(user.username)}
               style={styles.follow}
@@ -87,7 +90,7 @@ const styles = StyleSheet.create({
   row: { gap: 14, paddingHorizontal: 12 },
   person: { width: 92, alignItems: 'center' },
   avatar: { width: 76, height: 76, borderRadius: 38 },
-  verified: { position: 'absolute', right: 2, bottom: 2, backgroundColor: '#FFFFFF', borderRadius: 8 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 3, maxWidth: '100%' },
   username: { fontSize: 13, fontWeight: '600', marginTop: 6, maxWidth: 90, textAlign: 'center' },
   follow: {
     marginTop: 6,

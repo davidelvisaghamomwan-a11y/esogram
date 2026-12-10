@@ -52,6 +52,8 @@ export type AppNotification = {
   threadId?: string;
   /** Story author for `/story?user=`. */
   storyUser?: string;
+  /** Story id, so a like notification opens /story/:id/likes. */
+  storyId?: string;
   /** 44x44 image on the right. */
   thumbnail?: string;
   /** Route for a row with no actor (system, memory). */

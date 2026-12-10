@@ -14,10 +14,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { NotificationRow } from '@/components/notifications/NotificationRow';
 import {
   NotificationActionsSheet,
@@ -63,6 +63,16 @@ export default function NotificationsScreen() {
   const loadMore = useNotificationStore((state) => state.loadMore);
   const markAsRead = useNotificationStore((state) => state.markAsRead);
   const markAllRead = useNotificationStore((state) => state.markAllRead);
+
+  // Opening Activity clears the red badge, here and on the Home tab. The store
+  // also sends PATCH /notifications/read-all; the local read state holds if the
+  // route is missing.
+  useFocusEffect(
+    useCallback(() => {
+      if (status === 'ready') markAllRead();
+    }, [status, markAllRead])
+  );
+
   const remove = useNotificationStore((state) => state.remove);
   const muteUser = useNotificationStore((state) => state.muteUser);
   const disableKind = useNotificationStore((state) => state.disableKind);

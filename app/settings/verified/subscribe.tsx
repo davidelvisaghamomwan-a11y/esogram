@@ -16,22 +16,27 @@
  */
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import {
   PAYMENT_METHODS,
+  VERIFIED_BENEFITS,
   VERIFIED_PLANS,
   formatCardNumber,
   formatExpiry,
+  formatVerifiedDate,
   isCardValid,
   lastFour,
   money,
+  planLabel,
   type PaymentMethodId,
   type VerifiedPlanId,
-} from '@/lib/mockVerified';
+} from '@/data/mockVerified';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { Confetti } from '@/components/verified/Confetti';
+import { BlueGradient } from '@/components/verified/BlueGradient';
 import {
   SectionLabel,
   VerifiedButton,
@@ -41,13 +46,17 @@ import {
   VerifiedScreen,
 } from '@/components/verified/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
-import { goReplace } from '@/utils/navigation';
+import { go, goReplace } from '@/utils/navigation';
+import { confirm } from '@/utils/confirm';
 
 const TERMS_URL = 'https://instaclone.app/terms';
 
 export default function SubscribeVerifiedScreen() {
   const theme = useTheme();
   const subscribe = useVerifiedStore((state) => state.subscribe);
+  const isVerified = useVerifiedStore((state) => state.isVerified);
+  const subscription = useVerifiedStore((state) => state.subscription);
+  const cancelSubscription = useVerifiedStore((state) => state.cancelSubscription);
   const { notice, show } = useNotice();
 
   const [plan, setPlan] = useState<VerifiedPlanId>('monthly');
@@ -58,9 +67,82 @@ export default function SubscribeVerifiedScreen() {
   const [name, setName] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [success, setSuccess] = useState(false);
+  // Keep the purchase screen mounted after the store turns verified, so the
+  // tick and confetti can play before the status page opens.
+  const [justSubscribed, setJustSubscribed] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    []
+  );
+
   const chosen = VERIFIED_PLANS.find((item) => item.id === plan) ?? VERIFIED_PLANS[0];
+
+  const askCancel = async () => {
+    const ok = await confirm({
+      title: 'Cancel Meta Verified?',
+      message: 'The blue tick is removed now. You can subscribe again later.',
+      confirmLabel: 'Cancel subscription',
+      cancelLabel: 'Keep it',
+      destructive: true,
+    });
+    if (!ok) return;
+    cancelSubscription();
+    show('Subscription cancelled. The badge is removed.');
+    goReplace('/settings/verified');
+  };
+
+  // This route is both the purchase page and the manage page in the brief.
+  if (isVerified && subscription && !justSubscribed) {
+    return (
+      <VerifiedScreen title="Meta Verified" subtitle="Active subscription">
+        <BlueGradient style={styles.activeHero} from="#0095F6" to="#7C3AED">
+          <View style={styles.activeIcon}>
+            <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
+          </View>
+          <Text style={styles.activeKicker}>META VERIFIED</Text>
+          <Text style={styles.activeTitle}>You&apos;re Verified</Text>
+          <Text style={styles.activeBody}>
+            Verified on {formatVerifiedDate(subscription.startedAt)}
+          </Text>
+        </BlueGradient>
+
+        <SectionLabel>Your subscription</SectionLabel>
+        <VerifiedCard style={styles.activeCard}>
+          <View style={styles.summaryRow}>
+            <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Plan</Text>
+            <Text style={[styles.summaryValue, { color: theme.text }]}>
+              {planLabel(subscription.plan)} · {money(subscription.price)}
+            </Text>
+          </View>
+          <View style={styles.summaryRow}>
+            <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>Next charge</Text>
+            <Text style={[styles.summaryValue, { color: theme.text }]}>
+              {formatVerifiedDate(subscription.renewsAt)}
+            </Text>
+          </View>
+        </VerifiedCard>
+
+        <View style={styles.submit}>
+          <VerifiedButton
+            label="Manage subscription"
+            onPress={() => go('/settings/verified/status')}
+          />
+          <VerifiedButton
+            label="Cancel subscription"
+            variant="danger"
+            onPress={() => void askCancel()}
+          />
+        </View>
+        <VerifiedNote text="Cancelling removes the tick at once. Your posts and followers stay the same." />
+        <Notice message={notice} />
+      </VerifiedScreen>
+    );
+  }
 
   const submit = async () => {
     const next: Record<string, string> = {};
@@ -83,15 +165,18 @@ export default function SubscribeVerifiedScreen() {
     }
     setErrors({});
     setBusy(true);
+    setJustSubscribed(true);
     await subscribe(plan, method, method === 'card' ? lastFour(number) : undefined);
     setBusy(false);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     show("You're Verified!");
-    // Let the toast land before the screen changes.
-    timer.current = setTimeout(() => goReplace('/settings/verified/status'), 900);
+    setSuccess(true);
+    // Let the tick pop and the confetti fall before the screen changes.
+    timer.current = setTimeout(() => goReplace('/settings/verified/status'), 1500);
   };
 
   return (
+    <View style={styles.fill}>
     <VerifiedScreen title="Subscribe" subtitle="Meta Verified">
       <View style={styles.headline}>
         <VerifiedBadge size={18} />
@@ -126,7 +211,11 @@ export default function SubscribeVerifiedScreen() {
                 <View style={[styles.saving, { backgroundColor: theme.accent }]}>
                   <Text style={styles.savingText}>{option.saving}</Text>
                 </View>
-              ) : null}
+              ) : (
+                <View style={[styles.saving, { backgroundColor: theme.accent }]}>
+                  <Text style={styles.savingText}>Most Popular</Text>
+                </View>
+              )}
               <View style={styles.planTop}>
                 <Text style={[styles.planLabel, { color: theme.text }]}>{option.label}</Text>
                 <Ionicons
@@ -249,6 +338,19 @@ export default function SubscribeVerifiedScreen() {
         />
       )}
 
+      <SectionLabel>What you get</SectionLabel>
+      <VerifiedCard style={styles.benefitsCard}>
+        {VERIFIED_BENEFITS.map((benefit) => (
+          <View key={benefit.id} style={styles.benefitRow}>
+            <Ionicons name="checkmark-circle" size={18} color={theme.accent} />
+            <View style={styles.benefitBody}>
+              <Text style={[styles.benefitTitle, { color: theme.text }]}>{benefit.title}</Text>
+              <Text style={[styles.benefitText, { color: theme.textMuted }]}>{benefit.body}</Text>
+            </View>
+          </View>
+        ))}
+      </VerifiedCard>
+
       <SectionLabel>Summary</SectionLabel>
       <VerifiedCard>
         <View style={styles.summaryRow}>
@@ -291,10 +393,13 @@ export default function SubscribeVerifiedScreen() {
 
       <Notice message={notice} />
     </VerifiedScreen>
+    <Confetti visible={success} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   headline: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -323,6 +428,30 @@ const styles = StyleSheet.create({
   planPrice: { fontSize: 22, fontWeight: '800', marginTop: 8 },
   planPer: { fontSize: 11, marginTop: 1 },
   planNote: { fontSize: 10, lineHeight: 14, marginTop: 8 },
+  benefitsCard: { marginHorizontal: 16 },
+  benefitRow: { flexDirection: 'row', gap: 10, paddingVertical: 7, alignItems: 'flex-start' },
+  benefitBody: { flex: 1, minWidth: 0 },
+  benefitTitle: { fontSize: 14, fontWeight: '600' },
+  benefitText: { fontSize: 11, lineHeight: 16, marginTop: 2 },
+  activeHero: { margin: 16, padding: 20, minHeight: 210 },
+  activeIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  activeKicker: {
+    color: '#EAF4FF',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.4,
+    marginTop: 12,
+  },
+  activeTitle: { color: '#FFFFFF', fontSize: 26, fontWeight: '800', marginTop: 4 },
+  activeBody: { color: '#EAF4FF', fontSize: 13, marginTop: 4 },
+  activeCard: { marginHorizontal: 16 },
   noPad: { paddingVertical: 0, paddingHorizontal: 0, marginHorizontal: 16, overflow: 'hidden' },
   methodRow: {
     flexDirection: 'row',

@@ -21,7 +21,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { go } from '@/utils/navigation';
+import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
 /** Shared empty list: a selector must return the same reference for a stable store. */
 const NO_COMMENTS: never[] = [];
@@ -40,6 +42,8 @@ export function CommentsSheet({
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const comments = useProfileStore((state) => state.comments[postId] ?? NO_COMMENTS);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
+  const visibleComments = comments.filter((comment) => !goneAccounts[comment.username]);
   const addComment = useProfileStore((state) => state.addComment);
   const [text, setText] = useState('');
 
@@ -70,10 +74,10 @@ export function CommentsSheet({
           </View>
 
           <ScrollView contentContainerStyle={styles.list} keyboardShouldPersistTaps="handled">
-            {comments.length === 0 ? (
+            {visibleComments.length === 0 ? (
               <Text style={[styles.empty, { color: theme.textMuted }]}>No comments yet. Start the conversation.</Text>
             ) : (
-              comments.map((comment) => (
+              visibleComments.map((comment) => (
                 <View key={comment.id} style={styles.comment}>
                   <Image
                     source={{ uri: users[comment.username]?.avatar ?? users[me]?.avatar }}
@@ -85,8 +89,13 @@ export function CommentsSheet({
                         style={styles.username}
                         onPress={() => openProfile(comment.username)}
                         suppressHighlighting>
-                        {comment.username}{' '}
+                        {comment.username}
                       </Text>
+                      <VerifiedInline
+                        username={comment.username}
+                        isVerified={Boolean(users[comment.username]?.isVerified)}
+                        size={12}
+                      />{' '}
                       {comment.text}
                     </Text>
                     <Text style={[styles.meta, { color: theme.textMuted }]}>

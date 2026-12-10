@@ -1,12 +1,16 @@
-import { useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { findLocationByName } from '@/lib/mockLocations';
+import { useEffect, useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import { Ionicons } from '@expo/vector-icons';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useFeedStore, usePostComments } from '@/store/feedStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { useFeedPhotoStore } from '@/store/feedPhotoStore';
 import { generatePostLink } from '@/utils/deepLink';
 import { PostActionBar } from './PostActionBar';
 import { PostCaption } from './PostCaption';
@@ -80,15 +84,25 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
   const hidePost = useFeedStore((state) => state.hidePost);
   const removePost = useFeedStore((state) => state.removePost);
   const showToast = useFeedStore((state) => state.showToast);
+  const rememberPost = useFeedVideoStore((state) => state.rememberPost);
+  const rememberPhotoPosts = useFeedPhotoStore((state) => state.rememberPosts);
   const storeComments = usePostComments(post.id);
   const comments = storeComments.length ? storeComments : post.comments;
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [burst, setBurst] = useState(0);
+  const isVideo = post.media.some((item) => item.type === 'video');
+
+  // The video route (/post/:id/video) opens the card that the feed just had.
+  useEffect(() => {
+    rememberPost(post);
+    if (!isVideo) rememberPhotoPosts([post]);
+  }, [isVideo, post, rememberPhotoPosts, rememberPost]);
 
   const isOwn = post.author.username === me;
   const following = (followingMap[me] ?? []).includes(post.author.username);
-  const locationSlug = post.locationId ?? slugify(post.location ?? '');
+  const locationSlug =
+    post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
   const commentCount = comments.length;
 
   const haptic = () => {
@@ -115,7 +129,7 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
   };
   const openReport = () => {
     setOptionsOpen(false);
-    router.push(`/post/${post.id}/report` as never);
+    router.push(`/report/post/${post.id}` as never);
   };
   const openLocation = () => {
     if (locationSlug) router.push(`/explore/location/${locationSlug}` as never);
@@ -231,6 +245,34 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
         today={labels.today}
       />
 
+      {/* Video audio: the track opens its page; Use audio starts a new reel. */}
+      {isVideo && post.audio ? (
+        <View style={[styles.audioRow, { borderTopColor: theme.border }]}>
+          <Pressable
+            onPress={() => router.push(`/reels/audio/${post.audio?.id}` as never)}
+            style={styles.audioMain}
+            accessibilityRole="link"
+            accessibilityLabel={`Open audio ${post.audio?.name}`}>
+            <Ionicons name="musical-notes-outline" size={18} color={theme.text} />
+            <View style={styles.audioText}>
+              <Text style={[styles.audioName, { color: theme.text }]} numberOfLines={1}>
+                {post.audio?.name}
+              </Text>
+              <Text style={[styles.audioArtist, { color: theme.textMuted }]} numberOfLines={1}>
+                {post.audio?.artist}
+              </Text>
+            </View>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push(`/create/reel?audio=${post.audio?.id}` as never)}
+            style={[styles.useAudio, { borderColor: theme.border }]}
+            accessibilityRole="button"
+            accessibilityLabel="Use this audio in a reel">
+            <Text style={[styles.useAudioText, { color: theme.text }]}>Use audio</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <PostOptionsModal
         visible={optionsOpen}
         isOwn={isOwn}
@@ -245,7 +287,7 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
         onCreateReel={createReel}
         onGoToPost={() => {
           setOptionsOpen(false);
-          router.push(`/post/${post.id}` as never);
+          router.push(`/post/${post.id}${isVideo ? '/video' : ''}` as never);
         }}
         onEdit={() => {
           setOptionsOpen(false);
@@ -270,4 +312,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 10,
   },
+  audioRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  audioMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  audioText: { flex: 1 },
+  audioName: { fontSize: 13, fontWeight: '700' },
+  audioArtist: { fontSize: 11, marginTop: 1 },
+  useAudio: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  useAudioText: { fontSize: 12, fontWeight: '700' },
 });

@@ -38,10 +38,14 @@ import { Avatar } from '@/components/Avatar';
 import { StoryMedia } from '@/components/story/StoryMedia';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
-import { StoryViewersSheet } from '@/components/story/StoryViewersSheet';
 import { STORY } from '@/lib/storyTheme';
 import { STORY_FILTERS, storyTimeAgo, type Story } from '@/lib/storyData';
 import { useProfileStore } from '@/store/profileStore';
+import { useStoryViewersStore } from '@/store/storyViewersStore';
+import { usePrivateStore } from '@/store/privateStore';
+import { useBlockedStore } from '@/store/blockedStore';
+import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
+import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { sendStoryReply, useStoryStore } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -60,7 +64,11 @@ export default function StoryViewerScreen() {
   }>();
   const raw = storyViewerParam(params);
   const insets = useSafeAreaInsets();
+  const blockedEntries = useBlockedStore((state) => state.entries);
+  const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
   const { width, height } = useWindowDimensions();
+  // Tablet: a 9:16 frame with black bars, not a full-width story.
+  const storyFrameWidth = Math.min(width, Math.round((height * 9) / 16));
 
   const storiesByUser = useStoryStore((state) => state.stories);
   const liked = useStoryStore((state) => state.liked);
@@ -75,6 +83,7 @@ export default function StoryViewerScreen() {
   const followingList = useProfileStore((state) => state.following[state.me]);
   const following = followingList ?? [];
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const blocked = useProfileStore((state) => state.blocked);
 
   const direct = useMemo(() => {
     for (const list of Object.values(storiesByUser)) {
@@ -97,7 +106,7 @@ export default function StoryViewerScreen() {
   const [paused, setPaused] = useState(false);
   const [reply, setReply] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
-  const [viewersOpen, setViewersOpen] = useState(false);
+  const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
 
   const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
@@ -163,9 +172,19 @@ export default function StoryViewerScreen() {
   // Seen after one second: the ring loses its colour and the owner gets a row.
   useEffect(() => {
     if (!story) return;
-    const timer = setTimeout(() => markSeen(story.id), 1000);
+    const timer = setTimeout(() => {
+      markSeen(story.id);
+      /*
+       * Seen logic: one second of viewing (three for a video) sends
+       * POST /stories/:id/seen. `markSeen` on the viewers store records that
+       * call once per story and never for your own story — the owner is not a
+       * viewer of it.
+       */
+      if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
+    }, story.kind === 'video' ? 3000 : 1000);
     return () => clearTimeout(timer);
-  }, [story?.id, markSeen, story]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [story?.id, story?.kind, markSeen, me]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
@@ -257,8 +276,100 @@ export default function StoryViewerScreen() {
     );
   }
 
+  /*
+   * Privacy: blocked accounts cannot view a story (the API answers 403).
+   * Close Friends stories reach only the people on that list; everyone else
+   * sees the notice instead of the photo.
+   */
+  if (!isMine && blocked.includes(owner)) {
+    return (
+      <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
+        <Ionicons name="ban-outline" size={44} color={STORY.muted} />
+        <Text style={styles.emptyTitle}>Story unavailable</Text>
+        <Text style={styles.emptyText}>This account is blocked, so this story cannot be viewed.</Text>
+        <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Close</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (story.audience === 'close_friends' && !isMine && !settings.closeFriends.includes(me)) {
+    return (
+      <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
+        <Ionicons name="star-outline" size={44} color={STORY.green} />
+        <Text style={styles.emptyTitle}>This story is for Close Friends</Text>
+        <Text style={styles.emptyText}>Only the people on this Close Friends list can see it.</Text>
+        <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Close</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  /*
+   * Block gate: a blocked person can never see my story, and I can never see
+   * theirs. The viewer closes into "User not found" instead of the photo.
+   */
+  if (
+    owner !== me &&
+    (blockedEntries.some((entry) => entry.username === owner) ||
+      blockedByOthers.includes(owner))
+  ) {
+    return (
+      <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
+        <Ionicons name="person-outline" size={44} color={STORY.muted} />
+        <Text style={styles.emptyTitle}>User not found</Text>
+        <Text style={styles.emptyText}>This user may have blocked you or deleted their account.</Text>
+        <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Close</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  /*
+   * Privacy: a private account hides its story from non-followers. The deep
+   * link opens this notice, not the photo. Followers and the owner pass.
+   */
+  if (!isMine && user?.isPrivate && !following.includes(owner)) {
+    const requested = usePrivateStore.getState().requested.includes(owner);
+    return (
+      <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
+        <Ionicons name="lock-closed-outline" size={44} color={STORY.muted} />
+        <Text style={styles.emptyTitle}>This story is from a private account</Text>
+        <Text style={styles.emptyText}>Follow @{owner} to see their stories.</Text>
+        <Pressable
+          onPress={() => {
+            void (async () => {
+              if (requested) {
+                await usePrivateStore.getState().cancelRequest(owner);
+                flash('Follow request cancelled');
+              } else {
+                await usePrivateStore.getState().sendFollowRequest(owner);
+                flash('Follow request sent');
+              }
+            })();
+          }}
+          style={styles.primary}
+          accessibilityRole="button">
+          <Text style={styles.primaryText}>{requested ? 'Requested' : 'Follow'}</Text>
+        </Pressable>
+        <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Close</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
-    <Animated.View style={[styles.screen, { opacity: fade }]} {...swipe.panHandlers}>
+    <Animated.View
+      style={[
+        styles.screen,
+        { opacity: fade },
+        width >= 600 ? { width: storyFrameWidth, alignSelf: 'center' } : null,
+      ]}
+      {...swipe.panHandlers}>
       <StoryMedia story={story} paused={paused} />
 
       {/* Editor filter: the same tint the editor showed. */}
@@ -387,11 +498,9 @@ export default function StoryViewerScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Open ${owner}'s profile`}
           >
-            <Avatar source={user?.avatar} name={owner} size={32} />
-            <Text style={styles.username}>
-              {owner}
-              {user?.isVerified ? ' ✓' : ''}
-            </Text>
+            <Avatar source={user?.avatar} name={owner} size={width < 380 ? 28 : 32} />
+            <Text style={styles.username}>{owner}</Text>
+            <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified)} size={13} />
             <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
           </Pressable>
           <View style={styles.headerRight}>
@@ -446,7 +555,7 @@ export default function StoryViewerScreen() {
         {isMine ? (
           <View style={styles.ownRow}>
             <Pressable
-              onPress={() => setViewersOpen(true)}
+              onPress={() => go(`/story/${story.id}/viewers`)}
               style={styles.ownStat}
               accessibilityRole="button"
               accessibilityLabel={`${story.viewers.length} viewers`}
@@ -454,14 +563,24 @@ export default function StoryViewerScreen() {
               <Ionicons name="eye" size={20} color={STORY.text} />
               <Text style={styles.ownValue}>{story.viewers.length}</Text>
             </Pressable>
-            <View style={styles.ownStat}>
+            <Pressable
+              onPress={() => go(`/story/${story.id}/likes`)}
+              style={styles.ownStat}
+              accessibilityRole="button"
+              accessibilityLabel={`${story.likes} likes`}
+            >
               <Ionicons name="heart" size={20} color={STORY.text} />
               <Text style={styles.ownValue}>{story.likes}</Text>
-            </View>
-            <View style={styles.ownStat}>
+            </Pressable>
+            <Pressable
+              onPress={() => go(`/story/${story.id}/replies`)}
+              style={styles.ownStat}
+              accessibilityRole="button"
+              accessibilityLabel={`${story.replies} replies`}
+            >
               <Ionicons name="chatbubble" size={19} color={STORY.text} />
               <Text style={styles.ownValue}>{story.replies}</Text>
-            </View>
+            </Pressable>
             <View style={styles.spacer} />
             <Pressable
               onPress={() => {
@@ -481,7 +600,7 @@ export default function StoryViewerScreen() {
           </View>
         ) : (
           <View style={styles.replyRow}>
-            <View style={styles.replyBox}>
+            <View style={[styles.replyBox, { height: width < 380 ? 40 : width > 430 ? 48 : 44 }]}>
               <TextInput
                 value={reply}
                 onChangeText={setReply}
@@ -525,6 +644,17 @@ export default function StoryViewerScreen() {
       </KeyboardAvoidingView>
 
       {/* More sheet: Report, Mute, Copy Link, Share (and your own actions). */}
+      <BlockConfirmSheet
+        visible={blockOpen}
+        username={owner}
+        onClose={() => setBlockOpen(false)}
+        onBlocked={() => {
+          // Instagram closes the viewer after a block from a story.
+          flash(`@${owner} blocked`);
+          close();
+        }}
+      />
+
       <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
         <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
@@ -557,7 +687,15 @@ export default function StoryViewerScreen() {
                 label="Report"
                 onPress={() => {
                   setMoreOpen(false);
-                  flash('Reported');
+                  go(`/report/story/${owner}`);
+                }}
+              />
+              <SheetRow
+                icon="ban-outline"
+                label={`Block @${owner}`}
+                onPress={() => {
+                  setMoreOpen(false);
+                  setBlockOpen(true);
                 }}
               />
               <SheetRow
@@ -644,11 +782,6 @@ export default function StoryViewerScreen() {
         </View>
       </Modal>
 
-      <StoryViewersSheet
-        story={story}
-        visible={viewersOpen}
-        onClose={() => setViewersOpen(false)}
-      />
     </Animated.View>
   );
 }

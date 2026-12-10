@@ -123,6 +123,8 @@ export type StorySettings = {
   /** ON by default, as on Instagram. */
   saveToArchive: boolean;
   saveToGallery: boolean;
+  /** Keep viewer rows after the 24 hours, so insights stay readable. */
+  saveViewers: boolean;
 };
 
 export const DEFAULT_STORY_SETTINGS: StorySettings = {
@@ -132,6 +134,7 @@ export const DEFAULT_STORY_SETTINGS: StorySettings = {
   allowSharing: true,
   saveToArchive: true,
   saveToGallery: false,
+  saveViewers: true,
 };
 
 const photo = (seed: string, width = 720, height = 1280) =>

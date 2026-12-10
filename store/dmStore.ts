@@ -45,6 +45,7 @@ export type OutgoingMessage = {
   locationName?: string;
   call?: DmMessage['call'];
   replyToId?: string;
+  noteRef?: DmMessage['noteRef'];
 };
 
 export type DmState = {
@@ -206,6 +207,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       locationName: payload.locationName,
       call: payload.call,
       replyToId: payload.replyToId,
+      noteRef: payload.noteRef,
       reactions: {},
       status: 'sending',
       createdAt: nowIso(),
@@ -259,6 +261,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       locationName: payload.locationName,
       call: payload.call,
       replyToId: payload.replyToId,
+      noteRef: payload.noteRef,
       reactions: {},
       status: 'sent',
       createdAt: nowIso(),

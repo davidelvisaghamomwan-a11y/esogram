@@ -11,7 +11,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
@@ -26,12 +26,20 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
+import { useBlockedStore } from '@/store/blockedStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { loadHomeFeed } from '@/lib/feed';
+import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
+import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
+import { usePrivateStore } from '@/store/privateStore';
 import { buildPostShare } from '@/components/profile/share';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { CommentsSheet } from '@/components/profile/CommentsSheet';
 import { ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
-import { go } from '@/utils/navigation';
+import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { go, goBack } from '@/utils/navigation';
 
 export default function PostDetailScreen() {
   const { postId: rawId, from } = useLocalSearchParams<{ postId?: string; from?: string }>();
@@ -47,7 +55,16 @@ export default function PostDetailScreen() {
   const savedPostIds = useProfileStore((state) => state.savedPostIds);
   const toggleLikePost = useProfileStore((state) => state.toggleLikePost);
   const toggleSave = useProfileStore((state) => state.toggleSave);
+  const me = useProfileStore((state) => state.me);
+  const following = useProfileStore((state) => state.following);
+  const requestedAccounts = usePrivateStore((state) => state.requested);
+  const sendFollowRequest = usePrivateStore((state) => state.sendFollowRequest);
   const { notice, show } = useNotice();
+  const blockedEntries = useBlockedStore((state) => state.entries);
+  const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
+  const cachedVideo = useFeedVideoStore((state) => state.cachedPosts[postId] ?? null);
+  const rememberPost = useFeedVideoStore((state) => state.rememberPost);
+  const [feedLoading, setFeedLoading] = useState(false);
 
   const post = useMemo(() => posts.find((item) => item.id === postId), [posts, postId]);
   const author = post ? users[post.username] : undefined;
@@ -55,10 +72,15 @@ export default function PostDetailScreen() {
   const saved = savedPostIds.includes(postId);
   const commentCount = (comments[postId] ?? []).length;
 
+  const related = posts
+    .filter((item) => item.username === post?.username && item.id !== post?.id)
+    .slice(0, 8);
+
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [burst, setBurst] = useState(0);
+  const [blockOpen, setBlockOpen] = useState(false);
   const lastTap = useRef(0);
   const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -69,6 +91,44 @@ export default function PostDetailScreen() {
     [],
   );
 
+  // Cold start on a shared link: page 1 of the feed fills the cache.
+  useEffect(() => {
+    if (post || cachedVideo || !postId) return;
+    let alive = true;
+    setFeedLoading(true);
+    void loadHomeFeed(null, 20)
+      .then((page) => {
+        if (alive) page.posts.forEach(rememberPost);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setFeedLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [cachedVideo, post, postId, rememberPost]);
+
+  if (feedLoading && !post && !cachedVideo) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <ScreenHeader title="Post" subtitle={source} />
+        <Text style={[styles.missingText, { color: theme.textMuted, textAlign: 'center', marginTop: 48 }]}>
+          Loading post…
+        </Text>
+      </SafeAreaView>
+    );
+  }
+
+  // A feed card has no profile-post row. A photo opens its full detail here;
+  // a video redirects to the video route. Shared links never dead-end.
+  if (!post && cachedVideo?.media.some((item) => item.type === 'image')) {
+    return <FeedPhotoDetail post={cachedVideo} />;
+  }
+  if (!post && cachedVideo?.media.some((item) => item.type === 'video')) {
+    return <Redirect href={`/post/${postId}/video`} />;
+  }
+
   if (!post || !author) {
     return (
       <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -77,6 +137,69 @@ export default function PostDetailScreen() {
           <Text style={[styles.missingText, { color: theme.textMuted }]}>
             This post is not available.
           </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  /*
+   * Block gate: neither side can reach the post. It opens the generic
+   * "not available" page, never the photo or the caption, so a block stays
+   * private and a shared link cannot reveal it.
+   */
+  if (
+    post.username !== me &&
+    (blockedEntries.some((entry) => entry.username === post.username) ||
+      blockedByOthers.includes(post.username))
+  ) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <ScreenHeader title="Post" subtitle={source} />
+        <View style={styles.missing}>
+          <Text style={[styles.missingText, { color: theme.textMuted }]}>
+            This post is not available.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  /*
+   * Privacy gate: a post from a private account is visible only to the owner
+   * and to followers. The deep link keeps working, but it opens this notice,
+   * not the photo, the caption or the comments.
+   */
+  if (
+    author.isPrivate &&
+    post.username !== me &&
+    !(following[me] ?? []).includes(post.username)
+  ) {
+    const isRequested = requestedAccounts.includes(post.username);
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <ScreenHeader title="Post" />
+        <View style={styles.privateBlock}>
+          <View style={[styles.privateCircle, { borderColor: theme.border }]}>
+            <Ionicons name="lock-closed-outline" size={40} color={theme.textMuted} />
+          </View>
+          <Text style={[styles.privateTitle, { color: theme.text }]}>This post is from a private account</Text>
+          <Text style={[styles.privateText, { color: theme.textMuted }]}>
+            Follow @{post.username} to see their photos and videos.
+          </Text>
+          <Pressable
+            onPress={() => {
+              void sendFollowRequest(post.username);
+              show(isRequested ? 'Follow request cancelled' : 'Follow request sent');
+            }}
+            style={[styles.privateButton, { backgroundColor: isRequested ? theme.surface : theme.accent, borderColor: theme.border }]}
+            accessibilityRole="button">
+            <Text style={[styles.privateButtonText, { color: isRequested ? theme.text : '#FFFFFF' }]}>
+              {isRequested ? 'Requested' : 'Follow'}
+            </Text>
+          </Pressable>
+          <Pressable onPress={() => goBack('/home')} accessibilityRole="button" style={styles.privateLink}>
+            <Text style={[styles.privateLinkText, { color: theme.textMuted }]}>Go back</Text>
+          </Pressable>
         </View>
       </SafeAreaView>
     );
@@ -145,7 +268,12 @@ export default function PostDetailScreen() {
           <View style={{ flex: 1 }}>
             <View style={styles.authorNameRow}>
               <Text style={[styles.authorName, { color: theme.text }]}>{author.username}</Text>
-              {author.isVerified ? <Ionicons name="checkmark-circle" size={14} color={theme.accent} /> : null}
+              <VerifiedBadge
+                username={author.username}
+                isVerified={Boolean(author.isVerified)}
+                showUsername={false}
+                size={14}
+              />
             </View>
             {post.locationName ? (
               <Text style={[styles.location, { color: theme.textMuted }]} numberOfLines={1}>
@@ -162,7 +290,7 @@ export default function PostDetailScreen() {
           style={{ width: mediaSize, height: mediaSize, alignSelf: 'center' }}
           accessibilityRole="button"
           accessibilityLabel="Post photo. Double tap to like, tap to show tagged people">
-          <Image source={{ uri: post.image }} style={styles.media} />
+          <ZoomablePhoto source={post.image} />
           <LikeAnimation trigger={burst} />
           {tagsOpen
             ? post.tagged.map((tag, index) => (
@@ -257,6 +385,27 @@ export default function PostDetailScreen() {
             })}
           </Text>
         </View>
+
+        {/* Related posts: the same author's other photos. */}
+        {related.length ? (
+          <View style={styles.related}>
+            <Text style={[styles.relatedTitle, { color: theme.text }]}>
+              More posts from @{author.username}
+            </Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.relatedRow}>
+              {related.map((item) => (
+                <Pressable
+                  key={item.id}
+                  onPress={() => go(`/post/${item.id}`)}
+                  style={styles.relatedCard}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open post ${item.id}`}>
+                  <Image source={{ uri: item.image }} style={styles.relatedImage} />
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        ) : null}
       </ScrollView>
 
       <CommentsSheet visible={commentsOpen} postId={post.id} onClose={() => setCommentsOpen(false)} />
@@ -293,7 +442,29 @@ export default function PostDetailScreen() {
             go(`/profile/${author.username}`);
           }}
         />
+        {post.username !== me ? (
+          <ListRow
+            title={`Block @${post.username}`}
+            subtitle="They lose your follow and cannot message you"
+            icon="ban-outline"
+            destructive
+            onPress={() => {
+              setMoreOpen(false);
+              setBlockOpen(true);
+            }}
+          />
+        ) : null}
       </Sheet>
+
+      <BlockConfirmSheet
+        visible={blockOpen}
+        username={post.username}
+        onClose={() => setBlockOpen(false)}
+        onBlocked={() => {
+          show(`@${post.username} blocked`);
+          goBack('/home');
+        }}
+      />
 
       <Notice message={notice} />
     </SafeAreaView>
@@ -309,6 +480,11 @@ const styles = StyleSheet.create({
   authorName: { fontSize: 14, fontWeight: '700' },
   location: { fontSize: 11, marginTop: 1 },
   media: { width: '100%', height: '100%', backgroundColor: '#EFEFEF' },
+  related: { paddingTop: 18, paddingBottom: 10 },
+  relatedTitle: { fontSize: 14, fontWeight: '700', paddingHorizontal: 12, marginBottom: 10 },
+  relatedRow: { gap: 8, paddingHorizontal: 12 },
+  relatedCard: { width: 120 },
+  relatedImage: { width: 120, height: 120, borderRadius: 6, backgroundColor: '#EFEFEF' },
   tagChip: {
     position: 'absolute',
     flexDirection: 'row',
@@ -345,5 +521,28 @@ const styles = StyleSheet.create({
   locationLink: { fontSize: 13, fontWeight: '600' },
   date: { fontSize: 11, marginTop: 8 },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
+  privateBlock: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 32 },
+  privateCircle: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  privateTitle: { fontSize: 18, fontWeight: '700', textAlign: 'center', marginTop: 4 },
+  privateText: { fontSize: 14, textAlign: 'center', lineHeight: 19 },
+  privateButton: {
+    minHeight: 36,
+    minWidth: 150,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 10,
+  },
+  privateButtonText: { fontSize: 14, fontWeight: '700' },
+  privateLink: { paddingVertical: 8 },
+  privateLinkText: { fontSize: 14, fontWeight: '600' },
   missingText: { fontSize: 15 },
 });

@@ -59,6 +59,18 @@ export default function MessageSettingsScreen() {
           value={settings.showTyping}
           onChange={(value) => updateSetting('showTyping', value)}
         />
+        <SettingsRow
+          title="Notes"
+          subtitle="Row visibility, replies and muted people."
+          icon="chatbubble-ellipses-outline"
+          onPress={() => go('/settings/notes')}
+        />
+        <SettingsRow
+          title="Calls"
+          subtitle="Audio, video, history, ringtone and vibration."
+          icon="call-outline"
+          onPress={() => go('/settings/calls')}
+        />
       </SettingsGroup>
 
       <SectionHeader title="Safety" />

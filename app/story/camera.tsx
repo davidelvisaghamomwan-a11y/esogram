@@ -34,6 +34,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useResponsive } from '@/hooks/useResponsive';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY, STORY_DURATION } from '@/lib/storyTheme';
 import { STORY_EFFECTS, STORY_TRACKS } from '@/lib/storyData';
@@ -53,6 +54,8 @@ function namedHaptic() {
 const QUICK_STICKERS = ['✨', '🔥', '🌍', '💛', '📍', '🎧', '🌸', '☕'];
 
 export default function StoryCameraScreen() {
+  // 60 on a small phone, 70 normal, 80 on a large phone or a tablet.
+  const { shutterSize } = useResponsive();
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
 
@@ -523,11 +526,25 @@ export default function StoryCameraScreen() {
                 requestPhoto();
               }
             }}
-            style={[styles.shutter, recording && styles.shutterRecording]}
+            style={[
+              styles.shutter,
+              { width: shutterSize, height: shutterSize, borderRadius: shutterSize / 2 },
+              recording && styles.shutterRecording,
+            ]}
             accessibilityRole="button"
             accessibilityLabel={recording ? 'Stop recording' : 'Take a photo, hold to record'}
           >
-            <View style={[styles.shutterInner, recording && styles.shutterInnerRecording]} />
+            <View
+              style={[
+                styles.shutterInner,
+                {
+                  width: shutterSize - 18,
+                  height: shutterSize - 18,
+                  borderRadius: (shutterSize - 18) / 2,
+                },
+                recording && styles.shutterInnerRecording,
+              ]}
+            />
             {recording ? <Text style={styles.recordTime}>{Math.floor(recordSeconds)}s</Text> : null}
           </Pressable>
           <Text style={styles.shutterHint}>

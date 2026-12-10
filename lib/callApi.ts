@@ -1,0 +1,59 @@
+/**
+ * Calls API. Each call is best effort: the device keeps the call state even
+ * when the Worker routes are not live yet.
+ *
+ *   POST /calls/start
+ *   POST /calls/:id/accept
+ *   POST /calls/:id/decline
+ *   POST /calls/:id/end
+ *   POST /calls/:id/missed
+ *   GET  /calls/history
+ */
+import { ApiError, apiRequest } from '@/lib/api';
+import type { Call } from '@/lib/mockCalls';
+
+export type CallResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; offline: boolean; message: string };
+
+async function send<T>(path: string, init?: RequestInit): Promise<CallResult<T>> {
+  try {
+    return { ok: true, data: await apiRequest<T>(path, init) };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return {
+        ok: false,
+        offline: error.status === 404 || error.status === 405,
+        message: error.message,
+      };
+    }
+    return { ok: false, offline: true, message: 'No connection' };
+  }
+}
+
+export function startCallRemote(call: Call) {
+  return send<Call>('/calls/start', { method: 'POST', body: JSON.stringify(call) });
+}
+
+export function acceptCallRemote(id: string) {
+  return send<Call>(`/calls/${encodeURIComponent(id)}/accept`, { method: 'POST' });
+}
+
+export function declineCallRemote(id: string) {
+  return send<Call>(`/calls/${encodeURIComponent(id)}/decline`, { method: 'POST' });
+}
+
+export function endCallRemote(id: string, duration: number) {
+  return send<Call>(`/calls/${encodeURIComponent(id)}/end`, {
+    method: 'POST',
+    body: JSON.stringify({ duration }),
+  });
+}
+
+export function missedCallRemote(id: string) {
+  return send<Call>(`/calls/${encodeURIComponent(id)}/missed`, { method: 'POST' });
+}
+
+export function fetchCallHistory() {
+  return send<Call[]>('/calls/history');
+}

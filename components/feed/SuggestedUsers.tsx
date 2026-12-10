@@ -1,6 +1,7 @@
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/lib/theme';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 
@@ -43,9 +44,17 @@ export function SuggestedUsers() {
               accessibilityLabel={user.username}
               style={styles.identity}>
               <Image source={{ uri: user.avatar }} style={styles.avatar} />
-              <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
-                {user.username}
-              </Text>
+              <View style={styles.nameRow}>
+                <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
+                  {user.username}
+                </Text>
+                <VerifiedBadge
+                  username={user.username}
+                  isVerified={Boolean(user.isVerified)}
+                  showUsername={false}
+                  size={12}
+                />
+              </View>
               <Text style={[styles.meta, { color: theme.textMuted }]} numberOfLines={1}>
                 Suggested for you
               </Text>
@@ -95,6 +104,7 @@ const styles = StyleSheet.create({
     borderRadius: 38,
     backgroundColor: '#EFEFEF',
   },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
   username: {
     fontWeight: '700',
     fontSize: 13,

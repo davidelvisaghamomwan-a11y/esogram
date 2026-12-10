@@ -78,6 +78,13 @@ export type ProfileState = {
   toggleFollow: (username: string) => void;
   /** DELETE /follow/:username from the other side (remove a follower). */
   removeFollower: (username: string) => void;
+  /** Removes a username from a post's tagged list (tag privacy action). */
+  removeTagFromPost: (postId: string, username: string) => void;
+  addCollection: (name: string, cover: string, postIds?: string[]) => string;
+  addToCollection: (collectionId: string, postId: string) => void;
+  removeFromCollection: (collectionId: string, postId: string) => void;
+  renameCollection: (collectionId: string, name: string) => void;
+  deleteCollection: (collectionId: string) => void;
   toggleSave: (postId: string) => void;
   toggleLikePost: (postId: string) => void;
   toggleLikeReel: (reelId: string) => void;
@@ -109,13 +116,19 @@ export type ProfileState = {
   removeLink: (id: string) => void;
   toggleLinkVisible: (id: string) => void;
   trackLinkClick: (id: string) => void;
-  addHighlight: (title: string, image: string) => string;
+  addHighlight: (title: string, image: string, images?: string[]) => string;
   renameHighlight: (id: string, title: string) => void;
   deleteHighlight: (id: string) => void;
   restoreArchivePost: (id: string) => void;
   deleteArchivePost: (id: string) => void;
   blockUser: (username: string) => void;
   unblock: (username: string) => void;
+  /**
+   * Permanent deletion at the end of the 30-day window. It removes the profile,
+   * posts, reels, highlights, comments and follow edges while keeping every
+   * other account intact. Called by `accountDeleteStore` only after the window.
+   */
+  purgeDeletedUser: (username: string) => void;
   setNotification: (key: keyof NotificationSettings, value: boolean) => void;
   setPrivate: (value: boolean) => void;
   reset: () => void;
@@ -250,6 +263,56 @@ export const useProfileStore = create<ProfileState>()(
             ...state.following,
             [username]: (state.following[username] ?? []).filter((item) => item !== state.me),
           },
+        })),
+
+      removeTagFromPost: (postId, username) =>
+        set((state) => ({
+          posts: state.posts.map((post) =>
+            post.id === postId
+              ? { ...post, tagged: post.tagged.filter((item) => item !== username) }
+              : post
+          ),
+        })),
+
+      addCollection: (name, cover, postIds = []) => {
+        const id = `collection-${Date.now()}`;
+        set((state) => ({
+          collections: [
+            { id, ownerUsername: state.me, name: name.trim().slice(0, 30) || 'New collection', cover, postIds },
+            ...state.collections,
+          ],
+        }));
+        return id;
+      },
+
+      addToCollection: (collectionId, postId) =>
+        set((state) => ({
+          collections: state.collections.map((collection) =>
+            collection.id === collectionId && !collection.postIds.includes(postId)
+              ? { ...collection, postIds: [postId, ...collection.postIds] }
+              : collection
+          ),
+        })),
+
+      removeFromCollection: (collectionId, postId) =>
+        set((state) => ({
+          collections: state.collections.map((collection) =>
+            collection.id === collectionId
+              ? { ...collection, postIds: collection.postIds.filter((id) => id !== postId) }
+              : collection
+          ),
+        })),
+
+      renameCollection: (collectionId, name) =>
+        set((state) => ({
+          collections: state.collections.map((collection) =>
+            collection.id === collectionId ? { ...collection, name: name.trim().slice(0, 30) || collection.name } : collection
+          ),
+        })),
+
+      deleteCollection: (collectionId) =>
+        set((state) => ({
+          collections: state.collections.filter((collection) => collection.id !== collectionId),
         })),
 
       /** POST /posts/:id/save. The Saved screen reads this list. */
@@ -420,18 +483,19 @@ export const useProfileStore = create<ProfileState>()(
       trackLinkClick: (id) =>
         set((state) => ({ linkClicks: { ...state.linkClicks, [id]: (state.linkClicks[id] ?? 0) + 1 } })),
 
-      addHighlight: (title, image) => {
+      addHighlight: (title, image, images = []) => {
         const id = `highlight-${Date.now()}`;
-        const slide: StorySlide = {
-          id: `${id}-story`,
-          image,
+        const sources = images.length ? images : [image];
+        const stories: StorySlide[] = sources.map((source, index) => ({
+          id: `${id}-story-${index}`,
+          image: source,
           createdAt: new Date().toISOString(),
           viewers: 0,
-        };
+        }));
         set((state) => ({
           highlights: [
             ...state.highlights,
-            { id, ownerUsername: state.me, title: title.trim() || 'New', stories: [slide] },
+            { id, ownerUsername: state.me, title: title.trim() || 'New', stories },
           ],
         }));
         return id;
@@ -485,6 +549,54 @@ export const useProfileStore = create<ProfileState>()(
       unblock: (username) =>
         set((state) => ({ blocked: state.blocked.filter((item) => item !== username) })),
 
+      purgeDeletedUser: (username) =>
+        set((state) => {
+          const users = { ...state.users };
+          delete users[username];
+
+          const deletedPostIds = new Set(
+            state.posts.filter((post) => post.username === username).map((post) => post.id)
+          );
+          const posts = state.posts
+            .filter((post) => post.username !== username)
+            .map((post) =>
+              post.tagged.includes(username)
+                ? { ...post, tagged: post.tagged.filter((item) => item !== username) }
+                : post
+            );
+          const reels = state.reels.filter((reel) => reel.username !== username);
+          const highlights = state.highlights.filter(
+            (highlight) => highlight.ownerUsername !== username
+          );
+
+          const comments: ProfileState['comments'] = {};
+          for (const [postId, list] of Object.entries(state.comments)) {
+            const kept = list.filter((comment) => comment.username !== username);
+            if (kept.length) comments[postId] = kept;
+          }
+
+          const following: Record<string, string[]> = {};
+          for (const [handle, list] of Object.entries(state.following)) {
+            if (handle === username) continue;
+            following[handle] = list.filter((item) => item !== username);
+          }
+
+          const likedPosts = { ...state.likedPosts };
+          for (const id of deletedPostIds) delete likedPosts[id];
+
+          return {
+            users,
+            posts,
+            reels,
+            highlights,
+            comments,
+            following,
+            likedPosts,
+            savedPostIds: state.savedPostIds.filter((id) => !deletedPostIds.has(id)),
+            blocked: state.blocked.filter((item) => item !== username),
+          };
+        }),
+
       setNotification: (key, value) =>
         set((state) => ({ notifications: { ...state.notifications, [key]: value } })),
 
@@ -513,8 +625,8 @@ function persistedFields(state: ProfileState): Record<string, unknown> {
     updateUser, updateAvatar, replaceMe, renameMe, toggleFollow, removeFollower, toggleSave,
     toggleLikePost, toggleLikeReel, toggleLikeStory, addComment, addPost, addReel,
     addLink, updateLink, deleteLink, removeLink, toggleLinkVisible, trackLinkClick, addHighlight,
-    renameHighlight, deleteHighlight, restoreArchivePost, deleteArchivePost, blockUser, unblock,
-    setNotification, setPrivate, reset, ...data
+    renameHighlight, deleteHighlight, restoreArchivePost, deleteArchivePost, blockUser, unblock, removeTagFromPost, addCollection, addToCollection, removeFromCollection, renameCollection, deleteCollection,
+    setNotification, setPrivate, reset, purgeDeletedUser, ...data
   } = state;
   return data;
 }

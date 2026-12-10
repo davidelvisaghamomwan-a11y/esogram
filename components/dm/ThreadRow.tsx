@@ -12,6 +12,7 @@ import type { DmThreadSummary } from '@/lib/dmData';
 import { inboxTime } from '@/lib/dm/format';
 import { useProfileStore } from '@/store/profileStore';
 import { ThreadAvatar } from '@/components/dm/ui';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export function ThreadRow({
   summary,
@@ -48,7 +49,12 @@ export function ThreadRow({
             numberOfLines={1}>
             {name}
           </Text>
-          {verified ? <Ionicons name="checkmark-circle" size={13} color={theme.accent} /> : null}
+          <VerifiedBadge
+            username={summary.other ?? summary.name}
+            isVerified={verified}
+            showUsername={false}
+            size={13}
+          />
         </View>
         <View style={styles.previewRow}>
           {thread.muted ? (

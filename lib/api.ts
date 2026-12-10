@@ -113,10 +113,13 @@ function firebaseError(err: unknown): ApiError {
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/invalid-email':
-    case 'auth/user-disabled':
     case 'auth/user-not-found':
     case 'auth/wrong-password':
       return new ApiError('Wrong email or password', 401, code);
+    case 'auth/user-disabled':
+      // A Firebase admin disabled this identity. The login screen opens the
+      // account-disabled page instead of saying the password is wrong.
+      return new ApiError('This account has been disabled', 403, 'account_disabled');
     case 'auth/email-already-in-use':
       return new ApiError('That email address already has an account', 409, code);
     case 'auth/weak-password':

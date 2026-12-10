@@ -1,13 +1,19 @@
 /**
- * A blue gradient panel without a gradient library.
+ * The blue-to-purple verified card, without a gradient library.
  *
- * The brief asks for a blue gradient card. The project has no
- * `expo-linear-gradient`, and adding a dependency for one card is not worth it,
- * so the panel paints 18 thin stripes whose colours are interpolated between
- * the two stops. At this size the seams are invisible and the result is a
- * normal linear gradient.
+ * The project has no `expo-linear-gradient`, so the panel paints 18 thin
+ * stripes whose colours are interpolated between the two stops. A slow white
+ * sheen moves across the card (`shimmer`) to make it feel premium, like Meta
+ * Verified. No layout change and no extra package.
  */
-import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef } from 'react';
+import {
+  Animated,
+  StyleSheet,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import type { ReactNode } from 'react';
 
 function toRgb(hex: string): [number, number, number] {
@@ -38,8 +44,9 @@ const STEPS = 18;
 export function BlueGradient({
   children,
   style,
-  from = '#1877F2',
-  to = '#0095F6',
+  from = '#0095F6',
+  to = '#7C3AED',
+  shimmer = true,
 }: {
   children?: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -47,7 +54,32 @@ export function BlueGradient({
   from?: string;
   /** Bottom colour. */
   to?: string;
+  /** Slow white sweep across the card. */
+  shimmer?: boolean;
 }) {
+  const sweep = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    if (!shimmer) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(sweep, {
+          toValue: 1,
+          duration: 2200,
+          useNativeDriver: true,
+        }),
+        Animated.delay(1600),
+        Animated.timing(sweep, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shimmer, sweep]);
+
   return (
     <View style={[styles.panel, style]}>
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -61,6 +93,20 @@ export function BlueGradient({
           />
         ))}
       </View>
+      {shimmer ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.sheen,
+            {
+              transform: [
+                { translateX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-180, 620] }) },
+                { rotate: '18deg' },
+              ],
+            },
+          ]}
+        />
+      ) : null}
       {children}
     </View>
   );
@@ -68,4 +114,11 @@ export function BlueGradient({
 
 const styles = StyleSheet.create({
   panel: { overflow: 'hidden', borderRadius: 16 },
+  sheen: {
+    position: 'absolute',
+    top: -80,
+    bottom: -80,
+    width: 70,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+  },
 });

@@ -7,10 +7,11 @@
  * the lock on the profile, and `settingsStore` keeps the switch value with the
  * rest of the settings. Both write PATCH /users/me { is_private }.
  */
-import { StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { usePrivateStore } from '@/store/privateStore';
 import {
   SectionHeader,
   SettingsGroup,
@@ -33,13 +34,50 @@ export default function PrivacySettingsScreen() {
   const mutedUsers = useNotificationStore((state) => state.mutedUsers);
   const { notice, show } = useNotice();
 
+  const privateStore = usePrivateStore();
+  const accountType = useSettingsStore((state) => state.accountType);
+  const pending = privateStore.followRequests.length;
+  const business = accountType !== 'personal';
+
+  /**
+   * Private toggle:
+   *   - ON asks first, then PATCH /users/me/private.
+   *   - OFF asks, then accepts every pending request at once (Instagram's rule).
+   *   - A Business or Creator account cannot be private; the alert offers the
+   *     account-type screen instead of a dead switch.
+   */
   const togglePrivate = (value: boolean) => {
-    setPrivate(value);
-    updateSetting('privateAccount', value);
-    show(
+    if (business && value) {
+      Alert.alert('Business accounts must be public', 'Switch to a Personal account first, then turn on Private.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Account type', onPress: () => go('/settings/account-type') },
+      ]);
+      return;
+    }
+    Alert.alert(
+      value ? 'Make account private?' : 'Make account public?',
       value
-        ? 'Account is private. Follow requests are required and your profile shows a lock.'
-        : 'Account is public. Anyone can see your posts.'
+        ? 'Only people you approve can see your posts and stories. Existing followers stay.'
+        : pending
+          ? `${pending} waiting request${pending === 1 ? '' : 's'} will be accepted automatically.`
+          : 'Anyone can see your posts and stories.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: value ? 'Make Private' : 'Make Public',
+          onPress: () => {
+            void privateStore.togglePrivate(value).then(({ autoAccepted }) => {
+              setPrivate(value);
+              updateSetting('privateAccount', value);
+              show(
+                value
+                  ? 'Your account is now private'
+                  : `Your account is now public${autoAccepted ? ` · ${autoAccepted} request${autoAccepted === 1 ? '' : 's'} accepted` : ''}`
+              );
+            });
+          },
+        },
+      ]
     );
   };
 
@@ -53,6 +91,19 @@ export default function PrivacySettingsScreen() {
           icon="lock-closed-outline"
           value={account?.isPrivate ?? settings.privateAccount}
           onChange={togglePrivate}
+        />
+        <SettingsRow
+          title="Location"
+          subtitle="Add by default, story sticker, device access"
+          icon="location-outline"
+          onPress={() => go('/settings/location')}
+        />
+        <SettingsRow
+          title="Follow requests"
+          subtitle="People waiting to follow your private account"
+          icon="person-add-outline"
+          value={`${privateStore.followRequests.length}`}
+          onPress={() => go('/notifications/follow-requests')}
         />
         <SettingsRow
           title="Close friends"
@@ -74,6 +125,12 @@ export default function PrivacySettingsScreen() {
           onPress={() => go('/settings/blocked')}
         />
         <SettingsRow
+          title="Blocking settings"
+          subtitle="Block + unfollow default, hidden blocked comments"
+          icon="shield-outline"
+          onPress={() => go('/settings/privacy/blocked')}
+        />
+        <SettingsRow
           title="Restricted accounts"
           subtitle="Their comments stay hidden until you approve them"
           icon="alert-circle-outline"
@@ -87,6 +144,13 @@ export default function PrivacySettingsScreen() {
           onPress={() => go('/settings/muted')}
         />
       </SettingsGroup>
+
+      {business ? (
+        <SettingsNote
+          text="This is a Business or Creator account. Business accounts must stay public; switch to Personal to use Private."
+          icon="briefcase-outline"
+        />
+      ) : null}
 
       <SectionHeader title="Activity and re-sharing" />
       <SettingsGroup>

@@ -9,8 +9,9 @@
  * same as the rest of the app.
  */
 import { Ionicons } from '@expo/vector-icons';
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import {
+  Animated,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -127,23 +128,34 @@ export function VerifiedButton({
         : 'transparent';
   const border = variant === 'secondary' ? theme.border : background;
   const color = variant === 'primary' ? '#FFFFFF' : variant === 'danger' ? theme.danger : theme.text;
+  const scale = useRef(new Animated.Value(1)).current;
+
+  const pressIn = () =>
+    Animated.spring(scale, { toValue: 0.97, useNativeDriver: true, speed: 40 }).start();
+  const pressOut = () =>
+    Animated.spring(scale, { toValue: 1, useNativeDriver: true, speed: 30 }).start();
+
   return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => [
-        styles.button,
-        {
-          backgroundColor: background,
-          borderColor: border,
-          opacity: disabled ? 0.45 : pressed ? 0.82 : 1,
-        },
-      ]}>
-      {icon ? <Ionicons name={icon} size={17} color={color} /> : null}
-      <Text style={[styles.buttonLabel, { color }]}>{label}</Text>
-    </Pressable>
+    <Animated.View style={[styles.buttonWrap, { transform: [{ scale }] }]}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={pressIn}
+        onPressOut={pressOut}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        style={({ pressed }) => [
+          styles.button,
+          {
+            backgroundColor: background,
+            borderColor: border,
+            opacity: disabled ? 0.45 : pressed ? 0.82 : 1,
+          },
+        ]}>
+        {icon ? <Ionicons name={icon} size={17} color={color} /> : null}
+        <Text style={[styles.buttonLabel, { color }]}>{label}</Text>
+      </Pressable>
+    </Animated.View>
   );
 }
 
@@ -314,6 +326,7 @@ const styles = StyleSheet.create({
     marginTop: 22,
     marginBottom: 8,
   },
+  buttonWrap: { width: '100%' },
   button: {
     minHeight: 48,
     borderRadius: 10,

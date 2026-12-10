@@ -45,6 +45,7 @@ import {
   type StoryTextLayer,
 } from '@/lib/storyData';
 import { useProfileStore } from '@/store/profileStore';
+import { useLocationStore } from '@/store/locationStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -185,6 +186,7 @@ export default function StoryEditorScreen() {
 
   // Sticker sheet.
   const [configType, setConfigType] = useState<ConfigType>(null);
+  const showLocationSticker = useLocationStore((state) => state.showInStory);
   const [config, setConfig] = useState<StickerDefaults>(DEFAULTS.poll);
 
   const strokeRef = useRef<{ x: number; y: number }[]>([]);
@@ -724,7 +726,7 @@ export default function StoryEditorScreen() {
             <ScrollView contentContainerStyle={styles.sheetContent}>
               <Text style={styles.sheetTitle}>Stickers</Text>
               <View style={styles.stickerGrid}>
-                {STICKER_TYPES.map((type) => (
+                {STICKER_TYPES.filter((type) => type !== 'location' || showLocationSticker).map((type) => (
                   <Pressable
                     key={type}
                     onPress={() => openSticker(type)}

@@ -24,14 +24,25 @@ import { useTheme } from '@/lib/theme';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
 import { useLiveStore } from '@/store/liveStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import { useSafetyStore } from '@/store/safetyStore';
+import { useBlockedStore } from '@/store/blockedStore';
+import { usePrivateStore } from '@/store/privateStore';
+import { useVerifiedStore } from '@/store/verifiedStore';
+import { VerifiedProfileCard } from '@/components/verified/VerifiedProfileCard';
 import { formatScheduleTime } from '@/lib/mockLive';
 import {
   generateHighlightLink,
   generateLinkInBioLink,
   generateProfileLink,
 } from '@/utils/deepLink';
-import { go, goReplace } from '@/utils/navigation';
+import { go, goBack, goReplace } from '@/utils/navigation';
 import { ProfileHeader } from '@/components/ProfileHeader';
+import { LockedProfile } from '@/components/profile/LockedProfile';
+import { UserNotFound } from '@/components/profile/UserNotFound';
+import { GoneProfile } from '@/components/profile/GoneProfile';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { ProfileTabs, type ProfileTabKey } from '@/components/ProfileTabs';
 import { ProfileGrid, type GridItem } from '@/components/ProfileGrid';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
@@ -44,6 +55,10 @@ export function ProfileScreen() {
 
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
+  const following = useProfileStore((state) => state.following);
+  // Accounts that were deactivated or deleted on this device stay hidden even
+  // when an older profile row still exists in profileStore (multi-account).
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const posts = useProfileStore((state) => state.posts);
   const reels = useProfileStore((state) => state.reels);
   const highlights = useProfileStore((state) => state.highlights);
@@ -56,11 +71,24 @@ export function ProfileScreen() {
   );
   const updateAvatar = useProfileStore((state) => state.updateAvatar);
   const deleteHighlight = useProfileStore((state) => state.deleteHighlight);
+  const blockedList = useProfileStore((state) => state.blocked);
+  const hasBlockedMe = useBlockedStore((state) => state.hasBlockedMe);
+  const verified = useVerifiedStore((state) => state.isVerified);
+
+  // Safety Center actions. They write to profileStore/settingsStore, so the
+  // feed, comments and DM screens react at once.
+  const toggleMute = useSafetyStore((state) => state.toggleMute);
+  const mutedPosts = useSafetyStore((state) => state.mutedPosts);
+  const mutedStories = useSafetyStore((state) => state.mutedStories);
+  const mutedNotes = useSafetyStore((state) => state.mutedNotes);
+  const restricted = useSettingsStore((state) => state.restricted);
+  const toggleRestricted = useSettingsStore((state) => state.toggleInList);
 
   const requested = params.username ?? params.user;
   const username = (typeof requested === 'string' && requested) || me;
   const account: ProfileUser | undefined = users[username];
   const isMe = username === me;
+  const gone = goneAccounts[username];
   const { notice, show } = useNotice();
 
   const initialTab: ProfileTabKey =
@@ -88,10 +116,12 @@ export function ProfileScreen() {
   );
 
   const [accountSheet, setAccountSheet] = useState(false);
+  const [safetySheet, setSafetySheet] = useState(false);
   const [createSheet, setCreateSheet] = useState(false);
   const [shareSheet, setShareSheet] = useState(false);
   const [highlightSheet, setHighlightSheet] = useState<Highlight | null>(null);
   const [switchSheet, setSwitchSheet] = useState(false);
+  const [blockSheetOpen, setBlockSheetOpen] = useState(false);
 
   /** Avatar on your own profile opens the photo picker (PUT /users/me/avatar). */
   const pickAvatar = useCallback(async () => {
@@ -165,6 +195,25 @@ export function ProfileScreen() {
     });
   };
 
+  /**
+   * Block from the profile menu. The shared sheet asks first and offers
+   * "Also unfollow". On confirm the account disappears from the feed at once.
+   */
+  const blockAccount = () => {
+    setSafetySheet(false);
+    setBlockSheetOpen(true);
+  };
+
+  const restrictAccount = () => {
+    toggleRestricted('restricted', account.username);
+    const nowRestricted = !restricted.includes(account.username);
+    show(
+      nowRestricted
+        ? `@${account.username} restricted. Their comments wait for your approval.`
+        : `@${account.username} unrestricted.`
+    );
+  };
+
   const confirmLogOut = () => {
     setAccountSheet(false);
     Alert.alert('Log out?', 'You will need to log in again to use this account.', [
@@ -184,6 +233,48 @@ export function ProfileScreen() {
         </View>
       </SafeAreaView>
     );
+  }
+
+  /*
+   * A deactivated profile says so. A pending or permanent deletion looks like
+   * any missing account, so a visitor learns nothing about the reason.
+   */
+  if (!isMe && gone) {
+    if (gone.status === 'deactivated') return <GoneProfile username={account.username} />;
+    return (
+      <UserNotFound
+        title="User not found"
+        body="The link may be broken, or the account no longer exists. Check that the link you clicked is correct."
+        onBack={() => goBack('/home')}
+      />
+    );
+  }
+
+  /*
+   * They blocked me: never show their profile, posts or stats. The same page as
+   * a deleted account keeps the block private. `Go back` returns to the feed.
+   */
+  if (hasBlockedMe.includes(account.username)) {
+    return <UserNotFound />;
+  }
+
+  /*
+   * I blocked them: the normal profile link shows "User not found", so a shared
+   * link cannot reveal the block. The Blocked accounts row opens the private
+   * preview at /profile/:username/blocked instead.
+   */
+  if (blockedList.includes(account.username)) {
+    return <UserNotFound onBack={() => goBack('/home')} />;
+  }
+
+  /*
+   * Privacy gate: a private account that you do not follow shows the lock,
+   * never the header actions, highlights, tabs or grid. The owner and existing
+   * followers skip this branch. An unfollow re-renders and lands here at once.
+   */
+  const isFollowingAccount = (following[me] ?? []).includes(account.username);
+  if (!isMe && account.isPrivate && !isFollowingAccount) {
+    return <LockedProfile account={account} />;
   }
 
   const gridItems: GridItem[] =
@@ -212,12 +303,27 @@ export function ProfileScreen() {
         // The tabs stay sticky; the Upcoming Live card adds one child before
         // them only on your own profile.
         stickyHeaderIndices={[isMe && nextLive ? 2 : 1]}
-        contentContainerStyle={{ paddingBottom: 48 }}
+        contentContainerStyle={{ paddingBottom: 48, width: '100%', maxWidth: 600, alignSelf: 'center' }}
         showsVerticalScrollIndicator={false}>
-        {/* Child 0: header */}
+        {/* Child 0: banner + header, wrapped so the sticky tab index holds. */}
+        <View>
+        {isMe && verified ? <VerifiedProfileCard username={account.username} /> : null}
+        {isMe && account.isPrivate ? (
+          <Pressable
+            onPress={() => go('/settings/privacy')}
+            style={[styles.privateBanner, { backgroundColor: theme.surface, borderColor: theme.border }]}
+            accessibilityRole="button"
+            accessibilityLabel="Your account is private. Change to public">
+            <Ionicons name="lock-closed" size={15} color={theme.text} />
+            <Text style={[styles.privateBannerText, { color: theme.text }]} numberOfLines={1}>
+              Your account is private
+            </Text>
+            <Text style={[styles.privateBannerLink, { color: theme.accent }]}>Change to Public</Text>
+          </Pressable>
+        ) : null}
         <ProfileHeader
           username={account.username}
-          onAccountMenu={() => setAccountSheet(true)}
+          onAccountMenu={() => (isMe ? setAccountSheet(true) : setSafetySheet(true))}
           onCreate={() => setCreateSheet(true)}
           onSettings={() => go('/settings')}
           onAvatarPress={openAvatar}
@@ -226,13 +332,22 @@ export function ProfileScreen() {
           onFollowingPress={() => go(`/profile/${account.username}/following`)}
           onEditProfile={() => go(`/profile/${account.username}/edit`)}
           onShareProfile={() => setShareSheet(true)}
-          onFollowPress={() => toggleFollow(account.username)}
+          onFollowPress={() => {
+            // Private account: a tap asks to follow. Public: it follows now.
+            if (account.isPrivate && !isMe && !(following[me] ?? []).includes(account.username)) {
+              void usePrivateStore.getState().sendFollowRequest(account.username);
+              show('Follow request sent');
+              return;
+            }
+            toggleFollow(account.username);
+          }}
           onMessagePress={() => go(`/direct/${account.username}`)}
           onLinksPress={() => go(`/profile/${account.username}/links`)}
           onHighlightPress={(highlightId) => go(`/profile/${account.username}/highlight/${highlightId}`)}
           onHighlightLongPress={(highlight) => setHighlightSheet(highlight)}
           onNewHighlight={() => go(`/profile/${account.username}/highlight/create`)}
         />
+        </View>
 
         {/* Upcoming Live: only on your own profile, and only when a reminder
             exists. A tap goes to Go live with the title already filled. */}
@@ -268,6 +383,74 @@ export function ProfileScreen() {
           onPressReel={(reelId) => go(`/reel/${reelId}`)}
         />
       </ScrollView>
+
+      {/* Another account: safety actions. Red stays at the bottom so a thumb
+          does not land on Block by accident. */}
+      <Sheet
+        visible={safetySheet}
+        onClose={() => setSafetySheet(false)}
+        title={`@${account.username}`}>
+        <ListRow
+          title="Report account"
+          subtitle="Tell the safety team what is wrong"
+          icon="flag-outline"
+          onPress={() => {
+            setSafetySheet(false);
+            go(`/report/user/${account.username}`);
+          }}
+        />
+        <ListRow
+          title={restricted.includes(account.username) ? 'Unrestrict' : 'Restrict'}
+          subtitle={
+            restricted.includes(account.username)
+              ? 'Their comments show again'
+              : 'Their comments wait for your approval'
+          }
+          icon="alert-circle-outline"
+          onPress={restrictAccount}
+        />
+        <ListRow
+          title={mutedPosts.includes(account.username) ? 'Unmute posts' : 'Mute posts'}
+          icon="eye-off-outline"
+          onPress={() => {
+            toggleMute('posts', account.username);
+            show(mutedPosts.includes(account.username) ? 'Posts unmuted' : 'Posts muted');
+          }}
+        />
+        <ListRow
+          title={mutedStories.includes(account.username) ? 'Unmute stories' : 'Mute stories'}
+          icon="albums-outline"
+          onPress={() => {
+            toggleMute('stories', account.username);
+            show(mutedStories.includes(account.username) ? 'Stories unmuted' : 'Stories muted');
+          }}
+        />
+        <ListRow
+          title={mutedNotes.includes(account.username) ? 'Unmute notes' : 'Mute notes'}
+          icon="chatbox-ellipses-outline"
+          onPress={() => {
+            toggleMute('notes', account.username);
+            show(mutedNotes.includes(account.username) ? 'Notes unmuted' : 'Notes muted');
+          }}
+        />
+        <View style={styles.sheetGap} />
+        <ListRow
+          title={`Block @${account.username}`}
+          subtitle="They lose your follow and cannot message you"
+          icon="ban-outline"
+          destructive
+          onPress={() => void blockAccount()}
+        />
+        <ListRow
+          title="Safety Center"
+          icon="shield-checkmark-outline"
+          onPress={() => {
+            setSafetySheet(false);
+            go('/settings/safety');
+          }}
+        />
+        <ListRow title="Cancel" onPress={() => setSafetySheet(false)} />
+      </Sheet>
 
       {/* Account menu: switch, add, log out */}
       <Sheet visible={accountSheet} onClose={() => setAccountSheet(false)} title={account.username}>
@@ -404,11 +587,52 @@ export function ProfileScreen() {
       </Sheet>
 
       <Notice message={notice} />
+
+      {/* One confirmation for every Block entry point on a profile. */}
+      <BlockConfirmSheet
+        visible={blockSheetOpen}
+        username={account.username}
+        onClose={() => setBlockSheetOpen(false)}
+        onBlocked={() => {
+          show(`@${account.username} blocked`);
+          goBack('/home');
+        }}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  privateBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 2,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  privateBannerText: { flex: 1, fontSize: 13, fontWeight: '600' },
+  privateBannerLink: { fontSize: 13, fontWeight: '700' },
+  blockedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 52,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 4,
+  },
+  blockedBack: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  blockedHeaderTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '700' },
+  blockedBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 28 },
+  blockedAvatar: { width: 96, height: 96, borderRadius: 48 },
+  blockedTitle: { fontSize: 22, fontWeight: '800' },
+  blockedText: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  blockedLink: { paddingVertical: 8 },
+  blockedLinkText: { fontSize: 14, fontWeight: '700' },
+
   screen: { flex: 1 },
   upcomingCard: {
     flexDirection: 'row',

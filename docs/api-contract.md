@@ -94,13 +94,41 @@ Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
 
 Needs: D1 `comments`, `notifications`; R2 not required.
 
-### Stories (not built yet)
+### Stories (viewer client built — `lib/storyApi.ts`, `lib/storyViewersApi.ts`)
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/stories` | unexpired stories for followed users + self |
 | POST | `/api/stories` | multipart upload → R2 `media_key`, `expires_at = now + 24h` |
-| POST | `/api/stories/:id/seen` | marks `story_views` |
+| POST | `/api/stories/:id/seen` | marks `story_views`; same viewer twice updates `viewed_at` |
+| GET | `/api/stories/:id/viewers` | owner only; any other account gets **403** |
+| GET | `/api/stories/:id/likes` | owner only; **403** for anyone else |
+| GET | `/api/stories/:id/insights` | owner only; **403** for anyone else |
+| POST | `/api/stories/:id/like` | any viewer; sends one `new_story_like` socket event to the owner |
+| POST | `/api/story/hide/:username` | owner only; hidden accounts cannot see the story |
+
+The viewer sheet reads these through `store/storyViewersStore.ts`. A 403 is
+shown as "Only owner can see viewers", never as an empty list. Socket events
+`new_viewer`, `new_story_like` and `new_story_reply` are owner-scoped; the
+100th view sends one push to `/story/:id/insights`.
+
+### Private accounts and follow requests (viewer client built — `lib/privateApi.ts`)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| PATCH | `/api/users/me/private` | `{ isPrivate }`; turning it off accepts every pending request |
+| GET | `/api/users/:username` | returns `isPrivate`, `isFollowing`, `hasRequested` |
+| POST | `/api/follow/:username/request` | private account, creates a pending request |
+| DELETE | `/api/follow/request/:id/cancel` | visitor cancels; no notification |
+| POST | `/api/follow/request/:id/accept` | requester becomes a follower and sees posts |
+| POST | `/api/follow/request/:id/decline` | silent: the requester is not told |
+| GET | `/api/notifications/follow-requests` | owner only; drives the queue and badge |
+
+Privacy rules: a post, reel or story from a private account answers **403**
+unless the caller follows it; the client shows "This post is from a private
+account" / the locked profile. Blocked accounts get "User not found". An unknown
+sender's DM lands in Message requests. Public profile links are shareable; the
+lock is drawn from `GET /users/:username`.
 
 ### Upload + new post (built — `lib/uploads.ts`, `lib/api.ts`)
 
@@ -168,6 +196,21 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | --- | --- | --- |
 | GET | `/api/notifications?cursor=` | actor, type, post, `read_at` |
 | POST | `/api/notifications/read` | body `{ ids?: string[] }` |
+
+### Safety (not built yet)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/report` | body `{ type, target_id, reason, sub_reason, details, has_screenshot, blocked, muted }`; types `post, comment, user, reel, story`; stored anonymously |
+| POST | `/api/block/:username` | adds the pair to `blocks`; removes the follow and the pending request |
+| DELETE | `/api/block/:username` | removes the block |
+| POST | `/api/appeal` | body `{ violation_id, message, has_attachment }`; one open appeal per violation; status `pending` |
+| PATCH | `/api/settings/safety` | body `{ key, value }` for `sensitiveContent`, `tagsFrom`, `mentionsFrom`, `messagesFrom`, `hideOffensiveComments` |
+| POST | `/api/report/problem` | body `{ type, description, has_screenshot, include_logs }`; types `broken, abuse, suggestion` |
+
+An approved appeal restores the content and sends an `appeal_approved` notification. Until these
+routes exist, the client keeps reports and appeals on the device (`instaclone.safety.v1`) and
+the UI says the copy was saved locally.
 
 ### Settings / privacy (not built yet)
 
@@ -478,3 +521,57 @@ are also submitted to Sightengine's asynchronous HLS analyzer; high-confidence e
 end the broadcast and are added to the moderator queue. Non-approved media is
 excluded from feeds and normal media serving until a moderator approves it. Provider failures
 fail closed when moderation is enabled.
+
+### Account disabled and appeals (client built — `lib/disabledApi.ts`)
+
+The client opens `/account/disabled` and blocks every other route while
+`account.disabled` is true. A login 403 with an `account_disabled`,
+`account_suspended` or `account_banned` code uses the same state. A 404/405 means
+the Worker route is not deployed yet; the screens fall back to the local demo
+fixture without faking a production-only decision.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/account/status` | `{ disabled, account? }`; `account` matches `DisabledInfo` and carries `type`, `reason`, `disabledAt`, `restoreAt`, `appealDeadline`, `appealStatus` |
+| POST | `/account/appeal` | body `{ accountId, username, fullName, email, explanation, agreedToGuidelines, attachments }`; returns `{ appealId, status: "pending", submittedAt }` |
+| GET | `/account/appeal/:appealId` | returns `{ status: "pending" \| "approved" \| "rejected", reason?, decidedAt? }` |
+| POST | `/account/logout` | revokes the current session; the client also clears Firebase and SecureStore |
+| POST | `/account/reactivate` | self-disabled account returns to active |
+| POST | `/account/delete` | rejected appeal screen deletes the account |
+| POST | `/data/download` | body `{ email, source: "disabled_page" }`; returns `{ email }` after queueing the archive link |
+
+The ID photos stay on the device in `expo-secure-store`; the demo sends only
+whether each attachment exists. A production upload must use an authenticated
+media endpoint and must never put an ID in AsyncStorage.
+
+The Worker owns the time-based rules: a temporary restriction returns to active
+at `restoreAt`, a suspension returns after 24 hours with no appeal, and a
+permanent account is deleted after the 30-day appeal deadline. The client shows
+the dates and timers, then clears its local state when the server confirms the
+account is active again.
+
+### Account deleted / deactivated (client built — `lib/deletedApi.ts`)
+
+The client store is `store/accountDeleteStore.ts`; fixtures and copy live in
+`data/mockDeleted.ts`. Status is one of `active`, `deactivated`,
+`pending_deletion` or `deleted`. While the status is not `active`, the root
+guard allows only `/account/deactivated`, `/account/deleted`,
+`/account/reactivate`, `/login`, `/signup`, password reset, data download and
+help. The feed, profile, search, comments, likes and DM composer are hidden or
+read-only for a gone account.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/account/deactivate` | body `{ username, reason, otherReason?, email }`; returns `{ status: "deactivated", info }` |
+| POST | `/account/delete` | body `{ username, reason, otherReason?, email, confirmation: "DELETE" }`; returns `{ status: "pending_deletion", info }` |
+| POST | `/account/reactivate` | body `{ username, password, mode: "deactivated" \| "pending_deletion", cancelDeletion }`; restores the account and cancels a pending deletion |
+| GET | `/account/status?username=` | returns `{ status, info? }`; `active` clears the local page, a gone status opens its page |
+| POST | `/data/download` | body `{ username, email, source: "deleted_account_page" }`; returns `{ email, url, requestedAt, expiresAt }` |
+
+`info` has `username`, `name`, `email`, `avatar`, `status`, `reason`,
+`deactivatedAt`, `deletedAt`, `deleteAt`, download fields and `updatedAt`.
+`deleteAt` is the end of the 30-day window. The Worker must keep the posts,
+followers, saved posts and archive during that window so reactivation can
+restore them; `data/download` returns a signed ZIP URL that expires after four
+days. The client never clears AsyncStorage for these two flows, only the
+Firebase session, the account token and SecureStore secrets.

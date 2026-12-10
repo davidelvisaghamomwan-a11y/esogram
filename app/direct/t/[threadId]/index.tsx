@@ -13,8 +13,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
-import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -33,7 +33,12 @@ import type { DmMessage } from '@/lib/dmData';
 import { dayLabel, previewOf, sameDay } from '@/lib/dm/format';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useBlockedStore } from '@/store/blockedStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { goneAccountLabel } from '@/data/mockDeleted';
 import { ChatHeader } from '@/components/dm/ChatHeader';
+import { ActiveCallBar } from '@/components/dm/ActiveCallBar';
+import { DmSidebar } from '@/components/dm/DmSidebar';
 import { Composer } from '@/components/dm/Composer';
 import { MessageActions } from '@/components/dm/MessageActions';
 import { MessageBubble } from '@/components/dm/MessageBubble';
@@ -65,15 +70,24 @@ const PLACES = [
 ];
 
 export default function ChatScreen() {
-  const params = useLocalSearchParams<{ threadId?: string }>();
+  const params = useLocalSearchParams<{
+    threadId?: string;
+    noteReply?: string;
+    noteUser?: string;
+    noteId?: string;
+    callReply?: string;
+  }>();
   const threadId = typeof params.threadId === 'string' ? params.threadId : '';
   const theme = useTheme();
-  const { safeBottom } = useLayout();
+  const { safeBottom, tablet } = useLayout();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const posts = useProfileStore((state) => state.posts);
   const reels = useProfileStore((state) => state.reels);
   const following = useProfileStore((state) => state.following);
+  const blockedUsers = useBlockedStore((state) => state.entries);
+  const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
 
   const threads = useDmStore((state) => state.threads);
   const storedMessages = useDmStore((state) => state.messages[threadId]);
@@ -98,6 +112,13 @@ export default function ChatScreen() {
   const listRef = useRef<FlatList<Row>>(null);
 
   const [text, setText] = useState(definitions);
+  const [noteReplyApplied, setNoteReplyApplied] = useState(false);
+  const [callReplyApplied, setCallReplyApplied] = useState(false);
+  const [noteRef, setNoteRef] = useState<DmMessage['noteRef'] | null>(() =>
+    params.noteReply
+      ? { noteId: String(params.noteId ?? ''), username: String(params.noteUser ?? ''), text: String(params.noteReply) }
+      : null
+  );
   const [replyTo, setReplyTo] = useState<DmMessage | null>(null);
   const [actionsFor, setActionsFor] = useState<DmMessage | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
@@ -112,10 +133,25 @@ export default function ChatScreen() {
   const [searchTerm, setSearchTerm] = useState('');
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => {
+    if (noteReplyApplied || !params.noteReply) return;
+    const quote = String(params.noteReply).slice(0, 80);
+    setText(`Replied to your note: “${quote}”`);
+    setNoteReplyApplied(true);
+    // POST /notes/:id/reply is also recorded by the viewer store.
+  }, [noteReplyApplied, params.noteReply, params.noteUser]);
+
+  useEffect(() => {
+    if (callReplyApplied || !params.callReply) return;
+    setText(String(params.callReply));
+    setCallReplyApplied(true);
+  }, [callReplyApplied, params.callReply]);
+
   const thread = useMemo(() => threads.find((item) => item.id === threadId), [threads, threadId]);
   const other = thread?.kind === 'direct' ? thread.members.find((member) => member !== me) : undefined;
+  const otherGone = other ? goneAccounts[other] : undefined;
   const name = thread?.nickname || thread?.title || other || 'Conversation';
-  const online = Boolean(other && isOnline(other));
+  const online = Boolean(other && !otherGone && isOnline(other));
   const themeColor = useMemo(() => {
     switch (thread?.theme) {
       case 'midnight':
@@ -211,7 +247,7 @@ export default function ChatScreen() {
   const sendText = () => {
     const body = text.trim();
     if (!body) return;
-    const id = send(threadId, { kind: 'text', text: body, replyToId: replyTo?.id });
+    const id = send(threadId, { kind: 'text', text: body, replyToId: replyTo?.id, noteRef: noteRef ?? undefined });
     if (!id) {
       show('Could not send the message.');
       return;
@@ -219,6 +255,7 @@ export default function ChatScreen() {
     setText('');
     setDraft(threadId, '');
     setReplyTo(null);
+    setNoteRef(null);
     emitTyping(threadId, false);
     scrollToEnd();
   };
@@ -256,9 +293,24 @@ export default function ChatScreen() {
     show('Copied');
   };
 
+  /*
+   * A bookmarked /direct/t/:id link cannot get around a block. If either side
+   * blocked the other, the two-pane chat is replaced by the blocked view, which
+   * shows the ban and, only when I blocked them, an Unblock button.
+   */
+  if (
+    other &&
+    (blockedUsers.some((entry) => entry.username === other) || blockedByOthers.includes(other))
+  ) {
+    return <Redirect href={`/direct/blocked/${other}`} />;
+  }
+
   if (!thread) {
     return (
-      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.background }, tablet && styles.twoPane]}
+        edges={['top']}>
+        {tablet ? <DmSidebar activeId={threadId} /> : null}
         <EmptyDm
           title="Conversation not found"
           text="This link does not point to a conversation any more."
@@ -269,13 +321,15 @@ export default function ChatScreen() {
     );
   }
 
-  const subtitle = typing.length
-    ? `${typing.join(', ')} typing…`
-    : thread.kind === 'group'
-      ? `${thread.members.length} members`
-      : online
-        ? 'Active now'
-        : users[other ?? '']?.displayName ?? 'Message';
+  const subtitle = otherGone
+    ? goneAccountLabel(otherGone.status)
+    : typing.length
+      ? `${typing.join(', ')} typing…`
+      : thread.kind === 'group'
+        ? `${thread.members.length} members`
+        : online
+          ? 'Active now'
+          : users[other ?? '']?.displayName ?? 'Message';
 
   const searchResults = searchTerm.trim()
     ? messages.filter((message) =>
@@ -284,19 +338,28 @@ export default function ChatScreen() {
     : [];
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+    <SafeAreaView
+      style={[styles.screen, { backgroundColor: theme.background }, tablet && styles.twoPane]}
+      edges={['top']}>
+      {/* Wide window: the thread list stays on the left while the chat runs. */}
+      {tablet ? <DmSidebar activeId={threadId} /> : null}
       <ChatHeader
         thread={thread}
         name={name}
         subtitle={subtitle}
         online={online}
+        username={other ?? undefined}
+        verified={Boolean(other && users[other]?.isVerified)}
         onBack={() => goBack('/direct/inbox')}
         onSearch={() => setSearchOpen(true)}
         onAudioCall={() => go(`/direct/t/${thread.id}/call/audio`)}
-        onVideoCall={() => go(`/direct/t/${thread.id}/call/video`)}
+        onVideoCall={() =>
+          go(`/direct/t/${thread.id}/call/${thread.kind === 'group' ? 'group' : 'video'}`)
+        }
         onOpenInfo={() => go(`/direct/t/${thread.id}/info`)}
-        callsEnabled={!thread.request}
+        callsEnabled={!thread.request && !otherGone}
       />
+      <ActiveCallBar threadId={thread.id} />
 
       {pinned ? (
         <Pressable
@@ -411,6 +474,23 @@ export default function ChatScreen() {
               accessibilityLabel="Accept request">
               <Text style={{ color: theme.onAccent, fontWeight: '700' }}>Accept</Text>
             </Pressable>
+          </View>
+        ) : otherGone ? (
+          <View
+            style={[
+              styles.goneBar,
+              {
+                backgroundColor: theme.surface,
+                borderTopColor: theme.border,
+                paddingBottom: safeBottom + 10,
+              },
+            ]}>
+            <Ionicons name="pause-circle-outline" size={19} color={theme.textMuted} />
+            <Text style={[styles.goneText, { color: theme.textMuted }]}>
+              {otherGone.status === 'deactivated'
+                ? 'Account deactivated. You cannot send messages right now.'
+                : 'This account no longer exists. This conversation is read-only.'}
+            </Text>
           </View>
         ) : (
         <View style={{ paddingBottom: safeBottom }}>
@@ -667,6 +747,7 @@ export default function ChatScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  twoPane: { paddingLeft: 350 },
   pinned: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -685,6 +766,15 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   dateLine: { flex: 1, height: StyleSheet.hairlineWidth },
+  goneBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingTop: 13,
+  },
+  goneText: { flex: 1, fontSize: 13, lineHeight: 18 },
   dateLabel: { fontSize: 12, fontWeight: '700' },
   emptyChat: { alignItems: 'center', paddingTop: 70, gap: 8 },
   emptyName: { fontSize: 20, fontWeight: '700', marginTop: 8 },

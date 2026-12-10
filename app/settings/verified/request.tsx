@@ -30,7 +30,7 @@ import {
   type IdDocumentKind,
   type IdDocuments,
   type VerificationCategory,
-} from '@/lib/mockVerified';
+} from '@/data/mockVerified';
 import { loadIdDocuments, saveIdDocuments } from '@/lib/verifiedVault';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useProfileStore, followersOf } from '@/store/profileStore';
@@ -55,6 +55,7 @@ export default function RequestVerificationScreen() {
   const posts = useProfileStore((state) => state.posts);
   const following = useProfileStore((state) => state.following);
   const requestVerification = useVerifiedStore((state) => state.requestVerification);
+  const status = useVerifiedStore((state) => state.status);
   const { notice, show } = useNotice();
 
   const account = users[me];
@@ -62,10 +63,14 @@ export default function RequestVerificationScreen() {
   const myPosts = posts.filter((post) => post.username === me).length;
 
   const [fullName, setFullName] = useState(account?.displayName ?? '');
-  const [knownAs, setKnownAs] = useState(account?.displayName ?? me);
+  const [knownAs, setKnownAs] = useState(me);
   const [category, setCategory] = useState<VerificationCategory | null>(null);
   const [audience, setAudience] = useState(String(followers));
-  const [links, setLinks] = useState<string[]>(['', '', '']);
+  const [links, setLinks] = useState<{ title: string; url: string }[]>([
+    { title: '', url: '' },
+    { title: '', url: '' },
+    { title: '', url: '' },
+  ]);
   const [documents, setDocuments] = useState<IdDocuments>({});
   const [categoryOpen, setCategoryOpen] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
@@ -89,11 +94,33 @@ export default function RequestVerificationScreen() {
   );
   const missing = checklist.filter((item) => !item.ok).length;
 
-  const fillLink = (index: number, value: string) =>
-    setLinks((current) => current.map((link, at) => (at === index ? value : link)));
+  const fillLink = (index: number, field: 'title' | 'url', value: string) =>
+    setLinks((current) =>
+      current.map((link, at) => (at === index ? { ...link, [field]: value } : link))
+    );
 
   const pickDocument = useCallback(
     async (kind: IdDocumentKind) => {
+      // The selfie must be taken now, with the camera, not picked from the album.
+      if (kind === 'selfie') {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          show('Camera access is needed for the selfie with your ID.');
+          return;
+        }
+        const result = await ImagePicker.launchCameraAsync({
+          cameraType: ImagePicker.CameraType.front,
+          allowsEditing: true,
+          quality: 0.75,
+        });
+        if (result.canceled || !result.assets[0]) return;
+        const next = { ...documents, [kind]: result.assets[0].uri };
+        setDocuments(next);
+        await saveIdDocuments(next);
+        setErrors((current) => ({ ...current, documents: '' }));
+        return;
+      }
+
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
         show('Photo access is needed to upload your ID.');
@@ -113,6 +140,35 @@ export default function RequestVerificationScreen() {
     [documents, show]
   );
 
+  // One live request at a time. A rejected request can apply again.
+  if (status === 'pending' || status === 'approved') {
+    return (
+      <VerifiedScreen title="Request verification" subtitle={`@${me}`}>
+        <VerifiedCard style={styles.alreadyCard}>
+          <Ionicons
+            name={status === 'pending' ? 'time' : 'checkmark-circle'}
+            size={34}
+            color={status === 'pending' ? theme.textMuted : theme.accent}
+          />
+          <Text style={[styles.alreadyTitle, { color: theme.text }]}>
+            {status === 'pending' ? 'Under Review' : 'You are verified'}
+          </Text>
+          <Text style={[styles.alreadyText, { color: theme.textMuted }]}>
+            {status === 'pending'
+              ? 'You already have a request in review. You cannot send a second one.'
+              : 'This account already has a blue tick. There is no need to apply again.'}
+          </Text>
+        </VerifiedCard>
+        <View style={styles.submit}>
+          <VerifiedButton
+            label="View verification status"
+            onPress={() => go('/settings/verified/status')}
+          />
+        </View>
+      </VerifiedScreen>
+    );
+  }
+
   const validate = (): Errors => {
     const next: Errors = {};
     if (fullName.trim().length < 2) next.fullName = 'Enter the name on your ID.';
@@ -120,10 +176,12 @@ export default function RequestVerificationScreen() {
     if (!category) next.category = 'Choose the closest category.';
     const count = Number(audience.replace(/\D/g, ''));
     if (!count || count <= 0) next.audience = 'Enter your follower count.';
-    const filled = links.map((link) => link.trim()).filter(Boolean);
+    const filled = links.filter((link) => link.url.trim() || link.title.trim());
     if (filled.length === 0) next.links = 'Add at least one news link about this account.';
-    else if (filled.some((link) => !isNewsLink(link))) {
+    else if (filled.some((link) => !isNewsLink(link.url))) {
       next.links = 'Every link must start with https:// and include a domain.';
+    } else if (filled.some((link) => link.title.trim().length < 2)) {
+      next.links = 'Add the article title for every link.';
     }
     if (!documents.front || !documents.back || !documents.selfie) {
       next.documents = 'Upload all three photos: ID front, ID back and a selfie.';
@@ -146,14 +204,16 @@ export default function RequestVerificationScreen() {
       knownAs: knownAs.trim(),
       category,
       audience: String(Number(audience.replace(/\D/g, ''))),
-      links: links.map((link) => link.trim()).filter(Boolean),
+      links: links
+        .filter((link) => link.url.trim())
+        .map((link) => ({ title: link.title.trim(), url: link.url.trim() })),
       submittedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     });
     setBusy(false);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     show('Request sent. We will review it.');
-    go('/settings/verified/status');
+    setTimeout(() => go('/settings/verified/status'), 800);
   };
 
   return (
@@ -247,20 +307,33 @@ export default function RequestVerificationScreen() {
           website or shop.
         </Text>
         {links.map((link, index) => (
-          <VerifiedField
-            key={`link-${index}`}
-            label={`News link ${index + 1}`}
-            value={link}
-            onChangeText={(value) => {
-              fillLink(index, value);
-              setErrors((current) => ({ ...current, links: '' }));
-            }}
-            placeholder="https://"
-            keyboardType="url"
-            autoCapitalize="none"
-            error={index === 0 ? errors.links : undefined}
-          />
+          <View key={`link-${index}`} style={styles.linkBlock}>
+            <VerifiedField
+              label={`News link ${index + 1} · title`}
+              value={link.title}
+              onChangeText={(value) => {
+                fillLink(index, 'title', value);
+                setErrors((current) => ({ ...current, links: '' }));
+              }}
+              placeholder="Article title"
+              autoCapitalize="sentences"
+            />
+            <VerifiedField
+              label="Article URL"
+              value={link.url}
+              onChangeText={(value) => {
+                fillLink(index, 'url', value);
+                setErrors((current) => ({ ...current, links: '' }));
+              }}
+              placeholder="https://"
+              keyboardType="url"
+              autoCapitalize="none"
+            />
+          </View>
         ))}
+        {errors.links ? (
+          <Text style={[styles.error, { color: theme.danger }]}>{errors.links}</Text>
+        ) : null}
       </VerifiedCard>
 
       <SectionLabel>Your identity</SectionLabel>
@@ -289,7 +362,7 @@ export default function RequestVerificationScreen() {
                 <Text style={[styles.uploadText, { color: theme.textMuted }]}>{doc.body}</Text>
               </View>
               <Text style={[styles.uploadAction, { color: uri ? theme.textMuted : theme.accent }]}>
-                {uri ? 'Replace' : 'Upload'}
+                {uri ? 'Replace' : doc.kind === 'selfie' ? 'Camera' : 'Upload'}
               </Text>
             </Pressable>
           );
@@ -311,7 +384,7 @@ export default function RequestVerificationScreen() {
           disabled={busy}
         />
         <Text style={[styles.help, styles.center, { color: theme.textMuted }]}>
-          Free. We usually answer within 48 hours.
+          Free. We review within 30 days.
         </Text>
       </View>
 
@@ -342,6 +415,9 @@ export default function RequestVerificationScreen() {
 
 const styles = StyleSheet.create({
   checkCard: { marginHorizontal: 16, paddingVertical: 6 },
+  alreadyCard: { margin: 16, alignItems: 'center', gap: 8, paddingVertical: 22 },
+  alreadyTitle: { fontSize: 18, fontWeight: '800' },
+  alreadyText: { fontSize: 13, lineHeight: 19, textAlign: 'center' },
   fieldLabel: { fontSize: 12, fontWeight: '600', marginBottom: 6 },
   pickerRow: {
     minHeight: 48,
@@ -356,6 +432,7 @@ const styles = StyleSheet.create({
   pickerValue: { fontSize: 15 },
   error: { fontSize: 11, lineHeight: 16, marginTop: 5 },
   audienceGap: { height: 14 },
+  linkBlock: { marginBottom: 4 },
   help: { fontSize: 12, lineHeight: 17, marginBottom: 12 },
   center: { textAlign: 'center', marginBottom: 0 },
   uploadRow: {

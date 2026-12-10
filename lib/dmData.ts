@@ -54,9 +54,11 @@ export type DmMessageKind =
 export type DmMessageStatus = 'sending' | 'sent' | 'delivered' | 'seen' | 'failed';
 
 export type DmCallLog = {
-  type: 'audio' | 'video';
+  type: 'audio' | 'video' | 'group';
   status: 'ended' | 'missed' | 'declined';
   durationMs?: number;
+  /** Still from the video call, shown in the chat card. */
+  thumbnail?: string;
 };
 
 export type DmMessage = {
@@ -83,6 +85,8 @@ export type DmMessage = {
   call?: DmCallLog;
   /** Quoted message. */
   replyToId?: string;
+  /** A note that this message replies to. */
+  noteRef?: { noteId: string; username: string; text: string };
   /** emoji -> usernames that picked it. One reaction per person. */
   reactions: Record<string, string[]>;
   status: DmMessageStatus;

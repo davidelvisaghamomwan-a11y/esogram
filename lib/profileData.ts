@@ -29,6 +29,8 @@ export type ProfileUser = {
   gender: string;
   isPrivate: boolean;
   isVerified: boolean;
+  /** Shown under the name on a verified creator profile. */
+  verifiedLabel?: string;
   links: ProfileLink[];
 };
 
@@ -135,7 +137,9 @@ export const DEMO_USERS: Record<string, ProfileUser> = {
     pronouns: 'he/him',
     gender: 'Male',
     isPrivate: false,
-    isVerified: true,
+    // The stored subscription decides the badge on your own account.
+    isVerified: false,
+    verifiedLabel: 'Verified Creator',
     links: [
       {
         id: 'link-travel-blog',

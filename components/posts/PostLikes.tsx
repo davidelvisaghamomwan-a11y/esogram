@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { useSettingsStore } from '@/store/settingsStore';
 
 type Props = {
   count: number;
@@ -13,6 +14,16 @@ type Props = {
  */
 export function PostLikes({ count, likedBy, onPress }: Props) {
   const theme = useTheme();
+  const hideCounts = useSettingsStore((state) => state.hideLikeCounts);
+
+  if (hideCounts) {
+    if (!likedBy) return null;
+    return (
+      <Pressable onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel="Likes">
+        <Text style={[styles.likes, { color: theme.text }]}>Liked by {likedBy}</Text>
+      </Pressable>
+    );
+  }
 
   return (
     <Pressable onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel="Likes">

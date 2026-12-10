@@ -3,6 +3,7 @@ import { Avatar } from '@/components/Avatar';
 import type { FeedStory, MediaSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { useResponsive } from '@/hooks/useResponsive';
 
 type StoryTrayProps = {
   stories: FeedStory[];
@@ -23,12 +24,15 @@ export function StoryTray({
   yourAvatar,
 }: StoryTrayProps) {
   const theme = useTheme();
-  const { width, gutter } = useLayout();
+  const { width, gutter, small } = useLayout();
+  const { storySize } = useResponsive();
   const mine = stories.find((story) => story.isMine);
   const others = stories.filter((story) => !story.isMine);
 
   // Tile and avatar follow the screen width: 5 fit on a phone, 6-7 on a tablet.
-  const tile = Math.round(Math.min(86, Math.max(58, width / 5.4)));
+  // Breakpoint size: 60 small, 65 normal, 70 large, 75 tablet, 80 large tablet.
+  // The width guard keeps five rings on a narrow screen.
+  const tile = Math.min(storySize, Math.max(54, Math.round(width / 5.4)));
   const avatar = Math.round(tile * 0.76);
 
   return (
@@ -54,7 +58,7 @@ export function StoryTray({
             <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>
           </View>
         </View>
-        <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
+        <Text style={[styles.username, { color: theme.text, fontSize: small ? 10 : 12 }]} numberOfLines={1}>
           {yourStoryLabel}
         </Text>
       </TouchableOpacity>

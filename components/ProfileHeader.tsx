@@ -22,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { useResponsive } from '@/hooks/useResponsive';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
@@ -71,7 +72,8 @@ export function ProfileHeader({
   onNewHighlight: () => void;
 }) {
   const theme = useTheme();
-  const { width, gutter } = useLayout();
+  const { gutter } = useLayout();
+  const { isSmall, isLarge, isTablet } = useResponsive();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const posts = useProfileStore((state) => state.posts);
@@ -90,7 +92,8 @@ export function ProfileHeader({
   const isFollowing = isMe ? false : (following[me] ?? []).includes(username);
   const visibleLinks = account.links.filter((link) => link.visible);
   const myHighlights = highlights.filter((highlight) => highlight.ownerUsername === username);
-  const avatarSize = width < 360 ? 74 : 85;
+  // Small 70, normal 85, large 90, tablet 100 (the centred column).
+  const avatarSize = isTablet ? 100 : isLarge ? 90 : isSmall ? 70 : 85;
   const showVerified = isMe ? subscribed : account.isVerified;
 
   return (
@@ -105,6 +108,14 @@ export function ProfileHeader({
           <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
             {account.username}
           </Text>
+          {showVerified ? (
+            <VerifiedBadge
+              username={account.username}
+              isVerified={showVerified}
+              showUsername={false}
+              size={14}
+            />
+          ) : null}
           {/* A private account shows the lock from Settings → Privacy. */}
           {account.isPrivate ? (
             <Ionicons
@@ -187,12 +198,12 @@ export function ProfileHeader({
 
       <View style={styles.nameRow}>
         <Text style={[styles.displayName, { color: theme.text }]}>{account.displayName}</Text>
-        {showVerified ? (
-          <View style={styles.verifiedWrap}>
-            <VerifiedBadge size={14} />
-          </View>
-        ) : null}
       </View>
+      {showVerified && account.verifiedLabel ? (
+        <Text style={[styles.verifiedLabel, { color: theme.accent }]}>
+          {account.verifiedLabel}
+        </Text>
+      ) : null}
       {account.pronouns ? (
         <Text style={[styles.pronouns, { color: theme.textMuted }]}>{account.pronouns}</Text>
       ) : null}
@@ -320,7 +331,7 @@ const styles = StyleSheet.create({
   statLabel: { fontSize: 13, marginTop: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 },
   displayName: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
-  verifiedWrap: { marginTop: 1 },
+  verifiedLabel: { fontSize: 12, fontWeight: '700', marginTop: 2 },
   pronouns: { fontSize: 12, marginTop: 1 },
   bio: { fontSize: 14, lineHeight: 19, marginTop: 3 },
   bioLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, paddingVertical: 2 },

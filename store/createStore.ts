@@ -22,7 +22,16 @@ export type CreateMedia = {
 };
 
 export type CreateTag = { id: string; username: string; x: number; y: number };
-export type CreateLocation = { id: string; name: string; subtitle: string };
+export type CreateLocation = {
+  id: string;
+  name: string;
+  subtitle: string;
+  address?: string;
+  city?: string;
+  country?: string;
+  lat?: number;
+  lng?: number;
+};
 export type CreateMusic = { id: string; title: string; artist: string };
 
 export type Adjustments = {

@@ -22,7 +22,9 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { usePost } from '@/store/feedStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { goBack, go } from '@/utils/navigation';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export default function PostLikesScreen() {
   const { postId: raw } = useLocalSearchParams<{ postId?: string }>();
@@ -35,10 +37,14 @@ export default function PostLikesScreen() {
   const users = useProfileStore((state) => state.users);
   const followingMap = useProfileStore((state) => state.following);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
 
   const following = followingMap[me] ?? [];
   const likers = Object.values(users).filter(
-    (user) => user.username !== me && user.username !== post?.author.username
+    (user) =>
+      user.username !== me &&
+      user.username !== post?.author.username &&
+      !goneAccounts[user.username]
   );
   const count = post?.likes ?? 0;
 
@@ -95,7 +101,12 @@ export default function PostLikesScreen() {
                     {item.username}
                   </Text>
                   {item.isVerified ? (
-                    <Ionicons name="checkmark-circle" size={13} color={theme.accent} />
+                    <VerifiedBadge
+                      username={item.username}
+                      isVerified={Boolean(item.isVerified)}
+                      showUsername={false}
+                      size={13}
+                    />
                   ) : null}
                 </View>
                 <Text style={[styles.meta, { color: theme.textMuted }]} numberOfLines={1}>

@@ -23,6 +23,7 @@ import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 
 const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -59,6 +60,9 @@ const Createaccount = () => {
 
     // Offline preview: no Worker, so there is nothing to register against.
     if (!isApiConfigured) {
+      // A new account leaves the deleted/deactivated flow, so the root guard
+      // must stop sending this device back to /account/deleted.
+      await useAccountDeleteStore.getState().reset();
       router.replace('/home');
       return;
     }
@@ -87,6 +91,7 @@ const Createaccount = () => {
     setBusy(true);
     try {
       await signUp(handle, password, displayName.trim(), address);
+      await useAccountDeleteStore.getState().reset();
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {

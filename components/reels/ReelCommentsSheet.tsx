@@ -21,9 +21,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useState } from 'react';
 import { useProfileStore } from '@/store/profileStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useReelComments, useReelsStore } from '@/store/reelsStore';
 import { formatCount, reelTimeAgo } from '@/lib/reels';
 import { go } from '@/utils/navigation';
+import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
 type Props = {
   visible: boolean;
@@ -37,6 +39,8 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const comments = useReelComments(reelId);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
+  const visibleComments = comments.filter((comment) => !goneAccounts[comment.username]);
   const addComment = useReelsStore((state) => state.addComment);
   const commentLikes = useReelsStore((state) => state.commentLikes);
   const toggleCommentLike = useReelsStore((state) => state.toggleCommentLike);
@@ -68,8 +72,8 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.title}>
-              {comments.length
-                ? `${formatCount(comments.length)} ${comments.length === 1 ? 'comment' : 'comments'}`
+              {visibleComments.length
+                ? `${formatCount(visibleComments.length)} ${visibleComments.length === 1 ? 'comment' : 'comments'}`
                 : 'Comments'}
             </Text>
             <Pressable
@@ -82,7 +86,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
           </View>
 
           <FlatList
-            data={comments}
+            data={visibleComments}
             keyExtractor={(item) => item.id}
             style={styles.list}
             keyboardShouldPersistTaps="handled"
@@ -115,8 +119,13 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
                         onClose();
                         go(`/profile/${item.username}`);
                       }}>
-                      {item.username}{' '}
+                      {item.username}
                     </Text>
+                    <VerifiedInline
+                      username={item.username}
+                      isVerified={Boolean(users[item.username]?.isVerified)}
+                      size={12}
+                    />{' '}
                     {item.text}
                   </Text>
                   <View style={styles.metaRow}>

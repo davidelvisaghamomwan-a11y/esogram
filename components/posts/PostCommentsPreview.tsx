@@ -2,6 +2,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import type { FeedComment } from '@/lib/feed';
 import { Icon } from '@/components/Icon';
+import { useProfileStore } from '@/store/profileStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
 type Props = {
   comments: FeedComment[];
@@ -27,8 +30,14 @@ export function PostCommentsPreview({
   onOpenProfile,
 }: Props) {
   const theme = useTheme();
-  const shown = comments.slice(-2);
-  const total = Math.max(commentCount, comments.length);
+  const users = useProfileStore((state) => state.users);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
+  const visible = comments.filter((comment) => !goneAccounts[comment.username]);
+  const shown = visible.slice(-2);
+  // The server count can include hidden authors. Subtract the rows we know are
+  // gone instead of showing their comments or an inflated number.
+  const hiddenHere = comments.length - visible.length;
+  const total = Math.max(visible.length, commentCount - hiddenHere);
 
   return (
     <>
@@ -47,8 +56,13 @@ export function PostCommentsPreview({
               style={[styles.previewUser, { color: theme.text }]}
               onPress={() => onOpenProfile(comment.username)}
               suppressHighlighting>
-              {comment.username}{' '}
+              {comment.username}
             </Text>
+            <VerifiedInline
+              username={comment.username}
+              isVerified={Boolean(users[comment.username]?.isVerified)}
+              size={12}
+            />{' '}
             {comment.text}
           </Text>
           <Pressable

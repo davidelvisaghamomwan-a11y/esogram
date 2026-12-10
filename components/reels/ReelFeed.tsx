@@ -29,8 +29,9 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BottomTabBar } from '@/components/BottomTabBar';
 import { useProfileStore } from '@/store/profileStore';
+import { useLocationStore } from '@/store/locationStore';
+import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
@@ -70,9 +71,10 @@ const LABELS = {
 export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder }: Props) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
+  // A tablet shows a 9:16 frame with black bars, not a stretched video.
+  const frameWidth = Math.min(width, Math.round((height * 9) / 16));
 
-  const reels = useReelsStore((state) => state.reels);
   const status = useReelsStore((state) => state.status);
   const currentIndex = useReelsStore((state) => state.currentIndex);
   const likedIds = useReelsStore((state) => state.likedIds);
@@ -91,6 +93,23 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+
+  const allReels = useReelsStore((state) => state.reels);
+  const profileUsers = useProfileStore((state) => state.users);
+  const blockedUsers = useProfileStore((state) => state.blocked);
+  // Reels from private accounts are for followers only. This is the same gate
+  // the profile and post screens use, applied before the first page renders.
+  const reels = useMemo(
+    () =>
+      allReels.filter((reel) => {
+        if (blockedUsers.includes(reel.username)) return false;
+        const author = profileUsers[reel.username];
+        if (!author?.isPrivate) return true;
+        if (reel.username === me) return true;
+        return (followingMap[me] ?? []).includes(reel.username);
+      }),
+    [allReels, blockedUsers, followingMap, me, profileUsers]
+  );
 
   const [sheet, setSheet] = useState<Sheet>(null);
   const [progress, setProgress] = useState(0);
@@ -222,7 +241,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const report = (reel: Reel) => {
     setSheet(null);
-    go(`/reel/${reel.id}/report`);
+    go(`/report/reel/${reel.id}`);
   };
 
   // The share sheet carries the public link and the DM list.
@@ -300,7 +319,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         showsVerticalScrollIndicator={false}
         decelerationRate="fast"
         getItemLayout={(_, index) => ({ length: height, offset: height * index, index })}
-        style={{ height }}
+        style={{ height, width: frameWidth, alignSelf: 'center' }}
         // Two rows above and below: the next two reels keep their source loaded.
         windowSize={5}
         maxToRenderPerBatch={2}
@@ -315,7 +334,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
           const saved = savedIds.includes(item.id) || item.savedByMe;
           return (
-            <View style={{ height, width: '100%', backgroundColor: '#000000' }}>
+            <View style={{ height, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
               <ReelVideo
                 reel={item}
                 active={active && sheet === null}
@@ -340,9 +359,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onOpenProfile={() => openProfile(item)}
                 onAudio={() => openAudio(item)}
                 onEffect={() => openEffect(item)}
-                onLocation={() =>
-                  go(`/explore/location/${slugify(item.location ?? '')}`)
-                }
+                onLocation={() => {
+                  // Resolve "Kyoto, Japan" to the place id instead of a name slug.
+                  const known =
+                    useLocationStore.getState().locations[slugify(item.location ?? '')] ??
+                    findLocationByName(item.location);
+                  go(`/explore/location/${known?.id ?? slugify(item.location ?? '')}`);
+                }}
               />
 
               <ReelActions
@@ -410,11 +433,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         </View>
       </View>
 
-      {showTabBar ? (
-        <View style={styles.tabBar}>
-          <BottomTabBar translucent />
-        </View>
-      ) : null}
 
       {currentReel ? (
         <>

@@ -17,6 +17,7 @@ import { SEED_TAGS, shortCount } from '@/lib/mockSearch';
 import { trendingAudio } from '@/lib/exploreData';
 import { useProfileStore } from '@/store/profileStore';
 import { go } from '@/utils/navigation';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export function TrendingNow({ onPickQuery }: { onPickQuery: (query: string) => void }) {
   const theme = useTheme();
@@ -103,9 +104,12 @@ export function TrendingNow({ onPickQuery }: { onPickQuery: (query: string) => v
               <Text style={[styles.personName, { color: theme.text }]} numberOfLines={1}>
                 {user.username}
               </Text>
-              {user.isVerified ? (
-                <Ionicons name="checkmark-circle" size={12} color={theme.accent} />
-              ) : null}
+              <VerifiedBadge
+                username={user.username}
+                isVerified={Boolean(user.isVerified)}
+                showUsername={false}
+                size={12}
+              />
             </View>
             <Text style={[styles.personMeta, { color: theme.textMuted }]} numberOfLines={1}>
               {user.displayName}

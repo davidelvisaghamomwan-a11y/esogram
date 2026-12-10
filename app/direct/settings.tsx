@@ -22,13 +22,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useDmStore } from '@/store/dmStore';
+import { useCallStore } from '@/store/callStore';
 import { ChoiceSheet, type ChoiceOption } from '@/components/dm/ui';
 import { ListRow, Notice, ScreenHeader, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
 type Audience = 'everyone' | 'following' | 'no_one';
 type GroupAudience = 'everyone' | 'following';
-type CallAudience = 'everyone' | 'following' | 'no_one';
 type Download = 'wifi' | 'cellular' | 'never';
 
 const AUDIENCE: ChoiceOption<Audience>[] = [
@@ -42,17 +42,17 @@ const GROUP_AUDIENCE: ChoiceOption<GroupAudience>[] = [
   { value: 'following', label: 'People you follow', detail: 'Only accounts you follow.' },
 ];
 
-const CALL_AUDIENCE: ChoiceOption<CallAudience>[] = [
-  { value: 'everyone', label: 'Everyone' },
-  { value: 'following', label: 'People you follow' },
-  { value: 'no_one', label: 'No one' },
-];
-
 const DOWNLOAD: ChoiceOption<Download>[] = [
   { value: 'wifi', label: 'Wi-Fi only', detail: 'Save data on mobile networks.' },
   { value: 'cellular', label: 'Wi-Fi and mobile data' },
   { value: 'never', label: 'Never' },
 ];
+
+const CALL_AUDIENCE_LABEL: Record<'everyone' | 'followers' | 'nobody', string> = {
+  everyone: 'Everyone',
+  followers: 'Followers',
+  nobody: 'Nobody',
+};
 
 const AUDIENCE_LABEL: Record<Audience, string> = {
   everyone: 'Everyone',
@@ -65,13 +65,13 @@ export default function DmSettingsScreen() {
   const { safeBottom } = useLayout();
   const settings = useDmStore((state) => state.settings);
   const setSettings = useDmStore((state) => state.setSettings);
+  const callSettings = useCallStore((state) => state.settings);
   const addHiddenWord = useDmStore((state) => state.addHiddenWord);
   const removeHiddenWord = useDmStore((state) => state.removeHiddenWord);
   const { notice, show } = useNotice();
 
   const [messagesChoice, setMessagesChoice] = useState(false);
   const [groupsChoice, setGroupsChoice] = useState(false);
-  const [callsChoice, setCallsChoice] = useState(false);
   const [downloadChoice, setDownloadChoice] = useState(false);
   const [wordsOpen, setWordsOpen] = useState(false);
   const [word, setWord] = useState('');
@@ -96,10 +96,10 @@ export default function DmSettingsScreen() {
           onPress={() => setGroupsChoice(true)}
         />
         <ListRow
-          title="Who can call you"
-          subtitle={AUDIENCE_LABEL[settings.whoCanCall]}
+          title="Calls"
+          subtitle={`${CALL_AUDIENCE_LABEL[callSettings.allowCalls]} can call · ringtone and history`}
           icon="call-outline"
-          onPress={() => setCallsChoice(true)}
+          onPress={() => go('/settings/calls')}
         />
 
         <Text style={[styles.section, { color: theme.textMuted }]}>Requests</Text>
@@ -210,14 +210,6 @@ export default function DmSettingsScreen() {
         value={settings.whoCanAddToGroups}
         onSelect={(value) => setSettings({ whoCanAddToGroups: value })}
         onClose={() => setGroupsChoice(false)}
-      />
-      <ChoiceSheet
-        visible={callsChoice}
-        title="Who can call you"
-        options={CALL_AUDIENCE}
-        value={settings.whoCanCall}
-        onSelect={(value) => setSettings({ whoCanCall: value })}
-        onClose={() => setCallsChoice(false)}
       />
       <ChoiceSheet
         visible={downloadChoice}

@@ -11,21 +11,22 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { sortThreads, summarizeThread, useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
-import { DM_EMOJIS, type DmThread } from '@/lib/dmData';
+import { type DmThread } from '@/lib/dmData';
 import { ThreadRow } from '@/components/dm/ThreadRow';
+import { NotesRow } from '@/components/dm/NotesRow';
+import { ActiveCallBar } from '@/components/dm/ActiveCallBar';
+import { DmSidebar } from '@/components/dm/DmSidebar';
 import { EmptyDm, SearchPill, PersonAvatar } from '@/components/dm/ui';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
@@ -33,34 +34,26 @@ import { prepareDmNotifications } from '@/lib/dm/notifications';
 
 export default function DmInboxScreen() {
   const theme = useTheme();
-  const { gutter, safeBottom } = useLayout();
+  const { gutter, safeBottom, tablet } = useLayout();
+  const insets = useSafeAreaInsets();
   const me = useProfileStore((state) => state.me);
   const threads = useDmStore((state) => state.threads);
   const messages = useDmStore((state) => state.messages);
-  const notes = useDmStore((state) => state.notes);
   const setActiveThread = useDmStore((state) => state.setActiveThread);
   const togglePinThread = useDmStore((state) => state.togglePinThread);
   const toggleMuteThread = useDmStore((state) => state.toggleMuteThread);
   const markUnread = useDmStore((state) => state.markUnread);
   const toggleArchiveThread = useDmStore((state) => state.toggleArchiveThread);
   const deleteThread = useDmStore((state) => state.deleteThread);
-  const removeNote = useDmStore((state) => state.clearNote);
-  const setNote = useDmStore((state) => state.setNote);
   const { notice, show } = useNotice();
 
   const [menuThread, setMenuThread] = useState<DmThread | null>(null);
   const [archivedOpen, setArchivedOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [noteText, setNoteText] = useState('');
-  const [noteEmoji, setNoteEmoji] = useState('💬');
 
   useEffect(() => {
     setActiveThread(null);
     void prepareDmNotifications();
   }, [setActiveThread]);
-
-  const myNote = notes.find((note) => note.username === me);
-  const otherNotes = notes.filter((note) => note.username !== me);
 
   const requests = useMemo(
     () => threads.filter((thread) => thread.request && !thread.hiddenRequest),
@@ -74,18 +67,33 @@ export default function DmInboxScreen() {
   );
   const rows = inbox.map((thread) => summarizeThread({ messages }, thread));
 
-  const openNoteSheet = () => {
-    setNoteText(myNote?.text ?? '');
-    setNoteEmoji(myNote?.emoji ?? '💬');
-    setNoteOpen(true);
-  };
-
   const menuName = menuThread
     ? summarizeThread({ messages }, menuThread).name
     : '';
 
-  return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+  /*
+   * Tablet and open Fold: a two-pane Direct. The list sits on the left and an
+   * empty state asks for a chat on the right. A tap opens the thread, which
+   * keeps the same two panes, so the inbox does not push a full screen.
+   */
+  if (tablet) {
+    return (
+      <View style={{ flex: 1, flexDirection: 'row', backgroundColor: theme.background }}>
+        <DmSidebar activeId="" />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 32, paddingBottom: 32 + insets.bottom }}>
+          <View style={{ width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.surface }}>
+            <Ionicons name="chatbubbles-outline" size={44} color={theme.textMuted} />
+          </View>
+          <Text style={{ color: theme.text, fontSize: 20, fontWeight: '700' }}>Select a conversation</Text>
+          <Text style={{ color: theme.textMuted, fontSize: 14, textAlign: 'center', lineHeight: 20 }}>
+            Choose a chat on the left to open it here.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       {/* Account, new message, settings */}
       <View style={[styles.header, { paddingHorizontal: 4 }]}>
         <Pressable
@@ -125,6 +133,7 @@ export default function DmInboxScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: safeBottom + 32 }}>
         <SearchPill placeholder="Search messages" onPress={() => go('/direct/search')} />
+        <ActiveCallBar />
 
         {requests.length > 0 ? (
           <Pressable
@@ -157,55 +166,8 @@ export default function DmInboxScreen() {
           </Pressable>
         ) : null}
 
-        {/* Notes: the stories row of the inbox */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={[styles.notesRow, { paddingHorizontal: gutter }]}>
-          <Pressable
-            onPress={openNoteSheet}
-            style={styles.noteItem}
-            accessibilityRole="button"
-            accessibilityLabel={myNote ? 'Edit your note' : 'Leave a note'}>
-            <View style={[styles.noteRing, { borderColor: myNote ? theme.accent : theme.border }]}>
-              <PersonAvatar username={me} size={58} />
-              {!myNote ? (
-                <View
-                  style={[
-                    styles.notePlus,
-                    { backgroundColor: theme.accent, borderColor: theme.background },
-                  ]}>
-                  <Ionicons name="add" size={12} color={theme.onAccent} />
-                </View>
-              ) : null}
-            </View>
-            <Text style={[styles.noteName, { color: theme.text }]} numberOfLines={1}>
-              Your note
-            </Text>
-            <Text style={[styles.noteText, { color: theme.textMuted }]} numberOfLines={1}>
-              {myNote ? `${myNote.emoji} ${myNote.text}` : 'Leave a note'}
-            </Text>
-          </Pressable>
-
-          {otherNotes.map((note) => (
-            <Pressable
-              key={note.username}
-              onPress={() => note.username && go(`/direct/${note.username}`)}
-              style={styles.noteItem}
-              accessibilityRole="button"
-              accessibilityLabel={`Message ${note.username}`}>
-              <View style={[styles.noteRing, { borderColor: theme.accent }]}>
-                <PersonAvatar username={note.username} size={58} />
-              </View>
-              <Text style={[styles.noteName, { color: theme.text }]} numberOfLines={1}>
-                {note.username}
-              </Text>
-              <Text style={[styles.noteText, { color: theme.textMuted }]} numberOfLines={1}>
-                {note.emoji} {note.text}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        {/* Notes: thought bubbles above the message list. */}
+        <NotesRow />
 
         <View style={[styles.divider, { backgroundColor: theme.border }]} />
 
@@ -354,78 +316,6 @@ export default function DmInboxScreen() {
         })}
         {archived.length === 0 ? <EmptyDm title="Nothing archived" /> : null}
       </Sheet>
-
-      {/* Note editor */}
-      <Modal visible={noteOpen} transparent animationType="slide" onRequestClose={() => setNoteOpen(false)}>
-        <View style={styles.noteRoot}>
-          <Pressable style={styles.noteBackdrop} onPress={() => setNoteOpen(false)} />
-          <View
-            style={[
-              styles.noteSheet,
-              { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: safeBottom + 16 },
-            ]}>
-            <View style={[styles.handle, { backgroundColor: theme.border }]} />
-            <Text style={[styles.noteSheetTitle, { color: theme.text }]}>
-              {myNote ? 'Edit your note' : 'Leave a note'}
-            </Text>
-            <Text style={[styles.noteSheetHint, { color: theme.textMuted }]}>
-              A note shows above your face in the inbox for 24 hours.
-            </Text>
-            <View style={[styles.noteInputWrap, { backgroundColor: theme.dmInput }]}>
-              <TextInput
-                value={noteText}
-                onChangeText={setNoteText}
-                placeholder="Share what you are up to…"
-                placeholderTextColor={theme.textMuted}
-                style={[styles.noteInput, { color: theme.text }]}
-                maxLength={60}
-                autoFocus
-              />
-            </View>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiRow}>
-              {[...DM_EMOJIS, '🥾', '🥐', '🎬', '✈️', '🌤️'].map((emoji) => (
-                <Pressable
-                  key={emoji}
-                  onPress={() => setNoteEmoji(emoji)}
-                  style={[
-                    styles.emojiChip,
-                    noteEmoji === emoji ? { backgroundColor: theme.surface } : null,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Use ${emoji}`}>
-                  <Text style={{ fontSize: 24 }}>{emoji}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            <Pressable
-              onPress={() => {
-                if (!noteText.trim()) {
-                  show('Write something first');
-                  return;
-                }
-                setNote(noteText, noteEmoji);
-                setNoteOpen(false);
-                show('Note shared');
-              }}
-              style={[styles.noteButton, { backgroundColor: theme.accent }]}
-              accessibilityRole="button">
-              <Text style={[styles.noteButtonText, { color: theme.onAccent }]}>Share note</Text>
-            </Pressable>
-            {myNote ? (
-              <Pressable
-                onPress={() => {
-                  removeNote();
-                  setNoteOpen(false);
-                  show('Note removed');
-                }}
-                style={styles.deleteNote}
-                accessibilityRole="button">
-                <Text style={{ color: theme.danger, fontWeight: '600' }}>Delete note</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
 
       <Notice message={notice} />
     </SafeAreaView>

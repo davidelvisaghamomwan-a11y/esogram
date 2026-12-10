@@ -28,7 +28,7 @@ import {
   formatVerifiedDate,
   money,
   planLabel,
-} from '@/lib/mockVerified';
+} from '@/data/mockVerified';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useProfileStore, followersOf } from '@/store/profileStore';
 import { BlueGradient } from '@/components/verified/BlueGradient';
@@ -52,6 +52,7 @@ export default function MetaVerifiedScreen() {
   const request = useVerifiedStore((state) => state.request);
   const subscription = useVerifiedStore((state) => state.subscription);
   const rejectionReason = useVerifiedStore((state) => state.rejectionReason);
+  const verifiedAt = useVerifiedStore((state) => state.verifiedAt);
   const cancelRequest = useVerifiedStore((state) => state.cancelRequest);
   const cancelSubscription = useVerifiedStore((state) => state.cancelSubscription);
   const { notice, show } = useNotice();
@@ -96,7 +97,7 @@ export default function MetaVerifiedScreen() {
           <BlueGradient style={styles.hero}>
             <View style={styles.heroTop}>
               <View style={styles.heroBadge}>
-                <Ionicons name="checkmark-circle" size={30} color="#FFFFFF" />
+                <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
               </View>
               <Text style={styles.heroKicker}>META VERIFIED</Text>
             </View>
@@ -121,12 +122,12 @@ export default function MetaVerifiedScreen() {
               onPress={() => go('/settings/verified/subscribe')}
             />
             <VerifiedButton
-              label="Request verification"
+              label="Request verification (free)"
               variant="secondary"
               onPress={() => go('/settings/verified/request')}
             />
             <Text style={[styles.freeLine, { color: theme.textMuted }]}>
-              Free for public figures, creators and brands. Usually 2–3 days.
+              Free for public figures, creators and brands. We review within 30 days.
             </Text>
           </View>
 
@@ -175,31 +176,31 @@ export default function MetaVerifiedScreen() {
             ]}>
             <View style={styles.statusRow}>
               <View style={[styles.statusIcon, { backgroundColor: theme.isDark ? '#4A3D12' : '#FCE9AE' }]}>
-                <Ionicons name="time" size={26} color={theme.isDark ? '#FFD166' : '#8A6A00'} />
+                <Ionicons name="time" size={26} color={theme.textMuted} />
               </View>
               <View style={styles.statusBody}>
                 <Text style={[styles.statusTitle, { color: theme.isDark ? '#FFD166' : '#6B5200' }]}>
-                  Under review
+                  Under Review
                 </Text>
                 <Text style={[styles.statusText, { color: theme.isDark ? '#E4CC8A' : '#7A5F12' }]}>
-                  We are checking your profile and documents.
+                  We received your request on {formatVerifiedDate(request?.submittedAt)}. We&apos;ll review within 30 days.
                 </Text>
               </View>
             </View>
             <View style={[styles.statusDivider, { backgroundColor: theme.isDark ? '#4A3D12' : '#F2D98C' }]} />
             <View style={styles.statusMetaRow}>
               <Text style={[styles.statusMeta, { color: theme.isDark ? '#E4CC8A' : '#7A5F12' }]}>
-                Submitted {formatVerifiedDate(request?.submittedAt)}
+                Sent {formatVerifiedDate(request?.submittedAt)}
               </Text>
               <Text style={[styles.statusMeta, { color: theme.isDark ? '#E4CC8A' : '#7A5F12' }]}>
-                Usually 48 hours
+                Within 30 days
               </Text>
             </View>
           </View>
 
           <View style={styles.stack}>
             <VerifiedButton
-              label="View status"
+              label="Check status"
               onPress={() => go('/settings/verified/status')}
             />
             <VerifiedButton
@@ -236,15 +237,17 @@ export default function MetaVerifiedScreen() {
       {/* ---------------------------------------------------------------- */}
       {status === 'approved' && subscription ? (
         <>
-          <BlueGradient style={styles.hero} from="#0064A8" to="#0095F6">
+          <BlueGradient style={styles.hero} from="#0095F6" to="#7C3AED">
             <View style={styles.verifiedTop}>
               <View style={styles.heroBadge}>
-                <Ionicons name="checkmark-circle" size={30} color="#FFFFFF" />
+                <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
               </View>
               <Text style={styles.heroKicker}>META VERIFIED</Text>
             </View>
             <Text style={styles.heroTitle}>You&apos;re Verified</Text>
-            <Text style={styles.heroBody}>The badge is on @{me}. Thank you for subscribing.</Text>
+            <Text style={styles.heroBody}>
+              Verified on {formatVerifiedDate(subscription.startedAt)} · @{me}
+            </Text>
             <View style={styles.subChip}>
               <Text style={styles.subChipText}>
                 {planLabel(subscription.plan)} · {money(subscription.price)}
@@ -272,7 +275,7 @@ export default function MetaVerifiedScreen() {
           <View style={styles.stack}>
             <VerifiedButton
               label="Manage subscription"
-              onPress={() => go('/settings/verified/status')}
+              onPress={() => go('/settings/verified/subscribe')}
             />
             <VerifiedButton
               label="Cancel subscription"
@@ -349,11 +352,35 @@ export default function MetaVerifiedScreen() {
       ) : null}
 
       {status === 'approved' && !subscription ? (
-        <VerifiedCard>
-          <Text style={[styles.benefitText, { color: theme.textMuted }]}>
-            Your subscription details are missing. Open status to restore them.
-          </Text>
-        </VerifiedCard>
+        <>
+          <BlueGradient style={styles.hero}>
+            <View style={styles.verifiedTop}>
+              <View style={styles.heroBadge}>
+                <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
+              </View>
+              <Text style={styles.heroKicker}>VERIFIED</Text>
+            </View>
+            <Text style={styles.heroTitle}>You&apos;re Verified</Text>
+            <Text style={styles.heroBody}>
+              Verified on {formatVerifiedDate(verifiedAt)} · @{me}
+            </Text>
+          </BlueGradient>
+          <VerifiedNote
+            text="Your free review was approved. The blue tick is on your account. You can add Meta Verified benefits at any time."
+            icon="checkmark-circle-outline"
+          />
+          <View style={styles.stack}>
+            <VerifiedButton
+              label="See what Meta Verified adds"
+              onPress={() => go('/settings/verified/subscribe')}
+            />
+            <VerifiedButton
+              label="View verification status"
+              variant="secondary"
+              onPress={() => go('/settings/verified/status')}
+            />
+          </View>
+        </>
       ) : null}
 
       <Notice message={notice} />
@@ -381,9 +408,9 @@ const styles = StyleSheet.create({
   hero: { marginHorizontal: 16, marginTop: 16, padding: 20, minHeight: 196 },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   heroBadge: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: 'rgba(255,255,255,0.22)',
     alignItems: 'center',
     justifyContent: 'center',

@@ -3,143 +3,205 @@
  *
  * Deep link: instaclone://settings/account/deactivate
  *
- * Deactivation hides the profile, posts and stories but keeps every row. Login
- * again and the account comes back. It is the softer choice on the Delete
- * screen, which stays destructive and permanent.
+ * Flow:
+ *   choose a reason -> enter the password -> [Deactivate]
+ *   -> confirm "Deactivate @alex_travels?"
+ *   -> POST /account/deactivate
+ *   -> clear the session token, keep profile data
+ *   -> /account/deactivated
  *
- * Steps, as the brief lists: reason, password, Deactivate. The account leaves
- * this device's list (and its token is deleted), then the app replaces the
- * screen with /login.
+ * This replaces the older logout-only screen. The data is not deleted: the
+ * deactivated page and `POST /account/reactivate` rely on it.
  */
-import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useSettingsPalette } from '@/lib/settingsTheme';
-import { DEACTIVATE_REASONS } from '@/lib/mockAccount';
-import { deactivateAccount } from '@/lib/settingsApi';
-import { useAccountStore } from '@/store/accountStore';
+import { StyleSheet, Text, View } from 'react-native';
 import {
-  SectionHeader,
-  SettingsButton,
-  SettingsGroup,
-  SettingsNote,
-  SettingsPickerRow,
-  SettingsScreen,
-} from '@/components/settings/ui';
-import { Notice, useNotice } from '@/components/profile/ui';
-import { go, goReplace } from '@/utils/navigation';
+  DeletedBody,
+  DeletedButton,
+  DeletedError,
+  DeletedFootnote,
+  DeletedHeader,
+  DeletedInfoCard,
+  DeletedLabel,
+  DeletedLink,
+  DeletedPasswordField,
+  DeletedReasonPicker,
+  DeletedScreen,
+  DeletedTextArea,
+  DeletedTitle,
+} from '@/components/deleted/ui';
+import { DEACTIVATE_REASONS } from '@/data/mockDeleted';
+import { endDeletedAccountSession } from '@/lib/deletedActions';
+import { signOut } from '@/lib/api';
+import { SESSION_STORAGE_KEY } from '@/lib/session';
+import { useAccountStore } from '@/store/accountStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
+import { go, goBack, goReplace } from '@/utils/navigation';
 
 export default function DeactivateAccountScreen() {
-  const palette = useSettingsPalette();
-  const account = useAccountStore((state) => state.accounts.find((item) => item.id === state.activeId));
-  const deactivateActive = useAccountStore((state) => state.deactivateActive);
-  const { notice, show } = useNotice();
-  const [reason, setReason] = useState(DEACTIVATE_REASONS[0]);
+  const accounts = useAccountStore((state) => state.accounts);
+  const activeId = useAccountStore((state) => state.activeId);
+  const deactivate = useAccountDeleteStore((state) => state.deactivate);
+  const busy = useAccountDeleteStore((state) => state.busy);
+  const [reason, setReason] = useState(DEACTIVATE_REASONS[0].value);
+  const [otherReason, setOtherReason] = useState('');
   const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
 
-  const run = async () => {
-    if (!password) {
-      show('Enter your password to continue.');
-      return;
-    }
-    setBusy(true);
-    await deactivateAccount(password, reason);
-    await deactivateActive();
-    setBusy(false);
-    show('Account deactivated. Log in again to come back.');
-    setTimeout(() => goReplace('/login'), 600);
-  };
+  const account = accounts.find((item) => item.id === activeId);
+  const reasonLabel = DEACTIVATE_REASONS.find((item) => item.value === reason)?.label ?? reason;
+  const needsOther = reason === 'other';
+  const canSubmit =
+    Boolean(account) &&
+    password.length >= 4 &&
+    (!needsOther || otherReason.trim().length >= 2);
 
   const ask = async () => {
+    if (!account) {
+      setError('No account is signed in.');
+      return;
+    }
+    setError(null);
+    if (!password) {
+      setError('Enter your password to continue.');
+      return;
+    }
+    if (needsOther && otherReason.trim().length < 2) {
+      setError('Tell us why you are leaving.');
+      return;
+    }
     const ok = await confirm({
-      title: 'Deactivate this account?',
-      message: 'Your profile, posts and stories are hidden. Log in again to restore them.',
+      title: `Deactivate @${account.username}?`,
+      message:
+        'Your profile, photos, comments and likes will be hidden. You can reactivate within 30 days by logging in again.',
       confirmLabel: 'Deactivate',
+      cancelLabel: 'Cancel',
       destructive: true,
     });
     if (!ok) return;
-    void run();
+
+    setLocalBusy(true);
+    const result = await deactivate({
+      username: account.username,
+      email: account.email,
+      reason: reasonLabel,
+      otherReason: needsOther ? otherReason.trim() : undefined,
+    });
+    if (!result.ok || !result.info) {
+      setLocalBusy(false);
+      setError(result.ok ? 'Could not deactivate this account.' : result.message);
+      return;
+    }
+    await endDeletedAccountSession(result.info);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    useNotificationStore.getState().flash('Account deactivated');
+    setLocalBusy(false);
+    goReplace('/account/deactivated');
+  };
+
+  const logOutInstead = async () => {
+    const store = useAccountStore.getState();
+    await store.logout().catch(() => {});
+    await signOut().catch(() => {});
+    await AsyncStorage.removeItem(SESSION_STORAGE_KEY).catch(() => {});
+    goReplace('/login');
   };
 
   return (
-    <SettingsScreen title="Deactivate account">
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={[styles.banner, { backgroundColor: palette.row, borderColor: palette.border }]}>
-          <Ionicons name="pause-circle-outline" size={22} color={palette.accent} />
-          <Text style={[styles.bannerText, { color: palette.text }]}>
-            Deactivation is temporary. Nothing is deleted. Delete account is the permanent choice.
-          </Text>
-        </View>
+    <DeletedScreen>
+      <DeletedHeader title="Deactivate Account" onBack={() => goBack('/settings/account')} />
+      <DeletedTitle>Deactivate Account</DeletedTitle>
+      <DeletedBody>
+        This is temporary. Your profile, photos, comments and likes will be hidden until you log
+        back in. You can reactivate anytime within 30 days.
+      </DeletedBody>
 
-        <SectionHeader title="Why are you leaving?" />
-        <SettingsGroup>
-          <SettingsPickerRow
-            title="Reason"
-            subtitle="Only you and Instagram see this."
-            icon="help-circle-outline"
-            value={reason}
-            options={DEACTIVATE_REASONS.map((item) => ({ value: item, label: item }))}
-            onChange={setReason}
-            sheetTitle="Why are you leaving?"
-          />
-        </SettingsGroup>
-
-        <SectionHeader title="Confirm with your password" />
-        <SettingsGroup>
-          <View style={styles.block}>
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Password"
-              placeholderTextColor={palette.secondary}
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              accessibilityLabel="Password"
-              style={[
-                styles.input,
-                { color: palette.text, backgroundColor: palette.input, borderColor: palette.border },
-              ]}
-            />
-            <SettingsButton
-              label={busy ? 'Please wait…' : 'Deactivate my account'}
-              variant="danger"
-              disabled={busy || !password}
-              onPress={() => void ask()}
-            />
-            <SettingsButton label="Cancel" variant="secondary" onPress={() => go('/settings/account')} />
-          </View>
-        </SettingsGroup>
-
-        <SettingsNote
-          text={`Deactivating @${account?.username ?? 'this account'} removes it from this device. Log in with the same details to return.`}
-          icon="information-circle-outline"
+      {account ? (
+        <DeletedInfoCard
+          rows={[
+            { label: 'Account', value: `@${account.username}` },
+            { label: 'Profile', value: 'Hidden from other people' },
+            { label: 'Data', value: 'Saved for 30 days' },
+            { label: 'Back in the app', value: 'Log in again' },
+          ]}
         />
-      </KeyboardAvoidingView>
-      <Notice message={notice} />
-    </SettingsScreen>
+      ) : null}
+
+      <View style={styles.form}>
+        <DeletedReasonPicker
+          label="Reason"
+          value={reason}
+          options={DEACTIVATE_REASONS}
+          onChange={(next) => {
+            setReason(next);
+            setError(null);
+          }}
+        />
+        {needsOther ? (
+          <View style={styles.field}>
+            <DeletedLabel>Tell us more</DeletedLabel>
+            <DeletedTextArea
+              value={otherReason}
+              onChangeText={setOtherReason}
+              placeholder="Why do you need a break?"
+              maxLength={240}
+              accessibilityLabel="Other reason"
+            />
+          </View>
+        ) : null}
+        <DeletedPasswordField
+          label="Confirm with password"
+          value={password}
+          onChangeText={setPassword}
+          error={password.length > 0 && password.length < 4 ? 'Use at least 4 characters.' : undefined}
+        />
+      </View>
+
+      <DeletedButton
+        label="Deactivate"
+        variant="red"
+        icon="pause-circle-outline"
+        busy={busy || localBusy}
+        disabled={!canSubmit || busy || localBusy}
+        onPress={() => void ask()}
+      />
+      <DeletedError message={error} />
+
+      <View style={styles.alternatives}>
+        <Text style={styles.altTitle}>Not ready to go?</Text>
+        <DeletedLink
+          label="Take a Break Instead →"
+          tone="primary"
+          onPress={() => go('/settings/activity/time-spent')}
+        />
+        <DeletedLink label="Log Out Instead →" onPress={() => void logOutInstead()} />
+      </View>
+
+      <DeletedFootnote>
+        Deactivation keeps your account and its data. If you want to leave for good, choose Delete
+        Account instead.
+      </DeletedFootnote>
+      <DeletedButton
+        label="Delete Account Instead"
+        variant="outline"
+        onPress={() => go('/settings/account/delete')}
+      />
+    </DeletedScreen>
   );
 }
 
 const styles = StyleSheet.create({
-  banner: {
-    flexDirection: 'row',
-    gap: 10,
-    margin: 16,
-    padding: 14,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'flex-start',
+  form: { gap: 14 },
+  field: { gap: 8 },
+  alternatives: {
+    gap: 4,
+    paddingVertical: 10,
+    alignItems: 'center',
   },
-  bannerText: { flex: 1, fontSize: 13, lineHeight: 19 },
-  block: { padding: 16, gap: 10 },
-  input: {
-    minHeight: 48,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    fontSize: 16,
-  },
+  altTitle: { fontSize: 13, fontWeight: '600', color: '#000000' },
 });

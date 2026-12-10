@@ -1,8 +1,10 @@
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
+import { useProfileStore } from '@/store/profileStore';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 type Props = {
   post: FeedPost;
@@ -18,6 +20,9 @@ type Props = {
  */
 export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions }: Props) {
   const theme = useTheme();
+  const users = useProfileStore((state) => state.users);
+  const authorVerified =
+    users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
 
   return (
     <View style={styles.header}>
@@ -32,13 +37,12 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
             <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
               {post.author.username}
             </Text>
-            {post.author.isVerified ? (
-              <Image
-                source={require('@/assets/images/icons/verified.png')}
-                style={styles.verified}
-                accessibilityLabel="Verified"
-              />
-            ) : null}
+            <VerifiedBadge
+              username={post.author.username}
+              isVerified={authorVerified}
+              showUsername={false}
+              size={14}
+            />
             {post.isSponsored ? (
               <Text style={[styles.sponsored, { color: theme.textMuted }]}>Sponsored</Text>
             ) : null}

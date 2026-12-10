@@ -242,6 +242,22 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         keywords: 'support report problem contact',
       },
       {
+        key: 'safety',
+        title: 'Safety Center',
+        subtitle: 'Blocked lists, hidden words and who can reach you',
+        icon: 'shield-outline',
+        path: '/settings/safety',
+        keywords: 'safety blocked restricted muted hidden words sensitive content tags mentions messages',
+      },
+      {
+        key: 'appeals',
+        title: 'Appeals',
+        subtitle: 'Ask to restore removed content',
+        icon: 'mail-outline',
+        path: '/settings/appeal',
+        keywords: 'appeal removed content restore violation',
+      },
+      {
         key: 'privacy-center',
         title: 'Privacy Center',
         icon: 'shield-checkmark-outline',

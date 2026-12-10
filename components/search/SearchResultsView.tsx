@@ -19,6 +19,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import {
   SEARCH_SORTS,
   SEARCH_TABS,
@@ -36,7 +37,9 @@ import {
   type SearchUser,
 } from '@/lib/mockSearch';
 import { useProfileStore } from '@/store/profileStore';
+import { usePrivateStore } from '@/store/privateStore';
 import { useExploreStore } from '@/store/exploreStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { Sheet } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
@@ -53,8 +56,25 @@ export function SearchResultsView({
   const reels = useProfileStore((state) => state.reels);
   const following = useProfileStore((state) => state.following);
   const me = useProfileStore((state) => state.me);
+  const blocked = useProfileStore((state) => state.blocked);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const myFollowing = following[me] ?? [];
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const sendFollowRequest = usePrivateStore((state) => state.sendFollowRequest);
+  const requested = usePrivateStore((state) => state.requested);
+
+  /** A private account needs a request; a public one follows at once. */
+  const followUser = (user: SearchUser) => {
+    if (requested.includes(user.username)) {
+      void usePrivateStore.getState().cancelRequest(user.username);
+      return;
+    }
+    if (users[user.username]?.isPrivate && !myFollowing.includes(user.username)) {
+      void sendFollowRequest(user.username);
+      return;
+    }
+    toggleFollow(user.username);
+  };
   const followedTags = useExploreStore((state) => state.followedTags);
   const followTag = useExploreStore((state) => state.followTag);
 
@@ -64,19 +84,27 @@ export function SearchResultsView({
   const [sortOpen, setSortOpen] = useState(false);
   const [typeOpen, setTypeOpen] = useState(false);
 
-  const results = useMemo(
-    () =>
-      buildSearchResults({
-        query,
-        users,
-        posts,
-        reels,
-        following,
-        sort,
-        type,
-      }),
-    [following, posts, query, reels, sort, type, users]
-  );
+  const results = useMemo(() => {
+    const base = buildSearchResults({
+      query,
+      users,
+      posts,
+      reels,
+      following,
+      sort,
+      type,
+    });
+    // Blocked accounts are invisible in search, on both sides of the block.
+    // Deactivated and deleted accounts are invisible too, and their posts and
+    // reels drop out with them.
+    return {
+      ...base,
+      users: base.users.filter(
+        (user) => !blocked.includes(user.username) && !goneAccounts[user.username]
+      ),
+      posts: base.posts.filter((post) => !goneAccounts[post.username]),
+    };
+  }, [blocked, following, goneAccounts, posts, query, reels, sort, type, users]);
 
   const sortLabel = SEARCH_SORTS.find((item) => item.id === sort)?.label ?? 'Relevance';
   const typeLabel = SEARCH_TYPES.find((item) => item.id === type)?.label ?? 'All';
@@ -174,7 +202,9 @@ export function SearchResultsView({
                     user={user}
                     following={myFollowing.includes(user.username)}
                     isMe={user.username === me}
-                    onFollow={() => toggleFollow(user.username)}
+                    privateAccount={Boolean(users[user.username]?.isPrivate)}
+                    requested={requested.includes(user.username)}
+                    onFollow={() => followUser(user)}
                   />
                 ))}
               </>
@@ -221,7 +251,9 @@ export function SearchResultsView({
                 user={user}
                 following={myFollowing.includes(user.username)}
                 isMe={user.username === me}
-                onFollow={() => toggleFollow(user.username)}
+                privateAccount={Boolean(users[user.username]?.isPrivate)}
+                requested={requested.includes(user.username)}
+                onFollow={() => followUser(user)}
               />
             ))
           ) : (
@@ -364,11 +396,15 @@ function AccountRow({
   user,
   following,
   isMe,
+  privateAccount,
+  requested,
   onFollow,
 }: {
   user: SearchUser;
   following: boolean;
   isMe: boolean;
+  privateAccount: boolean;
+  requested: boolean;
   onFollow: () => void;
 }) {
   const theme = useTheme();
@@ -384,8 +420,15 @@ function AccountRow({
           <Text style={[styles.rowTitle, { color: theme.text }]} numberOfLines={1}>
             {user.username}
           </Text>
-          {user.verified ? (
-            <Ionicons name="checkmark-circle" size={13} color={theme.accent} />
+          <VerifiedBadge
+            username={user.username}
+            isVerified={Boolean(user.verified)}
+            showUsername={false}
+            size={13}
+          />
+          {/* Private accounts stay in search; the lock says the grid is hidden. */}
+          {privateAccount ? (
+            <Ionicons name="lock-closed" size={12} color={theme.textMuted} />
           ) : null}
         </View>
         <Text style={[styles.rowText, { color: theme.textMuted }]} numberOfLines={1}>
@@ -397,9 +440,15 @@ function AccountRow({
         <Text style={[styles.you, { color: theme.textMuted }]}>You</Text>
       ) : (
         <FollowPill
-          following={following}
+          following={following || requested}
           onPress={onFollow}
-          label={following ? `Unfollow ${user.username}` : `Follow ${user.username}`}
+          label={
+            requested
+              ? `Requested ${user.username}`
+              : following
+                ? `Unfollow ${user.username}`
+                : `Follow ${user.username}`
+          }
         />
       )}
     </Pressable>

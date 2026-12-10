@@ -8,14 +8,15 @@
  * detail removes the tile here at once, because both screens read the store.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useSavedStore } from '@/store/savedStore';
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
-import { Empty, ScreenHeader } from '@/components/profile/ui';
+import { Empty, ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
 type TabKey = 'all' | 'collections';
@@ -28,7 +29,14 @@ export default function SavedScreen() {
   const posts = useProfileStore((state) => state.posts);
   const savedPostIds = useProfileStore((state) => state.savedPostIds);
   const collections = useProfileStore((state) => state.collections);
+  const toggleSaved = useProfileStore((state) => state.toggleSave);
   const [tab, setTab] = useState<TabKey>('all');
+  const [menuPost, setMenuPost] = useState<string | null>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const [newName, setNewName] = useState('');
+  const createCollection = useSavedStore((state) => state.createCollection);
+  const addToCollection = useSavedStore((state) => state.addToCollection);
+  const { notice, show } = useNotice();
 
   const username = typeof raw === 'string' && raw ? raw : me;
   const isMe = username === me;
@@ -71,6 +79,7 @@ export default function SavedScreen() {
                 <Pressable
                   key={post.id}
                   onPress={() => go(`/post/${post.id}`)}
+                  onLongPress={() => setMenuPost(post.id)}
                   style={{ width: tile, height: tile, padding: 1 }}
                   accessibilityRole="button"
                   accessibilityLabel="Open saved post">
@@ -82,6 +91,14 @@ export default function SavedScreen() {
         )
       ) : (
         <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: 32 }}>
+          <Pressable
+            onPress={() => setNewOpen(true)}
+            style={[styles.newCollection, { borderColor: theme.border }]}
+            accessibilityRole="button"
+            accessibilityLabel="Create a collection">
+            <Ionicons name="add" size={22} color={theme.text} />
+            <Text style={[styles.newCollectionText, { color: theme.text }]}>New collection</Text>
+          </Pressable>
           {myCollections.length === 0 ? <Empty text="No collections yet." /> : null}
           {myCollections.map((collection) => (
             <Pressable
@@ -102,6 +119,66 @@ export default function SavedScreen() {
           ))}
         </ScrollView>
       )}
+      <Sheet visible={menuPost !== null} onClose={() => setMenuPost(null)} title="Saved post">
+        <ListRow
+          title="Unsave"
+          icon="bookmark-outline"
+          onPress={() => {
+            if (menuPost) toggleSaved(menuPost);
+            setMenuPost(null);
+            show('Removed from saved');
+          }}
+        />
+        <ListRow
+          title="Add to collection"
+          icon="albums-outline"
+          onPress={() => {
+            if (menuPost) {
+              const target = myCollections[0];
+              if (target) {
+                addToCollection(target.id, menuPost);
+                show(`Saved to ${target.name}`);
+              } else {
+                setNewOpen(true);
+              }
+            }
+            setMenuPost(null);
+          }}
+        />
+        <ListRow
+          title="Share"
+          icon="paper-plane-outline"
+          onPress={() => {
+            const id = menuPost;
+            setMenuPost(null);
+            if (id) go(`/post/${id}/share`);
+          }}
+        />
+      </Sheet>
+
+      <Sheet visible={newOpen} onClose={() => setNewOpen(false)} title="New collection">
+        <TextInput
+          value={newName}
+          onChangeText={setNewName}
+          placeholder="Collection name"
+          placeholderTextColor={theme.textMuted}
+          style={[styles.newInput, { color: theme.text, borderColor: theme.border }]}
+          accessibilityLabel="Collection name"
+        />
+        <Pressable
+          onPress={() => {
+            if (!newName.trim()) return;
+            createCollection(newName, savedPosts[0]?.image ?? '', []);
+            setNewName('');
+            setNewOpen(false);
+            show('Collection created');
+          }}
+          style={styles.newSave}
+          accessibilityRole="button">
+          <Text style={styles.newSaveText}>Create</Text>
+        </Pressable>
+      </Sheet>
+      <Notice message={notice} />
     </SafeAreaView>
   );
 }
@@ -125,6 +202,11 @@ const styles = StyleSheet.create({
   },
   collectionCover: { width: 60, height: 60, borderRadius: 6 },
   collectionBody: { flex: 1 },
+  newCollection: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, minHeight: 50, marginBottom: 12 },
+  newCollectionText: { fontSize: 14, fontWeight: '700' },
+  newInput: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, fontSize: 15 },
+  newSave: { minHeight: 46, borderRadius: 10, backgroundColor: '#0095F6', alignItems: 'center', justifyContent: 'center', marginTop: 10 },
+  newSaveText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   collectionName: { fontSize: 15, fontWeight: '700' },
   collectionCount: { fontSize: 12, marginTop: 2 },
 });

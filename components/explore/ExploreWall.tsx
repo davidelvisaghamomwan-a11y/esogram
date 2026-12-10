@@ -1,11 +1,13 @@
 /**
  * The Explore wall.
  *
- * Three tight columns, one-pixel gaps and no padding: the photos ARE the page.
- * Every so often a reel with real reach takes a 2x2 cell, and a stacked column
- * of two photos fills the third column beside it, which gives the wall its
- * rhythm without breaking the grid maths. "Suggested for you" appears after the
- * first nine tiles.
+ * Phone: 3 tight columns, 1-pixel gaps, no padding. Tablet: 4 columns with
+ * 2-pixel gaps. Large tablet / open Fold: 5 columns.
+ *
+ * Every so often a reel with real reach takes a 2x2 cell. The columns beside it
+ * hold two photos each, so the row is always full. The maths uses the live
+ * column count, which is why the wall does not stretch or leave a hole when a
+ * Fold opens. "Suggested for you" appears after the first nine tiles.
  */
 import type { ReactElement } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
@@ -28,23 +30,26 @@ type WallRow =
  * two photos stacked at its right; that is three rows of wall in two rows of
  * layout. Groups without an eligible reel stay plain rows of three.
  */
-export function buildWallRows(tiles: ExploreTile[], showPeople: boolean): WallRow[] {
+export function buildWallRows(tiles: ExploreTile[], showPeople: boolean, columns = 3): WallRow[] {
   const rows: WallRow[] = [];
   let index = 0;
+  const cols = Math.max(3, columns);
+  const sideCount = (cols - 2) * 2; // two photos beside each 2x2 reel
   while (index < tiles.length) {
-    const block = tiles.slice(index, index + 6);
+    const block = tiles.slice(index, index + cols + sideCount);
     const largeIndex = block.findIndex(isLargeTile);
-    if (block.length >= 3 && largeIndex >= 0) {
+    if (block.length >= cols && largeIndex >= 0) {
       const large = block[largeIndex];
       const others = block.filter((_, position) => position !== largeIndex);
-      rows.push({ key: `large-${large.id}`, kind: 'large', large, side: others.slice(0, 2) });
-      if (others.length > 2) {
-        rows.push({ key: `row-${index}-tail`, kind: 'row', tiles: others.slice(2) });
+      rows.push({ key: `large-${large.id}`, kind: 'large', large, side: others.slice(0, sideCount) });
+      const tail = others.slice(sideCount);
+      for (let start = 0; start < tail.length; start += cols) {
+        rows.push({ key: `row-${index}-tail-${start}`, kind: 'row', tiles: tail.slice(start, start + cols) });
       }
       index += block.length;
     } else {
-      rows.push({ key: `row-${index}`, kind: 'row', tiles: block.slice(0, 3) });
-      index += 3;
+      rows.push({ key: `row-${index}`, kind: 'row', tiles: block.slice(0, cols) });
+      index += cols;
     }
   }
 
@@ -88,12 +93,14 @@ export function ExploreWall({
   onLongPressTile,
 }: Props) {
   const palette = useExplorePalette();
-  const { width, contentMax, safeBottom } = useLayout();
+  const { width, contentMax, safeBottom, gridColumns } = useLayout();
   const snoozed = useExploreStore((state) => state.snoozeSuggested);
   const wallWidth = Math.min(width, contentMax);
-  const unit = (wallWidth - 2 * GAP) / 3;
-  const largeSize = 2 * unit + GAP;
-  const rows = buildWallRows(tiles, !snoozed);
+  // Tablet tiles are slightly apart (2px); a phone wall is tight (1px).
+  const gap = gridColumns > 3 ? 2 : GAP;
+  const unit = (wallWidth - gap * (gridColumns - 1)) / gridColumns;
+  const largeSize = 2 * unit + gap;
+  const rows = buildWallRows(tiles, !snoozed, gridColumns);
 
   return (
     <FlatList
@@ -126,30 +133,33 @@ export function ExploreWall({
         }
         if (item.kind === 'large') {
           return (
-            <View style={[styles.row, { height: largeSize, gap: GAP, width: wallWidth }]}>
+            <View style={[styles.row, { height: largeSize, gap, width: wallWidth }]}>
               <ExploreTileCell
                 tile={item.large}
                 size={largeSize}
                 onPress={() => onPressTile(item.large)}
                 onLongPress={onLongPressTile ? () => onLongPressTile(item.large) : undefined}
               />
-              <View style={{ width: unit, height: largeSize, gap: GAP }}>
-                {item.side.map((tile, position) => (
-                  <ExploreTileCell
-                    key={tile.id}
-                    tile={tile}
-                    size={unit}
-                    delay={40 + position * 40}
-                    onPress={() => onPressTile(tile)}
-                    onLongPress={onLongPressTile ? () => onLongPressTile(tile) : undefined}
-                  />
-                ))}
-              </View>
+              {/* Two photos in each column beside the 2x2 reel. */}
+              {Array.from({ length: Math.ceil(item.side.length / 2) }).map((_, group) => (
+                <View key={`side-${group}`} style={{ width: unit, height: largeSize, gap }}>
+                  {item.side.slice(group * 2, group * 2 + 2).map((tile, position) => (
+                    <ExploreTileCell
+                      key={tile.id}
+                      tile={tile}
+                      size={unit}
+                      delay={40 + (group * 2 + position) * 40}
+                      onPress={() => onPressTile(tile)}
+                      onLongPress={onLongPressTile ? () => onLongPressTile(tile) : undefined}
+                    />
+                  ))}
+                </View>
+              ))}
             </View>
           );
         }
         return (
-          <View style={[styles.row, { gap: GAP, width: wallWidth }]}>
+          <View style={[styles.row, { gap, width: wallWidth }]}>
             {item.tiles.map((tile, position) => (
               <ExploreTileCell
                 key={tile.id}
@@ -160,9 +170,9 @@ export function ExploreWall({
                 onLongPress={onLongPressTile ? () => onLongPressTile(tile) : undefined}
               />
             ))}
-            {/* Keep the last row aligned left when it holds fewer than three. */}
-            {item.tiles.length < 3
-              ? Array.from({ length: 3 - item.tiles.length }).map((_, position) => (
+            {/* Keep the last row aligned left when it holds fewer columns. */}
+            {item.tiles.length < gridColumns
+              ? Array.from({ length: gridColumns - item.tiles.length }).map((_, position) => (
                   <View key={`blank-${position}`} style={{ width: unit, height: unit }} />
                 ))
               : null}

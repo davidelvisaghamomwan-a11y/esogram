@@ -15,12 +15,16 @@
  * Account Center and the deep links use.
  */
 import { Ionicons } from '@expo/vector-icons';
+import * as Linking from 'expo-linking';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import { DOWNLOAD_QUALITIES, type DownloadQuality } from '@/lib/mockAccount';
 import { formatBytes, STORAGE_CATEGORIES } from '@/lib/settingsData';
 import { requestDataDownload } from '@/lib/settingsApi';
+import { downloadExpiryText } from '@/lib/deletedApi';
+import { downloadIsExpired, formatDeletedDate } from '@/data/mockDeleted';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
   SectionHeader,
@@ -33,7 +37,18 @@ import {
   SettingsToggleRow,
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
+import {
+  DeletedBody,
+  DeletedButton,
+  DeletedFootnote,
+  DeletedHeader,
+  DeletedInfoCard,
+  DeletedLink,
+  DeletedScreen,
+  DeletedTitle,
+} from '@/components/deleted/ui';
 import { confirm } from '@/utils/confirm';
+import { goBack } from '@/utils/navigation';
 
 function friendlyTime(iso: string | null): string {
   if (!iso) return 'No previous request.';
@@ -53,6 +68,12 @@ export default function DataDownloadScreen() {
   const clearCache = useSettingsStore((state) => state.clearCache);
   const { notice, show } = useNotice();
   const [busy, setBusy] = useState(false);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+  // While the account is deactivated or pending deletion, this page is also
+  // reachable from the account pages and uses the same POST /data/download.
+  const archiveInfo = useAccountDeleteStore((state) => state.info);
+  const requestArchive = useAccountDeleteStore((state) => state.requestDownload);
+  const archiveVisible = Boolean(archiveInfo && archiveInfo.status !== 'deleted');
 
   const categories = STORAGE_CATEGORIES.map((item) =>
     item.key === 'cache' ? { ...item, bytes: cacheBytes } : item
@@ -60,6 +81,23 @@ export default function DataDownloadScreen() {
   const total = categories.reduce((sum, item) => sum + item.bytes, 0);
 
   const request = async () => {
+    if (archiveVisible) {
+      setArchiveBusy(true);
+      const result = await requestArchive();
+      if (result.ok) {
+        updateSetting(
+          'downloadRequestedAt',
+          result.info?.downloadRequestedAt ?? new Date().toISOString()
+        );
+      }
+      setArchiveBusy(false);
+      show(
+        result.ok
+          ? `Archive requested. The link comes by email within 48 hours and expires in 4 days.`
+          : result.message
+      );
+      return;
+    }
     setBusy(true);
     const result = await requestDataDownload();
     updateSetting('downloadRequestedAt', new Date().toISOString());
@@ -69,6 +107,19 @@ export default function DataDownloadScreen() {
         ? 'Request received. The link comes by email within 48 hours.'
         : 'Request saved. The email sends when the server route is live.'
     );
+  };
+
+  const openArchive = () => {
+    const url = archiveInfo?.downloadUrl;
+    if (!url) {
+      show('The download link is not ready yet. It arrives by email within 48 hours.');
+      return;
+    }
+    if (archiveInfo && downloadIsExpired(archiveInfo)) {
+      show('This download link has expired. Request a new one.');
+      return;
+    }
+    Linking.openURL(url).catch(() => show('Could not open the download link.'));
   };
 
   const askClear = async () => {
@@ -82,23 +133,145 @@ export default function DataDownloadScreen() {
     show(`Cache cleared · ${formatBytes(cacheBytes)} freed`);
   };
 
+  // While the account is gone, this route becomes part of the full-screen
+  // account flow: white background, no tab bar and the 4-day archive link.
+  if (archiveVisible && archiveInfo) {
+    const fallback =
+      archiveInfo.status === 'deactivated' ? '/account/deactivated' : '/account/deleted';
+    return (
+      <DeletedScreen>
+        <DeletedHeader title="Download Your Data" onBack={() => goBack(fallback)} />
+        <DeletedTitle>Download your data</DeletedTitle>
+        <DeletedBody>
+          We email a ZIP with your photos, videos, comments, messages and profile information
+          within 48 hours. The download link expires in 4 days.
+        </DeletedBody>
+        <DeletedInfoCard
+          rows={[
+            { label: 'Account', value: `@${archiveInfo.username}` },
+            { label: 'Send to', value: archiveInfo.downloadEmail ?? archiveInfo.email },
+            {
+              label: 'Requested',
+              value: archiveInfo.downloadRequestedAt
+                ? formatDeletedDate(archiveInfo.downloadRequestedAt)
+                : 'Not requested yet',
+            },
+            {
+              label: 'Link expires',
+              value: archiveInfo.downloadExpiresAt
+                ? formatDeletedDate(archiveInfo.downloadExpiresAt)
+                : '4 days after request',
+            },
+          ]}
+        />
+        {archiveInfo.downloadUrl ? (
+          <>
+            <Text style={styles.expiry}>{downloadExpiryText(archiveInfo)}</Text>
+            <DeletedButton
+              label="Download"
+              variant="primary"
+              icon="download-outline"
+              onPress={openArchive}
+            />
+          </>
+        ) : null}
+        <DeletedButton
+          label={archiveBusy ? 'Sending request…' : archiveInfo.downloadUrl ? 'Request a New Link' : 'Request Download'}
+          variant={archiveInfo.downloadUrl ? 'grey' : 'black'}
+          busy={archiveBusy}
+          onPress={() => void request()}
+        />
+        <DeletedFootnote>
+          The archive includes photos, videos, comments, messages and profile information. It
+          never includes your password.
+        </DeletedFootnote>
+        <DeletedLink label={`Back to @${archiveInfo.username}`} onPress={() => goBack(fallback)} />
+      </DeletedScreen>
+    );
+  }
+
   return (
     <SettingsScreen title="Download your data">
-      <SectionHeader title="Your archive" />
-      <SettingsGroup footer="The archive holds your photos, videos, comments, messages and profile details. It never holds your password.">
-        <SettingsRow
-          title="Request a download"
-          subtitle={busy ? 'Sending the request…' : 'We email a link when the archive is ready.'}
-          icon="cloud-download-outline"
-          onPress={busy ? undefined : () => void request()}
-        />
-        <SettingsRow
-          title="Request history"
-          subtitle={friendlyTime(requestedAt)}
-          icon="time-outline"
-          showChevron={false}
-        />
-      </SettingsGroup>
+      {archiveVisible && archiveInfo ? (
+        <>
+          <SectionHeader title="Account archive" />
+          <SettingsGroup
+            footer={`The archive holds your photos, videos, comments, messages and profile details. It never holds your password.${
+              archiveInfo.downloadExpiresAt
+                ? ` The link expires on ${formatDeletedDate(archiveInfo.downloadExpiresAt)}.`
+                : ''
+            }`}>
+            <SettingsRow
+              title={`Archive for @${archiveInfo.username}`}
+              subtitle={
+                archiveBusy
+                  ? 'Sending the request…'
+                  : 'We email a link within 48 hours. The link expires in 4 days.'
+              }
+              icon="cloud-download-outline"
+              onPress={archiveBusy ? undefined : () => void request()}
+            />
+            {archiveInfo.downloadUrl ? (
+              <SettingsRow
+                title="Download archive"
+                subtitle={
+                  archiveInfo.downloadExpiresAt
+                    ? downloadExpiryText(archiveInfo)
+                    : 'The download link is ready.'
+                }
+                icon="download-outline"
+                onPress={openArchive}
+              />
+            ) : (
+              <SettingsRow
+                title="Download link"
+                subtitle={
+                  archiveInfo.downloadRequestedAt
+                    ? 'Not ready yet. Check your email within 48 hours.'
+                    : 'Request the archive to get a link.'
+                }
+                icon="time-outline"
+                showChevron={false}
+              />
+            )}
+            <SettingsRow
+              title="Request history"
+              subtitle={friendlyTime(archiveInfo.downloadRequestedAt ?? requestedAt)}
+              icon="time-outline"
+              showChevron={false}
+            />
+          </SettingsGroup>
+          <View style={styles.archiveActions}>
+            <SettingsButton
+              label={archiveBusy ? 'Sending request…' : 'Request Download'}
+              variant="secondary"
+              disabled={archiveBusy}
+              onPress={() => void request()}
+            />
+            {archiveInfo.downloadUrl ? (
+              <SettingsButton label="Download" onPress={openArchive} />
+            ) : null}
+          </View>
+        </>
+      ) : (
+        <>
+          <SectionHeader title="Your archive" />
+          <SettingsGroup footer="The archive holds your photos, videos, comments, messages and profile details. It never holds your password.">
+            <SettingsRow
+              title="Request a download"
+              subtitle={busy ? 'Sending the request…' : 'We email a link when the archive is ready.'}
+              icon="cloud-download-outline"
+              onPress={busy ? undefined : () => void request()}
+            />
+            <SettingsRow
+              title="Request history"
+              subtitle={friendlyTime(requestedAt)}
+              icon="time-outline"
+              showChevron={false}
+            />
+          </SettingsGroup>
+        </>
+      )}
 
       <SectionHeader title="Storage usage" />
       <View style={[styles.storage, { backgroundColor: palette.row, borderColor: palette.border }]}>
@@ -176,6 +349,8 @@ export default function DataDownloadScreen() {
 }
 
 const styles = StyleSheet.create({
+  archiveActions: { paddingHorizontal: 16, paddingTop: 10, gap: 10 },
+  expiry: { fontSize: 13, lineHeight: 18, color: '#737373', textAlign: 'center' },
   storage: {
     marginHorizontal: 16,
     borderRadius: 12,

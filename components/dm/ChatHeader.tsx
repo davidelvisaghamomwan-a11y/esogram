@@ -8,12 +8,15 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import type { DmThread } from '@/lib/dmData';
 import { ThreadAvatar } from '@/components/dm/ui';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export function ChatHeader({
   thread,
   name,
   subtitle,
   online,
+  username,
+  verified = false,
   onBack,
   onAudioCall,
   onVideoCall,
@@ -25,6 +28,9 @@ export function ChatHeader({
   name: string;
   subtitle: string;
   online: boolean;
+  /** Handle and badge state for a one-to-one chat. Groups have no tick. */
+  username?: string;
+  verified?: boolean;
   onBack: () => void;
   onAudioCall: () => void;
   onVideoCall: () => void;
@@ -51,9 +57,17 @@ export function ChatHeader({
         accessibilityLabel={`${name} details`}>
         <ThreadAvatar thread={thread} size={32} online={online} />
         <View style={styles.identityText}>
-          <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
-            {name}
-          </Text>
+          <View style={styles.nameRow}>
+            <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
+              {name}
+            </Text>
+            <VerifiedBadge
+              username={username}
+              isVerified={verified}
+              showUsername={false}
+              size={13}
+            />
+          </View>
           <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
             {subtitle}
           </Text>
@@ -108,6 +122,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   identityText: { flex: 1 },
-  name: { fontSize: 14, fontWeight: '700' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  name: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
   subtitle: { fontSize: 11, marginTop: 1 },
 });

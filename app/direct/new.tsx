@@ -15,6 +15,7 @@ import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { EmptyDm, PersonAvatar } from '@/components/dm/ui';
 import { go, goBack, goReplace } from '@/utils/navigation';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export default function NewMessageScreen() {
   const params = useLocalSearchParams<{ to?: string }>();
@@ -166,7 +167,12 @@ export default function NewMessageScreen() {
                   <View style={styles.nameRow}>
                     <Text style={[styles.name, { color: theme.text }]}>{user.username}</Text>
                     {user.isVerified ? (
-                      <Ionicons name="checkmark-circle" size={13} color={theme.accent} />
+                      <VerifiedBadge
+                        username={user.username}
+                        isVerified={Boolean(user.isVerified)}
+                        showUsername={false}
+                        size={13}
+                      />
                     ) : null}
                   </View>
                   <Text style={[styles.sub, { color: theme.textMuted }]} numberOfLines={1}>

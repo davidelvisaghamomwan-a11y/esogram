@@ -13,6 +13,7 @@ import { useSettingsPalette } from '@/lib/settingsTheme';
 import { formatBytes, STORAGE_CATEGORIES } from '@/lib/settingsData';
 import { requestDataDownload } from '@/lib/settingsApi';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 import {
   SectionHeader,
   SettingsButton,
@@ -24,13 +25,17 @@ import {
 } from '@/components/settings/ui';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { confirm } from '@/utils/confirm';
+import { go } from '@/utils/navigation';
 
 export default function DataScreen() {
   const palette = useSettingsPalette();
   const cacheBytes = useSettingsStore((state) => state.cacheBytes);
-  const dataSaver = useSettingsStore((state) => state.dataSaver);
-  const autoPlay = useSettingsStore((state) => state.autoPlay);
-  const updateSetting = useSettingsStore((state) => state.updateSetting);
+  // The video switches belong to the video store, so the feed and both
+  // settings screens always agree.
+  const dataSaver = useFeedVideoStore((state) => state.dataSaver);
+  const setDataSaver = useFeedVideoStore((state) => state.setDataSaver);
+  const autoPlay = useFeedVideoStore((state) => state.autoplay);
+  const setAutoPlay = useFeedVideoStore((state) => state.setAutoplay);
   const clearCache = useSettingsStore((state) => state.clearCache);
   const { notice, show } = useNotice();
   const [requesting, setRequesting] = useState(false);
@@ -138,14 +143,26 @@ export default function DataScreen() {
           subtitle="Load lower-resolution photos and fewer videos on mobile data."
           icon="cellular-outline"
           value={dataSaver}
-          onChange={(value) => updateSetting('dataSaver', value)}
+          onChange={setDataSaver}
         />
         <SettingsToggleRow
           title="Auto-play videos"
           subtitle="Play videos in the feed without a tap."
           icon="play-circle-outline"
           value={autoPlay}
-          onChange={(value) => updateSetting('autoPlay', value)}
+          onChange={setAutoPlay}
+        />
+        <SettingsRow
+          title="Photo settings"
+          subtitle="High quality upload, alt text and like counts"
+          icon="images-outline"
+          onPress={() => go('/settings/photos')}
+        />
+        <SettingsRow
+          title="Video settings"
+          subtitle="Mute by default, low quality and the full-screen player"
+          icon="film-outline"
+          onPress={() => go('/settings/video')}
         />
       </SettingsGroup>
       <SettingsNote text="Photos and videos you posted stay in your account. Clear cache removes local copies only." icon="information-circle-outline" />

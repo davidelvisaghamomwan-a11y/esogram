@@ -9,7 +9,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import type { IdDocuments } from '@/lib/mockVerified';
+import type { IdDocuments } from '@/data/mockVerified';
 
 const KEY = 'instaclone.verified.ids.v1';
 

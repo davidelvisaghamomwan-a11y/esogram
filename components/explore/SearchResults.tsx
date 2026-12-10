@@ -23,6 +23,7 @@ import { useExploreStore } from '@/store/exploreStore';
 import { go } from '@/utils/navigation';
 import { ExploreTileCell } from './Tile';
 import { FollowButton } from './ui';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export type SearchTab = 'top' | 'accounts' | 'hashtags' | 'places' | 'audio' | 'posts';
 
@@ -185,7 +186,12 @@ export function SearchResults({ query, results }: { query: string; results: Expl
             <Text style={[styles.rowTitle, { color: palette.text }]} numberOfLines={1}>
               {user.username}
             </Text>
-            {user.verified ? <Ionicons name="checkmark-circle" size={13} color="#0095F6" /> : null}
+            <VerifiedBadge
+              username={user.username}
+              isVerified={Boolean(user.verified)}
+              showUsername={false}
+              size={13}
+            />
           </View>
           <Text style={[styles.rowSubtitle, { color: palette.secondary }]} numberOfLines={1}>
             {user.displayName}

@@ -28,6 +28,8 @@ import {
   type ExploreSearchResults,
 } from '@/lib/exploreData';
 import { useExploreStore } from '@/store/exploreStore';
+import { useLocationStore } from '@/store/locationStore';
+import { TRENDING_LOCATION_IDS, locationDisplayCount } from '@/lib/mockLocations';
 import { useProfileStore } from '@/store/profileStore';
 import { go, goBack } from '@/utils/navigation';
 
@@ -45,6 +47,8 @@ export default function ExploreSearchScreen() {
   const following = useProfileStore((state) => state.following[state.me] ?? []);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const reels = useProfileStore((state) => state.reels);
+  const locations = useLocationStore((state) => state.locations);
+  const trendingPlaces = TRENDING_LOCATION_IDS.map((id) => locations[id]).filter(Boolean);
 
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -178,6 +182,32 @@ export default function ExploreSearchScreen() {
             </View>
           ) : null}
 
+          <SectionTitle>Trending places</SectionTitle>
+          {trendingPlaces.map((place) => (
+            <Pressable
+              key={place.id}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                go(`/explore/location/${place.id}`);
+              }}
+              style={styles.placeRow}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${place.name}`}>
+              <View style={[styles.placeIcon, { backgroundColor: palette.searchBg }]}>
+                <Ionicons name="location" size={19} color="#FF3040" />
+              </View>
+              <View style={styles.placeBody}>
+                <Text style={[styles.placeName, { color: palette.text }]} numberOfLines={1}>
+                  {place.name}
+                </Text>
+                <Text style={[styles.placeMeta, { color: palette.secondary }]} numberOfLines={1}>
+                  {place.city}, {place.country} · {locationDisplayCount(place.postsCount)}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={palette.secondary} />
+            </Pressable>
+          ))}
+
           <SectionTitle>Suggested</SectionTitle>
           <ScrollView
             horizontal
@@ -251,6 +281,23 @@ const styles = StyleSheet.create({
   },
   historyText: { flex: 1, fontSize: 14 },
   tagRow: { gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
+  placeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 54,
+    paddingHorizontal: 12,
+  },
+  placeIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  placeBody: { flex: 1 },
+  placeName: { fontSize: 14, fontWeight: '700' },
+  placeMeta: { fontSize: 12, marginTop: 2 },
   tagChip: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 9, gap: 1 },
   tagChipText: { fontSize: 14, fontWeight: '600' },
   tagChipCount: { fontSize: 11 },

@@ -18,7 +18,12 @@ import { ScreenHeader } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
 export default function DirectUserScreen() {
-  const params = useLocalSearchParams<{ username?: string }>();
+  const params = useLocalSearchParams<{
+    username?: string;
+    noteReply?: string;
+    noteId?: string;
+    callReply?: string;
+  }>();
   const username = typeof params.username === 'string' ? params.username : '';
   const theme = useTheme();
   const me = useProfileStore((state) => state.me);
@@ -41,10 +46,15 @@ export default function DirectUserScreen() {
   if (threadId) {
     // A request opens its preview, where Accept is the next step.
     const request = threads.find((thread) => thread.id === threadId)?.request;
+    const query = params.noteReply
+      ? `?noteReply=${encodeURIComponent(params.noteReply)}&noteId=${encodeURIComponent(params.noteId ?? '')}&noteUser=${encodeURIComponent(username)}`
+      : params.callReply
+        ? `?callReply=${encodeURIComponent(params.callReply)}`
+        : '';
     return (
       <Redirect
         href={
-          (request ? `/direct/requests/${threadId}` : `/direct/t/${threadId}`) as Href
+          ((request ? `/direct/requests/${threadId}` : `/direct/t/${threadId}`) + query) as Href
         }
       />
     );

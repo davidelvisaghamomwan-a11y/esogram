@@ -1,0 +1,89 @@
+/**
+ * Two-pane Direct: the thread list on the left, the open chat on the right.
+ *
+ * Shown only when the window is wider than 700 (a tablet, or a fold that is
+ * open). The same rows as the inbox are used, so an unread dot, a pin or a
+ * muted bell looks the same in both places. Tapping a row replaces the open
+ * thread, which keeps the browser history short on a large screen.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { useMemo } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { sortThreads, summarizeThread, useDmStore } from '@/store/dmStore';
+import { useTheme } from '@/lib/theme';
+import { ThreadRow } from '@/components/dm/ThreadRow';
+import { go } from '@/utils/navigation';
+import type { Href } from 'expo-router';
+
+export function DmSidebar({ activeId }: { activeId: string }) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const threads = useDmStore((state) => state.threads);
+  const messages = useDmStore((state) => state.messages);
+
+  const rows = useMemo(
+    () =>
+      sortThreads(threads.filter((thread) => !thread.request && !thread.archived && !thread.blocked)).map(
+        (thread) => summarizeThread({ messages }, thread)
+      ),
+    [messages, threads]
+  );
+
+  return (
+    <View
+      style={[
+        styles.pane,
+        { backgroundColor: theme.background, borderRightColor: theme.border, paddingTop: insets.top, paddingBottom: insets.bottom },
+      ]}>
+      <View style={[styles.header, { borderBottomColor: theme.border }]}>
+        <Text style={[styles.title, { color: theme.text }]}>Messages</Text>
+        <Pressable
+          onPress={() => go('/direct/new')}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="New message">
+          <Ionicons name="create-outline" size={22} color={theme.text} />
+        </Pressable>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.list}>
+        {rows.map((summary) => {
+          const active = summary.thread.id === activeId;
+          return (
+            <View key={summary.thread.id} style={active ? [styles.active, { backgroundColor: theme.surface }] : null}>
+              <ThreadRow
+                summary={summary}
+                onPress={() => router.replace(`/direct/t/${summary.thread.id}` as Href)}
+              />
+            </View>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  pane: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 350,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    zIndex: 2,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    minHeight: 54,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  title: { fontSize: 20, fontWeight: '700' },
+  list: { paddingVertical: 4 },
+  active: { borderLeftWidth: 2 },
+});

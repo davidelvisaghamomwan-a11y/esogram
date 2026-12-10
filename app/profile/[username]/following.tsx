@@ -16,6 +16,7 @@ import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { Empty, Notice, PrimaryButton, ScreenHeader, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export default function FollowingScreen() {
   const { username: raw } = useLocalSearchParams<{ username?: string }>();
@@ -89,9 +90,17 @@ export default function FollowingScreen() {
               accessibilityLabel={`Open ${item.username}`}>
               <Image source={{ uri: item.avatar }} style={styles.avatar} />
               <View style={styles.personText}>
-                <Text style={[styles.handle, { color: theme.text }]} numberOfLines={1}>
-                  {item.username}
-                </Text>
+                <View style={styles.handleRow}>
+                  <Text style={[styles.handle, { color: theme.text }]} numberOfLines={1}>
+                    {item.username}
+                  </Text>
+                  <VerifiedBadge
+                    username={item.username}
+                    isVerified={Boolean(item.isVerified)}
+                    showUsername={false}
+                    size={13}
+                  />
+                </View>
                 <Text style={[styles.name, { color: theme.textMuted }]} numberOfLines={1}>
                   {item.displayName}
                 </Text>
@@ -129,6 +138,7 @@ const styles = StyleSheet.create({
   person: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   avatar: { width: 48, height: 48, borderRadius: 24 },
   personText: { flex: 1 },
-  handle: { fontSize: 14, fontWeight: '700' },
+  handleRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  handle: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
   name: { fontSize: 12, marginTop: 2 },
 });

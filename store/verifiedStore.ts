@@ -25,9 +25,11 @@ import {
   type VerifiedRequest,
   type VerifiedStatus,
   type VerifiedSubscription,
-} from '@/lib/mockVerified';
+  type VerifiedType,
+} from '@/data/mockVerified';
 import {
   cancelVerification,
+  fetchVerificationStatus,
   submitVerificationAppeal,
   submitVerificationRequest,
   subscribeVerification,
@@ -48,6 +50,12 @@ type VerifiedData = {
   /** The text sent with an appeal, kept for the record. */
   appeal: string;
   isVerified: boolean;
+  /** meta for a paid badge, legacy for the free route or seed data. */
+  verifiedType: VerifiedType;
+  /** ISO time the badge started. Null while not verified. */
+  verifiedAt: string | null;
+  /** ISO time the paid subscription ends. Null for a legacy badge. */
+  subscriptionEnd: string | null;
 };
 
 type VerifiedState = VerifiedData & {
@@ -82,6 +90,9 @@ function defaults(): VerifiedData {
     rejectionReason: '',
     appeal: '',
     isVerified: false,
+    verifiedType: 'none',
+    verifiedAt: null,
+    subscriptionEnd: null,
   };
 }
 
@@ -139,15 +150,28 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
       if (raw) {
         const saved = JSON.parse(raw) as Partial<VerifiedData>;
         data = { ...data, ...saved };
-        // A half-written blob must not claim a badge without a subscription.
-        data.isVerified = Boolean(saved.isVerified && saved.subscription);
+        // A half-written blob must not claim a badge without a subscription
+        // or a legacy review approval.
+        data.isVerified = Boolean(
+          saved.isVerified && (saved.subscription || saved.verifiedType === 'legacy')
+        );
         data.receipts = Array.isArray(saved.receipts) ? saved.receipts : [];
+        data.verifiedType = data.isVerified
+          ? saved.verifiedType ?? (saved.subscription ? 'meta' : 'legacy')
+          : 'none';
+        data.verifiedAt = data.isVerified
+          ? saved.verifiedAt ?? data.subscription?.startedAt ?? null
+          : null;
+        data.subscriptionEnd = data.isVerified
+          ? data.subscription?.renewsAt ?? saved.subscriptionEnd ?? null
+          : null;
       }
     } catch {
       // A corrupt blob starts unverified.
     }
     set({ ...data, statusReady: true });
-    if (data.isVerified) syncProfile(true);
+    // The seed profile may say verified; the stored subscription is the truth.
+    syncProfile(data.isVerified);
   },
 
   requestVerification: async (request) => {
@@ -159,6 +183,9 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
       rejectionReason: '',
       appeal: '',
       isVerified: false,
+      verifiedType: 'none',
+      verifiedAt: null,
+      subscriptionEnd: null,
       subscription: null,
     });
     persist(get());
@@ -168,7 +195,15 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   },
 
   cancelRequest: () => {
-    set({ status: 'none', request: null, rejectionReason: '', appeal: '' });
+    set({
+      status: 'none',
+      request: null,
+      rejectionReason: '',
+      appeal: '',
+      verifiedType: 'none',
+      verifiedAt: null,
+      subscriptionEnd: null,
+    });
     persist(get());
     void clearIdDocuments();
   },
@@ -187,6 +222,9 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
       status: 'approved',
       subscription,
       isVerified: true,
+      verifiedType: 'meta',
+      verifiedAt: now.toISOString(),
+      subscriptionEnd: subscription.renewsAt,
       rejectionReason: '',
       appeal: '',
       receipts: [receiptFor(plan, method, last4), ...get().receipts],
@@ -211,6 +249,9 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
       status: 'none',
       subscription: null,
       isVerified: false,
+      verifiedType: 'none',
+      verifiedAt: null,
+      subscriptionEnd: null,
       request: null,
       appeal: '',
     });
@@ -235,7 +276,27 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
   },
 
   refreshStatus: async () => {
-    // The mock has no review worker, so the stored status is the answer.
+    const result = await fetchVerificationStatus();
+    const data = result.ok ? result.data : undefined;
+    const next = data?.status;
+    if (next === 'pending' || next === 'approved' || next === 'rejected' || next === 'none') {
+      if (next === 'approved' && !get().subscription) {
+        const verifiedAt =
+          typeof data?.verified_at === 'string' ? data.verified_at : new Date().toISOString();
+        set({
+          status: 'approved',
+          isVerified: true,
+          verifiedType: 'legacy',
+          verifiedAt,
+          subscriptionEnd: null,
+        });
+        syncProfile(true);
+      } else if (next !== get().status) {
+        set({ status: next });
+      }
+      persist(get());
+    }
+    // No review worker yet: the stored status stays when the route is absent.
     return get().status;
   },
 

@@ -1,13 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, StyleSheet, View } from 'react-native';
+/**
+ * One video in the feed.
+ *
+ * Rules that make it feel like Instagram:
+ *   - It keeps the post's own ratio (4:5, 1:1 or 16:9) and the full media width.
+ *   - It plays only while the card is visible (the feed gives `active`), and it
+ *     starts muted. The speaker button changes the sound for every feed video.
+ *   - A tap pauses or plays; a double tap likes. A single tap also shows the
+ *     tagged people for a moment.
+ *   - The 2px progress bar sits at the bottom. Tap it to seek.
+ *   - A clip longer than 60s offers "Watch more" → the full-screen player.
+ *   - A failed clip keeps the poster and offers Retry.
+ *
+ * The project uses `expo-video` (already installed and used by Reels), not the
+ * older `expo-av`. The behaviour is the same: one player per card, no native
+ * controls, COVER fit and a loop.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import * as Haptics from 'expo-haptics';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Animated,
+  AppState,
+  Easing,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+} from 'react-native';
 import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
-import { toImageSource, type MediaSource } from '@/lib/feed';
+import { toImageSource, type MediaSource, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { getAudiusStreamUrl } from '@/lib/audius';
-import type { PostAudio } from '@/lib/feed';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
+import {
+  formatVideoTime,
+  needsWatchMore,
+  withQuality,
+} from '@/lib/mockFeedVideo';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -19,16 +56,16 @@ type Props = {
   /** Width of the media column; the height keeps the video's own ratio. */
   width: number;
   height: number;
-  /** True while this slide is on screen and its post is visible. */
+  /** True while this post is the visible one in the feed. */
   active: boolean;
   labels: Labels;
   onDoubleTapLike: () => void;
+  /** Post id, used by Watch more (/reel/:postId). */
+  postId?: string;
+  /** People tagged in the post; shown as chips on a single tap. */
+  taggedUsers?: string[];
 };
 
-/**
- * One feed video: muted, looping, plays only when in view. A tap pauses it,
- * a double tap likes the post, and the corner button toggles the sound.
- */
 export function PostVideoPlayer({
   source,
   poster,
@@ -38,25 +75,75 @@ export function PostVideoPlayer({
   active,
   labels,
   onDoubleTapLike,
+  postId,
+  taggedUsers = [],
 }: Props) {
   const theme = useTheme();
+  const isMutedGlobal = useFeedVideoStore((state) => state.isMutedGlobal);
+  const autoplay = useFeedVideoStore((state) => state.autoplay);
+  const dataSaver = useFeedVideoStore((state) => state.dataSaver);
+  const toggleMute = useFeedVideoStore((state) => state.toggleMute);
+
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = true;
+    instance.timeUpdateEventInterval = 0.25;
   });
-  const audioPlayer = useVideoPlayer(null, (instance) => { instance.muted = false; });
+  const audioPlayer = useVideoPlayer(null, (instance) => {
+    instance.muted = true;
+  });
+
   const [audioReady, setAudioReady] = useState(false);
-  const [muted, setMuted] = useState(true);
   const [pausedByUser, setPausedByUser] = useState(false);
+  const [startedByUser, setStartedByUser] = useState(false);
+  const [showTags, setShowTags] = useState(false);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const [failed, setFailed] = useState(false);
   const lastTap = useRef(0);
+  const tagTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const feedback = useRef(new Animated.Value(0)).current;
+  const fade = useRef(new Animated.Value(0)).current;
 
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
+  // The player reports every 250ms, so the bar and the clock move smoothly.
+  const { currentTime, bufferedPosition } = useEvent(player, 'timeUpdate', {
+    currentTime: 0,
+    currentLiveTimestamp: null,
+    currentOffsetFromLive: null,
+    bufferedPosition: 0,
+  });
 
+  const duration = Number.isFinite(player.duration) ? player.duration : 0;
+  const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
+  const buffered = duration > 0 ? Math.min(1, bufferedPosition / duration) : 0;
+  // A tall file is the 1080-class source; the Worker may still send 480.
+  const isHd = height >= 900;
+  const longClip = needsWatchMore(duration);
+
+  // One global mute choice. The soundtrack follows it too.
   useEffect(() => {
-    player.muted = muted;
-  }, [muted, player]);
+    player.muted = isMutedGlobal;
+    audioPlayer.muted = isMutedGlobal;
+  }, [audioPlayer, isMutedGlobal, player]);
 
+  // Data Saver asks the Worker for the 480p file, when the URL allows it.
+  useEffect(() => {
+    const uri = typeof source === 'string' ? source : (source as { uri?: string })?.uri;
+    if (!uri) return;
+    const next = withQuality(uri, dataSaver);
+    if (next !== uri) {
+      try {
+        player.replace({ uri: next });
+      } catch {
+        // A source that cannot be replaced keeps the original file.
+      }
+    }
+    // Only the choice matters; re-running on every render would restart video.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataSaver]);
+
+  // The optional soundtrack (a licensed track) starts with the video.
   useEffect(() => {
     let cancelled = false;
     audioPlayer.pause();
@@ -66,7 +153,7 @@ export function PostVideoPlayer({
       audioPlayer.replace({ uri: getAudiusStreamUrl(audio.id) });
       if (!cancelled) setAudioReady(true);
     } catch {
-      // A missing/unavailable soundtrack must never prevent the video itself from playing.
+      // A missing soundtrack must never stop the video.
     }
     return () => {
       cancelled = true;
@@ -74,29 +161,102 @@ export function PostVideoPlayer({
     };
   }, [audio?.id, audioPlayer]);
 
+  /**
+   * Autoplay ON: play when visible, unless the person paused this card.
+   * Autoplay OFF: wait for a tap, and do not restart on a scroll back.
+   */
+  // A phone call or the app switcher pauses the video, then it resumes when
+  // the screen is active again and the card is still visible.
   useEffect(() => {
-    if (active && !pausedByUser) {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') return;
+      player.pause();
+      audioPlayer.pause();
+    });
+    return () => subscription.remove();
+  }, [audioPlayer, player]);
+
+  useEffect(() => {
+    if (active && (autoplay || startedByUser) && !pausedByUser && !failed) {
       player.play();
       if (audioReady) audioPlayer.play();
     } else {
       player.pause();
       audioPlayer.pause();
     }
-  }, [active, pausedByUser, player, audioPlayer, audioReady]);
+  }, [active, audioReady, audioPlayer, autoplay, failed, pausedByUser, player, startedByUser]);
+
+  // Fade the video in when the first frame is ready.
+  useEffect(() => {
+    if (status === 'readyToPlay') {
+      Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
+    }
+    if (status === 'error') setFailed(true);
+  }, [fade, status]);
+
+  useEffect(
+    () => () => {
+      if (tagTimer.current) clearTimeout(tagTimer.current);
+    },
+    []
+  );
+
+  const flashFeedback = () => {
+    feedback.setValue(1);
+    Animated.timing(feedback, {
+      toValue: 0,
+      duration: 900,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const showTagChips = () => {
+    if (!taggedUsers.length) return;
+    setShowTags(true);
+    if (tagTimer.current) clearTimeout(tagTimer.current);
+    tagTimer.current = setTimeout(() => setShowTags(false), 2500);
+  };
 
   const handlePress = () => {
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       onDoubleTapLike();
       return;
     }
     lastTap.current = now;
-    setPausedByUser((value) => !value);
+    setStartedByUser(true);
+    // First tap on an autoplay-off card starts it. A tap while playing pauses.
+    setPausedByUser(isPlaying);
+    flashFeedback();
+    showTagChips();
+  };
+
+  /** Tap the thin bar to jump. A 18px touch area wraps the 2px line. */
+  const seek = (event: GestureResponderEvent) => {
+    if (!duration || !trackWidth) return;
+    const ratio = Math.max(0, Math.min(1, event.nativeEvent.locationX / trackWidth));
+    try {
+      player.currentTime = ratio * duration;
+    } catch {
+      player.seekBy(0);
+    }
+  };
+
+  const retry = () => {
+    setFailed(false);
+    try {
+      player.replace(source);
+      player.play();
+    } catch {
+      setFailed(true);
+    }
   };
 
   return (
-    <View style={{ width, height }}>
+    <View style={{ width, height, backgroundColor: '#000000' }}>
       {poster ? (
         <Image
           source={toImageSource(poster)}
@@ -104,18 +264,22 @@ export function PostVideoPlayer({
           resizeMode="cover"
         />
       ) : null}
-      <Pressable
-        onPress={handlePress}
-        accessibilityRole="button"
-        accessibilityLabel={isPlaying ? labels.pause : labels.play}>
-        <VideoView
-          player={player}
-          style={{ width, height }}
-          contentFit="cover"
-          nativeControls={false}
-          allowsFullscreen={false}
-        />
-      </Pressable>
+
+      <Animated.View style={{ width, height, opacity: fade }}>
+        <Pressable
+          onPress={handlePress}
+          accessibilityRole="button"
+          accessibilityLabel={isPlaying ? labels.pause : labels.play}
+          style={{ width, height }}>
+          <VideoView
+            player={player}
+            style={{ width, height }}
+            contentFit="cover"
+            nativeControls={false}
+            allowsFullscreen={false}
+          />
+        </Pressable>
+      </Animated.View>
 
       {status === 'loading' ? (
         <View style={styles.centered} pointerEvents="none">
@@ -123,33 +287,106 @@ export function PostVideoPlayer({
         </View>
       ) : null}
 
-      {!isPlaying && status !== 'loading' ? (
-        <View style={styles.centered} pointerEvents="none">
-          <View style={styles.playCircle}>
-            <Icon name="play" size={26} color="#FFFFFF" />
-          </View>
+      {failed ? (
+        <View style={styles.centered}>
+          <Text style={styles.errorText}>This video could not play.</Text>
+          <Pressable onPress={retry} style={styles.retry} accessibilityRole="button">
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
         </View>
       ) : null}
 
+      {!failed && (!isPlaying || pausedByUser) && status !== 'loading' ? (
+        <View style={styles.centered} pointerEvents="none">
+          <Animated.View style={[styles.playCircle, { opacity: feedback.interpolate({ inputRange: [0, 1], outputRange: [1, 0.4] }) }]}>
+            <Icon name="play" size={26} color="#FFFFFF" />
+          </Animated.View>
+        </View>
+      ) : null}
+
+      {/* A short tap feedback: the icon scales up and fades away in ~1s. */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.centered,
+          {
+            opacity: feedback,
+            transform: [
+              { scale: feedback.interpolate({ inputRange: [0, 1], outputRange: [1.18, 1] }) },
+            ],
+          },
+        ]}>
+        <View style={styles.playCircle}>
+          <Icon name={pausedByUser ? 'play' : 'pause'} size={28} color="#FFFFFF" />
+        </View>
+      </Animated.View>
+
+      {showTags && taggedUsers.length ? (
+        <View style={styles.tags} pointerEvents="box-none">
+          {taggedUsers.slice(0, 4).map((username) => (
+            <Pressable
+              key={username}
+              onPress={() => router.push(`/profile/${username}` as never)}
+              style={styles.tagChip}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${username} profile`}>
+              <Text style={styles.tagText}>@{username}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
+      {isHd ? (
+        <View style={styles.hd} pointerEvents="none">
+          <Text style={styles.hdText}>HD</Text>
+        </View>
+      ) : null}
+
+      {longClip ? (
+        <Pressable
+          onPress={() => router.push(`/reel/${postId ?? ''}` as never)}
+          style={styles.watchMore}
+          accessibilityRole="button"
+          accessibilityLabel="Watch more in the full-screen player">
+          <Text style={styles.watchMoreText}>Watch more</Text>
+          <Ionicons name="chevron-forward" size={14} color="#FFFFFF" />
+        </Pressable>
+      ) : null}
+
+      <Text style={styles.duration} pointerEvents="none">
+        {formatVideoTime(currentTime || duration)}
+      </Text>
+
       <MuteButton
-        muted={muted}
-        onPress={() => setMuted((value) => !value)}
-        label={muted ? labels.unmute : labels.mute}
+        muted={isMutedGlobal}
+        onPress={toggleMute}
+        label={isMutedGlobal ? labels.unmute : labels.mute}
       />
+
+      {/* Progress: 2px white fill on a grey track; tap to seek. */}
+      <Pressable
+        onPress={seek}
+        onLayout={(event: LayoutChangeEvent) => setTrackWidth(event.nativeEvent.layout.width)}
+        style={styles.progressTouch}
+        accessibilityRole="adjustable"
+        accessibilityLabel="Video progress"
+        accessibilityValue={{ min: 0, max: 100, now: Math.round(progress * 100) }}>
+        <View style={styles.track}>
+          <View style={[styles.buffered, { width: `${buffered * 100}%` }]} />
+          <View style={[styles.fill, { width: `${progress * 100}%` }]} />
+        </View>
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  poster: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-  },
+  poster: { position: 'absolute', left: 0, top: 0 },
   centered: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 10,
   },
   playCircle: {
     width: 56,
@@ -159,4 +396,72 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  errorText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
+  retry: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+  },
+  retryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  hd: {
+    position: 'absolute',
+    right: 8,
+    top: 8,
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 3,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  hdText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  duration: {
+    position: 'absolute',
+    right: 54,
+    bottom: 10,
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.5)',
+    textShadowRadius: 3,
+  },
+  watchMore: {
+    position: 'absolute',
+    left: 12,
+    bottom: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  watchMoreText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  tags: {
+    position: 'absolute',
+    left: 10,
+    bottom: 44,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    maxWidth: '70%',
+  },
+  tagChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  tagText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  progressTouch: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 18,
+    justifyContent: 'flex-end',
+  },
+  track: { height: 2, backgroundColor: 'rgba(115,115,115,0.8)', overflow: 'hidden' },
+  buffered: { position: 'absolute', height: 2, backgroundColor: 'rgba(255,255,255,0.4)' },
+  fill: { height: 2, backgroundColor: '#FFFFFF' },
 });

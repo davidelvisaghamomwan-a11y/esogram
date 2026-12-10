@@ -6,7 +6,8 @@
  * The green list for stories. Add and remove write the store and PATCH
  * /api/settings/closeFriends. Tapping a row opens that profile.
  */
-import { StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { StyleSheet, TextInput, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -29,9 +30,15 @@ export default function CloseFriendsScreen() {
   const closeFriends = useSettingsStore((state) => state.closeFriends);
   const toggleInList = useSettingsStore((state) => state.toggleInList);
   const { notice, show } = useNotice();
+  const [query, setQuery] = useState('');
 
+  const needle = query.trim().toLowerCase();
+  const matches = (username: string) =>
+    !needle ||
+    username.toLowerCase().includes(needle) ||
+    (users[username]?.displayName ?? '').toLowerCase().includes(needle);
   const candidates = Object.keys(users).filter(
-    (username) => username !== me && !closeFriends.includes(username)
+    (username) => username !== me && !closeFriends.includes(username) && matches(username)
   );
 
   return (
@@ -40,6 +47,18 @@ export default function CloseFriendsScreen() {
         <SettingsNote
           text="Only your close friends see a story shared with this list. They get a green ring around your story."
           icon="star-outline"
+        />
+      </View>
+
+      <View style={[styles.search, { backgroundColor: palette.row, borderColor: palette.border }]}>
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search people"
+          placeholderTextColor={palette.secondary}
+          style={[styles.searchInput, { color: palette.text }]}
+          autoCapitalize="none"
+          accessibilityLabel="Search close friends"
         />
       </View>
 
@@ -103,6 +122,8 @@ export default function CloseFriendsScreen() {
 }
 
 const styles = StyleSheet.create({
+  search: { marginHorizontal: 16, marginTop: 14, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12 },
+  searchInput: { minHeight: 44, fontSize: 15 },
   banner: {
     marginHorizontal: 16,
     marginTop: 14,

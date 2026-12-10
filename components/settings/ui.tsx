@@ -596,7 +596,12 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 20, fontWeight: '700' },
   headerSubtitle: { fontSize: 11, marginTop: 1 },
   headerRight: { width: 76, alignItems: 'flex-end', paddingRight: 12 },
-  scrollContent: { paddingBottom: 44 },
+  scrollContent: {
+    width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
+    paddingBottom: 44,
+  },
   section: {
     fontSize: 13,
     fontWeight: '700',

@@ -5,6 +5,7 @@
  * Pick a cover, name it, and it appears on the profile at once.
  */
 import * as ImagePicker from 'expo-image-picker';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import {
@@ -29,6 +30,8 @@ export default function CreateHighlightScreen() {
   const { gutter } = useLayout();
   const me = useProfileStore((state) => state.me);
   const addHighlight = useProfileStore((state) => state.addHighlight);
+  const archiveStories = useProfileStore((state) => state.archiveStories);
+  const [selected, setSelected] = useState<string[]>([]);
   const { notice, show } = useNotice();
 
   const username = typeof raw === 'string' && raw ? raw : me;
@@ -56,7 +59,7 @@ export default function CreateHighlightScreen() {
       show('Pick a cover photo first.');
       return;
     }
-    addHighlight(title, cover);
+    addHighlight(title, cover, selected.length ? selected : [cover]);
     show('Highlight added');
     setTimeout(() => goBack(`/profile/${username}`), 400);
   };
@@ -79,6 +82,40 @@ export default function CreateHighlightScreen() {
             </>
           )}
         </Pressable>
+
+        <Text style={[styles.label, { color: theme.textMuted }]}>Stories from your archive</Text>
+        <Text style={[styles.helper, { color: theme.textMuted }]}>
+          Tap stories to include them. {selected.length ? `${selected.length} selected` : 'Optional'}
+        </Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.archiveRow}>
+          {archiveStories.slice(0, 20).map((story) => {
+            const active = selected.includes(story.image);
+            return (
+              <Pressable
+                key={story.id}
+                onPress={() => {
+                  setSelected((rows) =>
+                    active ? rows.filter((row) => row !== story.image) : [...rows, story.image]
+                  );
+                  if (!cover) setCover(story.image);
+                }}
+                style={[styles.archiveItem, { borderColor: active ? theme.accent : theme.border }]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel="Select archived story">
+                <Image source={{ uri: story.image }} style={styles.archiveImage} />
+                {active ? (
+                  <View style={[styles.check, { backgroundColor: theme.accent }]}>
+                    <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+          {archiveStories.length === 0 ? (
+            <Text style={[styles.helper, { color: theme.textMuted }]}>No archived stories yet.</Text>
+          ) : null}
+        </ScrollView>
 
         <Text style={[styles.label, { color: theme.textMuted }]}>Highlight name</Text>
         <TextInput
@@ -126,4 +163,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   actions: { marginTop: 24 },
+  helper: { fontSize: 12, marginBottom: 8 },
+  archiveRow: { gap: 8, paddingVertical: 4 },
+  archiveItem: { width: 72, height: 100, borderRadius: 8, borderWidth: 1.5, overflow: 'hidden' },
+  archiveImage: { width: '100%', height: '100%' },
+  check: { position: 'absolute', right: 4, top: 4, width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
 });

@@ -16,7 +16,7 @@ import type {
   PaymentMethodId,
   VerifiedPlanId,
   VerifiedRequest,
-} from '@/lib/mockVerified';
+} from '@/data/mockVerified';
 
 export type VerifiedResult =
   | { ok: true; data?: Record<string, unknown> }

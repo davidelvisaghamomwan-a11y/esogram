@@ -33,12 +33,17 @@ export type DeepLinkRoute =
   | 'profile/saved/collection'
   | 'profile/archive'
   | 'profile/links'
+  | 'profile/blocked'
   | 'post'
   | 'post/comments'
   | 'post/likes'
   | 'post/share'
   | 'post/report'
+  | 'post/video'
+  | 'post/tags'
   | 'feed'
+  | 'home'
+  | 'create'
   | 'feed/saved'
   | 'story'
   | 'reels'
@@ -57,11 +62,20 @@ export type DeepLinkRoute =
   | 'search/places'
   | 'search/audio'
   | 'search/settings'
+  | 'help'
+  | 'help/report-problem'
+  | 'report'
   | 'settings'
+  | 'settings/help'
+  | 'settings/safety'
+  | 'settings/blocked'
+  | 'settings/privacy/blocked'
+  | 'settings/appeal'
   | 'settings/verified'
   | 'settings/verified/request'
   | 'settings/verified/subscribe'
   | 'settings/verified/status'
+  | 'profile/verified'
   | 'hashtag'
   | 'location'
   | 'explore'
@@ -76,18 +90,43 @@ export type DeepLinkRoute =
   | 'live'
   | 'create'
   | 'login'
+  | 'signup'
+  | 'disabled'
+  | 'disabled/appeal'
+  | 'disabled/status'
+  | 'disabled/learn'
+  | 'deactivated'
+  | 'deleted'
+  | 'reactivate'
   | 'dm/inbox'
   | 'dm/thread'
   | 'dm/thread/info'
   | 'dm/thread/media'
   | 'dm/thread/call'
+  | 'dm/thread/group-call'
+  | 'dm/call/incoming'
+  | 'dm/call/history'
   | 'dm/user'
   | 'dm/new'
   | 'dm/search'
   | 'dm/requests'
   | 'dm/request'
   | 'dm/group/create'
-  | 'dm/settings';
+  | 'dm/settings'
+  | 'dm/blocked'
+  | 'notes'
+  | 'notes/create'
+  | 'notes/view'
+  | 'notes/music'
+  | 'music'
+  | 'music/search'
+  | 'music/saved'
+  | 'filters'
+  | 'filters/saved'
+  | 'subscriptions'
+  | 'subscription/creator'
+  | 'gifts'
+  | 'threads/share';
 
 export type DeepLink = {
   /** The route group that matched. */
@@ -148,6 +187,11 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     return { route: 'profile', path: '/profile', params };
   }
 
+  /* The Home tab. `instaclone://home` lands on /home; /feed is the alias. */
+  if (parts[0] === 'home' && !parts[1]) {
+    return { route: 'home', path: '/home', params };
+  }
+
   /*
    * Settings. Nested paths keep every segment, because Account Settings has
    * real sub-pages:
@@ -163,8 +207,137 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *
    * The whole tail is joined, so a new sub-page needs no parser change.
    */
+  /*
+   * Help and Report. Both are file routes, so the link and the in-app tap open
+   * the same screen:
+   *
+   *   /help/report-problem     app/help/report-problem.tsx
+   *   /help/report             same form (short link)
+   *   /report/:type/:id        app/report/[type]/[id].tsx
+   *
+   *   instaclone://report/post/123
+   *   instaclone://report/user/maya.films
+   *   https://instaclone.app/help/report-problem
+   */
+  if (parts[0] === 'help') {
+    if (parts[1] === 'report-problem' || parts[1] === 'report') {
+      return { route: 'help/report-problem', path: withQuery('/help/report-problem'), params };
+    }
+    return { route: 'help', path: withQuery('/settings/help'), params };
+  }
+
+  if (parts[0] === 'report' && parts[1] && parts[2]) {
+    const type = parts[1];
+    if (['post', 'user', 'comment', 'reel', 'story'].includes(type)) {
+      return {
+        route: 'report',
+        path: withQuery(`/report/${type}/${encodeURIComponent(parts[2])}`),
+        params: { ...params, type, id: parts[2] },
+      };
+    }
+  }
+
+  /*
+   * Notes:
+   *   /direct/notes         app/direct/notes/index.tsx
+   *   /direct/notes/create  app/direct/notes/create.tsx
+   *   instaclone://direct/notes
+   */
+  if (parts[0] === 'notes') {
+    return { route: 'notes', path: withQuery('/direct/notes'), params };
+  }
+
+  /*
+   * Music library:
+   *   /music          app/music/index.tsx
+   *   /music/search   app/music/search.tsx
+   *   /music/saved    app/music/saved.tsx
+   */
+  if (parts[0] === 'music') {
+    if (parts[1] === 'search') return { route: 'music/search', path: '/music/search', params };
+    if (parts[1] === 'saved') return { route: 'music/saved', path: '/music/saved', params };
+    return { route: 'music', path: '/music', params };
+  }
+
+  /*
+   * Filters / effects:
+   *   /filters        app/filters/index.tsx
+   *   /filters/saved  app/filters/saved.tsx
+   */
+  if (parts[0] === 'filters') {
+    if (parts[1] === 'saved') return { route: 'filters/saved', path: '/filters/saved', params };
+    return { route: 'filters', path: '/filters', params };
+  }
+
+  /*
+   * Subscriptions:
+   *   /subscriptions              app/subscriptions/index.tsx
+   *   /subscriptions/:username    app/subscriptions/[username].tsx
+   */
+  if (parts[0] === 'subscriptions') {
+    if (parts[1]) {
+      return {
+        route: 'subscription/creator',
+        path: `/subscriptions/${encodeURIComponent(parts[1])}`,
+        params: { ...params, username: parts[1] },
+      };
+    }
+    return { route: 'subscriptions', path: '/subscriptions', params };
+  }
+
+  /* Gifts: /gifts → app/gifts/index.tsx */
+  if (parts[0] === 'gifts') {
+    return { route: 'gifts', path: '/gifts', params };
+  }
+
+  /*
+   * Threads share:
+   *   /threads/share/:postId → app/threads/share/[postId].tsx
+   */
+  if (parts[0] === 'threads' && parts[1] === 'share' && parts[2]) {
+    return {
+      route: 'threads/share',
+      path: `/threads/share/${encodeURIComponent(parts[2])}`,
+      params: { ...params, postId: parts[2] },
+    };
+  }
+
   if (parts[0] === 'settings') {
     if (parts.length === 1) return { route: 'settings', path: '/settings', params };
+
+    /*
+     * Safety pages parse as their own routes so a link knows where it lands:
+     *
+     *   /settings/help            app/settings/help.tsx
+     *   /settings/safety          app/settings/safety.tsx
+     *   /settings/blocked         app/settings/blocked.tsx
+     *   /settings/appeal          app/settings/appeal.tsx
+     *   /settings/account-status  app/settings/account-status.tsx
+     */
+    /*
+     * Blocking defaults:
+     *   /settings/privacy/blocked  app/settings/privacy/blocked.tsx
+     *   instaclone://settings/privacy/blocked
+     * Checked before the general /settings/* fallback, so it keeps its route.
+     */
+    if (parts[1] === 'privacy' && parts[2] === 'blocked') {
+      return {
+        route: 'settings/privacy/blocked',
+        path: '/settings/privacy/blocked',
+        params,
+      };
+    }
+    if (parts[1] === 'help') return { route: 'settings/help', path: '/settings/help', params };
+    if (parts[1] === 'safety') return { route: 'settings/safety', path: '/settings/safety', params };
+    if (parts[1] === 'blocked') return { route: 'settings/blocked', path: '/settings/blocked', params };
+    if (parts[1] === 'appeal') return { route: 'settings/appeal', path: '/settings/appeal', params };
+    /*
+     * Display settings, three names on purpose:
+     *   /settings/display  instaclone://settings/display
+     *   /feed              instaclone://feed (opens the Home tab)
+     *   /profile/:username shareable, locked for a non-follower
+     */
+    if (parts[1] === 'display') return { route: 'settings', path: '/settings/display', params };
 
     /*
      * Meta Verified, four paths:
@@ -208,11 +381,16 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /post/:postId/share      app/post/[postId]/share.tsx
    *   /post/:postId/report     app/post/[postId]/report.tsx
    */
+  /*
+   * The Home tab lives at /home. `instaclone://feed` and `/feed` are the
+   * Instagram-style aliases, so they point straight at the tab instead of a
+   * redirect screen. `/feed/saved` stays its own stack screen.
+   */
   if (parts[0] === 'feed') {
     if (parts[1] === 'saved') {
       return { route: 'feed/saved', path: '/feed/saved', params };
     }
-    return { route: 'feed', path: '/feed', params };
+    return { route: 'feed', path: '/home', params };
   }
 
   if (parts[0] === 'post' && parts[1]) {
@@ -241,10 +419,35 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         params: { ...params, postId },
       };
     }
+    /*
+     * Tagged people:
+     *   /post/:postId/tags   app/post/[postId]/tags.tsx
+     *   instaclone://post/123/tags
+     */
+    if (sub === 'tags') {
+      return {
+        route: 'post/tags',
+        path: withQuery(`/post/${postId}/tags`),
+        params: { ...params, postId },
+      };
+    }
     if (sub === 'comments' || sub === 'likes' || sub === 'share' || sub === 'report') {
       return {
         route: `post/${sub}` as DeepLinkRoute,
         path: withQuery(`/post/${postId}/${sub}`),
+        params: { ...params, postId },
+      };
+    }
+    /*
+     * Video post:
+     *   /post/:postId/video   app/post/[postId]/video.tsx
+     *   instaclone://post/123/video
+     * The screen reads the card the feed cached, then auto-plays it.
+     */
+    if (sub === 'video') {
+      return {
+        route: 'post/video',
+        path: withQuery(`/post/${postId}/video`),
         params: { ...params, postId },
       };
     }
@@ -328,6 +531,15 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /create/albums          app/create/albums.tsx
    *   /create/preview/:id     app/create/preview/[mediaId].tsx
    */
+  /*
+   * Create is an action, not a tab. The bare link opens the Create sheet over
+   * Home; /create/post, /create/reel, /create/story and /live/go keep their own
+   * screens.
+   */
+  if (parts[0] === 'create' && !parts[1]) {
+    return { route: 'create', path: '/create', params };
+  }
+
   if (parts[0] === 'create' && parts[1]) {
     if (parts[1] === 'preview' && parts[2]) {
       return {
@@ -459,6 +671,22 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       };
     }
     if (parts[1] === 'location' && parts[2]) {
+      // /explore/location/nearby is a fixed screen, not a place id.
+      if (parts[2] === 'nearby' && !parts[3]) {
+        return {
+          route: 'location',
+          path: withQuery('/explore/location/nearby'),
+          params,
+        };
+      }
+      // /explore/location/:id/map opens the full-screen map.
+      if (parts[3] === 'map') {
+        return {
+          route: 'location',
+          path: withQuery(`/explore/location/${parts[2]}/map`),
+          params: { ...params, locationId: parts[2] },
+        };
+      }
       return {
         route: 'location',
         path: withQuery(`/explore/location/${parts[2]}`),
@@ -487,7 +715,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /story/editor      app/story/editor.tsx
    *   /story/drafts      app/story/drafts.tsx       instaclone://story/drafts
    *   /story/settings    app/story/settings.tsx     instaclone://story/settings
-   *   /story/viewers/:id app/story/viewers.tsx      (?storyId=)
+   *   /story/viewers/:id app/story/viewers/[storyId].tsx (redirects to /story/:id/viewers)
    *   /story/:username   app/story/[username].tsx   instaclone://story/alex_travels
    *   /story/:storyId    app/story/[username].tsx   instaclone://story/123
    *
@@ -496,6 +724,21 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    */
   if (parts[0] === 'story' && parts[1]) {
     const segment = parts[1];
+    /*
+     * Owner-only viewer routes. The id may also be a handle, exactly like
+     * /story/:id. Each one is a file route, so a cold start works:
+     *   /story/123/viewers   app/story/[username]/viewers.tsx
+     *   /story/123/likes     app/story/[username]/likes.tsx
+     *   /story/123/replies   app/story/[username]/replies.tsx
+     *   /story/123/insights  app/story/[username]/insights.tsx
+     */
+    if (parts[2] && ['viewers', 'likes', 'replies', 'insights'].includes(parts[2])) {
+      return {
+        route: 'story',
+        path: withQuery(`/story/${encodeURIComponent(segment)}/${parts[2]}`),
+        params: { ...params, storyId: segment, username: segment },
+      };
+    }
     if (segment === 'camera' || segment === 'editor' || segment === 'drafts' || segment === 'settings') {
       return {
         route: 'story',
@@ -521,8 +764,56 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     return { route: 'story', path: '/story/camera', params };
   }
 
+  /*
+   * Disabled account. The root guard sends every other route here when the
+   * account is blocked:
+   *
+   *   /account/disabled          app/account/disabled.tsx
+   *   /account/disabled/appeal   app/account/disabled/appeal.tsx
+   *   /account/disabled/status   app/account/disabled/status.tsx
+   *   /account/disabled/learn    app/account/disabled/learn.tsx
+   *
+   * `?type=permanent|suspended|self` previews another state on the main page.
+   */
+  if (parts[0] === 'account' && parts[1] === 'disabled') {
+    if (parts[2] === 'appeal') {
+      return { route: 'disabled/appeal', path: withQuery('/account/disabled/appeal'), params };
+    }
+    if (parts[2] === 'status') {
+      return { route: 'disabled/status', path: withQuery('/account/disabled/status'), params };
+    }
+    if (parts[2] === 'learn') {
+      return { route: 'disabled/learn', path: withQuery('/account/disabled/learn'), params };
+    }
+    return { route: 'disabled', path: withQuery('/account/disabled'), params };
+  }
+
+  /*
+   * Deleted / deactivated account. The root guard only lets these routes run
+   * while the account is blocked:
+   *
+   *   /account/deactivated   app/account/deactivated.tsx
+   *   /account/deleted       app/account/deleted.tsx   (?type=permanent)
+   *   /account/reactivate    app/account/reactivate.tsx
+   *
+   * The settings forms parse through the general /settings tail below.
+   */
+  if (parts[0] === 'account' && parts[1] === 'deactivated') {
+    return { route: 'deactivated', path: withQuery('/account/deactivated'), params };
+  }
+  if (parts[0] === 'account' && parts[1] === 'deleted') {
+    return { route: 'deleted', path: withQuery('/account/deleted'), params };
+  }
+  if (parts[0] === 'account' && parts[1] === 'reactivate') {
+    return { route: 'reactivate', path: withQuery('/account/reactivate'), params };
+  }
+
   if (parts[0] === 'login') {
-    return { route: 'login', path: '/login', params };
+    return { route: 'login', path: withQuery('/login'), params };
+  }
+
+  if (parts[0] === 'signup') {
+    return { route: 'signup', path: withQuery('/signup'), params };
   }
 
   /*
@@ -537,6 +828,14 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'notifications', path: withQuery('/notifications'), params };
     }
     if (parts[1] === 'follow-requests') {
+      // /notifications/follow-requests/:requestId opens one request.
+      if (parts[2]) {
+        return {
+          route: 'notifications/follow-requests',
+          path: withQuery(`/notifications/follow-requests/${encodeURIComponent(parts[2])}`),
+          params: { ...params, requestId: parts[2] },
+        };
+      }
       return {
         route: 'notifications/follow-requests',
         path: withQuery('/notifications/follow-requests'),
@@ -615,14 +914,63 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (rest.length === 0 || rest[0] === 'inbox') {
       return { route: 'dm/inbox', path: '/direct/inbox', params };
     }
+    /*
+     * Notes row:
+     *   /direct/notes          app/direct/notes/index.tsx
+     *   /direct/notes/create   app/direct/notes/create.tsx
+     */
+    if (rest[0] === 'notes') {
+      if (rest[1] === 'create') {
+        return { route: 'notes/create', path: withQuery('/direct/notes/create'), params };
+      }
+      if (rest[1] === 'music') {
+        return { route: 'notes/music', path: withQuery('/direct/notes/music'), params };
+      }
+      if (rest[1]) {
+        return {
+          route: 'notes/view',
+          path: withQuery(`/direct/notes/${encodeURIComponent(rest[1])}`),
+          params: { ...params, username: rest[1] },
+        };
+      }
+      return { route: 'notes', path: withQuery('/direct/notes'), params };
+    }
     if (rest[0] === 'search') {
       return { route: 'dm/search', path: withQuery('/direct/search'), params };
     }
     if (rest[0] === 'new') {
       return { route: 'dm/new', path: withQuery('/direct/new'), params };
     }
+    /*
+     * Blocked conversation:
+     *   /direct/blocked/:username   app/direct/blocked/[username].tsx
+     *   instaclone://direct/blocked/alex_travels
+     * The screen shows the history, a disabled input and an Unblock action.
+     */
+    if (rest[0] === 'blocked' && rest[1]) {
+      return {
+        route: 'dm/blocked',
+        path: `/direct/blocked/${encodeURIComponent(rest[1])}`,
+        params: { ...params, username: rest[1] },
+      };
+    }
     if (rest[0] === 'settings') {
       return { route: 'dm/settings', path: '/direct/settings', params };
+    }
+    /*
+     * Calls:
+     *   /direct/call/history        app/direct/call/history.tsx
+     *   /direct/call/incoming/:id   app/direct/call/incoming/[callId].tsx
+     */
+    if (rest[0] === 'call' && rest[1] === 'history') {
+      return { route: 'dm/call/history', path: '/direct/call/history', params };
+    }
+    if (rest[0] === 'call' && rest[1] === 'incoming' && rest[2]) {
+      return {
+        route: 'dm/call/incoming',
+        path: `/direct/call/incoming/${encodeURIComponent(rest[2])}`,
+        params: { ...params, callId: rest[2] },
+      };
     }
     if (rest[0] === 'group' && rest[1] === 'create') {
       return { route: 'dm/group/create', path: withQuery('/direct/group/create'), params };
@@ -653,6 +1001,13 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
           params: { ...params, threadId, mode: rest[3] },
         };
       }
+      if (rest[2] === 'call' && rest[3] === 'group') {
+        return {
+          route: 'dm/thread/group-call',
+          path: withQuery(`${base}/call/group`),
+          params: { ...params, threadId, mode: 'group' },
+        };
+      }
       return { route: 'dm/thread', path: withQuery(base), params: { ...params, threadId } };
     }
     if (rest[0]) {
@@ -662,6 +1017,22 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
         params: { ...params, username: rest[0] },
       };
     }
+  }
+
+  /*
+   * Short highlight links:
+   *   /profile/highlight/create          app/profile/highlight/create.tsx
+   *   /profile/highlight/edit/:id        app/profile/highlight/edit/[highlightId].tsx
+   */
+  if (parts[0] === 'profile' && parts[1] === 'highlight' && parts[2] === 'create') {
+    return { route: 'profile/highlight', path: '/profile/highlight/create', params };
+  }
+  if (parts[0] === 'profile' && parts[1] === 'highlight' && parts[2] === 'edit' && parts[3]) {
+    return {
+      route: 'profile/highlight',
+      path: `/profile/highlight/edit/${parts[3]}`,
+      params: { ...params, highlightId: parts[3] },
+    };
   }
 
   if (parts[0] === 'profile' && parts[1]) {
@@ -689,6 +1060,32 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       }
     }
 
+    /*
+     * Blocked profile preview:
+     *   /profile/:username/blocked  app/profile/[username]/blocked.tsx
+     * Reached from the Blocked accounts row. The normal profile keeps showing
+     * "User not found", so the block stays private to the owner.
+     */
+    if (parts[2] === 'blocked') {
+      return {
+        route: 'profile/blocked',
+        path: `/profile/${encodeURIComponent(username)}/blocked`,
+        params: baseParams,
+      };
+    }
+    /*
+     * Tagged tab:
+     *   /profile/:username/tagged  app/profile/[username]/index.tsx?tab=tagged
+     *   instaclone://profile/alex_travels/tagged
+     * The profile screen reads `tab` and opens the Tagged grid.
+     */
+    if (parts[2] === 'tagged') {
+      return {
+        route: 'profile',
+        path: `/profile/${encodeURIComponent(username)}?tab=tagged`,
+        params: { ...baseParams, tab: 'tagged' },
+      };
+    }
     if (parts[2] === 'edit') {
       return { route: 'profile/edit', path: `/profile/${username}/edit`, params: baseParams };
     }
@@ -721,6 +1118,19 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (parts[2] === 'links') {
       return { route: 'profile/links', path: `/profile/${username}/links`, params: baseParams };
     }
+    /*
+     * Badge details:
+     *   /profile/:username/verified  app/profile/[username]/verified.tsx
+     *   instaclone://profile/alex_travels/verified
+     * A tapped tick opens the in-app sheet; this route is the shareable page.
+     */
+    if (parts[2] === 'verified') {
+      return {
+        route: 'profile/verified',
+        path: `/profile/${encodeURIComponent(username)}/verified`,
+        params: baseParams,
+      };
+    }
     if (!parts[2]) {
       return { route: 'profile', path: withQuery(`/profile/${username}`), params: baseParams };
     }
@@ -733,6 +1143,11 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
 /** https://instaclone.app/profile/alex_travels — used by every Share button. */
 export function generateProfileLink(username: string): string {
   return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}`;
+}
+
+/** https://instaclone.app/profile/alex_travels/verified — a shareable badge page. */
+export function generateVerifiedBadgeLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/verified`;
 }
 
 /** https://instaclone.app/post/123 */
@@ -798,6 +1213,68 @@ export function generateAudioLink(audioId: string): string {
 /** https://instaclone.app/reels/effects/:effectId — the effect page. */
 export function generateEffectLink(effectId: string): string {
   return `${INSTAGRAM_DOMAIN}/reels/effects/${encodeURIComponent(effectId)}`;
+}
+
+export type DisabledLinkType = 'main' | 'appeal' | 'status' | 'learn';
+
+/** instaclone://account/disabled or https://instaclone.app/account/disabled */
+export function generateDisabledLink(type: DisabledLinkType = 'main'): string {
+  return type === 'main'
+    ? `${INSTAGRAM_DOMAIN}/account/disabled`
+    : `${INSTAGRAM_DOMAIN}/account/disabled/${type}`;
+}
+
+/** instaclone://account/disabled?type=permanent — a preview of another state. */
+export function generateDisabledPreviewLink(type: 'temporary' | 'permanent' | 'suspended' | 'self'): string {
+  return `${INSTAGRAM_DOMAIN}/account/disabled?type=${encodeURIComponent(type)}`;
+}
+
+export type DeletedAccountLinkType = 'deactivated' | 'deleted' | 'reactivate' | 'signup';
+
+/**
+ * instaclone://account/deactivated
+ * instaclone://account/deleted
+ * instaclone://account/reactivate?username=alex_travels
+ * instaclone://signup
+ * `https://instaclone.app/...` uses the same paths.
+ */
+export function generateDeletedAccountLink(
+  type: DeletedAccountLinkType = 'deactivated',
+  username?: string
+): string {
+  const base = type === 'signup' ? `${INSTAGRAM_DOMAIN}/signup` : `${INSTAGRAM_DOMAIN}/account/${type}`;
+  if (!username) return base;
+  return `${base}?username=${encodeURIComponent(username)}`;
+}
+
+/** The settings forms: /settings/account/deactivate and /delete. */
+export function generateAccountSettingsLink(type: 'deactivate' | 'delete'): string {
+  return `${INSTAGRAM_DOMAIN}/settings/account/${type}`;
+}
+
+/** /settings/data/download — the archive page before deletion. */
+export function generateDataDownloadLink(): string {
+  return `${INSTAGRAM_DOMAIN}/settings/data/download`;
+}
+
+/** https://instaclone.app/direct/notes/alex_travels */
+/** https://instaclone.app/direct/t/123/call/video */
+export function generateCallLink(threadId: string, mode: 'audio' | 'video' | 'group' = 'video'): string {
+  return `${INSTAGRAM_DOMAIN}/direct/t/${encodeURIComponent(threadId)}/call/${mode}`;
+}
+
+/** https://instaclone.app/direct/call/incoming/456 */
+export function generateIncomingCallLink(callId: string): string {
+  return `${INSTAGRAM_DOMAIN}/direct/call/incoming/${encodeURIComponent(callId)}`;
+}
+
+export function generateNoteLink(username: string): string {
+  return `${INSTAGRAM_DOMAIN}/direct/notes/${encodeURIComponent(username)}`;
+}
+
+/** https://instaclone.app/profile/alex_travels/saved/collection/travel */
+export function generateCollectionLink(username: string, collectionId: string): string {
+  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/saved/collection/${encodeURIComponent(collectionId)}`;
 }
 
 /** https://instaclone.app/profile/alex_travels/highlight/travel */

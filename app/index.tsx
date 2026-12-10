@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
 import * as AuthSession from 'expo-auth-session';
+import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import {
   ActivityIndicator,
@@ -11,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -33,6 +34,13 @@ import {
   fetchSessionUser,
 } from '@/lib/api';
 import { FACEBOOK_APP_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+import { disabledInfoFromError, isAccountDisabledError } from '@/lib/disabledApi';
+import { useDisabledStore } from '@/store/disabledStore';
+import { restoreDeletedAccountSession } from '@/lib/deletedActions';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+import { useNotificationStore } from '@/store/notificationStore';
+import { confirm } from '@/utils/confirm';
+import { goReplace } from '@/utils/navigation';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -44,6 +52,13 @@ export default function App() {
   const logoFont = Math.round(Math.min(44, Math.max(32, width * 0.12)));
   const router = useRouter();
   const { t } = useLanguage();
+  const params = useLocalSearchParams<{
+    username?: string;
+    reactivate?: string;
+    cancelDeletion?: string;
+  }>();
+  const reactivateMode = params.reactivate === '1';
+  const cancelDeletionMode = params.cancelDeletion === '1';
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -77,6 +92,32 @@ export default function App() {
   });
   const [checkingSession, setCheckingSession] = useState(true);
 
+  // /login?username=alex_travels&reactivate=1 pre-fills the hande from the
+  // deactivated page. The password is never pre-filled.
+  useEffect(() => {
+    if (typeof params.username !== 'string' || !params.username) return;
+    setIdentifier(params.username.replace(/^@/, ''));
+  }, [params.username]);
+
+  // A deep link with only ?reactivate=1 still knows the account from the store.
+  useEffect(() => {
+    if (!reactivateMode && !cancelDeletionMode) return;
+    const saved = useAccountDeleteStore.getState().info;
+    if (saved?.username) setIdentifier(saved.username);
+  }, [cancelDeletionMode, reactivateMode]);
+
+  /**
+   * A 403 from sign-in or session restore opens the full-screen disabled page.
+   * The root guard would also catch it, but routing here removes the login form
+   * at once instead of leaving it under a cover.
+   */
+  const openDisabledPage = (err: unknown, handle: string): boolean => {
+    if (!isAccountDisabledError(err)) return false;
+    useDisabledStore.getState().setDisabled(disabledInfoFromError(err, handle));
+    router.replace('/account/disabled');
+    return true;
+  };
+
   // Restore an existing Firebase session before showing the login form.
   // This keeps users signed in across force-closes and device restarts.
   useEffect(() => {
@@ -89,8 +130,10 @@ export default function App() {
       try {
         const profile = await fetchSessionUser();
         if (active && profile) router.replace('/home');
-      } catch {
+      } catch (err) {
         // A temporary network/server failure must not erase the saved Firebase session.
+        // A 403 disabled/suspended account is not temporary: open the reason page.
+        openDisabledPage(err, 'this account');
       } finally {
         if (active) setCheckingSession(false);
       }
@@ -99,6 +142,8 @@ export default function App() {
     return () => {
       active = false;
     };
+    // openDisabledPage only calls stable store methods and router.replace.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
   const onGoogleLoginPress = async () => {
@@ -128,6 +173,7 @@ export default function App() {
         setNotice('Choose a username and confirm your full name, or link your existing account.');
       }
     } catch (err) {
+      if (openDisabledPage(err, identifier.trim() || 'this account')) return;
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {
       setGoogleBusy(false);
@@ -161,6 +207,7 @@ export default function App() {
         setNotice('Choose a username and confirm your full name, or link your existing account.');
       }
     } catch (err) {
+      if (openDisabledPage(err, identifier.trim() || 'this account')) return;
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Facebook sign-in failed.'));
     } finally {
       setFacebookBusy(false);
@@ -181,17 +228,96 @@ export default function App() {
     router.navigate({ pathname: '/forgot-password', params: { email: identifier.trim() } });
   };
 
+  /**
+   * The last half of the deactivated/deleted login. It runs after Firebase (or
+   * the offline preview) says the details are good.
+   */
+  const finishDeletionLogin = async (): Promise<void> => {
+    const store = useAccountDeleteStore.getState();
+    const saved = store.info;
+    if (!saved) {
+      router.replace('/home');
+      return;
+    }
+    if (identifier.trim().replace(/^@/, '').toLowerCase() !== saved.username.toLowerCase()) {
+      setError(`The account on this device is @${saved.username}.`);
+      return;
+    }
+
+    // The deleted page's alert, exactly as the brief describes.
+    if (cancelDeletionMode || saved.status === 'pending_deletion') {
+      const cancel = await confirm({
+        title: 'Cancel Deletion?',
+        message: `@${saved.username} will come back with its posts, followers, saved posts and archive. Permanent deletion is cancelled.`,
+        confirmLabel: 'Cancel Deletion',
+        cancelLabel: 'Keep Deletion',
+        destructive: false,
+      });
+      if (!cancel) {
+        await signOut().catch(() => {});
+        goReplace('/account/deleted');
+        return;
+      }
+    }
+
+    const result = await store.reactivate(saved.username, password);
+    if (!result.ok) {
+      setError(result.message);
+      if (saved.status === 'deleted') goReplace('/account/deleted');
+      return;
+    }
+
+    const restored = await restoreDeletedAccountSession(saved);
+    if (!restored) {
+      setError('The account is restored, but this device has reached its account limit.');
+      await signOut().catch(() => {});
+      goReplace('/login');
+      return;
+    }
+
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    useNotificationStore.getState().flash(
+      saved.status === 'pending_deletion'
+        ? 'Deletion cancelled. Welcome back!'
+        : 'Account reactivated! Welcome back!'
+    );
+    router.replace('/feed');
+  };
+
   const onLoginPress = async () => {
     if (busy) return;
     setError('');
 
+    // The reactivate/cancel link needs a username and password even in the
+    // offline preview, otherwise it could not prove who is coming back.
+    if (reactivateMode || cancelDeletionMode) {
+      if (!identifier.trim()) {
+        setError('Enter your username.');
+        return;
+      }
+      if (password.length < 4) {
+        setError('Enter your password.');
+        return;
+      }
+    }
+
     // Without a Worker there is nothing to authenticate against; keep the
     // offline preview usable instead of blocking it behind a dead button.
     if (!isApiConfigured) {
+      if (reactivateMode || cancelDeletionMode) {
+        await finishDeletionLogin();
+        return;
+      }
       router.navigate('/home');
       return;
     }
     if (!isFirebaseConfigured) {
+      // Expo Go often has no Firebase keys. The account pages are local and
+      // still need to demonstrate reactivation, so finish the local flow.
+      if (reactivateMode || cancelDeletionMode) {
+        await finishDeletionLogin();
+        return;
+      }
       setError(t.login.notConfigured);
       return;
     }
@@ -203,8 +329,16 @@ export default function App() {
     setBusy(true);
     try {
       await signIn(identifier.trim(), password);
+      if (reactivateMode || cancelDeletionMode) {
+        await finishDeletionLogin();
+        return;
+      }
       router.replace('/home');
     } catch (err) {
+      if (openDisabledPage(err, identifier.trim() || 'this account')) {
+        // The disabled page owns the next actions: appeal, learn or log out.
+        return;
+      }
       if (err instanceof ApiError && err.code === 'profile_missing') {
         // The Firebase session stays (see lib/api.ts signIn), so the link form
         // below can use its token.

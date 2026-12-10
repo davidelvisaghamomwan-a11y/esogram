@@ -1,9 +1,17 @@
-import { useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { toImageSource, type FeedPost } from '@/lib/feed';
+/**
+ * A sideways pager of photos and videos, with a "1/5" counter top-right.
+ *
+ * A swipe is the pager's job. A single tap shows the tag chips; a double tap
+ * likes the post; a long press opens the Alt Text sheet. The parent owns the
+ * tag state, so the chips stay above the pager (not inside a slide).
+ */
+import { useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { mediaAspectRatio } from '@/lib/layout';
+import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { PostVideoPlayer } from './PostVideoPlayer';
+import { FeedPhoto } from './FeedPhoto';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
 
@@ -15,11 +23,14 @@ type Props = {
   active: boolean;
   labels: Labels;
   onDoubleTapLike: () => void;
-  onDoubleTapMedia: () => void;
+  /** One tap on a photo: show or hide tags. */
+  onTapMedia: () => void;
+  /** Long press on a photo: Alt Text. */
+  onLongPressMedia: () => void;
   onPageChange: (page: number) => void;
+  postId?: string;
 };
 
-/** A sideways pager of photos and videos with a "1/5" badge. */
 export function PostCarousel({
   post,
   width,
@@ -27,12 +38,26 @@ export function PostCarousel({
   active,
   labels,
   onDoubleTapLike,
-  onDoubleTapMedia,
+  onTapMedia,
+  onLongPressMedia,
   onPageChange,
+  postId,
 }: Props) {
   const theme = useTheme();
   const [page, setPage] = useState(0);
+  const lastTap = useRef(0);
   const media = post.media;
+
+  const tapPhoto = () => {
+    const now = Date.now();
+    if (now - lastTap.current < 300) {
+      lastTap.current = 0;
+      onDoubleTapLike();
+      return;
+    }
+    lastTap.current = now;
+    onTapMedia();
+  };
 
   return (
     <View style={{ width, height }}>
@@ -60,15 +85,18 @@ export function PostCarousel({
                   active={active && page === index}
                   labels={labels}
                   onDoubleTapLike={onDoubleTapLike}
+                  postId={postId}
+                  taggedUsers={post.taggedUsers}
                 />
               ) : (
-                <Pressable onPress={onDoubleTapMedia} style={{ width, height }}>
-                  <Image
-                    source={toImageSource(item.url)}
-                    style={{ width: '100%', height: '100%', backgroundColor: theme.skeleton }}
-                    resizeMode="cover"
-                    accessibilityLabel={item.altText}
-                  />
+                <Pressable
+                  onPress={tapPhoto}
+                  onLongPress={onLongPressMedia}
+                  delayLongPress={350}
+                  style={{ width, height }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Photo in a carousel. Tap for tags, double tap to like">
+                  <FeedPhoto source={item.url} altText={item.altText} />
                 </Pressable>
               )}
             </View>

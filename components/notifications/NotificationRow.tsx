@@ -28,6 +28,7 @@ import {
 } from '@/lib/notificationData';
 import { useNotificationPalette } from '@/lib/notificationTheme';
 import { useProfileStore } from '@/store/profileStore';
+import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
 const ACTION_WIDTH = 76;
 const SWIPE_WIDTH = ACTION_WIDTH * 2;
@@ -274,6 +275,13 @@ export function NotificationRow({
                 <Text style={styles.username}>
                   {notification.kind === 'suggested' ? 'Suggested for you' : actor.username}
                 </Text>
+              ) : null}
+              {actor && notification.kind !== 'suggested' ? (
+                <VerifiedInline
+                  username={actor.username}
+                  isVerified={Boolean(actor.isVerified)}
+                  size={12}
+                />
               ) : null}
               <Text style={[styles.sentenceRest, { color: palette.text }]}>
                 {actor

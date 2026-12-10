@@ -3,6 +3,8 @@ import { StyleSheet, Text } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/lib/theme';
 import { hashtagRoute, mentionRoute, parseCaption } from '@/lib/postText';
+import { useProfileStore } from '@/store/profileStore';
+import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
 type Props = {
   username: string;
@@ -29,6 +31,8 @@ export function PostCaption({
 }: Props) {
   const theme = useTheme();
   const router = useRouter();
+  const users = useProfileStore((state) => state.users);
+  const authorVerified = Boolean(users[username]?.isVerified);
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
 
@@ -48,8 +52,9 @@ export function PostCaption({
         if (!expanded && event.nativeEvent.lines.length > 2) setClamped(true);
       }}>
       <Text style={styles.username} onPress={onOpenProfile} suppressHighlighting>
-        {username}{' '}
+        {username}
       </Text>
+      <VerifiedInline username={username} isVerified={authorVerified} size={12} />{' '}
       {segments.map((segment) => {
         if (segment.type === 'text') return segment.value;
         const isTag = segment.type === 'hashtag';

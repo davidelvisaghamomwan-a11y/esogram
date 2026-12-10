@@ -5,7 +5,6 @@ import { router } from 'expo-router';
 import { RTCView, mediaDevices, RTCPeerConnection } from '@/lib/webrtc';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
-import { BottomTabBar } from '@/components/BottomTabBar';
 import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 import * as Haptics from 'expo-haptics';
 import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, submitPlatformReport, saveLiveReplay, moderateLiveUser, fetchLiveHeartStats } from '@/lib/api';
@@ -470,7 +469,6 @@ export default function LiveScreen() {
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
-      <BottomTabBar />
     </SafeAreaView>
   );
 }

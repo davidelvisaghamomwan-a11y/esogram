@@ -32,6 +32,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateAudience } from '@/store/createStore';
+import { useTagStore } from '@/store/tagStore';
+import { attachPostLocation } from '@/lib/locationApi';
+import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
@@ -66,6 +69,13 @@ export default function CreateCaptionScreen() {
   const caption = useCreateStore((state) => state.caption);
   const tags = useCreateStore((state) => state.tags);
   const location = useCreateStore((state) => state.location);
+  const addLocationByDefault = useLocationStore((state) => state.addByDefault);
+  const recentLocationIds = useLocationStore((state) => state.recentIds);
+  const knownLocations = useLocationStore((state) => state.locations);
+  const suggestedLocation =
+    addLocationByDefault && !location && recentLocationIds[0]
+      ? knownLocations[recentLocationIds[0]]
+      : null;
   const music = useCreateStore((state) => state.music);
   const reminder = useCreateStore((state) => state.reminder);
   const settings = useCreateStore((state) => state.settings);
@@ -171,6 +181,10 @@ export default function CreateCaptionScreen() {
         locationName: location?.name,
         tagged: tags.map((tag) => tag.username),
       });
+      // Keep x/y points for the feed chips and the Tagged tab.
+      useTagStore.getState().savePostTags(id, tags);
+      // Best effort: POST /posts/:id/location, so the place also lives on the row.
+      if (location) void attachPostLocation(id, location.id).catch(() => {});
       clearCreate();
       show('Your post has been shared');
       goReplace(`/post/${id}`);
@@ -269,7 +283,13 @@ export default function CreateCaptionScreen() {
           />
           <ListRow
             title="Add location"
-            subtitle={location ? location.name : 'Where was this taken?'}
+            subtitle={
+              location
+                ? location.name
+                : suggestedLocation
+                  ? `Suggested: ${suggestedLocation.name}`
+                  : 'Where was this taken?'
+            }
             icon="location-outline"
             onPress={() => go('/create/add-location')}
           />

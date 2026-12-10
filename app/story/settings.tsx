@@ -76,6 +76,12 @@ export default function StorySettingsScreen() {
             onChange={(value) => updateSettings({ allowSharing: value })}
           />
           <ToggleRow
+            title="Save viewers data"
+            hint="Keep viewers and likes after the story expires"
+            value={settings.saveViewers}
+            onChange={(value) => updateSettings({ saveViewers: value })}
+          />
+          <ToggleRow
             title="Save to archive"
             hint="Keep the story after 24 hours"
             value={settings.saveToArchive}

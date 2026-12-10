@@ -15,6 +15,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { formatCount } from '@/lib/reels';
 import { go } from '@/utils/navigation';
 import { REEL_COLORS, ReelPage, ReelPageHeader } from '@/components/reels/ReelPage';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export default function ReelLikesScreen() {
   const { reelId: raw } = useLocalSearchParams<{ reelId?: string }>();
@@ -73,7 +74,12 @@ export default function ReelLikesScreen() {
                     {item.username}
                   </Text>
                   {item.isVerified ? (
-                    <Ionicons name="checkmark-circle" size={13} color={REEL_COLORS.accent} />
+                    <VerifiedBadge
+                      username={item.username}
+                      isVerified={Boolean(item.isVerified)}
+                      showUsername={false}
+                      size={13}
+                    />
                   ) : null}
                 </View>
                 <Text style={styles.meta} numberOfLines={1}>

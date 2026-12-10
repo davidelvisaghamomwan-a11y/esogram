@@ -2,7 +2,7 @@ import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Image, Platform, Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Animated, Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
@@ -17,7 +17,24 @@ import { startDmRealtime } from "@/lib/dm/realtime";
 import { startNotificationRealtime } from "@/lib/notifications/realtime";
 import { startStoryRealtime } from "@/lib/story/realtime";
 import { configureNotificationHandler, registerForPushToken } from "@/lib/notificationApi";
+import * as ScreenOrientation from "expo-screen-orientation";
 import { useNotificationStore } from "@/store/notificationStore";
+import { useStoryViewersStore } from "@/store/storyViewersStore";
+import { usePrivateStore } from "@/store/privateStore";
+import { useResponsiveStore } from "@/store/responsiveStore";
+import { useBlockedStore } from "@/store/blockedStore";
+import { useFeedVideoStore } from "@/store/feedVideoStore";
+import { useFeedPhotoStore } from "@/store/feedPhotoStore";
+import { useNotesStore } from "@/store/notesStore";
+import { useCallStore } from "@/store/callStore";
+import { startCallRealtime } from "@/lib/calls/realtime";
+import { isAccountBlocked, useDisabledStore } from "@/store/disabledStore";
+import {
+  accountStatusRoute,
+  isAccountDeletionBlocking,
+  useAccountDeleteStore,
+} from "@/store/accountDeleteStore";
+import { VerifiedInfoSheet } from "@/components/verified/VerifiedInfoSheet";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -29,6 +46,10 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  * `instaclone://` and `https://instaclone.app` are declared in `app.json`.
  * Expo Router maps the file tree to these paths:
  *
+ *   /direct/notes                             app/direct/notes/index.tsx
+ *   /direct/notes/create                      app/direct/notes/create.tsx
+ *   /direct/notes/music                       app/direct/notes/music.tsx
+ *   /direct/notes/:username                   app/direct/notes/[username].tsx
  *   /profile/:username                        app/profile/[username]/index.tsx
  *   /profile/:username/edit                   app/profile/[username]/edit.tsx
  *   /profile/:username/followers              app/profile/[username]/followers.tsx
@@ -63,6 +84,15 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /settings/help                            app/settings/help.tsx
  *   /settings/about                           app/settings/about.tsx
  *   /settings/account-status                  app/settings/account-status.tsx
+ *   /account/disabled                         app/account/disabled.tsx
+ *   /account/disabled/appeal                  app/account/disabled/appeal.tsx
+ *   /account/disabled/status                  app/account/disabled/status.tsx
+ *   /account/disabled/learn                   app/account/disabled/learn.tsx
+ *   /account/deactivated                      app/account/deactivated.tsx
+ *   /account/deleted                          app/account/deleted.tsx
+ *   /account/reactivate                       app/account/reactivate.tsx
+ *   /login                                    app/login.tsx (alias of app/index.tsx)
+ *   /signup                                   app/signup.tsx (alias of app/createaccount.jsx)
  *   /settings/delete-account                  app/settings/delete-account.tsx
  *   /settings/account/personal-details        app/settings/account/personal-details.tsx
  *   /settings/account/password                app/settings/account/password.tsx
@@ -77,6 +107,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /profile/:username/saved                  app/profile/[username]/saved/index.tsx
  *   /profile/:username/archive                app/profile/[username]/archive.tsx
  *   /profile/:username/links                  app/profile/[username]/links.tsx
+ *   /profile/:username/verified               app/profile/[username]/verified.tsx
  *
  * Feed and posts (all of these are deep links, with or without the prefix):
  *   /feed                                     app/feed.tsx (the home feed)
@@ -161,6 +192,43 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  * and the pause switch; `lib/mockSearch.ts` answers every query from the posts,
  * reels and accounts on the device.
  *
+ * Bottom tabs (one Expo Router Tabs group, custom bar):
+ *   /home            app/(tabs)/home.jsx        Home tab
+ *   /feed            app/feed.tsx               alias, redirects to /home
+ *   /explore         app/(tabs)/explore.tsx     Explore tab
+ *   /reels           app/(tabs)/reels.tsx       Reels tab
+ *   /profile         app/(tabs)/profile.tsx     Profile tab
+ *   /notifications   app/notifications.tsx      stack screen, bar hidden
+ *   /create          app/create.tsx             opens the Create sheet
+ *
+ * `instaclone://feed`, `instaclone://explore`, `instaclone://reels`,
+ * `instaclone://notifications`, `instaclone://profile/alex_travels` and
+ * `instaclone://create/post` are the tab links. Create is an action, not a tab:
+ * the centre + opens `components/CreateSheet.tsx`. The bar hides on every
+ * route outside the group (story, chat, camera, live, create steps, the
+ * full-screen reel player), so nothing needs a special case. The unread
+ * notification count lives on Home; the message count stays in the feed header.
+ * `store/tabStore.ts` holds the active tab, the badges, the scroll-to-top pulse
+ * and the Create sheet.
+ *
+ * Help, Report and Safety (every path is a file route, cold start or warm):
+ *   /settings/help                 app/settings/help.tsx
+ *   /help/report-problem           app/help/report-problem.tsx
+ *   /report/:type/:id              app/report/[type]/[id].tsx
+ *   /settings/safety               app/settings/safety.tsx
+ *   /settings/blocked              app/settings/blocked.tsx
+ *   /settings/restricted           app/settings/restricted.tsx
+ *   /settings/muted                app/settings/muted.tsx
+ *   /settings/appeal               app/settings/appeal.tsx
+ *   /settings/account-status       app/settings/account-status.tsx
+ *
+ * `instaclone://settings/help`, `instaclone://report/post/123`,
+ * `instaclone://settings/safety` and `https://instaclone.app/settings/help` all
+ * open the same screens. The report wizard takes post, comment, user, reel and
+ * story targets. `store/safetyStore.ts` holds reports, removed content, appeals
+ * and the Safety Center choices; blocked, restricted and muted lists stay in
+ * their existing stores and the safety actions write through to them.
+ *
  * Meta Verified (every path is a file route, cold start and warm link):
  *   /settings/verified             app/settings/verified.tsx
  *   /settings/verified/request     app/settings/verified/request.tsx
@@ -236,6 +304,9 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /direct/t/:threadId/media         app/direct/t/[threadId]/media.tsx
  *   /direct/t/:threadId/call/audio    app/direct/t/[threadId]/call/audio.tsx
  *   /direct/t/:threadId/call/video    app/direct/t/[threadId]/call/video.tsx
+ *   /direct/t/:threadId/call/group    app/direct/t/[threadId]/call/group.tsx
+ *   /direct/call/incoming/:callId     app/direct/call/incoming/[callId].tsx
+ *   /direct/call/history              app/direct/call/history.tsx
  *   /direct/:username                 app/direct/[username].tsx
  *
  * Stories (all of these are deep links, with or without the prefix):
@@ -245,14 +316,33 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /story/:storyId                   app/story/[username].tsx (id resolved first)
  *   /story/drafts                     app/story/drafts.tsx
  *   /story/settings                   app/story/settings.tsx
- *   /story/viewers/:storyId           app/story/viewers/[storyId].tsx
+ *   /story/:storyId/viewers           app/story/[username]/viewers.tsx (owner)
+ *   /story/:storyId/likes             app/story/[username]/likes.tsx   (owner)
+ *   /story/:storyId/replies           app/story/[username]/replies.tsx (owner)
+ *   /story/:storyId/insights          app/story/[username]/insights.tsx (owner)
+ *   /story/viewers/:storyId           app/story/viewers/[storyId].tsx (redirect)
  *   /profile/:username/highlight/:id  app/profile/[username]/highlight/[highlightId].tsx
  *   /profile/:username/archive/stories app/profile/[username]/archive/stories.tsx
  *   /create/story                     app/create/story.tsx
  *
  * `instaclone://story/alex_travels`, `https://instaclone.app/story/alex_travels`
  * and `https://instaclone.app/story/123` all open the viewer; the `new_story`
- * and `new_view` socket events keep its ring and viewer count live.
+ * and `new_viewer` socket events keep its ring and viewer count live.
+ *
+ * Private accounts (owner-only routes and public profile links):
+ *   /profile/:username                  app/profile/[username]/index.tsx
+ *   /settings/privacy                   app/settings/privacy.tsx
+ *   /notifications/follow-requests      app/notifications/follow-requests.tsx
+ *   /notifications/follow-requests/:id  app/notifications/follow-requests/[requestId].tsx
+ *   /settings/close-friends             app/settings/close-friends.tsx
+ *   /settings/blocked                   app/settings/blocked.tsx
+ * A profile link is shareable; a private account shows the lock to anyone who
+ * does not follow it. Follow requests live in Activity, never on the profile.
+ *
+ * Viewer routes are owner-only. `instaclone://story/123/viewers` (or
+ * /likes, /replies, /insights) opens the white sheet over the story; any other
+ * account sees "Only owner can see viewers". These links are never shared:
+ * a viewer list is private, so only the owner has one.
  *
  * The in-app prefix map lives in `utils/deepLink.ts`. A notification tap also
  * carries `instaclone://direct/t/:threadId`.
@@ -285,6 +375,25 @@ function useDeepLinks() {
   }, [pathname]);
 }
 
+/**
+ * Routes that stay reachable while the account is deactivated or deleted.
+ * The feed, profile, settings, search and every other app screen are blocked.
+ */
+function isAccountFlowRoute(pathname: string): boolean {
+  return (
+    pathname === '/login' ||
+    pathname === '/signup' ||
+    pathname === '/createaccount' ||
+    pathname === '/forgot-password' ||
+    pathname.startsWith('/account/deactivated') ||
+    pathname.startsWith('/account/deleted') ||
+    pathname.startsWith('/account/reactivate') ||
+    pathname.startsWith('/account/disabled') ||
+    pathname.startsWith('/settings/data/download') ||
+    pathname.startsWith('/settings/help')
+  );
+}
+
 function RootNavigator() {
   const theme = useTheme();
   const [splashVisible, setSplashVisible] = useState(true);
@@ -297,6 +406,42 @@ function RootNavigator() {
 
   useDeepLinks();
 
+  /*
+   * Account guard. If GET /account/status, a login 403 or a stored restriction
+   * marks the account disabled, every route except the four disabled screens is
+   * replaced by /account/disabled. The white cover hides the old screen while
+   * the replace runs, so the feed is never tappable for those few frames.
+   */
+  const pathname = usePathname();
+  const disabledInfo = useDisabledStore((state) => state.info);
+  const blocked = isAccountBlocked(disabledInfo);
+  const inDisabledArea = pathname.startsWith('/account/disabled');
+
+  /*
+   * Deleted / deactivated guard. It is separate from the disabled guard, which
+   * wins when both are present. Allowed: the account pages, login, signup,
+   * password reset, data download and help. Everything else is replaced by the
+   * page that matches the status, with a white cover over the old screen.
+   */
+  const deletionInfo = useAccountDeleteStore((state) => state.info);
+  const deletionBlocked = isAccountDeletionBlocking(deletionInfo);
+  const inAccountFlow = isAccountFlowRoute(pathname);
+  useEffect(() => {
+    if (blocked || !deletionBlocked || inAccountFlow) return;
+    router.replace(accountStatusRoute(deletionInfo) as Href);
+  }, [blocked, deletionBlocked, deletionInfo, inAccountFlow, pathname]);
+
+
+  /*
+   * Orientation: the feed, profile and DM stay portrait on every device. The
+   * Reels and video screens unlock landscape themselves and lock back on exit.
+   * app.json says "default", because iOS ignores a runtime unlock when the app
+   * only supports portrait.
+   */
+  useEffect(() => {
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+  }, []);
+
   // One Socket.io connection for the whole app. Without
   // EXPO_PUBLIC_DM_SOCKET_URL this is a no-op; the DM store still works.
   useEffect(() => {
@@ -305,10 +450,32 @@ function RootNavigator() {
     const stopNotifications = startNotificationRealtime();
     // new_story adds a row to the rings; new_view updates the viewers count.
     const stopStories = startStoryRealtime();
+    const stopCalls = startCallRealtime();
 
     // Read the stored badge before Activity is opened, install the foreground
     // handler once, then ask for a push token (safe on Expo Go and on web).
     void useNotificationStore.getState().hydrate();
+    // Restore viewer rows saved on this device, then let the sheets build the
+    // rest from the seed. Owner-only: the store refuses other people's stories.
+    void useStoryViewersStore.getState().hydrate();
+    // Private account: restore outgoing requests and mirror the incoming queue.
+    void usePrivateStore.getState().hydrate();
+    void useResponsiveStore.getState().hydrate();
+    void useBlockedStore.getState().hydrate();
+    void useFeedVideoStore.getState().hydrate();
+    void useFeedPhotoStore.getState().hydrate();
+    void useNotesStore.getState().hydrate();
+    void useCallStore.getState().hydrate();
+    // Restore a persisted restriction before the server check, so the guard
+    // cannot briefly show the feed after a restart.
+    void useDisabledStore
+      .getState()
+      .hydrate()
+      .then(() => useDisabledStore.getState().checkAccountStatus());
+    // Restore deactivated/deleted state before the guard can show the feed.
+    // No remote status check here: a Worker without the new routes would wipe
+    // a real local restriction.
+    void useAccountDeleteStore.getState().hydrate();
     void configureNotificationHandler().then(() => registerForPushToken());
 
     let subscription: { remove: () => void } | undefined;
@@ -347,6 +514,7 @@ function RootNavigator() {
       stopDm();
       stopNotifications();
       stopStories();
+      stopCalls();
       subscription?.remove();
     };
   }, []);
@@ -410,6 +578,13 @@ function RootNavigator() {
           ),
         }}
       />
+      {/* One sheet for every blue tick in the app. */}
+      <VerifiedInfoSheet />
+      {((blocked && !inDisabledArea) || (deletionBlocked && !inAccountFlow && !blocked)) ? (
+        <View style={styles.guardCover}>
+          <ActivityIndicator size="large" color="#0095F6" />
+        </View>
+      ) : null}
       {splashVisible && splashReady && (
         <Animated.View
           style={[StyleSheet.absoluteFill, { opacity }]}
@@ -420,6 +595,15 @@ function RootNavigator() {
     </View>
   );
 }
+
+/*
+ * Instagram look: text does not follow the system font size. `RFValue` handles
+ * the size per breakpoint; this stops the OS from scaling it again.
+ */
+const TextAny = Text as unknown as { defaultProps?: Record<string, unknown> };
+TextAny.defaultProps = { ...(TextAny.defaultProps ?? {}), allowFontScaling: false };
+const InputAny = TextInput as unknown as { defaultProps?: Record<string, unknown> };
+InputAny.defaultProps = { ...(InputAny.defaultProps ?? {}), allowFontScaling: false };
 
 export default function RootLayout() {
   return (
@@ -439,6 +623,13 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
+  },
+  guardCover: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 30,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerButton: {
     width: 48,

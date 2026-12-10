@@ -87,7 +87,7 @@ function toAsset(asset: MediaLibrary.Asset): PickerAsset {
 export function MediaPickerScreen({ kind }: Props) {
   const config = PICKER_CONFIG[kind];
   const tokens = PICKER_TOKENS[kind];
-  const { width, height } = useLayout();
+  const { width, height, tablet } = useLayout();
   const insets = useSafeAreaInsets();
 
   /* ------------------------------ Store state ----------------------------- */
@@ -220,14 +220,15 @@ export function MediaPickerScreen({ kind }: Props) {
   );
 
   // A wide browser window keeps a phone-width column, like every other screen.
-  const contentWidth = Math.min(width, 620);
+  const contentWidth = Math.min(width, 600);
   /*
    * The preview takes the top of the screen and the grid keeps the rest.
    * Story and Reel: 55% of the window, so the 9:16 box is as tall as possible.
    * Post: 62%, so a 1:1 or 4:5 box fills the width on a phone.
    */
+  // Phone: preview 65%, grid 35%. Tablet: preview 70%, centred at 600.
   const previewHeight = Math.round(
-    Math.min(height * (kind === 'post' ? 0.62 : PICKER_LAYOUT.previewShare), contentWidth)
+    Math.min(height * (tablet ? 0.7 : 0.65), contentWidth)
   );
 
   /* ------------------------------- Actions -------------------------------- */
@@ -680,7 +681,7 @@ export function MediaPickerScreen({ kind }: Props) {
 
           <MediaGrid
             assets={assets}
-            columns={config.columns}
+            columns={tablet ? (kind === 'post' ? 4 : 6) : config.columns}
             width={contentWidth}
             selectedIds={selected.map((item) => item.id)}
             tokens={tokens}

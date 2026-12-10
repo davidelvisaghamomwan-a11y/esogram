@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { commentById, useCommentStore } from '@/store/commentStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { go, goBack } from '@/utils/navigation';
 
 export default function CommentLikesScreen() {
@@ -26,9 +27,10 @@ export default function CommentLikesScreen() {
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const goneAccounts = useAccountDeleteStore((state) => state.gone);
 
   const comment = commentById(comments, commentId);
-  const likers = comment?.likedBy ?? [];
+  const likers = (comment?.likedBy ?? []).filter((username) => !goneAccounts[username]);
   const myFollowing = following[me] ?? [];
 
   return (

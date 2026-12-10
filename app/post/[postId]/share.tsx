@@ -171,6 +171,16 @@ export default function SharePostScreen() {
           label="Add post to your story"
           onPress={() => go(`/create/story?postId=${postId}`)}
         />
+        <Row icon="at-outline" label="Share to Threads" onPress={() => go(`/threads/share/${postId}`)} />
+        <Row
+          icon="logo-facebook"
+          label="Share to Facebook"
+          onPress={() => {
+            void Linking.openURL(
+              `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(generatePostLink(postId))}`
+            ).catch(() => {});
+          }}
+        />
         <Row icon="link-outline" label="Copy link" onPress={() => void copy()} />
         <Row icon="logo-whatsapp" label="Share to WhatsApp" onPress={() => void whatsapp()} />
         <Row icon="share-outline" label="More options" onPress={() => void systemShare()} />

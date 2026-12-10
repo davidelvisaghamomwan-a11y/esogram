@@ -24,6 +24,7 @@ import { toImageSource, type MediaSource } from '@/lib/feed';
 import { useExplorePalette } from '@/lib/exploreTheme';
 import { EXPLORE_CATEGORIES, type ExploreCategory } from '@/lib/exploreData';
 import { goBack } from '@/utils/navigation';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 /* -------------------------------------------------------------------------- */
 /* Header                                                                     */
@@ -328,7 +329,12 @@ export function PersonRow({
           <Text style={[styles.username, { color: palette.text }]} numberOfLines={1}>
             {username}
           </Text>
-          {verified ? <Ionicons name="checkmark-circle" size={13} color="#0095F6" /> : null}
+          <VerifiedBadge
+            username={username}
+            isVerified={Boolean(verified)}
+            showUsername={false}
+            size={13}
+          />
         </View>
         {name ? (
           <Text style={[styles.personName, { color: palette.secondary }]} numberOfLines={1}>
@@ -483,7 +489,7 @@ const styles = StyleSheet.create({
   headerCenter: { flex: 1, alignItems: 'center', paddingHorizontal: 4 },
   headerTitle: { fontSize: 16, fontWeight: '700' },
   headerSubtitle: { fontSize: 11, marginTop: 1 },
-  headerRight: { width: 44, alignItems: 'center', justifyContent: 'center' },
+  headerRight: { minWidth: 44, alignItems: 'flex-end', justifyContent: 'center' },
 
   pill: {
     flexDirection: 'row',

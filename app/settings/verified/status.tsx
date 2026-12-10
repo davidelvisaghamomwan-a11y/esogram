@@ -30,7 +30,7 @@ import {
   paymentLabel,
   planLabel,
   type PaymentMethodId,
-} from '@/lib/mockVerified';
+} from '@/data/mockVerified';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useProfileStore } from '@/store/profileStore';
 import { BlueGradient } from '@/components/verified/BlueGradient';
@@ -60,8 +60,11 @@ export default function VerifiedStatusScreen() {
   const cancelSubscription = useVerifiedStore((state) => state.cancelSubscription);
   const updatePayment = useVerifiedStore((state) => state.updatePayment);
   const fileAppeal = useVerifiedStore((state) => state.fileAppeal);
+  const refreshStatus = useVerifiedStore((state) => state.refreshStatus);
+  const verifiedAt = useVerifiedStore((state) => state.verifiedAt);
   const { notice, show } = useNotice();
 
+  const [checking, setChecking] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [receiptsOpen, setReceiptsOpen] = useState(false);
   const [appealText, setAppealText] = useState(appeal);
@@ -145,14 +148,16 @@ export default function VerifiedStatusScreen() {
             ]}>
             <View style={styles.statusTop}>
               <View style={[styles.statusIcon, { backgroundColor: theme.isDark ? '#4A3D12' : '#FCE9AE' }]}>
-                <Ionicons name="time" size={28} color={theme.isDark ? '#FFD166' : '#8A6A00'} />
+                <Ionicons name="time" size={28} color={theme.textMuted} />
               </View>
               <View style={styles.statusBody}>
                 <Text style={[styles.statusTitle, { color: theme.isDark ? '#FFD166' : '#6B5200' }]}>
-                  Under review
+                  Under Review
                 </Text>
                 <Text style={[styles.statusText, { color: theme.isDark ? '#E4CC8A' : '#7A5F12' }]}>
-                  {appeal ? 'Your appeal is with a reviewer.' : 'A person is checking your request.'}
+                  {appeal
+                    ? 'Your appeal is with a reviewer.'
+                    : `We received your request on ${formatVerifiedDate(request?.submittedAt)}. We'll review within 30 days.`}
                 </Text>
               </View>
             </View>
@@ -162,7 +167,7 @@ export default function VerifiedStatusScreen() {
                 Sent {formatVerifiedDate(request?.submittedAt)}
               </Text>
               <Text style={[styles.meta, { color: theme.isDark ? '#E4CC8A' : '#7A5F12' }]}>
-                {appeal ? 'Appeal sent' : 'About 48 hours'}
+                {appeal ? 'Appeal sent' : 'Within 30 days'}
               </Text>
             </View>
           </View>
@@ -193,6 +198,22 @@ export default function VerifiedStatusScreen() {
 
           <View style={styles.stack}>
             <VerifiedButton
+              label={checking ? 'Checking…' : 'Check for updates'}
+              disabled={checking}
+              onPress={() => {
+                setChecking(true);
+                void refreshStatus()
+                  .then((next) =>
+                    show(
+                      next === 'pending'
+                        ? 'No decision yet. Your request is still under review.'
+                        : 'Your status has changed.'
+                    )
+                  )
+                  .finally(() => setChecking(false));
+              }}
+            />
+            <VerifiedButton
               label="Cancel request"
               variant="danger"
               onPress={() => void askCancelRequest()}
@@ -210,16 +231,32 @@ export default function VerifiedStatusScreen() {
       {/* ---------------------------------------------------------------- */}
       {status === 'approved' && subscription ? (
         <>
-          <BlueGradient style={styles.hero} from="#0064A8" to="#0095F6">
+          <View
+            style={[
+              styles.approvedCard,
+              {
+                backgroundColor: theme.isDark ? '#102A18' : '#EAF8EF',
+                borderColor: theme.isDark ? '#1D4D2C' : '#BCE8C9',
+              },
+            ]}>
+            <Ionicons name="checkmark-circle" size={22} color="#1DB954" />
+            <View style={styles.approvedBody}>
+              <Text style={[styles.approvedTitle, { color: theme.isDark ? '#8FE3AA' : '#146C2E' }]}>Approved</Text>
+              <Text style={[styles.approvedText, { color: theme.isDark ? '#B9E8C7' : '#2F6B41' }]}>
+                Your account passed review. The blue tick is active.
+              </Text>
+            </View>
+          </View>
+          <BlueGradient style={styles.hero} from="#0095F6" to="#7C3AED">
             <View style={styles.heroTop}>
               <View style={styles.heroBadge}>
-                <Ionicons name="checkmark-circle" size={30} color="#FFFFFF" />
+                <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
               </View>
               <Text style={styles.heroKicker}>META VERIFIED</Text>
             </View>
             <Text style={styles.heroTitle}>You&apos;re Verified</Text>
             <Text style={styles.heroBody}>
-              Member since {formatVerifiedDate(subscription.startedAt)}
+              Verified on {formatVerifiedDate(subscription.startedAt)}
             </Text>
           </BlueGradient>
 
@@ -268,6 +305,35 @@ export default function VerifiedStatusScreen() {
           <VerifiedNote
             text="Cancelling keeps your account, posts and followers. Only the badge and the subscription benefits stop."
           />
+        </>
+      ) : null}
+
+      {/* Free review approved: a legacy badge with no subscription. */}
+      {status === 'approved' && !subscription ? (
+        <>
+          <View
+            style={[
+              styles.approvedCard,
+              {
+                backgroundColor: theme.isDark ? '#102A18' : '#EAF8EF',
+                borderColor: theme.isDark ? '#1D4D2C' : '#BCE8C9',
+              },
+            ]}>
+            <Ionicons name="checkmark-circle" size={22} color="#1DB954" />
+            <View style={styles.approvedBody}>
+              <Text style={[styles.approvedTitle, { color: theme.isDark ? '#8FE3AA' : '#146C2E' }]}>Approved</Text>
+              <Text style={[styles.approvedText, { color: theme.isDark ? '#B9E8C7' : '#2F6B41' }]}>
+                Verified on {formatVerifiedDate(verifiedAt)}. The blue tick is active.
+              </Text>
+            </View>
+          </View>
+          <VerifiedNote text="This was the free review route. It has no monthly charge and no subscription to manage." />
+          <View style={styles.stack}>
+            <VerifiedButton
+              label="Add Meta Verified benefits"
+              onPress={() => go('/settings/verified/subscribe')}
+            />
+          </View>
         </>
       ) : null}
 
@@ -561,12 +627,25 @@ function capitalise(value: string): string {
 }
 
 const styles = StyleSheet.create({
-  hero: { marginHorizontal: 16, marginTop: 16, padding: 20, minHeight: 170 },
+  hero: { marginHorizontal: 16, marginTop: 12, padding: 20, minHeight: 170 },
+  approvedCard: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+  },
+  approvedBody: { flex: 1, minWidth: 0 },
+  approvedTitle: { fontSize: 15, fontWeight: '800' },
+  approvedText: { fontSize: 12, lineHeight: 17, marginTop: 2 },
   heroTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   heroBadge: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: 'rgba(255,255,255,0.22)',
     alignItems: 'center',
     justifyContent: 'center',

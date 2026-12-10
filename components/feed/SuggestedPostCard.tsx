@@ -1,6 +1,7 @@
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/lib/theme';
+import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 
@@ -60,7 +61,12 @@ export function SuggestedPostCard() {
           <Image source={{ uri: users[target.username]?.avatar }} style={styles.avatar} />
           <Text style={[styles.caption, { color: theme.text }]} numberOfLines={1}>
             {target.username}
-            <Text style={{ color: theme.textMuted }}> {target.caption}</Text>
+            <VerifiedInline
+              username={target.username}
+              isVerified={Boolean(users[target.username]?.isVerified)}
+              size={11}
+            />{' '}
+            <Text style={{ color: theme.textMuted }}>{target.caption}</Text>
           </Text>
         </View>
       </Pressable>
