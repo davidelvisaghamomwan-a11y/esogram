@@ -81,6 +81,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS push_tokens (user_id TEXT NOT NULL, token TEXT NOT NULL, platform TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, token))`,
+  `CREATE TABLE IF NOT EXISTS live_sessions (id TEXT PRIMARY KEY, stream_uid TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, playback_hls TEXT, playback_whep TEXT, status TEXT NOT NULL DEFAULT 'created', created_at TEXT NOT NULL, ended_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_created ON posts (created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments (post_id, created_at)`,
@@ -1609,11 +1611,139 @@ async function savePushToken(request, env) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Live video — Cloudflare Stream Live (WHIP publish / WHEP + HLS playback)   */
+/* -------------------------------------------------------------------------- */
+
+async function streamApi(env, path, method = 'GET', body) {
+  if (!env.CLOUDFLARE_STREAM_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
+    throw new HttpError(503, 'live_not_configured', 'Live streaming is not configured on the server');
+  }
+  let response;
+  try {
+    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/stream${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${env.CLOUDFLARE_STREAM_API_TOKEN}`,
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    throw new HttpError(502, 'stream_unavailable', 'Cloudflare Stream could not be reached');
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.success) {
+    console.error('Cloudflare Stream API error', response.status, payload?.errors?.map((e) => e.code));
+    throw new HttpError(response.status === 429 ? 429 : 502, 'stream_upstream_error', 'Cloudflare Stream could not complete the request');
+  }
+  return payload.result;
+}
+
+function liveSessionPayload(row, owner = false) {
+  return {
+    id: row.id,
+    title: row.title,
+    stream_uid: row.stream_uid,
+    status: row.status,
+    created_at: row.created_at,
+    ended_at: row.ended_at,
+    playback_url: row.playback_hls ?? null,
+    playback_whep: row.playback_whep ?? null,
+    creator: { id: row.owner_id, username: row.username ?? null, avatar_url: row.avatar_key ? null : null },
+  };
+}
+
+async function listLiveSessions(request, env) {
+  const viewer = await requireUser(request, env);
+  const rows = await all(env,
+    `SELECT l.*, u.username, u.avatar_key, u.is_private
+       FROM live_sessions l JOIN users u ON u.id = l.owner_id
+      WHERE l.status IN ('created','live','reconnecting')
+      ORDER BY l.created_at DESC LIMIT 50`);
+  const visible = [];
+  for (const row of rows) {
+    if (await canViewPrivateAccount(env, row.owner_id, viewer.id)) {
+      visible.push(liveSessionPayload(row));
+    }
+  }
+  return json({ live: visible });
+}
+
+async function createLiveSession(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const title = String(body.title ?? '').trim().slice(0, 100);
+  if (!title) throw new HttpError(400, 'missing_title', 'Add a title for your live video');
+  // A creator may have only one unfinished input at a time.
+  const existing = await one(env,
+    "SELECT id FROM live_sessions WHERE owner_id = ? AND status IN ('created','live','reconnecting') LIMIT 1",
+    user.id);
+  if (existing) throw new HttpError(409, 'live_already_exists', 'End your current live session before starting another');
+  const input = await streamApi(env, '/live_inputs', 'POST', {
+    meta: { name: title.slice(0, 100), esogram_user_id: user.id },
+    recording: { mode: 'automatic', requireSignedURLs: false, hideLiveViewerCount: false },
+    preferLowLatency: true,
+  });
+  if (!input?.uid || !input?.webRTC?.url || !input?.webRTCPlayback?.url) {
+    throw new HttpError(502, 'stream_invalid_response', 'Cloudflare did not return WebRTC broadcast details');
+  }
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  await run(env,
+    'INSERT INTO live_sessions (id, stream_uid, owner_id, title, playback_hls, playback_whep, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    id, input.uid, user.id, title, input.playback?.hls ?? null, input.webRTCPlayback.url, 'created', createdAt);
+  return json({
+    live: { id, title, stream_uid: input.uid, status: 'created', created_at: createdAt,
+      playback_url: input.playback?.hls ?? null, playback_whep: input.webRTCPlayback.url },
+    publish_url: input.webRTC.url,
+  }, 201);
+}
+
+async function getLiveSession(request, env, params) {
+  const viewer = await requireUser(request, env);
+  const row = await one(env,
+    `SELECT l.*, u.username, u.avatar_key
+       FROM live_sessions l JOIN users u ON u.id = l.owner_id WHERE l.id = ?`, params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No live session found');
+  if (row.owner_id !== viewer.id && !(await canViewPrivateAccount(env, row.owner_id, viewer.id))) {
+    throw new HttpError(404, 'not_found', 'No live session found');
+  }
+  const input = await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}`);
+  const status = input.status === 'connected' || input.status === 'reconnected' ? 'live'
+    : input.status === 'reconnecting' ? 'reconnecting' : row.status;
+  if (status !== row.status) {
+    await run(env, 'UPDATE live_sessions SET status = ? WHERE id = ?', status, row.id);
+  }
+  return json({
+    live: { ...liveSessionPayload({ ...row, status }), playback_url: input.playback?.hls ?? row.playback_hls,
+      playback_whep: input.webRTCPlayback?.url ?? row.playback_whep },
+    ...(row.owner_id === viewer.id ? { publish_url: input.webRTC?.url ?? null } : {}),
+  });
+}
+
+async function endLiveSession(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No live session found');
+  if (row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the broadcaster can end this live session');
+  if (row.status !== 'ended') {
+    await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
+    await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = ? WHERE id = ?", now(), row.id);
+  }
+  return json({ ended: true, id: row.id });
+}
+
+/* -------------------------------------------------------------------------- */
 /* Router                                                                     */
 /* -------------------------------------------------------------------------- */
 
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
+  ['GET', /^\/api\/live$/, listLiveSessions],
+  ['POST', /^\/api\/live$/, createLiveSession],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
+  ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
   ['GET', /^\/api\/music\/trending$/, musicTrending],
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
