@@ -163,7 +163,7 @@ export default function AccountCenterScreen() {
   };
 
   return (
-    <SettingsScreen title="Account Center" scroll={false}>
+    <SettingsScreen title="Account Center">
       <SettingsSearchLink onPress={() => go('/settings/search')} label="Search settings" />
 
       <View style={styles.body}>

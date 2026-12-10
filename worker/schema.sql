@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS users (
   location TEXT,
   avatar_key TEXT,
   is_private INTEGER NOT NULL DEFAULT 0,
+  phone TEXT,
+  birthday TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -124,6 +126,37 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id TEXT NOT NULL,
   body TEXT,
   media_key TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Settings saved against the account, so another phone reads the same values.
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+
+-- Two-factor authentication. The secret stays on the server; only the setup
+-- screen and the code check ever read it.
+CREATE TABLE IF NOT EXISTS user_two_factor (
+  user_id TEXT PRIMARY KEY,
+  method TEXT NOT NULL DEFAULT 'authenticator',
+  secret TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  backup_codes TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Devices that passed the second step. The app holds the token; this table
+-- holds only its SHA-256 hash.
+CREATE TABLE IF NOT EXISTS two_factor_devices (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
   created_at TEXT NOT NULL
 );
 

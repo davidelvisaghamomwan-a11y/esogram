@@ -32,7 +32,11 @@ import {
   signInWithFacebookAccessToken,
   signOut,
   fetchSessionUser,
+  getTwoFactorDeviceToken,
+  setTwoFactorDeviceToken,
+  verifyLoginTwoFactor,
 } from '@/lib/api';
+import { getSecureToken } from '@/lib/secureTokens';
 import { FACEBOOK_APP_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
@@ -92,6 +96,16 @@ export default function App() {
     authorizationEndpoint: 'https://www.facebook.com/v22.0/dialog/oauth',
   });
   const [checkingSession, setCheckingSession] = useState(true);
+  // Shown when the Worker answers `two_factor_required` after a good password.
+  const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+
+  // A device that passed the code before keeps its token across restarts.
+  useEffect(() => {
+    void getSecureToken('twoFactorDevice').then((token) => {
+      if (token && !getTwoFactorDeviceToken()) setTwoFactorDeviceToken(token);
+    });
+  }, []);
 
   // /login?username=alex_travels&reactivate=1 pre-fills the hande from the
   // deactivated page. The password is never pre-filled.
@@ -135,6 +149,9 @@ export default function App() {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.
         openDisabledPage(err, 'this account');
+        if (err instanceof ApiError && err.code === 'two_factor_required') {
+          setTwoFactorPrompt(true);
+        }
       } finally {
         if (active) setCheckingSession(false);
       }
@@ -347,6 +364,10 @@ export default function App() {
         setNotice('');
         setVerified(isEmailVerified());
         setLinking(true);
+      } else if (err instanceof ApiError && err.code === 'two_factor_required') {
+        setError('');
+        setTwoFactorCode('');
+        setTwoFactorPrompt(true);
       } else if (err instanceof ApiError && err.code === 'firebase_not_configured') {
         setError(t.login.notConfigured);
       } else if (err instanceof ApiError && err.status === 401) {
@@ -360,6 +381,33 @@ export default function App() {
       } else {
         setError(t.login.failed);
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Second step of a login: the Worker trusts this device only after a code. */
+  const onTwoFactorPress = async () => {
+    if (busy) return;
+    setError('');
+    const code = twoFactorCode.trim();
+    if (code.length < 6) {
+      setError('Enter the 6-digit code from your authenticator app, or one spare code.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await verifyLoginTwoFactor(code);
+      setTwoFactorPrompt(false);
+      setTwoFactorCode('');
+      const profile = await fetchSessionUser();
+      if (!profile) {
+        setError('Signed in, but this account has no profile yet.');
+        return;
+      }
+      router.replace('/home');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not check the code.');
     } finally {
       setBusy(false);
     }
@@ -538,6 +586,39 @@ export default function App() {
         </View>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
+
+        {twoFactorPrompt ? (
+          <View style={styles.linkPanel}>
+            <Text style={styles.linkNotice}>{t.login.twoFactorNotice}</Text>
+            <TextInput
+              placeholder={t.login.twoFactorPlaceholder}
+              placeholderTextColor={theme.textMuted}
+              value={twoFactorCode}
+              onChangeText={setTwoFactorCode}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              onSubmitEditing={onTwoFactorPress}
+              style={styles.linkInput}
+            />
+            <TouchableOpacity onPress={onTwoFactorPress} disabled={busy} style={styles.loginButton}>
+              {busy ? (
+                <ActivityIndicator color={theme.onAccent} />
+              ) : (
+                <Text style={styles.loginLabel}>{t.login.twoFactorSubmit}</Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                setTwoFactorPrompt(false);
+                setTwoFactorCode('');
+                void signOut().catch(() => {});
+              }}
+              disabled={busy}
+              style={styles.linkTap}>
+              <Text style={styles.linkCancel}>{t.login.twoFactorBack}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {linking ? (
           <View style={styles.linkPanel}>

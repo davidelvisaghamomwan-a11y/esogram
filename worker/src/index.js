@@ -85,6 +85,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS push_tokens (user_id TEXT NOT NULL, token TEXT NOT NULL, platform TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, token))`,
+  `CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, key))`,
+  `CREATE TABLE IF NOT EXISTS user_two_factor (user_id TEXT PRIMARY KEY, method TEXT NOT NULL DEFAULT 'authenticator', secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, backup_codes TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS two_factor_devices (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_sessions (id TEXT PRIMARY KEY, stream_uid TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, playback_hls TEXT, playback_whep TEXT, status TEXT NOT NULL DEFAULT 'created', created_at TEXT NOT NULL, ended_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS live_comments (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments (live_id, created_at DESC)`,
@@ -173,6 +176,9 @@ async function ensureSchema(env) {
   await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
   // Older accounts predate the privacy flag; migrate them as public without data loss.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  // Optional contact details from Settings → Personal details.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN phone TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN birthday TEXT').run().catch(() => {});
   await env.DB.prepare(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase ON users (firebase_uid)'
   )
@@ -2736,6 +2742,368 @@ async function createCoinCheckoutRoute(request, env) {
   return createCoinCheckout(request, env, user);
 }
 
+/* -------------------------------------------------------------------------- */
+/* Settings (saved on the account)                                            */
+/* -------------------------------------------------------------------------- */
+
+/** GET /api/settings — every saved key plus the two-factor state. */
+async function getSettings(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env, 'SELECT key, value FROM user_settings WHERE user_id = ?', user.id);
+  const saved = {};
+  for (const row of rows) {
+    try {
+      saved[row.key] = JSON.parse(row.value);
+    } catch {
+      saved[row.key] = row.value;
+    }
+  }
+  const factor = await one(env, 'SELECT enabled, method FROM user_two_factor WHERE user_id = ?', user.id);
+  return json({
+    ...saved,
+    is_private: Number(user.is_private ?? 0) === 1,
+    twoFactor: Number(factor?.enabled ?? 0) === 1,
+    twoFactorMethod: factor?.method ?? null,
+  });
+}
+
+/** PATCH /api/settings/:key — one toggle, one list, one choice. */
+async function saveSetting(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const key = String(params.key ?? '');
+  if (!/^[a-z0-9-]{1,40}$/i.test(key)) throw new HttpError(400, 'invalid_key', 'Bad setting name');
+  await run(
+    env,
+    `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    user.id,
+    key,
+    JSON.stringify(body.value ?? null),
+    now()
+  );
+  return json({ saved: true, key });
+}
+
+/** PATCH /api/settings/account — phone and birthday. Name and email live elsewhere. */
+async function saveAccountDetails(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const field = String(body.field ?? '');
+  const value = String(body.value ?? '').trim().slice(0, 80);
+  if (field === 'phone') {
+    if (value && !/^\+?[0-9 ()-]{6,20}$/.test(value)) {
+      throw new HttpError(400, 'invalid_phone', 'Use digits, spaces, brackets, + or -');
+    }
+    await run(env, 'UPDATE users SET phone = ? WHERE id = ?', value || null, user.id);
+    return json({ saved: true, field, value: value || null });
+  }
+  if (field === 'birthday') {
+    if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      throw new HttpError(400, 'invalid_birthday', 'Use the year-month-day format');
+    }
+    await run(env, 'UPDATE users SET birthday = ? WHERE id = ?', value || null, user.id);
+    return json({ saved: true, field, value: value || null });
+  }
+  throw new HttpError(400, 'field_not_supported', 'That detail cannot be changed here');
+}
+
+/* -------------------------------------------------------------------------- */
+/* Two-factor authentication                                                  */
+/* -------------------------------------------------------------------------- */
+
+const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const TWO_FACTOR_STEP_MS = 30_000;
+
+function randomBase32(byteLength = 20) {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
+  return out;
+}
+
+function base32Bytes(text) {
+  let bits = 0;
+  let value = 0;
+  const out = [];
+  for (const char of String(text).toUpperCase().replace(/[^A-Z2-7]/g, '')) {
+    const index = BASE32.indexOf(char);
+    if (index < 0) continue;
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+/** Six digits for one 30-second step, HMAC-SHA1 (RFC 6238). */
+async function totpForStep(secret, step) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    base32Bytes(secret),
+    { name: 'HMAC', hash: 'SHA-1' },
+    false,
+    ['sign']
+  );
+  const counter = new ArrayBuffer(8);
+  new DataView(counter).setUint32(4, step >>> 0);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, counter));
+  const offset = mac[mac.length - 1] & 15;
+  const binary =
+    ((mac[offset] & 127) << 24) |
+    (mac[offset + 1] << 16) |
+    (mac[offset + 2] << 8) |
+    mac[offset + 3];
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+/** Accepts the current step and its two neighbours, for clock drift. */
+async function totpMatches(secret, code) {
+  const clean = String(code ?? '').replace(/\D/g, '');
+  if (clean.length !== 6) return false;
+  const step = Math.floor(Date.now() / TWO_FACTOR_STEP_MS);
+  for (const drift of [-1, 0, 1]) {
+    if ((await totpForStep(secret, step + drift)) === clean) return true;
+  }
+  return false;
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function normaliseBackupCode(code) {
+  return String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function makeBackupCodes() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from({ length: 8 }, () => {
+    const raw = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => alphabet[byte % alphabet.length]).join('');
+    return `${raw.slice(0, 4)}-${raw.slice(4)}`;
+  });
+}
+
+async function hashBackupCodes(codes) {
+  return Promise.all(codes.map((code) => sha256Hex(normaliseBackupCode(code))));
+}
+
+/** A correct code from the app, or a spare code that has not been used yet. */
+async function checkSecondFactor(row, code) {
+  if (await totpMatches(row.secret, code)) return { ok: true, usedBackup: false };
+  let hashes = [];
+  try {
+    hashes = JSON.parse(row.backup_codes ?? '[]');
+  } catch {
+    hashes = [];
+  }
+  const hash = await sha256Hex(normaliseBackupCode(code));
+  if (hashes.includes(hash)) {
+    return { ok: true, usedBackup: true, remaining: hashes.filter((item) => item !== hash) };
+  }
+  return { ok: false, usedBackup: false };
+}
+
+/** Starts (or restarts) the authenticator set-up. Not on until a code proves it. */
+async function setupTwoFactor(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const method = String(body.method ?? 'authenticator');
+  if (method !== 'authenticator') {
+    throw new HttpError(400, 'method_unavailable', 'Only the authenticator app is available right now');
+  }
+  const existing = await one(env, 'SELECT enabled FROM user_two_factor WHERE user_id = ?', user.id);
+  if (Number(existing?.enabled ?? 0) === 1) {
+    throw new HttpError(409, 'already_enabled', 'Two-factor authentication is already on');
+  }
+  const secret = randomBase32(20);
+  await run(
+    env,
+    `INSERT INTO user_two_factor (user_id, method, secret, enabled, backup_codes, created_at, updated_at)
+     VALUES (?, ?, ?, 0, '[]', ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET method = excluded.method, secret = excluded.secret, enabled = 0, updated_at = excluded.updated_at`,
+    user.id,
+    method,
+    secret,
+    now(),
+    now()
+  );
+  const label = encodeURIComponent(`Esogram:${user.username}`);
+  return json({
+    secret,
+    otpauth: `otpauth://totp/${label}?secret=${secret}&issuer=Esogram&digits=6&period=30`,
+  });
+}
+
+/** POST /api/settings/two-factor — turns it on and returns the spare codes once. */
+async function enableTwoFactor(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
+  if (!row) throw new HttpError(400, 'not_set_up', 'Start the set-up first');
+  if (Number(row.enabled) === 1) throw new HttpError(409, 'already_enabled', 'Two-factor authentication is already on');
+  if (!(await totpMatches(row.secret, body.code))) {
+    throw new HttpError(400, 'invalid_code', 'That code is not correct. Try the next one.');
+  }
+  const codes = makeBackupCodes();
+  await run(
+    env,
+    'UPDATE user_two_factor SET enabled = 1, backup_codes = ?, updated_at = ? WHERE user_id = ?',
+    JSON.stringify(await hashBackupCodes(codes)),
+    now(),
+    user.id
+  );
+  // This device just proved the code, so trust it and skip the next prompt.
+  const token = await issueDeviceToken(request, env, user.id, body.device_name);
+  return json({ enabled: true, backup_codes: codes, device_token: token });
+}
+
+/** DELETE /api/settings/two-factor — needs a current code. */
+async function disableTwoFactor(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
+  if (!row || Number(row.enabled) !== 1) return json({ enabled: false });
+  if (!(await checkSecondFactor(row, body.code)).ok) {
+    throw new HttpError(400, 'invalid_code', 'That code is not correct');
+  }
+  await run(env, 'DELETE FROM user_two_factor WHERE user_id = ?', user.id);
+  return json({ enabled: false });
+}
+
+/** POST /api/settings/two-factor/backup-codes — new codes, old ones stop. */
+async function regenerateBackupCodes(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
+  if (!row || Number(row.enabled) !== 1) throw new HttpError(400, 'not_enabled', 'Two-factor authentication is off');
+  if (!(await checkSecondFactor(row, body.code)).ok) {
+    throw new HttpError(400, 'invalid_code', 'That code is not correct');
+  }
+  const codes = makeBackupCodes();
+  await run(
+    env,
+    'UPDATE user_two_factor SET backup_codes = ?, updated_at = ? WHERE user_id = ?',
+    JSON.stringify(await hashBackupCodes(codes)),
+    now(),
+    user.id
+  );
+  return json({ backup_codes: codes });
+}
+
+/** Remembers one device, so it is not asked for a code again. */
+async function issueDeviceToken(request, env, userId, name) {
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('');
+  await run(
+    env,
+    'INSERT INTO two_factor_devices (id, user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?, ?)',
+    crypto.randomUUID(),
+    userId,
+    String(name ?? '').trim().slice(0, 60) || 'This device',
+    await sha256Hex(token),
+    now()
+  );
+  return token;
+}
+
+function deviceToken(request) {
+  return String(request.headers.get('x-2fa-device') ?? '').trim();
+}
+
+async function isTrustedDevice(request, env, userId) {
+  const token = deviceToken(request);
+  if (!token) return false;
+  const row = await one(
+    env,
+    'SELECT id FROM two_factor_devices WHERE user_id = ? AND token_hash = ?',
+    userId,
+    await sha256Hex(token)
+  );
+  return Boolean(row);
+}
+
+async function listTwoFactorDevices(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    'SELECT id, name, created_at FROM two_factor_devices WHERE user_id = ? ORDER BY created_at DESC',
+    user.id
+  );
+  return json({ devices: rows });
+}
+
+async function removeTwoFactorDevice(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(
+    env,
+    'DELETE FROM two_factor_devices WHERE id = ? AND user_id = ?',
+    params.id,
+    user.id
+  );
+  return json({ removed: true });
+}
+
+/** POST /api/auth/two-factor — proves the code after a Firebase sign-in. */
+async function verifyLoginTwoFactor(request, env) {
+  const claims = await requireClaims(request, env);
+  const user = await userForClaims(claims, env);
+  if (!user) throw new HttpError(404, 'profile_missing', 'This sign-in has no profile yet');
+  const row = await one(env, 'SELECT * FROM user_two_factor WHERE user_id = ?', user.id);
+  if (!row || Number(row.enabled) !== 1) throw new HttpError(400, 'not_enabled', 'Two-factor authentication is not on');
+  const body = await request.json().catch(() => ({}));
+  const result = await checkSecondFactor(row, body.code);
+  if (!result.ok) throw new HttpError(401, 'invalid_code', 'That code is not correct');
+  if (result.usedBackup) {
+    // A spare code works one time only.
+    await run(
+      env,
+      'UPDATE user_two_factor SET backup_codes = ?, updated_at = ? WHERE user_id = ?',
+      JSON.stringify(result.remaining ?? []),
+      now(),
+      user.id
+    );
+  }
+  const token = await issueDeviceToken(request, env, user.id, body.device_name);
+  return json({ token, used_backup_code: result.usedBackup });
+}
+
+/**
+ * One central gate: when the account has two-factor on, every signed-in call
+ * needs a trusted device. The code screen itself stays open.
+ */
+async function enforceTwoFactor(request, env, claims, user) {
+  if (!claims || !user) return;
+  const row = await one(env, 'SELECT enabled FROM user_two_factor WHERE user_id = ?', user.id);
+  if (Number(row?.enabled ?? 0) !== 1) return;
+  const path = new URL(request.url).pathname;
+  if (
+    path === '/api/auth/two-factor' ||
+    path === '/api/health' ||
+    path === '/api/account/status' ||
+    path === '/api/account/appeals'
+  ) {
+    return;
+  }
+  if (await isTrustedDevice(request, env, user.id)) return;
+  throw new HttpError(403, 'two_factor_required', 'Enter your two-factor code');
+}
+
 const ROUTES = [
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
@@ -2800,6 +3168,16 @@ const ROUTES = [
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
   ['GET', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
+  ['POST', /^\/api\/auth\/two-factor$/, verifyLoginTwoFactor],
+  ['GET', /^\/api\/settings$/, getSettings],
+  ['PATCH', /^\/api\/settings\/account$/, saveAccountDetails],
+  ['POST', /^\/api\/settings\/two-factor\/setup$/, setupTwoFactor],
+  ['POST', /^\/api\/settings\/two-factor\/backup-codes$/, regenerateBackupCodes],
+  ['GET', /^\/api\/settings\/two-factor\/devices$/, listTwoFactorDevices],
+  ['DELETE', /^\/api\/settings\/two-factor\/devices\/(?<id>[^/]+)$/, removeTwoFactorDevice],
+  ['POST', /^\/api\/settings\/two-factor$/, enableTwoFactor],
+  ['DELETE', /^\/api\/settings\/two-factor$/, disableTwoFactor],
+  ['PATCH', /^\/api\/settings\/(?<key>[^/]+)$/, saveSetting],
   ['GET', /^\/api\/auth\/username-available$/, usernameAvailability],
   ['POST', /^\/api\/auth\/register$/, register],
   ['POST', /^\/api\/auth\/link$/, linkAccount],
@@ -2854,6 +3232,7 @@ export default {
           if (user) {
             const restriction = await activeAccountEnforcement(env, user.id);
             if (restriction) throw new HttpError(403, 'account_disabled', 'This Esogram account is disabled');
+            await enforceTwoFactor(request, env, claims, user);
           }
         }
       }

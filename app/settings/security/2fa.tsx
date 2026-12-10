@@ -16,11 +16,21 @@
  * The QR block is a drawing: the demo has no real authenticator secret.
  */
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { QrBlock } from '@/components/settings/QrBlock';
 import { useSettingsPalette } from '@/lib/settingsTheme';
-import { saveTwoFactor } from '@/lib/settingsApi';
+import {
+  disableTwoFactorRemote,
+  enableTwoFactorRemote,
+  listTwoFactorDevices,
+  removeTwoFactorDeviceRemote,
+  saveTwoFactor,
+  startTwoFactorSetup,
+  type TwoFactorDevice,
+} from '@/lib/settingsApi';
+import { setTwoFactorDeviceToken } from '@/lib/api';
+import { isApiConfigured } from '@/lib/config';
 import { deleteSecureToken, setSecureToken } from '@/lib/secureTokens';
 import { useSettingsStore, type TwoFactorMethod } from '@/store/settingsStore';
 import {
@@ -72,8 +82,23 @@ export default function TwoFactorScreen() {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [secret] = useState(() => `ESO${Math.random().toString(36).slice(2, 10).toUpperCase()}`);
+  const [secret, setSecret] = useState(() => `ESO${Math.random().toString(36).slice(2, 10).toUpperCase()}`);
   const [codesOpen, setCodesOpen] = useState(false);
+  // Turning it off, or setting a second method, needs the current code.
+  const [disabling, setDisabling] = useState(false);
+  const [remoteDevices, setRemoteDevices] = useState<TwoFactorDevice[]>([]);
+
+  // The server owns the secret, the spare codes and the trusted devices.
+  useEffect(() => {
+    if (!isApiConfigured || !twoFactor) return;
+    let alive = true;
+    void listTwoFactorDevices().then((rows) => {
+      if (alive) setRemoteDevices(rows);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [twoFactor, busy]);
 
   const generateCodes = () => {
     const codes = makeBackupCodes();
@@ -91,6 +116,30 @@ export default function TwoFactorScreen() {
       return;
     }
     setBusy(true);
+
+    if (isApiConfigured) {
+      const result = await enableTwoFactorRemote(method, code);
+      setBusy(false);
+      if (!result.ok) {
+        // The switch stays off: the server did not accept the code.
+        setError(result.message);
+        return;
+      }
+      if (result.deviceToken) {
+        setTwoFactorDeviceToken(result.deviceToken);
+        await setSecureToken('twoFactorDevice', result.deviceToken);
+      }
+      setBackupCodes(result.backupCodes);
+      updateSetting('twoFactor', true);
+      updateSetting('twoFactorMethod', method);
+      setCode('');
+      setError('');
+      setCodesOpen(true);
+      show('Two-factor authentication is on');
+      return;
+    }
+
+    // No API configured: the device keeps the demo state.
     if (method === 'authenticator') {
       await setSecureToken('twoFactorSecret', secret);
     }
@@ -106,6 +155,12 @@ export default function TwoFactorScreen() {
   };
 
   const turnOff = async () => {
+    const typed = code.trim();
+    if (isApiConfigured && !/^\d{6}$/.test(typed)) {
+      setDisabling(true);
+      setError('Enter a current 6-digit code to turn two-factor off.');
+      return;
+    }
     const ok = await confirm({
       title: 'Turn off two-factor authentication?',
       message: 'Your account will be less secure. A password alone will be enough to sign in.',
@@ -113,11 +168,26 @@ export default function TwoFactorScreen() {
       destructive: true,
     });
     if (!ok) return;
+    if (isApiConfigured) {
+      setBusy(true);
+      const result = await disableTwoFactorRemote(typed);
+      setBusy(false);
+      if (!result.ok) {
+        setDisabling(true);
+        setError(result.message);
+        return;
+      }
+    }
     updateSetting('twoFactor', false);
     updateSetting('twoFactorMethod', null);
     setBackupCodes([]);
     setMethod(null);
+    setDisabling(false);
+    setCode('');
+    setError('');
     await deleteSecureToken('twoFactorSecret');
+    await deleteSecureToken('twoFactorDevice');
+    setTwoFactorDeviceToken(null);
     show('Two-factor authentication is off');
   };
 
@@ -145,9 +215,22 @@ export default function TwoFactorScreen() {
       destructive: true,
     });
     if (!ok) return;
-    removeTrustedDevice(id);
+    if (isApiConfigured) {
+      const result = await removeTwoFactorDeviceRemote(id);
+      if (!result.ok) {
+        show(result.message);
+        return;
+      }
+      setRemoteDevices(await listTwoFactorDevices());
+    } else {
+      removeTrustedDevice(id);
+    }
     show('Trusted device removed');
   };
+
+  const deviceRows = isApiConfigured
+    ? remoteDevices.map((device) => ({ id: device.id, name: device.name, addedAt: device.created_at }))
+    : trustedDevices;
 
   return (
     <SettingsScreen title="Two-factor authentication">
@@ -174,6 +257,39 @@ export default function TwoFactorScreen() {
         />
       </SettingsGroup>
 
+      {twoFactor && disabling ? (
+        <View style={styles.codeBlock}>
+          <Text style={[styles.label, { color: palette.secondary }]}>Current code</Text>
+          <TextInput
+            value={code}
+            onChangeText={(value) => {
+              setCode(value.replace(/\D/g, '').slice(0, 6));
+              setError('');
+            }}
+            placeholder="123456"
+            placeholderTextColor={palette.secondary}
+            keyboardType="number-pad"
+            maxLength={6}
+            accessibilityLabel="Current 6-digit code"
+            style={[
+              styles.codeInput,
+              {
+                color: palette.text,
+                backgroundColor: palette.input,
+                borderColor: error ? palette.danger : palette.border,
+              },
+            ]}
+          />
+          {error ? <Text style={[styles.error, { color: palette.danger }]}>{error}</Text> : null}
+          <SettingsButton
+            label={busy ? 'Checking…' : 'Turn off two-factor'}
+            onPress={() => void turnOff()}
+            variant="danger"
+            disabled={busy || code.length !== 6}
+          />
+        </View>
+      ) : null}
+
       {!twoFactor ? (
         <>
           <SectionHeader title="Choose a method" />
@@ -189,6 +305,17 @@ export default function TwoFactorScreen() {
                   setMethod(item.value);
                   setCode('');
                   setError('');
+                  if (!isApiConfigured) return;
+                  if (item.value !== 'authenticator') {
+                    setMethod(null);
+                    setError('Text message and WhatsApp codes are not ready yet. Use the authenticator app.');
+                    return;
+                  }
+                  // The server makes the secret; the screen must not invent one.
+                  void startTwoFactorSetup(item.value).then((setup) => {
+                    if (setup) setSecret(setup.secret);
+                    else setError('Could not start the set-up. Check your connection.');
+                  });
                 }}
                 right={
                   method === item.value ? (
@@ -307,6 +434,11 @@ export default function TwoFactorScreen() {
               icon="refresh-outline"
               onPress={() =>
                 void (async () => {
+                  if (isApiConfigured) {
+                    setDisabling(true);
+                    show('Turn two-factor off and on again to replace the spare codes');
+                    return;
+                  }
                   const ok = await confirm({
                     title: 'Generate new backup codes?',
                     message: 'Every old code stops working at once.',
@@ -323,10 +455,10 @@ export default function TwoFactorScreen() {
 
           <SectionHeader title="Trusted devices" />
           <SettingsGroup footer="A trusted device skips the second step. Remove one if you no longer use it.">
-            {trustedDevices.length === 0 ? (
+            {deviceRows.length === 0 ? (
               <SettingsRow title="No trusted devices" showChevron={false} />
             ) : (
-              trustedDevices.map((device) => (
+              deviceRows.map((device) => (
                 <SettingsRow
                   key={device.id}
                   title={device.name}
@@ -346,7 +478,7 @@ export default function TwoFactorScreen() {
             )}
           </SettingsGroup>
           <SettingsNote
-            text="The 2FA key is in this phone's keychain (expo-secure-store), not in app storage."
+            text="The setup key stays on the account server. This phone keeps only a device token, and the login asks for a code on a device it does not know."
             icon="lock-closed-outline"
           />
         </>

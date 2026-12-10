@@ -58,7 +58,9 @@ export default function MyPostsScreen() {
     if (!ok) return;
 
     setBusy(true);
-    let removed = 0;
+    const mineIds = mine.map((post) => post.id);
+    let removed: string[] = [];
+    let failed = 0;
 
     if (isApiConfigured) {
       try {
@@ -66,21 +68,34 @@ export default function MyPostsScreen() {
         for (const row of rows) {
           try {
             await deletePost(row.id);
-            removed += 1;
+            removed.push(row.id);
           } catch {
             // One failed row must not stop the rest.
+            failed += 1;
           }
         }
+        // The server owns the list. No rows means nothing to confirm: keep the
+        // local tiles and say so instead of claiming a delete that did not happen.
+        if (rows.length === 0) failed = Math.max(failed, left);
       } catch {
-        // The local rows still go, so the profile is clean on this device.
+        failed = Math.max(failed, left);
       }
+    } else {
+      // Offline demo: the store is the only copy.
+      removed = mineIds;
     }
 
-    deleteAllPosts();
-    setDeleted(Math.max(removed, left));
+    deleteAllPosts(removed);
+    setDeleted(removed.length);
     setBusy(false);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    show(`Deleted ${Math.max(removed, left)} ${Math.max(removed, left) === 1 ? 'post' : 'posts'}.`);
+    if (failed === 0) {
+      show(`Deleted ${removed.length} ${removed.length === 1 ? 'post' : 'posts'}.`);
+    } else if (removed.length === 0) {
+      show('Nothing was deleted. The server did not answer. Check your connection and try again.');
+    } else {
+      show(`Deleted ${removed.length}. ${failed} stayed because the server did not answer. Try again.`);
+    }
   };
 
   return (

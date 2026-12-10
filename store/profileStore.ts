@@ -127,8 +127,11 @@ export type ProfileState = {
   deleteHighlight: (id: string) => void;
   restoreArchivePost: (id: string) => void;
   deleteArchivePost: (id: string) => void;
-  /** DELETE /posts for every post the signed-in account owns. */
-  deleteAllPosts: () => void;
+  /**
+   * Removes the signed-in account's posts from this device. Pass the ids the
+   * server confirmed, so a failed delete does not hide a post that still exists.
+   */
+  deleteAllPosts: (ids?: string[]) => void;
   blockUser: (username: string) => void;
   unblock: (username: string) => void;
   /**
@@ -561,11 +564,13 @@ export const useProfileStore = create<ProfileState>()(
       deleteArchivePost: (id) =>
         set((state) => ({ archivePosts: state.archivePosts.filter((post) => post.id !== id) })),
 
-      /** Removes every post, saved copy and collection entry of this account. */
-      deleteAllPosts: () =>
+      /** Removes the posts named in `ids`, or every post of this account. */
+      deleteAllPosts: (ids) =>
         set((state) => {
           const mine = new Set(
-            state.posts.filter((post) => post.username === state.me).map((post) => post.id)
+            ids && ids.length > 0
+              ? ids
+              : state.posts.filter((post) => post.username === state.me).map((post) => post.id)
           );
           return {
             posts: state.posts.filter((post) => post.username !== state.me),

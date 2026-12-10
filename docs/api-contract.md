@@ -514,6 +514,33 @@ same name into the Cloudflare Worker. It also requires `CLOUDFLARE_API_TOKEN` an
 `CLOUDFLARE_ACCOUNT_ID`. The health endpoint reports only whether the key exists,
 never its value.
 
+## Settings and two-factor authentication (built)
+
+Settings are stored against the account, so another phone sees the same choices.
+Keys are free-form except for the routes below, which have their own logic.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/settings` | `{ ...savedKeys, is_private, twoFactor, twoFactorMethod }` |
+| PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings` |
+| PATCH | `/api/settings/account` | body `{ field, value }`; `phone` or `birthday` only |
+| POST | `/api/settings/two-factor/setup` | body `{ method }`; `authenticator` only. Returns `{ secret, otpauth }`. Replaces any set-up that is not yet on. |
+| POST | `/api/settings/two-factor` | body `{ method, code, device_name }`; checks the 6-digit code, turns 2FA on, returns `{ backup_codes, device_token }` once |
+| DELETE | `/api/settings/two-factor` | body `{ code }`; needs a current code or a spare code |
+| POST | `/api/settings/two-factor/backup-codes` | body `{ code }`; new spare codes replace the old hashes |
+| GET | `/api/settings/two-factor/devices` | `{ devices: [{ id, name, created_at }] }` |
+| DELETE | `/api/settings/two-factor/devices/:id` | forgets one trusted device |
+| POST | `/api/auth/two-factor` | body `{ code, device_name }`; after a Firebase sign-in, returns `{ token }` for the `x-2fa-device` header |
+
+**Enforcement.** When `user_two_factor.enabled = 1`, every signed-in `/api/` call needs a
+known device: the client sends `x-2fa-device: <token>`. Without it the Worker answers
+`403 two_factor_required`. Only `/api/auth/two-factor`, `/api/health` and the account
+recovery routes stay open, so a user can always complete the step or appeal.
+
+The secret never leaves the server. The app shows the setup key once, and stores only the
+device token (SecureStore). Spare codes are stored as SHA-256 hashes and each one works
+once. SMS and WhatsApp methods are refused (`method_unavailable`) until a provider exists.
+
 ## Push tokens and optional Firebase
 
 | Method | Path | Notes |

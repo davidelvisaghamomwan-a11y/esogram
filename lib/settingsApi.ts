@@ -67,6 +67,78 @@ export function saveTwoFactor(method: string, code: string): Promise<RemoteResul
   });
 }
 
+export type TwoFactorSetup = { secret: string; otpauth: string };
+
+export type TwoFactorEnableResult =
+  | { ok: true; backupCodes: string[]; deviceToken: string | null }
+  | { ok: false; message: string };
+
+/** POST /api/settings/two-factor/setup — the server makes the secret. */
+export async function startTwoFactorSetup(method: string): Promise<TwoFactorSetup | null> {
+  try {
+    return await apiRequest<TwoFactorSetup>('/api/settings/two-factor/setup', {
+      method: 'POST',
+      body: JSON.stringify({ method }),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** POST /api/settings/two-factor — on only when the server accepts the code. */
+export async function enableTwoFactorRemote(method: string, code: string): Promise<TwoFactorEnableResult> {
+  try {
+    const data = await apiRequest<{ backup_codes: string[]; device_token: string | null }>(
+      '/api/settings/two-factor',
+      { method: 'POST', body: JSON.stringify({ method, code, device_name: 'Esogram app' }) }
+    );
+    return { ok: true, backupCodes: data.backup_codes ?? [], deviceToken: data.device_token ?? null };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof ApiError ? error.message : 'No connection. Try again.',
+    };
+  }
+}
+
+/** DELETE /api/settings/two-factor — needs a current code. */
+export function disableTwoFactorRemote(code: string): Promise<RemoteResult> {
+  return send('/api/settings/two-factor', {
+    method: 'DELETE',
+    body: JSON.stringify({ code }),
+  });
+}
+
+/** POST /api/settings/two-factor/backup-codes — replaces every old code. */
+export async function regenerateBackupCodesRemote(code: string): Promise<string[] | null> {
+  try {
+    const data = await apiRequest<{ backup_codes: string[] }>('/api/settings/two-factor/backup-codes', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+    return data.backup_codes ?? [];
+  } catch {
+    return null;
+  }
+}
+
+export type TwoFactorDevice = { id: string; name: string; created_at: string };
+
+/** GET /api/settings/two-factor/devices */
+export async function listTwoFactorDevices(): Promise<TwoFactorDevice[]> {
+  try {
+    const data = await apiRequest<{ devices: TwoFactorDevice[] }>('/api/settings/two-factor/devices');
+    return data.devices ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** DELETE /api/settings/two-factor/devices/:id */
+export function removeTwoFactorDeviceRemote(id: string): Promise<RemoteResult> {
+  return send(`/api/settings/two-factor/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 /** DELETE /api/settings/sessions/:id */
 export function logOutDevice(id: string): Promise<RemoteResult> {
   return send(`/api/settings/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });

@@ -20,6 +20,7 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase';
 import { loadSession } from './session';
+import { setSecureToken } from './secureTokens';
 import { setMediaAuthToken } from './media-auth';
 import {
   MOCK_COMMENTS,
@@ -35,6 +36,20 @@ import {
 import { API_BASE_URL as API_BASE, isApiConfigured } from './config';
 
 export { isApiConfigured };
+
+/**
+ * Proof that this device passed the two-factor step. The Worker asks for a
+ * code once per device, then accepts this token on every signed-in call.
+ */
+let twoFactorDeviceToken: string | null = null;
+
+export function setTwoFactorDeviceToken(token: string | null): void {
+  twoFactorDeviceToken = token;
+}
+
+export function getTwoFactorDeviceToken(): string | null {
+  return twoFactorDeviceToken;
+}
 
 /** Live case-insensitive username availability check (the Worker enforces it again on insert). */
 export async function checkUsernameAvailability(username: string): Promise<boolean> {
@@ -72,6 +87,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
         Accept: 'application/json',
         ...(init?.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : null),
         ...(token ? { Authorization: `Bearer ${token}` } : null),
+        ...(token && twoFactorDeviceToken ? { 'x-2fa-device': twoFactorDeviceToken } : null),
         ...init?.headers,
       },
     });
@@ -193,6 +209,22 @@ export async function signInWithFacebookAccessToken(
   } catch (err) {
     throw firebaseError(err);
   }
+}
+
+/**
+ * Sends the 6-digit code (or a spare code) after a Firebase sign-in.
+ * Stores the returned device token, so the next calls are accepted.
+ */
+export async function verifyLoginTwoFactor(code: string): Promise<void> {
+  const data = await apiRequest<{ token: string; used_backup_code: boolean }>(
+    '/api/auth/two-factor',
+    { method: 'POST', body: JSON.stringify({ code, device_name: 'Esogram app' }) },
+    20000,
+    true
+  );
+  if (!data?.token) throw new ApiError('The server did not trust this device', 502, 'no_device_token');
+  setTwoFactorDeviceToken(data.token);
+  await setSecureToken('twoFactorDevice', data.token);
 }
 
 /** Signs in with email and password, then loads the profile from the Worker. */
