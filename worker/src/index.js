@@ -1282,7 +1282,7 @@ async function createPost(request, env) {
     throw new HttpError(400, 'invalid_media', 'Upload your post media before publishing');
   }
   const mediaType = body.media_type === 'video' ? 'video' : 'image';
-  // A video needs the still frame the feed shows before playback starts.
+  // Scan the full video and its poster before allowing the post into any feed.
   const posterKey = String(body.poster_key ?? '');
   if (posterKey) {
     if (!posterKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(posterKey))) {
@@ -1291,6 +1291,11 @@ async function createPost(request, env) {
   } else if (mediaType === 'video') {
     throw new HttpError(400, 'missing_poster', 'A video post needs a poster frame');
   }
+  const id = crypto.randomUUID();
+  const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
+  if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
+  const moderation = combineModerationResults(scans);
+  const moderationStatus = moderation.decision === 'review' ? 'review' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
   const audio = mediaType === 'video' && body.audio && typeof body.audio === 'object' ? body.audio : null;
   const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
   const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
@@ -1302,10 +1307,9 @@ async function createPost(request, env) {
       if (artwork.protocol === 'https:') audioArtworkUrl = artwork.toString().slice(0, 2048);
     } catch { /* Ignore malformed artwork URLs; the soundtrack itself remains usable. */ }
   }
-  const id = crypto.randomUUID();
   await run(
     env,
-    'INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url, created_at, moderation_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
     id,
     user.id,
     imageKey,
@@ -1317,8 +1321,11 @@ async function createPost(request, env) {
     audioTitle,
     audioArtist,
     audioArtworkUrl,
-    now()
+    now(),
+    moderationStatus
   );
+  const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
+  if (moderationStatus !== 'approved') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
   return json(await postPayload(request, env, id, user.id), 201);
 }
 
@@ -1476,15 +1483,22 @@ async function createStory(request, env) {
   }
   const id = crypto.randomUUID();
   const createdAt = now();
+  const object = await env.FILES.get(mediaKey);
+  const mimeType = object?.httpMetadata?.contentType || 'image/jpeg';
+  const moderation = await inspectR2Media(env, mediaKey, mimeType);
+  const moderationStatus = moderation.decision === 'review' ? 'review' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
   await run(
     env,
-    'INSERT INTO stories (id, user_id, media_key, created_at, expires_at) VALUES (?,?,?,?,?)',
+    'INSERT INTO stories (id, user_id, media_key, created_at, expires_at, moderation_status) VALUES (?,?,?,?,?,?)',
     id,
     user.id,
     mediaKey,
     createdAt,
-    new Date(Date.now() + 86_400_000).toISOString()
+    new Date(Date.now() + 86_400_000).toISOString(),
+    moderationStatus
   );
+  const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'story', contentId: id, mediaKey, previewKey: mediaKey, mediaType: mimeType.startsWith('video/') ? 'video' : 'image', result: moderation });
+  if (moderationStatus !== 'approved') return json({ id, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
   return json({ id, media_key: mediaKey, created_at: createdAt }, 201);
 }
 
@@ -2368,6 +2382,12 @@ const ROUTES = [
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
   ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
   ['GET', /^\/api\/moderation\/overview$/, moderationOverview],
+  ['GET', /^\/api\/moderation\/ai\/status$/, moderationAiStatus],
+  ['GET', /^\/api\/moderation\/ai\/appeals$/, moderationAiAppeals],
+  ['GET', /^\/api\/moderation\/ai$/, moderationAiQueue],
+  ['GET', /^\/api\/moderation\/ai\/(?<id>[^/]+)\/media$/, moderationAiMedia],
+  ['PATCH', /^\/api\/moderation\/ai\/(?<id>[^/]+)$/, reviewAiModerationItem],
+  ['POST', /^\/api\/moderation\/ai\/(?<id>[^/]+)\/appeal$/, createAiModerationAppeal],
   ['GET', /^\/api\/moderation\/reports$/, moderationReports],
   ['POST', /^\/api\/reports$/, createPlatformReport],
   ['PATCH', /^\/api\/moderation\/reports\/(?<id>[^/]+)$/, updatePlatformReport],
