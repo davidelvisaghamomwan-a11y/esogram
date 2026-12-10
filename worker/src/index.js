@@ -2089,6 +2089,38 @@ async function deleteLiveHistory(request, env, params) {
 /* Router                                                                     */
 /* -------------------------------------------------------------------------- */
 
+async function getLiveSettings(request, env) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM live_settings WHERE owner_id = ?', user.id);
+  return json({ settings: {
+    allow_gifts: row?.allow_gifts !== 0,
+    allow_hearts: row?.allow_hearts !== 0,
+    allow_comments: row?.allow_comments !== 0,
+    allow_guests: row?.allow_guests !== 0,
+    guest_approval_required: row?.guest_approval_required !== 0,
+    save_replay_by_default: row?.save_replay_by_default !== 0,
+    show_gift_banner: row?.show_gift_banner !== 0,
+    heart_sound: row?.heart_sound === 1,
+    auto_delete_replay_days: Number(row?.auto_delete_replay_days ?? 7),
+  } });
+}
+
+async function updateLiveSettings(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const existing = await one(env, 'SELECT * FROM live_settings WHERE owner_id = ?', user.id) ?? {};
+  const allowed = ['allow_gifts', 'allow_hearts', 'allow_comments', 'allow_guests', 'guest_approval_required', 'save_replay_by_default', 'show_gift_banner', 'heart_sound'];
+  const values = {};
+  for (const key of allowed) values[key] = body[key] === undefined ? Number(existing[key] ?? 1) : body[key] ? 1 : 0;
+  await run(env, `INSERT OR REPLACE INTO live_settings
+    (owner_id, allow_gifts, allow_hearts, allow_comments, allow_guests, guest_approval_required, save_replay_by_default, show_gift_banner, heart_sound, auto_delete_replay_days, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    user.id, values.allow_gifts, values.allow_hearts, values.allow_comments, values.allow_guests,
+    values.guest_approval_required, values.save_replay_by_default, values.show_gift_banner,
+    values.heart_sound, Number(existing.auto_delete_replay_days ?? 7), now());
+  return getLiveSettings(request, env);
+}
+
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
   ['GET', /^\/api\/live$/, listLiveSessions],
