@@ -4361,6 +4361,8 @@ async function deleteFollowRequest(request, env, params) {
 
 /** POST /api/follow/accept with `{ username }` in the body. */
 async function acceptFollowByBody(request, env) {
+  // Auth first: an anonymous caller must get 401, not a validation error.
+  await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const key = String(body.username ?? body.id ?? '').trim();
   if (!key) throw new HttpError(400, 'username_required', 'Say which request to accept');
