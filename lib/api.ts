@@ -891,3 +891,15 @@ export async function reportLive(id: string, reason: 'spam' | 'harassment' | 'nu
     body: JSON.stringify({ reason, details }),
   });
 }
+
+export async function fetchLiveInvites(id: string): Promise<LiveGuestInvite[]> {
+  const result = await apiRequest<{ invites: LiveGuestInvite[] }>(`/api/live/${encodeURIComponent(id)}/invites`);
+  return result.invites ?? [];
+}
+
+export async function fetchLiveBlockedUsers(id: string): Promise<Array<{ user_id: string; username: string; avatar_url: string | null; created_at: string }>> {
+  const result = await apiRequest<{ blocked: Array<{ user_id: string; username: string; avatar_url: string | null; created_at: string }> }>(
+    `/api/live/${encodeURIComponent(id)}/moderation/blocked`,
+  );
+  return result.blocked ?? [];
+}
