@@ -132,7 +132,28 @@ jobs:
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
           test -n "$APKSIGNER" || { echo "::error::Android apksigner was not found"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/esogram-apk-signature.txt
-          grep -q "Signer #1 certificate SHA-256 digest:" /tmp/esogram-apk-signature.txt
+          grep -Eq "(Signer #1|V[0-9]+ Signer): certificate SHA-256 digest:" /tmp/esogram-apk-signature.txt
+
+      - name: Verify Google Sign-In Android signing certificate
+        working-directory: android
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" > /tmp/esogram-google-cert.txt
+          ACTUAL_SHA1=$(sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' /tmp/esogram-google-cert.txt | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          EXPECTED_SHA1=$(node -e "const c=require('./../google-services.json'); const x=c.client?.find(v=>v.client_info?.android_client_info?.package_name==='com.esogram.app'); const a=x?.oauth_client?.find(v=>v.client_type===1 && v.android_info?.package_name==='com.esogram.app'); if(!a?.android_info?.certificate_hash) process.exit(2); process.stdout.write(a.android_info.certificate_hash.toLowerCase().replace(/:/g,''))")
+          if [ -z "$ACTUAL_SHA1" ] || [ -z "$EXPECTED_SHA1" ]; then
+            echo "::error::Could not determine the APK signing SHA-1 or Firebase Android OAuth certificate SHA-1."
+            cat /tmp/esogram-google-cert.txt
+            exit 1
+          fi
+          echo "APK signing SHA-1: $ACTUAL_SHA1"
+          echo "Firebase Google OAuth SHA-1: $EXPECTED_SHA1"
+          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::Google Sign-In certificate mismatch. Add the APK signing SHA-1 above to Firebase Project settings → Android app com.esogram.app and Google Cloud Android OAuth client, then download the refreshed google-services.json."
+            exit 1
+          fi
+          echo "PASS: release APK signing certificate matches the Firebase Android Google OAuth client."
 
       - name: Verify APK identity, version and production endpoints
         working-directory: android
