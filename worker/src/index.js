@@ -97,6 +97,7 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_live_invites_guest ON live_guest_invites (guest_id, status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_reports (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, reporter_id TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_wallets (user_id TEXT PRIMARY KEY, coin_balance INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS live_settings (owner_id TEXT PRIMARY KEY, allow_gifts INTEGER NOT NULL DEFAULT 1, allow_hearts INTEGER NOT NULL DEFAULT 1, allow_comments INTEGER NOT NULL DEFAULT 1, allow_guests INTEGER NOT NULL DEFAULT 1, guest_approval_required INTEGER NOT NULL DEFAULT 1, save_replay_by_default INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_gifts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, sender_id TEXT NOT NULL, gift_id TEXT NOT NULL, gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_gifts_live ON live_gifts (live_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_replays (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, video_url TEXT NOT NULL, thumbnail_url TEXT, duration_seconds INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, expires_at TEXT)`,
@@ -1787,6 +1788,8 @@ async function addLiveComment(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.text ?? '').trim().slice(0, 500);
   if (!text) throw new HttpError(400, 'empty_comment', 'Write a comment before sending');
+  const settings = await one(env, 'SELECT allow_comments FROM live_settings WHERE owner_id = ?', live.owner_id);
+  if (settings?.allow_comments === 0) throw new HttpError(403, 'comments_disabled', 'Comments are disabled for this Live');
   if (await one(env, 'SELECT user_id FROM live_mutes WHERE live_id = ? AND user_id = ?', live.id, user.id)) {
     throw new HttpError(403, 'live_muted', 'You are muted in this live');
   }
@@ -1870,6 +1873,8 @@ async function getLiveHeartStats(request, env, params) {
 async function sendLiveHeart(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
   if (await one(env, 'SELECT user_id FROM live_blocks WHERE live_id = ? AND user_id = ?', live.id, user.id)) throw new HttpError(403, 'live_blocked', 'You cannot interact with this live');
+  const settings = await one(env, 'SELECT allow_hearts FROM live_settings WHERE owner_id = ?', live.owner_id);
+  if (settings?.allow_hearts === 0) throw new HttpError(403, 'hearts_disabled', 'Hearts are disabled for this Live');
   await run(env, 'INSERT INTO live_hearts (id, live_id, user_id, created_at) VALUES (?, ?, ?, ?)', crypto.randomUUID(), live.id, user.id, now());
   const total = await one(env, 'SELECT COUNT(*) AS count FROM live_hearts WHERE live_id = ?', live.id);
   return json({ total_hearts: Number(total?.count ?? 0) }, 201);
@@ -1877,6 +1882,8 @@ async function sendLiveHeart(request, env, params) {
 
 async function sendLiveGift(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
+  const settings = await one(env, 'SELECT allow_gifts FROM live_settings WHERE owner_id = ?', live.owner_id);
+  if (settings?.allow_gifts === 0) throw new HttpError(403, 'gifts_disabled', 'Gifts are disabled for this Live');
   const body = await request.json().catch(() => ({}));
   const catalog = { rose: ['Rose', '🌹', 10], heart: ['Heart', '💖', 20], star: ['Star', '⭐', 50], crown: ['Crown', '👑', 500] };
   const gift = catalog[String(body.gift_id ?? '')];
@@ -2070,6 +2077,8 @@ async function deleteLiveHistory(request, env, params) {
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
   ['GET', /^\/api\/live$/, listLiveSessions],
+  ['GET', /^\\/api\\/live\\/settings$/, getLiveSettings],
+  ['PATCH', /^\\/api\\/live\\/settings$/, updateLiveSettings],
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
