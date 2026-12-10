@@ -13,16 +13,12 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { DEMO_ME, DEMO_USERS } from '@/lib/profileData';
 import {
-  SEED_DELETED_POSTS,
-  SEED_DEVICES,
   STORAGE_CATEGORIES,
   type DeletedPost,
   type SettingsDevice,
 } from '@/lib/settingsData';
 import {
-  SEED_TRUSTED_DEVICES,
   type DownloadQuality,
   type TrustedDevice,
 } from '@/lib/mockAccount';
@@ -59,7 +55,6 @@ export type SettingsData = {
   allowRemixes: boolean;
   allowStorySharing: boolean;
   hideLikeCounts: boolean;
-  /** Let Instagram suggest this account to people with similar interests. */
   suggestAccount: boolean;
   commentsFrom: Audience;
   hideOffensiveComments: boolean;
@@ -75,19 +70,15 @@ export type SettingsData = {
   dataSaver: boolean;
   autoPlay: boolean;
   downloadQuality: DownloadQuality;
-  /** ISO time of the last data-download request, or null. */
   downloadRequestedAt: string | null;
   accountType: AccountKind;
   twoFactor: boolean;
   twoFactorMethod: TwoFactorMethod | null;
-  /** Eight one-time codes, made on the 2FA screen. Never sent to the server. */
   backupCodes: string[];
-  /** Devices that skip the 2FA step. Removing one asks again next login. */
   trustedDevices: TrustedDevice[];
   biometric: boolean;
   savedLogin: boolean;
   emails: EmailPreferences;
-  /** Minutes; 0 means no daily limit. */
   dailyLimit: number;
   dailyReminder: boolean;
   closeFriends: string[];
@@ -120,20 +111,16 @@ type SettingsState = SettingsData & {
   reset: () => void;
 };
 
-const STORAGE_KEY = 'instaclone.settings.v1';
+const STORAGE_KEY = 'esogram.settings.v2';
 
 const CACHE_BYTES = STORAGE_CATEGORIES.find((item) => item.key === 'cache')?.bytes ?? 74_000_000;
 
 function defaults(): SettingsData {
-  const me = DEMO_USERS[DEMO_ME];
   return {
-    // Who can see your content.
-    privateAccount: me?.isPrivate ?? false,
+    privateAccount: false,
     hideStoryFrom: [],
-    closeFriends: ['lina_bakes', 'maya.films'],
-    restricted: ['sam_surfs'],
-
-    // How others interact with you.
+    closeFriends: [],
+    restricted: [],
     activityStatus: true,
     readReceipts: true,
     commentsFrom: 'everyone',
@@ -149,8 +136,6 @@ function defaults(): SettingsData {
     allowStorySharing: true,
     hideLikeCounts: false,
     suggestAccount: true,
-
-    // App and media.
     theme: 'system',
     language: 'en',
     dataSaver: false,
@@ -158,51 +143,28 @@ function defaults(): SettingsData {
     downloadQuality: 'high',
     downloadRequestedAt: null,
     cacheBytes: CACHE_BYTES,
-
-    // Account.
     accountType: 'personal',
     twoFactor: false,
     twoFactorMethod: null,
     backupCodes: [],
-    trustedDevices: SEED_TRUSTED_DEVICES.map((device) => ({ ...device })),
+    trustedDevices: [],
     biometric: false,
     savedLogin: true,
     emails: { security: true, updates: true, tips: false },
     dailyLimit: 0,
     dailyReminder: true,
-    lastPasswordChange: new Date(Date.now() - 86 * 24 * 60 * 60 * 1000).toISOString(),
-    devices: SEED_DEVICES.map((device) => ({ ...device })),
-    deletedPosts: SEED_DELETED_POSTS.map((post) => ({ ...post })),
-    personal: {
-      name: me?.displayName ?? 'Alex Rivera',
-      email: 'alex.rivera@example.com',
-      phone: '+351 912 345 678',
-      birthday: '1994-05-12',
-    },
+    lastPasswordChange: '',
+    devices: [],
+    deletedPosts: [],
+    personal: { name: '', email: '', phone: '', birthday: '' },
   };
 }
 
-/* -------------------------------------------------------------------------- */
-/* Persistence                                                                */
-/* -------------------------------------------------------------------------- */
-
 function persistedFields(state: SettingsState): SettingsData {
   const {
-    status,
-    hydrate,
-    updateSetting,
-    updatePersonal,
-    toggleInList,
-    addKeyword,
-    removeKeyword,
-    removeDevice,
-    logoutOtherDevices,
-    setBackupCodes,
-    removeTrustedDevice,
-    restoreDeleted,
-    deleteForever,
-    clearCache,
-    reset,
+    status, hydrate, updateSetting, updatePersonal, toggleInList, addKeyword,
+    removeKeyword, removeDevice, logoutOtherDevices, setBackupCodes,
+    removeTrustedDevice, restoreDeleted, deleteForever, clearCache, reset,
     ...data
   } = state;
   return data;
@@ -211,10 +173,6 @@ function persistedFields(state: SettingsState): SettingsData {
 const canPersist = typeof window !== 'undefined';
 let hydrated = false;
 
-/**
- * Only primitive keys come from the server. Lists, devices and the deleted
- * posts stay local until the Worker returns their own endpoints.
- */
 function mergeRemote(base: SettingsData, remote: Record<string, unknown>): SettingsData {
   const next: SettingsData = { ...base };
   const target = next as Record<string, unknown>;
@@ -222,9 +180,7 @@ function mergeRemote(base: SettingsData, remote: Record<string, unknown>): Setti
     const value = remote[key];
     if (value === undefined || value === null || Array.isArray(value)) continue;
     const current = target[key];
-    if (typeof value === typeof current && typeof value !== 'object') {
-      target[key] = value;
-    }
+    if (typeof value === typeof current && typeof value !== 'object') target[key] = value;
   }
   if (remote.emails && typeof remote.emails === 'object') {
     next.emails = { ...base.emails, ...(remote.emails as Partial<EmailPreferences>) };
@@ -247,7 +203,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) saved = JSON.parse(raw) as Partial<SettingsData>;
     } catch {
-      // A corrupt blob starts from the seeds.
+      // A corrupt blob starts from clean defaults.
     }
 
     let data: SettingsData = {
@@ -255,29 +211,18 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       ...saved,
       emails: { ...seeded.emails, ...(saved.emails ?? {}) },
       personal: { ...seeded.personal, ...(saved.personal ?? {}) },
-      // A saved device from an older build has no client or IP: fill the gaps
-      // from the seed with the same id, so Login activity never shows
-      // "undefined".
-      devices: (Array.isArray(saved.devices) ? saved.devices : seeded.devices).map((device) => ({
-        ...SEED_DEVICES.find((seed) => seed.id === device.id),
-        ...device,
-      })),
+      devices: Array.isArray(saved.devices) ? saved.devices : seeded.devices,
       deletedPosts: Array.isArray(saved.deletedPosts) ? saved.deletedPosts : seeded.deletedPosts,
       closeFriends: Array.isArray(saved.closeFriends) ? saved.closeFriends : seeded.closeFriends,
       hideStoryFrom: Array.isArray(saved.hideStoryFrom) ? saved.hideStoryFrom : seeded.hideStoryFrom,
       restricted: Array.isArray(saved.restricted) ? saved.restricted : seeded.restricted,
-      commentKeywords: Array.isArray(saved.commentKeywords)
-        ? saved.commentKeywords
-        : seeded.commentKeywords,
+      commentKeywords: Array.isArray(saved.commentKeywords) ? saved.commentKeywords : seeded.commentKeywords,
       backupCodes: Array.isArray(saved.backupCodes) ? saved.backupCodes : seeded.backupCodes,
-      trustedDevices: Array.isArray(saved.trustedDevices)
-        ? saved.trustedDevices
-        : seeded.trustedDevices,
+      trustedDevices: Array.isArray(saved.trustedDevices) ? saved.trustedDevices : seeded.trustedDevices,
     };
 
     const remote = await loadRemoteSettings();
     if (remote) data = mergeRemote(data, remote);
-
     set({ ...data, status: 'ready' });
     hydrated = true;
   },
@@ -295,10 +240,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     for (const [field, value] of Object.entries(patch)) {
       if (typeof value === 'string') void saveAccountField(field, value).catch(() => {});
     }
-    // The profile name is the same field: keep the two stores in step.
-    if (patch.name && useProfileStore.getState().users[useProfileStore.getState().me]) {
-      useProfileStore.getState().updateUser({ displayName: patch.name });
-    }
+    const profile = useProfileStore.getState();
+    if (patch.name && profile.users[profile.me]) profile.updateUser({ displayName: patch.name });
   },
 
   toggleInList: (key, username) => {
@@ -354,7 +297,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   restoreDeleted: (id) => {
     const post = get().deletedPosts.find((item) => item.id === id);
     if (!post) return;
-    // The post returns to the profile grid as a normal post.
     useProfileStore.getState().addPost(post.image, post.caption);
     set({ deletedPosts: get().deletedPosts.filter((item) => item.id !== id) });
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
@@ -384,5 +326,4 @@ if (canPersist) {
   });
 }
 
-/** Read-only helper for code that is not a component. */
 export const settingsStore = useSettingsStore;

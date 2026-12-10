@@ -12,19 +12,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import {
-  DEMO_ACTIVITY,
-  DEMO_ARCHIVE_POSTS,
-  DEMO_ARCHIVE_STORIES,
-  DEMO_BLOCKED,
-  DEMO_COLLECTIONS,
-  DEMO_COMMENTS,
-  DEMO_FOLLOWING,
-  DEMO_HIGHLIGHTS,
-  DEMO_ME,
-  DEMO_POSTS,
-  DEMO_REELS,
-  DEMO_SAVED_POST_IDS,
-  DEMO_USERS,
   type ActivityItem,
   type ArchivePost,
   type ArchiveStory,
@@ -74,6 +61,7 @@ export type ProfileState = {
   /** PUT /users/me/avatar — photo chosen in the picker. */
   updateAvatar: (uri: string) => void;
   replaceMe: (username: string) => void;
+  setAuthenticatedProfile: (profile: { id: string; username: string; displayName: string; avatar: string; bio: string; website: string | null; isVerified?: boolean }) => void;
   /** PUT /users/me { username }: moves every row that carries the handle. */
   renameMe: (nextUsername: string) => boolean;
   toggleFollow: (username: string) => void;
@@ -148,20 +136,20 @@ export type ProfileState = {
 /** The state the store starts from; `reset` and the persist fallback use it. */
 export function initialState() {
   return {
-    me: DEMO_ME,
-    users: DEMO_USERS,
-    following: DEMO_FOLLOWING,
-    posts: DEMO_POSTS,
-    reels: DEMO_REELS,
-    highlights: DEMO_HIGHLIGHTS,
-    comments: DEMO_COMMENTS,
-    likedPosts: { '123': true } as Record<string, boolean>,
-    savedPostIds: DEMO_SAVED_POST_IDS,
-    collections: DEMO_COLLECTIONS,
-    archivePosts: DEMO_ARCHIVE_POSTS,
-    archiveStories: DEMO_ARCHIVE_STORIES,
-    blocked: DEMO_BLOCKED,
-    activity: DEMO_ACTIVITY,
+    me: '',
+    users: {} as Record<string, ProfileUser>,
+    following: {} as Record<string, string[]>,
+    posts: [] as ProfilePost[],
+    reels: [] as ProfileReel[],
+    highlights: [] as Highlight[],
+    comments: {} as Record<string, PostComment[]>,
+    likedPosts: {} as Record<string, boolean>,
+    savedPostIds: [] as string[],
+    collections: [] as SavedCollection[],
+    archivePosts: [] as ArchivePost[],
+    archiveStories: [] as ArchiveStory[],
+    blocked: [] as string[],
+    activity: [] as ActivityItem[],
     notifications: { likes: true, comments: true, follows: true, messages: false },
     linkClicks: {} as Record<string, number>,
     likedStories: {} as Record<string, boolean>,
@@ -218,6 +206,37 @@ export const useProfileStore = create<ProfileState>()(
         set((state) =>
           state.users[username] ? { me: username } : {}
         ),
+
+      /** Bind profile state to the authenticated server identity. */
+      setAuthenticatedProfile: (profile) => {
+        const username = profile.username.trim().toLowerCase();
+        if (!username) return;
+        const current = get();
+        const switched = Boolean(current.me && current.me !== username);
+        const user: ProfileUser = {
+          id: profile.id,
+          username,
+          displayName: profile.displayName || username,
+          avatar: profile.avatar || '',
+          bio: profile.bio || '',
+          website: profile.website ?? null,
+          pronouns: '',
+          gender: '',
+          isPrivate: false,
+          isVerified: Boolean(profile.isVerified),
+          links: switched ? [] : (current.users[username]?.links ?? []),
+        };
+        set({
+          me: username,
+          users: { ...(switched ? {} : current.users), [username]: user },
+          ...(switched ? {
+            following: {}, posts: [], reels: [], highlights: [], comments: {},
+            likedPosts: {}, savedPostIds: [], collections: [], archivePosts: [],
+            archiveStories: [], blocked: [], activity: [], linkClicks: {},
+            likedStories: {}, likedReels: {},
+          } : {}),
+        });
+      },
 
       renameMe: (nextUsername) => {
         const next = nextUsername.trim().toLowerCase();
@@ -653,7 +672,8 @@ export const useProfileStore = create<ProfileState>()(
 /* AsyncStorage persistence                                                   */
 /* -------------------------------------------------------------------------- */
 
-const STORAGE_KEY = 'instaclone.profile.v1';
+const STORAGE_KEY = 'esogram.profile.v2';
+const LEGACY_DEMO_STORAGE_KEY = 'instaclone.profile.v1';
 
 /**
  * The data fields, without the actions. Zustand's `persist` middleware is not
@@ -664,7 +684,7 @@ const STORAGE_KEY = 'instaclone.profile.v1';
  */
 function persistedFields(state: ProfileState): Record<string, unknown> {
   const {
-    updateUser, updateAvatar, replaceMe, renameMe, toggleFollow, removeFollower, toggleSave,
+    updateUser, updateAvatar, replaceMe, setAuthenticatedProfile, renameMe, toggleFollow, removeFollower, toggleSave,
     toggleLikePost, toggleLikeReel, toggleLikeStory, addComment, addPost, addReel,
     addLink, updateLink, deleteLink, removeLink, toggleLinkVisible, trackLinkClick, addHighlight,
     renameHighlight, deleteHighlight, restoreArchivePost, deleteArchivePost, blockUser, unblock, removeTagFromPost, addCollection, addToCollection, removeFromCollection, renameCollection, deleteCollection,
@@ -679,31 +699,16 @@ let hydrated = false;
 
 async function hydrate() {
   try {
+    // Remove the old seeded demo snapshot once; never import it into Esogram.
+    await AsyncStorage.removeItem(LEGACY_DEMO_STORAGE_KEY);
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ProfileState>;
-      // Older saves have no `views`; fill it from the demo reel with the same id.
-      const reels = Array.isArray(saved.reels)
-        ? saved.reels.map((reel) => {
-            const demo = DEMO_REELS.find((item) => item.id === reel.id);
-            return {
-              ...reel,
-              views: typeof reel.views === 'number' ? reel.views : demo?.views ?? reel.likes,
-              // Older saves predate video, effects and timestamps: recover them
-              // from the seeded reel with the same id.
-              video: reel.video ?? demo?.video,
-              effects: reel.effects ?? demo?.effects,
-              createdAt: reel.createdAt ?? demo?.createdAt,
-              shares: reel.shares ?? demo?.shares,
-              location: reel.location ?? demo?.location,
-            };
-          })
-        : undefined;
-      // Only data fields are in storage; the actions stay from this bundle.
-      useProfileStore.setState((state) => ({ ...state, ...saved, ...(reels ? { reels } : {}) }));
+      useProfileStore.setState((state) => ({ ...state, ...saved }));
     }
   } catch {
-    // A corrupt or missing value starts from the demo data.
+    await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    useProfileStore.setState(initialState());
   } finally {
     hydrated = true;
   }

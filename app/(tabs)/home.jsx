@@ -70,6 +70,8 @@ const Home = () => {
   // Blocked accounts never appear in the feed. The list is live, so a block
   // from a profile removes that author's posts at once, without a reload.
   const blockedUsers = useProfileStore((state) => state.blocked);
+  const setAuthenticatedProfile = useProfileStore((state) => state.setAuthenticatedProfile);
+  const resetProfile = useProfileStore((state) => state.reset);
   // Muted posts leave the feed; muted stories leave the ring. The switches are
   // independent, so a person can be muted for stories only.
   const mutedAccounts = useBlockMuteStore((state) => state.muted);
@@ -211,13 +213,26 @@ const Home = () => {
     let alive = true;
     fetchSessionUser()
       .then((user) => {
-        if (alive) setMyId(user?.id ?? null);
+        if (!alive) return;
+        setMyId(user?.id ?? null);
+        if (user) {
+          setAuthenticatedProfile({
+            id: user.id,
+            username: user.username,
+            displayName: user.displayName,
+            avatar: typeof user.avatar === 'string' ? user.avatar : '',
+            bio: user.bio,
+            website: user.website,
+          });
+        } else {
+          resetProfile();
+        }
       })
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, []);
+  }, [resetProfile, setAuthenticatedProfile]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
