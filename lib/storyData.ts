@@ -2,10 +2,6 @@
  * Story types and editor options. Production story content comes only from
  * authenticated user-created stories and the Worker API; no demo stories are seeded.
  */
- * Story kinds: photo, video, boomerang, text.
- * Sticker types: poll, quiz, question, slider, mention, location, hashtag,
- * link, music, countdown, gif.
- */
 
 export type StoryKind = 'photo' | 'video' | 'boomerang' | 'text';
 
