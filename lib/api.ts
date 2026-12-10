@@ -753,3 +753,120 @@ export async function joinLiveSession(id: string): Promise<{ joined: boolean; vi
 export async function leaveLiveSession(id: string): Promise<{ left: boolean; viewer_count: number }> {
   return apiRequest(`/api/live/${encodeURIComponent(id)}/leave`, { method: 'POST', body: '{}' });
 }
+
+
+export type LiveGiftLeaderboardEntry = {
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  gifts_count: number;
+  coins_sent: number;
+};
+
+export type LiveGuestInvite = {
+  id: string;
+  live_id: string;
+  host_id: string;
+  guest_id: string;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled' | 'left';
+  created_at: string;
+};
+
+export type LiveReplay = {
+  id: string;
+  live_id: string;
+  title: string;
+  video_url: string;
+  thumbnail_url: string | null;
+  duration_seconds: number;
+  created_at: string;
+  expires_at: string | null;
+};
+
+export type LiveHistoryEntry = {
+  id: string;
+  live_id: string;
+  title: string;
+  duration_seconds: number;
+  viewers_count: number;
+  peak_viewers: number;
+  comments_count: number;
+  gifts_count: number;
+  gifts_coins: number;
+  created_at: string;
+  replay_url: string | null;
+};
+
+export async function sendLiveHeart(id: string): Promise<{ total_hearts: number }> {
+  return apiRequest(`/api/live/${encodeURIComponent(id)}/hearts`, { method: 'POST', body: '{}' });
+}
+
+export async function sendLiveGift(id: string, giftId: string): Promise<{ gift: LiveGift; wallet_balance: number }> {
+  return apiRequest(`/api/live/${encodeURIComponent(id)}/gifts`, {
+    method: 'POST',
+    body: JSON.stringify({ gift_id: giftId }),
+  });
+}
+
+export async function fetchLiveGiftLeaderboard(id: string): Promise<LiveGiftLeaderboardEntry[]> {
+  const result = await apiRequest<{ leaderboard: LiveGiftLeaderboardEntry[] }>(
+    `/api/live/${encodeURIComponent(id)}/gifts/leaderboard`,
+  );
+  return result.leaderboard ?? [];
+}
+
+export async function moderateLiveUser(
+  id: string,
+  action: 'block' | 'unblock' | 'mute' | 'unmute' | 'make_moderator' | 'remove_moderator' | 'pin_comment' | 'unpin_comment' | 'delete_comment',
+  targetUserId?: string,
+  commentId?: string,
+): Promise<{ success: boolean }> {
+  return apiRequest(`/api/live/${encodeURIComponent(id)}/moderation`, {
+    method: 'POST',
+    body: JSON.stringify({ action, target_user_id: targetUserId, comment_id: commentId }),
+  });
+}
+
+export async function inviteLiveGuest(id: string, userId: string): Promise<LiveGuestInvite> {
+  const result = await apiRequest<{ invite: LiveGuestInvite }>(
+    `/api/live/${encodeURIComponent(id)}/invites`,
+    { method: 'POST', body: JSON.stringify({ user_id: userId }) },
+  );
+  return result.invite;
+}
+
+export async function respondToLiveGuestInvite(
+  id: string,
+  inviteId: string,
+  response: 'accept' | 'decline' | 'cancel' | 'leave',
+): Promise<LiveGuestInvite> {
+  const result = await apiRequest<{ invite: LiveGuestInvite }>(
+    `/api/live/${encodeURIComponent(id)}/invites/${encodeURIComponent(inviteId)}`,
+    { method: 'POST', body: JSON.stringify({ response }) },
+  );
+  return result.invite;
+}
+
+export async function fetchLiveReplay(id: string): Promise<LiveReplay | null> {
+  const result = await apiRequest<{ replay: LiveReplay | null }>(
+    `/api/live/${encodeURIComponent(id)}/replay`,
+  );
+  return result.replay;
+}
+
+export async function saveLiveReplay(id: string): Promise<LiveReplay> {
+  const result = await apiRequest<{ replay: LiveReplay }>(
+    `/api/live/${encodeURIComponent(id)}/replay`,
+    { method: 'POST', body: '{}' },
+  );
+  return result.replay;
+}
+
+export async function fetchLiveHistory(): Promise<LiveHistoryEntry[]> {
+  const result = await apiRequest<{ history: LiveHistoryEntry[] }>('/api/live/history');
+  return result.history ?? [];
+}
+
+export async function deleteLiveHistory(id: string): Promise<void> {
+  await apiRequest(`/api/live/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
