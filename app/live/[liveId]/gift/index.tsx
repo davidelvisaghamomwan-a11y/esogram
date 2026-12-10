@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { sendLiveGift } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
+import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 
 const GIFTS = [
   { id: 'rose', name: 'Rose', emoji: '🌹', coins: 10 },
@@ -25,7 +26,8 @@ export default function LiveGiftPicker() {
     setSending(giftId);
     setNotice('');
     try {
-      await sendLiveGift(liveId, giftId);
+      const result = await sendLiveGift(liveId, giftId);
+      useLiveUpgradeStore.getState().addGift(result.gift);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setNotice(`Sent ${name}!`);
     } catch (error) {
