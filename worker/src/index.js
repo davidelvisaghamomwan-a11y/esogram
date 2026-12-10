@@ -1994,7 +1994,11 @@ async function saveLiveReplay(request, env, params) {
 }
 
 async function getLiveReplay(request, env, params) {
-  await requireUser(request, env);
+  const user = await requireUser(request, env);
+  const live = await one(env, 'SELECT owner_id FROM live_sessions WHERE id = ?', params.id);
+  if (!live || (live.owner_id !== user.id && !(await canViewPrivateAccount(env, live.owner_id, user.id)))) {
+    throw new HttpError(404, 'not_found', 'No live replay found');
+  }
   const replay = await one(env, 'SELECT * FROM live_replays WHERE live_id = ?', params.id);
   if (!replay || (replay.expires_at && new Date(replay.expires_at).getTime() <= Date.now())) return json({ replay: null });
   return json({ replay: { id: replay.id, live_id: replay.live_id, title: replay.title, video_url: replay.video_url, thumbnail_url: replay.thumbnail_url, duration_seconds: replay.duration_seconds, created_at: replay.created_at, expires_at: replay.expires_at } });
@@ -2008,6 +2012,12 @@ async function getLiveHistory(request, env) {
 
 async function deleteLiveHistory(request, env, params) {
   const user = await requireUser(request, env);
+  const replay = await one(env, 'SELECT r.video_url FROM live_replays r JOIN live_sessions l ON l.id = r.live_id WHERE r.live_id = ? AND l.owner_id = ?', params.id, user.id);
+  if (replay?.video_url) {
+    const match = replay.video_url.match(/cloudflarestream\\.com\\/([a-f0-9]{32})\\/manifest\\//i);
+    if (match?.[1]) await streamApi(env, `/videos/${encodeURIComponent(match[1])}`, 'DELETE');
+  }
+  await run(env, 'DELETE FROM live_replays WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   await run(env, 'DELETE FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
   return json({ deleted: true });
 }
