@@ -55,6 +55,7 @@ export default function LiveGiftPicker() {
         <Pressable onPress={() => router.push(`/live/${liveId}/gift/leaderboard`)} style={styles.link}><Text style={{ color: theme.accent, fontWeight: '700' }}>Top gifters</Text></Pressable>
       </View>
       {giftBanner ? <Animated.View style={[styles.giftBanner, {
+        backgroundColor: theme.giftSurface,
         opacity: bannerProgress,
         transform: [{ translateY: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) }, { scale: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
       }]}><Text style={styles.bannerEmoji}>{giftBanner.emoji}</Text><View style={{ flex: 1 }}><Text style={[styles.bannerTitle, { color: theme.overlayText }]}>You sent {giftBanner.name}</Text><Text style={[styles.bannerMeta, { color: theme.giftText }]}>{giftBanner.combo > 1 ? `x${giftBanner.combo} COMBO!` : 'Gift sent to the host'}</Text></View><Text style={styles.bannerSparkle}>✨</Text></Animated.View> : null}
