@@ -888,6 +888,15 @@ export async function saveLiveReplay(id: string): Promise<LiveReplay> {
   return result.replay;
 }
 
+export type CreatorInsights = {
+  period: '30d'; since: string;
+  metrics: { followers: number; posts: number; likes: number; comments: number; live_sessions: number; live_viewers: number; gifts: number; gift_coins: number };
+  recent_lives: Array<{ id: string; title: string; duration_seconds: number; viewers_count: number; peak_viewers: number; comments_count: number; gifts_count: number; gifts_coins: number; created_at: string }>;
+};
+export async function fetchCreatorInsights(): Promise<CreatorInsights> {
+  return apiRequest<CreatorInsights>('/api/creator/insights');
+}
+
 export async function fetchLiveHistory(): Promise<LiveHistoryEntry[]> {
   const result = await apiRequest<{ history: LiveHistoryEntry[] }>('/api/live/history');
   return result.history ?? [];
