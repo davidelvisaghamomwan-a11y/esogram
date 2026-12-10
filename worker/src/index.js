@@ -1219,7 +1219,7 @@ async function moderationAiQueue(request, env) {
   const where = status === 'all' ? '' : status === 'pending' ? "WHERE i.status IN ('review','blocked')" : 'WHERE i.status = ?';
   const sql = 'SELECT i.*,u.username,u.email,a.id AS appeal_id,a.reason AS appeal_reason,a.status AS appeal_status ' +
     'FROM ai_moderation_items i JOIN users u ON u.id=i.user_id LEFT JOIN ai_moderation_appeals a ON a.item_id=i.id ' +
-    where + ' ORDER BY CASE i.status WHEN \\'blocked\\' THEN 0 WHEN \\'review\\' THEN 1 ELSE 2 END, i.created_at DESC LIMIT 200';
+    where + ' ORDER BY i.score DESC, i.created_at DESC LIMIT 200';
   return json({ items: await all(env, sql, ...(status === 'all' || status === 'pending' ? [] : [status])) });
 }
 
