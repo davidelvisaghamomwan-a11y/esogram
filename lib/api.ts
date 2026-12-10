@@ -785,6 +785,7 @@ export type LiveReplay = {
   duration_seconds: number;
   created_at: string;
   expires_at: string | null;
+  comments: Array<{ id: string; username: string; avatar_url: string | null; text: string; timestamp: number; created_at: string; is_pinned: boolean }>;
 };
 
 export type LiveHistoryEntry = {
