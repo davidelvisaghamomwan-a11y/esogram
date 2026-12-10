@@ -1165,3 +1165,25 @@ export async function createAdvertiserCheckout(adId:string) {
 export async function fetchLiveTranslationToken(liveId:string) {
   return apiRequest<{token:string;expiresIn:number;liveId:string;languageModel:string}>(`/api/live/${encodeURIComponent(liveId)}/translation-token`,{method:'POST'});
 }
+
+
+/** Translate user-generated content into the signed-in user's selected language. */
+export async function translateContent(
+  text: string,
+  targetLanguage: string,
+): Promise<{ translatedText: string; sourceLanguage: string; targetLanguage: string; cached: boolean }> {
+  return apiRequest('/api/translate', {
+    method: 'POST',
+    body: JSON.stringify({ text, targetLanguage, sourceLanguage: 'auto' }),
+  });
+}
+
+/** Request a server-side speech-to-text transcript for an uploaded voice message. */
+export async function transcribeVoiceMessage(
+  voiceId: string,
+): Promise<{ text: string; language?: string }> {
+  return apiRequest(`/api/voice/${encodeURIComponent(voiceId)}/transcribe`, {
+    method: 'POST',
+    body: '{}',
+  });
+}
