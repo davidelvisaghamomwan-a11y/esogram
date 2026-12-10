@@ -403,8 +403,8 @@ Required Worker secrets are `STRIPE_SECRET_KEY` (test-mode `sk_test_` or restric
 `rk_test_` key) and `STRIPE_WEBHOOK_SECRET` (the `whsec_` signing secret). Keep both in
 Cloudflare Worker secrets; never put them in Expo public variables, source control, or app code.
 Configure the Stripe webhook endpoint to the deployed Worker URL plus
-`/api/billing/stripe-webhook`, subscribing to `checkout.session.completed` and
-`checkout.session.async_payment_succeeded`.
+`/api/billing/stripe-webhook`, subscribing to `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, and the connected-account `account.updated` event.
 
 Creator payout onboarding is now available in Stripe test mode through these authenticated endpoints:
 
