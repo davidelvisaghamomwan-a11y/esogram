@@ -7,7 +7,7 @@ import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { BottomTabBar } from '@/components/BottomTabBar';
 import * as Haptics from 'expo-haptics';
-import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive } from '@/lib/api';
+import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, saveLiveReplay } from '@/lib/api';
 
 const waitForIce = (pc) => new Promise((resolve, reject) => {
   if (pc.iceGatheringState === 'complete') return resolve();
@@ -86,6 +86,7 @@ export default function LiveScreen() {
   const [viewerCount, setViewerCount] = useState(0);
   const [sendingComment, setSendingComment] = useState(false);
   const [heartCount, setHeartCount] = useState(0);
+  const [endedLiveId, setEndedLiveId] = useState(null);
   const [heartVisible, setHeartVisible] = useState(false);
   const heartFloat = useRef(new Animated.Value(0)).current;
   const lastVideoTap = useRef(0);
@@ -158,6 +159,8 @@ export default function LiveScreen() {
     if (!selected?.id || !isWatching) return;
     try {
       const result = await sendLiveHeart(selected.id);
+      const { useLiveUpgradeStore } = require('@/store/liveUpgradeStore');
+      useLiveUpgradeStore.getState().addHeart({ liveId: selected.id, senderId: 'me', senderUsername: 'You', x: Math.random() });
       setHeartCount(result.total_hearts);
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       setHeartVisible(true);
@@ -165,6 +168,20 @@ export default function LiveScreen() {
       Animated.timing(heartFloat, { toValue: 1, duration: 1500, useNativeDriver: true }).start(() => setHeartVisible(false));
     } catch (error) {
       setMessage(error?.message || 'Could not send a heart.');
+    }
+  };
+
+  const saveEndedReplay = async () => {
+    if (!endedLiveId || busy) return;
+    setBusy(true);
+    try {
+      await saveLiveReplay(endedLiveId);
+      setMessage('Replay saved. It is now available in your Live history.');
+      router.push(`/live/${endedLiveId}/replay`);
+    } catch (error) {
+      setMessage(error?.message || 'Replay is still processing. Try again shortly.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -255,6 +272,7 @@ export default function LiveScreen() {
     try {
       stopMedia();
       await endLiveSession(selected.id);
+      setEndedLiveId(selected.id);
       setSelected(null);
       setMessage('Your live video has ended. The recording will be available after processing.');
       await refresh();
@@ -355,6 +373,11 @@ export default function LiveScreen() {
             </View>
           ) : null}
           <Text style={styles.status}>{message}</Text>
+          {endedLiveId && !selected ? (
+            <Pressable style={styles.secondary} onPress={saveEndedReplay} disabled={busy}>
+              <Text style={styles.secondaryText}>{busy ? 'Saving replay…' : 'Save / open replay'}</Text>
+            </Pressable>
+          ) : null}
           {isBroadcasting ? (
             <Pressable style={[styles.primary, styles.stopButton]} onPress={finishBroadcast} disabled={busy}>
               <Text style={styles.primaryText}>{busy ? 'Ending…' : 'End live video'}</Text>
