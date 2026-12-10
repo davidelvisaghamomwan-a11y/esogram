@@ -376,9 +376,33 @@ recordings at `/live_inputs/:uid/videos`, selects a recording only when its stat
 and stores its HLS manifest URL. A recording may take around 60 seconds to become ready; clients
 must retry after `409 replay_processing`.
 
-Wallet balances are not credited by a client-side mock or a public API. Coin purchases require
-verified Apple App Store / Google Play purchase receipts before any wallet credit endpoint can be
-enabled. Until that billing flow exists, gift sends correctly fail when no funded wallet exists.
+Wallet balances are never credited by the client or by a success redirect. The Worker now
+supports **web-only Stripe Checkout** for coin packages. A signed-in web client calls
+`POST /api/billing/coin-checkout` with `{ "package_id": "starter" | "creator" | "premium" }`;
+the response contains a hosted `checkout_url`. The server owns package pricing and stores a
+pending purchase before returning the URL. The available test packages are 100 coins for USD
+0.99, 550 coins for USD 4.99, and 1,200 coins for USD 9.99.
+
+Stripe sends `checkout.session.completed` and delayed-payment success events to
+`POST /api/billing/stripe-webhook`. The Worker verifies the Stripe signature and timestamp,
+checks the paid amount/currency and server-owned package metadata, and credits the D1 wallet
+through a unique coin-ledger reference so replayed webhooks cannot credit the same Checkout
+Session twice. The return/cancel routes are informational only; they never credit a wallet.
+
+Required Worker secrets are `STRIPE_SECRET_KEY` (test-mode `sk_test_` or restricted
+`rk_test_` key) and `STRIPE_WEBHOOK_SECRET` (the `whsec_` signing secret). Keep both in
+Cloudflare Worker secrets; never put them in Expo public variables, source control, or app code.
+Configure the Stripe webhook endpoint to the deployed Worker URL plus
+`/api/billing/stripe-webhook`, subscribing to `checkout.session.completed` and
+`checkout.session.async_payment_succeeded`.
+
+**Important store-policy boundary:** these Stripe endpoints are for purchases made on the web.
+Digital coins consumed inside the native Android/iOS app must use Google Play Billing / Apple
+In-App Purchase respectively, unless the app qualifies for a specific store-approved alternative.
+The Expo app does not yet include a web coin-purchase screen or native store billing integration.
+Stripe Connect creator payouts are also not implemented. Gift sends continue to require a funded
+D1 wallet. Tax collection has not been configured; confirm the business's VAT/tax obligations
+before enabling customer payments.
 
 The current app URL scheme is `esogram://` (configured in `app.json`). Expo Router maps these
 paths automatically:
