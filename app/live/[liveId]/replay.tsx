@@ -1,0 +1,62 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { VideoView, useVideoPlayer } from 'expo-video';
+import { fetchLiveReplay, type LiveReplay } from '@/lib/api';
+import { useTheme } from '@/lib/theme';
+import { useLayout, TOUCH_TARGET } from '@/lib/layout';
+
+export default function LiveReplayScreen() {
+  const { liveId } = useLocalSearchParams<{ liveId: string }>();
+  const theme = useTheme();
+  const layout = useLayout();
+  const [replay, setReplay] = useState<LiveReplay | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    fetchLiveReplay(liveId).then((value) => { if (active) setReplay(value); })
+      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Replay could not be loaded.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [liveId]);
+  const player = useVideoPlayer(replay?.video_url ?? null, (instance) => { instance.loop = false; });
+  useEffect(() => { if (replay?.video_url) player.play(); }, [player, replay?.video_url]);
+  const share = async () => {
+    if (!replay) return;
+    await Share.share({ message: `Watch this Esogram Live replay: esogram://live/${liveId}/replay` });
+  };
+  return (
+    <SafeAreaView style={[styles.root, { backgroundColor: '#000000' }]}>
+      <View style={[styles.header, { paddingHorizontal: layout.gutter }]}>
+        <Pressable onPress={() => router.back()} style={styles.back}><Text style={styles.white}>×</Text></Pressable>
+        <View style={styles.badge}><Text style={styles.badgeText}>REPLAY</Text></View>
+        <Pressable onPress={share} style={styles.share}><Text style={styles.white}>Share</Text></Pressable>
+      </View>
+      {loading ? <ActivityIndicator color="#FFFFFF" style={{ flex: 1 }} /> : replay ? (
+        <VideoView player={player} style={styles.video} nativeControls allowsFullscreen contentFit="contain" />
+      ) : <View style={styles.empty}><Text style={styles.emptyTitle}>Replay unavailable</Text><Text style={styles.emptyText}>{error || 'This live was not saved as a replay.'}</Text></View>}
+      <View style={[styles.footer, { paddingHorizontal: layout.gutter, paddingBottom: Math.max(layout.insets.bottom, 14) }]}>
+        <Text style={styles.footerTitle}>{replay?.title ?? 'Esogram Live'}</Text>
+        <Text style={styles.footerHint}>Comments, hearts and gifts are disabled during replay.</Text>
+      </View>
+    </SafeAreaView>
+  );
+}
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  header: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  back: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center' },
+  white: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  badge: { backgroundColor: '#737373', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
+  badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900', letterSpacing: 0.6 },
+  share: { minWidth: TOUCH_TARGET, minHeight: TOUCH_TARGET, alignItems: 'flex-end', justifyContent: 'center' },
+  video: { flex: 1, width: '100%', backgroundColor: '#000000' },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 10 },
+  emptyTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
+  emptyText: { color: '#BDBDBD', textAlign: 'center', lineHeight: 20 },
+  footer: { paddingTop: 14, gap: 5 },
+  footerTitle: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  footerHint: { color: '#BDBDBD', fontSize: 12 },
+});
