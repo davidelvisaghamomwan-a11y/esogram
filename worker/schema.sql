@@ -377,3 +377,19 @@ CREATE TABLE IF NOT EXISTS ai_moderation_appeals (
   review_note TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ai_moderation_appeals_status ON ai_moderation_appeals (status, created_at DESC);
+
+
+-- Sightengine asynchronous moderation jobs for Cloudflare Stream live broadcasts.
+CREATE TABLE IF NOT EXISTS ai_live_moderation_jobs (
+  id TEXT PRIMARY KEY,
+  live_id TEXT NOT NULL UNIQUE,
+  owner_id TEXT NOT NULL,
+  provider_media_id TEXT,
+  callback_token_hash TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  last_event_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_live_moderation_status ON ai_live_moderation_jobs (status, updated_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_moderation_provider_event ON ai_moderation_items (provider_request_id) WHERE provider_request_id IS NOT NULL;
