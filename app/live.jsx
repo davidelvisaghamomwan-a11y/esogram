@@ -8,7 +8,7 @@ import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { BottomTabBar } from '@/components/BottomTabBar';
 import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 import * as Haptics from 'expo-haptics';
-import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, saveLiveReplay, moderateLiveUser } from '@/lib/api';
+import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, saveLiveReplay, moderateLiveUser, fetchLiveHeartStats } from '@/lib/api';
 
 const waitForIce = (pc) => new Promise((resolve, reject) => {
   if (pc.iceGatheringState === 'complete') return resolve();
@@ -305,6 +305,8 @@ export default function LiveScreen() {
       const presence = await joinLiveSession(session.id);
       setViewerCount(presence.viewer_count);
       setComments(await fetchLiveComments(session.id));
+      const heartStats = await fetchLiveHeartStats(session.id);
+      setHeartCount(heartStats.total_hearts);
       const pc = await watchWhep(result.live.playback_whep, (stream) => {
         if (mounted.current) setRemote(stream);
       });
