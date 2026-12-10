@@ -127,6 +127,8 @@ export type ProfileState = {
   deleteHighlight: (id: string) => void;
   restoreArchivePost: (id: string) => void;
   deleteArchivePost: (id: string) => void;
+  /** DELETE /posts for every post the signed-in account owns. */
+  deleteAllPosts: () => void;
   blockUser: (username: string) => void;
   unblock: (username: string) => void;
   /**
@@ -558,6 +560,22 @@ export const useProfileStore = create<ProfileState>()(
       /** DELETE /posts/:id (from the archive). */
       deleteArchivePost: (id) =>
         set((state) => ({ archivePosts: state.archivePosts.filter((post) => post.id !== id) })),
+
+      /** Removes every post, saved copy and collection entry of this account. */
+      deleteAllPosts: () =>
+        set((state) => {
+          const mine = new Set(
+            state.posts.filter((post) => post.username === state.me).map((post) => post.id)
+          );
+          return {
+            posts: state.posts.filter((post) => post.username !== state.me),
+            savedPostIds: state.savedPostIds.filter((id) => !mine.has(id)),
+            collections: state.collections.map((collection) => ({
+              ...collection,
+              postIds: collection.postIds.filter((id) => !mine.has(id)),
+            })),
+          };
+        }),
 
       /** Adds the account to the blocked list. The DM request screens call it. */
       blockUser: (username) =>

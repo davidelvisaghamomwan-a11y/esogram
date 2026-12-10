@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
+import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   ApiError,
@@ -483,6 +484,10 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+      <View style={styles.languageBar}>
+        <LanguageMenu />
+      </View>
+
       <ScrollView
         style={styles.scrollBody}
         contentContainerStyle={[styles.body, { paddingHorizontal: gutter }]}
@@ -645,6 +650,10 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   screen: {
     flex: 1,
     backgroundColor: theme.background,
+  },
+  languageBar: {
+    alignItems: 'center',
+    paddingTop: 12,
   },
   scrollBody: {
     flex: 1,

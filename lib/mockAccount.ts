@@ -167,6 +167,7 @@ export const ACCOUNT_CENTER_GROUPS: AccountGroup[] = [
     rows: [
       { key: 'saved', title: 'Saved', icon: 'bookmark-outline', path: '/profile/:username/saved', keywords: 'collections bookmarks' },
       { key: 'archive', title: 'Archive', icon: 'archive-outline', path: '/profile/:username/archive', keywords: 'hidden posts stories' },
+      { key: 'posts', title: 'Your posts', icon: 'images-outline', path: '/settings/account/posts', keywords: 'delete all pictures photos remove bulk' },
       { key: 'activity', title: 'Your activity', icon: 'pulse-outline', path: '/settings/activity', keywords: 'likes comments history' },
       { key: 'recently-deleted', title: 'Recently deleted', icon: 'trash-bin-outline', path: '/settings/activity', keywords: 'deleted posts restore 30 days' },
       { key: 'download', title: 'Download your data', icon: 'cloud-download-outline', path: '/settings/data/download', keywords: 'export archive copy' },
