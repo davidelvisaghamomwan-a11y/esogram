@@ -581,6 +581,7 @@ async function health(_request, env) {
       files: Boolean(env.FILES),
       firebase_project: Boolean(env.FIREBASE_PROJECT_ID),
       audius_api_key: Boolean(env.AUDIUS_API_KEY),
+      stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
     },
   });
