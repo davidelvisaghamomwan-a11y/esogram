@@ -1,0 +1,13 @@
+name = "esogram-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "Esogram"
+database_id = "97c958e0-d25f-4381-a621-bcc95d2e43a0"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "esogram"
