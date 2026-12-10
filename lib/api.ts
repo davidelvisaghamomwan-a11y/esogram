@@ -6,6 +6,7 @@
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
 import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
+import type { LiveGift } from '../store/liveUpgradeStore';
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
