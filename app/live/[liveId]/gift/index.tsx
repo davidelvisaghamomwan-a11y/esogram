@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,15 +21,24 @@ export default function LiveGiftPicker() {
   const layout = useLayout();
   const [sending, setSending] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [giftBanner, setGiftBanner] = useState<{ emoji: string; name: string; combo: number } | null>(null);
+  const bannerProgress = useRef(new Animated.Value(0)).current;
   const send = async (giftId: string, name: string) => {
     if (!liveId || sending) return;
     setSending(giftId);
     setNotice('');
     try {
       const result = await sendLiveGift(liveId, giftId);
-      useLiveUpgradeStore.getState().addGift(result.gift);
+      const storedGift = useLiveUpgradeStore.getState().addGift(result.gift);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setNotice(`Sent ${name}!`);
+      setGiftBanner({ emoji: storedGift.giftEmoji, name: storedGift.giftName, combo: storedGift.comboCount });
+      bannerProgress.setValue(0);
+      Animated.sequence([
+        Animated.spring(bannerProgress, { toValue: 1, useNativeDriver: true, speed: 18 }),
+        Animated.delay(3000),
+        Animated.timing(bannerProgress, { toValue: 0, duration: 350, useNativeDriver: true }),
+      ]).start();
+      setNotice(storedGift.isCombo ? `${name} x${storedGift.comboCount} COMBO!` : `Sent ${name}!`);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not send this gift.';
       setNotice(message);
@@ -45,6 +54,10 @@ export default function LiveGiftPicker() {
         <Text style={[styles.title, { color: theme.text }]}>Send a gift</Text>
         <Pressable onPress={() => router.push(`/live/${liveId}/gift/leaderboard`)} style={styles.link}><Text style={{ color: theme.accent, fontWeight: '700' }}>Top gifters</Text></Pressable>
       </View>
+      {giftBanner ? <Animated.View style={[styles.giftBanner, {
+        opacity: bannerProgress,
+        transform: [{ translateY: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) }, { scale: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
+      }]}><Text style={styles.bannerEmoji}>{giftBanner.emoji}</Text><View style={{ flex: 1 }}><Text style={styles.bannerTitle}>You sent {giftBanner.name}</Text><Text style={styles.bannerMeta}>{giftBanner.combo > 1 ? `x${giftBanner.combo} COMBO!` : 'Gift sent to the host'}</Text></View><Text style={styles.bannerSparkle}>✨</Text></Animated.View> : null}
       <View style={[styles.wallet, { backgroundColor: theme.surface, marginHorizontal: layout.gutter }]}>
         <Text style={[styles.walletText, { color: theme.text }]}>🪙 Coins</Text>
         <Text style={[styles.walletHint, { color: theme.textMuted }]}>Your live wallet balance is verified by Esogram before each gift.</Text>
@@ -70,6 +83,11 @@ const styles = StyleSheet.create({
   iconButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center' },
   title: { fontSize: 17, fontWeight: '800' },
   link: { minHeight: TOUCH_TARGET, justifyContent: 'center' },
+  giftBanner: { minHeight: 54, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: '#7A4A00', flexDirection: 'row', alignItems: 'center', gap: 10 },
+  bannerEmoji: { fontSize: 28 },
+  bannerTitle: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
+  bannerMeta: { color: '#FFE7A0', fontSize: 11, marginTop: 2 },
+  bannerSparkle: { fontSize: 22 },
   wallet: { marginTop: 16, padding: 14, borderRadius: 14, gap: 5 },
   walletText: { fontSize: 15, fontWeight: '800' },
   walletHint: { fontSize: 12, lineHeight: 18 },
