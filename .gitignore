@@ -60,3 +60,5 @@ yarn-error.log*
 
 # Local browser screenshots
 shots/
+tmp/
+screenshots/

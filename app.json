@@ -5,11 +5,17 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "esogram",
+    "scheme": [
+      "esogram",
+      "instaclone"
+    ],
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "associatedDomains": [
+        "applinks:instaclone.app"
+      ]
     },
     "android": {
       "package": "com.esogram.app",
@@ -21,7 +27,23 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "edgeToEdgeEnabled": true,
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "instaclone.app"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "web": {
       "output": "static",
@@ -44,12 +66,46 @@
       [
         "expo-font",
         {
-          "fonts": ["./assets/fonts/Poppins_600SemiBold.ttf"]
+          "fonts": [
+            "./assets/fonts/Poppins_600SemiBold.ttf"
+          ]
         }
       ],
       "expo-web-browser",
       "expo-localization",
-      "expo-video"
+      "expo-video",
+      "expo-audio",
+      "expo-notifications",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Esogram uses the camera to take photos and record videos for your posts.",
+          "microphonePermission": "Esogram uses the microphone to record audio for your videos.",
+          "recordAudioAndroid": true
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Esogram needs access to your photos so you can pick them for a post.",
+          "savePhotosPermission": "Esogram saves edited photos to your library.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Esogram uses your location to tag where a post was taken."
+        }
+      ],
+      "expo-asset",
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Esogram uses Face ID to keep your saved login secure."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

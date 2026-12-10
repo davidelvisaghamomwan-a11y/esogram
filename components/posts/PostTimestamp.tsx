@@ -15,11 +15,15 @@ export function PostTimestamp({ createdAt, minutesAgo, hoursAgo, daysAgo, today 
   const created = new Date(createdAt).getTime();
   const minutes = Math.max(0, Math.floor((Date.now() - created) / 60_000));
   let label: string;
-  if (minutes < 60) label = `${Math.max(1, minutes)} ${minutesAgo}`;
-  else if (minutes < 1440) label = `${Math.floor(minutes / 60)} ${hoursAgo}`;
-  else {
+  if (minutes < 60) {
+    const value = Math.max(1, minutes);
+    label = `${value} ${minutesAgo}`;
+  } else if (minutes < 1440) {
+    const value = Math.floor(minutes / 60);
+    label = `${value} ${hoursAgo}`;
+  } else {
     const days = Math.floor(minutes / 1440);
-    label = days === 0 ? today : `${days} ${daysAgo}`;
+    label = days === 0 ? today : `${days} ${days === 1 ? 'day ago' : daysAgo}`;
   }
 
   return <Text style={[styles.time, { color: theme.textMuted }]}>{label}</Text>;

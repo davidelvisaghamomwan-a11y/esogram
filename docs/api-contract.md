@@ -142,15 +142,33 @@ Details the Worker must honour:
 - Both grids render through `components/PostGrid.tsx` (shared with the profile screen), so
   all three only need `{ id, image }` per tile.
 
-### Direct messages (not built yet)
+### Direct messages
+
+Reads and writes are in place in the Worker (`/api/threads`), and the client has the full UI.
+The DM screens currently read `store/dmStore.ts`, seeded from `lib/dmData.ts`, and write media
+through `POST /api/uploads` with `kind: message`. Shapes match the fields below, so pointing
+`lib/dm/api.ts` at these routes later does not change the screens.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/threads` | thread list with last message + members |
-| GET | `/api/threads/:id/messages?cursor=` | message page |
-| POST | `/api/threads/:id/messages` | body `{ body, media_key? }` |
+| GET | `/api/threads` | thread list: `id, kind, title, avatar, members[], last_activity, unread` |
+| GET | `/api/threads/:id/messages?cursor=` | 30 per page, newest first, cursor on `(created_at, id)` |
+| POST | `/api/threads/:id/messages` | body `{ kind, body, media_key?, reply_to_id? }` |
+| POST | `/api/threads/:id/read` | body `{ message_id }`; clears the unread count |
+| POST | `/api/messages/:id/reaction` | body `{ emoji }`; one reaction per person |
+| DELETE | `/api/messages/:id` | unsend; 2 minute window |
+| POST | `/api/threads` | group or direct; body `{ members[], title?, avatar_key? }` |
+| PATCH | `/api/threads/:id` | `{ title, avatar_key, muted, pinned, theme }` |
+| POST | `/api/threads/:id/members` | add people to a group |
+| DELETE | `/api/threads/:id/members/:user_id` | remove a member |
+| POST | `/api/threads/:id/requests/accept` | move a request into the inbox |
+| DELETE | `/api/threads/:id/requests` | decline a request |
 
-Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
+Realtime is optional. The client opens one Socket.io connection when
+`EXPO_PUBLIC_DM_SOCKET_URL` is set and listens for `dm:message`, `dm:read`, `dm:typing` and
+`dm:presence`; without it, sending stays optimistic and a local timer marks delivery. A failed
+send must come back as `message:failed` with the message id, so the bubble can show "Tap to retry".
+A Durable Object or SSE channel can replace Socket.io without a screen change.
 
 ### Notifications (not built yet)
 
@@ -300,3 +318,82 @@ Turning the optional messaging services on needs, from you:
 
 Firebase is the authentication provider only, never the data backend: users, posts, comments,
 likes, follows, messages and notifications live in D1, and media lives in R2.
+
+## Activity notifications
+
+The client calls these from `lib/notificationApi.ts`. They are **not implemented in the Worker
+ensure transition** yet: a 404 keeps the device state, so the Activity screen works offline.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/notifications?page=1` | `{ notifications: [...] }`, newest first, 20 per page |
+| PATCH | `/api/notifications/:id/read` | `{ read: true }` |
+| PATCH | `/api/notifications/read-all` | Clears every unread row and the badge |
+| DELETE | `/api/notifications/:id` | Removes one row |
+| PATCH | `/api/settings/notifications` | The full settings object from `store/notificationStore.ts` |
+| POST | `/api/follow/accept` | `{ username }` → the requester becomes a follower |
+| DELETE | `/api/follow/request/:username` | Drops a pending follow request |
+| POST | `/api/users/:username/mute` | `{ notifications: true }` → hides that person's activity |
+
+Socket event `new_notification` (same Socket.io server as `dm:*`) carries an
+`AppNotification`-shaped payload: `{ id, kind, actor, text, detail, at, postId?, reelId?,
+threadId?, storyUser? }`. The client adds the row, the badge and the in-app banner.
+
+## Settings
+
+The client calls these from `lib/settingsApi.ts` and `store/settingsStore.ts`. They are **not
+implemented in the Worker** yet: a 404/405 keeps the device state, so every Settings screen
+works offline and says so where it matters.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/settings` | Full settings object; primitive keys and `emails` / `personal` merge in |
+| PATCH | `/api/settings/:key` | `{ value }` for one toggle, choice or list |
+| PATCH | `/api/settings/account` | `{ field, value }` for name, email, phone or birthday |
+| POST | `/api/settings/password` | `{ current_password, new_password }` |
+| POST | `/api/settings/two-factor` | `{ method, code }`, method is `authenticator`, `sms` or `whatsapp` |
+| DELETE | `/api/settings/sessions/:id` | Logs one device out |
+| DELETE | `/api/settings/sessions` | Logs out every device except this one |
+| PATCH | `/api/settings/account-type` | `{ type }`: `personal`, `creator` or `business` |
+| PATCH | `/api/settings/emails` | `{ emails: { security, updates, tips } }` |
+| POST | `/api/settings/data-download` | Queues the archive email |
+| POST | `/api/settings/report` | `{ topic, message, has_screenshot }` |
+| POST | `/api/users/me/deactivate` | `{ password, reason }` |
+| DELETE | `/api/users/me` | `{ password, reason }` — permanent, clears the local store |
+
+Two-factor keys and the saved-login token live in `expo-secure-store`, never in AsyncStorage.
+Biometric login uses `expo-local-authentication`; it cannot work on the web preview or on a
+phone without enrolled Face ID / fingerprint. Password change is a Worker call for now and
+does not call Firebase `updatePassword`; adding that needs a re-authentication step.
+
+## Stories
+
+The client calls these from `lib/storyApi.ts` and `store/storyStore.ts`. They are **not
+implemented in the Worker** yet: a 404/405 keeps the device state, so the camera, editor and
+viewer work offline. The store is seeded from `lib/storyData.ts`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/stories` | `{ [username]: Story[] }`, newest first |
+| GET | `/api/stories/:username` | One account's live stories |
+| POST | `/api/stories` | The full `Story` from the editor |
+| DELETE | `/api/stories/:id` | Removes it from the ring and the archive |
+| POST | `/api/stories/:id/seen` | Adds the viewer after one second |
+| GET | `/api/stories/:id/viewers` | `{ username, at }[]` |
+| POST | `/api/stories/:id/like` | `{ liked }` |
+| POST | `/api/stories/:id/reply` | `{ text }`; also becomes a DM |
+| POST | `/api/stories/:id/poll/vote` | `{ stickerId, optionId }` |
+| POST | `/api/stories/:id/quiz` | `{ stickerId, optionId }` |
+| POST | `/api/stories/:id/question` | `{ stickerId, text }` |
+| POST | `/api/stories/:id/slider` | `{ stickerId, value }` (0–100) |
+
+Socket events on the existing connection (`lib/story/realtime.ts`):
+
+- `new_story` — `{ story }` or the story itself; adds the row to the ring.
+- `new_view` — `{ storyId, username }`; adds a viewer and raises the count.
+
+Deep links: `instaclone://story/camera`, `instaclone://story/:username`,
+`instaclone://story/:storyId`, `instaclone://story/drafts`, `instaclone://story/settings`,
+`instaclone://story/viewers/:storyId`, `instaclone://profile/:username/highlight/:id`,
+`instaclone://profile/:username/archive/stories`, and the same paths on
+`https://instaclone.app`.

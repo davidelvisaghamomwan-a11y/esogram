@@ -1,0 +1,404 @@
+/**
+ * Edit step — /create/edit (instaclone://create/edit)
+ *
+ * Back  -> /create/select (selection is still in the store)
+ * Next  -> /create/caption
+ * Draft -> store.createStore.saveDraft() (AsyncStorage) then /profile
+ *
+ * Filters are drawn as a translucent overlay and the sliders are overlays too,
+ * so the preview updates on every change without re-encoding the file.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useMemo, useState } from 'react';
+import {
+  FlatList,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
+import { FILTERS, useCreateStore } from '@/store/createStore';
+import { CreateHeader, Slider } from '@/components/create/ui';
+import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
+import { go, goBack, goReplace } from '@/utils/navigation';
+import { useProfileStore } from '@/store/profileStore';
+
+const STICKERS = ['✨', '🌍', '🔥', '💛', '📍', '🎧', '🌴', '☕'];
+
+const CROPS: { label: string; ratio: number }[] = [
+  { label: 'Square 1:1', ratio: 1 },
+  { label: 'Portrait 4:5', ratio: 4 / 5 },
+  { label: 'Landscape 16:9', ratio: 16 / 9 },
+  { label: 'Original', ratio: 0 },
+];
+
+export default function CreateEditScreen() {
+  const theme = useTheme();
+  const { width, gutter } = useLayout();
+  const router = useRouter();
+  const me = useProfileStore((state) => state.me);
+  const media = useCreateStore((state) => state.media);
+  const activeIndex = useCreateStore((state) => state.activeIndex);
+  const filter = useCreateStore((state) => state.filter);
+  const adjustments = useCreateStore((state) => state.adjustments);
+  const setActiveIndex = useCreateStore((state) => state.setActiveIndex);
+  const setFilter = useCreateStore((state) => state.setFilter);
+  const setAdjustment = useCreateStore((state) => state.setAdjustment);
+  const resetAdjustments = useCreateStore((state) => state.resetAdjustments);
+  const applyEditsToAll = useCreateStore((state) => state.applyEditsToAll);
+  const saveDraft = useCreateStore((state) => state.saveDraft);
+  const { notice, show } = useNotice();
+
+  const [toolsTab, setToolsTab] = useState<'filter' | 'edit'>('filter');
+  const [crop, setCrop] = useState(0);
+  const [rotation, setRotation] = useState(0);
+  const [texts, setTexts] = useState<string[]>([]);
+  const [stickers, setStickers] = useState<string[]>([]);
+  const [textSheet, setTextSheet] = useState(false);
+  const [stickerSheet, setStickerSheet] = useState(false);
+  const [cropSheet, setCropSheet] = useState(false);
+  const [draftText, setDraftText] = useState('');
+
+  const current = media[activeIndex];
+  const previewWidth = width - gutter * 2;
+  const previewHeight = crop === 0 ? previewWidth : previewWidth / (CROPS[crop]?.ratio || 1);
+
+  const tint = FILTERS.find((item) => item.name === filter) ?? FILTERS[0];
+  const brightnessOverlay = useMemo(() => {
+    const value = adjustments.brightness;
+    if (!value) return null;
+    return value > 0 ? `rgba(255,255,255,${(value / 100) * 0.45})` : `rgba(0,0,0,${(-value / 100) * 0.55})`;
+  }, [adjustments.brightness]);
+
+  const warmthOverlay = adjustments.warmth
+    ? adjustments.warmth > 0
+      ? `rgba(255,150,60,${(adjustments.warmth / 100) * 0.3})`
+      : `rgba(80,160,255,${(-adjustments.warmth / 100) * 0.3})`
+    : null;
+
+  const vignette = adjustments.vignette > 0 ? `rgba(0,0,0,${(adjustments.vignette / 100) * 0.55})` : null;
+
+  if (!current) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <CreateHeader title="Edit" onBack={() => goBack('/create/select')} />
+        <View style={styles.empty}>
+          <Text style={{ color: theme.textMuted }}>Pick a photo first.</Text>
+          <PrimaryButton label="Choose photo" onPress={() => go('/profile')} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const addText = () => {
+    const value = draftText.trim();
+    if (!value) return;
+    setTexts((list) => [...list, value]);
+    setDraftText('');
+    setTextSheet(false);
+  };
+
+  const saveDraftAndLeave = () => {
+    saveDraft();
+    show('Saved to Drafts');
+    setTimeout(() => goReplace(`/profile/${me}`), 700);
+  };
+
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+      <CreateHeader
+        title="Edit"
+        onBack={() => goBack('/create/select')}
+        right={
+          <Pressable
+            onPress={() => router.push('/create/caption')}
+            style={styles.headerAction}
+            accessibilityRole="button"
+            accessibilityLabel="Next">
+            <Text style={[styles.headerActionText, { color: theme.accent }]}>Next</Text>
+          </Pressable>
+        }
+      />
+
+      <ScrollView contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
+        {/* Preview with filter tint, slider overlays, text and stickers */}
+        <View style={[styles.previewWrap, { width: previewWidth, height: previewHeight, marginHorizontal: gutter }]}>
+          <Image
+            source={{ uri: current.uri }}
+            style={[StyleSheet.absoluteFill, { transform: [{ rotate: `${rotation}deg` }] }]}
+            resizeMode="cover"
+          />
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint.tint, opacity: tint.opacity }]} />
+          {brightnessOverlay ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: brightnessOverlay }]} />
+          ) : null}
+          {warmthOverlay ? (
+            <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: warmthOverlay }]} />
+          ) : null}
+          {vignette ? (
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { borderWidth: 26, borderColor: vignette, borderRadius: 4 }]}
+            />
+          ) : null}
+
+          {texts.map((value, index) => (
+            <Text key={`${value}-${index}`} style={[styles.overlayText, { top: 40 + index * 34 }]}>
+              {value}
+            </Text>
+          ))}
+          {stickers.map((value, index) => (
+            <Text key={`${value}-${index}`} style={[styles.overlaySticker, { bottom: 30 + index * 40 }]}>
+              {value}
+            </Text>
+          ))}
+
+          {media.length > 1 ? (
+            <View style={styles.counter}>
+              <Text style={styles.counterText}>
+                {activeIndex + 1}/{media.length}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Swipe between carousel photos: the edit belongs to the open one */}
+        {media.length > 1 ? (
+          <FlatList
+            horizontal
+            data={media}
+            keyExtractor={(item) => item.uri}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: gutter, gap: 8, paddingVertical: 10 }}
+            renderItem={({ item, index }) => (
+              <Pressable
+                onPress={() => setActiveIndex(index)}
+                style={[styles.thumb, { borderColor: index === activeIndex ? theme.accent : theme.border }]}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit photo ${index + 1}`}>
+                <Image source={{ uri: item.uri }} style={styles.thumbImage} />
+              </Pressable>
+            )}
+          />
+        ) : null}
+
+        {/* Tools tabs */}
+        <View style={styles.toolTabs}>
+          {(['filter', 'edit'] as const).map((item) => (
+            <Pressable
+              key={item}
+              onPress={() => setToolsTab(item)}
+              style={styles.toolTab}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: toolsTab === item }}>
+              <Text
+                style={[
+                  styles.toolTabText,
+                  { color: toolsTab === item ? theme.text : theme.textMuted },
+                ]}>
+                {item === 'filter' ? 'Filter' : 'Edit'}
+              </Text>
+              <View
+                style={[
+                  styles.toolTabLine,
+                  { backgroundColor: toolsTab === item ? theme.text : 'transparent' },
+                ]}
+              />
+            </Pressable>
+          ))}
+        </View>
+
+        {toolsTab === 'filter' ? (
+          <FlatList
+            horizontal
+            data={FILTERS}
+            keyExtractor={(item) => item.name}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: gutter, gap: 12, paddingBottom: 12 }}
+            renderItem={({ item }) => (
+              <Pressable
+                onPress={() => setFilter(item.name)}
+                style={styles.filterItem}
+                accessibilityRole="button"
+                accessibilityLabel={`${item.name} filter`}>
+                <View style={[styles.filterThumbWrap, { borderColor: filter === item.name ? theme.text : theme.border }]}>
+                  <Image source={{ uri: current.uri }} style={styles.filterThumb} />
+                  <View
+                    pointerEvents="none"
+                    style={[StyleSheet.absoluteFill, { backgroundColor: item.tint, opacity: item.opacity }]}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.filterLabel,
+                    { color: filter === item.name ? theme.text : theme.textMuted },
+                  ]}>
+                  {item.name}
+                </Text>
+              </Pressable>
+            )}
+          />
+        ) : (
+          <View style={{ paddingHorizontal: gutter }}>
+            <Slider label="Brightness" value={adjustments.brightness} onChange={(v) => setAdjustment('brightness', v)} />
+            <Slider label="Contrast" value={adjustments.contrast} onChange={(v) => setAdjustment('contrast', v)} />
+            <Slider label="Saturation" value={adjustments.saturation} onChange={(v) => setAdjustment('saturation', v)} />
+            <Slider label="Warmth" value={adjustments.warmth} onChange={(v) => setAdjustment('warmth', v)} />
+            <Slider label="Highlights" value={adjustments.highlights} onChange={(v) => setAdjustment('highlights', v)} />
+            <Slider label="Shadows" value={adjustments.shadows} onChange={(v) => setAdjustment('shadows', v)} />
+            <Slider label="Vignette" value={adjustments.vignette} onChange={(v) => setAdjustment('vignette', v)} />
+            <PrimaryButton label="Reset adjustments" variant="ghost" onPress={resetAdjustments} />
+          </View>
+        )}
+
+        {/* Bottom tools */}
+        <View style={styles.toolsRow}>
+          <Tool icon="crop-outline" label="Crop" onPress={() => setCropSheet(true)} />
+          <Tool icon="refresh-outline" label="Rotate" onPress={() => setRotation((value) => (value + 90) % 360)} />
+          <Tool icon="options-outline" label="Adjust" onPress={() => setToolsTab('edit')} />
+          <Tool icon="text-outline" label="Text" onPress={() => setTextSheet(true)} />
+          <Tool icon="happy-outline" label="Sticker" onPress={() => setStickerSheet(true)} />
+        </View>
+
+        <View style={{ paddingHorizontal: gutter }}>
+          {media.length > 1 ? (
+            <>
+              <PrimaryButton
+                label="Apply to all photos"
+                variant="secondary"
+                onPress={() => {
+                  applyEditsToAll();
+                  show('Edits applied to all photos');
+                }}
+              />
+              <View style={{ height: 8 }} />
+            </>
+          ) : null}
+          <PrimaryButton label="Save as draft" variant="secondary" onPress={saveDraftAndLeave} />
+        </View>
+      </ScrollView>
+
+      {/* Text overlay */}
+      <Modal visible={textSheet} transparent animationType="slide" onRequestClose={() => setTextSheet(false)}>
+        <View style={styles.modalRoot}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setTextSheet(false)} accessibilityLabel="Close" />
+          <View style={[styles.modalSheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Add text</Text>
+            <TextInput
+              value={draftText}
+              onChangeText={setDraftText}
+              placeholder="Type something…"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.textInput, { color: theme.text, borderColor: theme.border }]}
+              autoFocus
+            />
+            <PrimaryButton label="Add text" onPress={addText} />
+          </View>
+        </View>
+      </Modal>
+
+      <Sheet visible={stickerSheet} onClose={() => setStickerSheet(false)} title="Stickers">
+        <View style={styles.stickerGrid}>
+          {STICKERS.map((sticker) => (
+            <Pressable
+              key={sticker}
+              onPress={() => {
+                setStickers((list) => [...list, sticker]);
+                setStickerSheet(false);
+              }}
+              style={styles.stickerButton}
+              accessibilityRole="button"
+              accessibilityLabel={`Add ${sticker}`}>
+              <Text style={styles.sticker}>{sticker}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </Sheet>
+
+      <Sheet visible={cropSheet} onClose={() => setCropSheet(false)} title="Crop">
+        {CROPS.map((item, index) => (
+          <Pressable
+            key={item.label}
+            onPress={() => {
+              setCrop(index);
+              setCropSheet(false);
+            }}
+            style={[styles.cropRow, { borderBottomColor: theme.border }]}
+            accessibilityRole="button">
+            <Text style={{ color: theme.text, fontSize: 15 }}>{item.label}</Text>
+            {crop === index ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : null}
+          </Pressable>
+        ))}
+      </Sheet>
+
+      <Notice message={notice} />
+    </SafeAreaView>
+  );
+}
+
+function Tool({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable onPress={onPress} style={styles.tool} accessibilityRole="button" accessibilityLabel={label}>
+      <Ionicons name={icon} size={24} color={theme.text} />
+      <Text style={[styles.toolLabel, { color: theme.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
+  headerActionText: { fontSize: 15, fontWeight: '700' },
+  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  previewWrap: { overflow: 'hidden', backgroundColor: '#000000', borderRadius: 6, marginTop: 12 },
+  overlayText: { position: 'absolute', left: 16, color: '#FFFFFF', fontSize: 22, fontWeight: '700' },
+  overlaySticker: { position: 'absolute', left: 16, fontSize: 34 },
+  counter: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  counterText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  thumb: { width: 56, height: 56, borderRadius: 6, borderWidth: 2, overflow: 'hidden' },
+  thumbImage: { width: '100%', height: '100%' },
+  toolTabs: { flexDirection: 'row', marginTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDDDDD' },
+  toolTab: { flex: 1, alignItems: 'center', paddingTop: 12 },
+  toolTabText: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
+  toolTabLine: { height: 2, width: '100%', marginTop: 8 },
+  filterItem: { alignItems: 'center', width: 72 },
+  filterThumbWrap: { width: 62, height: 62, borderRadius: 8, borderWidth: 2, overflow: 'hidden' },
+  filterThumb: { width: '100%', height: '100%' },
+  filterLabel: { fontSize: 11, marginTop: 5 },
+  toolsRow: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 14 },
+  tool: { alignItems: 'center', gap: 4, paddingHorizontal: 6 },
+  toolLabel: { fontSize: 11 },
+  modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
+  modalSheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 12, borderTopWidth: StyleSheet.hairlineWidth },
+  modalTitle: { fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  textInput: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
+  stickerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 12 },
+  stickerButton: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  sticker: { fontSize: 32 },
+  cropRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth },
+});

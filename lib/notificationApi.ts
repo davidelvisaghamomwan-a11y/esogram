@@ -1,0 +1,215 @@
+/**
+ * Notification network + device calls.
+ *
+ * The Worker has the push-token route (docs/api-contract.md). The notification
+ * list routes are not live yet, so every call here degrades the same way:
+ * a 404 or 405 means "not supported", the store keeps the device state, and
+ * anything else throws so the caller can revert.
+ *
+ * Push needs a development build on Android: Expo Go cannot register for remote
+ * push on SDK 54. Nothing here throws on Expo Go or on the web; it returns null
+ * and the in-app list still works.
+ */
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+import { ApiError, apiRequest } from './api';
+import { isApiConfigured } from './config';
+import type { NotificationSettingsState } from './notificationData';
+
+type Result = 'stored' | 'unsupported';
+
+async function send(path: string, init: RequestInit): Promise<Result> {
+  if (!isApiConfigured) return 'unsupported';
+  try {
+    await apiRequest(path, init);
+    return 'stored';
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+      return 'unsupported';
+    }
+    throw error;
+  }
+}
+
+/** GET /api/notifications?page=1 — null when the Worker does not answer. */
+export async function fetchNotificationPage(page: number): Promise<unknown[] | null> {
+  if (!isApiConfigured) return null;
+  try {
+    const data = await apiRequest<{ notifications?: unknown[]; items?: unknown[] }>(
+      `/api/notifications?page=${page}`
+    );
+    return data.notifications ?? data.items ?? null;
+  } catch (error) {
+    if (error instanceof ApiError && [404, 405, 500].includes(error.status)) return null;
+    return null;
+  }
+}
+
+/** PATCH /api/notifications/:id/read */
+export async function markNotificationRead(id: string) {
+  return send(`/api/notifications/${encodeURIComponent(id)}/read`, {
+    method: 'PATCH',
+    body: JSON.stringify({ read: true }),
+  });
+}
+
+/** PATCH /api/notifications/read-all */
+export async function markAllNotificationsRead() {
+  return send('/api/notifications/read-all', {
+    method: 'PATCH',
+    body: JSON.stringify({ read: true }),
+  });
+}
+
+/** DELETE /api/notifications/:id */
+export async function deleteNotificationRemote(id: string) {
+  return send(`/api/notifications/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** PATCH /api/settings/notifications — one object, every switch. */
+export async function saveNotificationSettings(settings: NotificationSettingsState) {
+  return send('/api/settings/notifications', {
+    method: 'PATCH',
+    body: JSON.stringify(settings),
+  });
+}
+
+/** POST /api/follow/accept — the requester becomes a follower. */
+export async function acceptFollowRequestRemote(username: string) {
+  return send('/api/follow/accept', {
+    method: 'POST',
+    body: JSON.stringify({ username }),
+  });
+}
+
+/** DELETE /api/follow/request — drops the pending request. */
+export async function rejectFollowRequestRemote(username: string) {
+  return send(`/api/follow/request/${encodeURIComponent(username)}`, { method: 'DELETE' });
+}
+
+/** POST /api/users/:username/mute — "mute notifications from this person". */
+export async function muteNotificationUser(username: string) {
+  return send(`/api/users/${encodeURIComponent(username)}/mute`, {
+    method: 'POST',
+    body: JSON.stringify({ notifications: true }),
+  });
+}
+
+/** POST /api/me/push-token — documented in docs/api-contract.md. */
+export async function savePushToken(token: string) {
+  return send('/api/me/push-token', {
+    method: 'POST',
+    body: JSON.stringify({ token, platform: Platform.OS }),
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Device                                                                     */
+/* -------------------------------------------------------------------------- */
+
+let handlerReady = false;
+let permission: boolean | null = null;
+
+/**
+ * Installs the foreground handler once. Called from `app/_layout.tsx`, so a
+ * banner is shown even when the app is on the feed, not only on this screen.
+ */
+export async function configureNotificationHandler(): Promise<void> {
+  if (Platform.OS === 'web' || handlerReady) return;
+  handlerReady = true;
+  try {
+    const Notifications = await import('expo-notifications');
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowBanner: true,
+        shouldShowList: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+      }),
+    });
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync('default', {
+        name: 'Notifications',
+        importance: Notifications.AndroidImportance.DEFAULT,
+        vibrationPattern: [0, 250, 250, 250],
+      });
+    }
+  } catch {
+    // Expo Go on web or a missing native module: in-app notifications still work.
+  }
+}
+
+/** Asks for permission once. False on web, Expo Go Android and when denied. */
+export async function ensureNotificationPermission(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  if (permission !== null) return permission;
+  await configureNotificationHandler();
+  try {
+    const Notifications = await import('expo-notifications');
+    const current = await Notifications.getPermissionsAsync();
+    const status =
+      current.granted || current.ios?.status === 4
+        ? current
+        : await Notifications.requestPermissionsAsync();
+    permission = Boolean(status.granted);
+  } catch {
+    permission = false;
+  }
+  return permission;
+}
+
+/** The Expo push token, or null in Expo Go / on the web / without a project id. */
+export async function registerForPushToken(): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  const allowed = await ensureNotificationPermission();
+  if (!allowed) return null;
+  try {
+    const Notifications = await import('expo-notifications');
+    const projectId =
+      Constants.expoConfig?.extra?.eas?.projectId ??
+      (Constants as unknown as { easConfig?: { projectId?: string } }).easConfig?.projectId;
+    if (!projectId) return null;
+    const token = await Notifications.getExpoPushTokenAsync({ projectId });
+    if (token?.data) {
+      await savePushToken(token.data).catch(() => {});
+      return token.data;
+    }
+    return null;
+  } catch {
+    // Expo Go on Android: remote push is unavailable until a dev build.
+    return null;
+  }
+}
+
+/** The app icon badge. No-op on the web. */
+export async function setAppBadge(count: number): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    const Notifications = await import('expo-notifications');
+    await Notifications.setBadgeCountAsync(Math.max(0, count));
+  } catch {
+    // Badging needs a native build.
+  }
+}
+
+/** A local banner that proves the handler and the tap route on a device. */
+export async function showTestNotification(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  const allowed = await ensureNotificationPermission();
+  if (!allowed) return false;
+  try {
+    const Notifications = await import('expo-notifications');
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: '@jordan_hikes liked your post',
+        body: 'Your Kyoto lanterns photo',
+        data: { notificationId: 'n-like-1', postId: '123' },
+        sound: true,
+      },
+      trigger: null,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}

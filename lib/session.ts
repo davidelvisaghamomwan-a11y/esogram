@@ -7,6 +7,9 @@
  */
 import { auth } from './firebase';
 
+/** Key for an older device token. Firebase keeps the real session itself. */
+export const SESSION_STORAGE_KEY = 'esogram.session';
+
 /** Current Firebase ID token, or null when nobody is signed in. */
 export async function loadSession(): Promise<string | null> {
   const instance = auth;

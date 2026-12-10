@@ -1,0 +1,924 @@
+/**
+ * Story viewer — /story/:username and /story/:storyId.
+ *
+ * Deep links (cold start and foreground):
+ *   instaclone://story/alex_travels
+ *   instaclone://story/123
+ *   https://instaclone.app/story/alex_travels
+ *   https://instaclone.app/story/123
+ *
+ * The segment is resolved as a story id first, then as a username, so both
+ * link shapes land here. `utils/deepLink.ts` maps every one to this screen.
+ *
+ * Controls: tap right = next, tap left = previous, hold = pause, swipe down =
+ * close, swipe up on a link story = open the link. Progress is data, not an
+ * animation, so a video and a photo share the same bar.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import {
+  Animated,
+  KeyboardAvoidingView,
+  Linking,
+  Modal,
+  PanResponder,
+  Platform,
+  Pressable,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Avatar } from '@/components/Avatar';
+import { StoryMedia } from '@/components/story/StoryMedia';
+import { StoryProgress } from '@/components/story/StoryProgress';
+import { StoryStickerView } from '@/components/story/StoryStickerView';
+import { StoryViewersSheet } from '@/components/story/StoryViewersSheet';
+import { STORY } from '@/lib/storyTheme';
+import { STORY_FILTERS, storyTimeAgo, type Story } from '@/lib/storyData';
+import { useProfileStore } from '@/store/profileStore';
+import { sendStoryReply, useStoryStore } from '@/store/storyStore';
+import { useDmStore } from '@/store/dmStore';
+import { useNotificationStore } from '@/store/notificationStore';
+import { go, goBack } from '@/utils/navigation';
+import { storyShareMessage, storyShareUrl, storyViewerParam } from '@/utils/storyDeepLink';
+
+function flash(text: string) {
+  useNotificationStore.getState().flash(text);
+}
+
+export default function StoryViewerScreen() {
+  const params = useLocalSearchParams<{
+    username?: string;
+    id?: string;
+    storyId?: string;
+  }>();
+  const raw = storyViewerParam(params);
+  const insets = useSafeAreaInsets();
+  const { width, height } = useWindowDimensions();
+
+  const storiesByUser = useStoryStore((state) => state.stories);
+  const liked = useStoryStore((state) => state.liked);
+  const settings = useStoryStore((state) => state.settings);
+  const markSeen = useStoryStore((state) => state.markSeen);
+  const toggleLike = useStoryStore((state) => state.toggleLike);
+  const deleteStory = useStoryStore((state) => state.deleteStory);
+  const archiveStory = useStoryStore((state) => state.archiveStory);
+
+  const users = useProfileStore((state) => state.users);
+  const me = useProfileStore((state) => state.me);
+  const followingList = useProfileStore((state) => state.following[state.me]);
+  const following = followingList ?? [];
+  const toggleFollow = useProfileStore((state) => state.toggleFollow);
+
+  const direct = useMemo(() => {
+    for (const list of Object.values(storiesByUser)) {
+      const row = list.find((story) => story.id === raw);
+      if (row) return row;
+    }
+    return null;
+  }, [raw, storiesByUser]);
+
+  const owner = direct?.username ?? raw;
+  const stories = storiesByUser[owner] ?? [];
+  const isMine = owner === me;
+  const user = owner === me ? users[me] : users[owner];
+
+  const [index, setIndex] = useState(() => {
+    if (!direct) return 0;
+    return Math.max(0, stories.findIndex((story) => story.id === direct.id));
+  });
+  const [progress, setProgress] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [reply, setReply] = useState('');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [viewersOpen, setViewersOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
+  const fade = useRef(new Animated.Value(1)).current;
+  const elapsed = useRef(0);
+  const held = useRef(false);
+  const closed = useRef(false);
+
+  // A new link on an already mounted screen starts at that story, not at 0.
+  // Keyed by the id, so a like or a viewer row does not jump the slide back.
+  const lastDirectId = useRef<string | null>(null);
+  useEffect(() => {
+    if (!direct || lastDirectId.current === direct.id) return;
+    lastDirectId.current = direct.id;
+    const position = storiesByUser[direct.username]?.findIndex((item) => item.id === direct.id) ?? 0;
+    setIndex(Math.max(0, position));
+    // Only a change of resolved id moves the slider.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [direct?.id]);
+
+  const close = () => {
+    if (closed.current) return;
+    closed.current = true;
+    goBack('/home');
+  };
+
+  const next = () => {
+    if (index < stories.length - 1) {
+      setIndex((value) => value + 1);
+      return;
+    }
+    close();
+  };
+
+  const previous = () => {
+    if (index > 0) setIndex((value) => value - 1);
+  };
+
+  // Reset the bar when the slide changes.
+  useEffect(() => {
+    elapsed.current = 0;
+    setProgress(0);
+  }, [story?.id]);
+
+  // 5s photo/text, the video's duration, 3s boomerang. Pausing freezes the bar.
+  useEffect(() => {
+    if (!story || paused) return;
+    const startedAt = Date.now() - elapsed.current;
+    const timer = setInterval(() => {
+      elapsed.current = Date.now() - startedAt;
+      const value = Math.min(1, elapsed.current / Math.max(1000, story.durationMs));
+      setProgress(value);
+      if (value >= 1) {
+        clearInterval(timer);
+        next();
+      }
+    }, 50);
+    return () => clearInterval(timer);
+    // `next` closes over the current index; index is in the deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [story?.id, story?.durationMs, paused, index]);
+
+  // Seen after one second: the ring loses its colour and the owner gets a row.
+  useEffect(() => {
+    if (!story) return;
+    const timer = setTimeout(() => markSeen(story.id), 1000);
+    return () => clearTimeout(timer);
+  }, [story?.id, markSeen, story]);
+
+  const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
+
+  const swipe = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_event, gesture) =>
+          Math.abs(gesture.dy) > 12 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+        onPanResponderMove: (_event, gesture) => {
+          if (gesture.dy > 0) {
+            fade.setValue(Math.max(0.35, 1 - gesture.dy / 320));
+          }
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          if (gesture.dy > 110) {
+            Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);
+            return;
+          }
+          if (gesture.dy < -90 && linkSticker?.type === 'link') {
+            Linking.openURL(linkSticker.url).catch(() => flash('Could not open the link'));
+          }
+          Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
+        },
+      }),
+    // The handlers only read values from this render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [linkSticker]
+  );
+
+  const sendViaDm = (payload: { text?: string; kind?: 'text' | 'story' }) => {
+    const dm = useDmStore.getState();
+    const threadId = dm.ensureThreadWith(owner);
+    if (!threadId) {
+      flash('Could not open a chat');
+      return;
+    }
+    dm.send(threadId, {
+      kind: payload.kind ?? 'text',
+      text: payload.text,
+      storyId: story?.id,
+      username: owner,
+      media: story?.image,
+    });
+  };
+
+  const submitReply = () => {
+    if (!story || !reply.trim() || settings.replies === 'off') return;
+    sendViaDm({ text: reply.trim(), kind: 'story' });
+    // POST /stories/:id/reply, in addition to the local DM row.
+    void sendStoryReply(story.id, reply.trim());
+    setReply('');
+    flash('Reply sent');
+  };
+
+  const like = () => {
+    if (!story) return;
+    const nextLiked = !liked[story.id];
+    toggleLike(story.id);
+    if (nextLiked) {
+      sendViaDm({ text: '❤️', kind: 'story' });
+      flash('Liked');
+    }
+  };
+
+  const share = async () => {
+    if (!story) return;
+    try {
+      await Share.share({ message: storyShareMessage(story), url: storyShareUrl(story) });
+    } catch {
+      flash('Could not share');
+    }
+  };
+
+  if (!story) {
+    return (
+      <View style={[styles.empty, { paddingTop: insets.top + 24 }]}>
+        <Ionicons name="albums-outline" size={44} color={STORY.muted} />
+        <Text style={styles.emptyTitle}>No story here</Text>
+        <Text style={styles.emptyText}>
+          {raw ? `@${raw} has no live story.` : 'Open a story from the home rings.'}
+        </Text>
+        <Pressable onPress={() => go('/story/camera')} style={styles.primary}>
+          <Text style={styles.primaryText}>Open the camera</Text>
+        </Pressable>
+        <Pressable onPress={() => goBack('/home')} style={styles.secondary}>
+          <Text style={styles.secondaryText}>Close</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <Animated.View style={[styles.screen, { opacity: fade }]} {...swipe.panHandlers}>
+      <StoryMedia story={story} paused={paused} />
+
+      {/* Editor filter: the same tint the editor showed. */}
+      {story.filter && story.filter !== 'Original' ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.filterTint,
+            {
+              backgroundColor:
+                STORY_FILTERS.find((filter) => filter.name === story.filter)?.tint ?? 'transparent',
+              opacity: STORY_FILTERS.find((filter) => filter.name === story.filter)?.opacity ?? 0,
+            },
+          ]}
+        />
+      ) : null}
+
+      {/* Drawn strokes from the editor, as round brush dots. */}
+      {story.drawings?.map((stroke) =>
+        stroke.points.map((point, pointIndex) => (
+          <View
+            key={`${stroke.id}-${pointIndex}`}
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: point.x * width - stroke.width / 2,
+              top: point.y * height - stroke.width / 2,
+              width: stroke.width,
+              height: stroke.width,
+              borderRadius: stroke.width / 2,
+              backgroundColor: stroke.color,
+            }}
+          />
+        ))
+      )}
+
+      {/* Text layers from the editor. */}
+      {story.texts?.map((layer) => (
+        <View
+          key={layer.id}
+          pointerEvents="none"
+          style={[
+            styles.textLayer,
+            {
+              left: `${layer.x * 100}%` as `${number}%`,
+              top: `${layer.y * 100}%` as `${number}%`,
+            },
+          ]}
+        >
+          <Text
+            style={{
+              color: layer.color,
+              fontSize: layer.size,
+              fontWeight: '700',
+              textAlign: 'center',
+              fontFamily: layer.font === 'serif' ? 'Georgia' : layer.font === 'mono' ? 'Courier' : undefined,
+              backgroundColor: layer.background ? 'rgba(0,0,0,0.55)' : 'transparent',
+              paddingHorizontal: layer.background ? 8 : 0,
+              paddingVertical: layer.background ? 3 : 0,
+              borderRadius: 6,
+              overflow: 'hidden',
+            }}
+          >
+            {layer.text}
+          </Text>
+        </View>
+      ))}
+
+      {/* Text stories: the words sit over their colour. */}
+      {story.kind === 'text' && story.text ? (
+        <View style={styles.textStory} pointerEvents="none">
+          <Text style={styles.textStoryText}>{story.text}</Text>
+        </View>
+      ) : null}
+
+      <View style={styles.topScrim} pointerEvents="none" />
+      <View style={styles.bottomScrim} pointerEvents="none" />
+
+      {/* Tap zones: right = next, left = previous, hold = pause. They sit
+          under the header, the stickers and the bottom bar, so those controls
+          still take their own taps. */}
+      <View style={styles.tapRow}>
+        <Pressable
+          style={styles.tapLeft}
+          accessibilityLabel="Previous story"
+          onPressIn={() => {
+            held.current = false;
+          }}
+          onLongPress={() => {
+            held.current = true;
+            setPaused(true);
+          }}
+          onPressOut={() => {
+            if (held.current) setPaused(false);
+          }}
+          onPress={() => {
+            if (!held.current) previous();
+          }}
+        />
+        <Pressable
+          style={styles.tapRight}
+          accessibilityLabel="Next story"
+          onPressIn={() => {
+            held.current = false;
+          }}
+          onLongPress={() => {
+            held.current = true;
+            setPaused(true);
+          }}
+          onPressOut={() => {
+            if (held.current) setPaused(false);
+          }}
+          onPress={() => {
+            if (!held.current) next();
+          }}
+        />
+      </View>
+
+      {/* Top: progress, avatar, username, time, close, more. */}
+      <View style={[styles.top, { paddingTop: insets.top + 6 }]}>
+        <StoryProgress count={stories.length} index={index} progress={progress} paused={paused} />
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => go(`/profile/${owner}`)}
+            style={styles.headerLeft}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${owner}'s profile`}
+          >
+            <Avatar source={user?.avatar} name={owner} size={32} />
+            <Text style={styles.username}>
+              {owner}
+              {user?.isVerified ? ' ✓' : ''}
+            </Text>
+            <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
+          </Pressable>
+          <View style={styles.headerRight}>
+            <Pressable
+              onPress={() => setPaused((value) => !value)}
+              hitSlop={8}
+              accessibilityLabel={paused ? 'Play story' : 'Pause story'}
+            >
+              <Ionicons name={paused ? 'play' : 'pause'} size={20} color={STORY.text} />
+            </Pressable>
+            <Pressable onPress={close} hitSlop={8} accessibilityLabel="Close story">
+              <Ionicons name="close" size={26} color={STORY.text} />
+            </Pressable>
+            <Pressable
+              onPress={() => setMoreOpen(true)}
+              hitSlop={8}
+              accessibilityLabel="More story options"
+            >
+              <Ionicons name="ellipsis-horizontal" size={22} color={STORY.text} />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+
+      {/* Every sticker on the slide. */}
+      <View style={styles.stickers} pointerEvents="box-none">
+        {story.stickers.map((sticker) => (
+          <StoryStickerView key={sticker.id} storyId={story.id} sticker={sticker} />
+        ))}
+      </View>
+
+      {/* Music chosen in the editor: tap for the audio page. */}
+      {story.music ? (
+        <Pressable
+          onPress={() => go(`/reels/audio/${story.music?.id}`)}
+          style={[styles.musicPill, { bottom: Math.max(insets.bottom, 14) + 74 }]}
+          accessibilityRole="link"
+          accessibilityLabel={`Open audio ${story.music.title}`}
+        >
+          <Ionicons name="musical-notes" size={14} color="#FFFFFF" />
+          <Text style={styles.musicPillText} numberOfLines={1}>
+            {story.music.title} · {story.music.artist}
+          </Text>
+        </Pressable>
+      ) : null}
+
+      {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 14) + 6 }]}
+      >
+        {isMine ? (
+          <View style={styles.ownRow}>
+            <Pressable
+              onPress={() => setViewersOpen(true)}
+              style={styles.ownStat}
+              accessibilityRole="button"
+              accessibilityLabel={`${story.viewers.length} viewers`}
+            >
+              <Ionicons name="eye" size={20} color={STORY.text} />
+              <Text style={styles.ownValue}>{story.viewers.length}</Text>
+            </Pressable>
+            <View style={styles.ownStat}>
+              <Ionicons name="heart" size={20} color={STORY.text} />
+              <Text style={styles.ownValue}>{story.likes}</Text>
+            </View>
+            <View style={styles.ownStat}>
+              <Ionicons name="chatbubble" size={19} color={STORY.text} />
+              <Text style={styles.ownValue}>{story.replies}</Text>
+            </View>
+            <View style={styles.spacer} />
+            <Pressable
+              onPress={() => {
+                setMoreOpen(false);
+                deleteStory(story.id);
+                flash('Story deleted');
+                close();
+              }}
+              hitSlop={8}
+              accessibilityLabel="Delete story"
+            >
+              <Ionicons name="trash-outline" size={21} color={STORY.text} />
+            </Pressable>
+            <Pressable onPress={() => setMoreOpen(true)} hitSlop={8} accessibilityLabel="Story options">
+              <Ionicons name="ellipsis-horizontal" size={21} color={STORY.text} />
+            </Pressable>
+          </View>
+        ) : (
+          <View style={styles.replyRow}>
+            <View style={styles.replyBox}>
+              <TextInput
+                value={reply}
+                onChangeText={setReply}
+                onSubmitEditing={submitReply}
+                placeholder={
+                  settings.replies === 'off'
+                    ? 'Replies are off'
+                    : `Reply to @${owner}…`
+                }
+                placeholderTextColor="rgba(255,255,255,0.75)"
+                editable={settings.replies !== 'off'}
+                style={styles.replyInput}
+                returnKeyType="send"
+                accessibilityLabel={`Reply to ${owner}`}
+              />
+            </View>
+            <Pressable
+              onPress={like}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel={liked[story.id] ? 'Unlike story' : 'Like story'}
+            >
+              <Ionicons
+                name={liked[story.id] ? 'heart' : 'heart-outline'}
+                size={27}
+                color={liked[story.id] ? STORY.heart : STORY.text}
+              />
+            </Pressable>
+            <Pressable
+              onPress={() => setShareOpen(true)}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Share story"
+            >
+              <Ionicons name="paper-plane-outline" size={25} color={STORY.text} />
+            </Pressable>
+          </View>
+        )}
+
+        {story.caption ? <Text style={styles.caption}>{story.caption}</Text> : null}
+      </KeyboardAvoidingView>
+
+      {/* More sheet: Report, Mute, Copy Link, Share (and your own actions). */}
+      <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.handle} />
+          <Text style={styles.sheetTitle}>Story options</Text>
+          {isMine ? (
+            <>
+              <SheetRow
+                icon="add-circle-outline"
+                label="Add to highlight"
+                onPress={() => {
+                  setMoreOpen(false);
+                  go(`/profile/${me}/highlight/create`);
+                }}
+              />
+              <SheetRow
+                icon="download-outline"
+                label="Save to archive"
+                onPress={() => {
+                  archiveStory(story.id);
+                  setMoreOpen(false);
+                  flash('Saved to archive');
+                }}
+              />
+            </>
+          ) : (
+            <>
+              <SheetRow
+                icon="flag-outline"
+                label="Report"
+                onPress={() => {
+                  setMoreOpen(false);
+                  flash('Reported');
+                }}
+              />
+              <SheetRow
+                icon="volume-mute-outline"
+                label="Mute story"
+                onPress={() => {
+                  useNotificationStore.getState().muteUser(owner);
+                  setMoreOpen(false);
+                  flash(`Muted @${owner}'s stories`);
+                  close();
+                }}
+              />
+              <SheetRow
+                icon="person-add-outline"
+                label={following.includes(owner) ? 'Unfollow' : 'Follow'}
+                onPress={() => {
+                  toggleFollow(owner);
+                  setMoreOpen(false);
+                }}
+              />
+            </>
+          )}
+          <SheetRow
+            icon="link-outline"
+            label="Copy link"
+            onPress={async () => {
+              await Clipboard.setStringAsync(storyShareUrl(story));
+              setMoreOpen(false);
+              flash('Link copied');
+            }}
+          />
+          <SheetRow
+            icon="share-social-outline"
+            label="Share"
+            onPress={() => {
+              setMoreOpen(false);
+              void share();
+            }}
+          />
+          <Pressable onPress={() => setMoreOpen(false)} style={styles.cancel}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </Pressable>
+        </View>
+      </Modal>
+
+      {/* Send the story to a chat: the plane button. */}
+      <Modal visible={shareOpen} transparent animationType="slide" onRequestClose={() => setShareOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setShareOpen(false)} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.handle} />
+          <Text style={styles.sheetTitle}>Send to</Text>
+          {Object.values(users)
+            .filter((person) => person.username !== me && person.username !== owner)
+            .slice(0, 6)
+            .map((person) => (
+              <Pressable
+                key={person.username}
+                onPress={() => {
+                  const dm = useDmStore.getState();
+                  const threadId = dm.ensureThreadWith(person.username);
+                  if (threadId) {
+                    dm.send(threadId, {
+                      kind: 'story',
+                      storyId: story.id,
+                      username: owner,
+                      media: story.image,
+                    });
+                    flash(`Sent to @${person.username}`);
+                  }
+                  setShareOpen(false);
+                }}
+                style={styles.personRow}
+                accessibilityRole="button"
+                accessibilityLabel={`Send story to ${person.username}`}
+              >
+                <Avatar source={person.avatar} name={person.username} size={40} />
+                <Text style={styles.personName}>{person.username}</Text>
+                <Ionicons name="paper-plane" size={18} color={STORY.text} />
+              </Pressable>
+            ))}
+          <Pressable onPress={() => setShareOpen(false)} style={styles.cancel}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </Pressable>
+        </View>
+      </Modal>
+
+      <StoryViewersSheet
+        story={story}
+        visible={viewersOpen}
+        onClose={() => setViewersOpen(false)}
+      />
+    </Animated.View>
+  );
+}
+
+function SheetRow({
+  icon,
+  label,
+  onPress,
+}: {
+  icon: ComponentProps<typeof Ionicons>['name'];
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable onPress={onPress} style={styles.sheetRow} accessibilityRole="button" accessibilityLabel={label}>
+      <Ionicons name={icon} size={21} color={STORY.text} />
+      <Text style={styles.sheetRowText}>{label}</Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: STORY.background,
+  },
+  topScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 150,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  bottomScrim: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 180,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+  },
+  top: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 12,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  username: {
+    color: STORY.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  time: {
+    color: STORY.muted,
+    fontSize: 14,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  tapRow: {
+    ...StyleSheet.absoluteFillObject,
+    flexDirection: 'row',
+  },
+  tapLeft: {
+    flex: 0.4,
+  },
+  tapRight: {
+    flex: 0.6,
+  },
+  stickers: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  filterTint: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  textLayer: {
+    position: 'absolute',
+    maxWidth: '78%',
+    transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
+  },
+  textStory: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 34,
+  },
+  textStoryText: {
+    color: STORY.text,
+    fontSize: 30,
+    lineHeight: 38,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  bottom: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingHorizontal: 16,
+    gap: 8,
+  },
+  replyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  replyBox: {
+    flex: 1,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1,
+    borderColor: STORY.inputBorder,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    backgroundColor: 'rgba(0,0,0,0.25)',
+  },
+  replyInput: {
+    color: STORY.text,
+    fontSize: 14,
+    paddingVertical: 4,
+  },
+  musicPill: {
+    position: 'absolute',
+    left: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    maxWidth: '70%',
+  },
+  musicPillText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  caption: {
+    color: STORY.text,
+    fontSize: 13,
+    textAlign: 'center',
+    opacity: 0.9,
+  },
+  ownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    height: 44,
+  },
+  ownStat: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  ownValue: {
+    color: STORY.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  spacer: {
+    flex: 1,
+  },
+  empty: {
+    flex: 1,
+    backgroundColor: STORY.background,
+    alignItems: 'center',
+    paddingHorizontal: 28,
+    gap: 10,
+  },
+  emptyTitle: {
+    color: STORY.text,
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  emptyText: {
+    color: STORY.muted,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  primary: {
+    marginTop: 12,
+    backgroundColor: STORY.blue,
+    borderRadius: 10,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
+  },
+  primaryText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  secondary: {
+    padding: 10,
+  },
+  secondaryText: {
+    color: STORY.text,
+    fontSize: 14,
+  },
+  sheetBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  sheet: {
+    backgroundColor: STORY.sheet,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingTop: 8,
+    paddingHorizontal: 16,
+  },
+  handle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#5A5A5A',
+  },
+  sheetTitle: {
+    color: STORY.text,
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+    paddingVertical: 12,
+  },
+  sheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: STORY.sheetBorder,
+  },
+  sheetRowText: {
+    color: STORY.text,
+    fontSize: 15,
+  },
+  cancel: {
+    marginTop: 8,
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderRadius: 10,
+    backgroundColor: STORY.input,
+  },
+  cancelText: {
+    color: STORY.text,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  personRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 9,
+  },
+  personName: {
+    flex: 1,
+    color: STORY.text,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+});

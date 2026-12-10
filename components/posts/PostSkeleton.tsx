@@ -1,13 +1,36 @@
-import { StyleSheet, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 
-/** Grey blocks in the shape of a post, shown on the first load. */
+/**
+ * Grey blocks in the shape of a post, shown while the first page loads.
+ *
+ * The blocks pulse between two shades, so the screen reads as "loading" rather
+ * than "empty". Three of these fill a phone screen above the fold.
+ */
 export function PostSkeleton() {
   const theme = useTheme();
+  const shimmer = useRef(new Animated.Value(0.5)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shimmer, { toValue: 1, duration: 700, useNativeDriver: true }),
+        Animated.timing(shimmer, { toValue: 0.5, duration: 700, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shimmer]);
+
   const block = { backgroundColor: theme.skeleton };
 
   return (
-    <View style={[styles.card, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
+    <Animated.View
+      style={[
+        styles.card,
+        { backgroundColor: theme.background, borderBottomColor: theme.border, opacity: shimmer },
+      ]}>
       <View style={styles.header}>
         <View style={[styles.avatar, block]} />
         <View style={styles.lines}>
@@ -23,7 +46,7 @@ export function PostSkeleton() {
       </View>
       <View style={[styles.line, block, { width: '58%', marginLeft: 12, marginTop: 8 }]} />
       <View style={[styles.line, block, { width: '80%', marginLeft: 12, marginTop: 8 }]} />
-    </View>
+    </Animated.View>
   );
 }
 
@@ -39,9 +62,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
   },
   lines: {
     flex: 1,

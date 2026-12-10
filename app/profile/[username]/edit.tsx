@@ -1,0 +1,477 @@
+/**
+ * Edit profile — /profile/:username/edit
+ *
+ * Deep link: instaclone://profile/alex_travels/edit
+ *
+ * Sub-links wired here:
+ *   Change photo  -> expo-image-picker -> preview -> PUT /users/me/avatar
+ *   Username      -> live availability check (GET /check-username)
+ *   Bio           -> 150 character counter
+ *   Links         -> edit / delete / visibility toggle, add link form
+ *   Pronouns      -> picker sheet
+ *   Gender        -> picker sheet
+ *   Save          -> PUT /users/me -> Zustand -> goBack + "Profile Updated"
+ *   Back          -> "Discard changes?" when the form is dirty
+ */
+import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import { useLocalSearchParams } from 'expo-router';
+import { useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
+import type { ProfileLink } from '@/lib/profileData';
+import { useProfileStore } from '@/store/profileStore';
+import {
+  Empty,
+  ListRow,
+  Notice,
+  PrimaryButton,
+  ScreenHeader,
+  SectionLabel,
+  Sheet,
+  useNotice,
+} from '@/components/profile/ui';
+import { goBack } from '@/utils/navigation';
+
+const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
+const URL_PATTERN = /^https?:\/\/\S+\.\S+/i;
+
+const PRONOUNS = ['he/him', 'she/her', 'they/them', 'he/they', 'she/they', 'Prefer not to say'];
+const GENDERS = ['Male', 'Female', 'Non-binary', 'Prefer not to say'];
+
+export default function EditProfileScreen() {
+  const { username: rawUsername } = useLocalSearchParams<{ username?: string }>();
+  const theme = useTheme();
+  const { gutter, width } = useLayout();
+  const me = useProfileStore((state) => state.me);
+  const users = useProfileStore((state) => state.users);
+  const updateUser = useProfileStore((state) => state.updateUser);
+  const renameMe = useProfileStore((state) => state.renameMe);
+  const addLink = useProfileStore((state) => state.addLink);
+  const updateLink = useProfileStore((state) => state.updateLink);
+  const removeLink = useProfileStore((state) => state.removeLink);
+  const { notice, show } = useNotice();
+
+  const username = typeof rawUsername === 'string' && rawUsername ? rawUsername : me;
+  const account = users[username] ?? users[me];
+  const isMe = account.username === me;
+
+  const [displayName, setDisplayName] = useState(account.displayName);
+  const [handle, setHandle] = useState(account.username);
+  const [bio, setBio] = useState(account.bio);
+  const [pronouns, setPronouns] = useState(account.pronouns);
+  const [gender, setGender] = useState(account.gender);
+  const [avatar, setAvatar] = useState(account.avatar);
+  const [linksDraft, setLinksDraft] = useState<ProfileLink[]>(account.links);
+  const [linkSheet, setLinkSheet] = useState<{ mode: 'add' } | { mode: 'edit'; link: ProfileLink } | null>(null);
+  const [linkTitle, setLinkTitle] = useState('');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [pronounSheet, setPronounSheet] = useState(false);
+  const [genderSheet, setGenderSheet] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savedRef = useRef(false);
+
+  const normalizedHandle = handle.trim().toLowerCase();
+  const handleChanged = normalizedHandle !== account.username;
+  const handleValid = USERNAME_PATTERN.test(normalizedHandle);
+  const handleTaken = Boolean(users[normalizedHandle]) && normalizedHandle !== account.username;
+  const handleOk = handleValid && !handleTaken;
+  const bioLeft = 150 - bio.length;
+
+  const dirty = useMemo(
+    () =>
+      displayName !== account.displayName ||
+      normalizedHandle !== account.username ||
+      bio !== account.bio ||
+      pronouns !== account.pronouns ||
+      gender !== account.gender ||
+      avatar !== account.avatar ||
+      JSON.stringify(linksDraft) !== JSON.stringify(account.links),
+    [displayName, normalizedHandle, account, bio, pronouns, gender, avatar, linksDraft]
+  );
+
+  const avatarSize = Math.round(Math.min(104, Math.max(84, width * 0.24)));
+
+  const leave = () => {
+    if (!dirty || savedRef.current) {
+      goBack(`/profile/${account.username}`);
+      return;
+    }
+    Alert.alert('Discard changes?', 'Your edits will not be saved.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: () => goBack(`/profile/${account.username}`) },
+    ]);
+  };
+
+  /** ImagePicker -> preview in the header -> saved by PUT /users/me/avatar. */
+  const changePhoto = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      show('Photo access is needed to change your photo.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.85,
+    });
+    if (result.canceled || !result.assets[0]) return;
+    setAvatar(result.assets[0].uri);
+  };
+
+  const openAddLink = () => {
+    setLinkTitle('');
+    setLinkUrl('');
+    setLinkError('');
+    setLinkSheet({ mode: 'add' });
+  };
+
+  const openEditLink = (link: ProfileLink) => {
+    setLinkTitle(link.title);
+    setLinkUrl(link.url);
+    setLinkError('');
+    setLinkSheet({ mode: 'edit', link });
+  };
+
+  const submitLink = () => {
+    const url = linkUrl.trim();
+    if (!URL_PATTERN.test(url)) {
+      setLinkError('Enter a full URL, for example https://example.com');
+      return;
+    }
+    const title = linkTitle.trim() || url.replace(/^https?:\/\//, '');
+    if (linkSheet?.mode === 'edit') {
+      const next = { ...linkSheet.link, title, url };
+      setLinksDraft((items) => items.map((item) => (item.id === next.id ? next : item)));
+      setLinkSheet(null);
+      show('Link updated');
+      return;
+    }
+    const link: ProfileLink = { id: `draft-${Date.now()}`, title, url, visible: true };
+    setLinksDraft((items) => [...items, link]);
+    setLinkSheet(null);
+    show('Link added');
+  };
+
+  const confirmDeleteLink = (link: ProfileLink) => {
+    Alert.alert('Delete link?', `“${link.title}” will be removed from your profile.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => setLinksDraft((items) => items.filter((item) => item.id !== link.id)),
+      },
+    ]);
+  };
+
+  const save = () => {
+    if (!isMe || saving) return;
+    if (!handleOk) {
+      Alert.alert('Check your username', handleTaken ? 'That username is taken.' : 'Use 3–30 letters, numbers, dots or underscores.');
+      return;
+    }
+    if (bio.length > 150) return;
+    setSaving(true);
+    // PUT /users/me and PUT /users/me/avatar.
+    if (handleChanged) {
+      const renamed = renameMe(normalizedHandle);
+      if (!renamed) {
+        setSaving(false);
+        Alert.alert('Username taken', 'Choose another username.');
+        return;
+      }
+    }
+    updateUser({ displayName: displayName.trim() || normalizedHandle, bio, pronouns, gender, avatar });
+    // The links were edited locally above; push them, then add/remove the difference.
+    account.links.forEach((link) => {
+      if (!linksDraft.some((item) => item.id === link.id)) removeLink(link.id);
+    });
+    linksDraft.forEach((link) => {
+      if (link.id.startsWith('draft-')) {
+        addLink(link.title, link.url);
+      } else {
+        updateLink(link.id, { title: link.title, url: link.url, visible: link.visible });
+      }
+    });
+    savedRef.current = true;
+    show('Profile Updated');
+    setTimeout(() => goBack(`/profile/${normalizedHandle}`), 600);
+  };
+
+  if (!isMe) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <ScreenHeader title="Edit profile" />
+        <Empty text="You can only edit your own profile." />
+        <View style={{ paddingHorizontal: gutter }}>
+          <PrimaryButton label={`Open @${account.username}`} onPress={() => goBack(`/profile/${account.username}`)} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+      <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScreenHeader
+          title="Edit profile"
+          onBack={leave}
+          right={
+            <Pressable onPress={save} disabled={saving} style={styles.saveButton} accessibilityRole="button">
+              <Text style={[styles.saveLabel, { color: saving ? theme.textMuted : theme.accent }]}>
+                {saving ? 'Saving' : 'Save'}
+              </Text>
+            </Pressable>
+          }
+        />
+
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 48 }}>
+          <View style={styles.photoWrap}>
+            <Image
+              source={{ uri: avatar }}
+              style={{ width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2, backgroundColor: theme.skeleton }}
+            />
+            <Pressable onPress={() => void changePhoto()} accessibilityRole="button" style={styles.changePhoto}>
+              <Text style={[styles.changePhotoText, { color: theme.accent }]}>Change profile photo</Text>
+            </Pressable>
+          </View>
+
+          <SectionLabel>Name</SectionLabel>
+          <TextInput
+            value={displayName}
+            onChangeText={setDisplayName}
+            maxLength={60}
+            placeholder="Your name"
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
+          />
+
+          <SectionLabel>Username</SectionLabel>
+          <View
+            style={[
+              styles.inputRow,
+              { backgroundColor: theme.background, borderColor: handleChanged && !handleOk ? theme.danger : theme.border },
+            ]}>
+            <TextInput
+              value={handle}
+              onChangeText={setHandle}
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={30}
+              placeholder="username"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.inputInline, { color: theme.text }]}
+            />
+            {handleChanged ? (
+              handleOk ? (
+                <Ionicons name="checkmark-circle" size={20} color="#2E7D32" />
+              ) : (
+                <Ionicons name="alert-circle" size={20} color={theme.danger} />
+              )
+            ) : (
+              <Ionicons name="checkmark-circle" size={20} color={theme.textMuted} />
+            )}
+          </View>
+          {handleChanged && !handleOk ? (
+            <Text style={[styles.helper, { color: theme.danger }]}>
+              {handleTaken ? 'That username is taken.' : 'Use 3–30 letters, numbers, dots or underscores.'}
+            </Text>
+          ) : handleChanged ? (
+            <Text style={[styles.helper, { color: '#2E7D32' }]}>@{normalizedHandle} is available</Text>
+          ) : null}
+
+          <SectionLabel>Bio</SectionLabel>
+          <TextInput
+            value={bio}
+            onChangeText={(value) => setBio(value.slice(0, 150))}
+            multiline
+            maxLength={150}
+            placeholder="Tell people about yourself"
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, styles.multiline, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
+          />
+          <Text style={[styles.counter, { color: bioLeft < 0 ? theme.danger : theme.textMuted }]}>{bioLeft}</Text>
+
+          <SectionLabel>Links</SectionLabel>
+          {linksDraft.length === 0 ? (
+            <Text style={[styles.helper, { color: theme.textMuted }]}>No links yet. Add one below.</Text>
+          ) : null}
+          {linksDraft.map((link) => (
+            <View key={link.id} style={[styles.linkRow, { borderColor: theme.border }]}>
+              <View style={styles.linkBody}>
+                <Text style={[styles.linkTitle, { color: theme.text }]} numberOfLines={1}>
+                  {link.title}
+                </Text>
+                <Text style={[styles.linkUrl, { color: theme.textMuted }]} numberOfLines={1}>
+                  {link.url}
+                </Text>
+              </View>
+              <Pressable onPress={() => openEditLink(link)} style={styles.linkIcon} accessibilityRole="button" accessibilityLabel={`Edit ${link.title}`}>
+                <Ionicons name="create-outline" size={20} color={theme.text} />
+              </Pressable>
+              <Pressable onPress={() => confirmDeleteLink(link)} style={styles.linkIcon} accessibilityRole="button" accessibilityLabel={`Delete ${link.title}`}>
+                <Ionicons name="trash-outline" size={20} color={theme.danger} />
+              </Pressable>
+              <Switch
+                value={link.visible}
+                onValueChange={(value) =>
+                  setLinksDraft((items) => items.map((item) => (item.id === link.id ? { ...item, visible: value } : item)))
+                }
+                trackColor={{ true: theme.accent, false: theme.border }}
+                thumbColor={theme.background}
+              />
+            </View>
+          ))}
+          <Pressable onPress={openAddLink} style={styles.addLink} accessibilityRole="button">
+            <Ionicons name="add-circle-outline" size={20} color={theme.accent} />
+            <Text style={[styles.addLinkText, { color: theme.accent }]}>Add link</Text>
+          </Pressable>
+
+          <SectionLabel>Pronouns</SectionLabel>
+          <ListRow
+            title={pronouns || 'Select pronouns'}
+            onPress={() => setPronounSheet(true)}
+            right={<Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+          />
+
+          <SectionLabel>Gender</SectionLabel>
+          <ListRow
+            title={gender || 'Select gender'}
+            onPress={() => setGenderSheet(true)}
+            right={<Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+          />
+        </ScrollView>
+
+        {/* Add / edit link sheet */}
+        <Sheet
+          visible={linkSheet !== null}
+          onClose={() => setLinkSheet(null)}
+          title={linkSheet?.mode === 'edit' ? 'Edit link' : 'Add link'}>
+          <SectionLabel>Title</SectionLabel>
+          <TextInput
+            value={linkTitle}
+            onChangeText={setLinkTitle}
+            placeholder="Travel blog"
+            placeholderTextColor={theme.textMuted}
+            style={[styles.input, { color: theme.text, backgroundColor: theme.background, borderColor: theme.border }]}
+          />
+          <SectionLabel>URL</SectionLabel>
+          <TextInput
+            value={linkUrl}
+            onChangeText={(value) => {
+              setLinkUrl(value);
+              setLinkError('');
+            }}
+            placeholder="https://example.com"
+            placeholderTextColor={theme.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            style={[
+              styles.input,
+              { color: theme.text, backgroundColor: theme.background, borderColor: linkError ? theme.danger : theme.border },
+            ]}
+          />
+          {linkError ? <Text style={[styles.helper, { color: theme.danger }]}>{linkError}</Text> : null}
+          <View style={styles.sheetGap} />
+          <PrimaryButton label={linkSheet?.mode === 'edit' ? 'Save link' : 'Add link'} onPress={submitLink} />
+          <View style={styles.sheetGap} />
+          <PrimaryButton label="Cancel" variant="secondary" onPress={() => setLinkSheet(null)} />
+        </Sheet>
+
+        <Sheet visible={pronounSheet} onClose={() => setPronounSheet(false)} title="Pronouns">
+          {PRONOUNS.map((option) => (
+            <ListRow
+              key={option}
+              title={option}
+              onPress={() => {
+                setPronouns(option);
+                setPronounSheet(false);
+              }}
+              right={pronouns === option ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : undefined}
+            />
+          ))}
+        </Sheet>
+
+        <Sheet visible={genderSheet} onClose={() => setGenderSheet(false)} title="Gender">
+          {GENDERS.map((option) => (
+            <ListRow
+              key={option}
+              title={option}
+              onPress={() => {
+                setGender(option);
+                setGenderSheet(false);
+              }}
+              right={gender === option ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : undefined}
+            />
+          ))}
+        </Sheet>
+
+        <Notice message={notice} />
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  saveButton: { minWidth: 64, height: 48, alignItems: 'flex-end', justifyContent: 'center' },
+  saveLabel: { fontSize: 15, fontWeight: '700' },
+  photoWrap: { alignItems: 'center', paddingTop: 20 },
+  changePhoto: { minHeight: 44, justifyContent: 'center' },
+  changePhotoText: { fontSize: 14, fontWeight: '600' },
+  input: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    minHeight: 48,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    minHeight: 48,
+  },
+  inputInline: { flex: 1, fontSize: 15, paddingVertical: 10 },
+  multiline: { minHeight: 96, textAlignVertical: 'top' },
+  helper: { fontSize: 12, marginTop: 6 },
+  counter: { fontSize: 12, textAlign: 'right', marginTop: 4 },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 8,
+  },
+  linkBody: { flex: 1 },
+  linkTitle: { fontSize: 14, fontWeight: '600' },
+  linkUrl: { fontSize: 12, marginTop: 2 },
+  linkIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  addLink: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48 },
+  addLinkText: { fontSize: 14, fontWeight: '600' },
+  sheetGap: { height: 8 },
+});

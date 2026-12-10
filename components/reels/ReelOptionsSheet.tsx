@@ -1,0 +1,153 @@
+/**
+ * The three-dot menu on a reel.
+ *
+ * Another account's reel offers Save, Not interested, Report, Copy link, Share,
+ * the audio page, the effect page, Follow and the profile. Your own reel offers
+ * Archive and Delete instead of Report and Not interested, which is the same
+ * split the feed post menu uses.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { reelTimeAgo, type Reel } from '@/lib/reels';
+import { ReelSheet, ReelSheetRow } from './ReelSheet';
+
+type Props = {
+  visible: boolean;
+  reel: Reel | undefined;
+  saved: boolean;
+  following: boolean;
+  isOwn: boolean;
+  onClose: () => void;
+  onSave: () => void;
+  onNotInterested: () => void;
+  onReport: () => void;
+  onCopyLink: () => void;
+  onShare: () => void;
+  onAudio: () => void;
+  onEffect: () => void;
+  /** Hides the effect row on a reel that used no camera effect. */
+  effectId?: string;
+  onProfile: () => void;
+  onFollow: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+};
+
+export function ReelOptionsSheet({
+  visible,
+  reel,
+  saved,
+  following,
+  isOwn,
+  onClose,
+  onSave,
+  onNotInterested,
+  onReport,
+  onCopyLink,
+  onShare,
+  onAudio,
+  onEffect,
+  effectId,
+  onProfile,
+  onFollow,
+  onArchive,
+  onDelete,
+}: Props) {
+  if (!reel) return null;
+
+  return (
+    <ReelSheet
+      visible={visible}
+      onClose={onClose}
+      title={`@${reel.username}`}
+      subtitle={reelTimeAgo(reel.createdAt)}>
+
+      {isOwn ? (
+        <>
+          <ReelSheetRow
+            icon={<Ionicons name="archive-outline" size={21} color="#FFFFFF" />}
+            label="Archive"
+            onPress={onArchive}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="trash-outline" size={21} color="#FF3040" />}
+            label="Delete reel"
+            destructive
+            onPress={onDelete}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="person-outline" size={21} color="#FFFFFF" />}
+            label="Go to profile"
+            onPress={onProfile}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="link-outline" size={21} color="#FFFFFF" />}
+            label="Copy link"
+            onPress={onCopyLink}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="share-outline" size={21} color="#FFFFFF" />}
+            label="Share to…"
+            onPress={onShare}
+          />
+        </>
+      ) : (
+        <>
+          <ReelSheetRow
+            icon={
+              <Ionicons
+                name={saved ? 'bookmark' : 'bookmark-outline'}
+                size={21}
+                color="#FFFFFF"
+              />
+            }
+            label={saved ? 'Remove from saved' : 'Save'}
+            onPress={onSave}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="eye-off-outline" size={21} color="#FFFFFF" />}
+            label="Not interested"
+            onPress={onNotInterested}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="flag-outline" size={21} color="#FFFFFF" />}
+            label="Report"
+            onPress={onReport}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="link-outline" size={21} color="#FFFFFF" />}
+            label="Copy link"
+            onPress={onCopyLink}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="share-outline" size={21} color="#FFFFFF" />}
+            label="Share to…"
+            onPress={onShare}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="musical-notes-outline" size={21} color="#FFFFFF" />}
+            label="Audio page"
+            value={reel.audio.name}
+            onPress={onAudio}
+          />
+          {effectId ? (
+            <ReelSheetRow
+              icon={<Ionicons name="sparkles-outline" size={21} color="#FFFFFF" />}
+              label="Effect page"
+              onPress={onEffect}
+            />
+          ) : null}
+          <ReelSheetRow
+            icon={<Ionicons name="person-add-outline" size={21} color="#FFFFFF" />}
+            label={following ? `Unfollow ${reel.username}` : `Follow ${reel.username}`}
+            onPress={onFollow}
+          />
+          <ReelSheetRow
+            icon={<Ionicons name="person-circle-outline" size={21} color="#FFFFFF" />}
+            label="Go to profile"
+            onPress={onProfile}
+          />
+        </>
+      )}
+    </ReelSheet>
+  );
+}

@@ -1,0 +1,567 @@
+/**
+ * Profile state (Zustand + AsyncStorage).
+ *
+ * One store holds every profile the app can show, the follow graph, posts,
+ * reels, highlights, saved items, collections and the archive. Screens read it
+ * with selectors and call the actions below; a follow, save or edit shows on
+ * every screen immediately because they all read the same store.
+ *
+ * `persist` keeps the state on the device, so a restart reopens the same saved
+ * collection, follows and profile edits.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { create } from 'zustand';
+import {
+  DEMO_ACTIVITY,
+  DEMO_ARCHIVE_POSTS,
+  DEMO_ARCHIVE_STORIES,
+  DEMO_BLOCKED,
+  DEMO_COLLECTIONS,
+  DEMO_COMMENTS,
+  DEMO_FOLLOWING,
+  DEMO_HIGHLIGHTS,
+  DEMO_ME,
+  DEMO_POSTS,
+  DEMO_REELS,
+  DEMO_SAVED_POST_IDS,
+  DEMO_USERS,
+  type ActivityItem,
+  type ArchivePost,
+  type ArchiveStory,
+  type Highlight,
+  type PostComment,
+  type ProfileLink,
+  type ProfilePost,
+  type ProfileReel,
+  type ProfileUser,
+  type SavedCollection,
+  type StorySlide,
+} from '@/lib/profileData';
+
+export type NotificationSettings = {
+  likes: boolean;
+  comments: boolean;
+  follows: boolean;
+  messages: boolean;
+};
+
+export type ProfileState = {
+  /** Username of the signed-in account. */
+  me: string;
+  users: Record<string, ProfileUser>;
+  /** username -> usernames it follows. */
+  following: Record<string, string[]>;
+  posts: ProfilePost[];
+  reels: ProfileReel[];
+  highlights: Highlight[];
+  comments: Record<string, PostComment[]>;
+  likedPosts: Record<string, boolean>;
+  savedPostIds: string[];
+  collections: SavedCollection[];
+  archivePosts: ArchivePost[];
+  archiveStories: ArchiveStory[];
+  blocked: string[];
+  activity: ActivityItem[];
+  notifications: NotificationSettings;
+  /** Saved profile link clicks, for GET /links/:id/stats later. */
+  linkClicks: Record<string, number>;
+  /** Story slides the viewer liked. */
+  likedStories: Record<string, boolean>;
+  likedReels: Record<string, boolean>;
+
+  updateUser: (patch: Partial<ProfileUser>) => void;
+  /** PUT /users/me/avatar — photo chosen in the picker. */
+  updateAvatar: (uri: string) => void;
+  replaceMe: (username: string) => void;
+  /** PUT /users/me { username }: moves every row that carries the handle. */
+  renameMe: (nextUsername: string) => boolean;
+  toggleFollow: (username: string) => void;
+  /** DELETE /follow/:username from the other side (remove a follower). */
+  removeFollower: (username: string) => void;
+  toggleSave: (postId: string) => void;
+  toggleLikePost: (postId: string) => void;
+  toggleLikeReel: (reelId: string) => void;
+  toggleLikeStory: (storyId: string) => void;
+  addComment: (postId: string, text: string) => void;
+  /** POST /posts — used by the create flow. */
+  addPost: (
+    image: string,
+    caption: string,
+    meta?: { locationId?: string; locationName?: string; tagged?: string[] }
+  ) => string;
+  /** POST /reels — used by the create flow. */
+  addReel: (
+    image: string,
+    caption: string,
+    meta?: {
+      video?: string;
+      effectId?: string;
+      audioId?: string;
+      audioName?: string;
+      tagged?: string[];
+      location?: string;
+    }
+  ) => string;
+  addLink: (title: string, url: string) => void;
+  updateLink: (id: string, patch: Partial<ProfileLink>) => void;
+  deleteLink: (id: string) => void;
+  /** DELETE /users/me/links/:id, the name the edit screen uses. */
+  removeLink: (id: string) => void;
+  toggleLinkVisible: (id: string) => void;
+  trackLinkClick: (id: string) => void;
+  addHighlight: (title: string, image: string) => string;
+  renameHighlight: (id: string, title: string) => void;
+  deleteHighlight: (id: string) => void;
+  restoreArchivePost: (id: string) => void;
+  deleteArchivePost: (id: string) => void;
+  blockUser: (username: string) => void;
+  unblock: (username: string) => void;
+  setNotification: (key: keyof NotificationSettings, value: boolean) => void;
+  setPrivate: (value: boolean) => void;
+  reset: () => void;
+};
+
+/** The state the store starts from; `reset` and the persist fallback use it. */
+export function initialState() {
+  return {
+    me: DEMO_ME,
+    users: DEMO_USERS,
+    following: DEMO_FOLLOWING,
+    posts: DEMO_POSTS,
+    reels: DEMO_REELS,
+    highlights: DEMO_HIGHLIGHTS,
+    comments: DEMO_COMMENTS,
+    likedPosts: { '123': true } as Record<string, boolean>,
+    savedPostIds: DEMO_SAVED_POST_IDS,
+    collections: DEMO_COLLECTIONS,
+    archivePosts: DEMO_ARCHIVE_POSTS,
+    archiveStories: DEMO_ARCHIVE_STORIES,
+    blocked: DEMO_BLOCKED,
+    activity: DEMO_ACTIVITY,
+    notifications: { likes: true, comments: true, follows: true, messages: false },
+    linkClicks: {} as Record<string, number>,
+    likedStories: {} as Record<string, boolean>,
+    likedReels: {} as Record<string, boolean>,
+  };
+}
+
+/** Usernames that follow `username`, derived so a follow updates both lists. */
+export function followersOf(state: Pick<ProfileState, 'users' | 'following'>, username: string): string[] {
+  return Object.keys(state.users).filter(
+    (candidate) => candidate !== username && (state.following[candidate] ?? []).includes(username)
+  );
+}
+
+/** All post ids tagged with `tag`, including the seeded hashtag library. */
+export function postsForHashtag(state: Pick<ProfileState, 'posts'>, tag: string): ProfilePost[] {
+  const needle = tag.toLowerCase();
+  return state.posts.filter(
+    (post) => post.hashtags.some((item) => item.toLowerCase() === needle) || post.caption.toLowerCase().includes(`#${needle}`)
+  );
+}
+
+export function postsForLocation(state: Pick<ProfileState, 'posts'>, locationId: string): ProfilePost[] {
+  return state.posts.filter((post) => post.locationId === locationId);
+}
+
+export function reelsForAudio(state: Pick<ProfileState, 'reels'>, audioId: string): ProfileReel[] {
+  return state.reels.filter((reel) => reel.audioId === audioId);
+}
+
+export const useProfileStore = create<ProfileState>()(
+    (set, get) => ({
+      ...initialState(),
+
+      updateUser: (patch) =>
+        set((state) => ({
+          users: {
+            ...state.users,
+            [state.me]: { ...state.users[state.me], ...patch },
+          },
+        })),
+
+      /** PUT /users/me/avatar: one field, so the screen updates immediately. */
+      updateAvatar: (uri) =>
+        set((state) => ({
+          users: {
+            ...state.users,
+            [state.me]: { ...state.users[state.me], avatar: uri },
+          },
+        })),
+
+      /** Switch Account: every profile screen reads `me`, so one write is enough. */
+      replaceMe: (username) =>
+        set((state) =>
+          state.users[username] ? { me: username } : {}
+        ),
+
+      renameMe: (nextUsername) => {
+        const next = nextUsername.trim().toLowerCase();
+        const state = get();
+        const current = state.users[state.me];
+        if (!current || !next || next === state.me) return false;
+        if (state.users[next]) return false;
+
+        const renamed: ProfileUser = { ...current, username: next };
+        const users = { ...state.users };
+        delete users[state.me];
+        users[next] = renamed;
+
+        const following: Record<string, string[]> = {};
+        for (const [handle, list] of Object.entries(state.following)) {
+          const mapped = list.map((item) => (item === state.me ? next : item));
+          following[handle === state.me ? next : handle] = mapped;
+        }
+
+        set({
+          me: next,
+          users,
+          following,
+          posts: state.posts.map((post) =>
+            post.username === state.me ? { ...post, username: next } : {
+              ...post,
+              tagged: post.tagged.map((tag) => (tag === state.me ? next : tag)),
+            }
+          ),
+          reels: state.reels.map((reel) =>
+            reel.username === state.me ? { ...reel, username: next } : reel
+          ),
+          highlights: state.highlights.map((highlight) =>
+            highlight.ownerUsername === state.me ? { ...highlight, ownerUsername: next } : highlight
+          ),
+        });
+        return true;
+      },
+
+      /** POST /follow/:username or DELETE /follow/:username. */
+      toggleFollow: (username) =>
+        set((state) => {
+          if (username === state.me || !state.users[username]) return {};
+          const current = state.following[state.me] ?? [];
+          const next = current.includes(username)
+            ? current.filter((item) => item !== username)
+            : [...current, username];
+          return { following: { ...state.following, [state.me]: next } };
+        }),
+
+      removeFollower: (username) =>
+        set((state) => ({
+          following: {
+            ...state.following,
+            [username]: (state.following[username] ?? []).filter((item) => item !== state.me),
+          },
+        })),
+
+      /** POST /posts/:id/save. The Saved screen reads this list. */
+      toggleSave: (postId) =>
+        set((state) => ({
+          savedPostIds: state.savedPostIds.includes(postId)
+            ? state.savedPostIds.filter((id) => id !== postId)
+            : [postId, ...state.savedPostIds],
+        })),
+
+      toggleLikePost: (postId) =>
+        set((state) => ({
+          likedPosts: { ...state.likedPosts, [postId]: !state.likedPosts[postId] },
+          posts: state.posts.map((post) =>
+            post.id === postId
+              ? { ...post, likes: Math.max(0, post.likes + (state.likedPosts[postId] ? -1 : 1)) }
+              : post
+          ),
+        })),
+
+      toggleLikeReel: (reelId) =>
+        set((state) => ({
+          likedReels: { ...state.likedReels, [reelId]: !state.likedReels[reelId] },
+        })),
+
+      toggleLikeStory: (storyId) =>
+        set((state) => ({
+          likedStories: { ...state.likedStories, [storyId]: !state.likedStories[storyId] },
+        })),
+
+      /** POST /posts/:id/comments */
+      addComment: (postId, text) =>
+        set((state) => {
+          const body = text.trim();
+          if (!body) return {};
+          const comment: PostComment = {
+            id: `comment-${Date.now()}`,
+            username: state.me,
+            text: body,
+            createdAt: new Date().toISOString(),
+          };
+          return {
+            comments: { ...state.comments, [postId]: [...(state.comments[postId] ?? []), comment] },
+          };
+        }),
+
+      addPost: (image, caption, meta) => {
+        const id = `${Date.now()}`;
+        set((state) => ({
+          posts: [
+            {
+              id,
+              username: state.me,
+              image,
+              caption: caption.trim(),
+              locationId: meta?.locationId ?? '',
+              locationName: meta?.locationName ?? '',
+              hashtags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
+              tagged: meta?.tagged ?? [],
+              likes: 0,
+              createdAt: new Date().toISOString(),
+            },
+            ...state.posts,
+          ],
+        }));
+        return id;
+      },
+
+      addReel: (image, caption, meta) => {
+        const id = `${Date.now()}`;
+        set((state) => ({
+          reels: [
+            {
+              id,
+              username: state.me,
+              image,
+              caption: caption.trim(),
+              audioId: meta?.audioId ?? `audio-original-${state.me}`,
+              audioName: meta?.audioName ?? `Original audio · ${state.me}`,
+              video: meta?.video,
+              effects: meta?.effectId ? [meta.effectId] : [],
+              tagged: meta?.tagged ?? [],
+              location: meta?.location ?? '',
+              createdAt: new Date().toISOString(),
+              likes: 0,
+              comments: 0,
+              shares: 0,
+              views: 0,
+            },
+            ...state.reels,
+          ],
+        }));
+        return id;
+      },
+
+      /** POST /users/me/links */
+      addLink: (title, url) =>
+        set((state) => {
+          const link: ProfileLink = {
+            id: `link-${Date.now()}`,
+            title: title.trim() || url.replace(/^https?:\/\//, ''),
+            url,
+            visible: true,
+          };
+          return {
+            users: {
+              ...state.users,
+              [state.me]: {
+                ...state.users[state.me],
+                links: [...state.users[state.me].links, link],
+              },
+            },
+          };
+        }),
+
+      /** PUT /users/me/links/:id */
+      updateLink: (id, patch) =>
+        set((state) => ({
+          users: {
+            ...state.users,
+            [state.me]: {
+              ...state.users[state.me],
+              links: state.users[state.me].links.map((link) =>
+                link.id === id ? { ...link, ...patch } : link
+              ),
+            },
+          },
+        })),
+
+      /** DELETE /users/me/links/:id */
+      deleteLink: (id) =>
+        set((state) => ({
+          users: {
+            ...state.users,
+            [state.me]: {
+              ...state.users[state.me],
+              links: state.users[state.me].links.filter((link) => link.id !== id),
+            },
+          },
+        })),
+
+      /** Same as deleteLink, under the name the edit screen calls. */
+      removeLink: (id) =>
+        set((state) => ({
+          users: {
+            ...state.users,
+            [state.me]: {
+              ...state.users[state.me],
+              links: state.users[state.me].links.filter((link) => link.id !== id),
+            },
+          },
+        })),
+
+      /** PATCH /links/:id/visible */
+      toggleLinkVisible: (id) =>
+        set((state) => ({
+          users: {
+            ...state.users,
+            [state.me]: {
+              ...state.users[state.me],
+              links: state.users[state.me].links.map((link) =>
+                link.id === id ? { ...link, visible: !link.visible } : link
+              ),
+            },
+          },
+        })),
+
+      trackLinkClick: (id) =>
+        set((state) => ({ linkClicks: { ...state.linkClicks, [id]: (state.linkClicks[id] ?? 0) + 1 } })),
+
+      addHighlight: (title, image) => {
+        const id = `highlight-${Date.now()}`;
+        const slide: StorySlide = {
+          id: `${id}-story`,
+          image,
+          createdAt: new Date().toISOString(),
+          viewers: 0,
+        };
+        set((state) => ({
+          highlights: [
+            ...state.highlights,
+            { id, ownerUsername: state.me, title: title.trim() || 'New', stories: [slide] },
+          ],
+        }));
+        return id;
+      },
+
+      renameHighlight: (id, title) =>
+        set((state) => ({
+          highlights: state.highlights.map((highlight) =>
+            highlight.id === id ? { ...highlight, title: title.trim() || highlight.title } : highlight
+          ),
+        })),
+
+      deleteHighlight: (id) =>
+        set((state) => ({ highlights: state.highlights.filter((highlight) => highlight.id !== id) })),
+
+      /** POST /archive/restore */
+      restoreArchivePost: (id) =>
+        set((state) => {
+          const item = state.archivePosts.find((post) => post.id === id);
+          if (!item) return {};
+          return {
+            archivePosts: state.archivePosts.filter((post) => post.id !== id),
+            posts: [
+              {
+                id: item.id,
+                username: state.me,
+                image: item.image,
+                caption: item.caption,
+                locationId: '',
+                locationName: '',
+                hashtags: [],
+                tagged: [],
+                likes: 0,
+                createdAt: new Date().toISOString(),
+              },
+              ...state.posts,
+            ],
+          };
+        }),
+
+      /** DELETE /posts/:id (from the archive). */
+      deleteArchivePost: (id) =>
+        set((state) => ({ archivePosts: state.archivePosts.filter((post) => post.id !== id) })),
+
+      /** Adds the account to the blocked list. The DM request screens call it. */
+      blockUser: (username) =>
+        set((state) => ({
+          blocked: state.blocked.includes(username) ? state.blocked : [...state.blocked, username],
+        })),
+
+      unblock: (username) =>
+        set((state) => ({ blocked: state.blocked.filter((item) => item !== username) })),
+
+      setNotification: (key, value) =>
+        set((state) => ({ notifications: { ...state.notifications, [key]: value } })),
+
+      /** PATCH /users/me { is_private } */
+      setPrivate: (value) => get().updateUser({ isPrivate: value }),
+
+      reset: () => set(initialState()),
+    })
+);
+
+/* -------------------------------------------------------------------------- */
+/* AsyncStorage persistence                                                   */
+/* -------------------------------------------------------------------------- */
+
+const STORAGE_KEY = 'instaclone.profile.v1';
+
+/**
+ * The data fields, without the actions. Zustand's `persist` middleware is not
+ * used: its bundle ships `import.meta`, which is invalid in the classic web
+ * script that Expo dev serves, and that stopped the whole app from hydrating
+ * on web. This keeps the same behaviour (write on change, read on launch) with
+ * plain AsyncStorage.
+ */
+function persistedFields(state: ProfileState): Record<string, unknown> {
+  const {
+    updateUser, updateAvatar, replaceMe, renameMe, toggleFollow, removeFollower, toggleSave,
+    toggleLikePost, toggleLikeReel, toggleLikeStory, addComment, addPost, addReel,
+    addLink, updateLink, deleteLink, removeLink, toggleLinkVisible, trackLinkClick, addHighlight,
+    renameHighlight, deleteHighlight, restoreArchivePost, deleteArchivePost, blockUser, unblock,
+    setNotification, setPrivate, reset, ...data
+  } = state;
+  return data;
+}
+
+// `window` exists on native and in the browser, but not during server render.
+const canPersist = typeof window !== 'undefined';
+let hydrated = false;
+
+async function hydrate() {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<ProfileState>;
+      // Older saves have no `views`; fill it from the demo reel with the same id.
+      const reels = Array.isArray(saved.reels)
+        ? saved.reels.map((reel) => {
+            const demo = DEMO_REELS.find((item) => item.id === reel.id);
+            return {
+              ...reel,
+              views: typeof reel.views === 'number' ? reel.views : demo?.views ?? reel.likes,
+              // Older saves predate video, effects and timestamps: recover them
+              // from the seeded reel with the same id.
+              video: reel.video ?? demo?.video,
+              effects: reel.effects ?? demo?.effects,
+              createdAt: reel.createdAt ?? demo?.createdAt,
+              shares: reel.shares ?? demo?.shares,
+              location: reel.location ?? demo?.location,
+            };
+          })
+        : undefined;
+      // Only data fields are in storage; the actions stay from this bundle.
+      useProfileStore.setState((state) => ({ ...state, ...saved, ...(reels ? { reels } : {}) }));
+    }
+  } catch {
+    // A corrupt or missing value starts from the demo data.
+  } finally {
+    hydrated = true;
+  }
+}
+
+if (canPersist) {
+  void hydrate();
+  useProfileStore.subscribe((state) => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(state))).catch(() => {});
+  });
+}
+
+/** Read-only helper for screens that are not subscribed to the store. */
+export const profileStore = useProfileStore;

@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { useTheme } from '@/lib/theme';
 
@@ -11,24 +12,57 @@ type Props = {
   onSave: () => void;
 };
 
-/** Heart, comment and share on the left; bookmark on the right. */
-export function PostActionBar({ liked, saved, onLike, onComment, onShare, onSave }: Props) {
+/**
+ * Heart, comment and share on the left; bookmark on the right.
+ *
+ * The icons are outlines until they are active: the heart turns red and fills,
+ * the bookmark turns black and fills. The heart also pops (0.8 -> 1.2 -> 1) on
+ * every tap, which makes a like feel physical without a full animation.
+ */
+export function PostActionBar({
+  liked,
+  saved,
+  onLike,
+  onComment,
+  onShare,
+  onSave,
+}: Props) {
   const theme = useTheme();
+  const likeScale = useRef(new Animated.Value(1)).current;
+  const saveScale = useRef(new Animated.Value(1)).current;
+
+  const pop = (value: Animated.Value) => {
+    value.setValue(0.8);
+    Animated.sequence([
+      Animated.spring(value, { toValue: 1.2, useNativeDriver: true, speed: 40, bounciness: 0 }),
+      Animated.spring(value, { toValue: 1, useNativeDriver: true, speed: 30, bounciness: 8 }),
+    ]).start();
+  };
+
+  useEffect(() => {
+    if (liked) pop(likeScale);
+  }, [liked, likeScale]);
 
   return (
     <View style={styles.actions}>
       <Pressable
-        onPress={onLike}
+        onPress={() => {
+          pop(likeScale);
+          onLike();
+        }}
         style={styles.action}
         accessibilityRole="button"
-        accessibilityLabel="Like"
+        accessibilityLabel={liked ? 'Unlike' : 'Like'}
         accessibilityState={{ selected: liked }}>
-        <Icon
-          name={liked ? 'heart-filled' : 'heart'}
-          size={26}
-          color={liked ? theme.danger : theme.text}
-        />
+        <Animated.View style={{ transform: [{ scale: likeScale }] }}>
+          <Icon
+            name={liked ? 'heart-filled' : 'heart'}
+            size={26}
+            color={liked ? theme.danger : theme.text}
+          />
+        </Animated.View>
       </Pressable>
+
       <Pressable
         onPress={onComment}
         style={styles.action}
@@ -36,6 +70,7 @@ export function PostActionBar({ liked, saved, onLike, onComment, onShare, onSave
         accessibilityLabel="Comments">
         <Icon name="comment" size={24} color={theme.text} />
       </Pressable>
+
       <Pressable
         onPress={onShare}
         style={styles.action}
@@ -43,15 +78,23 @@ export function PostActionBar({ liked, saved, onLike, onComment, onShare, onSave
         accessibilityLabel="Share">
         <Icon name="share" size={24} color={theme.text} />
       </Pressable>
+
       <View style={styles.spacer} />
+
       <Pressable
-        onPress={onSave}
+        onPress={() => {
+          pop(saveScale);
+          onSave();
+        }}
         style={styles.action}
         accessibilityRole="button"
-        accessibilityLabel="Save"
+        accessibilityLabel={saved ? 'Remove from saved' : 'Save'}
         accessibilityState={{ selected: saved }}>
-        <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={24} color={theme.text} />
+        <Animated.View style={{ transform: [{ scale: saveScale }] }}>
+          <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={24} color={theme.text} />
+        </Animated.View>
       </Pressable>
+
     </View>
   );
 }

@@ -1,0 +1,452 @@
+/**
+ * Feed state (Zustand + AsyncStorage).
+ *
+ * This is the one place a feed screen reads posts, likes, saves and comments
+ * from. The shape is `FeedPost` from `lib/feed.ts`, so the same card works with
+ * the Worker (`GET /api/home`) and with the accounts already on the device.
+ *
+ * Like and save are optimistic: the heart turns red on the same frame, then
+ * `lib/feed.ts` sends POST /api/posts/:id/like. If the request fails the heart
+ * goes back. The demo profile store mirrors every write, so a like here shows
+ * on the profile, the saved grid and the post detail too.
+ *
+ * `AsyncStorage` keeps the "not interested" list: a hidden post stays hidden
+ * after a relaunch.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useMemo } from 'react';
+import { create } from 'zustand';
+import {
+  isFeedApiConfigured,
+  loadHomeFeed,
+  setPostLiked,
+  setPostSaved,
+  type FeedComment,
+  type FeedPost,
+} from '@/lib/feed';
+import type { ProfilePost } from '@/lib/profileData';
+import { useProfileStore } from '@/store/profileStore';
+
+/** Page size for the first load and for "load more". */
+export const FEED_PAGE_SIZE = 10;
+
+export type FeedSource = 'd1' | 'demo' | 'empty';
+
+export type FeedToast = {
+  id: number;
+  text: string;
+  /** Present when the toast offers "View saved". */
+  savedPostId?: string;
+};
+
+export type FeedState = {
+  posts: FeedPost[];
+  /** Posts dismissed with "Not interested"; never shown again. */
+  hiddenIds: string[];
+  /** postId -> true when the signed-in user likes it. */
+  likedIds: Record<string, boolean>;
+  /** postId list, newest first. */
+  savedIds: string[];
+  /** postId -> its comments, oldest first. */
+  comments: Record<string, FeedComment[]>;
+  /** commentId -> true when the signed-in user likes that comment. */
+  commentLikes: Record<string, boolean>;
+  status: 'idle' | 'loading' | 'ready';
+  refreshing: boolean;
+  loadingMore: boolean;
+  cursor: string | null;
+  page: number;
+  source: FeedSource;
+  toast: FeedToast | null;
+  lastError: string | null;
+
+  load: () => Promise<void>;
+  refresh: () => Promise<void>;
+  loadMore: () => Promise<void>;
+  toggleLike: (postId: string) => void;
+  toggleSave: (postId: string) => void;
+  addComment: (postId: string, text: string) => void;
+  toggleCommentLike: (commentId: string) => void;
+  hidePost: (postId: string) => void;
+  removePost: (postId: string) => void;
+  showToast: (text: string, savedPostId?: string) => void;
+  clearToast: () => void;
+};
+
+/* -------------------------------------------------------------------------- */
+/* Demo posts: the seeded accounts on the device                              */
+/* -------------------------------------------------------------------------- */
+
+function toComment(comment: {
+  id: string;
+  username: string;
+  text: string;
+  createdAt: string;
+}): FeedComment {
+  return {
+    id: comment.id,
+    userId: comment.username,
+    username: comment.username,
+    text: comment.text,
+    createdAt: comment.createdAt,
+  };
+}
+
+/** Turns one seeded profile post into the same shape the Worker returns. */
+export function mapProfilePost(
+  post: ProfilePost,
+  options: {
+    liked?: boolean;
+    saved?: boolean;
+    comments?: FeedComment[];
+    author?: { id: string; avatar: string; isVerified: boolean };
+  } = {}
+): FeedPost {
+  const base: FeedPost = {
+    id: post.id,
+    author: {
+      id: options.author?.id ?? post.username,
+      username: post.username,
+      avatar: options.author?.avatar ?? post.image,
+      isVerified: options.author?.isVerified,
+    },
+    media: [
+      {
+        id: `${post.id}-media-0`,
+        type: 'image',
+        url: post.image,
+        width: 1080,
+        height: 1080,
+        altText: `${post.username}: ${post.caption}`,
+      },
+    ],
+    image: post.image,
+    caption: post.caption,
+    tags: post.hashtags,
+    mentions: (post.caption.match(/@[\w.]+/g) ?? []).map((value) => value.slice(1)),
+    taggedUsers: post.tagged,
+    createdAt: post.createdAt,
+    likes: post.likes,
+    likedByMe: Boolean(options.liked),
+    savedByMe: Boolean(options.saved),
+    comments: options.comments ?? [],
+    location: post.locationName,
+    locationId: post.locationId,
+  };
+  return base;
+}
+
+/** All seeded posts, newest first, as feed posts. */
+export function demoFeedPosts(): FeedPost[] {
+  const profile = useProfileStore.getState();
+  return [...profile.posts]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .map((post) => {
+      const user = profile.users[post.username];
+      const comments = (profile.comments[post.id] ?? []).map(toComment);
+      return mapProfilePost(post, {
+        liked: Boolean(profile.likedPosts[post.id]),
+        saved: profile.savedPostIds.includes(post.id),
+        comments,
+        author: user
+          ? { id: user.id, avatar: user.avatar, isVerified: user.isVerified }
+          : undefined,
+      });
+    });
+}
+
+/** One post by id, from the feed or from the seeded accounts. */
+export function findPost(post: FeedPost[], postId: string): FeedPost | undefined {
+  const local = post.find((item) => item.id === postId);
+  if (local) return local;
+  return demoFeedPosts().find((item) => item.id === postId);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Store                                                                      */
+/* -------------------------------------------------------------------------- */
+
+function mergeRemote(posts: FeedPost[], hiddenIds: string[]): FeedPost[] {
+  return posts
+    .filter((post) => !hiddenIds.includes(post.id))
+    .map((post) => ({
+      ...post,
+      likes: Number(post.likes ?? 0),
+      comments: [],
+    }));
+}
+
+export const useFeedStore = create<FeedState>()((set, get) => ({
+  posts: [],
+  hiddenIds: [],
+  likedIds: {},
+  savedIds: [],
+  comments: {},
+  commentLikes: {},
+  status: 'idle',
+  refreshing: false,
+  loadingMore: false,
+  cursor: null,
+  page: 0,
+  source: 'empty',
+  toast: null,
+  lastError: null,
+
+  load: async () => {
+    if (get().status === 'loading') return;
+    set({ status: 'loading', lastError: null });
+
+    const profile = useProfileStore.getState();
+    const savedIds = [...profile.savedPostIds];
+    const likedIds: Record<string, boolean> = { ...profile.likedPosts };
+    const comments: Record<string, FeedComment[]> = {};
+
+    for (const post of profile.posts) {
+      const list = profile.comments[post.id];
+      if (list?.length) comments[post.id] = list.map(toComment);
+    }
+
+    let page: Awaited<ReturnType<typeof loadHomeFeed>> | null = null;
+    if (isFeedApiConfigured) {
+      try {
+        page = await loadHomeFeed(null, FEED_PAGE_SIZE);
+      } catch {
+        page = null;
+      }
+    }
+
+    const hidden = get().hiddenIds;
+
+    if (page && page.source === 'd1') {
+      const posts = mergeRemote(page.posts, hidden).map((post) => ({
+        ...post,
+        likedByMe: Boolean(likedIds[post.id] ?? post.likedByMe),
+        savedByMe: savedIds.includes(post.id) || post.savedByMe,
+      }));
+      set({
+        posts,
+        savedIds,
+        likedIds,
+        comments,
+        status: 'ready',
+        source: posts.length ? 'd1' : 'empty',
+        cursor: page.cursor,
+        page: 1,
+      });
+      return;
+    }
+
+    const demo = demoFeedPosts().filter((post) => !hidden.includes(post.id));
+    set({
+      posts: demo,
+      savedIds,
+      likedIds,
+      comments,
+      status: 'ready',
+      source: demo.length ? 'demo' : 'empty',
+      cursor: null,
+      page: 1,
+    });
+  },
+
+  refresh: async () => {
+    set({ refreshing: true });
+    await get().load();
+    set({ refreshing: false });
+  },
+
+  loadMore: async () => {
+    const { cursor, loadingMore, source, posts } = get();
+    if (loadingMore || !cursor || source !== 'd1') return;
+    set({ loadingMore: true });
+    try {
+      const page = await loadHomeFeed(cursor, FEED_PAGE_SIZE);
+      const hidden = get().hiddenIds;
+      const incoming = mergeRemote(page.posts, hidden).filter(
+        (post) => !posts.some((item) => item.id === post.id)
+      );
+      set((state) => ({
+        posts: [...state.posts, ...incoming],
+        cursor: page.cursor,
+        page: state.page + 1,
+      }));
+    } catch {
+      // Keep the cursor so the next scroll tries again.
+    } finally {
+      set({ loadingMore: false });
+    }
+  },
+
+  toggleLike: (postId) => {
+    const liked = !get().likedIds[postId];
+    const before = get().posts;
+
+    set((state) => ({
+      likedIds: { ...state.likedIds, [postId]: liked },
+      posts: state.posts.map((post) =>
+        post.id === postId
+          ? {
+              ...post,
+              likedByMe: liked,
+              likes: Math.max(0, post.likes + (liked ? 1 : -1)),
+            }
+          : post
+      ),
+    }));
+
+    // Keep the profile, saved grid and post detail on the same number.
+    const profile = useProfileStore.getState();
+    if (profile.posts.some((post) => post.id === postId)) {
+      const already = Boolean(profile.likedPosts[postId]);
+      if (already !== liked) profile.toggleLikePost(postId);
+    }
+
+    if (!isFeedApiConfigured) return;
+    setPostLiked(postId, liked).catch(() => {
+      set({ posts: before, likedIds: { ...get().likedIds, [postId]: !liked } });
+    });
+  },
+
+  toggleSave: (postId) => {
+    const saved = !get().savedIds.includes(postId);
+    const before = get().savedIds;
+
+    set((state) => ({
+      savedIds: saved ? [postId, ...state.savedIds] : state.savedIds.filter((id) => id !== postId),
+      posts: state.posts.map((post) =>
+        post.id === postId ? { ...post, savedByMe: saved } : post
+      ),
+      toast: {
+        id: Date.now(),
+        text: saved ? 'Saved to Saved' : 'Removed from saved',
+        savedPostId: saved ? postId : undefined,
+      },
+    }));
+
+    const profile = useProfileStore.getState();
+    if (profile.savedPostIds.includes(postId) !== saved) profile.toggleSave(postId);
+
+    if (!isFeedApiConfigured) return;
+    setPostSaved(postId, saved).catch(() => {
+      set({ savedIds: before });
+    });
+  },
+
+  addComment: (postId, text) => {
+    const body = text.trim();
+    if (!body) return;
+    useProfileStore.getState().addComment(postId, body);
+    const list = useProfileStore.getState().comments[postId] ?? [];
+    set((state) => ({
+      comments: { ...state.comments, [postId]: list.map(toComment) },
+      posts: state.posts.map((post) =>
+        post.id === postId ? { ...post, comments: list.map(toComment) } : post
+      ),
+    }));
+  },
+
+  toggleCommentLike: (commentId) =>
+    set((state) => ({
+      commentLikes: { ...state.commentLikes, [commentId]: !state.commentLikes[commentId] },
+    })),
+
+  hidePost: (postId) =>
+    set((state) => ({
+      hiddenIds: state.hiddenIds.includes(postId)
+        ? state.hiddenIds
+        : [...state.hiddenIds, postId],
+      posts: state.posts.filter((post) => post.id !== postId),
+      toast: { id: Date.now(), text: 'Post hidden. You will see fewer posts like this.' },
+    })),
+
+  removePost: (postId) =>
+    set((state) => ({
+      posts: state.posts.filter((post) => post.id !== postId),
+      hiddenIds: [...state.hiddenIds, postId],
+      toast: { id: Date.now(), text: 'Post deleted.' },
+    })),
+
+  showToast: (text, savedPostId) =>
+    set({ toast: { id: Date.now(), text, savedPostId } }),
+
+  clearToast: () => set({ toast: null }),
+}));
+
+/* -------------------------------------------------------------------------- */
+/* AsyncStorage: the hidden list survives a relaunch                          */
+/* -------------------------------------------------------------------------- */
+
+const STORAGE_KEY = 'instaclone.feed.v1';
+const canPersist = typeof window !== 'undefined';
+let hydrated = false;
+
+async function hydrateHidden() {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as { hiddenIds?: string[] };
+      if (Array.isArray(saved.hiddenIds)) {
+        useFeedStore.setState((state) => ({
+          hiddenIds: saved.hiddenIds ?? [],
+          posts: state.posts.filter((post) => !(saved.hiddenIds ?? []).includes(post.id)),
+        }));
+      }
+    }
+  } catch {
+    // A corrupt value simply starts with nothing hidden.
+  } finally {
+    hydrated = true;
+  }
+}
+
+if (canPersist) {
+  void hydrateHidden();
+  useFeedStore.subscribe((state) => {
+    if (!hydrated) return;
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ hiddenIds: state.hiddenIds })).catch(
+      () => {}
+    );
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Hooks                                                                      */
+/* -------------------------------------------------------------------------- */
+
+/** One post by id, from the feed first and the seeded accounts second. */
+export function usePost(postId: string | undefined): FeedPost | undefined {
+  const feedPosts = useFeedStore((state) => state.posts);
+  const profilePosts = useProfileStore((state) => state.posts);
+  const users = useProfileStore((state) => state.users);
+  const likedPosts = useProfileStore((state) => state.likedPosts);
+  const savedPostIds = useProfileStore((state) => state.savedPostIds);
+  const commentMap = useProfileStore((state) => state.comments);
+
+  return useMemo(() => {
+    if (!postId) return undefined;
+    const fromFeed = feedPosts.find((post) => post.id === postId);
+    if (fromFeed) return fromFeed;
+    const seeded = profilePosts.find((post) => post.id === postId);
+    if (!seeded) return undefined;
+    const user = users[seeded.username];
+    return mapProfilePost(seeded, {
+      liked: Boolean(likedPosts[postId]),
+      saved: savedPostIds.includes(postId),
+      comments: (commentMap[postId] ?? []).map(toComment),
+      author: user
+        ? { id: user.id, avatar: user.avatar, isVerified: user.isVerified }
+        : undefined,
+    });
+  }, [postId, feedPosts, profilePosts, users, likedPosts, savedPostIds, commentMap]);
+}
+
+/** The comments of one post, oldest first. */
+export function usePostComments(postId: string | undefined): FeedComment[] {
+  const fromStore = useFeedStore((state) => (postId ? state.comments[postId] : undefined));
+  const fromProfile = useProfileStore((state) => (postId ? state.comments[postId] : undefined));
+  return useMemo(() => {
+    if (fromStore?.length) return fromStore;
+    if (fromProfile?.length) return fromProfile.map(toComment);
+    return [];
+  }, [fromStore, fromProfile]);
+}

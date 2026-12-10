@@ -3,11 +3,32 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { Platform } from 'react-native';
 import { getLocales } from 'expo-localization';
 
+/**
+ * 20 languages for the Settings list. Only the first four have a full STRINGS
+ * table; the rest fall back to English until a translation lands, and the
+ * Language screen says so in one line.
+ */
 export const LANGUAGES = [
   { label: 'English (US)', short: 'English(US)', code: 'en' },
-  { label: 'Español', short: 'Español', code: 'es' },
-  { label: 'Français', short: 'Français', code: 'fr' },
+  { label: 'Español (España)', short: 'Español', code: 'es' },
+  { label: 'Français (France)', short: 'Français', code: 'fr' },
   { label: 'Deutsch', short: 'Deutsch', code: 'de' },
+  { label: 'Português (Brasil)', short: 'Português', code: 'pt' },
+  { label: 'Italiano', short: 'Italiano', code: 'it' },
+  { label: 'Nederlands', short: 'Nederlands', code: 'nl' },
+  { label: 'Türkçe', short: 'Türkçe', code: 'tr' },
+  { label: 'Polski', short: 'Polski', code: 'pl' },
+  { label: 'Svenska', short: 'Svenska', code: 'sv' },
+  { label: 'Norsk', short: 'Norsk', code: 'no' },
+  { label: 'Dansk', short: 'Dansk', code: 'da' },
+  { label: 'Suomi', short: 'Suomi', code: 'fi' },
+  { label: 'Русский', short: 'Русский', code: 'ru' },
+  { label: 'Українська', short: 'Українська', code: 'uk' },
+  { label: 'العربية', short: 'العربية', code: 'ar' },
+  { label: 'हिन्दी', short: 'हिन्दी', code: 'hi' },
+  { label: '日本語', short: '日本語', code: 'ja' },
+  { label: '한국어', short: '한국어', code: 'ko' },
+  { label: '中文 (简体)', short: '中文', code: 'zh' },
 ] as const;
 
 export type Language = (typeof LANGUAGES)[number];
@@ -210,7 +231,7 @@ export type Strings = {
   };
 };
 
-export const STRINGS: Record<LanguageKey, Strings> = {
+export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
   'English(US)': {
     login: {
       menuTitle: 'Choose your language',
@@ -1039,7 +1060,8 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         setLanguageState(next);
         AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, next.short).catch(() => {});
       },
-      t: STRINGS[language.short],
+      // A language without a table reads in English until its strings land.
+      t: STRINGS[language.short] ?? STRINGS['English(US)']!,
     }),
     [language]
   );

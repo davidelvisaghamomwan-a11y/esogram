@@ -68,6 +68,20 @@ export type ThemeColors = {
   google: string;
   /** Facebook brand blue, the same in both themes. */
   facebook: string;
+  /** DM: your own message bubble (Instagram blue). */
+  dmOwnBubble: string;
+  /** DM: text inside your own bubble. */
+  dmOwnText: string;
+  /** DM: the other person's bubble. */
+  dmOtherBubble: string;
+  /** DM: text inside the other person's bubble. */
+  dmOtherText: string;
+  /** DM: composer pill and secondary fills. */
+  dmInput: string;
+  /** DM: green presence dot. */
+  dmOnline: string;
+  /** DM: unread dot and selected check. */
+  dmUnread: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -93,6 +107,13 @@ const LIGHT: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#385185',
+  dmOwnBubble: '#3797F0',
+  dmOwnText: '#FFFFFF',
+  dmOtherBubble: '#EFEFEF',
+  dmOtherText: '#000000',
+  dmInput: '#EFEFEF',
+  dmOnline: '#00D400',
+  dmUnread: '#3797F0',
 };
 
 const DARK: ThemeColors = {
@@ -118,6 +139,13 @@ const DARK: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#5C7BAF',
+  dmOwnBubble: '#3797F0',
+  dmOwnText: '#FFFFFF',
+  dmOtherBubble: '#262626',
+  dmOtherText: '#FFFFFF',
+  dmInput: '#262626',
+  dmOnline: '#00D400',
+  dmUnread: '#3797F0',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';
