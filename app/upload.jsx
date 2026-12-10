@@ -17,6 +17,7 @@ import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { createPost } from '@/lib/api';
+import MusicPicker from '@/components/MusicPicker';
 import { prependLocalPost } from '@/lib/feed';
 import {
   capturePhoto,
@@ -49,6 +50,7 @@ export default function UploadScreen() {
   const [issue, setIssue] = useState(null);
   const [caption, setCaption] = useState('');
   const [tags, setTags] = useState('');
+  const [selectedTrack, setSelectedTrack] = useState(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -65,6 +67,7 @@ export default function UploadScreen() {
     const problem = validateMedia(picked);
     setIssue(problem);
     setMedia(problem ? null : picked);
+    setSelectedTrack(picked.kind === 'video' && !problem ? selectedTrack : null);
     setPoster(problem || picked.kind !== 'video' ? null : await createPosterFrame(picked));
   };
 
@@ -89,6 +92,7 @@ export default function UploadScreen() {
         posterKey: posterUpload?.key ?? null,
         posterUrl: posterUpload?.url ?? null,
         caption: caption.trim(),
+        audio: selectedTrack,
         tags: tags
           .split(/[\s,]+/)
           .map((tag) => tag.trim())
@@ -160,6 +164,7 @@ export default function UploadScreen() {
                   onPress={() => {
                     setMedia(null);
                     setPoster(null);
+                    setSelectedTrack(null);
                   }}
                   style={styles.textButton}
                   accessibilityRole="button">
@@ -203,6 +208,10 @@ export default function UploadScreen() {
               <Text style={[styles.limit, { color: theme.textMuted }]}>{t.upload.videoLimit}</Text>
             </View>
           )}
+
+          {media?.kind === 'video' ? (
+            <MusicPicker selectedTrack={selectedTrack} onSelect={setSelectedTrack} onClear={() => setSelectedTrack(null)} />
+          ) : null}
 
           {media?.kind === 'video' ? (
             <Text style={[styles.limit, { color: theme.textMuted }]}>{t.upload.videoLimit}</Text>
