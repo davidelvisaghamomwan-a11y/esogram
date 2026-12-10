@@ -893,6 +893,28 @@ export type CreatorInsights = {
   metrics: { followers: number; posts: number; likes: number; comments: number; live_sessions: number; live_viewers: number; gifts: number; gift_coins: number };
   recent_lives: Array<{ id: string; title: string; duration_seconds: number; viewers_count: number; peak_viewers: number; comments_count: number; gifts_count: number; gifts_coins: number; created_at: string }>;
 };
+export type CreatorPayoutStatus = {
+  connected: boolean;
+  onboarding_required?: boolean;
+  country?: string;
+  details_submitted?: boolean;
+  charges_enabled?: boolean;
+  payouts_enabled?: boolean;
+  requirements_due?: string[];
+  onboarding_complete?: boolean;
+};
+
+export async function fetchCreatorPayoutStatus(): Promise<CreatorPayoutStatus> {
+  return apiRequest<CreatorPayoutStatus>('/api/creator/payouts');
+}
+
+export async function startCreatorPayoutOnboarding(country: string): Promise<{ connected: boolean; onboarding_url: string; expires_at: number }> {
+  return apiRequest('/api/creator/payouts/onboarding', {
+    method: 'POST',
+    body: JSON.stringify({ country: country.trim().toUpperCase() }),
+  });
+}
+
 export async function fetchCreatorInsights(): Promise<CreatorInsights> {
   return apiRequest<CreatorInsights>('/api/creator/insights');
 }
