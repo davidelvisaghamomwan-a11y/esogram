@@ -253,3 +253,31 @@ CREATE TABLE IF NOT EXISTS live_stats (
   peak_viewers INTEGER NOT NULL DEFAULT 0,
   total_viewers INTEGER NOT NULL DEFAULT 0
 );
+
+
+-- Stripe test-mode web coin purchases. Native iOS/Android purchases use store billing.
+CREATE TABLE IF NOT EXISTS coin_purchases (
+  id TEXT PRIMARY KEY,
+  stripe_session_id TEXT NOT NULL UNIQUE,
+  stripe_payment_intent TEXT,
+  user_id TEXT NOT NULL,
+  package_id TEXT NOT NULL,
+  coins INTEGER NOT NULL,
+  amount INTEGER NOT NULL,
+  currency TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  paid_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_coin_purchases_user ON coin_purchases (user_id, created_at DESC);
+
+-- One immutable ledger credit per Stripe Checkout Session.
+CREATE TABLE IF NOT EXISTS coin_ledger (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  delta INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  reference_id TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC);
