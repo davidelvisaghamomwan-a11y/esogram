@@ -759,6 +759,18 @@ export async function deletePost(postId: string): Promise<void> {
   await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
 }
 
+/** Soft-delete every post owned by the authenticated account on the server. */
+export async function deleteAllMyPosts(): Promise<number> {
+  if (!isApiConfigured) return 0;
+  const result = await apiRequest<{ success: boolean; deleted: number }>('/api/me/posts', {
+    method: 'DELETE',
+  });
+  if (!result.success || !Number.isFinite(result.deleted) || result.deleted < 0) {
+    throw new ApiError('The server did not confirm post deletion.', 502, 'delete_unconfirmed');
+  }
+  return result.deleted;
+}
+
 export async function createComment(postId: string, text: string): Promise<FeedComment> {
   if (!isApiConfigured) {
     return {
