@@ -1,4 +1,4 @@
-import { createCoinCheckout, createSubscriptionCheckout, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { createCoinCheckout, createSubscriptionCheckout, getSubscriptionStatus, cancelSubscription, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
 
 /**
  * Esogram API — Cloudflare Worker over D1 (rows) and R2 (media).
@@ -2145,10 +2145,17 @@ async function getSubscriptionStatusRoute(request, env) {
   return getSubscriptionStatus(request, env, user);
 }
 
+
+async function cancelSubscriptionRoute(request, env) {
+  const user = await requireUser(request, env);
+  return cancelSubscription(request, env, user);
+}
+
 const ROUTES = [
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
   ['POST', /^\/api\/billing\/subscription-checkout$/, createSubscriptionCheckoutRoute],
   ['GET', /^\/api\/billing\/subscription$/, getSubscriptionStatusRoute],
+  ['POST', /^\/api\/billing\/subscription\/cancel$/, cancelSubscriptionRoute],
   ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
   ['GET', /^\/api\/billing\/return$/, checkoutReturn],
   ['GET', /^\/api\/billing\/cancel$/, checkoutCancel],
