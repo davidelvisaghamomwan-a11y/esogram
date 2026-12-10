@@ -13,8 +13,8 @@
  *   ANDROID_KEY_PASSWORD       key password
  *   ANDROID_KEYSTORE_PATH      optional, defaults to `release.keystore` next to app/build.gradle
  *
- * Without these it prints a warning and leaves the file alone, so a build
- * without secrets still succeeds.
+ * Missing signing inputs are a hard error: a temporary debug-signed APK
+ * cannot update an existing installation and must never be published.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,8 +26,8 @@ const keyAlias = process.env.ANDROID_KEY_ALIAS;
 const keyPassword = process.env.ANDROID_KEY_PASSWORD;
 
 if (!storePassword || !keyAlias || !keyPassword) {
-  console.warn('[signing] No keystore secrets set: the release APK will use the debug key.');
-  process.exit(0);
+  console.error('[signing] Required release keystore secrets are missing. Refusing to create a debug-signed release APK.');
+  process.exit(1);
 }
 
 if (!existsSync(GRADLE_PATH)) {

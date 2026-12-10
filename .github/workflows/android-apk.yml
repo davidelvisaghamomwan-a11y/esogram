@@ -9,12 +9,11 @@ on:
     tags:
       - 'v*'
 
-# GitHub concurrency keeps only one pending run per group. With a shared
-# branch-level group, a newer push replaces the previous pending APK build
-# even when cancel-in-progress is false. Give every run its own group so
-# queued builds are never silently discarded.
+# Serialize builds for each ref. The active build finishes; if more commits
+# arrive while it runs, GitHub keeps only the newest pending build. This avoids
+# parallel native builds competing for runners and stale APKs racing to publish.
 concurrency:
-  group: android-apk-${{ github.ref }}-${{ github.run_id }}
+  group: android-apk-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -57,8 +56,33 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Set monotonic Android version code
+        id: android_version
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const config = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          const runNumber = Number(process.env.GITHUB_RUN_NUMBER);
+          if (!Number.isSafeInteger(runNumber) || runNumber < 1) {
+            throw new Error(`Invalid GitHub Actions run number: ${process.env.GITHUB_RUN_NUMBER}`);
+          }
+          if (!config.expo?.android) throw new Error('app.json is missing expo.android');
+          const previous = Number(config.expo.android.versionCode || 0);
+          const versionCode = Math.max(1_000_000 + runNumber, previous + 1);
+          if (!Number.isSafeInteger(versionCode) || versionCode > 2_100_000_000) {
+            throw new Error(`Android versionCode is outside the supported range: ${versionCode}`);
+          }
+          config.expo.android.versionCode = versionCode;
+          fs.writeFileSync('app.json', JSON.stringify(config, null, 2) + '\\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${versionCode}\\n`);
+          console.log(`Android versionCode=${versionCode} (workflow run ${runNumber})`);
+          NODE
 
       - name: Verify live email authentication
         run: node scripts/check-auth-config.mjs
@@ -75,18 +99,22 @@ jobs:
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
 
-      - name: Install the release keystore
+      - name: Install and validate the release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 is not set: the APK will use the debug key."
-            exit 0
-          fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/release.keystore
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Required Android signing secret $name is missing. Refusing to publish an APK signed with a temporary debug key."
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+          test -s android/app/release.keystore
+          keytool -list -keystore android/app/release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
           node scripts/android/configure-release-signing.mjs
 
       - name: Build release APK
@@ -95,41 +123,48 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        run: ./gradlew assembleRelease --no-daemon --build-cache --stacktrace
 
-      - name: Show the APK signing certificate
+      - name: Verify the release APK signature
         working-directory: android
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK" | grep -E "Signer #1 certificate (DN|SHA-1|SHA-256)" | head -4
-          else
-            keytool -printcert -jarfile "$APK" | grep -E "Owner:|SHA256:" | head -4
-          fi
+          test -n "$APKSIGNER" || { echo "::error::Android apksigner was not found"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/esogram-apk-signature.txt
+          grep -q "Signer #1 certificate SHA-256 digest:" /tmp/esogram-apk-signature.txt
 
-      - name: Check the Worker origin inside the APK
+      - name: Verify APK identity, version and production endpoints
         working-directory: android
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.android_version.outputs.version_code }}
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
-          test -f "$APK" || { echo "APK not found"; exit 1; }
+          test -f "$APK" || { echo "::error::APK not found"; exit 1; }
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1)
+          test -n "$AAPT" || { echo "::error::Android aapt was not found"; exit 1; }
+          BADGING=$("$AAPT" dump badging "$APK")
+          ACTUAL_PACKAGE=$(printf '%s\\n' "$BADGING" | sed -n "1s/^package: name='\\([^']*\\)'.*/\\1/p")
+          ACTUAL_VERSION_CODE=$(printf '%s\\n' "$BADGING" | sed -n "1s/.*versionCode='\\([^']*\\)'.*/\\1/p")
+          test "$ACTUAL_PACKAGE" = "com.esogram.app" || { echo "::error::Unexpected APK package: $ACTUAL_PACKAGE"; exit 1; }
+          test "$ACTUAL_VERSION_CODE" = "$ANDROID_VERSION_CODE" || { echo "::error::APK versionCode $ACTUAL_VERSION_CODE does not match expected $ANDROID_VERSION_CODE"; exit 1; }
           unzip -o -q "$APK" assets/index.android.bundle -d /tmp/apkcheck
           BUNDLE=/tmp/apkcheck/assets/index.android.bundle
           if ! grep -q 'esogram-api.davidelvisaghamomwan.workers.dev' "$BUNDLE"; then
-            echo "Worker origin missing from the bundle"
+            echo "::error::Worker origin missing from the bundle"
             exit 1
           fi
           if grep -q 'freebuff.site' "$BUNDLE"; then
-            echo "Old preview origin found in the bundle"
+            echo "::error::Old preview origin found in the bundle"
             exit 1
           fi
           for value in 'esogram-fa6c6' 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' '1:70074875481:web:c8b91cdc21c90d86927b48'; do
             if ! grep -q "$value" "$BUNDLE"; then
-              echo "Firebase config missing from the bundle: $value"
+              echo "::error::Firebase config missing from the bundle: $value"
               exit 1
             fi
           done
-          echo "APK uses the Cloudflare Worker origin and the esogram-fa6c6 Firebase project"
+          echo "Verified com.esogram.app versionCode=$ACTUAL_VERSION_CODE with the production Worker and Firebase project"
           ls -lh "$APK"
 
       - name: Upload APK
@@ -140,15 +175,34 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Confirm this build is still the latest main commit
+        id: latest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          CURRENT_SHA=$(curl -fsSL \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).sha))")
+          if [ "$CURRENT_SHA" != "$GITHUB_SHA" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping stale APK from $GITHUB_SHA; main is now $CURRENT_SHA."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # A public download that a phone can use: a plain .apk on a release, not a zip.
       - name: Publish the APK on the release page
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.latest.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-apk
           name: Esogram Android APK
           body: |
             Latest release build from `${{ github.sha }}`.
+            Android version code: `${{ steps.android_version.outputs.version_code }}`.
 
             Tap the `.apk` file below on the phone, then allow install from this source.
           files: android/app/build/outputs/apk/release/app-release.apk
