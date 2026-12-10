@@ -5,6 +5,7 @@ import { useTheme } from '@/lib/theme';
 import { hashtagRoute, mentionRoute, parseCaption } from '@/lib/postText';
 import { useProfileStore } from '@/store/profileStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
+import { TranslateText } from '@/components/TranslateText';
 
 type Props = {
   username: string;
@@ -45,6 +46,7 @@ export function PostCaption({
   const segments = parseCaption(text);
 
   return (
+    <>
     <Text
       style={[styles.caption, { color: theme.text }]}
       numberOfLines={expanded ? undefined : 2}
@@ -81,6 +83,8 @@ export function PostCaption({
         </Text>
       ) : null}
     </Text>
+    <TranslateText text={caption} />
+    </>
   );
 }
 

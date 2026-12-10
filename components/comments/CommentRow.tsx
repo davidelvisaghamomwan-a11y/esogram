@@ -18,6 +18,7 @@ import type { Comment } from '@/lib/mockComments';
 import { commentTimeAgo, formatCount } from '@/lib/mockComments';
 import { CommentText } from '@/components/comments/CommentText';
 import { go } from '@/utils/navigation';
+import { TranslateText } from '@/components/TranslateText';
 
 export function CommentRow({
   comment,
@@ -74,6 +75,7 @@ export function CommentRow({
           </View>
         ) : null}
         <CommentText text={comment.text} author={comment.username} />
+        <TranslateText text={comment.text} />
 
         <View style={styles.metaRow}>
           <Text style={[styles.meta, { color: theme.textMuted }]}>
