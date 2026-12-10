@@ -7,7 +7,7 @@ const failures = [];
 
 for (const file of files) {
   const source = fs.readFileSync(path.join(directory, file), 'utf8');
-  const block = source.match(/^concurrency:\n([\s\S]*?)(?=^[^ \t]|\Z)/m);
+  const block = source.match(/^concurrency:\n((?:[ \t].*(?:\n|$)|\n)*)/m);
   if (!block) continue;
   if (!/group:.*github\.run_id/.test(block[1])) {
     failures.push(file + ': concurrency group must include github.run_id so pending runs cannot replace one another');
