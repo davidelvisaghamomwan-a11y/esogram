@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { RTCView, mediaDevices, RTCPeerConnection } from 'react-native-webrtc';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { BottomTabBar } from '@/components/BottomTabBar';
-import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession } from '@/lib/api';
+import * as Haptics from 'expo-haptics';
+import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive } from '@/lib/api';
 
 const waitForIce = (pc) => new Promise((resolve, reject) => {
   if (pc.iceGatheringState === 'complete') return resolve();
@@ -84,6 +85,10 @@ export default function LiveScreen() {
   const [commentText, setCommentText] = useState('');
   const [viewerCount, setViewerCount] = useState(0);
   const [sendingComment, setSendingComment] = useState(false);
+  const [heartCount, setHeartCount] = useState(0);
+  const [heartVisible, setHeartVisible] = useState(false);
+  const heartFloat = useRef(new Animated.Value(0)).current;
+  const lastVideoTap = useRef(0);
   const peerRef = useRef(null);
   const streamRef = useRef(null);
   const mounted = useRef(true);
@@ -146,6 +151,32 @@ export default function LiveScreen() {
     } finally {
       setSendingComment(false);
     }
+  };
+
+
+  const handleHeart = async () => {
+    if (!selected?.id || !isWatching) return;
+    try {
+      const result = await sendLiveHeart(selected.id);
+      setHeartCount(result.total_hearts);
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      setHeartVisible(true);
+      heartFloat.setValue(0);
+      Animated.timing(heartFloat, { toValue: 1, duration: 1500, useNativeDriver: true }).start(() => setHeartVisible(false));
+    } catch (error) {
+      setMessage(error?.message || 'Could not send a heart.');
+    }
+  };
+
+  const reportCurrentLive = () => {
+    if (!selected?.id) return;
+    Alert.alert('Report Live', 'Choose a reason to report this broadcast.', [
+      ...['spam', 'harassment', 'nudity', 'violence', 'other'].map((reason) => ({
+        text: reason.charAt(0).toUpperCase() + reason.slice(1),
+        onPress: () => reportLive(selected.id, reason).then(() => setMessage('Reported. Thank you.')).catch((error) => setMessage(error?.message || 'Could not send report.')),
+      })),
+      { text: 'Cancel', style: 'cancel' },
+    ]);
   };
 
   const startBroadcast = async (session, publishUrl) => {
@@ -266,13 +297,26 @@ export default function LiveScreen() {
           <Text style={styles.backText}>‹</Text>
         </Pressable>
         <Text style={styles.headerTitle}>Live</Text>
-        <View style={{ width: 48 }} />
+        <Pressable onPress={() => router.push('/live/history')} style={styles.back}><Text style={styles.refresh}>History</Text></Pressable>
       </View>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={[styles.content, { paddingBottom: Math.max(safeBottom, 20) }]} keyboardShouldPersistTaps="handled">
           {preview || remote ? (
             <View style={styles.videoFrame}>
               <RTCView streamURL={(preview || remote)?.toURL()} style={StyleSheet.absoluteFill} objectFit="cover" />
+              {isWatching ? <Pressable style={StyleSheet.absoluteFill} onPress={() => {
+                const current = Date.now();
+                if (current - lastVideoTap.current < 320) handleHeart();
+                lastVideoTap.current = current;
+              }} accessibilityLabel="Double tap to send a heart" /> : null}
+              {heartVisible ? <Animated.Text style={[styles.floatingHeart, {
+                opacity: heartFloat.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0, 1, 0] }),
+                transform: [
+                  { translateY: heartFloat.interpolate({ inputRange: [0, 1], outputRange: [0, -180] }) },
+                  { scale: heartFloat.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0.5, 1.25, 1] }) },
+                  { rotate: '-12deg' },
+                ],
+              }]}>❤️</Animated.Text> : null}
               <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveBadgeText}>{isBroadcasting ? 'LIVE · YOU' : 'LIVE'}</Text></View>
               {isWatching ? <View style={styles.viewerPill}><Text style={styles.viewerText}>● {viewerCount} watching</Text></View> : null}
             </View>
@@ -293,6 +337,21 @@ export default function LiveScreen() {
                   <Text style={styles.sendCommentText}>{sendingComment ? '…' : 'Send'}</Text>
                 </Pressable>
               </View>
+            </View>
+          ) : null}
+          {isWatching ? (
+            <View style={styles.liveActions}>
+              <Pressable onPress={handleHeart} style={styles.liveAction}><Text style={styles.liveActionText}>❤️ {heartCount}</Text></Pressable>
+              <Pressable onPress={() => router.push(`/live/${selected.id}/gift`)} style={styles.liveAction}><Text style={styles.liveActionText}>🎁 Gift</Text></Pressable>
+              <Pressable onPress={() => Share.share({ message: `Watch my Esogram Live: esogram://live/${selected.id}` })} style={styles.liveAction}><Text style={styles.liveActionText}>↗ Share</Text></Pressable>
+              <Pressable onPress={reportCurrentLive} style={styles.liveAction}><Text style={styles.liveActionText}>•••</Text></Pressable>
+            </View>
+          ) : null}
+          {isBroadcasting && selected ? (
+            <View style={styles.liveActions}>
+              <Pressable onPress={() => router.push(`/live/${selected.id}/invite`)} style={styles.liveAction}><Text style={styles.liveActionText}>＋ Guest</Text></Pressable>
+              <Pressable onPress={() => router.push(`/live/${selected.id}/moderation`)} style={styles.liveAction}><Text style={styles.liveActionText}>🛡 Moderation</Text></Pressable>
+              <Pressable onPress={() => router.push('/live/history')} style={styles.liveAction}><Text style={styles.liveActionText}>History</Text></Pressable>
             </View>
           ) : null}
           <Text style={styles.status}>{message}</Text>
@@ -354,6 +413,10 @@ function makeStyles(theme, gutter) {
     status: { color: theme.textMuted, fontSize: 14, lineHeight: 20 },
     viewerPill: { position: 'absolute', top: 14, right: 14, backgroundColor: '#00000099', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 7 },
     viewerText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+    floatingHeart: { position: 'absolute', right: 24, bottom: 90, fontSize: 42, zIndex: 5 },
+    liveActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' },
+    liveAction: { minHeight: 46, flexGrow: 1, flexBasis: '22%', borderRadius: 24, backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.border, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+    liveActionText: { color: theme.text, fontSize: 12, fontWeight: '800' },
     commentsCard: { backgroundColor: theme.surface, borderRadius: 16, borderWidth: 1, borderColor: theme.border, padding: 12, gap: 10 },
     commentsTitle: { color: theme.text, fontSize: 15, fontWeight: '700' },
     commentsList: { maxHeight: 190 },
