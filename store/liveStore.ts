@@ -38,6 +38,7 @@ import {
   scheduleLiveRequest,
   startLiveRequest,
 } from '@/lib/liveApi';
+import { fetchLiveComments } from '@/lib/api';
 import { useProfileStore } from '@/store/profileStore';
 
 const STORAGE_KEY = 'instaclone.live.v1';
@@ -68,6 +69,8 @@ type LiveState = Persisted & {
   endLive: () => LiveArchiveItem | null;
   addComment: (text: string, text_fromHost?: boolean) => LiveComment | null;
   addIncoming: (comment: { username: string; avatar: string; text: string }) => void;
+  /** Pulls the shared chat from the Worker and merges it by id. */
+  syncComments: (liveId: string) => Promise<void>;
   sendGift: (giftId: string) => LiveGiftItem | null;
   clearGift: () => void;
   setViewers: (count: number) => void;
@@ -240,7 +243,21 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       comments: [...get().comments, comment],
       session: { ...session, commentsCount: session.commentsCount + 1 },
     });
-    fire(postLiveComment(session.id, body));
+    // The Worker assigns the real id. Swap it in at once, so the next sync does
+    // not add the same comment a second time under a local id.
+    void postLiveComment(session.id, body)
+      .then((saved) => {
+        if (!saved.ok || !saved.data?.comment?.id) return;
+        const stored = saved.data.comment;
+        set((state) => ({
+          comments: state.comments.map((item) =>
+            item.id === comment.id
+              ? { ...item, id: stored.id, avatar: stored.avatar_url ?? item.avatar, createdAt: stored.created_at ?? item.createdAt }
+              : item
+          ),
+        }));
+      })
+      .catch(() => {});
     return comment;
   },
 
@@ -258,6 +275,34 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       comments: [...get().comments, comment].slice(-120),
       session: { ...session, commentsCount: session.commentsCount + 1 },
     });
+  },
+
+  syncComments: async (liveId) => {
+    try {
+      const rows = await fetchLiveComments(liveId);
+      const remote: LiveComment[] = rows.map((row) => ({
+        id: row.id,
+        username: row.username,
+        avatar: row.avatar_url ?? '',
+        text: row.text,
+        createdAt: row.created_at,
+      }));
+      set((state) => {
+        const byId = new Map(state.comments.map((item) => [item.id, item]));
+        for (const item of remote) byId.set(item.id, { ...(byId.get(item.id) ?? {}), ...item } as LiveComment);
+        const merged = [...byId.values()]
+          .sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt)))
+          .slice(-120);
+        return {
+          comments: merged,
+          session: state.session
+            ? { ...state.session, commentsCount: Math.max(state.session.commentsCount, merged.length) }
+            : null,
+        };
+      });
+    } catch {
+      // Offline or the route is not live: keep the chat already on screen.
+    }
   },
 
   sendGift: (giftId) => {

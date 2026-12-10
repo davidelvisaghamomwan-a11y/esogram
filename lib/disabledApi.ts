@@ -92,7 +92,7 @@ export function disabledInfoFromError(error: unknown, handle = 'this account'): 
 export async function fetchAccountStatusRemote(): Promise<ApiOutcome<StatusResponse>> {
   if (!isApiConfigured) return offline({ disabled: false });
   try {
-    return { ok: true, data: await apiRequest<StatusResponse>('/account/status'), offline: false };
+    return { ok: true, data: await apiRequest<StatusResponse>('/api/account/status'), offline: false };
   } catch (error) {
     if (
       error instanceof ApiError &&
@@ -166,7 +166,7 @@ export async function requestDataDownloadRemote(
 ): Promise<ApiOutcome<{ email: string }>> {
   if (!isApiConfigured) return offline({ email });
   try {
-    const data = await apiRequest<{ email?: string }>('/data/download', {
+    const data = await apiRequest<{ email?: string }>('/api/data/download', {
       method: 'POST',
       body: JSON.stringify({ email, source: 'disabled_page' }),
     });
@@ -180,7 +180,7 @@ export async function requestDataDownloadRemote(
 export async function reactivateAccountRemote(): Promise<ApiOutcome<true>> {
   if (!isApiConfigured) return offline(true);
   try {
-    await apiRequest('/account/reactivate', { method: 'POST' });
+    await apiRequest('/api/account/reactivate', { method: 'POST' });
     return { ok: true, data: true, offline: false };
   } catch {
     return offline(true);
@@ -190,7 +190,7 @@ export async function reactivateAccountRemote(): Promise<ApiOutcome<true>> {
 export async function deleteDisabledAccountRemote(): Promise<ApiOutcome<true>> {
   if (!isApiConfigured) return offline(true);
   try {
-    await apiRequest('/account/delete', {
+    await apiRequest('/api/account/delete', {
       method: 'POST',
       body: JSON.stringify({ source: 'disabled_page' }),
     });

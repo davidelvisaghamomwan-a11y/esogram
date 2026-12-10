@@ -75,6 +75,7 @@ export default function LiveRoomScreen() {
   const ended = useLiveStore((state) => state.ended);
   const addComment = useLiveStore((state) => state.addComment);
   const addIncoming = useLiveStore((state) => state.addIncoming);
+  const syncComments = useLiveStore((state) => state.syncComments);
   const sendGift = useLiveStore((state) => state.sendGift);
   const clearGift = useLiveStore((state) => state.clearGift);
   const endLive = useLiveStore((state) => state.endLive);
@@ -117,6 +118,16 @@ export default function LiveRoomScreen() {
     if (session?.id === rawId) return;
     joinLive(rawId);
   }, [rawId, joinLive, session?.id]);
+
+  /* Shared chat: the Worker stores every comment, so poll while the live is open. */
+  useEffect(() => {
+    if (!session?.id) return;
+    void syncComments(session.id);
+    const timer = setInterval(() => {
+      void syncComments(session.id);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [session?.id, syncComments]);
 
   useEffect(() => {
     if (isHost && cameraPermission && !cameraPermission.granted && cameraPermission.canAskAgain) {

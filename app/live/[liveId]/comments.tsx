@@ -27,6 +27,7 @@ export default function LiveCommentsScreen() {
   const viewers = useLiveStore((state) => state.viewers);
   const addComment = useLiveStore((state) => state.addComment);
   const joinLive = useLiveStore((state) => state.joinLive);
+  const syncComments = useLiveStore((state) => state.syncComments);
   const [draft, setDraft] = useState('');
   const scrollRef = useRef<ScrollView>(null);
 
@@ -34,6 +35,16 @@ export default function LiveCommentsScreen() {
     // A cold start on this link has no session yet: open the stream first.
     if (!session && typeof liveId === 'string') joinLive(liveId);
   }, [joinLive, liveId, session]);
+
+  /* The chat is shared: pull new comments from the Worker while this screen is open. */
+  useEffect(() => {
+    if (!session?.id) return;
+    void syncComments(session.id);
+    const timer = setInterval(() => {
+      void syncComments(session.id);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [session?.id, syncComments]);
 
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });

@@ -848,3 +848,27 @@ same draft on a second device. Deep links: `/studio`, `/studio/caption`,
 
 The Studio appears in the Create sheet (Sparkles). The bottom bar keeps its five
 slots: Home, Explore, Create, Reels, Profile.
+
+## Reels
+
+A reel is a row in `posts` with `media_type = 'video'`. The same like, save and
+comment tables serve posts and reels, so counts never split. The list hides
+deleted rows, blocked moderation rows and deactivated accounts, and it respects
+private accounts (owner or follower only).
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| GET | `/api/reels?page=1&limit=5` | — | `{ reels: ReelRow[], page, next_cursor }` |
+| POST / DELETE | `/api/reels/:id/like` | `{ liked }` on POST | `{ liked, like_count }` |
+| POST / DELETE | `/api/reels/:id/save` | `{ saved }` on POST | `{ saved }` |
+| GET | `/api/reels/:id/comments` | — | Comment rows |
+| POST | `/api/reels/:id/comments` | `{ body }` | New comment, `201` |
+| POST | `/api/reels/:id/report` | `{ reason, details? }` | `{ ok: true }`; writes `platform_reports` |
+| DELETE | `/api/reels/:id` | — | `{ deleted: true }`; own reel only, soft delete |
+
+`ReelRow`: `id, username, avatar_url, video_url, poster_url, caption, audio_id,
+audio_name, audio_artist, created_at, likes, comments, saves, shares, views,
+liked_by_me, saved_by_me`. `shares` and `views` are 0 until those counters exist.
+
+A new reel is published through `POST /api/posts` with `media_type: 'video'`
+and an optional poster; it shows in this feed at once.

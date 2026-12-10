@@ -11,9 +11,10 @@
  *   POST   /api/reels/:id/comments          { body }
  *   DELETE /api/reels/:id                   own reel only
  *
- * The Worker has no reel routes yet. When a route answers 404/405 the write is
- * treated as "not stored on the server" and the app keeps the optimistic state,
- * so a like never flips back on a Worker that does not know the endpoint yet.
+ * The Worker serves reels from the `posts` table (every row with
+ * `media_type = 'video'`). When a route answers 404/405 the write is treated as
+ * "not stored on the server" and the app keeps the optimistic state, so a like
+ * never flips back on an older Worker that does not know the endpoint yet.
  * A real failure (401, 500, offline) rejects, and the store reverts.
  */
 import { ApiError, apiRequest } from './api';

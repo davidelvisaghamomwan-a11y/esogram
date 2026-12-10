@@ -104,7 +104,7 @@ export async function deactivateDeletedAccountRemote(input: {
   local.email = input.email;
   if (!isApiConfigured) return offline({ info: local });
   try {
-    const data = await apiRequest<StatusResponse>('/account/deactivate', {
+    const data = await apiRequest<StatusResponse>('/api/account/deactivate', {
       method: 'POST',
       body: JSON.stringify({
         username: input.username,
@@ -136,7 +136,7 @@ export async function deleteDeletedAccountRemote(input: {
   local.email = input.email;
   if (!isApiConfigured) return offline({ info: local });
   try {
-    const data = await apiRequest<StatusResponse>('/account/delete', {
+    const data = await apiRequest<StatusResponse>('/api/account/delete', {
       method: 'POST',
       body: JSON.stringify({
         username: input.username,
@@ -177,7 +177,7 @@ export async function reactivateDeletedAccountRemote(input: {
   }
   if (!isApiConfigured) return offline({ restored: true });
   try {
-    await apiRequest('/account/reactivate', {
+    await apiRequest('/api/account/reactivate', {
       method: 'POST',
       body: JSON.stringify({
         username: input.username,
@@ -203,7 +203,7 @@ export async function fetchDeletedAccountStatusRemote(
   if (!isApiConfigured) return offline({ info: null, status: 'active' });
   try {
     const data = await apiRequest<StatusResponse>(
-      `/account/status?username=${encodeURIComponent(username)}`
+      `/api/account/status?username=${encodeURIComponent(username)}`
     );
     const row = data.info ?? data.account;
     const status = row?.status ?? row?.accountStatus ?? data.status ?? data.accountStatus;
@@ -235,7 +235,7 @@ export async function requestDeletedDataDownloadRemote(input: {
   };
   if (!isApiConfigured) return offline(local);
   try {
-    const data = await apiRequest<DownloadResponse>('/data/download', {
+    const data = await apiRequest<DownloadResponse>('/api/data/download', {
       method: 'POST',
       body: JSON.stringify({
         username: input.username,

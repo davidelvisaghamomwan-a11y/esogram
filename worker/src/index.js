@@ -4138,6 +4138,105 @@ async function aiHostChat(request, env) {
   return json({ reply });
 }
 
+/* -------------------------------------------------------------------------- */
+/* Reels: video posts in the same `posts` table                              */
+/* -------------------------------------------------------------------------- */
+
+const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audio_track_id,
+         p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key,
+         (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
+         (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
+         (SELECT COUNT(*) FROM saves s WHERE s.post_id = p.id) AS save_count,
+         EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
+         EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
+    FROM posts p JOIN users u ON u.id = p.user_id
+   WHERE p.media_type = 'video' AND p.deleted_at IS NULL
+     AND COALESCE(p.moderation_status, 'approved') = 'approved'
+     AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+     AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
+
+function mapReel(request, row) {
+  return {
+    id: row.id,
+    username: row.username,
+    avatar_url: mediaUrl(request, row.avatar_key),
+    video_url: mediaUrl(request, row.image_key),
+    poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
+    caption: row.caption ?? '',
+    audio_id: row.audio_track_id ?? null,
+    audio_name: row.audio_title ?? `Original audio · ${row.username}`,
+    audio_artist: row.audio_artist ?? row.username,
+    effects: [],
+    created_at: row.created_at,
+    likes: Number(row.like_count ?? 0),
+    comments: Number(row.comment_count ?? 0),
+    saves: Number(row.save_count ?? 0),
+    shares: 0,
+    views: 0,
+    liked_by_me: Boolean(row.liked_by_me),
+    saved_by_me: Boolean(row.saved_by_me),
+  };
+}
+
+async function listReels(request, env) {
+  const viewer = await currentUser(request, env);
+  const url = new URL(request.url);
+  const page = Math.max(1, Math.min(500, Number(url.searchParams.get('page') ?? 1) || 1));
+  const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 5) || 5));
+  const viewerId = viewer?.id ?? '';
+  const rows = await all(
+    env,
+    `${REEL_SELECT} ORDER BY p.created_at DESC LIMIT ? OFFSET ?`,
+    viewerId,
+    viewerId,
+    viewerId,
+    viewerId,
+    limit,
+    (page - 1) * limit
+  );
+  return json({ reels: rows.map((row) => mapReel(request, row)), page, next_cursor: rows.length === limit ? String(page + 1) : null });
+}
+
+async function deleteReel(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(
+    env,
+    "SELECT id FROM posts WHERE id = ? AND user_id = ? AND media_type = 'video' AND deleted_at IS NULL",
+    params.id,
+    user.id
+  );
+  if (!row) throw new HttpError(404, 'reel_not_found', 'No such reel on your account');
+  await run(env, 'UPDATE posts SET deleted_at = ? WHERE id = ?', now(), params.id);
+  return json({ deleted: true, id: params.id });
+}
+
+async function reportReel(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const reel = await one(
+    env,
+    "SELECT id, user_id FROM posts WHERE id = ? AND media_type = 'video' AND deleted_at IS NULL",
+    params.id
+  );
+  if (!reel) throw new HttpError(404, 'reel_not_found', 'No such reel');
+  const reason = String(body.reason ?? 'other').slice(0, 80);
+  await run(
+    env,
+    'INSERT INTO platform_reports (id, reporter_id, target_user_id, content_type, content_id, reason, details, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    `rep_${crypto.randomUUID()}`,
+    user.id,
+    reel.user_id,
+    'reel',
+    params.id,
+    reason,
+    String(body.details ?? '').slice(0, 1000) || null,
+    now(),
+    now()
+  );
+  return json({ ok: true });
+}
+
 const ROUTES = [
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
@@ -4279,6 +4378,15 @@ const ROUTES = [
   ['DELETE', /^\/api\/stories\/(?<id>[^/]+)$/, deleteStory],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/seen$/, markStorySeen],
   ['GET', /^\/api\/notifications$/, notifications],
+  ['GET', /^\/api\/reels$/, listReels],
+  ['GET', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, listComments],
+  ['POST', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, addComment],
+  ['POST', /^\/api\/reels\/(?<id>[^/]+)\/like$/, likePost],
+  ['DELETE', /^\/api\/reels\/(?<id>[^/]+)\/like$/, likePost],
+  ['POST', /^\/api\/reels\/(?<id>[^/]+)\/save$/, savePost],
+  ['DELETE', /^\/api\/reels\/(?<id>[^/]+)\/save$/, savePost],
+  ['POST', /^\/api\/reels\/(?<id>[^/]+)\/report$/, reportReel],
+  ['DELETE', /^\/api\/reels\/(?<id>[^/]+)$/, deleteReel],
   ['POST', /^\/api\/notifications\/read$/, markNotificationsRead],
   ['PATCH', /^\/api\/notifications\/read-all$/, markNotificationsRead],
   ['PATCH', /^\/api\/notifications\/(?<id>[^/]+)\/read$/, markOneNotificationRead],
