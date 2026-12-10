@@ -6,6 +6,7 @@ import { RTCView, mediaDevices, RTCPeerConnection } from 'react-native-webrtc';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { BottomTabBar } from '@/components/BottomTabBar';
+import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 import * as Haptics from 'expo-haptics';
 import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, reportLive, saveLiveReplay } from '@/lib/api';
 
@@ -159,7 +160,6 @@ export default function LiveScreen() {
     if (!selected?.id || !isWatching) return;
     try {
       const result = await sendLiveHeart(selected.id);
-      const { useLiveUpgradeStore } = require('@/store/liveUpgradeStore');
       useLiveUpgradeStore.getState().addHeart({ liveId: selected.id, senderId: 'me', senderUsername: 'You', x: Math.random() });
       setHeartCount(result.total_hearts);
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
