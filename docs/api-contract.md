@@ -391,6 +391,7 @@ paths automatically:
 - `esogram://live/:liveId/invite`
 - `esogram://live/:liveId/invite/pending`
 - `esogram://live/:liveId/replay`
+- `esogram://live/:liveId/summary`
 - `esogram://live/history`
 - `esogram://live/history/:liveId`
 
