@@ -108,6 +108,11 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_live_replay_comments_time ON live_replay_comments (replay_id, timestamp_seconds)`,
   `CREATE TABLE IF NOT EXISTS live_history (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, duration_seconds INTEGER NOT NULL DEFAULT 0, viewers_count INTEGER NOT NULL DEFAULT 0, peak_viewers INTEGER NOT NULL DEFAULT 0, comments_count INTEGER NOT NULL DEFAULT 0, gifts_count INTEGER NOT NULL DEFAULT 0, gifts_coins INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, replay_url TEXT)`,
   `CREATE TABLE IF NOT EXISTS coin_purchases (id TEXT PRIMARY KEY, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, user_id TEXT NOT NULL, package_id TEXT NOT NULL, coins INTEGER NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS platform_reports (id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, target_user_id TEXT, content_type TEXT NOT NULL, content_id TEXT, reason TEXT NOT NULL, details TEXT, status TEXT NOT NULL DEFAULT 'open', priority TEXT NOT NULL DEFAULT 'normal', assigned_to TEXT, resolution TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_platform_reports_status ON platform_reports (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS moderation_audit (id TEXT PRIMARY KEY, moderator_id TEXT NOT NULL, target_user_id TEXT, report_id TEXT, action TEXT NOT NULL, reason TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_moderation_audit_created ON moderation_audit (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS moderation_enforcements (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, moderator_id TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL, expires_at TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_purchases_user ON coin_purchases (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS coin_ledger (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, reference_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC)`,
@@ -2092,6 +2097,67 @@ async function deleteLiveHistory(request, env, params) {
   return json({ deleted: true });
 }
 
+
+const MODERATOR_EMAIL = 'davidelvisaghamomwan@gmail.com';
+async function requireModerator(request, env) {
+  const user = await requireUser(request, env);
+  if (String(user.email ?? '').trim().toLowerCase() !== MODERATOR_EMAIL) throw new HttpError(403, 'moderator_required', 'Moderator access is restricted');
+  return user;
+}
+async function moderationOverview(request, env) {
+  await requireModerator(request, env);
+  const [open, reviewing, resolved, urgent, recent] = await Promise.all([
+    one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='open'"),
+    one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='reviewing'"),
+    one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE status='resolved'"),
+    one(env, "SELECT COUNT(*) AS count FROM platform_reports WHERE priority='high' AND status!='resolved'"),
+    all(env, `SELECT r.id,r.content_type,r.reason,r.status,r.priority,r.created_at, p.username AS reporter_username,t.username AS target_username FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ORDER BY r.created_at DESC LIMIT 8`)
+  ]);
+  return json({counts:{open:Number(open?.count??0),reviewing:Number(reviewing?.count??0),resolved:Number(resolved?.count??0),urgent:Number(urgent?.count??0)},recent_reports:recent});
+}
+async function moderationReports(request, env) {
+  await requireModerator(request, env);
+  const status=new URL(request.url).searchParams.get('status')||'all';
+  const sql=`SELECT r.*,p.username AS reporter_username,t.username AS target_username,t.email AS target_email,t.created_at AS target_created_at FROM platform_reports r LEFT JOIN users p ON p.id=r.reporter_id LEFT JOIN users t ON t.id=r.target_user_id ${status==='all'?'':'WHERE r.status=?'} ORDER BY r.created_at DESC LIMIT 200`;
+  return json({reports:await all(env,sql,...(status==='all'?[]:[status]))});
+}
+async function createPlatformReport(request, env) {
+  const user=await requireUser(request,env),b=await request.json().catch(()=>({}));
+  if(!['user','post','reel','comment','message','live'].includes(b.content_type)||!['spam','harassment','hate','nudity','violence','scam','impersonation','self_harm','other'].includes(b.reason)) throw new HttpError(400,'invalid_report','Invalid report type or reason');
+  const id=crypto.randomUUID(),ts=now(),target=b.target_user_id?String(b.target_user_id):null;
+  if(target&&!(await one(env,'SELECT id FROM users WHERE id=?',target))) throw new HttpError(404,'target_not_found','Reported user not found');
+  await run(env,`INSERT INTO platform_reports (id,reporter_id,target_user_id,content_type,content_id,reason,details,status,priority,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'open',?,?,?)`,id,user.id,target,b.content_type,b.content_id??null,b.reason,String(b.details??'').slice(0,3000),b.priority==='high'?'high':'normal',ts,ts);
+  return json({report:{id,status:'open',created_at:ts}},201);
+}
+async function updatePlatformReport(request,env,params){
+  const mod=await requireModerator(request,env),b=await request.json().catch(()=>({})),r=await one(env,'SELECT * FROM platform_reports WHERE id=?',params.id);
+  if(!r) throw new HttpError(404,'not_found','Report not found');
+  const status=String(b.status??'');
+  if(!['open','reviewing','resolved','dismissed'].includes(status)) throw new HttpError(400,'invalid_status','Invalid report status');
+  const ts=now(),reason=String(b.resolution??'').slice(0,2000);
+  await run(env,'UPDATE platform_reports SET status=?,assigned_to=?,resolution=?,updated_at=? WHERE id=?',status,mod.id,reason,r.updated_at?ts:ts,r.id);
+  await run(env,'INSERT INTO moderation_audit (id,moderator_id,target_user_id,report_id,action,reason,created_at) VALUES (?,?,?,?,?,?,?)',crypto.randomUUID(),mod.id,r.target_user_id,r.id,'report_'+status,reason,ts);
+  return json({success:true,status});
+}
+async function moderationUsers(request,env){
+  await requireModerator(request,env); const q=new URL(request.url).searchParams.get('q')?.trim()||'';
+  const users=await all(env,`SELECT u.id,u.username,u.email,u.display_name,u.created_at,(SELECT COUNT(*) FROM platform_reports r WHERE r.target_user_id=u.id) AS report_count FROM users u ${q?'WHERE lower(u.username) LIKE ? OR lower(u.email) LIKE ? OR u.id=?':''} ORDER BY report_count DESC,u.created_at DESC LIMIT 100`,...(q?[`%${q.toLowerCase()}%`,`%${q.toLowerCase()}%`,q]:[]));
+  return json({users});
+}
+async function moderationAudit(request,env){
+  await requireModerator(request,env);
+  return json({entries:await all(env,`SELECT a.*,m.username AS moderator_username,t.username AS target_username FROM moderation_audit a JOIN users m ON m.id=a.moderator_id LEFT JOIN users t ON t.id=a.target_user_id ORDER BY a.created_at DESC LIMIT 200`)});
+}
+async function enforceUser(request,env,params){
+  const mod=await requireModerator(request,env),b=await request.json().catch(()=>({})),action=String(b.action??''),reason=String(b.reason??'').trim();
+  if(!['warning','restrict','suspend','ban','restore'].includes(action)||reason.length<5) throw new HttpError(400,'invalid_enforcement','Choose an action and provide a reason');
+  const target=await one(env,'SELECT id FROM users WHERE id=?',params.id); if(!target||target.id===mod.id) throw new HttpError(404,'not_found','Target account not found');
+  const ts=now(); await run(env,'INSERT INTO moderation_enforcements (id,user_id,moderator_id,action,reason,expires_at,status,created_at) VALUES (?,?,?,?,?,?,?,?)',crypto.randomUUID(),target.id,mod.id,action,reason,b.expires_at??null,action==='restore'?'revoked':'active',ts);
+  await run(env,'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',crypto.randomUUID(),mod.id,target.id,action,reason,ts);
+  return json({success:true,action},201);
+}
+async function moderationLoginActivity(request,env){await requireModerator(request,env);return json({available:false,message:'Login IP and device history is not currently collected.',entries:[]});}
+
 /* Router                                                                     */
 /* -------------------------------------------------------------------------- */
 
@@ -2134,6 +2200,14 @@ async function createCoinCheckoutRoute(request, env) {
 
 const ROUTES = [
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
+  ['GET', /^\/api\/moderation\/overview$/, moderationOverview],
+  ['GET', /^\/api\/moderation\/reports$/, moderationReports],
+  ['POST', /^\/api\/reports$/, createPlatformReport],
+  ['PATCH', /^\/api\/moderation\/reports\/(?<id>[^/]+)$/, updatePlatformReport],
+  ['GET', /^\/api\/moderation\/users$/, moderationUsers],
+  ['GET', /^\/api\/moderation\/audit$/, moderationAudit],
+  ['POST', /^\/api\/moderation\/users\/(?<id>[^/]+)\/enforcement$/, enforceUser],
+  ['GET', /^\/api\/moderation\/login-activity$/, moderationLoginActivity],
   ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
   ['GET', /^\/api\/billing\/return$/, checkoutReturn],
   ['GET', /^\/api\/billing\/cancel$/, checkoutCancel],
