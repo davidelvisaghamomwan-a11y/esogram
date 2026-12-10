@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS posts (
   media_type TEXT NOT NULL DEFAULT 'image',
   caption TEXT,
   tags TEXT,
+  audio_track_id TEXT,
+  audio_title TEXT,
+  audio_artist TEXT,
+  audio_artwork_url TEXT,
   created_at TEXT NOT NULL,
   deleted_at TEXT
 );
