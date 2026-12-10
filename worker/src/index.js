@@ -2077,8 +2077,8 @@ async function deleteLiveHistory(request, env, params) {
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
   ['GET', /^\/api\/live$/, listLiveSessions],
-  ['GET', /^\\/api\\/live\\/settings$/, getLiveSettings],
-  ['PATCH', /^\\/api\\/live\\/settings$/, updateLiveSettings],
+  ['GET', /^\/api\/live\/settings$/, getLiveSettings],
+  ['PATCH', /^\/api\/live\/settings$/, updateLiveSettings],
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
