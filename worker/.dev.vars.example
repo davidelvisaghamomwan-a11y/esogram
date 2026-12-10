@@ -8,3 +8,6 @@ RESEND_API_KEY=re_your_resend_api_key
 # Local testing only. Keep true only in local/preview environments.
 # Production must omit this or set it to false.
 RESET_CODE_IN_RESPONSE=true
+
+# Audius public catalogue API key. Keep the real value in .dev.vars / Worker secrets.
+AUDIUS_API_KEY=your_audius_api_key
