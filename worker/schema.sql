@@ -136,6 +136,25 @@ CREATE TABLE IF NOT EXISTS live_sessions (
   created_at TEXT NOT NULL,
   ended_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS live_comments (
+  id TEXT PRIMARY KEY,
+  live_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments (live_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS live_viewers (
+  live_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  joined_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  PRIMARY KEY (live_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers (live_id, last_seen_at);
+
 CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC);
 
 CREATE TABLE IF NOT EXISTS push_tokens (
