@@ -1916,6 +1916,25 @@ async function moderateLive(request, env, params) {
   return json({ success: true });
 }
 
+async function listLiveInvites(request, env, params) {
+  const user = await requireUser(request, env);
+  const live = await one(env, 'SELECT id, owner_id FROM live_sessions WHERE id = ?', params.id);
+  if (!live || (live.owner_id !== user.id && !(await one(env, 'SELECT id FROM live_guest_invites WHERE live_id = ? AND guest_id = ?', live.id, user.id)))) {
+    throw new HttpError(404, 'not_found', 'No live session found');
+  }
+  const rows = await all(env, `SELECT i.*, u.username, u.avatar_key FROM live_guest_invites i
+    JOIN users u ON u.id = i.guest_id WHERE i.live_id = ? ORDER BY i.created_at DESC LIMIT 50`, live.id);
+  return json({ invites: rows.map((r) => ({ id: r.id, live_id: r.live_id, host_id: r.host_id, guest_id: r.guest_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, status: r.status, created_at: r.created_at })) });
+}
+
+async function listLiveBlockedUsers(request, env, params) {
+  const { user } = await accessibleLiveSession(request, env, params.id);
+  await requireLiveModerator(env, params.id, user.id);
+  const rows = await all(env, `SELECT b.user_id, b.created_at, u.username, u.avatar_key
+    FROM live_blocks b JOIN users u ON u.id = b.user_id WHERE b.live_id = ? ORDER BY b.created_at DESC`, params.id);
+  return json({ blocked: rows.map((r) => ({ user_id: r.user_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, created_at: r.created_at })) });
+}
+
 async function inviteLiveGuest(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
   if (live.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the host can invite guests');
@@ -2011,6 +2030,8 @@ const ROUTES = [
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/gifts\/leaderboard$/, liveGiftLeaderboard],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/moderation$/, moderateLive],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/invites$/, inviteLiveGuest],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/invites$/, listLiveInvites],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/moderation\\/blocked$/, listLiveBlockedUsers],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/invites\/(?<inviteId>[^/]+)$/, respondLiveGuestInvite],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/report$/, reportLive],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/replay$/, getLiveReplay],
