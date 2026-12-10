@@ -50,7 +50,18 @@ export type DeepLinkRoute =
   | 'reel/share'
   | 'reel/report'
   | 'audio'
+  | 'search'
+  | 'search/results'
+  | 'search/users'
+  | 'search/tags'
+  | 'search/places'
+  | 'search/audio'
+  | 'search/settings'
   | 'settings'
+  | 'settings/verified'
+  | 'settings/verified/request'
+  | 'settings/verified/subscribe'
+  | 'settings/verified/status'
   | 'hashtag'
   | 'location'
   | 'explore'
@@ -154,6 +165,34 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    */
   if (parts[0] === 'settings') {
     if (parts.length === 1) return { route: 'settings', path: '/settings', params };
+
+    /*
+     * Meta Verified, four paths:
+     *
+     *   /settings/verified             app/settings/verified.tsx
+     *   /settings/verified/request     app/settings/verified/request.tsx
+     *   /settings/verified/subscribe   app/settings/verified/subscribe.tsx
+     *   /settings/verified/status      app/settings/verified/status.tsx
+     *
+     * instaclone://settings/verified/subscribe and the https form both parse
+     * here, so a cold start and a warm link arrive at the same screen.
+     */
+    if (parts[1] === 'verified') {
+      const sub = parts[2];
+      const path = sub
+        ? `/settings/verified/${sub}`
+        : '/settings/verified';
+      const route: DeepLinkRoute =
+        sub === 'request'
+          ? 'settings/verified/request'
+          : sub === 'subscribe'
+            ? 'settings/verified/subscribe'
+            : sub === 'status'
+              ? 'settings/verified/status'
+              : 'settings/verified';
+      return { route, path: withQuery(path), params };
+    }
+
     return { route: 'settings', path: withQuery(`/settings/${parts.slice(1).join('/')}`), params };
   }
 
@@ -179,6 +218,29 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   if (parts[0] === 'post' && parts[1]) {
     const postId = parts[1];
     const sub = parts[2];
+    /*
+     * Comments under a post:
+     *
+     *   /post/:id/comments                  app/post/[postId]/comments.tsx
+     *   /post/:id/comments/:cid/replies     app/post/[postId]/comments/[commentId]/replies.tsx
+     *   /post/:id/comment-settings          app/post/[postId]/comment-settings.tsx
+     *
+     * The replies path is checked first, because it has four segments.
+     */
+    if (sub === 'comments' && parts[3] && parts[4] === 'replies') {
+      return {
+        route: 'post/comments',
+        path: withQuery(`/post/${postId}/comments/${parts[3]}/replies`),
+        params: { ...params, postId, commentId: parts[3] },
+      };
+    }
+    if (sub === 'comment-settings') {
+      return {
+        route: 'post/comments',
+        path: withQuery(`/post/${postId}/comment-settings`),
+        params: { ...params, postId },
+      };
+    }
     if (sub === 'comments' || sub === 'likes' || sub === 'share' || sub === 'report') {
       return {
         route: `post/${sub}` as DeepLinkRoute,
@@ -187,6 +249,20 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       };
     }
     return { route: 'post', path: withQuery(`/post/${postId}`), params: { ...params, postId } };
+  }
+
+  /*
+   * Comment actions by id:
+   *
+   *   /comments/:commentId/likes    app/comments/[commentId]/likes.tsx
+   *   /comments/:commentId/report   app/comments/[commentId]/report.tsx
+   */
+  if (parts[0] === 'comments' && parts[1] && (parts[2] === 'likes' || parts[2] === 'report')) {
+    return {
+      route: 'post/comments',
+      path: withQuery(`/comments/${parts[1]}/${parts[2]}`),
+      params: { ...params, commentId: parts[1] },
+    };
   }
 
   /*
@@ -288,6 +364,71 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /explore/trending            app/explore/trending.tsx
    *   /explore/people              app/explore/people.tsx
    */
+  /*
+   * Standalone Search. Every path is a file route under `app/search/`:
+   *
+   *   /search                 app/search.tsx
+   *   /search/:query          app/search/[query].tsx
+   *   /search/users/:query    app/search/users/[query].tsx
+   *   /search/tags/:query     app/search/tags/[query].tsx
+   *   /search/places/:query   app/search/places/[query].tsx
+   *   /search/audio/:query    app/search/audio/[query].tsx
+   *   /search/settings        app/search/settings.tsx
+   *
+   * The fixed groups are checked before the generic query, so "tags" is never
+   * mistaken for a search for the word "tags".
+   */
+  if (parts[0] === 'search') {
+    const segment = parts[1];
+    if (!segment) {
+      // `instaclone://search?q=travel` opens the results, not an empty field.
+      if (params.q) {
+        return {
+          route: 'search/results',
+          path: withQuery(`/search/${params.q}`),
+          params: { ...params, query: params.q },
+        };
+      }
+      return { route: 'search', path: withQuery('/search'), params };
+    }
+    if (segment === 'settings') {
+      return { route: 'search/settings', path: withQuery('/search/settings'), params };
+    }
+    if (segment === 'users' && parts[2]) {
+      return {
+        route: 'search/users',
+        path: withQuery(`/search/users/${parts[2]}`),
+        params: { ...params, query: parts[2] },
+      };
+    }
+    if (segment === 'tags' && parts[2]) {
+      return {
+        route: 'search/tags',
+        path: withQuery(`/search/tags/${parts[2]}`),
+        params: { ...params, query: parts[2] },
+      };
+    }
+    if (segment === 'places' && parts[2]) {
+      return {
+        route: 'search/places',
+        path: withQuery(`/search/places/${parts[2]}`),
+        params: { ...params, query: parts[2] },
+      };
+    }
+    if (segment === 'audio' && parts[2]) {
+      return {
+        route: 'search/audio',
+        path: withQuery(`/search/audio/${parts[2]}`),
+        params: { ...params, query: parts[2] },
+      };
+    }
+    return {
+      route: 'search/results',
+      path: withQuery(`/search/${segment}`),
+      params: { ...params, query: segment },
+    };
+  }
+
   if (parts[0] === 'explore') {
     if (!parts[1]) {
       return { route: 'explore', path: withQuery('/explore'), params };

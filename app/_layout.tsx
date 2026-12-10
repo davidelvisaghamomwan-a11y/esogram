@@ -1,5 +1,6 @@
 import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Image, Platform, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
@@ -132,6 +133,45 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   instaclone://settings/account/delete
  *   https://instaclone.app/settings/account   same screen, web prefix
  *   https://instaclone.app/profile/alex_travels  Share Profile
+ *
+ * Comments (every path is a file route, cold start and warm link):
+ *   /post/:postId/comments               app/post/[postId]/comments.tsx
+ *   /post/:postId/comments/:id/replies   app/post/[postId]/comments/[commentId]/replies.tsx
+ *   /post/:postId/comment-settings       app/post/[postId]/comment-settings.tsx
+ *   /comments/:commentId/likes           app/comments/[commentId]/likes.tsx
+ *   /comments/:commentId/report          app/comments/[commentId]/report.tsx
+ *   /reel/:reelId/comments               app/reel/[reelId]/comments.tsx
+ *
+ * `instaclone://post/123/comments`, `.../comments/456/replies` and the https
+ * forms all open the sheet on the right post. `store/commentStore.ts` holds the
+ * thread, likes, pins, reports and the per-post settings.
+ *
+ * Search (every path is a file route, cold start and warm link):
+ *   /search                 app/search.tsx
+ *   /search/:query          app/search/[query].tsx
+ *   /search/users/:query    app/search/users/[query].tsx
+ *   /search/tags/:query     app/search/tags/[query].tsx
+ *   /search/places/:query   app/search/places/[query].tsx
+ *   /search/audio/:query    app/search/audio/[query].tsx
+ *   /search/settings        app/search/settings.tsx
+ *
+ * `instaclone://search`, `instaclone://search/travel`,
+ * `instaclone://search/tags/travel` and `https://instaclone.app/search/travel`
+ * all open the same screens. `store/searchStore.ts` holds the last 20 queries
+ * and the pause switch; `lib/mockSearch.ts` answers every query from the posts,
+ * reels and accounts on the device.
+ *
+ * Meta Verified (every path is a file route, cold start and warm link):
+ *   /settings/verified             app/settings/verified.tsx
+ *   /settings/verified/request     app/settings/verified/request.tsx
+ *   /settings/verified/subscribe   app/settings/verified/subscribe.tsx
+ *   /settings/verified/status      app/settings/verified/status.tsx
+ *
+ * `instaclone://settings/verified`, `instaclone://settings/verified/subscribe`
+ * and `https://instaclone.app/settings/verified` all open the same screens.
+ * `store/verifiedStore.ts` holds the status, the request, the subscription and
+ * the receipts; the profile header reads `isVerified` from it for the blue
+ * tick. ID photos live in expo-secure-store through `lib/verifiedVault.ts`.
  *
  * Expo Router builds the prefix table (instaclone://, https://instaclone.app)
  * from `app.json` and this file tree. `utils/deepLink.ts` mirrors that table so
@@ -383,13 +423,16 @@ function RootNavigator() {
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <SafeAreaProvider>
-        <LanguageProvider>
-          <RootNavigator />
-        </LanguageProvider>
-      </SafeAreaProvider>
-    </ThemeProvider>
+    // Swipe-to-delete on a recent search needs one root for the gesture tree.
+    <GestureHandlerRootView style={styles.root}>
+      <ThemeProvider>
+        <SafeAreaProvider>
+          <LanguageProvider>
+            <RootNavigator />
+          </LanguageProvider>
+        </SafeAreaProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
   );
 }
 

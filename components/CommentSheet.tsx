@@ -1,0 +1,439 @@
+/**
+ * The comments sheet for a post or a reel.
+ *
+ * Why a sheet: the post stays visible behind it, and the list can scroll
+ * without leaving the photo. The same component is used three ways:
+ *
+ *   1. as a modal sheet on a feed post (`visible` + `onClose`);
+ *   2. inline on `/post/:postId/comments`, under the post;
+ *   3. inline on a reel through the reel screen's own sheet.
+ *
+ * Every row is `CommentRow`: avatar, name, text, time, Reply, heart. Pinned
+ * comments are first, replies are indented with a "View all N replies" link,
+ * and the 3-dot menu offers Report, Delete, Pin, Copy and Hide as the rules
+ * allow. Blocked words from Settings are filtered before the list renders.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { useMemo, useState } from 'react';
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTheme } from '@/lib/theme';
+import {
+  commentById,
+  countFor,
+  repliesFor,
+  topLevelFor,
+  useCommentStore,
+} from '@/store/commentStore';
+import { useProfileStore } from '@/store/profileStore';
+import { useSettingsStore } from '@/store/settingsStore';
+import type { Comment, CommentSort } from '@/lib/mockComments';
+import { formatCount, hasBlockedWord } from '@/lib/mockComments';
+import { CommentRow } from '@/components/comments/CommentRow';
+import { CommentComposer } from '@/components/comments/CommentComposer';
+import { Sheet, Notice, useNotice } from '@/components/profile/ui';
+import { go } from '@/utils/navigation';
+import { confirm } from '@/utils/confirm';
+
+export function CommentSheet({
+  postId,
+  postAuthor,
+  visible = true,
+  onClose,
+  inline = false,
+}: {
+  postId: string;
+  /** Owner of the post: only they can pin and open the comment settings. */
+  postAuthor?: string;
+  visible?: boolean;
+  onClose?: () => void;
+  inline?: boolean;
+}) {
+  const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const me = useProfileStore((state) => state.me);
+  const users = useProfileStore((state) => state.users);
+  const blockedWords = useSettingsStore((state) => state.commentKeywords);
+  const globalHideOffensive = useSettingsStore((state) => state.hideOffensiveComments);
+
+  const comments = useCommentStore((state) => state.comments);
+  const addComment = useCommentStore((state) => state.addComment);
+  const likeComment = useCommentStore((state) => state.likeComment);
+  const deleteComment = useCommentStore((state) => state.deleteComment);
+  const pinComment = useCommentStore((state) => state.pinComment);
+  const hideComment = useCommentStore((state) => state.hideComment);
+  const settingsMap = useCommentStore((state) => state.settings);
+  const settings = settingsMap[postId] ?? {
+    disabled: false,
+    allowFrom: 'everyone' as const,
+    hideOffensive: globalHideOffensive,
+    filterReported: true,
+  };
+
+  const { notice, show } = useNotice();
+  const [sort, setSort] = useState<CommentSort>('top');
+  const [draft, setDraft] = useState('');
+  const [replyTo, setReplyTo] = useState<Comment | null>(null);
+  const [menuFor, setMenuFor] = useState<Comment | null>(null);
+  const [sortOpen, setSortOpen] = useState(false);
+
+  const isPostOwner = postAuthor === me;
+  const total = countFor(comments, postId);
+
+  const { rows, hiddenByFilter } = useMemo(() => {
+    const top = topLevelFor(comments, postId, sort);
+    const hideOffensive = settings.hideOffensive || globalHideOffensive;
+    const kept: Comment[] = [];
+    let hidden = 0;
+    for (const row of top) {
+      if (settings.filterReported && row.reported) {
+        hidden += 1;
+        continue;
+      }
+      if (hideOffensive && hasBlockedWord(row.text, blockedWords)) {
+        hidden += 1;
+        continue;
+      }
+      kept.push(row);
+    }
+    return { rows: kept, hiddenByFilter: hidden };
+  }, [blockedWords, comments, globalHideOffensive, postId, settings.filterReported, settings.hideOffensive, sort]);
+
+  const send = () => {
+    const created = addComment(postId, draft, replyTo?.id ?? null);
+    if (!created) return;
+    setDraft('');
+    setReplyTo(null);
+    show(replyTo ? 'Reply posted' : 'Comment posted');
+  };
+
+  const copy = async (comment: Comment) => {
+    setMenuFor(null);
+    await Clipboard.setStringAsync(`${comment.username}: ${comment.text}`);
+    show('Comment copied');
+  };
+
+  const askDelete = async (comment: Comment) => {
+    setMenuFor(null);
+    const ok = await confirm({
+      title: 'Delete this comment?',
+      message: 'Your comment and its replies are removed.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    });
+    if (!ok) return;
+    deleteComment(comment.id);
+    show('Comment deleted');
+  };
+
+  const openMenu = (comment: Comment) => setMenuFor(comment);
+
+  const list = (
+    <FlatList
+      data={rows}
+      keyExtractor={(item) => item.id}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={styles.list}
+      ListEmptyComponent={
+        <View style={styles.empty}>
+          <Text style={[styles.emptyTitle, { color: theme.text }]}>No comments yet</Text>
+          <Text style={[styles.emptyBody, { color: theme.textMuted }]}>
+            Be the first to comment.
+          </Text>
+        </View>
+      }
+      ListFooterComponent={
+        hiddenByFilter > 0 ? (
+          <Text style={[styles.filterNote, { color: theme.textMuted }]}>
+            {hiddenByFilter} {hiddenByFilter === 1 ? 'comment is' : 'comments are'} hidden by your
+            filters.
+          </Text>
+        ) : null
+      }
+      renderItem={({ item }) => (
+        <CommentRow
+          comment={item}
+          avatar={users[item.username]?.avatar}
+          liked={item.likedBy.includes(me)}
+          replies={repliesFor(comments, item.id)}
+          replyAvatars={Object.fromEntries(
+            Object.keys(users).map((username) => [username, users[username]?.avatar])
+          )}
+          isOwner={item.username === me}
+          isPostOwner={isPostOwner}
+          onLike={() => likeComment(item.id)}
+          onReply={() => {
+            setReplyTo(item);
+            setDraft('');
+          }}
+          onMenu={() => openMenu(item)}
+          onOpenReplies={() => go(`/post/${postId}/comments/${item.id}/replies`)}
+          onOpenLikes={() => go(`/comments/${item.id}/likes`)}
+        />
+      )}
+    />
+  );
+
+  const content = (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      style={[
+        styles.sheet,
+        inline ? styles.sheetInline : styles.sheetModal,
+        {
+          backgroundColor: theme.background,
+          borderColor: theme.border,
+          paddingBottom: inline ? 0 : Math.max(insets.bottom, 8),
+        },
+      ]}>
+      <View style={styles.handleWrap}>
+        <View style={[styles.handle, { backgroundColor: theme.border }]} />
+      </View>
+
+      <View style={[styles.header, { borderBottomColor: theme.border }]}>
+        <View style={styles.headerLeft}>
+          <Pressable
+            onPress={() => setSortOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Sort comments, ${sort}`}
+            style={styles.sortButton}>
+            <Text style={[styles.title, { color: theme.text }]}>
+              Comments {total > 0 ? formatCount(total) : ''}
+            </Text>
+            <Ionicons name="chevron-down" size={15} color={theme.text} />
+          </Pressable>
+        </View>
+        {isPostOwner ? (
+          <Pressable
+            onPress={() => go(`/post/${postId}/comment-settings`)}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Comment settings">
+            <Ionicons name="settings-outline" size={19} color={theme.textMuted} />
+          </Pressable>
+        ) : null}
+        {onClose ? (
+          <Pressable
+            onPress={onClose}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Close comments">
+            <Ionicons name="close" size={22} color={theme.text} />
+          </Pressable>
+        ) : null}
+      </View>
+
+      {list}
+
+      <CommentComposer
+        draft={draft}
+        onChange={setDraft}
+        onSend={send}
+        replyTo={replyTo?.username ?? null}
+        onCancelReply={() => setReplyTo(null)}
+        disabled={settings.disabled || settings.allowFrom === 'nobody'}
+        disabledReason={
+          settings.disabled
+            ? 'Commenting is turned off for this post.'
+            : 'The author has limited who can comment.'
+        }
+      />
+
+      {/* Sort: Top = most liked, Newest = latest first. */}
+      <Sheet visible={sortOpen} onClose={() => setSortOpen(false)} title="Sort comments">
+        {[
+          { value: 'top' as CommentSort, label: 'Top', body: 'Most liked first, pinned on top.' },
+          { value: 'newest' as CommentSort, label: 'Newest', body: 'Newest comments first.' },
+        ].map((option) => (
+          <Pressable
+            key={option.value}
+            onPress={() => {
+              setSort(option.value);
+              setSortOpen(false);
+            }}
+            style={[styles.sheetRow, { borderBottomColor: theme.border }]}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: sort === option.value }}
+            accessibilityLabel={option.label}>
+            <View style={styles.sheetBody}>
+              <Text style={[styles.sheetTitle, { color: theme.text }]}>{option.label}</Text>
+              <Text style={[styles.sheetSubtitle, { color: theme.textMuted }]}>{option.body}</Text>
+            </View>
+            {sort === option.value ? (
+              <Ionicons name="checkmark" size={20} color={theme.accent} />
+            ) : null}
+          </Pressable>
+        ))}
+      </Sheet>
+
+      {/* The 3-dot menu. Actions follow the rules, never a dead row. */}
+      <Sheet visible={menuFor !== null} onClose={() => setMenuFor(null)} title="Comment options">
+        {menuFor ? (
+          <>
+            {menuFor.username !== me ? (
+              <MenuRow
+                icon="flag-outline"
+                label="Report this comment"
+                onPress={() => {
+                  const id = menuFor.id;
+                  setMenuFor(null);
+                  go(`/comments/${id}/report`);
+                }}
+              />
+            ) : null}
+            {isPostOwner ? (
+              <MenuRow
+                icon="pin-outline"
+                label={menuFor.pinned ? 'Unpin comment' : 'Pin to the top'}
+                onPress={() => {
+                  pinComment(menuFor.id);
+                  setMenuFor(null);
+                  show(menuFor.pinned ? 'Comment unpinned' : 'Comment pinned');
+                }}
+              />
+            ) : null}
+            <MenuRow
+              icon="copy-outline"
+              label="Copy text"
+              onPress={() => void copy(menuFor)}
+            />
+            <MenuRow
+              icon="eye-off-outline"
+              label="Hide for me"
+              onPress={() => {
+                hideComment(menuFor.id);
+                setMenuFor(null);
+                show('Comment hidden');
+              }}
+            />
+            {menuFor.username === me || isPostOwner ? (
+              <MenuRow
+                icon="trash-outline"
+                label="Delete comment"
+                destructive
+                onPress={() => void askDelete(menuFor)}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </Sheet>
+
+      <Notice message={notice} />
+    </KeyboardAvoidingView>
+  );
+
+  if (inline) return content;
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.modalRoot}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close comments"
+        />
+        {content}
+      </View>
+    </Modal>
+  );
+}
+
+function MenuRow({
+  icon,
+  label,
+  onPress,
+  destructive = false,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+  destructive?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.menuRow, { borderBottomColor: theme.border }]}
+      accessibilityRole="button"
+      accessibilityLabel={label}>
+      <Ionicons name={icon} size={20} color={destructive ? theme.danger : theme.text} />
+      <Text style={[styles.menuLabel, { color: destructive ? theme.danger : theme.text }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A hook helper for the reply screen: one comment by id. */
+export function useComment(id: string | undefined) {
+  const comments = useCommentStore((state) => state.comments);
+  return id ? commentById(comments, id) : undefined;
+}
+
+const styles = StyleSheet.create({
+  modalRoot: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
+  sheet: { overflow: 'hidden' },
+  sheetModal: {
+    maxHeight: '86%',
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    minHeight: 360,
+  },
+  sheetInline: {
+    flex: 1,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  handleWrap: { alignItems: 'center', paddingTop: 8, paddingBottom: 2 },
+  handle: { width: 36, height: 4, borderRadius: 2 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    minHeight: 50,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  headerLeft: { flex: 1, alignItems: 'center' },
+  sortButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
+  title: { fontSize: 15, fontWeight: '700' },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  list: { flexGrow: 1, paddingVertical: 6, paddingBottom: 12 },
+  empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },
+  emptyTitle: { fontSize: 17, fontWeight: '700' },
+  emptyBody: { fontSize: 13 },
+  filterNote: { fontSize: 11, textAlign: 'center', paddingVertical: 14, paddingHorizontal: 24 },
+  sheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 48,
+  },
+  sheetBody: { flex: 1 },
+  sheetTitle: { fontSize: 16 },
+  sheetSubtitle: { fontSize: 12, marginTop: 2 },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    minHeight: 48,
+  },
+  menuLabel: { fontSize: 15 },
+});

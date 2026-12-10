@@ -206,6 +206,14 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     title: 'For professionals',
     rows: [
       {
+        key: 'verified',
+        title: 'Meta Verified',
+        subtitle: 'Blue tick, account protection and support',
+        icon: 'checkmark-circle-outline',
+        path: '/settings/verified',
+        keywords: 'verified blue tick badge meta subscription paid',
+      },
+      {
         key: 'account-type',
         title: 'Account type',
         subtitle: 'Personal, creator or business',

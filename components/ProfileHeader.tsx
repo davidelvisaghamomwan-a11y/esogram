@@ -24,7 +24,9 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { followersOf, useProfileStore } from '@/store/profileStore';
+import { useVerifiedStore } from '@/store/verifiedStore';
 import { PrimaryButton } from '@/components/profile/ui';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 function compactCount(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -75,6 +77,8 @@ export function ProfileHeader({
   const posts = useProfileStore((state) => state.posts);
   const following = useProfileStore((state) => state.following);
   const highlights = useProfileStore((state) => state.highlights);
+  // The tick on your own profile follows the subscription, not the seed data.
+  const subscribed = useVerifiedStore((state) => state.isVerified);
 
   const account: ProfileUser | undefined = users[username];
   if (!account) return null;
@@ -87,6 +91,7 @@ export function ProfileHeader({
   const visibleLinks = account.links.filter((link) => link.visible);
   const myHighlights = highlights.filter((highlight) => highlight.ownerUsername === username);
   const avatarSize = width < 360 ? 74 : 85;
+  const showVerified = isMe ? subscribed : account.isVerified;
 
   return (
     <View style={{ paddingHorizontal: gutter }}>
@@ -180,7 +185,14 @@ export function ProfileHeader({
         </View>
       </View>
 
-      <Text style={[styles.displayName, { color: theme.text }]}>{account.displayName}</Text>
+      <View style={styles.nameRow}>
+        <Text style={[styles.displayName, { color: theme.text }]}>{account.displayName}</Text>
+        {showVerified ? (
+          <View style={styles.verifiedWrap}>
+            <VerifiedBadge size={14} />
+          </View>
+        ) : null}
+      </View>
       {account.pronouns ? (
         <Text style={[styles.pronouns, { color: theme.textMuted }]}>{account.pronouns}</Text>
       ) : null}
@@ -306,7 +318,9 @@ const styles = StyleSheet.create({
   stat: { alignItems: 'center', paddingHorizontal: 4, paddingVertical: 4 },
   statValue: { fontSize: 17, fontWeight: '700' },
   statLabel: { fontSize: 13, marginTop: 1 },
-  displayName: { fontSize: 14, fontWeight: '700', marginTop: 12 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 },
+  displayName: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
+  verifiedWrap: { marginTop: 1 },
   pronouns: { fontSize: 12, marginTop: 1 },
   bio: { fontSize: 14, lineHeight: 19, marginTop: 3 },
   bioLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, paddingVertical: 2 },

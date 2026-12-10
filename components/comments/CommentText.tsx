@@ -1,0 +1,88 @@
+/**
+ * A comment body with blue, tappable @mentions and #hashtags, plus any GIF the
+ * author picked.
+ *
+ * The text is split once by `parseCommentText`, so each token is its own
+ * `Text`. A mention opens `/profile/:username`, a hashtag opens
+ * `/explore/tags/:tag` — the same paths as the deep links.
+ *
+ * A GIF is stored in the text as `[gif:URL]`; `splitGifTokens` pulls it out and
+ * the image renders under the words, so a GIF comment shows the GIF on every
+ * screen that uses this component.
+ */
+import { Image, StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '@/lib/theme';
+import { parseCommentText, splitGifTokens } from '@/lib/mockComments';
+import { go } from '@/utils/navigation';
+
+export function CommentText({
+  text,
+  author,
+  numberOfLines,
+}: {
+  text: string;
+  /** When set, the bold handle leads the sentence as Instagram shows it. */
+  author?: string;
+  numberOfLines?: number;
+}) {
+  const theme = useTheme();
+  const { text: body, gifs } = splitGifTokens(text);
+  const parts = parseCommentText(body);
+  const showGifs = gifs.length > 0 && numberOfLines === undefined;
+
+  return (
+    <View style={styles.wrap}>
+      <Text
+        style={[styles.text, { color: theme.text }]}
+        numberOfLines={numberOfLines}
+        accessibilityLabel={author ? `${author} ${body}` : body}>
+        {author ? (
+          <Text
+            style={styles.author}
+            onPress={() => go(`/profile/${author}`)}
+            suppressHighlighting>
+            {author}{' '}
+          </Text>
+        ) : null}
+        {parts.map((part, index) => {
+          if (part.kind === 'text') {
+            return <Text key={`t-${index}`}>{part.text}</Text>;
+          }
+          const isMention = part.kind === 'mention';
+          const target = isMention
+            ? `/profile/${part.text.slice(1)}`
+            : `/explore/tags/${part.text.slice(1).toLowerCase()}`;
+          return (
+            <Text
+              key={`${part.kind}-${index}`}
+              style={[styles.link, { color: theme.accent }]}
+              onPress={() => go(target)}
+              suppressHighlighting
+              accessibilityRole="link"
+              accessibilityLabel={`Open ${part.text}`}>
+              {part.text}
+            </Text>
+          );
+        })}
+      </Text>
+      {showGifs
+        ? gifs.map((url, index) => (
+            <Image
+              key={`${url}-${index}`}
+              source={{ uri: url }}
+              style={[styles.gif, { backgroundColor: theme.surface }]}
+              accessibilityLabel="GIF"
+            />
+          ))
+        : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: { flexShrink: 1 },
+  text: { fontSize: 13, lineHeight: 18 },
+  author: { fontSize: 13, fontWeight: '700' },
+  link: { fontWeight: '500' },
+  gif: { width: 172, height: 129, borderRadius: 10, marginTop: 6 },
+});
