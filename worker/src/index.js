@@ -2018,6 +2018,16 @@ async function getLiveSession(request, env, params) {
   if (status !== row.status) {
     await run(env, "UPDATE live_sessions SET status = ?, ended_at = CASE WHEN ? = 'ended' THEN COALESCE(ended_at, ?) ELSE ended_at END WHERE id = ?", status, status, now(), row.id);
   }
+  const playbackHls = input.playback?.hls ?? row.playback_hls;
+  if (status === 'live' && String(env.AI_MODERATION_ENABLED ?? '').toLowerCase() === 'true') {
+    try {
+      await startLiveStreamModeration(request, env, { ...row, playback_hls: playbackHls });
+    } catch (error) {
+      try { await streamApi(env, '/live_inputs/' + encodeURIComponent(row.stream_uid) + '/disable', 'POST'); } catch (stopError) { console.error('Could not stop unmonitored live stream', stopError); }
+      await run(env, "UPDATE live_sessions SET status='ended',ended_at=COALESCE(ended_at,?) WHERE id=?", now(), row.id);
+      throw error instanceof HttpError ? error : new HttpError(503, 'live_moderation_unavailable', 'Live broadcast stopped because AI safety monitoring could not start');
+    }
+  }
   return json({
     live: { ...liveSessionPayload({ ...row, status }, request), playback_url: input.playback?.hls ?? row.playback_hls,
       playback_whep: input.webRTCPlayback?.url ?? row.playback_whep },
