@@ -233,3 +233,14 @@ CREATE TABLE IF NOT EXISTS live_replay_comments (
   is_pinned INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_live_replay_comments_time ON live_replay_comments (replay_id, timestamp_seconds);
+
+CREATE TABLE IF NOT EXISTS live_settings (
+  owner_id TEXT PRIMARY KEY,
+  allow_gifts INTEGER NOT NULL DEFAULT 1,
+  allow_hearts INTEGER NOT NULL DEFAULT 1,
+  allow_comments INTEGER NOT NULL DEFAULT 1,
+  allow_guests INTEGER NOT NULL DEFAULT 1,
+  guest_approval_required INTEGER NOT NULL DEFAULT 1,
+  save_replay_by_default INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL
+);
