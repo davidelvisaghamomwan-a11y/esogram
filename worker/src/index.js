@@ -312,18 +312,50 @@ async function requestClaims(request, env) {
   }
 }
 
+/** Resolve the caller's D1 profile. A verified Firebase email may safely
+ * reclaim its matching legacy Esogram row when that row has not been linked yet.
+ * This repairs accounts created before Firebase Auth without allowing an
+ * unverified or differently-owned identity to claim an existing profile.
+ */
+async function userForClaims(claims, env) {
+  let user = await one(
+    env,
+    'SELECT * FROM users WHERE firebase_uid = ? OR id = ?',
+    claims.sub,
+    claims.sub
+  );
+  if (user) return user;
+
+  const email = typeof claims.email === 'string' ? claims.email.trim() : '';
+  if (!email || claims.email_verified !== true) return null;
+
+  const legacy = await one(
+    env,
+    "SELECT * FROM users WHERE lower(email) = lower(?) AND (firebase_uid IS NULL OR firebase_uid = '') LIMIT 1",
+    email
+  );
+  if (!legacy) return null;
+
+  await run(
+    env,
+    "UPDATE users SET firebase_uid = ? WHERE id = ? AND (firebase_uid IS NULL OR firebase_uid = '')",
+    claims.sub,
+    legacy.id
+  );
+  user = await one(
+    env,
+    'SELECT * FROM users WHERE id = ? AND firebase_uid = ?',
+    legacy.id,
+    claims.sub
+  );
+  return user ?? null;
+}
+
 /** The D1 profile row for the caller's Firebase account, or null. */
 async function currentUser(request, env) {
   const claims = await requestClaims(request, env);
   if (!claims) return null;
-  return (
-    (await one(
-      env,
-      'SELECT * FROM users WHERE firebase_uid = ? OR id = ?',
-      claims.sub,
-      claims.sub
-    )) ?? null
-  );
+  return userForClaims(claims, env);
 }
 
 async function requireUser(request, env) {
@@ -340,12 +372,7 @@ async function requireUser(request, env) {
 async function requireProfileUser(request, env) {
   const claims = await requestClaims(request, env);
   if (!claims) throw new HttpError(401, 'unauthorized', 'Sign in first');
-  const user = await one(
-    env,
-    'SELECT * FROM users WHERE firebase_uid = ? OR id = ?',
-    claims.sub,
-    claims.sub
-  );
+  const user = await userForClaims(claims, env);
   if (!user) throw new HttpError(404, 'profile_missing', 'This account has no profile yet');
   return user;
 }
