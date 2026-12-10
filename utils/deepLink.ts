@@ -76,6 +76,10 @@ export type DeepLinkRoute =
   | 'live'
   | 'create'
   | 'login'
+  | 'account/disabled'
+  | 'account/disabled/appeal'
+  | 'account/disabled/status'
+  | 'account/disabled/learn'
   | 'dm/inbox'
   | 'dm/thread'
   | 'dm/thread/info'
@@ -163,6 +167,18 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *
    * The whole tail is joined, so a new sub-page needs no parser change.
    */
+  if (parts[0] === 'account' && parts[1] === 'disabled') {
+    const sub = parts[2];
+    if (sub === 'appeal' || sub === 'status' || sub === 'learn') {
+      return {
+        route: `account/disabled/${sub}` as DeepLinkRoute,
+        path: withQuery(`/account/disabled/${sub}`),
+        params,
+      };
+    }
+    return { route: 'account/disabled', path: withQuery('/account/disabled'), params };
+  }
+
   if (parts[0] === 'settings') {
     if (parts.length === 1) return { route: 'settings', path: '/settings', params };
 
