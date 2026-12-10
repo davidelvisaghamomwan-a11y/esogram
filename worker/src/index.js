@@ -669,7 +669,19 @@ async function musicTrackStream(request, env, params) {
   if (range) headers.Range = range;
   let upstream;
   try {
-    upstream = await fetch(url, { headers, redirect: 'follow' });
+    // Do not forward the private x-api-key header to Audius' redirected CDN host.
+    const gateway = await fetch(url, { headers, redirect: 'manual' });
+    if (gateway.status >= 300 && gateway.status < 400) {
+      const location = gateway.headers.get('location');
+      if (!location) throw new Error('Audius stream redirect omitted its location');
+      const target = new URL(location, url);
+      if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
+      const streamHeaders = {};
+      if (range) streamHeaders.Range = range;
+      upstream = await fetch(target.toString(), { headers: streamHeaders, redirect: 'follow' });
+    } else {
+      upstream = gateway;
+    }
   } catch {
     throw new HttpError(502, 'music_stream_failed', 'Could not connect to the music stream');
   }
