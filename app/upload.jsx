@@ -67,7 +67,7 @@ export default function UploadScreen() {
     const problem = validateMedia(picked);
     setIssue(problem);
     setMedia(problem ? null : picked);
-    setSelectedTrack(picked.kind === 'video' && !problem ? selectedTrack : null);
+    setSelectedTrack(null);
     setPoster(problem || picked.kind !== 'video' ? null : await createPosterFrame(picked));
   };
 
