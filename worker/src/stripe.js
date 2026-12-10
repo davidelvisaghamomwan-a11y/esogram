@@ -200,6 +200,26 @@ export async function createSubscriptionCheckout(request, env, user) {
   return json({ checkout_url: session.url, session_id: session.id, plan_id: planId }, 201);
 }
 
+export async function cancelSubscription(request, env, user) {
+  const row = await env.DB.prepare(`SELECT stripe_subscription_id, status FROM subscriptions
+    WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1`).bind(user.id).first();
+  if (!row || !row.stripe_subscription_id || ['canceled','incomplete_expired'].includes(row.status)) {
+    return json({ error: { code: 'no_active_subscription', message: 'No cancellable subscription was found' } }, 404);
+  }
+  const params = new URLSearchParams();
+  params.set('cancel_at_period_end', 'true');
+  const updated = await stripePost(env, `subscriptions/${encodeURIComponent(row.stripe_subscription_id)}`,
+    params, `esogram-cancel-${row.stripe_subscription_id}`);
+  await syncSubscription(env, updated);
+  return json({ subscription: {
+    plan_id: updated.metadata?.plan_id || null,
+    status: updated.status,
+    cancel_at_period_end: Boolean(updated.cancel_at_period_end),
+    current_period_end: updated.current_period_end
+      ? new Date(updated.current_period_end * 1000).toISOString() : null,
+  } });
+}
+
 export async function getSubscriptionStatus(request, env, user) {
   const row = await env.DB.prepare(`SELECT stripe_subscription_id, plan_id, status,
     current_period_start, current_period_end, cancel_at_period_end, canceled_at, updated_at
