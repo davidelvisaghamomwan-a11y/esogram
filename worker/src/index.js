@@ -1166,6 +1166,9 @@ async function addComment(request, env, params) {
 /* -------------------------------------------------------------------------- */
 
 async function inspectR2Media(env, key, fallbackType) {
+  if (String(env.AI_MODERATION_ENABLED ?? '').toLowerCase() !== 'true') {
+    return { enabled: false, decision: 'approved', category: 'not_scanned', score: 0, provider: 'sightengine' };
+  }
   const object = await env.FILES.get(key);
   if (!object) throw new HttpError(400, 'invalid_media', 'Uploaded media is missing');
   const mimeType = object.httpMetadata?.contentType || fallbackType || 'application/octet-stream';
@@ -1246,6 +1249,7 @@ async function reviewAiModerationItem(request, env, params) {
   if (!['review', 'blocked'].includes(item.status)) throw new HttpError(409, 'already_reviewed', 'This item has already been reviewed');
   const status = action === 'approve' ? 'approved' : 'rejected', ts = now();
   await run(env, 'UPDATE ai_moderation_items SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=?', status, moderator.id, ts, note || null, item.id);
+  await run(env, 'UPDATE ai_moderation_appeals SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE item_id=? AND status=?', action === 'approve' ? 'accepted' : 'denied', moderator.id, ts, note || null, item.id, 'open');
   if (item.content_type === 'post') await run(env, 'UPDATE posts SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
   if (item.content_type === 'story') await run(env, 'UPDATE stories SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
   await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
