@@ -1951,6 +1951,28 @@ async function reportLive(request, env, params) {
   return json({ reported: true }, 201);
 }
 
+async function saveLiveReplay(request, env, params) {
+  const user = await requireUser(request, env);
+  const live = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
+  if (!live) throw new HttpError(404, 'not_found', 'No live session found');
+  if (live.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the host can save this replay');
+  if (live.status !== 'ended') throw new HttpError(409, 'live_still_active', 'End the live before saving its replay');
+  const recordings = await streamApi(env, `/live_inputs/${encodeURIComponent(live.stream_uid)}/videos`);
+  const ready = (Array.isArray(recordings) ? recordings : [])
+    .filter((video) => video?.status?.state === 'ready' && video?.uid)
+    .sort((a, b) => new Date(b.created ?? 0).getTime() - new Date(a.created ?? 0).getTime())[0];
+  if (!ready) throw new HttpError(409, 'replay_processing', 'Your replay is still processing. Try again shortly.');
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  const videoUrl = ready.playback?.hls ?? `https://customer-${env.CLOUDFLARE_STREAM_CUSTOMER_SUBDOMAIN}.cloudflarestream.com/${ready.uid}/manifest/video.m3u8`;
+  await run(env, `INSERT OR REPLACE INTO live_replays
+    (id, live_id, owner_id, title, video_url, thumbnail_url, duration_seconds, created_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+    id, live.id, user.id, live.title, videoUrl, ready.thumbnail ?? null, Math.round(Number(ready.duration ?? 0)), createdAt);
+  await run(env, 'UPDATE live_history SET replay_url = ? WHERE live_id = ? AND owner_id = ?', videoUrl, live.id, user.id);
+  return json({ replay: { id, live_id: live.id, title: live.title, video_url: videoUrl, thumbnail_url: ready.thumbnail ?? null, duration_seconds: Math.round(Number(ready.duration ?? 0)), created_at: createdAt, expires_at: null } }, 201);
+}
+
 async function getLiveReplay(request, env, params) {
   await requireUser(request, env);
   const replay = await one(env, 'SELECT * FROM live_replays WHERE live_id = ?', params.id);
@@ -1991,6 +2013,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/invites\/(?<inviteId>[^/]+)$/, respondLiveGuestInvite],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/report$/, reportLive],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/replay$/, getLiveReplay],
+  ['POST', /^\\/api\\/live\\/(?<id>[^/]+)\\/replay$/, saveLiveReplay],
   ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['GET', /^\/api\/music\/trending$/, musicTrending],
