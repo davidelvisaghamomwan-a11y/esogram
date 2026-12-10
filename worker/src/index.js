@@ -106,6 +106,8 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS follow_requests (requester_id TEXT NOT NULL, target_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (requester_id, target_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_follow_requests_target ON follow_requests (target_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, input_text TEXT, input_media_url TEXT, outputs TEXT NOT NULL DEFAULT '[]', selected_output TEXT, status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ai_drafts_user ON ai_drafts (user_id, type, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'QUEUED', progress INTEGER NOT NULL DEFAULT 0, input_text TEXT, input_media_url TEXT, result_text TEXT, result_url TEXT, error TEXT, created_at TEXT NOT NULL)`,
@@ -459,8 +461,10 @@ async function profilePayload(request, env, userId, viewerId) {
        (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id AND p.deleted_at IS NULL) AS post_count,
        (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS follower_count,
        (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id) AS following_count,
-       EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) AS is_following
+       EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) AS is_following,
+       EXISTS(SELECT 1 FROM follow_requests r WHERE r.requester_id = ? AND r.target_id = u.id) AS has_requested
      FROM users u WHERE u.id = ?`,
+    viewerId ?? '',
     viewerId ?? '',
     userId
   );
@@ -471,6 +475,7 @@ async function profilePayload(request, env, userId, viewerId) {
     follower_count: Number(row.follower_count ?? 0),
     following_count: Number(row.following_count ?? 0),
     is_following: Boolean(row.is_following),
+    has_requested: Boolean(row.has_requested),
     is_me: viewerId === row.id,
   };
 }
@@ -1190,7 +1195,18 @@ async function setFollow(request, env, params) {
   if (following && Number(target.is_private ?? 0)) {
     const alreadyFollowing = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', user.id, params.id);
     if (!alreadyFollowing) {
-      throw new HttpError(409, 'follow_request_required', 'This account is private and is not accepting direct follows yet');
+      // A private account gets a request, not a follow. The owner approves it.
+      const inserted = await run(
+        env,
+        'INSERT OR IGNORE INTO follow_requests (requester_id, target_id, created_at) VALUES (?,?,?)',
+        user.id,
+        params.id,
+        now()
+      );
+      if (Number(inserted?.meta?.changes ?? 0) > 0) {
+        await notify(request, env, params.id, user.id, 'follow_request');
+      }
+      return json({ following: false, requested: true });
     }
   }
   if (following) {
@@ -4237,6 +4253,134 @@ async function reportReel(request, env, params) {
   return json({ ok: true });
 }
 
+/* -------------------------------------------------------------------------- */
+/* Follow requests (private accounts)                                         */
+/* -------------------------------------------------------------------------- */
+
+async function userByUsername(env, username) {
+  return one(
+    env,
+    'SELECT id, username, is_private FROM users WHERE username = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
+    username
+  );
+}
+
+/** Finds a pending request by the requester's username or by their user id. */
+async function pendingRequestFor(env, ownerId, key) {
+  return one(
+    env,
+    `SELECT r.requester_id, u.username FROM follow_requests r JOIN users u ON u.id = r.requester_id
+      WHERE r.target_id = ? AND (u.username = ? OR r.requester_id = ?)`,
+    ownerId,
+    key,
+    key
+  );
+}
+
+async function requestFollowByUsername(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await userByUsername(env, params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such profile');
+  if (target.id === user.id) throw new HttpError(400, 'self_follow', 'You cannot follow yourself');
+  if (await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', user.id, target.id)) {
+    return json({ requested: false, following: true });
+  }
+  if (!Number(target.is_private ?? 0)) {
+    await run(env, 'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?,?,?)', user.id, target.id, now());
+    return json({ requested: false, following: true });
+  }
+  const inserted = await run(
+    env,
+    'INSERT OR IGNORE INTO follow_requests (requester_id, target_id, created_at) VALUES (?,?,?)',
+    user.id,
+    target.id,
+    now()
+  );
+  if (Number(inserted?.meta?.changes ?? 0) > 0) {
+    await notify(request, env, target.id, user.id, 'follow_request');
+  }
+  return json({ requested: true, following: false });
+}
+
+async function cancelFollowRequest(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await userByUsername(env, params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such profile');
+  await run(env, 'DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?', user.id, target.id);
+  return json({ cancelled: true });
+}
+
+async function respondFollowRequest(request, env, params, accept) {
+  const owner = await requireUser(request, env);
+  const pending = await pendingRequestFor(env, owner.id, params.username);
+  if (!pending) throw new HttpError(404, 'request_not_found', 'No pending request from this account');
+  await run(env, 'DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?', pending.requester_id, owner.id);
+  if (accept) {
+    await run(
+      env,
+      'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?,?,?)',
+      pending.requester_id,
+      owner.id,
+      now()
+    );
+    await notify(request, env, pending.requester_id, owner.id, 'follow');
+  }
+  return json({ ok: true, accepted: Boolean(accept), username: pending.username });
+}
+
+async function listFollowRequests(request, env) {
+  const owner = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT r.requester_id, r.created_at, u.username, u.display_name, u.avatar_key
+       FROM follow_requests r JOIN users u ON u.id = r.requester_id
+      WHERE r.target_id = ? ORDER BY r.created_at DESC LIMIT 100`,
+    owner.id
+  );
+  return json({
+    requests: rows.map((row) => ({
+      id: row.requester_id,
+      username: row.username,
+      display_name: row.display_name ?? row.username,
+      avatar_url: mediaUrl(request, row.avatar_key),
+      created_at: row.created_at,
+    })),
+  });
+}
+
+/**
+ * DELETE /api/follow/request/:username
+ * The owner declines an incoming request; the requester cancels an outgoing one.
+ */
+async function deleteFollowRequest(request, env, params) {
+  const owner = await requireUser(request, env);
+  const pending = await pendingRequestFor(env, owner.id, params.username);
+  if (pending) return respondFollowRequest(request, env, params, false);
+  return cancelFollowRequest(request, env, params);
+}
+
+/** POST /api/follow/accept with `{ username }` in the body. */
+async function acceptFollowByBody(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const key = String(body.username ?? body.id ?? '').trim();
+  if (!key) throw new HttpError(400, 'username_required', 'Say which request to accept');
+  return respondFollowRequest(request, env, { username: key }, true);
+}
+
+/** POST /api/follow/:username — follow, or ask when the account is private. */
+async function followByUsername(request, env, params) {
+  return requestFollowByUsername(request, env, params);
+}
+
+async function unfollowByUsername(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await userByUsername(env, params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such profile');
+  await run(env, 'DELETE FROM follows WHERE follower_id = ? AND following_id = ?', user.id, target.id);
+  await run(env, 'DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?', user.id, target.id);
+  return json({ following: false });
+}
+
 const ROUTES = [
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
@@ -4363,6 +4507,16 @@ const ROUTES = [
   ['GET', /^\/api\/users\/(?<username>[^/]+)$/, getUser],
   ['GET', /^\/api\/users\/(?<username>[^/]+)\/posts$/, getUserPosts],
   ['POST', /^\/api\/users\/(?<id>[^/]+)\/follow$/, setFollow],
+  ['POST', /^\/api\/follow\/(?<username>[^/]+)\/request$/, requestFollowByUsername],
+  ['POST', /^\/api\/follow\/accept$/, acceptFollowByBody],
+  ['POST', /^\/api\/follow\/(?<username>[^/]+)$/, followByUsername],
+  ['DELETE', /^\/api\/follow\/(?<username>[^/]+)$/, unfollowByUsername],
+  ['DELETE', /^\/api\/follow\/request\/(?<username>[^/]+)\/cancel$/, cancelFollowRequest],
+  ['DELETE', /^\/api\/follow\/request\/(?<username>[^/]+)$/, deleteFollowRequest],
+  ['POST', /^\/api\/follow\/request\/(?<username>[^/]+)\/accept$/, (r, e, p) => respondFollowRequest(r, e, p, true)],
+  ['POST', /^\/api\/follow\/request\/(?<username>[^/]+)\/decline$/, (r, e, p) => respondFollowRequest(r, e, p, false)],
+  ['GET', /^\/api\/follow\/requests$/, listFollowRequests],
+  ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],

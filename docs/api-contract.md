@@ -872,3 +872,27 @@ liked_by_me, saved_by_me`. `shares` and `views` are 0 until those counters exist
 
 A new reel is published through `POST /api/posts` with `media_type: 'video'`
 and an optional poster; it shows in this feed at once.
+
+### Follow requests (built)
+
+A follow on a private account creates a pending row in `follow_requests`
+(`requester_id`, `target_id`, `created_at`). The owner sees it in the queue and
+either approves or declines it. Declining sends no notification.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| POST | `/api/follow/:username/request` | — | `{ requested, following }` |
+| POST | `/api/follow/:username` | — | Public account: follows at once. Private: same as above |
+| DELETE | `/api/follow/:username` | — | Unfollow and drop any pending ask |
+| DELETE | `/api/follow/request/:username/cancel` | — | `{ cancelled: true }` |
+| POST | `/api/follow/request/:username/accept` | — | `{ ok, accepted: true }`; adds the follow and notifies |
+| POST | `/api/follow/request/:username/decline` | — | `{ ok, accepted: false }`; silent |
+| DELETE | `/api/follow/request/:username` | — | Decides by role: owner declines, requester cancels |
+| POST | `/api/follow/accept` | `{ username }` | Same as accept, for the notification row |
+| GET | `/api/follow/requests` | — | `{ requests: [{ id, username, display_name, avatar_url, created_at }] }` |
+| GET | `/api/notifications/follow-requests` | — | Same queue |
+
+`:username` may also be the requester's user id. `GET /api/users/:username`
+now answers `has_requested` next to `is_private` and `is_following`.
+`lib/privateApi.ts` and `lib/followApi.ts` call these paths; both keep the
+device state when the route or the network is missing.

@@ -244,6 +244,14 @@ CREATE TABLE IF NOT EXISTS support_reports (
 );
 CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS follow_requests (
+  requester_id TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (requester_id, target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_follow_requests_target ON follow_requests (target_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS ai_drafts (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

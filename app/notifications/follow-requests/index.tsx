@@ -44,6 +44,7 @@ export default function FollowRequestsScreen() {
   const palette = useNotificationPalette();
   const { small } = useLayout();
   const hydrate = useNotificationStore((state) => state.hydrate);
+  const syncFollowRequests = useNotificationStore((state) => state.syncFollowRequests);
   const requests = usePrivateStore((state) => state.followRequests);
   const accept = useFollowStore((state) => state.acceptRequest);
   const decline = useFollowStore((state) => state.declineRequest);
@@ -58,6 +59,18 @@ export default function FollowRequestsScreen() {
     hydrate();
     if (requestsStatus === 'idle') void usePrivateStore.getState().hydrate();
   }, [hydrate, requestsStatus]);
+
+  /* The server queue wins. No answer means the device rows stay as they are. */
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      await syncFollowRequests();
+      if (alive) usePrivateStore.getState().refreshRequests();
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [syncFollowRequests]);
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();

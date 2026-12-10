@@ -28,6 +28,7 @@ import {
   type NotificationSettingsState,
 } from '@/lib/notificationData';
 import { routeForNotification } from '@/utils/notificationDeepLink';
+import { fetchFollowRequestQueue } from '@/lib/privateApi';
 import {
   acceptFollowRequestRemote,
   deleteNotificationRemote,
@@ -91,6 +92,8 @@ type NotificationState = {
   rejectRequest: (id: string) => void;
   acceptAllRequests: () => void;
   rejectAllRequests: () => void;
+  /** Pulls the server queue; keeps the device rows when it does not answer. */
+  syncFollowRequests: () => Promise<void>;
   /** A row from the socket or a push, added at the top with a toast. */
   receive: (notification: AppNotification) => void;
   /** A short message in the same banner: "Muted @x", "Link copied". */
@@ -342,6 +345,24 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     syncBadge(get());
     persist(get());
     acceptFollowRequestRemote(username).catch(() => {});
+  },
+
+  syncFollowRequests: async () => {
+    const remote = await fetchFollowRequestQueue();
+    if (!remote) return;
+    set((state) => {
+      const known = new Set(remote.map((row) => row.username));
+      const deviceOnly = state.followRequests.filter(
+        (row) => !known.has(row.username) && !state.handledRequests.includes(row.username)
+      );
+      return {
+        followRequests: [
+          ...remote.filter((row) => !state.handledRequests.includes(row.username)),
+          ...deviceOnly,
+        ],
+      };
+    });
+    persist(get());
   },
 
   rejectRequest: (id) => {

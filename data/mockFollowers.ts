@@ -261,14 +261,14 @@ export const FOLLOWERS_PAGE_SIZE = 20;
  */
 export const FOLLOW_ENDPOINTS = {
   followers: (username: string, page = 1) =>
-    `/users/${encodeURIComponent(username)}/followers?page=${page}`,
+    `/api/users/${encodeURIComponent(username)}/followers?page=${page}`,
   following: (username: string, page = 1) =>
-    `/users/${encodeURIComponent(username)}/following?page=${page}`,
-  follow: (username: string) => `/follow/${encodeURIComponent(username)}`,
-  acceptRequest: (id: string) => `/follow/request/${encodeURIComponent(id)}/accept`,
-  declineRequest: (id: string) => `/follow/request/${encodeURIComponent(id)}/decline`,
+    `/api/users/${encodeURIComponent(username)}/following?page=${page}`,
+  follow: (username: string) => `/api/follow/${encodeURIComponent(username)}`,
+  acceptRequest: (id: string) => `/api/follow/request/${encodeURIComponent(id)}/accept`,
+  declineRequest: (id: string) => `/api/follow/request/${encodeURIComponent(id)}/decline`,
   removeFollower: (username: string) =>
-    `/followers/${encodeURIComponent(username)}/remove`,
+    `/api/followers/${encodeURIComponent(username)}/remove`,
   categories: (username: string) =>
-    `/users/${encodeURIComponent(username)}/following/categories`,
+    `/api/users/${encodeURIComponent(username)}/following/categories`,
 } as const;
