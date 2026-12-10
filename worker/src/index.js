@@ -1968,6 +1968,8 @@ async function listLiveBlockedUsers(request, env, params) {
 async function inviteLiveGuest(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
   if (live.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the host can invite guests');
+  const settings = await one(env, 'SELECT allow_guests FROM live_settings WHERE owner_id = ?', user.id);
+  if (settings?.allow_guests === 0) throw new HttpError(403, 'guests_disabled', 'Guest invitations are disabled for this Live');
   const body = await request.json().catch(() => ({})), guestId = String(body.user_id ?? '');
   if (!guestId || guestId === user.id || !(await one(env, 'SELECT id FROM users WHERE id = ?', guestId))) throw new HttpError(400, 'invalid_guest', 'Choose a valid guest');
   if (!(await one(env, 'SELECT follower_id FROM follows WHERE follower_id = ? AND following_id = ?', guestId, user.id))) {
