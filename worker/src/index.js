@@ -1198,6 +1198,10 @@ function combineModerationResults(results) {
 async function saveAiModerationItem(env, input) {
   const result = input.result;
   if (!result?.enabled || result.decision === 'approved') return null;
+  if (result.provider_request_id) {
+    const existing = await one(env, 'SELECT id FROM ai_moderation_items WHERE provider_request_id=?', result.provider_request_id);
+    if (existing) return existing.id;
+  }
   const id = crypto.randomUUID(), createdAt = now();
   await run(env, 'INSERT INTO ai_moderation_items (id,user_id,content_type,content_id,media_key,preview_key,media_type,status,category,score,provider,provider_request_id,evidence_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
     id, input.userId, input.contentType, input.contentId, input.mediaKey, input.previewKey || input.mediaKey,
@@ -1233,6 +1237,7 @@ async function moderationAiMedia(request, env, params) {
   await requireModerator(request, env);
   const item = await one(env, 'SELECT preview_key,media_key FROM ai_moderation_items WHERE id=?', params.id);
   if (!item) throw new HttpError(404, 'not_found', 'Moderation item not found');
+  if (item.media_type === 'live') throw new HttpError(404, 'preview_unavailable', 'Live broadcast frames are not retained as preview files');
   const object = await env.FILES.get(item.preview_key || item.media_key);
   if (!object) throw new HttpError(404, 'not_found', 'Preview is no longer available');
   const headers = new Headers(CORS);
@@ -1255,6 +1260,13 @@ async function reviewAiModerationItem(request, env, params) {
   await run(env, 'UPDATE ai_moderation_appeals SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE item_id=? AND status=?', action === 'approve' ? 'accepted' : 'denied', moderator.id, ts, note || null, item.id, 'open');
   if (item.content_type === 'post') await run(env, 'UPDATE posts SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
   if (item.content_type === 'story') await run(env, 'UPDATE stories SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
+  if (item.content_type === 'live' && action === 'reject') {
+    const live = await one(env, 'SELECT stream_uid,status FROM live_sessions WHERE id=?', item.content_id);
+    if (live && live.status !== 'ended') {
+      try { await streamApi(env, '/live_inputs/' + encodeURIComponent(live.stream_uid) + '/disable', 'POST'); } catch (error) { console.error('Could not stop rejected live broadcast', error); }
+      await run(env, "UPDATE live_sessions SET status='ended',ended_at=COALESCE(ended_at,?) WHERE id=?", ts, item.content_id);
+    }
+  }
   await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
     crypto.randomUUID(), moderator.id, item.user_id, action === 'approve' ? 'ai_content_approved' : 'ai_content_rejected', note || item.category, ts);
   if (item.content_type === 'post' && action === 'approve') await run(env, 'UPDATE notifications SET read_at=? WHERE type=? AND post_id=? AND read_at IS NULL', ts, 'ai_moderation', item.content_id);
@@ -1278,6 +1290,105 @@ async function createAiModerationAppeal(request, env, params) {
 async function moderationAiAppeals(request, env) {
   await requireModerator(request, env);
   return json({ appeals: await all(env, 'SELECT a.*,u.username,u.email,i.content_type,i.content_id,i.category,i.score FROM ai_moderation_appeals a JOIN users u ON u.id=a.user_id JOIN ai_moderation_items i ON i.id=a.item_id ORDER BY a.created_at DESC LIMIT 200') });
+}
+
+
+async function hashModerationToken(token) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function startLiveStreamModeration(request, env, live) {
+  if (String(env.AI_MODERATION_ENABLED ?? '').toLowerCase() !== 'true') return;
+  if (!env.SIGHTENGINE_API_USER || !env.SIGHTENGINE_API_SECRET) {
+    throw new HttpError(503, 'live_moderation_not_configured', 'AI safety monitoring is not configured for live broadcasts');
+  }
+  if (!live.playback_hls) throw new HttpError(503, 'live_moderation_no_hls', 'Live playback is not available for AI safety monitoring');
+  const existing = await one(env, 'SELECT id,status FROM ai_live_moderation_jobs WHERE live_id=?', live.id);
+  if (existing) {
+    if (existing.status === 'failed') throw new HttpError(503, 'live_moderation_failed', 'AI safety monitoring failed to start');
+    return;
+  }
+
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  const tokenHash = await hashModerationToken(token);
+  const jobId = crypto.randomUUID(), ts = now();
+  await run(env, 'INSERT INTO ai_live_moderation_jobs (id,live_id,owner_id,callback_token_hash,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
+    jobId, live.id, live.owner_id, tokenHash, 'starting', ts, ts);
+
+  const callbackUrl = originOf(request) + '/api/moderation/sightengine/live-callback?token=' + encodeURIComponent(token);
+  const params = new URLSearchParams({
+    stream_url: live.playback_hls,
+    models: String(env.SIGHTENGINE_MODELS || 'nudity-2.1'),
+    callback_url: callbackUrl,
+    api_user: String(env.SIGHTENGINE_API_USER),
+    api_secret: String(env.SIGHTENGINE_API_SECRET),
+  });
+  let response, payload;
+  try {
+    response = await fetch('https://api.sightengine.com/1.0/video/check.json?' + params.toString());
+    payload = await response.json();
+  } catch {
+    await run(env, "UPDATE ai_live_moderation_jobs SET status='failed',updated_at=? WHERE id=?", now(), jobId);
+    throw new HttpError(503, 'live_moderation_unavailable', 'AI safety monitoring could not connect to its provider');
+  }
+  if (!response.ok || payload?.status !== 'success' || !payload?.media?.id) {
+    await run(env, "UPDATE ai_live_moderation_jobs SET status='failed',updated_at=? WHERE id=?", now(), jobId);
+    throw new HttpError(503, 'live_moderation_unavailable', 'AI safety monitoring could not start');
+  }
+  await run(env, "UPDATE ai_live_moderation_jobs SET provider_media_id=?,status='started',updated_at=? WHERE id=? AND status='starting'",
+    payload.media.id, now(), jobId);
+}
+
+async function sightengineLiveCallback(request, env) {
+  const token = new URL(request.url).searchParams.get('token') || '';
+  if (token.length < 48) throw new HttpError(401, 'invalid_callback', 'Invalid callback token');
+  const tokenHash = await hashModerationToken(token);
+  const job = await one(env, 'SELECT * FROM ai_live_moderation_jobs WHERE callback_token_hash=?', tokenHash);
+  if (!job) throw new HttpError(401, 'invalid_callback', 'Unknown callback token');
+  const payload = await request.json().catch(() => null);
+  if (!payload || typeof payload !== 'object') throw new HttpError(400, 'invalid_callback', 'Invalid callback payload');
+  const mediaId = payload.media?.id ? String(payload.media.id) : null;
+  if (job.provider_media_id && mediaId && job.provider_media_id !== mediaId) {
+    throw new HttpError(403, 'callback_media_mismatch', 'Callback media does not match the live job');
+  }
+  if (!job.provider_media_id && mediaId) {
+    await run(env, 'UPDATE ai_live_moderation_jobs SET provider_media_id=? WHERE id=?', mediaId, job.id);
+  }
+
+  const frames = Array.isArray(payload.data?.frames) ? payload.data.frames : [];
+  let stopBroadcast = false;
+  for (const frame of frames) {
+    const result = classifySightengineResult(frame);
+    if (!result || result.decision === 'approved') continue;
+    result.enabled = true;
+    result.provider = 'sightengine';
+    result.provider_request_id = String(mediaId || job.id) + ':' + String(frame.info?.id || frame.info?.position || 'frame') + ':' + result.category;
+    result.evidence = { ...(result.evidence || {}), frame_position_ms: Number(frame.info?.position ?? 0), stream_status: String(payload.data?.status ?? 'ongoing') };
+    await saveAiModerationItem(env, {
+      userId: job.owner_id,
+      contentType: 'live',
+      contentId: job.live_id,
+      mediaKey: 'live:' + job.live_id,
+      previewKey: null,
+      mediaType: 'live',
+      result,
+    });
+    if (result.decision === 'blocked') stopBroadcast = true;
+  }
+
+  const ts = now();
+  await run(env, 'UPDATE ai_live_moderation_jobs SET status=?,updated_at=?,last_event_at=? WHERE id=?',
+    String(payload.data?.status || 'ongoing'), ts, ts, job.id);
+  if (stopBroadcast) {
+    const live = await one(env, 'SELECT stream_uid,status FROM live_sessions WHERE id=?', job.live_id);
+    if (live && live.status !== 'ended') {
+      try { await streamApi(env, '/live_inputs/' + encodeURIComponent(live.stream_uid) + '/disable', 'POST'); }
+      catch (error) { console.error('Could not stop live after explicit-content alert', error); }
+      await run(env, "UPDATE live_sessions SET status='ended',ended_at=COALESCE(ended_at,?) WHERE id=?", ts, job.live_id);
+    }
+  }
+  return json({ received: true });
 }
 
 async function createPost(request, env) {
@@ -2389,6 +2500,7 @@ const ROUTES = [
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
   ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
   ['GET', /^\/api\/moderation\/overview$/, moderationOverview],
+  ['POST', /^\/api\/moderation\/sightengine\/live-callback$/, sightengineLiveCallback],
   ['GET', /^\/api\/moderation\/ai\/status$/, moderationAiStatus],
   ['GET', /^\/api\/moderation\/ai\/appeals$/, moderationAiAppeals],
   ['GET', /^\/api\/moderation\/ai$/, moderationAiQueue],
