@@ -697,11 +697,12 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
           : type === 'comment'
             ? handle + ' commented on your post'
             : handle + ' started following you';
-    // Keys match utils/notificationDeepLink.ts on the app side.
+    // Keys must match what utils/notificationDeepLink.ts reads: postId,
+    // threadId, username. A snake_case key would arrive but open nothing.
     const data = {
       type,
-      actor_id: actorId,
-      post_id: postId ?? '',
+      actorId,
+      postId: postId ?? '',
       ...(type === 'follow' && actor?.username ? { username: actor.username } : null),
       ...(extra.threadId ? { threadId: extra.threadId } : null),
       ...(extra.target ? { target: extra.target } : null),

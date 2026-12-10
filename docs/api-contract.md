@@ -556,9 +556,9 @@ helper. Two token kinds are accepted:
   Android, so Android delivery always uses Firebase.
 
 A dead token is deleted after FCM or Expo reports it as unregistered. Push failures never
-fail the comment, follow or message that caused them. Payload keys match
-`utils/notificationDeepLink.ts`: `type`, `actor_id`, `post_id`, `username`, `threadId`,
-`target`.
+fail the comment, follow or message that caused them. Payload keys must match
+`utils/notificationDeepLink.ts`: `type`, `actorId`, `postId`, `username`, `threadId`,
+`target`. The app reads camelCase only, so `post_id` or `actor_id` would open nothing.
 
 Before the first real push, these are still needed:
 
