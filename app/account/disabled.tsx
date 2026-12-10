@@ -15,7 +15,7 @@ export default function AccountDisabledScreen() {
     try { const next = await fetchAccountStatus(); setStatus(next); setError(''); if (!next.disabled) router.replace('/home'); }
     catch (e: any) { setError(e?.message || 'Could not load account status.'); }
     finally { setLoading(false); }
-  }, []);
+  }, [router]);
   useFocusEffect(useCallback(() => { void load(); }, [load]));
   const logout = async () => { await signOut(); router.replace('/'); };
   const date = status?.expires_at ? new Date(status.expires_at).toLocaleString() : 'No scheduled end date';
@@ -24,7 +24,7 @@ export default function AccountDisabledScreen() {
       <View style={[s.lock,{backgroundColor:theme.surface,borderColor:theme.border}]}><Text style={s.lockIcon}>🔒</Text></View>
       <Text style={[s.eyebrow,{color:theme.danger}]}>ACCOUNT ACCESS RESTRICTED</Text>
       <Text style={[s.title,{color:theme.text}]}>Your account is disabled</Text>
-      <Text style={[s.copy,{color:theme.textMuted}]}>You can't use Esogram's normal features while this restriction is active. You can review the reason and submit an appeal below.</Text>
+      <Text style={[s.copy,{color:theme.textMuted}]}>You cannot use normal Esogram features while this restriction is active. You can review the reason and submit an appeal below.</Text>
       {loading ? <ActivityIndicator color={theme.accent} style={{margin:24}}/> : error ? <Text style={{color:theme.danger,marginVertical:14}}>{error}</Text> : <>
         <View style={[s.card,{backgroundColor:theme.surface,borderColor:theme.border}]}>
           <Text style={[s.label,{color:theme.textMuted}]}>RESTRICTION TYPE</Text>
