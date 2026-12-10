@@ -10,6 +10,7 @@ const links = [
   { title: 'User investigations', subtitle: 'Account profiles and report history', icon: '◉', route: '/moderator/users' },
   { title: 'Moderation audit log', subtitle: 'Review every moderator decision', icon: '▤', route: '/moderator/activity' },
   { title: 'Login & security activity', subtitle: 'Available security telemetry', icon: '⌁', route: '/moderator/login-activity' },
+  ...(data?.is_admin ? [{ title: 'Manage moderators', subtitle: 'Add or remove moderators by email', icon: '✚', route: '/moderator/team' }] : []),
 ];
 export default function ModeratorHome() {
  const theme=useTheme(), router=useRouter();
