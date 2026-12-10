@@ -57,7 +57,7 @@ export default function LiveGiftPicker() {
       {giftBanner ? <Animated.View style={[styles.giftBanner, {
         opacity: bannerProgress,
         transform: [{ translateY: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) }, { scale: bannerProgress.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] }) }],
-      }]}><Text style={styles.bannerEmoji}>{giftBanner.emoji}</Text><View style={{ flex: 1 }}><Text style={styles.bannerTitle}>You sent {giftBanner.name}</Text><Text style={styles.bannerMeta}>{giftBanner.combo > 1 ? `x${giftBanner.combo} COMBO!` : 'Gift sent to the host'}</Text></View><Text style={styles.bannerSparkle}>✨</Text></Animated.View> : null}
+      }]}><Text style={styles.bannerEmoji}>{giftBanner.emoji}</Text><View style={{ flex: 1 }}><Text style={[styles.bannerTitle, { color: theme.overlayText }]}>You sent {giftBanner.name}</Text><Text style={[styles.bannerMeta, { color: theme.giftText }]}>{giftBanner.combo > 1 ? `x${giftBanner.combo} COMBO!` : 'Gift sent to the host'}</Text></View><Text style={styles.bannerSparkle}>✨</Text></Animated.View> : null}
       <View style={[styles.wallet, { backgroundColor: theme.surface, marginHorizontal: layout.gutter }]}>
         <Text style={[styles.walletText, { color: theme.text }]}>🪙 Coins</Text>
         <Text style={[styles.walletHint, { color: theme.textMuted }]}>Your live wallet balance is verified by Esogram before each gift.</Text>
@@ -83,10 +83,10 @@ const styles = StyleSheet.create({
   iconButton: { width: TOUCH_TARGET, height: TOUCH_TARGET, justifyContent: 'center' },
   title: { fontSize: 17, fontWeight: '800' },
   link: { minHeight: TOUCH_TARGET, justifyContent: 'center' },
-  giftBanner: { minHeight: 54, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: theme.giftSurface, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  giftBanner: { minHeight: 54, marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 10 },
   bannerEmoji: { fontSize: 28 },
-  bannerTitle: { color: theme.overlayText, fontSize: 13, fontWeight: '900' },
-  bannerMeta: { color: theme.giftText, fontSize: 11, marginTop: 2 },
+  bannerTitle: { fontSize: 13, fontWeight: '900' },
+  bannerMeta: { fontSize: 11, marginTop: 2 },
   bannerSparkle: { fontSize: 22 },
   wallet: { marginTop: 16, padding: 14, borderRadius: 14, gap: 5 },
   walletText: { fontSize: 15, fontWeight: '800' },
