@@ -1,5 +1,5 @@
 import { createCoinCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
-import { scanMediaWithSightengine } from './ai-moderation.js';
+import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
 /**
  * Esogram API — Cloudflare Worker over D1 (rows) and R2 (media).
@@ -121,6 +121,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_ai_moderation_user ON ai_moderation_items (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_moderation_appeals (id TEXT PRIMARY KEY, item_id TEXT NOT NULL UNIQUE, user_id TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, reviewed_by TEXT, reviewed_at TEXT, review_note TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_ai_moderation_appeals_status ON ai_moderation_appeals (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_live_moderation_jobs (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, provider_media_id TEXT, callback_token_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_event_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_live_moderation_status ON ai_live_moderation_jobs (status, updated_at DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_ai_moderation_provider_event ON ai_moderation_items (provider_request_id) WHERE provider_request_id IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_coin_purchases_user ON coin_purchases (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS coin_ledger (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, delta INTEGER NOT NULL, reason TEXT NOT NULL, reference_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_coin_ledger_user ON coin_ledger (user_id, created_at DESC)`,
