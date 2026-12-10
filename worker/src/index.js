@@ -79,6 +79,9 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_ad_events_ad ON ad_events(ad_id, event_type, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ad_reports (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL, UNIQUE(ad_id,user_id))`,
   `CREATE TABLE IF NOT EXISTS boost_campaigns (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL, daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS boosts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, target_type TEXT NOT NULL CHECK(target_type IN ('POST','REEL','LIVE','PROFILE')), target_id TEXT NOT NULL, goal TEXT NOT NULL CHECK(goal IN ('PROFILE_VISITS','WEBSITE_VISITS','MESSAGES','LIVE_VIEWERS')), audience_json TEXT NOT NULL DEFAULT '{\"type\":\"AUTOMATIC\"}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, duration_days INTEGER NOT NULL CHECK(duration_days BETWEEN 1 AND 90), estimated_reach_min INTEGER NOT NULL DEFAULT 0, estimated_reach_max INTEGER NOT NULL DEFAULT 0, actual_reach INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','ACTIVE','PAUSED','ENDED')), stripe_payment_id TEXT, ad_id TEXT UNIQUE, start_at TEXT, end_at TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_boosts_target_status ON boosts(target_id,status)`,
+  `CREATE INDEX IF NOT EXISTS idx_boosts_owner_created ON boosts(user_id,created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS growth_audit (id TEXT PRIMARY KEY, actor_id TEXT NOT NULL, action TEXT NOT NULL, entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS translation_cache (cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL, translated_text TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS advertiser_payments (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'eur', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
@@ -3341,10 +3344,14 @@ async function createBoost(request,env) {
   const adId=growthId('ad'), boostId=growthId('boost');
   const mediaUrl=new URL('/media/'+post.image_key, new URL(request.url).origin).toString();
   const budgetCents=dailyBudget*days;
+  const createdAt=now();
+  const audience={type:'AUTOMATIC'};
   await env.DB.batch([
     env.DB.prepare('INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .bind(adId,user.id,'Promoted post',post.caption??null,mediaUrl,String(post.media_type).toLowerCase()==='video'?'VIDEO':'IMAGE',goal==='WEBSITE_CLICKS'?'LEARN_MORE':goal==='MESSAGES'?'SIGN_UP':'WATCH_MORE',new URL('/profile/'+encodeURIComponent(user.username),new URL(request.url).origin).toString(),'{}',budgetCents,10,'CPM','FEED','PENDING_REVIEW',now(),now()),
-    env.DB.prepare('INSERT INTO boost_campaigns (id,ad_id,owner_id,goal,daily_budget_cents,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(boostId,adId,user.id,goal,dailyBudget,'PENDING_REVIEW',now()),
+      .bind(adId,user.id,'Promoted post',post.caption??null,mediaUrl,String(post.media_type).toLowerCase()==='video'?'VIDEO':'IMAGE',goal==='WEBSITE_CLICKS'?'LEARN_MORE':goal==='MESSAGES'?'SIGN_UP':'WATCH_MORE',new URL('/profile/'+encodeURIComponent(user.username),new URL(request.url).origin).toString(),JSON.stringify(audience),budgetCents,10,'CPM','FEED','PENDING_REVIEW',createdAt,createdAt),
+    env.DB.prepare('INSERT INTO boost_campaigns (id,ad_id,owner_id,goal,daily_budget_cents,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(boostId,adId,user.id,goal,dailyBudget,'PENDING_REVIEW',createdAt),
+    env.DB.prepare("INSERT INTO boosts (id,user_id,target_type,target_id,goal,audience_json,budget_cents,spent_cents,duration_days,estimated_reach_min,estimated_reach_max,actual_reach,status,ad_id,created_at) VALUES (?,?, 'POST', ?, ?, ?, ?, 0, ?, 0, 0, 0, 'DRAFT', ?, ?)")
+      .bind(boostId,user.id,postId,goal==='WEBSITE_CLICKS'?'WEBSITE_VISITS':goal,JSON.stringify(audience),budgetCents,days,adId,createdAt),
   ]);
   await growthAudit(env,user.id,'BOOST_SUBMITTED','BOOST',boostId,{postId,dailyBudgetCents:dailyBudget,days});
   return json({boost:{id:boostId,adId,status:'PENDING_REVIEW',dailyBudgetCents:dailyBudget,totalBudgetCents:budgetCents}},201);
@@ -3410,6 +3417,8 @@ async function reviewAd(request,env,params) {
     if(!paid) throw new HttpError(409,'payment_required','Advertiser must pay before the campaign can run');
   }
   await run(env,'UPDATE ads SET status=?,updated_at=? WHERE id=?',status,now(),params.id);
+  if(status==='ACTIVE') await run(env,\"UPDATE boosts SET status='ACTIVE',start_at=COALESCE(start_at,?),end_at=COALESCE(end_at,datetime(?, '+' || duration_days || ' days')) WHERE ad_id=?\",now(),now(),params.id);
+  else await run(env,'UPDATE boosts SET status=? WHERE ad_id=?',status==='PAUSED'?'PAUSED':'DRAFT',params.id);
   await growthAudit(env,moderator.id,'AD_'+status,'AD',params.id,{reason:String(body.reason||'').slice(0,500)});
   return json({updated:true,id:params.id,status});
 }
