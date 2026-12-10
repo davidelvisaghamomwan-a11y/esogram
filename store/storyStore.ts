@@ -37,7 +37,8 @@ import {
   votePoll,
 } from '@/lib/storyApi';
 
-const STORAGE_KEY = 'instaclone.stories.v1';
+const STORAGE_KEY = 'esogram.stories.v2';
+const LEGACY_STORAGE_KEY = 'instaclone.stories.v1';
 
 export type NewStoryInput = {
   username?: string;
@@ -179,6 +180,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     if (get().status !== 'idle') return;
     let data: Partial<Persisted> = {};
     try {
+      // Drop the previous demo-story snapshot once; real new stories are held in D1.
+      await AsyncStorage.removeItem(LEGACY_STORAGE_KEY);
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) data = JSON.parse(raw) as Partial<Persisted>;
     } catch {
@@ -206,7 +209,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   },
 
   addStory: (input) => {
-    const username = input.username ?? 'alex_travels';
+    const username = input.username ?? useProfileStore.getState().me;
+    if (!username) return '';
     const id = `story-user-${Date.now()}`;
     const story: Story = {
       id,
