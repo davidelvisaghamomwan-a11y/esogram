@@ -1938,6 +1938,18 @@ async function listLiveInvites(request, env, params) {
   return json({ invites: rows.map((r) => ({ id: r.id, live_id: r.live_id, host_id: r.host_id, guest_id: r.guest_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, status: r.status, can_respond: r.guest_id === user.id, created_at: r.created_at })) });
 }
 
+async function listLiveModerationLog(request, env, params) {
+  const { user } = await accessibleLiveSession(request, env, params.id);
+  await requireLiveModerator(env, params.id, user.id);
+  const rows = await all(env, `SELECT m.id, m.action, m.created_at, actor.username AS moderator_username,
+      target.username AS target_username
+    FROM live_moderation_log m
+    JOIN users actor ON actor.id = m.moderator_id
+    LEFT JOIN users target ON target.id = m.target_user_id
+    WHERE m.live_id = ? ORDER BY m.created_at DESC LIMIT 100`, params.id);
+  return json({ actions: rows });
+}
+
 async function listLiveBlockedUsers(request, env, params) {
   const { user } = await accessibleLiveSession(request, env, params.id);
   await requireLiveModerator(env, params.id, user.id);
@@ -2073,6 +2085,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/invites$/, inviteLiveGuest],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/invites$/, listLiveInvites],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/moderation\/blocked$/, listLiveBlockedUsers],
+  ['GET', /^\\/api\\/live\\/(?<id>[^/]+)\\/moderation\\/log$/, listLiveModerationLog],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/invites\/(?<inviteId>[^/]+)$/, respondLiveGuestInvite],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/report$/, reportLive],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/replay$/, getLiveReplay],
