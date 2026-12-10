@@ -92,6 +92,12 @@ export type ThemeColors = {
   closeFriend: string;
   /** Close Friends: soft green card background. */
   closeFriendBg: string;
+  /** AI Studio accent (purple). */
+  ai: string;
+  /** AI Studio result and draft surface. */
+  aiSurface: string;
+  /** Second colour of the AI gradient, used on the sparkle badge. */
+  aiGradientEnd: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -132,6 +138,9 @@ const LIGHT: ThemeColors = {
   dmUnread: '#3797F0',
   closeFriend: '#00D400',
   closeFriendBg: '#E6FFE6',
+  ai: '#7C3AED',
+  aiSurface: '#F5F0FF',
+  aiGradientEnd: '#EC4899',
 };
 
 const DARK: ThemeColors = {
@@ -172,6 +181,9 @@ const DARK: ThemeColors = {
   dmUnread: '#3797F0',
   closeFriend: '#00D400',
   closeFriendBg: 'rgba(0, 212, 0, 0.14)',
+  ai: '#A78BFA',
+  aiSurface: 'rgba(124, 58, 237, 0.16)',
+  aiGradientEnd: '#F472B6',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';

@@ -27,6 +27,8 @@ type Option = {
   subtitle: string;
   icon: keyof typeof Ionicons.glyphMap;
   path: string;
+  /** A restricted action needs the guard; AI Studio is open to everyone. */
+  action?: 'post' | 'live';
 };
 
 const OPTIONS: Option[] = [
@@ -57,6 +59,14 @@ const OPTIONS: Option[] = [
     subtitle: 'Broadcast to your followers',
     icon: 'radio-outline',
     path: '/live/go',
+    action: 'live',
+  },
+  {
+    key: 'studio',
+    title: 'AI Studio',
+    subtitle: 'Captions, edits, covers and an AI co-host',
+    icon: 'sparkles-outline',
+    path: '/studio',
   },
 ];
 
@@ -66,8 +76,8 @@ export function CreateSheet() {
   const open = useTabStore((state) => state.createSheetOpen);
   const close = useTabStore((state) => state.closeCreateSheet);
 
-  const pick = (path: string, action: 'post' | 'live') => {
-    if (!guardRestrictedAction(action)) {
+  const pick = (path: string, action?: 'post' | 'live') => {
+    if (action && !guardRestrictedAction(action)) {
       close();
       return;
     }
@@ -101,7 +111,7 @@ export function CreateSheet() {
           {OPTIONS.map((option) => (
             <Pressable
               key={option.key}
-              onPress={() => pick(option.path, option.key === 'live' ? 'live' : 'post')}
+              onPress={() => pick(option.path, option.action ?? (option.key === 'post' ? 'post' : undefined))}
               accessibilityRole="button"
               accessibilityLabel={option.title}
               style={({ pressed }) => [

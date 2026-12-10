@@ -808,3 +808,43 @@ A block removes the account from suggestions forever and is enforced by the
 existing `/block` route plus `profileStore.blocked`. Settings are device-local:
 `showInFeed`, `showInProfile`, `useContacts`, `useLocation`. Explore People
 ignores the first two and still works when both are off.
+
+## AI Creator Studio
+
+The Studio is a tool, not a feed: one card per tool, three options per run, and
+drafts that survive a restart. All calls need a signed-in account. The provider
+key (`OPENAI_API_KEY`) is a Worker secret and never reaches the app: without it
+every route answers `503 ai_unconfigured`.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| POST | `/api/ai/caption` | `{ inputText }` | `{ jobId, outputs: string[3] }` |
+| POST | `/api/ai/hashtags` | `{ inputText }` | `{ jobId, outputs: string[3] }` |
+| POST | `/api/ai/reel-edit` | `{ inputText, inputMediaUrl? }` | `{ jobId, outputs: string[3] }` |
+| POST | `/api/ai/subtitles` | `{ inputText, inputMediaUrl? }` | `{ jobId, outputs: string[3] }` |
+| POST | `/api/ai/thumbnail` | `{ inputText }` | `{ jobId, outputs: [url] }` |
+| POST | `/api/ai/best-time` | `{ inputText }` | `{ jobId, outputs: string[3] }` |
+| GET | `/api/ai/jobs/:jobId` | — | `{ id, type, status, progress, outputs, resultUrl, error }` |
+| GET | `/api/ai/drafts` | — | `{ drafts: AIDraft[] }` |
+| POST | `/api/ai/drafts` | `{ type, inputText?, inputMediaUrl?, outputs, selectedOutput? }` | `{ draft }` |
+| DELETE | `/api/ai/drafts/:id` | — | `{ ok: true }` |
+| GET | `/api/ai/host` | — | `{ host: AIHost \| null }` |
+| POST | `/api/ai/host/create` | `{ name, personality, knowledge? }` | `{ host }` |
+| POST | `/api/ai/host/chat` | `{ message }` | `{ reply }` |
+
+Rows: `ai_jobs` (status QUEUED/PROCESSING/DONE/FAILED, progress 0-100),
+`ai_drafts` (type CAPTION/HASHTAGS/REEL_EDIT/SUBTITLES/THUMBNAIL/BEST_TIME/AI_HOST,
+outputs as JSON text), `ai_hosts` (one per creator, avatar URL and counters).
+
+Text and image tools answer in one request today, so the client shows a local
+progress bar and a Cancel button. The job row is written either way, and
+`GET /api/ai/jobs/:id` is ready for long video jobs (a queue worker is not part
+of the Worker runtime; a poll returns the same row).
+
+Drafts live on the server, so `instaclone://studio/drafts/:draftId` opens the
+same draft on a second device. Deep links: `/studio`, `/studio/caption`,
+`/studio/hashtags`, `/studio/reel-edit`, `/studio/subtitles`,
+`/studio/thumbnail`, `/studio/best-time`, `/studio/ai-host`, `/studio/drafts`.
+
+The Studio appears in the Create sheet (Sparkles). The bottom bar keeps its five
+slots: Home, Explore, Create, Reels, Profile.

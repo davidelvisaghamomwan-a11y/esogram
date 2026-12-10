@@ -102,6 +102,15 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, key))`,
   `CREATE TABLE IF NOT EXISTS user_two_factor (user_id TEXT PRIMARY KEY, method TEXT NOT NULL DEFAULT 'authenticator', secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, backup_codes TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS two_factor_devices (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS account_data_requests (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS support_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, topic TEXT NOT NULL, message TEXT NOT NULL, has_screenshot INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_drafts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, input_text TEXT, input_media_url TEXT, outputs TEXT NOT NULL DEFAULT '[]', selected_output TEXT, status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_drafts_user ON ai_drafts (user_id, type, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_jobs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, type TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'QUEUED', progress INTEGER NOT NULL DEFAULT 0, input_text TEXT, input_media_url TEXT, result_text TEXT, result_url TEXT, error TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_jobs_user ON ai_jobs (user_id, status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_hosts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, avatar_url TEXT, voice_id TEXT, personality TEXT NOT NULL, knowledge TEXT, is_active INTEGER NOT NULL DEFAULT 0, total_lives INTEGER NOT NULL DEFAULT 0, total_chats INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_translations (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, original_text TEXT NOT NULL, translated_text TEXT NOT NULL, source_lang TEXT NOT NULL, target_lang TEXT NOT NULL, type TEXT NOT NULL, comment_id TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_translations_live ON live_translations (live_id, target_lang)`,
   `CREATE INDEX IF NOT EXISTS idx_live_translations_comment ON live_translations (comment_id)`,
@@ -198,6 +207,10 @@ async function ensureSchema(env) {
   // Optional contact details from Settings → Personal details.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN phone TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN birthday TEXT').run().catch(() => {});
+  // Self-service deactivation and the 30-day deletion window live on the row.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN deactivated_at TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN deletion_requested_at TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN deletion_reason TEXT').run().catch(() => {});
   await env.DB.prepare(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase ON users (firebase_uid)'
   )
@@ -796,6 +809,7 @@ async function health(_request, env) {
       audius_api_key: Boolean(env.AUDIUS_API_KEY),
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
+      openai: Boolean(env.OPENAI_API_KEY),
     },
   });
 }
@@ -1114,7 +1128,11 @@ async function updateMe(request, env) {
 
 async function getUser(request, env, params) {
   const viewer = await currentUser(request, env);
-  const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  const row = await one(
+    env,
+    'SELECT id FROM users WHERE username = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
+    params.username
+  );
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
   return json({ user: await profilePayload(request, env, row.id, viewer?.id ?? null) });
 }
@@ -1872,6 +1890,24 @@ async function markNotificationsRead(request, env) {
       ...ids
     );
   }
+  return json({ ok: true });
+}
+
+async function markOneNotificationRead(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(
+    env,
+    'UPDATE notifications SET read_at = COALESCE(read_at, ?) WHERE id = ? AND user_id = ?',
+    now(),
+    params.id,
+    user.id
+  );
+  return json({ ok: true });
+}
+
+async function deleteNotification(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(env, 'DELETE FROM notifications WHERE id = ? AND user_id = ?', params.id, user.id);
   return json({ ok: true });
 }
 
@@ -2719,13 +2755,213 @@ async function activeAccountEnforcement(env, userId) {
   if (row.action === 'suspend' && row.expires_at && Date.parse(row.expires_at) <= Date.now()) return null;
   return row;
 }
+/* -------------------------------------------------------------------------- */
+/* Self-service account lifecycle                                             */
+/* -------------------------------------------------------------------------- */
+
+const DELETION_WINDOW_DAYS = 30;
+const DAY_MS = 86_400_000;
+
+function addDays(iso, days) {
+  const time = Date.parse(iso);
+  return Number.isFinite(time) ? new Date(time + days * DAY_MS).toISOString() : null;
+}
+
+function lifecycleStatusOf(user) {
+  if (user.deletion_requested_at) return 'pending_deletion';
+  if (user.deactivated_at) return 'deactivated';
+  return 'active';
+}
+
+/** The camelCase row the app's deleted/deactivated screens read. */
+function lifecyclePayload(request, user, download) {
+  const status = lifecycleStatusOf(user);
+  const changedAt = user.deletion_requested_at ?? user.deactivated_at ?? null;
+  return {
+    status,
+    accountStatus: status,
+    username: user.username,
+    name: user.display_name ?? user.username,
+    email: user.email ?? null,
+    avatar: mediaUrl(request, user.avatar_key),
+    reason: user.deletion_reason ?? null,
+    deactivatedAt: user.deactivated_at ?? null,
+    deletedAt: user.deletion_requested_at ?? null,
+    deleteAt: user.deletion_requested_at ? addDays(user.deletion_requested_at, DELETION_WINDOW_DAYS) : null,
+    updatedAt: changedAt,
+    downloadRequestedAt: download?.created_at ?? null,
+    downloadExpiresAt: download ? addDays(download.created_at, 7) : null,
+    downloadEmail: download?.email ?? null,
+    downloadUrl: null,
+  };
+}
+
+async function latestDataRequest(env, userId) {
+  return one(
+    env,
+    'SELECT email, created_at FROM account_data_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
+    userId
+  );
+}
+
+/** Deletes every row that belongs to an account whose 30 days have passed. */
+async function purgeAccount(env, userId) {
+  const ownedPosts = 'SELECT id FROM posts WHERE user_id = ?';
+  await run(env, `DELETE FROM likes WHERE post_id IN (${ownedPosts})`, userId).catch(() => {});
+  await run(env, `DELETE FROM comments WHERE post_id IN (${ownedPosts})`, userId).catch(() => {});
+  await run(env, `DELETE FROM saves WHERE post_id IN (${ownedPosts})`, userId).catch(() => {});
+  const statements = [
+    ['DELETE FROM likes WHERE user_id = ?', userId],
+    ['DELETE FROM comments WHERE user_id = ?', userId],
+    ['DELETE FROM saves WHERE user_id = ?', userId],
+    ['DELETE FROM story_views WHERE viewer_id = ?', userId],
+    ['DELETE FROM stories WHERE user_id = ?', userId],
+    ['DELETE FROM posts WHERE user_id = ?', userId],
+    ['DELETE FROM follows WHERE follower_id = ? OR following_id = ?', userId, userId],
+    ['DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', userId, userId],
+    ['DELETE FROM messages WHERE sender_id = ?', userId],
+    ['DELETE FROM thread_members WHERE user_id = ?', userId],
+    ['DELETE FROM push_tokens WHERE user_id = ?', userId],
+    ['DELETE FROM user_settings WHERE user_id = ?', userId],
+    ['DELETE FROM user_two_factor WHERE user_id = ?', userId],
+    ['DELETE FROM two_factor_devices WHERE user_id = ?', userId],
+    ['DELETE FROM user_translation_settings WHERE user_id = ?', userId],
+    ['DELETE FROM account_data_requests WHERE user_id = ?', userId],
+  ];
+  for (const [sql, ...bind] of statements) await run(env, sql, ...bind).catch(() => {});
+  await run(env, 'DELETE FROM users WHERE id = ?', userId);
+}
+
+/** A deactivated or scheduled account is hidden from other people. */
+function hiddenAccountClause(alias) {
+  return `(${alias}.deactivated_at IS NULL AND ${alias}.deletion_requested_at IS NULL)`;
+}
+
+async function deactivateMyAccount(request, env) {
+  const user = await requireIdentityUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  if (user.deletion_requested_at) {
+    throw new HttpError(409, 'deletion_pending', 'This account is already scheduled for deletion');
+  }
+  await run(
+    env,
+    'UPDATE users SET deactivated_at = COALESCE(deactivated_at, ?), deletion_reason = ? WHERE id = ?',
+    now(),
+    String(body.reason ?? '').slice(0, 200) || null,
+    user.id
+  );
+  const fresh = await one(env, 'SELECT * FROM users WHERE id = ?', user.id);
+  return json({ info: lifecyclePayload(request, fresh, null), account: lifecyclePayload(request, fresh, null) });
+}
+
+async function deleteMyAccount(request, env) {
+  const user = await requireIdentityUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const confirmation = String(body.confirmation ?? body.typedConfirmation ?? '').trim();
+  if (!confirmation) throw new HttpError(400, 'confirmation_required', 'Confirm the deletion to continue');
+  await run(
+    env,
+    'UPDATE users SET deletion_requested_at = COALESCE(deletion_requested_at, ?), deletion_reason = ? WHERE id = ?',
+    now(),
+    String(body.reason ?? '').slice(0, 200) || null,
+    user.id
+  );
+  const fresh = await one(env, 'SELECT * FROM users WHERE id = ?', user.id);
+  const payload = lifecyclePayload(request, fresh, null);
+  return json({ info: payload, account: payload });
+}
+
+async function reactivateMyAccount(request, env) {
+  const user = await requireIdentityUser(request, env);
+  if (
+    user.deletion_requested_at &&
+    Date.parse(user.deletion_requested_at) + DELETION_WINDOW_DAYS * DAY_MS <= Date.now()
+  ) {
+    await purgeAccount(env, user.id);
+    throw new HttpError(410, 'account_deleted', 'This account was permanently deleted');
+  }
+  await run(
+    env,
+    'UPDATE users SET deactivated_at = NULL, deletion_requested_at = NULL, deletion_reason = NULL WHERE id = ?',
+    user.id
+  );
+  return json({ restored: true, status: 'active', accountStatus: 'active' });
+}
+
+async function requestAccountDataDownload(request, env) {
+  const user = await requireIdentityUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const email = String(body.email ?? user.email ?? '').trim();
+  if (!email) throw new HttpError(400, 'email_required', 'Add an email address first');
+  const at = now();
+  await run(
+    env,
+    'INSERT INTO account_data_requests (id, user_id, email, status, created_at) VALUES (?,?,?,?,?)',
+    `dl_${crypto.randomUUID()}`,
+    user.id,
+    email,
+    'queued',
+    at
+  );
+  return json({
+    email,
+    url: null,
+    ready: false,
+    requestedAt: at,
+    expiresAt: addDays(at, 7),
+    message: 'Your archive is queued. The link arrives by email when it is ready.',
+  });
+}
+
+async function supportReport(request, env) {
+  const user = await requireIdentityUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const message = String(body.message ?? '').trim();
+  if (message.length < 10) throw new HttpError(400, 'message_too_short', 'Describe the problem in at least 10 characters');
+  const id = `sr_${crypto.randomUUID()}`;
+  await run(
+    env,
+    'INSERT INTO support_reports (id, user_id, topic, message, has_screenshot, status, created_at) VALUES (?,?,?,?,?,?,?)',
+    id,
+    user.id,
+    String(body.topic ?? 'other').slice(0, 60),
+    message.slice(0, 4000),
+    body.has_screenshot ? 1 : 0,
+    'open',
+    now()
+  );
+  return json({ ok: true, id });
+}
+
 async function accountStatus(request, env) {
   const user = await requireIdentityUser(request, env);
+  // The 30-day window ended: erase the account now instead of waiting for a cron.
+  if (
+    user.deletion_requested_at &&
+    Date.parse(user.deletion_requested_at) + DELETION_WINDOW_DAYS * DAY_MS <= Date.now()
+  ) {
+    await purgeAccount(env, user.id);
+    return json({
+      disabled: false,
+      status: 'active',
+      accountStatus: 'deleted',
+      info: { status: 'deleted', username: user.username, deletedAt: user.deletion_requested_at },
+    });
+  }
+  const download = await latestDataRequest(env, user.id);
+  const lifecycle = lifecyclePayload(request, user, download);
   const enforcement = await activeAccountEnforcement(env, user.id);
   if (!enforcement) {
     const appeal = await one(env, `SELECT id, status, created_at, updated_at, reviewed_at, review_note
       FROM account_appeals WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`, user.id);
-    return json({ disabled: false, status: 'active', appeal });
+    return json({
+      disabled: false,
+      status: 'active',
+      appeal,
+      accountStatus: lifecycle.status,
+      info: lifecycle,
+      account: lifecycle,
+    });
   }
   const appeal = await one(env, `SELECT id, status, created_at, updated_at, reviewed_at, review_note
     FROM account_appeals WHERE enforcement_id = ? ORDER BY created_at DESC LIMIT 1`, enforcement.id);
@@ -2737,6 +2973,9 @@ async function accountStatus(request, env) {
     expires_at: enforcement.expires_at,
     enforcement_id: enforcement.id,
     appeal,
+    accountStatus: lifecycle.status,
+    info: lifecycle,
+    account: lifecycle,
   });
 }
 async function submitAccountAppeal(request, env) {
@@ -3580,6 +3819,325 @@ async function reviewAd(request,env,params) {
 3
 }
 
+/* -------------------------------------------------------------------------- */
+/* AI Creator Studio                                                          */
+/* -------------------------------------------------------------------------- */
+
+const AI_DRAFT_TYPES = new Set([
+  'CAPTION',
+  'HASHTAGS',
+  'REEL_EDIT',
+  'SUBTITLES',
+  'THUMBNAIL',
+  'BEST_TIME',
+  'AI_HOST',
+]);
+
+function parseJsonList(value) {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function openaiRequest(env, path, body) {
+  if (!env.OPENAI_API_KEY) {
+    throw new HttpError(503, 'ai_unconfigured', 'The AI provider is not configured');
+  }
+  const response = await fetch('https://api.openai.com/v1/' + path, {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + env.OPENAI_API_KEY,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = result?.error?.message ?? 'The AI provider refused this request';
+    throw new HttpError(response.status === 401 ? 503 : 502, 'ai_provider_error', String(message).slice(0, 300));
+  }
+  return result;
+}
+
+async function openaiText(env, system, prompt, maxTokens = 500) {
+  const result = await openaiRequest(env, 'chat/completions', {
+    model: 'gpt-4o',
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0.8,
+    max_tokens: maxTokens,
+  });
+  const text = result?.choices?.[0]?.message?.content;
+  if (!text) throw new HttpError(502, 'ai_empty_result', 'The AI provider returned no text');
+  return String(text).trim();
+}
+
+function splitOptions(text, count = 3) {
+  const lines = String(text)
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:\d+[.)]|[-*•])\s*/, '').trim())
+    .filter(Boolean);
+  return (lines.length ? lines : [String(text)]).slice(0, count);
+}
+
+async function openaiImage(env, prompt) {
+  const result = await openaiRequest(env, 'images/generations', {
+    model: 'dall-e-3',
+    prompt,
+    n: 1,
+    size: '1024x1024',
+  });
+  const url = result?.data?.[0]?.url;
+  if (!url) throw new HttpError(502, 'ai_empty_result', 'The image provider returned no image');
+  return String(url);
+}
+
+/** The three text options a tool answers with. */
+async function runTextTool(env, type, body) {
+  const input = String(body.inputText ?? body.text ?? '').trim();
+  const media = String(body.inputMediaUrl ?? '').trim();
+  if (!input && !media) throw new HttpError(400, 'input_required', 'Write something or attach media first');
+  switch (type) {
+    case 'CAPTION': {
+      const text = await openaiText(
+        env,
+        'You write short, natural Instagram captions. No hashtags. Three separate lines.',
+        `Write 3 caption options for this post: "${input.slice(0, 800)}". One short, one story-telling, one playful.`
+      );
+      return { outputs: splitOptions(text) };
+    }
+    case 'HASHTAGS': {
+      const text = await openaiText(
+        env,
+        'You pick Instagram hashtags. Answer with three lines. Each line is 8 hashtags, no commentary.',
+        `Three hashtag sets for: "${input.slice(0, 800)}"`
+      );
+      return { outputs: splitOptions(text).map((line) => line.split(/\s+/).filter((tag) => tag.startsWith('#')).join(' ')) };
+    }
+    case 'BEST_TIME': {
+      const text = await openaiText(
+        env,
+        'You are a social media analyst. Answer with exactly 3 lines, each a time window with a one-sentence reason.',
+        `Best times to post for an account about: "${input.slice(0, 400)}". Today is ${new Date().toDateString()}.`
+      );
+      return { outputs: splitOptions(text) };
+    }
+    case 'REEL_EDIT': {
+      const text = await openaiText(
+        env,
+        'You are a video editor. Answer with 3 short editing plans: cuts, music, text overlays, pacing. Three lines.',
+        `Plan 3 edits for a reel about: "${input.slice(0, 600)}"`
+      );
+      return { outputs: splitOptions(text) };
+    }
+    case 'SUBTITLES': {
+      const text = await openaiText(
+        env,
+        'You write burned-in subtitles. Answer with 3 plain-text subtitle scripts, punchy and short.',
+        `Write 3 subtitle scripts for this clip: "${input.slice(0, 600)}"`
+      );
+      return { outputs: splitOptions(text) };
+    }
+    case 'THUMBNAIL': {
+      const prompt = `Instagram cover image, bold, high contrast, no text: ${input.slice(0, 500)}`;
+      const url = await openaiImage(env, prompt);
+      return { outputs: [url] };
+    }
+    default:
+      throw new HttpError(400, 'unknown_tool', 'Unsupported AI tool');
+  }
+}
+
+async function aiGenerate(request, env, type) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  if (!env.OPENAI_API_KEY) {
+    throw new HttpError(503, 'ai_unconfigured', 'The AI Studio needs OPENAI_API_KEY on the server');
+  }
+  const jobId = `job_${crypto.randomUUID()}`;
+  const media = String(body.inputMediaUrl ?? '').trim().slice(0, 1000) || null;
+  await run(
+    env,
+    'INSERT INTO ai_jobs (id, user_id, type, status, progress, input_text, input_media_url, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    jobId,
+    user.id,
+    type,
+    'PROCESSING',
+    10,
+    String(body.inputText ?? '').slice(0, 2000) || null,
+    media,
+    now()
+  );
+  try {
+    const result = await runTextTool(env, type, body);
+    await run(
+      env,
+      "UPDATE ai_jobs SET status='DONE', progress=100, result_text=?, result_url=? WHERE id=?",
+      JSON.stringify(result.outputs ?? []),
+      result.outputs?.[0]?.startsWith?.('http') ? result.outputs[0] : null,
+      jobId
+    );
+    return json({ jobId, type, status: 'DONE', progress: 100, outputs: result.outputs ?? [] });
+  } catch (error) {
+    const message = error instanceof HttpError ? error.message : 'The AI tool failed';
+    await run(env, "UPDATE ai_jobs SET status='FAILED', error=? WHERE id=?", message.slice(0, 300), jobId);
+    throw error;
+  }
+}
+
+async function aiJob(request, env, params) {
+  const user = await requireUser(request, env);
+  const job = await one(env, 'SELECT * FROM ai_jobs WHERE id = ? AND user_id = ?', params.jobId, user.id);
+  if (!job) throw new HttpError(404, 'job_not_found', 'No such job');
+  return json({
+    id: job.id,
+    type: job.type,
+    status: job.status,
+    progress: Number(job.progress ?? 0),
+    outputs: parseJsonList(job.result_text),
+    resultUrl: job.result_url ?? null,
+    error: job.error ?? null,
+    createdAt: job.created_at,
+  });
+}
+
+function mapDraft(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    inputText: row.input_text ?? '',
+    inputMediaUrl: row.input_media_url ?? null,
+    outputs: parseJsonList(row.outputs),
+    selectedOutput: row.selected_output ?? null,
+    status: row.status,
+    createdAt: row.created_at,
+  };
+}
+
+async function listAiDrafts(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    'SELECT * FROM ai_drafts WHERE user_id = ? ORDER BY created_at DESC LIMIT 100',
+    user.id
+  );
+  return json({ drafts: rows.map(mapDraft) });
+}
+
+async function createAiDraft(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const type = String(body.type ?? '').toUpperCase();
+  if (!AI_DRAFT_TYPES.has(type)) throw new HttpError(400, 'invalid_type', 'Choose a valid AI tool');
+  const id = `draft_${crypto.randomUUID()}`;
+  const outputs = Array.isArray(body.outputs) ? body.outputs.slice(0, 5).map(String) : [];
+  await run(
+    env,
+    'INSERT INTO ai_drafts (id, user_id, type, input_text, input_media_url, outputs, selected_output, status, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    id,
+    user.id,
+    type,
+    String(body.inputText ?? '').slice(0, 4000) || null,
+    String(body.inputMediaUrl ?? '').slice(0, 1000) || null,
+    JSON.stringify(outputs),
+    body.selectedOutput ? String(body.selectedOutput).slice(0, 4000) : null,
+    body.status === 'PUBLISHED' ? 'PUBLISHED' : 'DRAFT',
+    now()
+  );
+  const row = await one(env, 'SELECT * FROM ai_drafts WHERE id = ?', id);
+  return json({ draft: mapDraft(row) });
+}
+
+async function deleteAiDraft(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(env, 'DELETE FROM ai_drafts WHERE id = ? AND user_id = ?', params.id, user.id);
+  return json({ ok: true });
+}
+
+async function createAiHost(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  if (!env.OPENAI_API_KEY) {
+    throw new HttpError(503, 'ai_unconfigured', 'The AI Studio needs OPENAI_API_KEY on the server');
+  }
+  const name = String(body.name ?? '').trim().slice(0, 60);
+  const personality = String(body.personality ?? '').trim().slice(0, 500);
+  if (!name || !personality) throw new HttpError(400, 'host_details_required', 'Add a name and a personality');
+  const avatarUrl = await openaiImage(
+    env,
+    `Friendly social media host avatar, studio portrait, ${personality.slice(0, 200)}, no text`
+  );
+  const existing = await one(env, 'SELECT id FROM ai_hosts WHERE user_id = ?', user.id);
+  if (existing) {
+    await run(
+      env,
+      'UPDATE ai_hosts SET name=?, avatar_url=?, personality=?, knowledge=? WHERE user_id=?',
+      name,
+      avatarUrl,
+      personality,
+      String(body.knowledge ?? '').slice(0, 1000) || null,
+      user.id
+    );
+  } else {
+    await run(
+      env,
+      'INSERT INTO ai_hosts (id, user_id, name, avatar_url, personality, knowledge, created_at) VALUES (?,?,?,?,?,?,?)',
+      `host_${crypto.randomUUID()}`,
+      user.id,
+      name,
+      avatarUrl,
+      personality,
+      String(body.knowledge ?? '').slice(0, 1000) || null,
+      now()
+    );
+  }
+  const row = await one(env, 'SELECT * FROM ai_hosts WHERE user_id = ?', user.id);
+  return json({ host: mapAiHost(row) });
+}
+
+function mapAiHost(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    avatarUrl: row.avatar_url,
+    personality: row.personality,
+    knowledge: row.knowledge ?? '',
+    isActive: Boolean(row.is_active),
+    totalLives: Number(row.total_lives ?? 0),
+    totalChats: Number(row.total_chats ?? 0),
+  };
+}
+
+async function getAiHost(request, env) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM ai_hosts WHERE user_id = ?', user.id);
+  return json({ host: mapAiHost(row) });
+}
+
+async function aiHostChat(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const message = String(body.message ?? '').trim();
+  if (!message) throw new HttpError(400, 'message_required', 'Write a message');
+  const host = await one(env, 'SELECT * FROM ai_hosts WHERE user_id = ?', user.id);
+  if (!host) throw new HttpError(404, 'host_not_found', 'Create your AI host first');
+  const reply = await openaiText(
+    env,
+    `You are ${host.name}, an AI co-host. Personality: ${host.personality}. Facts you may use: ${host.knowledge ?? 'none'}. Keep replies under 40 words. Never claim to be human.`,
+    message.slice(0, 500),
+    160
+  );
+  await run(env, 'UPDATE ai_hosts SET total_chats = total_chats + 1 WHERE user_id = ?', user.id);
+  return json({ reply });
+}
+
 const ROUTES = [
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
@@ -3604,6 +4162,27 @@ const ROUTES = [
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
   ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
   ['GET', /^\/api\/account\/status$/, accountStatus],
+  ['POST', /^\/api\/account\/deactivate$/, deactivateMyAccount],
+  ['POST', /^\/api\/account\/delete$/, deleteMyAccount],
+  ['POST', /^\/api\/account\/reactivate$/, reactivateMyAccount],
+  ['DELETE', /^\/api\/users\/me$/, deleteMyAccount],
+  ['POST', /^\/api\/users\/me\/deactivate$/, deactivateMyAccount],
+  ['POST', /^\/api\/data\/download$/, requestAccountDataDownload],
+  ['POST', /^\/api\/settings\/data-download$/, requestAccountDataDownload],
+  ['POST', /^\/api\/settings\/report$/, supportReport],
+  ['POST', /^\/api\/ai\/caption$/, (r, e) => aiGenerate(r, e, 'CAPTION')],
+  ['POST', /^\/api\/ai\/hashtags$/, (r, e) => aiGenerate(r, e, 'HASHTAGS')],
+  ['POST', /^\/api\/ai\/reel-edit$/, (r, e) => aiGenerate(r, e, 'REEL_EDIT')],
+  ['POST', /^\/api\/ai\/subtitles$/, (r, e) => aiGenerate(r, e, 'SUBTITLES')],
+  ['POST', /^\/api\/ai\/thumbnail$/, (r, e) => aiGenerate(r, e, 'THUMBNAIL')],
+  ['POST', /^\/api\/ai\/best-time$/, (r, e) => aiGenerate(r, e, 'BEST_TIME')],
+  ['GET', /^\/api\/ai\/drafts$/, listAiDrafts],
+  ['POST', /^\/api\/ai\/drafts$/, createAiDraft],
+  ['DELETE', /^\/api\/ai\/drafts\/(?<id>[^/]+)$/, deleteAiDraft],
+  ['GET', /^\/api\/ai\/jobs\/(?<jobId>[^/]+)$/, aiJob],
+  ['GET', /^\/api\/ai\/host$/, getAiHost],
+  ['POST', /^\/api\/ai\/host\/create$/, createAiHost],
+  ['POST', /^\/api\/ai\/host\/chat$/, aiHostChat],
   ['POST', /^\/api\/account\/appeals$/, submitAccountAppeal],
   ['GET', /^\/api\/moderation\/account-appeals$/, moderationAccountAppeals],
   ['GET', /^\/api\/moderation\/account-appeals\/(?<id>[^/]+)\/attachments\/(?<kind>front|back|evidence)$/, moderationAccountAppealAttachment],
@@ -3701,6 +4280,9 @@ const ROUTES = [
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/seen$/, markStorySeen],
   ['GET', /^\/api\/notifications$/, notifications],
   ['POST', /^\/api\/notifications\/read$/, markNotificationsRead],
+  ['PATCH', /^\/api\/notifications\/read-all$/, markNotificationsRead],
+  ['PATCH', /^\/api\/notifications\/(?<id>[^/]+)\/read$/, markOneNotificationRead],
+  ['DELETE', /^\/api\/notifications\/(?<id>[^/]+)$/, deleteNotification],
   ['GET', /^\/api\/threads$/, listThreads],
   ['POST', /^\/api\/threads$/, createThread],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, threadMessages],

@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS users (
   is_private INTEGER NOT NULL DEFAULT 0,
   phone TEXT,
   birthday TEXT,
+  -- Self-service lifecycle. A account with either timestamp is hidden.
+  deactivated_at TEXT,
+  deletion_requested_at TEXT,
+  deletion_reason TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -219,6 +223,68 @@ CREATE TABLE IF NOT EXISTS live_viewers (
 CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers (live_id, last_seen_at);
 
 CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS account_data_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_account_data_requests_user ON account_data_requests (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS support_reports (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  message TEXT NOT NULL,
+  has_screenshot INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_support_reports_status ON support_reports (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_drafts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  input_text TEXT,
+  input_media_url TEXT,
+  outputs TEXT NOT NULL DEFAULT '[]',
+  selected_output TEXT,
+  status TEXT NOT NULL DEFAULT 'DRAFT',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_drafts_user ON ai_drafts (user_id, type, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_jobs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'QUEUED',
+  progress INTEGER NOT NULL DEFAULT 0,
+  input_text TEXT,
+  input_media_url TEXT,
+  result_text TEXT,
+  result_url TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_jobs_user ON ai_jobs (user_id, status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS ai_hosts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  avatar_url TEXT,
+  voice_id TEXT,
+  personality TEXT NOT NULL,
+  knowledge TEXT,
+  is_active INTEGER NOT NULL DEFAULT 0,
+  total_lives INTEGER NOT NULL DEFAULT 0,
+  total_chats INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS push_tokens (
   user_id TEXT NOT NULL,
