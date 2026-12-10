@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { useTheme } from '@/lib/theme';
+import { useTheme, type ThemeColors } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { fetchCreatorInsights, type CreatorInsights } from '@/lib/api';
 
-function Metric({ label, value, theme }) {
+function Metric({ label, value, theme }: { label: string; value?: number; theme: ThemeColors }) {
   return <View style={[styles.metric, { backgroundColor: theme.surface, borderColor: theme.border }]}>
     <Text style={[styles.metricValue, { color: theme.text }]}>{Number(value ?? 0).toLocaleString()}</Text>
     <Text style={[styles.metricLabel, { color: theme.textMuted }]}>{label}</Text>
@@ -48,8 +48,8 @@ export default function CreatorStudioScreen() {
         </View>
       ) : <>
         <View style={styles.grid}>
-          <Metric label="Followers" value={m?.followers} theme={theme} />
-          <Metric label="Posts" value={m?.posts} theme={theme} />
+          <Metric label="Followers total" value={m?.followers} theme={theme} />
+          <Metric label="Posts total" value={m?.posts} theme={theme} />
           <Metric label="Likes received" value={m?.likes} theme={theme} />
           <Metric label="Comments received" value={m?.comments} theme={theme} />
           <Metric label="Live sessions" value={m?.live_sessions} theme={theme} />
