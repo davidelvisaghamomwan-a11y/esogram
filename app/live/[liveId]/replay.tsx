@@ -5,12 +5,10 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { fetchLiveReplay, type LiveReplay } from '@/lib/api';
-import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 
 export default function LiveReplayScreen() {
   const { liveId } = useLocalSearchParams<{ liveId: string }>();
-  const theme = useTheme();
   const layout = useLayout();
   const [replay, setReplay] = useState<LiveReplay | null>(null);
   const [loading, setLoading] = useState(true);
