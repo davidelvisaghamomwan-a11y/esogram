@@ -125,6 +125,19 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 
 -- Device tokens for future FCM delivery; no Firebase SDK is wired yet.
+CREATE TABLE IF NOT EXISTS live_sessions (
+  id TEXT PRIMARY KEY,
+  stream_uid TEXT NOT NULL UNIQUE,
+  owner_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  playback_hls TEXT,
+  playback_whep TEXT,
+  status TEXT NOT NULL DEFAULT 'created',
+  created_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_live_sessions_created ON live_sessions (created_at DESC);
+
 CREATE TABLE IF NOT EXISTS push_tokens (
   user_id TEXT NOT NULL,
   token TEXT NOT NULL,
