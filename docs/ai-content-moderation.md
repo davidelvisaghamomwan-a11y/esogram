@@ -28,6 +28,8 @@ The optional `SIGHTENGINE_MODELS` Worker variable defaults to `nudity-2.1`.
 - Image posts are scanned before the post row can appear in feeds.
 - Video posts are scanned using the full uploaded video, and their poster frame is scanned separately.
 - Story media is scanned before it is added to the story tray.
+- Cloudflare Stream live broadcasts are submitted to Sightengine's asynchronous HLS stream analyzer when the Worker first detects that the broadcast is connected. Callback tokens are random, stored hashed in D1, and checked before processing events.
+- A high-confidence explicit-content event in a live broadcast automatically ends the stream and creates an admin alert. Borderline detections are sent to the moderator inbox.
 - High-confidence sexual activity, sexual display, or erotica detections are blocked automatically.
 - Ambiguous or borderline results are held for moderator review.
 - Content in review or blocked state is excluded from feeds and its normal media URL returns 404.
@@ -37,7 +39,7 @@ The optional `SIGHTENGINE_MODELS` Worker variable defaults to `nudity-2.1`.
 
 ## Important boundaries
 
-The current integration covers post images, post videos/reels, their poster frames, and story media. It does not yet inspect live broadcasts, profile avatars, direct-message attachments, captions, or comments. Live broadcasts need a separate asynchronous stream-moderation callback integration.
+The current integration covers post images, post videos/reels, their poster frames, story media, and Cloudflare Stream live broadcasts. It does not yet inspect profile avatars, direct-message attachments, captions, or comments.
 
 This general nudity classifier is not a specialized child sexual exploitation detection or reporting system. Suspected child sexual exploitation must be handled through a restricted specialist safety and legal escalation workflow; do not treat this feature as sufficient for that purpose.
 
