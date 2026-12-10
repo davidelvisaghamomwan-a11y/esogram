@@ -115,7 +115,7 @@ export default function LiveScreen() {
   }, [refresh]);
 
   useEffect(() => {
-    if (!isWatching || !selected?.id) return undefined;
+    if ((!isWatching && !isBroadcasting) || !selected?.id) return undefined;
     let active = true;
     const loadComments = async () => {
       try {
@@ -127,18 +127,18 @@ export default function LiveScreen() {
     };
     loadComments();
     const commentsTimer = setInterval(loadComments, 3500);
-    const presenceTimer = setInterval(() => {
+    const presenceTimer = isWatching ? setInterval(() => {
       joinLiveSession(selected.id).then((result) => {
         if (active && mounted.current) setViewerCount(result.viewer_count);
       }).catch(() => {});
-    }, 15000);
+    }, 15000) : null;
     return () => {
       active = false;
       clearInterval(commentsTimer);
-      clearInterval(presenceTimer);
-      leaveLiveSession(selected.id).catch(() => {});
+      if (presenceTimer) clearInterval(presenceTimer);
+      if (isWatching) leaveLiveSession(selected.id).catch(() => {});
     };
-  }, [isWatching, selected?.id]);
+  }, [isWatching, isBroadcasting, selected?.id]);
 
   const submitComment = async () => {
     const text = commentText.trim();
