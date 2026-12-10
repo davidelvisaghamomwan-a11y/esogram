@@ -2353,6 +2353,29 @@ async function getLiveReplay(request, env, params) {
   return json({ replay: { id: replay.id, live_id: replay.live_id, title: replay.title, video_url: replay.video_url, thumbnail_url: replay.thumbnail_url, duration_seconds: replay.duration_seconds, created_at: replay.created_at, expires_at: replay.expires_at, comments: comments.map((comment) => ({ id: comment.id, username: comment.username, avatar_url: comment.avatar_key ? mediaUrl(request, comment.avatar_key) : null, text: comment.body, timestamp: Number(comment.timestamp_seconds ?? 0), created_at: comment.created_at, is_pinned: Boolean(comment.is_pinned) })) } });
 }
 
+async function creatorInsights(request, env) {
+  const user = await requireUser(request, env);
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const [followers, posts, likes, comments, live] = await Promise.all([
+    one(env, 'SELECT COUNT(*) AS count FROM follows WHERE following_id = ?', user.id),
+    one(env, 'SELECT COUNT(*) AS count FROM posts WHERE user_id = ? AND deleted_at IS NULL', user.id),
+    one(env, 'SELECT COUNT(*) AS count FROM likes l JOIN posts p ON p.id = l.post_id WHERE p.user_id = ? AND p.deleted_at IS NULL AND l.created_at >= ?', user.id, since),
+    one(env, 'SELECT COUNT(*) AS count FROM comments c JOIN posts p ON p.id = c.post_id WHERE p.user_id = ? AND p.deleted_at IS NULL AND c.deleted_at IS NULL AND c.created_at >= ?', user.id, since),
+    one(env, `SELECT COUNT(*) AS sessions, COALESCE(SUM(viewers_count),0) AS viewers,
+      COALESCE(SUM(gifts_count),0) AS gifts, COALESCE(SUM(gifts_coins),0) AS gift_coins
+      FROM live_history WHERE owner_id = ? AND created_at >= ?`, user.id, since),
+  ]);
+  const recentLives = await all(env, `SELECT id, title, duration_seconds, viewers_count, peak_viewers,
+    comments_count, gifts_count, gifts_coins, created_at
+    FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 5`, user.id);
+  return json({ period: '30d', since, metrics: {
+    followers: Number(followers?.count ?? 0), posts: Number(posts?.count ?? 0),
+    likes: Number(likes?.count ?? 0), comments: Number(comments?.count ?? 0),
+    live_sessions: Number(live?.sessions ?? 0), live_viewers: Number(live?.viewers ?? 0),
+    gifts: Number(live?.gifts ?? 0), gift_coins: Number(live?.gift_coins ?? 0),
+  }, recent_lives: recentLives });
+}
+
 async function getLiveHistory(request, env) {
   const user = await requireUser(request, env);
   const rows = await all(env, 'SELECT * FROM live_history WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100', user.id);
@@ -2558,6 +2581,7 @@ const ROUTES = [
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/report$/, reportLive],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/replay$/, getLiveReplay],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/replay$/, saveLiveReplay],
+  ['GET', /^\/api\/creator\/insights$/, creatorInsights],
   ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['GET', /^\/api\/music\/trending$/, musicTrending],
