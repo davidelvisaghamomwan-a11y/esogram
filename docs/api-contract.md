@@ -346,3 +346,51 @@ D1 stores the Cloudflare input UID, creator, title, HLS/WHEP playback URLs and l
 Broadcast uses Cloudflare Stream Live WebRTC (WHIP); playback uses WebRTC (WHEP) for low latency
 and HLS as a compatibility fallback. Native camera/microphone publishing requires a custom Expo
 development/production build with `react-native-webrtc`; it does not run inside Expo Go.
+
+
+## Live upgrade endpoints
+
+All Live endpoints require a Firebase ID token in the Authorization header. The Worker remains the authorization boundary; the client store is only a UI cache and never grants moderation or wallet permissions.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/api/live/:id/hearts` | Record one heart and return the total heart count. |
+| POST | `/api/live/:id/gifts` | Send a catalog gift only after an atomic wallet debit; returns `402 insufficient_coins` when the wallet has no verified balance. |
+| GET | `/api/live/:id/gifts/leaderboard` | Return the top gift senders and coin totals. |
+| POST | `/api/live/:id/moderation` | Host/moderator-only block, unblock, mute, unmute, moderator, pin, unpin and delete-comment actions. |
+| GET | `/api/live/:id/moderation/blocked` | Host/moderator-only blocked viewer list. |
+| POST | `/api/live/:id/invites` | Host invites an existing follower to join as a guest. |
+| GET | `/api/live/:id/invites` | Host or invited guest reads invitation status. |
+| POST | `/api/live/:id/invites/:inviteId` | Guest accepts/declines; host cancels; accepted guest leaves. |
+| POST | `/api/live/:id/report` | Submit a report reason for a live broadcast. |
+| GET | `/api/live/:id/replay` | Read a saved replay if the viewer may access the host's profile. |
+| POST | `/api/live/:id/replay` | Host saves the ready Cloudflare Stream recording as a replay; returns `409 replay_processing` until the recording is ready. |
+| GET | `/api/live/history` | Read the signed-in host's live history. |
+| DELETE | `/api/live/history/:id` | Delete the host's history entry and associated Cloudflare Stream replay asset. |
+
+Cloudflare Stream live inputs are created with automatic recording enabled. The Worker looks up
+recordings at `/live_inputs/:uid/videos`, selects a recording only when its state is `ready`,
+and stores its HLS manifest URL. A recording may take around 60 seconds to become ready; clients
+must retry after `409 replay_processing`.
+
+Wallet balances are not credited by a client-side mock or a public API. Coin purchases require
+verified Apple App Store / Google Play purchase receipts before any wallet credit endpoint can be
+enabled. Until that billing flow exists, gift sends correctly fail when no funded wallet exists.
+
+The current app URL scheme is `esogram://` (configured in `app.json`). Expo Router maps these
+paths automatically:
+
+- `esogram://live/:liveId`
+- `esogram://live/:liveId/gift`
+- `esogram://live/:liveId/gift/leaderboard`
+- `esogram://live/:liveId/moderation`
+- `esogram://live/:liveId/moderation/blocked`
+- `esogram://live/:liveId/invite`
+- `esogram://live/:liveId/invite/pending`
+- `esogram://live/:liveId/replay`
+- `esogram://live/history`
+- `esogram://live/history/:liveId`
+
+HTTPS App Links are not configured until the real Esogram public domain is supplied and its
+Android assetlinks / iOS apple-app-site-association files are hosted. Do not use the example
+`instaclone.app` domain for production.
