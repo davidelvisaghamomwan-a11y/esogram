@@ -114,7 +114,8 @@ async function fulfillAdvertiserPayment(env,session) {
   }
   await env.DB.batch([
     env.DB.prepare("UPDATE advertiser_payments SET status='paid',stripe_payment_intent=?,paid_at=? WHERE stripe_session_id=? AND status='pending'").bind(typeof session.payment_intent==='string'?session.payment_intent:null,new Date().toISOString(),session.id),
-    env.DB.prepare("UPDATE ads SET updated_at=? WHERE id=? AND advertiser_id=?").bind(new Date().toISOString(),adId,userId)
+    env.DB.prepare("UPDATE ads SET updated_at=? WHERE id=? AND advertiser_id=?").bind(new Date().toISOString(),adId,userId),
+    env.DB.prepare("UPDATE boosts SET stripe_payment_id=? WHERE ad_id=? AND user_id=?").bind(typeof session.payment_intent==='string'?session.payment_intent:null,adId,userId)
   ]);
 }
 
