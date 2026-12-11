@@ -7,58 +7,27 @@
  *   Log in to an existing account -> /login
  *   Create a new account          -> /signup
  *
- * After either one, `accountStore.addAccount` puts the account in the list and
- * makes it active, so the feed and profile change at once.
- *
- * This build has no live second sign-up, so the demo accounts below use the
- * same action with a seeded profile. The five-account limit is enforced by the
- * store, not by the screen.
+ * The five-account limit is enforced by the store, not by the screen.
  */
 import { StyleSheet, Text, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
-import { MAX_ACCOUNTS, SEED_ACCOUNTS } from '@/lib/mockAccount';
+import { MAX_ACCOUNTS } from '@/lib/mockAccount';
 import { useAccountStore } from '@/store/accountStore';
 import {
   SectionHeader,
   SettingsButton,
   SettingsGroup,
-  SettingsInlineButton,
   SettingsNote,
   SettingsRow,
   SettingsScreen,
 } from '@/components/settings/ui';
-import { Notice, useNotice } from '@/components/profile/ui';
-import { go, goReplace } from '@/utils/navigation';
+import { go } from '@/utils/navigation';
 
 export default function AddAccountScreen() {
   const palette = useSettingsPalette();
   const accounts = useAccountStore((state) => state.accounts);
-  const addAccount = useAccountStore((state) => state.addAccount);
-  const { notice, show } = useNotice();
 
   const full = accounts.length >= MAX_ACCOUNTS;
-  const candidates = SEED_ACCOUNTS.filter(
-    (seed) => !accounts.some((account) => account.username === seed.username)
-  );
-
-  const add = async (username: string) => {
-    const seed = SEED_ACCOUNTS.find((item) => item.username === username);
-    if (!seed) return;
-    const ok = await addAccount({
-      username: seed.username,
-      name: seed.name,
-      avatar: seed.avatar,
-      email: seed.email,
-      phone: seed.phone,
-      birthday: seed.birthday,
-    });
-    if (!ok) {
-      show(full ? `You can add ${MAX_ACCOUNTS} accounts.` : 'That account is already on this device.');
-      return;
-    }
-    show(`@${seed.username} added`);
-    goReplace(`/profile/${seed.username}`);
-  };
 
   return (
     <SettingsScreen title="Add account" subtitle={`${accounts.length} of ${MAX_ACCOUNTS}`}>
@@ -86,30 +55,6 @@ export default function AddAccountScreen() {
         />
       </SettingsGroup>
 
-      <SectionHeader title="Add a demo account" />
-      <SettingsGroup footer="No password is needed for these. They use the profiles already in this build.">
-        {candidates.length === 0 ? (
-          <SettingsRow title="Every demo account is already added" showChevron={false} />
-        ) : (
-          candidates.map((seed) => (
-            <SettingsRow
-              key={seed.username}
-              title={`@${seed.username}`}
-              subtitle={seed.name}
-              icon="person-circle-outline"
-              showChevron={false}
-              right={
-                <SettingsInlineButton
-                  label={full ? 'Full' : 'Add'}
-                  onPress={() => void add(seed.username)}
-                  accessibilityLabel={`Add ${seed.username}`}
-                />
-              }
-            />
-          ))
-        )}
-      </SettingsGroup>
-
       <View style={styles.actions}>
         <SettingsButton label="Switch account" variant="secondary" onPress={() => go('/settings/account/switch')} />
         <SettingsButton label="Back to settings" variant="secondary" onPress={() => go('/settings/account')} />
@@ -119,7 +64,6 @@ export default function AddAccountScreen() {
         text={`Up to ${MAX_ACCOUNTS} accounts stay signed in on one device. Each token is kept in expo-secure-store.`}
         icon="key-outline"
       />
-      <Notice message={notice} />
     </SettingsScreen>
   );
 }
