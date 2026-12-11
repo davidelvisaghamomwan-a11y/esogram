@@ -6,11 +6,12 @@
  * or a read state shows on every screen at once because they all read this
  * store.
  *
- * The app works with no server, so sending is optimistic: a message is added
- * with `sending`, then the local transport marks it `sent` and `delivered`.
+ * Text goes to the Worker, so the answer decides the bubble state: `sent` when
+ * the Worker keeps it, `failed` when it rejects it. A failed bubble stays on
+ * the device and offers Retry. Media still uses the local timers, because the
+ * upload step does not exist yet.
  * When `EXPO_PUBLIC_DM_SOCKET_URL` is set, Socket.io events (`message:new`,
- * `message:read`, `typing`) do the same work through `lib/dm/realtime.ts`; the
- * timers below then only cover the sender's own copy.
+ * `message:read`, `typing`) do the same work through `lib/dm/realtime.ts`.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
@@ -315,10 +316,6 @@ export const useDmStore = create<DmState>()((set, get) => ({
       status: 'sending',
       createdAt: nowIso(),
     };
-    // The Worker keeps the text. A thread that exists only on the device has
-    // no server row, and the call quietly does nothing.
-    if (message.text) void postThreadMessage(threadId, message.text);
-
     set((state) => ({
       messages: { ...state.messages, [threadId]: [...(state.messages[threadId] ?? []), message] },
       threads: state.threads.map((item) =>
@@ -339,8 +336,24 @@ export const useDmStore = create<DmState>()((set, get) => ({
           },
         }));
       }, ms);
-    timer(400, 'sent');
-    timer(1000, 'delivered');
+    const settle = (status: DmMessage['status']) =>
+      set((state) => ({
+        messages: {
+          ...state.messages,
+          [threadId]: (state.messages[threadId] ?? []).map((item) =>
+            item.id === id ? { ...item, status } : item
+          ),
+        },
+      }));
+
+    // Text goes to the Worker. A rejected message says so and stays on the
+    // device, so the screen can offer Retry.
+    if (message.text) {
+      void postThreadMessage(threadId, message.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+    } else {
+      timer(400, 'sent');
+      timer(1000, 'delivered');
+    }
     if (!HAS_SOCKET && thread.kind === 'direct') {
       // Demo only: the other person "reads" the message a moment later.
       timer(2800, 'seen');
@@ -429,17 +442,21 @@ export const useDmStore = create<DmState>()((set, get) => ({
         ),
       },
     }));
-    const timer = (ms: number, status: DmMessage['status']) =>
-      setTimeout(() => {
-        set((state) => ({
-          messages: {
-            ...state.messages,
-            [threadId]: (state.messages[threadId] ?? []).map((item) =>
-              item.id === messageId ? { ...item, status } : item
-            ),
-          },
-        }));
-      }, ms);
+    const settle = (status: DmMessage['status']) =>
+      set((state) => ({
+        messages: {
+          ...state.messages,
+          [threadId]: (state.messages[threadId] ?? []).map((item) =>
+            item.id === messageId ? { ...item, status } : item
+          ),
+        },
+      }));
+    // A retry sends the same text again; the answer decides the bubble state.
+    if (target.text) {
+      void postThreadMessage(threadId, target.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+      return;
+    }
+    const timer = (ms: number, status: DmMessage['status']) => setTimeout(() => settle(status), ms);
     timer(400, 'sent');
     timer(1000, 'delivered');
   },
