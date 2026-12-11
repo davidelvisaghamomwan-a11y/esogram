@@ -31,7 +31,7 @@ import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { loadHomeFeed } from '@/lib/feed';
 import { deletePost } from '@/lib/api';
-import { useFeedStore } from '@/store/feedStore';
+import { removePostEverywhere } from '@/lib/postRemoval';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
@@ -262,10 +262,7 @@ export default function PostDetailScreen() {
             show('Could not delete the post. Try again.');
             return;
           }
-          useFeedStore.getState().removePost(post.id);
-          useProfileStore.setState((state) => ({
-            posts: state.posts.filter((item) => item.id !== post.id),
-          }));
+          removePostEverywhere(post.id);
           show('Post deleted');
           goBack('/profile');
         },

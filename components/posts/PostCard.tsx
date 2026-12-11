@@ -6,6 +6,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { deletePost as deletePostRemote } from '@/lib/api';
+import { removePostEverywhere } from '@/lib/postRemoval';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
@@ -91,7 +92,6 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const toggleSave = useFeedStore((state) => state.toggleSave);
   const toggleCommentLike = useFeedStore((state) => state.toggleCommentLike);
   const hidePost = useFeedStore((state) => state.hidePost);
-  const removePost = useFeedStore((state) => state.removePost);
   const showToast = useFeedStore((state) => state.showToast);
   const rememberPost = useFeedVideoStore((state) => state.rememberPost);
   const rememberPhotoPosts = useFeedPhotoStore((state) => state.rememberPosts);
@@ -229,10 +229,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
             showToast('Could not delete the post. Try again.');
             return;
           }
-          removePost(post.id);
-          useProfileStore.setState((state) => ({
-            posts: state.posts.filter((item) => item.id !== post.id),
-          }));
+          removePostEverywhere(post.id);
           showToast('Post deleted');
         },
       },

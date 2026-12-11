@@ -54,6 +54,8 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { removePostEverywhere } from '@/lib/postRemoval';
+import { useFeedStore } from '@/store/feedStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
 
@@ -73,6 +75,9 @@ const Home = () => {
 
   const [posts, setPosts] = useState([]);
   const [stories, setStories] = useState([]);
+  // A post deleted on another screen (its own page, the profile grid) adds its
+  // id to this list, and the feed drops it without a reload.
+  const hiddenPostIds = useFeedStore((state) => state.hiddenIds);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   // Blocked accounts never appear in the feed. The list is live, so a block
@@ -333,6 +338,14 @@ const Home = () => {
     });
   }, [posts, visibleId]);
 
+  useEffect(() => {
+    if (!hiddenPostIds.length) return;
+    setPosts((current) => {
+      const next = current.filter((item) => !hiddenPostIds.includes(item.id));
+      return next.length === current.length ? current : next;
+    });
+  }, [hiddenPostIds]);
+
   // Deleting is a soft delete on the Worker: the post leaves the feed and the
   // profile grid, and its row stays in the account archive.
   const handleDeletePost = useCallback(
@@ -347,6 +360,8 @@ const Home = () => {
             setPosts((current) => current.filter((item) => item.id !== post.id));
             try {
               await deletePost(post.id);
+              // The profile grid and the saved list keep their own copy.
+              removePostEverywhere(post.id);
               showNote(t.home.deleted);
             } catch {
               setPosts(snapshot);
