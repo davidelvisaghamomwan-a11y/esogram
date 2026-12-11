@@ -26,6 +26,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import {
@@ -86,6 +87,12 @@ export function CommentSheet({
     hideOffensive: globalHideOffensive,
     filterReported: true,
   };
+
+  // Android draws edge to edge, so the window does not move for the keyboard
+  // and the keys cover the field. Lift the sheet by the keyboard height.
+  // iOS already gets padding from KeyboardAvoidingView.
+  const keyboard = useKeyboardHeight();
+  const lift = Platform.OS === 'ios' ? 0 : keyboard;
 
   const { notice, show } = useNotice();
   const [sort, setSort] = useState<CommentSort>('top');
@@ -217,7 +224,7 @@ export function CommentSheet({
         {
           backgroundColor: theme.background,
           borderColor: theme.border,
-          paddingBottom: inline ? 0 : Math.max(insets.bottom, 8),
+          paddingBottom: (inline ? 0 : Math.max(insets.bottom, 8)) + lift,
         },
       ]}>
       <View style={styles.handleWrap}>

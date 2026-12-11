@@ -22,6 +22,7 @@ import { CommentRow } from '@/components/comments/CommentRow';
 import { CommentText } from '@/components/comments/CommentText';
 import { CommentComposer } from '@/components/comments/CommentComposer';
 import { Notice, useNotice } from '@/components/profile/ui';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { go, goBack } from '@/utils/navigation';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
@@ -41,6 +42,9 @@ export default function CommentRepliesScreen() {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const { notice, show } = useNotice();
+  // Android does not shrink the window for the keyboard, so the field needs
+  // this padding or the keys cover it.
+  const keyboard = useKeyboardHeight();
 
   const [draft, setDraft] = useState('');
   const parent = commentById(comments, commentId);
@@ -174,13 +178,15 @@ export default function CommentRepliesScreen() {
         )}
       />
 
-      <CommentComposer
-        draft={draft}
-        onChange={setDraft}
-        onSend={send}
-        replyTo={parent.username}
-        onCancelReply={() => goBack(`/post/${postId}/comments`)}
-      />
+      <View style={{ paddingBottom: keyboard }}>
+        <CommentComposer
+          draft={draft}
+          onChange={setDraft}
+          onSend={send}
+          replyTo={parent.username}
+          onCancelReply={() => goBack(`/post/${postId}/comments`)}
+        />
+      </View>
       <Notice message={notice} />
     </SafeAreaView>
   );
