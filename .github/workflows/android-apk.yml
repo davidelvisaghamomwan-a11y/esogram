@@ -138,7 +138,7 @@ jobs:
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" > /tmp/esogram-google-cert.txt
           ACTUAL_SHA1=$(sed -nE 's/.*(Signer #1|V[0-9]+ Signer): certificate SHA-1 digest: ([[:xdigit:]:]+).*/\2/p' /tmp/esogram-google-cert.txt | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ':')
-          EXPECTED_SHA1S=$(node -e "const c=require('./../google-services.json'); const x=c.client?.find(v=>v.client_info?.android_client_info?.package_name==='com.esogram.app'); const a=(x?.oauth_client||[]).filter(v=>v.client_type===1 && v.android_info?.package_name==='com.esogram.app').map(v=>String(v.android_info.certificate_hash||'').toLowerCase().replace(/:/g,'')).filter(Boolean); if(!a.length) process.exit(2); process.stdout.write(a.join('\\n'))")
+          EXPECTED_SHA1S=$(node -e "const c=require('./../google-services.json'); const x=c.client?.find(v=>v.client_info?.android_client_info?.package_name==='com.esogram.app'); const a=(x?.oauth_client||[]).filter(v=>v.client_type===1 && v.android_info?.package_name==='com.esogram.app').map(v=>String(v.android_info.certificate_hash||'').toLowerCase().replace(/:/g,'')).filter(Boolean); if(!a.length) process.exit(2); process.stdout.write(a.join(String.fromCharCode(10)))")
           if [ -z "$ACTUAL_SHA1" ] || [ -z "$EXPECTED_SHA1S" ]; then
             echo "::error::Could not determine the APK signing SHA-1 or any Firebase Android OAuth certificate SHA-1."
             cat /tmp/esogram-google-cert.txt
