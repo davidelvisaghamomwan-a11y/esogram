@@ -13,12 +13,13 @@ import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import type { MediaSource } from '@/lib/feed';
+import { toImageSource, type MediaSource } from '@/lib/feed';
 
 /** expo-image takes a string or `{ uri }`; our media can be either. */
 function sourceOf(media: MediaSource) {
-  if (typeof media === 'number') return media;
-  return typeof media === 'string' ? media : { uri: media.uri };
+  // Keep the Firebase bearer header attached to protected Worker/R2 media.
+  // Dropping it here made private-account photos fail with HTTP 404.
+  return toImageSource(media);
 }
 
 export function FeedPhoto({
