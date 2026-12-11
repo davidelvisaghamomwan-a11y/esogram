@@ -140,7 +140,7 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" > /tmp/esogram-google-cert.txt
-          ACTUAL_SHA1=$(sed -n 's/.*Signer #1 certificate SHA-1 digest: //p' /tmp/esogram-google-cert.txt | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ':')
+          ACTUAL_SHA1=$(sed -nE 's/.*(Signer #1|V[0-9]+ Signer): certificate SHA-1 digest: ([[:xdigit:]:]+).*/\\2/p' /tmp/esogram-google-cert.txt | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ':')
           EXPECTED_SHA1=$(node -e "const c=require('./../google-services.json'); const x=c.client?.find(v=>v.client_info?.android_client_info?.package_name==='com.esogram.app'); const a=x?.oauth_client?.find(v=>v.client_type===1 && v.android_info?.package_name==='com.esogram.app'); if(!a?.android_info?.certificate_hash) process.exit(2); process.stdout.write(a.android_info.certificate_hash.toLowerCase().replace(/:/g,''))")
           if [ -z "$ACTUAL_SHA1" ] || [ -z "$EXPECTED_SHA1" ]; then
             echo "::error::Could not determine the APK signing SHA-1 or Firebase Android OAuth certificate SHA-1."
