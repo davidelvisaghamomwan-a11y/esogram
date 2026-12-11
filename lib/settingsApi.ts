@@ -7,6 +7,7 @@
  * docs/api-contract.md → "Settings".
  */
 import { ApiError, apiRequest } from '@/lib/api';
+import type { SettingsDevice } from '@/lib/settingsData';
 
 export type RemoteResult =
   | { ok: true }
@@ -205,6 +206,25 @@ export async function listTwoFactorDevices(): Promise<TwoFactorDevice[]> {
 /** DELETE /api/settings/two-factor/devices/:id */
 export function removeTwoFactorDeviceRemote(id: string): Promise<RemoteResult> {
   return send(`/api/settings/two-factor/devices/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+/** Load real active and revoked Firebase-authenticated device sessions from D1. */
+export async function fetchLoginSessions(): Promise<SettingsDevice[]> {
+  const data = await apiRequest<{ sessions: Array<{
+    id: string; name: string; platform: string; client: string; meta: string;
+    location: string; ip: string; last_active_at: string; current: boolean; revoked: boolean;
+  }> }>('/api/settings/sessions');
+  return (data.sessions ?? []).map((session) => ({
+    id: session.id,
+    name: session.name,
+    platform: session.platform === 'laptop' ? 'laptop' : session.platform === 'tablet' ? 'tablet' : 'phone',
+    client: session.client,
+    meta: session.meta,
+    location: session.location,
+    ip: session.ip,
+    lastActive: session.current ? 'Active now' : new Date(session.last_active_at).toLocaleString(),
+    current: session.current,
+  }));
 }
 
 /** DELETE /api/settings/sessions/:id */
