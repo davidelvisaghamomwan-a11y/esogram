@@ -242,6 +242,21 @@ export async function signInWithFacebookAccessToken(
       throw err;
     }
   } catch (err) {
+    const firebaseCode = (err as { code?: string })?.code ?? '';
+    if (firebaseCode === 'auth/operation-not-allowed') {
+      throw new ApiError(
+        'Facebook sign-in is disabled in Firebase Authentication. In Firebase Console, open Authentication → Sign-in method → Facebook, enable it, and save the Meta App ID and App Secret.',
+        503,
+        'facebook_provider_disabled'
+      );
+    }
+    if (firebaseCode === 'auth/invalid-credential' || firebaseCode === 'auth/invalid-oauth-client-id') {
+      throw new ApiError(
+        'Firebase rejected the Facebook credential. Check that the Meta App ID and App Secret saved in Firebase Authentication match the Esogram Meta app.',
+        401,
+        'facebook_credential_invalid'
+      );
+    }
     throw firebaseError(err);
   }
 }
