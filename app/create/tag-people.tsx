@@ -12,6 +12,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { fetchSearchSuggestions, searchAll } from '@/lib/api';
 import {
   Animated,
   Image,
@@ -27,14 +28,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { clampTagPoint, TAG_COPY, type Tag } from '@/lib/mockTags';
 import { useCreateStore, type CreateTag } from '@/store/createStore';
-import { useProfileStore } from '@/store/profileStore';
 import { CreateHeader } from '@/components/create/ui';
 import { ListRow, PrimaryButton, Sheet } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
 
+/** One row in the picker. Only real accounts from the server reach this list. */
+type Person = { username: string; displayName: string; avatar: string | null };
+
 export default function TagPeopleScreen() {
   const theme = useTheme();
-  const users = useProfileStore((state) => state.users);
   const media = useCreateStore((state) => state.media);
   const activeIndex = useCreateStore((state) => state.activeIndex);
   const tags = useCreateStore((state) => state.tags);
@@ -42,26 +44,60 @@ export default function TagPeopleScreen() {
   const moveTag = useCreateStore((state) => state.moveTag);
   const removeTag = useCreateStore((state) => state.removeTag);
 
+  const canvasRef = useRef<View>(null);
   const [size, setSize] = useState({ width: 1, height: 1 });
   const [pending, setPending] = useState<{ x: number; y: number } | null>(null);
   const [search, setSearch] = useState('');
   const [activeTag, setActiveTag] = useState<CreateTag | null>(null);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [loading, setLoading] = useState(false);
 
   const current = media[activeIndex];
   const image = current?.uri;
 
-  const results = useMemo(() => {
-    const needle = search.trim().toLowerCase().replace(/^@/, '');
-    return Object.values(users)
-      .filter(
-        (user) =>
-          !tags.some((tag) => tag.username === user.username) &&
-          (!needle ||
-            user.username.toLowerCase().includes(needle) ||
-            user.displayName.toLowerCase().includes(needle))
-      )
-      .slice(0, 20);
-  }, [search, tags, users]);
+  // Only real accounts are listed. Before typing, the sheet shows suggestions
+  // from the server; after typing it shows the search result.
+  useEffect(() => {
+    let alive = true;
+    const value = search.trim();
+    setLoading(true);
+    const timer = setTimeout(() => {
+      const request = value
+        ? searchAll(value).then((result) => result.users)
+        : fetchSearchSuggestions().then((result) => result.users);
+      request
+        .then((list) => {
+          if (!alive) return;
+          setPeople(
+            list.map((user) => ({
+              username: user.username,
+              displayName: user.displayName,
+              avatar:
+                typeof user.avatar === 'string'
+                  ? user.avatar
+                  : typeof user.avatar === 'object' && user.avatar
+                    ? user.avatar.uri
+                    : null,
+            }))
+          );
+        })
+        .catch(() => {
+          if (alive) setPeople([]);
+        })
+        .finally(() => {
+          if (alive) setLoading(false);
+        });
+    }, value ? 350 : 0);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [search]);
+
+  const results = useMemo(
+    () => people.filter((user) => !tags.some((tag) => tag.username === user.username)).slice(0, 20),
+    [people, tags]
+  );
 
   const close = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -101,15 +137,20 @@ export default function TagPeopleScreen() {
       <View style={styles.body}>
         <Text style={styles.hint}>{TAG_COPY.instruction}</Text>
         <View
+          ref={canvasRef}
           style={styles.canvas}
           onLayout={(event) => setSize(event.nativeEvent.layout)}>
           <Pressable
             onPress={(event) => {
-              const { locationX, locationY } = event.nativeEvent;
-              const point = clampTagPoint(locationX / size.width, locationY / size.height);
-              setPending(point);
-              setSearch('');
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              // Measure the photo on screen: locationX/Y point at the tapped
+              // element, which can be a smaller child.
+              const { pageX, pageY } = event.nativeEvent;
+              canvasRef.current?.measureInWindow((left, top, w, h) => {
+                const point = clampTagPoint((pageX - left) / (w || 1), (pageY - top) / (h || 1));
+                setPending(point);
+                setSearch('');
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              });
             }}
             style={StyleSheet.absoluteFill}>
             {current.type === 'image' ? (
@@ -122,18 +163,20 @@ export default function TagPeopleScreen() {
             )}
 
             {pending ? <PendingPin x={pending.x} y={pending.y} width={size.width} height={size.height} /> : null}
-
-            {tags.map((tag) => (
-              <TagPin
-                key={tag.id}
-                tag={tag}
-                width={size.width}
-                height={size.height}
-                onOpen={() => setActiveTag(tag)}
-                onMove={(x, y) => moveTag(tag.id, x, y)}
-              />
-            ))}
           </Pressable>
+
+          {/* The chips sit on top of the tap layer. A chip inside the Pressable
+              loses the finger to it, so it could not be dragged. */}
+          {tags.map((tag) => (
+            <TagPin
+              key={tag.id}
+              tag={tag}
+              width={size.width}
+              height={size.height}
+              onOpen={() => setActiveTag(tag)}
+              onMove={(x, y) => moveTag(tag.id, x, y)}
+            />
+          ))}
         </View>
         <Text style={styles.count}>
           {tags.length ? `${tags.length} ${tags.length === 1 ? 'person' : 'people'} tagged` : 'No one tagged yet'}
@@ -165,7 +208,13 @@ export default function TagPeopleScreen() {
         <ScrollView style={styles.results} keyboardShouldPersistTaps="handled">
           {results.map((user) => (
             <View key={user.username} style={styles.resultRow}>
-              <Image source={{ uri: user.avatar }} style={styles.avatar} />
+              {user.avatar ? (
+                <Image source={{ uri: user.avatar }} style={styles.avatar} />
+              ) : (
+                <View style={[styles.avatar, styles.avatarEmpty]}>
+                  <Ionicons name="person" size={20} color="#8E8E8E" />
+                </View>
+              )}
               <View style={styles.resultText}>
                 <Text style={styles.resultUser} numberOfLines={1}>
                   {user.username}
@@ -194,7 +243,9 @@ export default function TagPeopleScreen() {
             </View>
           ))}
           {results.length === 0 ? (
-            <Text style={styles.noResults}>No people found for “{search}”.</Text>
+            <Text style={styles.noResults}>
+              {loading ? 'Searching…' : search.trim() ? `No people found for “${search}”.` : 'No other accounts yet.'}
+            </Text>
           ) : null}
         </ScrollView>
         <Text style={styles.note}>{TAG_COPY.notify}</Text>
@@ -269,46 +320,44 @@ function TagPin({
 }) {
   const start = useRef({ x: 0, y: 0 });
   const moved = useRef(false);
-  const scale = useRef(new Animated.Value(0.4)).current;
+  // Latest props for the gesture callbacks, so the responder is made once and a
+  // re-render in the middle of a drag cannot drop the finger.
+  const latest = useRef({ tag, width, height, onOpen, onMove });
+  latest.current = { tag, width, height, onOpen, onMove };
 
-  useEffect(() => {
-    Animated.spring(scale, { toValue: 1, friction: 4, tension: 150, useNativeDriver: true }).start();
-  }, [scale]);
-
-  const responder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          moved.current = false;
-          start.current = { x: tag.x, y: tag.y };
-        },
-        onPanResponderMove: (_, gesture) => {
-          if (Math.abs(gesture.dx) + Math.abs(gesture.dy) > 4) moved.current = true;
-          onMove(
-            Math.max(0, Math.min(1, start.current.x + gesture.dx / width)),
-            Math.max(0, Math.min(1, start.current.y + gesture.dy / height))
-          );
-        },
-        onPanResponderRelease: () => {
-          if (!moved.current) onOpen();
-        },
-      }),
-    [height, onMove, onOpen, tag.x, tag.y, width]
-  );
+  const responder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => {
+        moved.current = false;
+        start.current = { x: latest.current.tag.x, y: latest.current.tag.y };
+      },
+      onPanResponderMove: (_, gesture) => {
+        if (Math.abs(gesture.dx) + Math.abs(gesture.dy) > 4) moved.current = true;
+        const { width: w, height: h, onMove: move } = latest.current;
+        const x = Math.max(0, Math.min(1, start.current.x + gesture.dx / w));
+        const y = Math.max(0, Math.min(1, start.current.y + gesture.dy / h));
+        move(x, y);
+      },
+      onPanResponderRelease: () => {
+        if (!moved.current) latest.current.onOpen();
+      },
+      onPanResponderTerminate: () => {},
+    })
+  ).current;
 
   return (
-    <Animated.View
-      style={[
-        styles.pin,
-        { left: tag.x * width, top: tag.y * height, transform: [{ translateX: -12 }, { translateY: -12 }, { scale }] },
-      ]}
+    <View
+      style={[styles.pin, { left: tag.x * width - 14, top: tag.y * height - 14 }]}
+      accessibilityRole="button"
+      accessibilityLabel={`Tag ${tag.username}. Move with one finger, tap for actions.`}
       {...responder.panHandlers}>
       <Ionicons name="person" size={11} color="#FFFFFF" />
       <Text style={styles.pinText} numberOfLines={1}>
         {tag.username}
       </Text>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -360,6 +409,7 @@ const styles = StyleSheet.create({
   results: { maxHeight: 300 },
   resultRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
   avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#EFEFEF' },
+  avatarEmpty: { alignItems: 'center', justifyContent: 'center' },
   resultText: { flex: 1 },
   resultUser: { fontSize: 14, fontWeight: '700', color: '#111111' },
   resultName: { fontSize: 13, color: '#737373', marginTop: 1 },
