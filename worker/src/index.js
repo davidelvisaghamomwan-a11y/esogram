@@ -20,7 +20,7 @@ const JSON_CT = 'application/json; charset=utf-8';
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-  'access-control-allow-headers': 'content-type,authorization,range',
+  'access-control-allow-headers': 'content-type,authorization,range,x-esogram-session,x-2fa-device',
   'access-control-expose-headers': 'accept-ranges,content-length,content-range,etag',
   'access-control-max-age': '86400',
 };
