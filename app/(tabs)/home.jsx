@@ -484,6 +484,7 @@ const Home = () => {
     });
     // Keep the server's newest-first order stable. Randomizing here made
     // posts jump around whenever likes, saves or other state changed.
+    return shown;
   }, [
     posts,
     hiddenPostIds,
