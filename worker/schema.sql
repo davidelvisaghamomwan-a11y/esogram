@@ -708,3 +708,39 @@ CREATE TABLE IF NOT EXISTS boosts (
 );
 CREATE INDEX IF NOT EXISTS idx_boosts_target_status ON boosts(target_id,status);
 CREATE INDEX IF NOT EXISTS idx_boosts_owner_created ON boosts(user_id,created_at DESC);
+
+-- GIPHY: cache of trending/search (ten minutes) and the per-account lists.
+CREATE TABLE IF NOT EXISTS giphy_cache (
+  cache_key TEXT PRIMARY KEY,
+  payload_json TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_giphy_cache_expiry ON giphy_cache(expires_at);
+
+CREATE TABLE IF NOT EXISTS giphy_favorites (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  gif_id TEXT NOT NULL,
+  gif_url TEXT NOT NULL,
+  gif_mp4 TEXT,
+  preview_url TEXT,
+  title TEXT,
+  is_sticker INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(user_id, gif_id)
+);
+CREATE INDEX IF NOT EXISTS idx_giphy_favorites_user ON giphy_favorites(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS giphy_recents (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  gif_id TEXT NOT NULL,
+  gif_url TEXT NOT NULL,
+  gif_mp4 TEXT,
+  preview_url TEXT,
+  title TEXT,
+  is_sticker INTEGER NOT NULL DEFAULT 0,
+  used_at TEXT NOT NULL,
+  UNIQUE(user_id, gif_id)
+);
+CREATE INDEX IF NOT EXISTS idx_giphy_recents_user ON giphy_recents(user_id, used_at DESC);

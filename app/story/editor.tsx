@@ -32,6 +32,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
 import { StoryMedia } from '@/components/story/StoryMedia';
+import { GifSticker } from '@/components/giphy/GifSticker';
+import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { gifPreview, type GiphyGif } from '@/lib/giphy';
 import { STORY } from '@/lib/storyTheme';
 import {
   STICKER_LABELS,
@@ -188,6 +191,9 @@ export default function StoryEditorScreen() {
   const [configType, setConfigType] = useState<ConfigType>(null);
   const showLocationSticker = useLocationStore((state) => state.showInStory);
   const [config, setConfig] = useState<StickerDefaults>(DEFAULTS.poll);
+  // GIPHY: the sheet, and which GIF sticker on the canvas has its handles.
+  const [gifSheet, setGifSheet] = useState(false);
+  const [selectedGifId, setSelectedGifId] = useState<string | null>(null);
 
   const strokeRef = useRef<{ x: number; y: number }[]>([]);
 
@@ -238,8 +244,36 @@ export default function StoryEditorScreen() {
   };
 
   const openSticker = (type: ConfigType) => {
+    // A GIF is not an emoji tile: the picker brings a real GIPHY loop.
+    if (type === 'gif') {
+      setGifSheet(true);
+      return;
+    }
     setConfigType(type);
     if (type) setConfig(DEFAULTS[type]);
+  };
+
+  const addGifSticker = (gif: GiphyGif) => {
+    const width = Number(gif.images.fixed_width.width) || 0;
+    const height = Number(gif.images.fixed_width.height) || 0;
+    setStickers((list) => [
+      ...list,
+      {
+        id: newId('gif'),
+        type: 'gif',
+        x: 0.5,
+        y: 0.5,
+        emoji: '',
+        label: gif.title || 'GIF',
+        url: gifPreview(gif),
+        gifId: gif.id,
+        scale: 1,
+        rotation: 0,
+        aspect: width > 0 && height > 0 ? width / height : 1.2,
+      },
+    ]);
+    setGifSheet(false);
+    flash('GIF added');
   };
 
   const addConfiguredSticker = () => {
@@ -534,17 +568,64 @@ export default function StoryEditorScreen() {
       ))}
 
       {/* Sticker previews: drag to place. They become live in the viewer. */}
-      {stickers.map((sticker) => (
-        <DraggableSticker
-          key={sticker.id}
-          sticker={sticker}
-          width={width}
-          height={height}
-          onMove={(x, y) =>
-            setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))
-          }
-        />
-      ))}
+      {stickers.map((sticker) =>
+        sticker.type === 'gif' && sticker.url ? (
+          <GifSticker
+            key={sticker.id}
+            gif={{
+              id: sticker.gifId ?? sticker.id,
+              title: sticker.label,
+              username: '',
+              rating: 'g',
+              isSticker: true,
+              isFavorite: false,
+              isRecent: false,
+              images: {
+                fixed_width: { url: sticker.url },
+                original: { url: sticker.url },
+                preview_gif: { url: sticker.url },
+                downsized: { url: sticker.url },
+              },
+            }}
+            x={sticker.x}
+            y={sticker.y}
+            scale={sticker.scale ?? 1}
+            rotation={sticker.rotation ?? 0}
+            width={width}
+            height={height}
+            selected={selectedGifId === sticker.id}
+            onSelect={() => setSelectedGifId(sticker.id)}
+            onChange={(next) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id ? { ...item, ...next } : item))
+              )
+            }
+            onRemove={() => {
+              setStickers((list) => list.filter((item) => item.id !== sticker.id));
+              setSelectedGifId(null);
+            }}
+          />
+        ) : (
+          <DraggableSticker
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            onMove={(x, y) =>
+              setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))
+            }
+          />
+        )
+      )}
+
+      {/* GIPHY picker: a 70% sheet, so the story stays behind it. */}
+      <GiphyPickerSheet
+        visible={gifSheet}
+        mode="story"
+        initialTab="stickers"
+        onClose={() => setGifSheet(false)}
+        onPick={addGifSticker}
+      />
 
       {/* Draw mode overlay captures the gestures above the rest. */}
       {tool === 'draw' ? (

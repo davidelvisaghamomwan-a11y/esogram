@@ -22,7 +22,11 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { GifSticker, type GifStickerTransform } from '@/components/giphy/GifSticker';
+import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { gifPreview, type GiphyGif } from '@/lib/giphy';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { effectById } from '@/lib/reels';
@@ -77,6 +81,13 @@ export default function CreateReelScreen() {
   const [texts, setTexts] = useState<string[]>([]);
   const [textSheet, setTextSheet] = useState(false);
   const [textDraft, setTextDraft] = useState('');
+  // GIPHY stickers on the reel preview: drag, pinch, twist.
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const [gifSheet, setGifSheet] = useState(false);
+  const [selectedGifId, setSelectedGifId] = useState<string | null>(null);
+  const [gifStickers, setGifStickers] = useState<
+    ({ gif: GiphyGif; id: string } & GifStickerTransform)[]
+  >([]);
   const [voiceSheet, setVoiceSheet] = useState(false);
   const [voiceUri, setVoiceUri] = useState<string | null>(null);
   const [voiceDenied, setVoiceDenied] = useState(false);
@@ -274,6 +285,29 @@ export default function CreateReelScreen() {
             {value}
           </Text>
         ))}
+        {gifStickers.map((item) => (
+          <GifSticker
+            key={item.id}
+            gif={item.gif}
+            x={item.x}
+            y={item.y}
+            scale={item.scale}
+            rotation={item.rotation}
+            width={screenWidth}
+            height={screenHeight * 0.42}
+            selected={selectedGifId === item.id}
+            onSelect={() => setSelectedGifId(item.id)}
+            onChange={(next) =>
+              setGifStickers((list) =>
+                list.map((sticker) => (sticker.id === item.id ? { ...sticker, ...next } : sticker))
+              )
+            }
+            onRemove={() => {
+              setGifStickers((list) => list.filter((sticker) => sticker.id !== item.id));
+              setSelectedGifId(null);
+            }}
+          />
+        ))}
         <View style={styles.reelBadge}>
           <Ionicons name="videocam" size={12} color="#FFFFFF" />
           <Text style={styles.reelBadgeText}>{duration}s</Text>
@@ -313,6 +347,12 @@ export default function CreateReelScreen() {
             setTextDraft('');
             setTextSheet(true);
           }}
+        />
+        <ListRow
+          title="Add GIF"
+          subtitle={gifStickers.length ? `${gifStickers.length} GIF sticker(s)` : 'GIPHY stickers'}
+          icon="images-outline"
+          onPress={() => setGifSheet(true)}
         />
         <ListRow
           title="Add effects"
@@ -356,6 +396,29 @@ export default function CreateReelScreen() {
           </View>
         </View>
       </Modal>
+
+      <GiphyPickerSheet
+        visible={gifSheet}
+        mode="reel"
+        initialTab="stickers"
+        onClose={() => setGifSheet(false)}
+        onPick={(gif) => {
+          const width = Number(gif.images.fixed_width.width) || 0;
+          const height = Number(gif.images.fixed_width.height) || 0;
+          setGifStickers((list) => [
+            ...list,
+            {
+              id: `gif-${Date.now()}`,
+              gif: { ...gif, images: { ...gif.images, fixed_width: { ...gif.images.fixed_width, url: gifPreview(gif) } } },
+              x: 0.5,
+              y: 0.4,
+              scale: 1,
+              rotation: 0,
+            },
+          ]);
+          setGifSheet(false);
+        }}
+      />
 
       <Sheet visible={voiceSheet} onClose={() => setVoiceSheet(false)} title="Voiceover">
         {voiceDenied ? (

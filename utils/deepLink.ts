@@ -199,6 +199,9 @@ export type DeepLinkRoute =
   | 'filters/saved'
   | 'subscriptions'
   | 'subscription/creator'
+  | 'giphy'
+  | 'giphy/search'
+  | 'giphy/gif'
   | 'ads'
   | 'ads/reward'
   | 'ads/settings'
@@ -361,6 +364,22 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       };
     }
     return { route: 'subscriptions', path: '/subscriptions', params };
+  }
+
+  /*
+   * GIPHY:
+   *   /giphy            app/giphy/index.tsx
+   *   /giphy/search     app/giphy/search.tsx
+   *   /giphy/:gifId     app/giphy/[gifId].tsx
+   */
+  if (parts[0] === 'giphy') {
+    if (!parts[1]) return { route: 'giphy', path: '/giphy', params };
+    if (parts[1] === 'search') return { route: 'giphy/search', path: '/giphy/search', params };
+    return {
+      route: 'giphy/gif',
+      path: `/giphy/${encodeURIComponent(parts[1])}`,
+      params: { ...params, gifId: parts[1] },
+    };
   }
 
   /* Gifts: /gifts → app/gifts/index.tsx */

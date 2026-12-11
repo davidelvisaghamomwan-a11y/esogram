@@ -964,3 +964,39 @@ Tables: `ad_impressions`, `user_coins`, `user_ad_credits`, `ad_settings`,
 Rewarded ads need a dev/release build for the native SDK. In Expo Go and on
 web the same flow runs with a designed player, so impression, claim and
 countdown can be used before the build.
+
+## GIPHY — built
+
+Client: `lib/giphy.ts` (GIPHY calls and the item shape), `store/giphyStore.ts`
+(trending, search, categories, favorites, recents), `config/giphy.ts` (colour
+and size tokens), `components/giphy/{GiphyPickerSheet,GiphyBrowser,GifSticker,GifBubble}.tsx`,
+screens `app/giphy/{index,search,[gifId]}.tsx`.
+
+The app calls GIPHY directly when `EXPO_PUBLIC_GIPHY_API_KEY` is set. Without
+it, every trending, search and single-GIF call goes through the Worker, which
+holds `GIPHY_API_KEY` and caches each answer in D1 for ten minutes.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | /api/giphy/trending?type=gifs\|stickers&limit=24 | D1 cache, 10 min |
+| GET | /api/giphy/search?q=…&type=gifs\|stickers | 400 `missing_query` |
+| GET | /api/giphy/categories | fixed channel shelf |
+| GET | /api/giphy/gif/:gifId | one GIF; 404 `not_found` |
+| POST | /api/giphy/favorite | body `{ gif: { gifId, gifUrl, gifMp4, previewUrl, title, isSticker } }` |
+| DELETE | /api/giphy/favorite/:gifId | removes one row |
+| GET | /api/giphy/favorites | newest first, 100 rows |
+| POST | /api/giphy/recent | same body as favorite; one row per GIF |
+| GET | /api/giphy/recent | newest first, 24 rows |
+
+Signed-out calls to favorites and recents answer 401. Without
+`GIPHY_API_KEY` the trending, search and GIF routes answer 503
+`giphy_not_configured`.
+
+Tables: `giphy_cache` (query cache), `giphy_favorites` and `giphy_recents`.
+The Prisma brief maps to `GiphyFavorite` and `GiphyRecent`; D1 holds the same
+columns, with `UNIQUE(user_id, gif_id)` on both.
+
+Used in: story editor and viewer (draggable, scalable, rotatable sticker),
+reel editor (same sticker on the preview), DM picker (3-column grid, GIF
+bubble that plays muted and loops), live chat (inline 80×80 GIF that floats
+up for 1 s) and the `/giphy`, `/giphy/search`, `/giphy/:gifId` deep links.

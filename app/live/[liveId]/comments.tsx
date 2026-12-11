@@ -17,6 +17,8 @@ import { StatusBar } from 'expo-status-bar';
 import { useLocalSearchParams } from 'expo-router';
 import { LIVE, formatViewers } from '@/lib/mockLive';
 import { TranslatedText } from '@/components/live/TranslatedText';
+import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { gifPreview, isGifUrl } from '@/lib/giphy';
 import { useLiveStore } from '@/store/liveStore';
 import { go, goBack } from '@/utils/navigation';
 
@@ -29,6 +31,7 @@ export default function LiveCommentsScreen() {
   const joinLive = useLiveStore((state) => state.joinLive);
   const syncComments = useLiveStore((state) => state.syncComments);
   const [draft, setDraft] = useState('');
+  const [gifOpen, setGifOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
 
   useEffect(() => {
@@ -97,13 +100,17 @@ export default function LiveCommentsScreen() {
                     {comment.username}
                     {comment.fromHost ? <Text style={styles.hostTag}> HOST</Text> : null}
                   </Text>
-                  <TranslatedText
-                    liveId={String(liveId ?? session?.id ?? '')}
-                    commentId={comment.id}
-                    text={comment.text}
-                    style={styles.text}
-                    translate={index >= comments.length - 12}
-                  />
+                  {isGifUrl(comment.text) ? (
+                    <Image source={{ uri: comment.text }} style={styles.commentGif} />
+                  ) : (
+                    <TranslatedText
+                      liveId={String(liveId ?? session?.id ?? '')}
+                      commentId={comment.id}
+                      text={comment.text}
+                      style={styles.text}
+                      translate={index >= comments.length - 12}
+                    />
+                  )}
                 </View>
               </Pressable>
             ))
@@ -124,6 +131,13 @@ export default function LiveCommentsScreen() {
               style={styles.input}
             />
             <Pressable
+              onPress={() => setGifOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Send a GIF"
+              style={styles.iconButton}>
+              <Ionicons name="images-outline" size={22} color={LIVE.text} />
+            </Pressable>
+            <Pressable
               onPress={send}
               disabled={!draft.trim()}
               accessibilityRole="button"
@@ -134,6 +148,16 @@ export default function LiveCommentsScreen() {
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
+
+      <GiphyPickerSheet
+        visible={gifOpen}
+        mode="live"
+        onClose={() => setGifOpen(false)}
+        onPick={(gif) => {
+          setGifOpen(false);
+          addComment(gifPreview(gif));
+        }}
+      />
     </View>
   );
 }
@@ -162,6 +186,7 @@ const styles = StyleSheet.create({
   user: { color: LIVE.text, fontSize: 13, fontWeight: '700' },
   hostTag: { color: LIVE.blue, fontSize: 10, fontWeight: '800' },
   text: { color: LIVE.text, fontSize: 14, lineHeight: 19, marginTop: 2 },
+  commentGif: { width: 80, height: 80, borderRadius: 10, marginTop: 3, backgroundColor: '#111111' },
   inputBar: {
     flexDirection: 'row',
     alignItems: 'center',

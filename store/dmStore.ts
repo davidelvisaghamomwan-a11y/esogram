@@ -39,6 +39,8 @@ export type OutgoingMessage = {
   kind: DmMessageKind;
   text?: string;
   media?: string;
+  /** GIPHY MP4 for a `gif` message. */
+  gifMp4?: string;
   durationMs?: number;
   postId?: string;
   reelId?: string;
@@ -235,6 +237,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       kind: payload.kind,
       text: payload.text?.trim() || undefined,
       media: payload.media,
+      gifMp4: payload.gifMp4,
       durationMs: payload.durationMs,
       postId: payload.postId,
       reelId: payload.reelId,

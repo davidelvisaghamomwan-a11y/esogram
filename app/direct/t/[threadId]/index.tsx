@@ -684,7 +684,9 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         onSendSticker={(sticker) =>
           sendFromPicker({ kind: 'sticker', text: sticker.glyph })
         }
-        onSendGif={(gif) => sendFromPicker({ kind: 'gif', media: gif.previewUrl, text: gif.title })}
+        onSendGif={(gif) =>
+          sendFromPicker({ kind: 'gif', media: gif.previewUrl, text: gif.title, gifMp4: gif.gifMp4 })
+        }
         onInsertEmoji={(emoji) => setText((current) => current + emoji)}
         onSendEmoji={(emoji) => sendFromPicker({ kind: 'text', text: emoji })}
         onOpenPack={(packId) => {

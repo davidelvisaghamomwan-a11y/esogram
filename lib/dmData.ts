@@ -80,6 +80,8 @@ export type DmMessage = {
   text?: string;
   /** Local file uri or remote URL for photo, video and voice. */
   media?: string;
+  /** GIPHY MP4 for a `gif` message; empty means the GIF image. */
+  gifMp4?: string;
   /** Voice length, or video length. */
   durationMs?: number;
   /** Shared post, reel or story. */

@@ -27,7 +27,9 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import {
@@ -42,6 +44,8 @@ import {
 } from '@/data/mockStickers';
 import { useStickerStore } from '@/store/stickerStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useGiphyStore } from '@/store/giphyStore';
+import { gifPreview, type GiphyGif } from '@/lib/giphy';
 
 export type PickerTab = 'recent' | 'stickers' | 'gifs' | 'emojis' | 'avatars';
 
@@ -81,6 +85,8 @@ export function StickerPicker({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const gifCellWidth = Math.floor((windowWidth - 32 - 12) / 3);
   const avatar = useProfileStore((state) => state.users[state.me]?.avatar);
   const recentStickers = useStickerStore((state) => state.recentStickers);
   const recentGifs = useStickerStore((state) => state.recentGifs);
@@ -95,8 +101,18 @@ export function StickerPicker({
   const setSkinTone = useStickerStore((state) => state.setSkinTone);
   const skinTones = useStickerStore((state) => state.skinTones);
 
-  const [tab, setTab] = useState<PickerTab>(visible ? initialTab : initialTab);
+  const [tab, setTabState] = useState<PickerTab>(initialTab);
+  const setTab = setTabState;
   const [query, setQuery] = useState('');
+  // GIPHY: trending first, a 300 ms search on top, 3 columns for a DM.
+  const trendingGifs = useGiphyStore((state) => state.trendingGifs);
+  const giphyResults = useGiphyStore((state) => state.searchResults);
+  const giphyLoading = useGiphyStore((state) => state.isSearching);
+  const getTrendingGifs = useGiphyStore((state) => state.getTrending);
+  const searchGiphy = useGiphyStore((state) => state.searchGifs);
+  const addGiphyRecent = useGiphyStore((state) => state.addRecent);
+  const giphyFavorites = useGiphyStore((state) => state.favorites);
+  const toggleGiphyFavorite = useGiphyStore((state) => state.toggleFavorite);
   const [stickerFilter, setStickerFilter] = useState<string>('All');
   const [gifFilter, setGifFilter] = useState<string>('Trending');
   const [emojiFilter, setEmojiFilter] = useState<string>('Smileys');
@@ -109,8 +125,19 @@ export function StickerPicker({
 
   // A deep link (?picker=gifs) opens the sheet straight on that tab.
   useEffect(() => {
-    if (visible) setTab(initialTab);
+    if (visible) setTabState(initialTab);
   }, [visible, initialTab]);
+
+  // GIPHY loads on first open of the GIF tab, then follows the search box.
+  useEffect(() => {
+    if (!visible || tab !== 'gifs') return;
+    void getTrendingGifs();
+  }, [getTrendingGifs, tab, visible]);
+
+  useEffect(() => {
+    if (!visible || tab !== 'gifs') return;
+    void searchGiphy(query);
+  }, [query, searchGiphy, tab, visible]);
 
   const text = query.trim().toLowerCase();
 
@@ -125,16 +152,10 @@ export function StickerPicker({
     );
   }, [stickerFilter, text]);
 
-  const gifs = useMemo(() => {
-    const list =
-      gifFilter === 'Trending'
-        ? GIFS
-        : GIFS.filter((item) => item.category === gifFilter.toLowerCase());
-    return list.filter(
-      (item) =>
-        !text || item.title.toLowerCase().includes(text) || item.keywords.some((word) => word.includes(text))
-    );
-  }, [gifFilter, text]);
+  // A search or a chip owns the grid: an empty answer must stay empty, not
+  // fall back to trending GIFs that do not match the words on screen.
+  const giphyList: GiphyGif[] = text || gifFilter !== 'Trending' ? giphyResults : trendingGifs;
+  const giphyFavoritesShown = giphyFavorites.filter((gif) => !gif.isSticker);
 
   const emojis = useMemo(() => {
     const list = EMOJIS.filter((item) => item.category === emojiFilter.toLowerCase());
@@ -151,10 +172,23 @@ export function StickerPicker({
     onClose();
   };
 
-  const sendGif = (gif: Gif) => {
+  const sendGif = (gif: GiphyGif | Gif) => {
     addRecent('gif', gif.id);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    onSendGif(gif);
+    if ('images' in gif) {
+      addGiphyRecent(gif);
+      onSendGif({
+        id: gif.id,
+        title: gif.title,
+        gifUrl: gifPreview(gif),
+        previewUrl: gifPreview(gif),
+        gifMp4: gif.images.fixed_width.mp4 || gif.images.original.mp4 || undefined,
+        category: 'trending',
+        keywords: [],
+      });
+    } else {
+      onSendGif(gif);
+    }
     onClose();
   };
 
@@ -341,41 +375,63 @@ export function StickerPicker({
 
             {tab === 'gifs' ? (
               <>
-                <Chips items={GIF_FILTERS} active={gifFilter} onPick={setGifFilter} />
-                {favoriteGifs.length ? (
+                <Chips
+                  items={GIF_FILTERS}
+                  active={gifFilter}
+                  onPick={(item) => {
+                    setGifFilter(item);
+                    setQuery('');
+                    void searchGiphy(item === 'Trending' ? '' : item);
+                  }}
+                />
+                {giphyFavoritesShown.length ? (
                   <>
                     <Text style={[styles.section, { color: theme.text }]}>Favorites</Text>
-                    <View style={styles.grid}>
-                      {favoriteGifs.map((id) => {
-                        const item = GIFS.find((gif) => gif.id === id);
-                        if (!item) return null;
-                        return <GifTile key={id} gif={item} onPress={() => sendGif(item)} />;
-                      })}
+                    <View style={styles.gifGrid}>
+                      {giphyFavoritesShown.map((gif) => (
+                        <GiphyTile
+                          key={gif.id}
+                          gif={gif}
+                          width={gifCellWidth}
+                          onPress={() => sendGif(gif)}
+                          onLongPress={() => void toggleGiphyFavorite(gif)}
+                        />
+                      ))}
                     </View>
                   </>
                 ) : null}
-                <Text style={[styles.section, { color: theme.text }]}>
-                  {gifFilter === 'Trending' ? 'Trending now' : gifFilter}
-                </Text>
-                {gifs.length ? (
-                  <View style={styles.grid}>
-                    {gifs.map((item) => (
-                      <GifTile
-                        key={item.id}
-                        gif={item}
-                        onPress={() => sendGif(item)}
-                        onLongPress={() => {
-                          Haptics.selectionAsync().catch(() => {});
-                          setSheet({ kind: 'gif', gif: item });
-                        }}
+                <View style={styles.gifHeader}>
+                  <Text style={[styles.section, { color: theme.text, marginBottom: 0 }]}>
+                    {query.trim()
+                      ? `“${query.trim()}”`
+                      : gifFilter === 'Trending'
+                        ? 'Trending now'
+                        : gifFilter}
+                  </Text>
+                  <View style={styles.giphyBadge}>
+                    <Text style={styles.giphyBadgeText}>GIPHY</Text>
+                  </View>
+                </View>
+                {giphyLoading ? (
+                  <Text style={styles.empty}>Searching GIPHY…</Text>
+                ) : giphyList.length ? (
+                  <View style={styles.gifGrid}>
+                    {giphyList.map((gif) => (
+                      <GiphyTile
+                        key={gif.id}
+                        gif={gif}
+                        width={gifCellWidth}
+                        onPress={() => sendGif(gif)}
+                        onLongPress={() => void toggleGiphyFavorite(gif)}
                       />
                     ))}
                   </View>
                 ) : (
                   <Text style={styles.empty}>
-                    {text ? `No results for “${query.trim()}”` : 'No GIFs'}
+                    {query.trim() ? `No results for “${query.trim()}”` : 'No GIFs'}
                   </Text>
                 )}
+                <Text style={styles.hint}>Tap sends the GIF. Long-press keeps it in Favorites.</Text>
               </>
             ) : null}
 
@@ -612,6 +668,44 @@ function StickerTile({
   );
 }
 
+function GiphyTile({
+  gif,
+  width,
+  onPress,
+  onLongPress,
+}: {
+  gif: GiphyGif;
+  width: number;
+  onPress: () => void;
+  onLongPress?: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={320}
+      style={[styles.giphyTile, { width }]}
+      accessibilityRole="button"
+      accessibilityLabel={`${gif.title} GIF`}>
+      <ExpoImage
+        source={{ uri: gifPreview(gif) }}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        autoplay
+        accessibilityLabel={gif.title}
+      />
+      <View style={styles.giphyCredit}>
+        <Text style={styles.giphyCreditText}>GIPHY</Text>
+      </View>
+      {gif.isFavorite ? (
+        <View style={styles.giphyStar}>
+          <Ionicons name="star" size={10} color="#FFC107" />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
 function GifTile({ gif, onPress, onLongPress }: { gif: Gif; onPress: () => void; onLongPress?: () => void }) {
   return (
     <Pressable
@@ -680,6 +774,32 @@ const styles = StyleSheet.create({
   chips: { gap: 8, paddingVertical: 8 },
   chip: { paddingHorizontal: 12, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  gifGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  gifHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, marginBottom: 8 },
+  giphyTile: { height: 180, borderRadius: 12, overflow: 'hidden', backgroundColor: '#111111' },
+  giphyCredit: {
+    position: 'absolute',
+    left: 5,
+    bottom: 5,
+    backgroundColor: '#000000',
+    borderRadius: 3,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  giphyCreditText: { color: '#FFFFFF', fontSize: 8, fontWeight: '800', letterSpacing: 0.3 },
+  giphyStar: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  giphyBadge: { backgroundColor: '#000000', borderRadius: 4, paddingHorizontal: 5, paddingVertical: 2 },
+  giphyBadgeText: { color: '#FFFFFF', fontSize: 8, fontWeight: '800', letterSpacing: 0.4 },
   stickerTile: {
     width: 80,
     height: 80,

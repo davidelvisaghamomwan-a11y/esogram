@@ -163,6 +163,12 @@ export default function SettingsMainScreen() {
             onPress={() => go('/ads')}
           />
           <SettingsRow
+            title="GIFs"
+            subtitle="Trending, stickers and your GIPHY favorites"
+            icon="images-outline"
+            onPress={() => go('/giphy')}
+          />
+          <SettingsRow
             title="Accounts Center"
             subtitle="Meta accounts, personal details and connected experiences"
             icon="people-circle-outline"

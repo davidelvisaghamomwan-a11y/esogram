@@ -31,6 +31,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { emojiOnlyCount } from '@/data/mockStickers';
 import { PollBubble, QuestionBubble, QuizBubble } from '@/components/dm/InteractionBubbles';
 import { GiftBubble } from '@/components/dm/GiftBubble';
+import { GifBubble } from '@/components/giphy/GifBubble';
 import { PersonAvatar } from '@/components/dm/ui';
 import { VoiceBubble } from '@/components/dm/VoiceBubble';
 import { go } from '@/utils/navigation';
@@ -447,6 +448,19 @@ function MessageContent({
 
   if (message.kind === 'gift' && message.interactionId) {
     return <GiftBubble giftId={message.interactionId} />;
+  }
+
+  if (message.kind === 'gif' && message.media) {
+    // A GIF is a bubble: it plays muted at once, a tap pauses it.
+    return (
+      <GifBubble
+        gifUrl={message.media}
+        videoUrl={message.gifMp4}
+        title={message.text}
+        width={200}
+        height={150}
+      />
+    );
   }
 
   if (message.kind === 'sticker' || message.kind === 'gif') {

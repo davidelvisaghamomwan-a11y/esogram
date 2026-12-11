@@ -38,6 +38,8 @@ export type Gif = {
   title: string;
   gifUrl: string;
   previewUrl: string;
+  /** GIPHY MP4, when the item has one; the bubble plays it muted. */
+  gifMp4?: string;
   category: GifCategory;
   keywords: string[];
 };

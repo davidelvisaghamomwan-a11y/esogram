@@ -29,6 +29,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -43,6 +44,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { FloatingHearts, useFloatingHearts } from '@/components/live/FloatingHearts';
+import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { gifPreview, isGifUrl } from '@/lib/giphy';
 import { GiftPicker } from '@/components/live/GiftPicker';
 import { TranslatedText } from '@/components/live/TranslatedText';
 import { Notice, Sheet, useNotice } from '@/components/profile/ui';
@@ -92,6 +95,7 @@ export default function LiveRoomScreen() {
 
   const { notice, show } = useNotice();
   const { hearts, push, remove } = useFloatingHearts();
+  const [gifOpen, setGifOpen] = useState(false);
   const [cameraPermission, requestCamera] = useCameraPermissions();
 
   const [draft, setDraft] = useState('');
@@ -460,6 +464,17 @@ export default function LiveRoomScreen() {
       <View pointerEvents="none" style={styles.bottomScrim} />
       <FloatingHearts hearts={hearts} onDone={remove} />
 
+      {/* GIF picker for the chat: one tap sends it as a comment. */}
+      <GiphyPickerSheet
+        visible={gifOpen}
+        mode="live"
+        onClose={() => setGifOpen(false)}
+        onPick={(gif) => {
+          setGifOpen(false);
+          addComment(gifPreview(gif));
+        }}
+      />
+
       {/* Gift animation: full-screen, above the video, below the controls. */}
       {giftBurst ? (
         <View pointerEvents="none" style={styles.giftBurst}>
@@ -586,14 +601,18 @@ export default function LiveRoomScreen() {
                   {comment.username}
                   {comment.fromHost ? <Text style={styles.hostTag}> HOST</Text> : null}
                 </Text>
-                <TranslatedText
-                  liveId={session.id}
-                  commentId={comment.id}
-                  text={comment.text}
-                  style={styles.commentText}
-                  numberOfLines={2}
-                  translate={index >= recentComments.length - 3}
-                />
+                {isGifUrl(comment.text) ? (
+                  <LiveCommentGif url={comment.text} />
+                ) : (
+                  <TranslatedText
+                    liveId={session.id}
+                    commentId={comment.id}
+                    text={comment.text}
+                    style={styles.commentText}
+                    numberOfLines={2}
+                    translate={index >= recentComments.length - 3}
+                  />
+                )}
               </View>
             </Pressable>
           ))}
@@ -624,6 +643,13 @@ export default function LiveRoomScreen() {
                 style={styles.input}
               />
             </View>
+            <Pressable
+              onPress={() => setGifOpen(true)}
+              style={styles.roundButton}
+              accessibilityRole="button"
+              accessibilityLabel="Send a GIF">
+              <Ionicons name="images-outline" size={22} color="#FFFFFF" />
+            </Pressable>
             <Pressable
               onPress={sendHeart}
               style={styles.roundButton}
@@ -749,6 +775,20 @@ export default function LiveRoomScreen() {
   );
 }
 
+/** A GIF comment: 80×80, floats up for one second, then sits with the chat. */
+function LiveCommentGif({ url }: { url: string }) {
+  const rise = useRef(new Animated.Value(16)).current;
+  useEffect(() => {
+    Animated.timing(rise, { toValue: 0, duration: 1000, useNativeDriver: true }).start();
+  }, [rise]);
+  return (
+    <Animated.View style={[styles.commentGif, { transform: [{ translateY: rise }] }]}>
+      <Image source={{ uri: url }} style={styles.commentGifImage} />
+      <Text style={styles.commentGifBadge}>GIPHY</Text>
+    </Animated.View>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.stat}>
@@ -831,6 +871,20 @@ const styles = StyleSheet.create({
   },
   endText: { color: LIVE.text, fontSize: 13, fontWeight: '800' },
   hostTools: { position: 'absolute', right: 12, bottom: 150, gap: 8 },
+  commentGif: { width: 80, height: 80, borderRadius: 10, overflow: 'hidden', marginTop: 3, backgroundColor: '#111111' },
+  commentGifImage: { width: '100%', height: '100%' },
+  commentGifBadge: {
+    position: 'absolute',
+    left: 4,
+    bottom: 4,
+    color: '#FFFFFF',
+    fontSize: 7,
+    fontWeight: '800',
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    paddingHorizontal: 3,
+    paddingVertical: 1,
+    borderRadius: 2,
+  },
   commentOverlay: { paddingHorizontal: 12, paddingBottom: 8, gap: 8, maxWidth: '82%' },
   commentBody: { flex: 1, minWidth: 0 },
   commentRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },

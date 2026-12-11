@@ -67,7 +67,18 @@ export type StorySticker =
   | (StickerBase & { type: 'link'; url: string; label: string })
   | (StickerBase & { type: 'music'; audioId: string; title: string; artist: string })
   | (StickerBase & { type: 'countdown'; title: string; endsAt: string })
-  | (StickerBase & { type: 'gif'; emoji: string; label: string });
+  | (StickerBase & {
+      type: 'gif';
+      emoji: string;
+      label: string;
+      /** A real GIPHY GIF; absent means the old emoji tile. */
+      url?: string;
+      gifId?: string;
+      /** Editor transforms: 1 is the drawn size. */
+      scale?: number;
+      rotation?: number;
+      aspect?: number;
+    });
 
 export type Story = {
   id: string;

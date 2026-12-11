@@ -87,6 +87,12 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ad_rewards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day)`,
   `CREATE TABLE IF NOT EXISTS admob_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS giphy_cache (cache_key TEXT PRIMARY KEY, payload_json TEXT NOT NULL, expires_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_giphy_cache_expiry ON giphy_cache(expires_at)`,
+  `CREATE TABLE IF NOT EXISTS giphy_favorites (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, gif_id TEXT NOT NULL, gif_url TEXT NOT NULL, gif_mp4 TEXT, preview_url TEXT, title TEXT, is_sticker INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(user_id, gif_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_giphy_favorites_user ON giphy_favorites(user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS giphy_recents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, gif_id TEXT NOT NULL, gif_url TEXT NOT NULL, gif_mp4 TEXT, preview_url TEXT, title TEXT, is_sticker INTEGER NOT NULL DEFAULT 0, used_at TEXT NOT NULL, UNIQUE(user_id, gif_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_giphy_recents_user ON giphy_recents(user_id, used_at DESC)`,
   `CREATE TABLE IF NOT EXISTS boost_campaigns (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL, daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS boosts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, target_type TEXT NOT NULL CHECK(target_type IN ('POST','REEL','LIVE','PROFILE')), target_id TEXT NOT NULL, goal TEXT NOT NULL CHECK(goal IN ('PROFILE_VISITS','WEBSITE_VISITS','MESSAGES','LIVE_VIEWERS')), audience_json TEXT NOT NULL DEFAULT '{\"type\":\"AUTOMATIC\"}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, duration_days INTEGER NOT NULL CHECK(duration_days BETWEEN 1 AND 90), estimated_reach_min INTEGER NOT NULL DEFAULT 0, estimated_reach_max INTEGER NOT NULL DEFAULT 0, actual_reach INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','ACTIVE','PAUSED','ENDED')), stripe_payment_id TEXT, ad_id TEXT UNIQUE, start_at TEXT, end_at TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_boosts_target_status ON boosts(target_id,status)`,
@@ -5233,7 +5239,251 @@ async function unfollowByUsername(request, env, params) {
   return json({ following: false });
 }
 
+/* -------------------------------------------------------------------------- */
+/* GIPHY — cached trending/search + favorites and recents per account         */
+/* -------------------------------------------------------------------------- */
+
+const GIPHY_BASE = 'https://api.giphy.com/v1';
+const GIPHY_CACHE_MS = 10 * 60 * 1000;
+const GIPHY_PAGE = 24;
+
+const GIPHY_CATEGORIES = [
+  { name: 'Reactions', slug: 'reactions' },
+  { name: 'Animals', slug: 'animals' },
+  { name: 'Emotions', slug: 'emotions' },
+  { name: 'Memes', slug: 'memes' },
+  { name: 'Food & Drink', slug: 'food-drink' },
+  { name: 'Sports', slug: 'sports' },
+  { name: 'Entertainment', slug: 'entertainment' },
+  { name: 'Actions', slug: 'actions' },
+];
+
+function giphyImage(raw) {
+  return {
+    url: String(raw?.url ?? ''),
+    width: raw?.width ? String(raw.width) : undefined,
+    height: raw?.height ? String(raw.height) : undefined,
+    mp4: raw?.mp4 ? String(raw.mp4) : undefined,
+  };
+}
+
+/** One GIPHY item in the shape the app stores. */
+function giphyItem(raw, isSticker) {
+  const images = raw?.images ?? {};
+  const rating = ['g', 'pg', 'pg-13', 'r'].includes(String(raw?.rating)) ? String(raw.rating) : 'g';
+  return {
+    id: String(raw?.id ?? ''),
+    title: String(raw?.title ?? 'GIF'),
+    username: String(raw?.username ?? ''),
+    rating,
+    images: {
+      fixed_width: giphyImage(images.fixed_width),
+      original: giphyImage(images.original),
+      preview_gif: giphyImage(images.preview_gif ?? images.fixed_width),
+      downsized: giphyImage(images.downsized ?? images.original),
+    },
+    isSticker: Boolean(isSticker),
+    isFavorite: false,
+    isRecent: false,
+  };
+}
+
+/** A stored row (favorites, recents) back to the full item. */
+function giphyRow(row, flag) {
+  const url = row.gif_url ?? '';
+  return {
+    id: row.gif_id,
+    title: row.title ?? 'GIF',
+    username: '',
+    rating: 'g',
+    images: {
+      fixed_width: { url, mp4: row.gif_mp4 ?? undefined },
+      original: { url, mp4: row.gif_mp4 ?? undefined },
+      preview_gif: { url: row.preview_url ?? url },
+      downsized: { url },
+    },
+    isSticker: Boolean(row.is_sticker),
+    isFavorite: flag === 'favorite',
+    isRecent: flag === 'recent',
+  };
+}
+
+async function giphyRequest(env, path, params = {}) {
+  const key = String(env.GIPHY_API_KEY ?? '').trim();
+  if (!key) throw new HttpError(503, 'giphy_not_configured', 'GIPHY_API_KEY is not set');
+  const query = new URLSearchParams({ api_key: key, rating: 'pg-13', lang: 'en', ...params });
+  const response = await fetch(`${GIPHY_BASE}${path}?${query.toString()}`);
+  if (!response.ok) {
+    throw new HttpError(502, 'giphy_error', `GIPHY answered ${response.status}`);
+  }
+  return response.json();
+}
+
+/** One D1 cache row per query for ten minutes; this is the Redis role in D1. */
+async function giphyCached(env, path, params = {}) {
+  const cacheKey = `${path}?${Object.keys(params)
+    .sort()
+    .map((name) => `${name}=${params[name]}`)
+    .join('&')}`;
+  const row = await one(env, 'SELECT payload_json, expires_at FROM giphy_cache WHERE cache_key = ?', cacheKey);
+  if (row && new Date(row.expires_at).getTime() > Date.now()) {
+    try {
+      return JSON.parse(row.payload_json);
+    } catch {
+      // A broken row is replaced below.
+    }
+  }
+  const data = await giphyRequest(env, path, params);
+  const expires = new Date(Date.now() + GIPHY_CACHE_MS).toISOString();
+  await run(
+    env,
+    'INSERT INTO giphy_cache (cache_key, payload_json, expires_at) VALUES (?,?,?) ON CONFLICT(cache_key) DO UPDATE SET payload_json = excluded.payload_json, expires_at = excluded.expires_at',
+    cacheKey,
+    JSON.stringify(data),
+    expires
+  );
+  return data;
+}
+
+function giphyQuery(url) {
+  const value = Number(url.searchParams.get('limit') ?? GIPHY_PAGE);
+  return String(Math.max(1, Math.min(50, Number.isFinite(value) ? value : GIPHY_PAGE)));
+}
+
+/** GET /api/giphy/trending?type=stickers — the first paint of the picker. */
+async function giphyTrendingRoute(request, env) {
+  const url = new URL(request.url);
+  const stickers = url.searchParams.get('type') === 'stickers';
+  const data = await giphyCached(env, stickers ? '/stickers/trending' : '/gifs/trending', {
+    limit: giphyQuery(url),
+    offset: '0',
+  });
+  return json({ gifs: (data.data ?? []).map((raw) => giphyItem(raw, stickers)) });
+}
+
+/** GET /api/giphy/search?q=…&type=gifs|stickers */
+async function giphySearchRoute(request, env) {
+  const url = new URL(request.url);
+  const q = String(url.searchParams.get('q') ?? '').trim().slice(0, 80);
+  if (!q) throw new HttpError(400, 'missing_query', 'Type something to search');
+  const stickers = url.searchParams.get('type') === 'stickers';
+  const data = await giphyCached(env, stickers ? '/stickers/search' : '/gifs/search', {
+    q,
+    limit: giphyQuery(url),
+    offset: '0',
+  });
+  return json({ gifs: (data.data ?? []).map((raw) => giphyItem(raw, stickers)) });
+}
+
+/** GET /api/giphy/gif/:gifId — one GIF for the detail screen and a deep link. */
+async function giphyGifRoute(request, env, params) {
+  const id = String(params?.id ?? '').slice(0, 120);
+  if (!id) throw new HttpError(400, 'missing_gif', 'Say which GIF');
+  const data = await giphyCached(env, `/gifs/${encodeURIComponent(id)}`);
+  if (!data?.data?.id) throw new HttpError(404, 'not_found', 'No such GIF');
+  return json({ gif: giphyItem(data.data, false) });
+}
+
+/** GET /api/giphy/categories — the fixed channel shelf under the search. */
+async function giphyCategoriesRoute() {
+  return json({ categories: GIPHY_CATEGORIES });
+}
+
+/** POST /api/giphy/favorite — store one GIF for this account. */
+async function giphyFavoriteSaveRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const gif = body.gif ?? body;
+  const gifId = String(gif.gifId ?? gif.id ?? '').trim().slice(0, 120);
+  const gifUrl = String(gif.gifUrl ?? gif.images?.fixed_width?.url ?? '').trim().slice(0, 500);
+  if (!gifId || !gifUrl) throw new HttpError(400, 'missing_gif', 'A GIF needs an id and a url');
+  await run(
+    env,
+    `INSERT INTO giphy_favorites (id, user_id, gif_id, gif_url, gif_mp4, preview_url, title, is_sticker, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(user_id, gif_id) DO UPDATE SET gif_url = excluded.gif_url, gif_mp4 = excluded.gif_mp4,
+       preview_url = excluded.preview_url, title = excluded.title, is_sticker = excluded.is_sticker`,
+    crypto.randomUUID(),
+    user.id,
+    gifId,
+    gifUrl,
+    gif.gifMp4 ? String(gif.gifMp4).slice(0, 500) : null,
+    gif.previewUrl ? String(gif.previewUrl).slice(0, 500) : null,
+    gif.title ? String(gif.title).slice(0, 200) : null,
+    gif.isSticker ? 1 : 0,
+    now()
+  );
+  return json({ favorite: true }, 201);
+}
+
+/** DELETE /api/giphy/favorite/:gifId */
+async function giphyFavoriteRemoveRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  const gifId = String(params?.id ?? '').slice(0, 120);
+  await run(env, 'DELETE FROM giphy_favorites WHERE user_id = ? AND gif_id = ?', user.id, gifId);
+  return json({ favorite: false });
+}
+
+/** GET /api/giphy/favorites */
+async function giphyFavoritesRoute(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    'SELECT * FROM giphy_favorites WHERE user_id = ? ORDER BY created_at DESC LIMIT 100',
+    user.id
+  );
+  return json({ favorites: rows.map((row) => giphyRow(row, 'favorite')) });
+}
+
+/** POST /api/giphy/recent — the last GIFs this account used. */
+async function giphyRecentSaveRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const gif = body.gif ?? body;
+  const gifId = String(gif.gifId ?? gif.id ?? '').trim().slice(0, 120);
+  const gifUrl = String(gif.gifUrl ?? gif.images?.fixed_width?.url ?? '').trim().slice(0, 500);
+  if (!gifId || !gifUrl) throw new HttpError(400, 'missing_gif', 'A GIF needs an id and a url');
+  await run(
+    env,
+    `INSERT INTO giphy_recents (id, user_id, gif_id, gif_url, gif_mp4, preview_url, title, is_sticker, used_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(user_id, gif_id) DO UPDATE SET used_at = excluded.used_at,
+       gif_url = excluded.gif_url, gif_mp4 = excluded.gif_mp4, preview_url = excluded.preview_url,
+       title = excluded.title, is_sticker = excluded.is_sticker`,
+    crypto.randomUUID(),
+    user.id,
+    gifId,
+    gifUrl,
+    gif.gifMp4 ? String(gif.gifMp4).slice(0, 500) : null,
+    gif.previewUrl ? String(gif.previewUrl).slice(0, 500) : null,
+    gif.title ? String(gif.title).slice(0, 200) : null,
+    gif.isSticker ? 1 : 0,
+    now()
+  );
+  return json({ recent: true }, 201);
+}
+
+/** GET /api/giphy/recent */
+async function giphyRecentRoute(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    'SELECT * FROM giphy_recents WHERE user_id = ? ORDER BY used_at DESC LIMIT 24',
+    user.id
+  );
+  return json({ recent: rows.map((row) => giphyRow(row, 'recent')) });
+}
+
 const ROUTES = [
+  ['GET', /^\/api\/giphy\/trending$/, giphyTrendingRoute],
+  ['GET', /^\/api\/giphy\/search$/, giphySearchRoute],
+  ['GET', /^\/api\/giphy\/categories$/, giphyCategoriesRoute],
+  ['GET', /^\/api\/giphy\/gif\/(?<id>[^/]+)$/, giphyGifRoute],
+  ['POST', /^\/api\/giphy\/favorite$/, giphyFavoriteSaveRoute],
+  ['DELETE', /^\/api\/giphy\/favorite\/(?<id>[^/]+)$/, giphyFavoriteRemoveRoute],
+  ['GET', /^\/api\/giphy\/favorites$/, giphyFavoritesRoute],
+  ['POST', /^\/api\/giphy\/recent$/, giphyRecentSaveRoute],
+  ['GET', /^\/api\/giphy\/recent$/, giphyRecentRoute],
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],

@@ -15,6 +15,7 @@
  *   gif        decorative
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useMemo, useRef, useState } from 'react';
 import {
   Linking,
@@ -365,7 +366,32 @@ export function StoryStickerView({ storyId, sticker }: Props) {
     );
   }
 
-  // gif
+  // gif: a real GIPHY loop, or the old emoji tile.
+  if (sticker.url) {
+    const scale = sticker.scale ?? 1;
+    return (
+      <View
+        style={[
+          styles.anchor,
+          base,
+          { transform: [{ translateX: '-50%' }, { translateY: '-50%' }, { scale }, { rotate: `${sticker.rotation ?? 0}deg` }] },
+        ]}>
+        <View style={styles.gifImage}>
+          <Image
+            source={{ uri: sticker.url }}
+            style={{ width: 150, height: 150 / (sticker.aspect && sticker.aspect > 0 ? sticker.aspect : 1.2) }}
+            contentFit="contain"
+            autoplay
+            accessibilityLabel={sticker.label || 'GIF sticker'}
+          />
+          <View style={styles.gifCredit}>
+            <Text style={styles.gifCreditText}>GIPHY</Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.anchor, base]}>
       <View style={styles.gif}>
@@ -382,6 +408,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     transform: [{ translateX: '-50%' }, { translateY: '-50%' }],
   },
+  gifImage: { borderRadius: 12, overflow: 'hidden' },
+  gifCredit: {
+    position: 'absolute',
+    left: 4,
+    bottom: 4,
+    backgroundColor: '#000000',
+    borderRadius: 3,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  gifCreditText: { color: '#FFFFFF', fontSize: 8, fontWeight: '800', letterSpacing: 0.3 },
   card: {
     minWidth: 190,
     maxWidth: 270,
