@@ -1,7 +1,7 @@
 /**
  * Nearby locations — /explore/location/nearby
  *
- *   instaclone://explore/location/nearby
+ *   esogram://explore/location/nearby
  *
  * Uses the last fix from expo-location to order the places by real distance.
  * Without permission it lists the demo cities, so the page still works.

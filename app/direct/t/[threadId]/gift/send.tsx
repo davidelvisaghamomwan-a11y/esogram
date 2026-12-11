@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/gift/send
  * Deep links:
- *   instaclone://direct/t/123/gift/send
- *   https://instaclone.app/direct/t/123/gift/send
+ *   esogram://direct/t/123/gift/send
+ *   https://esogram.app/direct/t/123/gift/send
  *
  * Pick a gift, add a short message, send. The price is taken from the balance
  * and the gift appears as a pink card in the chat.

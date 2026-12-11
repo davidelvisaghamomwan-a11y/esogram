@@ -2,8 +2,8 @@
  * Video post detail — /post/:postId/video
  *
  * Deep links:
- *   instaclone://post/:postId/video
- *   https://instaclone.app/post/:postId/video
+ *   esogram://post/:postId/video
+ *   https://esogram.app/post/:postId/video
  *
  * Opens the same card the feed showed, with the full caption and the comment
  * preview below it. The post is read from the session cache in

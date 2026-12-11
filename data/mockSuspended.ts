@@ -2,14 +2,14 @@
  * Account suspended / restricted fixtures and shared types.
  *
  * Deep links:
- *   instaclone://account/suspended
- *   instaclone://account/suspended/appeal
- *   instaclone://account/suspended/status
- *   instaclone://account/suspended/learn
- *   instaclone://account/restricted
- *   instaclone://account/restricted/learn
- *   instaclone://settings/account-status
- *   https://instaclone.app/account/suspended
+ *   esogram://account/suspended
+ *   esogram://account/suspended/appeal
+ *   esogram://account/suspended/status
+ *   esogram://account/suspended/learn
+ *   esogram://account/restricted
+ *   esogram://account/restricted/learn
+ *   esogram://settings/account-status
+ *   https://esogram.app/account/suspended
  *
  * A suspension blocks the whole app. A restriction leaves browsing on, but
  * blocks the actions in `blockedActions`. The store replaces these fixtures
@@ -94,10 +94,10 @@ export type PublicAccountStanding = {
   until?: string | null;
 };
 
-export const SUSPENDED_HELP_URL = 'https://instaclone.app/help/account-suspended';
-export const RESTRICTED_HELP_URL = 'https://instaclone.app/help/account-restricted';
-export const COMMUNITY_GUIDELINES_URL = 'https://instaclone.app/guidelines';
-export const APPEAL_SECURE_KEY = 'instaclone.appeal.draft.v1';
+export const SUSPENDED_HELP_URL = 'https://esogram.app/help/account-suspended';
+export const RESTRICTED_HELP_URL = 'https://esogram.app/help/account-restricted';
+export const COMMUNITY_GUIDELINES_URL = 'https://esogram.app/guidelines';
+export const APPEAL_SECURE_KEY = 'esogram.appeal.draft.v1';
 
 export const REASON_DETAILS: Record<SuspensionReason, string> = {
   Spam: 'Automated behavior and repeated unwanted contact',

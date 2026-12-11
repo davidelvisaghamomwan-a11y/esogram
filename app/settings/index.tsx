@@ -1,7 +1,7 @@
 /**
  * Settings — /settings
  *
- * Deep links: instaclone://settings, https://instaclone.app/settings
+ * Deep links: esogram://settings, https://esogram.app/settings
  *
  * The main menu is data-driven from `lib/settingsData.ts`, so every row here is
  * also a deep link:

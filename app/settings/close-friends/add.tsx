@@ -2,7 +2,7 @@ import { AddCloseFriendsScreen } from '@/components/closefriends/AddCloseFriends
 
 /**
  * /settings/close-friends/add
- * Deep link: instaclone://settings/close-friends/add
+ * Deep link: esogram://settings/close-friends/add
  */
 export default function AddCloseFriendsRoute() {
   return <AddCloseFriendsScreen />;

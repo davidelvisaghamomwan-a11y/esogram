@@ -1,7 +1,7 @@
 /**
  * Subscribe to Meta Verified — /settings/verified/subscribe
  *
- * Deep link: instaclone://settings/verified/subscribe
+ * Deep link: esogram://settings/verified/subscribe
  *
  * Two plans, three ways to pay, one button. The card form only appears when
  * Card is selected; PayPal and Apple Pay take no fields here.
@@ -48,7 +48,7 @@ import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goReplace } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
 
-const TERMS_URL = 'https://instaclone.app/terms';
+const TERMS_URL = 'https://esogram.app/terms';
 
 export default function SubscribeVerifiedScreen() {
   const theme = useTheme();

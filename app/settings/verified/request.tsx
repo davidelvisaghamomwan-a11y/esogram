@@ -1,7 +1,7 @@
 /**
  * Request verification — /settings/verified/request
  *
- * Deep link: instaclone://settings/verified/request
+ * Deep link: esogram://settings/verified/request
  *
  * The free route for public figures. Four parts, in the order a reviewer reads
  * them:

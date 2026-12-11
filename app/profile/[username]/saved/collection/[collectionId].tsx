@@ -1,7 +1,7 @@
 /**
  * One collection — /profile/:username/saved/collection/:collectionId
  *
- * Deep link: instaclone://profile/alex_travels/saved/collection/travel-spots
+ * Deep link: esogram://profile/alex_travels/saved/collection/travel-spots
  *
  * Post tap opens the post detail.
  */

@@ -2,7 +2,7 @@
  * Emoji catalogue without a chat in the path. It opens on your most recent chat.
  *
  * Route: /direct/emoji
- * Deep links: instaclone://direct/emoji, https://instaclone.app/direct/emoji
+ * Deep links: esogram://direct/emoji, https://esogram.app/direct/emoji
  */
 import { Redirect } from 'expo-router';
 import { useDmStore } from '@/store/dmStore';

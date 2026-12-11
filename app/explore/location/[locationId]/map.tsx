@@ -1,8 +1,8 @@
 /**
  * Full-screen location map — /explore/location/:locationId/map
  *
- *   instaclone://explore/location/lagos/map
- *   https://instaclone.app/explore/location/lagos/map
+ *   esogram://explore/location/lagos/map
+ *   https://esogram.app/explore/location/lagos/map
  *
  * The map fills the screen. A bottom sheet keeps the name, address and the two
  * useful actions: Get directions and View posts. Nearby places are pins; a tap

@@ -2,13 +2,13 @@
  * Account deleted / deactivated fixtures and shared types.
  *
  * Deep links that use this data:
- *   instaclone://account/deactivated
- *   instaclone://account/deleted
- *   instaclone://account/reactivate
- *   instaclone://settings/account/deactivate
- *   instaclone://settings/account/delete
- *   instaclone://settings/data/download
- *   https://instaclone.app/account/deactivated
+ *   esogram://account/deactivated
+ *   esogram://account/deleted
+ *   esogram://account/reactivate
+ *   esogram://settings/account/deactivate
+ *   esogram://settings/account/delete
+ *   esogram://settings/data/download
+ *   https://esogram.app/account/deactivated
  *
  * Every page reads one `DeletedInfo` row. `status` decides the copy, the
  * countdown target and the actions:
@@ -114,8 +114,8 @@ export const DELETE_REASONS: DeletedReasonOption[] = [
   },
 ];
 
-export const DELETED_HELP_URL = 'https://instaclone.app/help/account-deleted';
-export const DELETED_DATA_HELP_URL = 'https://instaclone.app/help/download-your-data';
+export const DELETED_HELP_URL = 'https://esogram.app/help/account-deleted';
+export const DELETED_DATA_HELP_URL = 'https://esogram.app/help/download-your-data';
 export const DELETED_LOGIN_URL = '/login';
 
 /** The brief's two headline dates: 9 Dec 2026 -> 8 Jan 2027. */

@@ -1,7 +1,7 @@
 /**
  * Comment likes — /comments/:commentId/likes
  *
- * Deep link: instaclone://comments/456/likes
+ * Deep link: esogram://comments/456/likes
  *
  * Who liked a comment, with a Follow button on each stranger and a tap that
  * opens the profile. The list is real: it reads `likedBy` from the comment

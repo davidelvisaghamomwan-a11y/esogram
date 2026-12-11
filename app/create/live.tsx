@@ -1,5 +1,5 @@
 /**
- * Create live — /create/live (instaclone://create/live)
+ * Create live — /create/live (esogram://create/live)
  *
  * Title + audience -> Go Live -> viewers and comments stream in -> End Live
  * offers Share as Reel, Save to Archive or Delete.

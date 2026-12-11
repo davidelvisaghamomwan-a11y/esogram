@@ -2,8 +2,8 @@
  * Appeals — /settings/appeal
  *
  * Deep links:
- *   instaclone://settings/appeal
- *   https://instaclone.app/settings/appeal
+ *   esogram://settings/appeal
+ *   https://esogram.app/settings/appeal
  *
  * Lists every removed post, comment, reel or story with its date and reason,
  * then takes one appeal per violation (a reason, an optional screenshot) and

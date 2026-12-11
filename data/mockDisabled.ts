@@ -2,11 +2,11 @@
  * Account disabled fixtures and shared types.
  *
  * Deep links:
- *   instaclone://account/disabled
- *   instaclone://account/disabled/appeal
- *   instaclone://account/disabled/status
- *   instaclone://account/disabled/learn
- *   https://instaclone.app/account/disabled
+ *   esogram://account/disabled
+ *   esogram://account/disabled/appeal
+ *   esogram://account/disabled/status
+ *   esogram://account/disabled/learn
+ *   https://esogram.app/account/disabled
  *
  * The dates below are relative to the moment the bundle loads. The demo copy
  * still reads "9 Dec 2026" and "16 Dec 2026" during the review window, while the
@@ -66,8 +66,8 @@ export type AppealRecord = {
   };
 };
 
-export const DISABLED_HELP_URL = 'https://instaclone.app/help/disabled';
-export const COMMUNITY_GUIDELINES_URL = 'https://instaclone.app/guidelines';
+export const DISABLED_HELP_URL = 'https://esogram.app/help/disabled';
+export const COMMUNITY_GUIDELINES_URL = 'https://esogram.app/guidelines';
 
 export const DISABLED_TYPES: {
   type: DisabledAccountType;

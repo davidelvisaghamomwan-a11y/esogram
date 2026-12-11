@@ -55,9 +55,9 @@ import { ReelVideo } from './ReelVideo';
 type Sheet = 'comments' | 'share' | 'options' | null;
 
 type Props = {
-  /** Open on this reel (deep link `instaclone://reel/456`). */
+  /** Open on this reel (deep link `esogram://reel/456`). */
   initialReelId?: string;
-  /** Open with a sheet already up (`instaclone://reel/456/comments`). */
+  /** Open with a sheet already up (`esogram://reel/456/comments`). */
   initialSheet?: Sheet;
   /** The Reels tab keeps the tab bar visible over the video. */
   showTabBar?: boolean;

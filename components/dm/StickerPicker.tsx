@@ -10,10 +10,10 @@
  * send it on its own as a big emoji.
  *
  * Deep links open the chat with `?picker=stickers|gifs|emojis|avatars`:
- *   instaclone://direct/t/123/stickers
- *   instaclone://direct/t/123/gifs
- *   instaclone://direct/t/123/emojis
- *   https://instaclone.app/direct/t/123/stickers
+ *   esogram://direct/t/123/stickers
+ *   esogram://direct/t/123/gifs
+ *   esogram://direct/t/123/emojis
+ *   https://esogram.app/direct/t/123/stickers
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';

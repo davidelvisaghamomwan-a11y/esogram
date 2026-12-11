@@ -2,10 +2,10 @@
  * Story viewer — /story/:username and /story/:storyId.
  *
  * Deep links (cold start and foreground):
- *   instaclone://story/alex_travels
- *   instaclone://story/123
- *   https://instaclone.app/story/alex_travels
- *   https://instaclone.app/story/123
+ *   esogram://story/alex_travels
+ *   esogram://story/123
+ *   https://esogram.app/story/alex_travels
+ *   https://esogram.app/story/123
  *
  * The segment is resolved as a story id first, then as a username, so both
  * link shapes land here. `utils/deepLink.ts` maps every one to this screen.

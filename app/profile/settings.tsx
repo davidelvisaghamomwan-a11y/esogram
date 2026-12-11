@@ -1,6 +1,6 @@
 /**
  * /profile/settings
  *
- * The settings list also lives at `/settings` (deep link `instaclone://settings`).
+ * The settings list also lives at `/settings` (deep link `esogram://settings`).
  */
 export { default } from '../settings/index';

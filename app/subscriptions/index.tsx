@@ -1,5 +1,5 @@
 /**
- * Subscriptions — /subscriptions (instaclone://subscriptions)
+ * Subscriptions — /subscriptions (esogram://subscriptions)
  *
  * The creators you can support, plus the ones you already subscribe to.
  * A row opens /subscriptions/:username.

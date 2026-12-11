@@ -1,8 +1,8 @@
 /**
  * Mute detail — /profile/:username/mute
  *
- * Deep link: instaclone://profile/:username/mute
- * Web:       https://instaclone.app/profile/:username/mute
+ * Deep link: esogram://profile/:username/mute
+ * Web:       https://esogram.app/profile/:username/mute
  *
  * Five independent switches. Save writes PATCH /mute/:username and returns to
  * the profile. Mute is silent: no notification, no follow change, and the other

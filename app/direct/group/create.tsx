@@ -1,5 +1,5 @@
 /**
- * New group — instaclone://direct/group/create
+ * New group — esogram://direct/group/create
  *
  * Reached from New message with `?members=a,b,c`. Name the group, pick a photo
  * and create it; the new thread opens at `/direct/t/:threadId`.

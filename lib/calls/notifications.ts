@@ -5,8 +5,8 @@
  * show the incoming call, the ring and the "call in progress" banner, and every
  * one carries the deep link that opens the right call screen.
  *
- *   incoming -> instaclone://direct/call/incoming/:callId
- *   ongoing  -> instaclone://direct/t/:threadId/call/audio (or /video)
+ *   incoming -> esogram://direct/call/incoming/:callId
+ *   ongoing  -> esogram://direct/t/:threadId/call/audio (or /video)
  */
 import { Platform } from 'react-native';
 import { ensureNotificationPermission } from '@/lib/notificationApi';
@@ -40,7 +40,7 @@ export async function notifyIncomingCall(call: Call): Promise<boolean> {
         title: call.type === 'audio' ? 'Incoming audio call' : 'Incoming video call',
         body: `${call.username} is calling you`,
         data: {
-          url: `instaclone://direct/call/incoming/${encodeURIComponent(call.id)}`,
+          url: `esogram://direct/call/incoming/${encodeURIComponent(call.id)}`,
           callId: call.id,
           threadId: call.threadId,
           callType: call.type,
@@ -72,10 +72,10 @@ export async function notifyOngoingCall(call: Call): Promise<boolean> {
         data: {
           url:
             call.type === 'audio'
-              ? `instaclone://direct/t/${encodeURIComponent(call.threadId)}/call/audio`
+              ? `esogram://direct/t/${encodeURIComponent(call.threadId)}/call/audio`
               : call.type === 'group'
-                ? `instaclone://direct/t/${encodeURIComponent(call.threadId)}/call/group`
-                : `instaclone://direct/t/${encodeURIComponent(call.threadId)}/call/video`,
+                ? `esogram://direct/t/${encodeURIComponent(call.threadId)}/call/group`
+                : `esogram://direct/t/${encodeURIComponent(call.threadId)}/call/video`,
           callId: call.id,
           threadId: call.threadId,
         },
@@ -101,7 +101,7 @@ export async function scheduleCallReminder(call: Call): Promise<boolean> {
         title: `Missed call reminder`,
         body: `Call ${call.username} back`,
         data: {
-          url: `instaclone://direct/call/incoming/${encodeURIComponent(call.id)}`,
+          url: `esogram://direct/call/incoming/${encodeURIComponent(call.id)}`,
           callId: call.id,
           threadId: call.threadId,
         },
@@ -127,7 +127,7 @@ export async function notifyMissedCall(call: Call): Promise<boolean> {
         title: `Missed ${call.type === 'audio' ? 'audio' : 'video'} call`,
         body: `Missed call from ${call.username}`,
         data: {
-          url: `instaclone://direct/t/${encodeURIComponent(call.threadId)}`,
+          url: `esogram://direct/t/${encodeURIComponent(call.threadId)}`,
           callId: call.id,
           threadId: call.threadId,
         },

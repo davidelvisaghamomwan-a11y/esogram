@@ -1,6 +1,6 @@
 /**
- * One message request — instaclone://direct/requests/:threadId
- * https://instaclone.app/direct/requests/123
+ * One message request — esogram://direct/requests/:threadId
+ * https://esogram.app/direct/requests/123
  *
  * This is NOT the chat. A request opens here first, because the three decisions
  * (Accept, Decline, Block) are the point of the screen:

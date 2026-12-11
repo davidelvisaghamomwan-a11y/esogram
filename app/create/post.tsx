@@ -1,5 +1,5 @@
 /**
- * Deep link: instaclone://create/post and https://instaclone.app/create/post
+ * Deep link: esogram://create/post and https://esogram.app/create/post
  *
  * Opens the Post media picker directly. `/create/post/picker` is the picker
  * route; this file keeps the short link working from the profile "+" sheet.

@@ -1,6 +1,6 @@
 /**
  * Ad preferences — /settings/account-center/ads
- *   instaclone://settings/account-center/ads
+ *   esogram://settings/account-center/ads
  *
  * Shows why an ad appears and lets the viewer hide a topic. Topics are kept on
  * this device; a real build sends them to the ad service.

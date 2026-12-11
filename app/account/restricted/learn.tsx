@@ -1,6 +1,6 @@
 /**
  * Learn about restrictions — /account/restricted/learn
- * Deep link: instaclone://account/restricted/learn
+ * Deep link: esogram://account/restricted/learn
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';

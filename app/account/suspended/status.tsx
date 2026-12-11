@@ -1,6 +1,6 @@
 /**
  * Appeal status — /account/suspended/status
- * Deep link: instaclone://account/suspended/status
+ * Deep link: esogram://account/suspended/status
  *
  * One card shows the decision. The timeline shows submission, review and the
  * decision date. An approved appeal clears the block and returns to the feed.

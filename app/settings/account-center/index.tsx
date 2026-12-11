@@ -1,6 +1,6 @@
 /**
  * Accounts Center — /settings/account-center
- *   instaclone://settings/account-center
+ *   esogram://settings/account-center
  *
  * One place for the Meta accounts and the shared settings. Facebook can be
  * connected and disconnected locally; the other cards link to the shared

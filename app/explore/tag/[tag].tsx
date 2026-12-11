@@ -1,8 +1,8 @@
 /**
  * Hashtag page — /explore/tag/:tag
  *
- * Deep links: instaclone://explore/tag/napoli
- *             https://instaclone.app/explore/tag/napoli
+ * Deep links: esogram://explore/tag/napoli
+ *             https://esogram.app/explore/tag/napoli
  *
  * Instagram's older hashtag links use `explore/tags/:tag`, and this app has
  * rendered the page there since the Explore work. `/explore/tag/:tag` is the

@@ -1,5 +1,5 @@
 /**
- * Add music — /create/add-music (instaclone://create/add-music)
+ * Add music — /create/add-music (esogram://create/add-music)
  *
  * Track list for the post, reel or story. Picking a track writes it to
  * createStore and returns to the caption, which shows the title.

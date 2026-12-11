@@ -1,8 +1,8 @@
 /**
  * Search — /explore/search and its four tab deep links.
  *
- *   instaclone://explore/search            the field, keyboard up
- *   instaclone://explore/search?tab=tags   the field with Tags open
+ *   esogram://explore/search            the field, keyboard up
+ *   esogram://explore/search?tab=tags   the field with Tags open
  *   /explore/search/people?q=alex          Accounts only
  *   /explore/search/tags?q=napoli          Tags only
  *   /explore/search/places?q=naples        Places only
@@ -297,7 +297,7 @@ export function DiscoverSearchScreen({
   };
 
   const shareLink = async (path: string) => {
-    await Clipboard.setStringAsync(`https://instaclone.app${path}`);
+    await Clipboard.setStringAsync(`https://esogram.app${path}`);
     setActionRow(null);
     show('Link copied');
   };

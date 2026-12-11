@@ -1,5 +1,5 @@
 /**
- * Effects — /filters/effects (instaclone://filters/effects)
+ * Effects — /filters/effects (esogram://filters/effects)
  *
  * The AR effect shelf: Trending, Saved, By Creator. A category row narrows the
  * grid. Try opens the story camera with the effect; the card opens

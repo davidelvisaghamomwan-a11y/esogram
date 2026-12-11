@@ -1,5 +1,5 @@
 /**
- * Deep link: instaclone://create/story and https://instaclone.app/create/story
+ * Deep link: esogram://create/story and https://esogram.app/create/story
  *
  * Opens the Story media picker. The picker's Camera tab (and /create/camera)
  * covers the direct-to-camera case, so the short link never lands on an empty

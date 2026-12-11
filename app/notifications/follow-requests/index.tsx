@@ -2,9 +2,9 @@
  * Follow requests — /notifications/follow-requests
  *
  * Deep links:
- *   instaclone://notifications/follow-requests
- *   https://instaclone.app/notifications/follow-requests
- *   instaclone://notifications/follow-requests/:requestId
+ *   esogram://notifications/follow-requests
+ *   https://esogram.app/notifications/follow-requests
+ *   esogram://notifications/follow-requests/:requestId
  *
  * Why it lives here: the queue belongs with Activity, not on the owner's
  * profile, so a visitor never learns who asked. Confirm writes the follow graph

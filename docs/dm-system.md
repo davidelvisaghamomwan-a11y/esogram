@@ -23,7 +23,7 @@ The exact rules are also in the header comment of
 
 ## Deep links
 
-`instaclone://` and `https://instaclone.app` both answer every route. The files
+`esogram://` and `https://esogram.app` both answer every route. The files
 under `app/direct/` are the routes, and `utils/deepLink.ts` parses the same
 paths for the cold-start and warm-start listeners in `app/_layout.tsx`.
 
@@ -83,7 +83,7 @@ paths for the cold-start and warm-start listeners in `app/_layout.tsx`.
 
 Profile "Message" opens `/direct/:username`; the inbox icon in the home header
 opens `/direct/inbox`. A notification carries
-`instaclone://direct/t/:threadId`.
+`esogram://direct/t/:threadId`.
 
 ## State
 

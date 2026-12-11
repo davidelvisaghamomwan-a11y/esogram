@@ -2,8 +2,8 @@
  * Blocked accounts — /settings/blocked
  *
  * Deep links:
- *   instaclone://settings/blocked
- *   https://instaclone.app/settings/blocked
+ *   esogram://settings/blocked
+ *   https://esogram.app/settings/blocked
  *
  * Sub-links:
  *   row tap        -> /profile/:username/blocked     (limited preview)

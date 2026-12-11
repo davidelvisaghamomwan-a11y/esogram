@@ -1,7 +1,7 @@
 /**
  * Note viewer — /direct/notes/:username
- *   instaclone://direct/notes/alex_travels
- *   https://instaclone.app/direct/notes/alex_travels
+ *   esogram://direct/notes/alex_travels
+ *   https://esogram.app/direct/notes/alex_travels
  *
  * A bottom-sheet style page: large avatar, the note bubble, age and time left,
  * music player, Reply / Like / Share / Mute. An expired note keeps its row but

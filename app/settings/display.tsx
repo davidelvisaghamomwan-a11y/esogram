@@ -1,8 +1,8 @@
 /**
  * Display settings — /settings/display
  *
- * Deep link: instaclone://settings/display
- *            https://instaclone.app/settings/display
+ * Deep link: esogram://settings/display
+ *            https://esogram.app/settings/display
  *
  * Why these five choices:
  *   - Text Size changes the base font everywhere that uses the responsive

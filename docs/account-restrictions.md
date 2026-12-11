@@ -18,16 +18,16 @@
 Both schemes use the same paths:
 
 ```text
-instaclone://account/suspended
-instaclone://account/suspended/appeal
-instaclone://account/suspended/status
-instaclone://account/suspended/learn
-instaclone://account/restricted
-instaclone://account/restricted/learn
-instaclone://settings/account-status
-https://instaclone.app/account/suspended
-https://instaclone.app/account/restricted
-https://instaclone.app/settings/account-status
+esogram://account/suspended
+esogram://account/suspended/appeal
+esogram://account/suspended/status
+esogram://account/suspended/learn
+esogram://account/restricted
+esogram://account/restricted/learn
+esogram://settings/account-status
+https://esogram.app/account/suspended
+https://esogram.app/account/restricted
+https://esogram.app/settings/account-status
 ```
 
 `utils/deepLink.ts` parses these before the legacy disabled block and builds
@@ -54,7 +54,7 @@ preview: boolean
 
 The store persists to `AsyncStorage` under `instaclone.account.suspended.v1`.
 The appeal text is also saved as a draft in `expo-secure-store` under
-`instaclone.appeal.draft.v1`. ID images stay in the app's local file store.
+`esogram.appeal.draft.v1`. ID images stay in the app's local file store.
 
 An expired temporary suspension or restriction becomes `active` on hydrate.
 An approved appeal calls `completeRestore`, clears the block and writes a

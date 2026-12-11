@@ -11,16 +11,16 @@
  *   /settings/blocked                      app/settings/blocked.tsx
  *
  * The parser also accepts the full prefixes:
- *   instaclone://profile/theo_wanders
- *   https://instaclone.app/profile/theo_wanders
+ *   esogram://profile/theo_wanders
+ *   https://esogram.app/profile/theo_wanders
  *
  * A profile link is public to share. What it opens is not: a visitor who is not
  * a follower sees the lock, never the posts.
  */
-const HOSTS = new Set(['instaclone.app', 'www.instaclone.app']);
-const SCHEMES = new Set(['instaclone:', 'esogram:', 'exp:']);
+const HOSTS = new Set(['esogram.app', 'www.esogram.app']);
+const SCHEMES = new Set(['esogram:', 'exp:']);
 
-export const PROFILE_BASE = 'https://instaclone.app/profile';
+export const PROFILE_BASE = 'https://esogram.app/profile';
 
 export type PrivateLink =
   | { screen: 'profile'; username: string; path: string }
@@ -44,10 +44,10 @@ function segmentsOf(raw: string): string[] {
       return [];
     }
   } else {
-    // `instaclone://profile/x` keeps the host as the first segment, because the
+    // `esogram://profile/x` keeps the host as the first segment, because the
     // route is /profile/x and not /x.
     rest = rest.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
-    if (rest.startsWith('instaclone.app/')) rest = rest.slice('instaclone.app/'.length);
+    if (rest.startsWith('esogram.app/')) rest = rest.slice('esogram.app/'.length);
   }
 
   return rest
@@ -106,7 +106,7 @@ export const buildRequestDetailLink = (requestId: string) =>
 export const buildCloseFriendsLink = () => '/settings/close-friends';
 export const buildBlockedLink = () => '/settings/blocked';
 
-/** https://instaclone.app/profile/theo_wanders — safe to share, shows the lock. */
+/** https://esogram.app/profile/theo_wanders — safe to share, shows the lock. */
 export function shareProfileUrl(username: string): string {
   return `${PROFILE_BASE}/${encodeURIComponent(username)}`;
 }

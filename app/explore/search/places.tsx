@@ -1,8 +1,8 @@
 /**
  * Search → Places — /explore/search/places?q=naples
  *
- * Deep links: instaclone://explore/search/places
- *             https://instaclone.app/explore/search/places?q=naples
+ * Deep links: esogram://explore/search/places
+ *             https://esogram.app/explore/search/places?q=naples
  */
 import { useLocalSearchParams } from 'expo-router';
 import { DiscoverSearchScreen } from '@/components/discover/DiscoverSearchScreen';

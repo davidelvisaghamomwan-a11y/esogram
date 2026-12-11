@@ -2,7 +2,7 @@
  * Close Friends stories.
  *
  * Route: /story/close-friends
- * Deep link: instaclone://story/close-friends
+ * Deep link: esogram://story/close-friends
  *
  * Shows only the accounts whose Close Friends list includes the signed-in
  * account, plus the owner's own close story. Any other row would leak the

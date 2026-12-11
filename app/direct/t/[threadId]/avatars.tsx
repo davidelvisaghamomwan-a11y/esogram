@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/avatars
  * Deep links:
- *   instaclone://direct/t/123/avatars
- *   https://instaclone.app/direct/t/123/avatars
+ *   esogram://direct/t/123/avatars
+ *   https://esogram.app/direct/t/123/avatars
  */
 import { Redirect, useLocalSearchParams } from 'expo-router';
 

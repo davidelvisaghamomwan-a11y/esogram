@@ -1,7 +1,7 @@
 /**
  * Insights — /settings/insights
  *
- * Deep link: instaclone://settings/insights
+ * Deep link: esogram://settings/insights
  *
  * Numbers come from the device stores (posts, reels, follow graph), because the
  * Worker has no analytics route yet. The note says so instead of pretending the

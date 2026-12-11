@@ -1,5 +1,5 @@
 /**
- * Story camera — /story/camera (instaclone://story/camera).
+ * Story camera — /story/camera (esogram://story/camera).
  *
  * BACK CAMERA (default)
  *   full-screen sensor, flash off/auto/on, tap = photo, hold = video (60s),

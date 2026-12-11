@@ -340,5 +340,5 @@ export const SEED_SEARCH_HISTORY = ['kyoto', 'maya.films', '#travel', 'lisbon'];
 
 /** The https link the Share button copies. */
 export function searchLink(query: string): string {
-  return `https://instaclone.app/search/${encodeURIComponent(query)}`;
+  return `https://esogram.app/search/${encodeURIComponent(query)}`;
 }

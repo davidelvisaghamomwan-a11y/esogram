@@ -1,6 +1,6 @@
 /**
- * Video call — instaclone://direct/t/:threadId/call/video
- * https://instaclone.app/direct/t/123/call/video
+ * Video call — esogram://direct/t/:threadId/call/video
+ * https://esogram.app/direct/t/123/call/video
  *
  * Black call stage: full-screen remote video, 120x180 draggable self view,
  * camera / flip / effects / share / add person / End.

@@ -6,7 +6,7 @@
  *     tap and a push that carries the same id land on the same screen.
  *   - `routeForPushData` reads a push payload: `url`, `notificationId`,
  *     `postId`, `reelId`, `threadId` or `username`.
- *   - `parseNotificationLink` reads `instaclone://notifications/:id`.
+ *   - `parseNotificationLink` reads `esogram://notifications/:id`.
  *
  * Every target is an existing file route:
  *   /post/:postId, /post/:postId/comments, /reel/:reelId, /profile/:username,
@@ -14,7 +14,7 @@
  *   /notifications, /notifications/follow-requests, /settings/notifications.
  */
 import type { AppNotification } from '@/lib/notificationData';
-import { INSTAGRAM_DOMAIN, parseDeepLink } from './deepLink';
+import { APP_DOMAIN, parseDeepLink } from './deepLink';
 
 export function routeForNotification(notification: AppNotification): string {
   const username = notification.actor ?? notification.suggestedUser;
@@ -114,7 +114,7 @@ export function routeForPushData(data: Record<string, unknown> | null | undefine
   return null;
 }
 
-/** instaclone://notifications/123 or https://instaclone.app/notifications/123 */
+/** esogram://notifications/123 or https://esogram.app/notifications/123 */
 export function parseNotificationLink(url: string | null | undefined): string | null {
   const parsed = parseDeepLink(url);
   if (!parsed) return null;
@@ -129,13 +129,13 @@ export function parseNotificationLink(url: string | null | undefined): string | 
 }
 
 export function generateNotificationsLink(): string {
-  return `${INSTAGRAM_DOMAIN}/notifications`;
+  return `${APP_DOMAIN}/notifications`;
 }
 
 export function generateFollowRequestsLink(): string {
-  return `${INSTAGRAM_DOMAIN}/notifications/follow-requests`;
+  return `${APP_DOMAIN}/notifications/follow-requests`;
 }
 
 export function generateNotificationLink(notificationId: string): string {
-  return `${INSTAGRAM_DOMAIN}/notifications/${encodeURIComponent(notificationId)}`;
+  return `${APP_DOMAIN}/notifications/${encodeURIComponent(notificationId)}`;
 }

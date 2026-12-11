@@ -3,8 +3,8 @@
  *
  * Route: /direct/stickers/pack/:packId
  * Deep links:
- *   instaclone://direct/stickers/pack/456
- *   https://instaclone.app/direct/stickers/pack/456
+ *   esogram://direct/stickers/pack/456
+ *   https://esogram.app/direct/stickers/pack/456
  *
  * A tap sends the sticker to your most recent chat and opens it. Add Pack puts
  * the pack at the top of My Packs in the picker.
@@ -66,7 +66,7 @@ function StickerPackScreen({ packId }: { packId: string }) {
           {pack.name}
         </Text>
         <Pressable
-          onPress={() => void Share.share({ message: `https://instaclone.app/direct/stickers/pack/${pack.id}` })}
+          onPress={() => void Share.share({ message: `https://esogram.app/direct/stickers/pack/${pack.id}` })}
           style={styles.iconButton}
           accessibilityRole="button"
           accessibilityLabel="Share pack">

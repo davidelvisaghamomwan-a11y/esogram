@@ -2,8 +2,8 @@
  * Mutual followers.
  *
  * Routes:
- *   /profile/:username/mutual                        instaclone://profile/alex_travels/mutual
- *   https://instaclone.app/profile/alex_travels/mutual
+ *   /profile/:username/mutual                        esogram://profile/alex_travels/mutual
+ *   https://esogram.app/profile/alex_travels/mutual
  *
  * A row is mutual when the signed-in account and the profile both follow it.
  * The list reads the one follow graph, so a Follow or Unfollow here updates the

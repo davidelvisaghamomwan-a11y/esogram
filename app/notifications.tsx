@@ -2,9 +2,9 @@
  * Notifications — /notifications
  *
  * Deep links:
- *   instaclone://notifications
- *   https://instaclone.app/notifications
- *   instaclone://notifications?tab=likes   (the chip writes this query)
+ *   esogram://notifications
+ *   https://esogram.app/notifications
+ *   esogram://notifications?tab=likes   (the chip writes this query)
  *
  * No cards: the list is a timeline of rows, grouped by day and not by type.
  * Six chips filter it without leaving the page. A tap marks the row read, then

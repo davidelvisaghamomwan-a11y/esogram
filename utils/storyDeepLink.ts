@@ -3,13 +3,13 @@
  *
  * All of these open the same screen from a cold start, a warm link and a tap:
  *
- *   instaclone://story/camera                    -> /story/camera
- *   instaclone://story/alex_travels              -> /story/alex_travels
- *   instaclone://story/123                       -> /story/123 (id wins)
- *   https://instaclone.app/story/alex_travels    -> /story/alex_travels
- *   instaclone://profile/alex_travels/highlight/travel
- *   instaclone://profile/alex_travels/archive/stories
- *   instaclone://story/drafts | /story/settings  -> their screens
+ *   esogram://story/camera                    -> /story/camera
+ *   esogram://story/alex_travels              -> /story/alex_travels
+ *   esogram://story/123                       -> /story/123 (id wins)
+ *   https://esogram.app/story/alex_travels    -> /story/alex_travels
+ *   esogram://profile/alex_travels/highlight/travel
+ *   esogram://profile/alex_travels/archive/stories
+ *   esogram://story/drafts | /story/settings  -> their screens
  */
 import {
   generateStoryLink,
@@ -32,14 +32,14 @@ export function storyViewerParam(
   return pick(params.id) || pick(params.storyId) || pick(params.username) || '';
 }
 
-/** `instaclone://story/camera`, for the notification and the profile "". */
+/** `esogram://story/camera`, for the notification and the profile "". */
 export const STORY_CAMERA_ROUTE = '/story/camera' as const;
 export const STORY_DRAFTS_ROUTE = '/story/drafts' as const;
 export const STORY_SETTINGS_ROUTE = '/story/settings' as const;
 
 /**
  * Share text for a story. The brief fixes the public URL shape:
- * `https://instaclone.app/story/:storyId`.
+ * `https://esogram.app/story/:storyId`.
  */
 export function storyShareMessage(story: Story): string {
   return `View ${story.username}'s story on Esogram\n${generateStoryLink(story.id)}`;

@@ -1,6 +1,6 @@
 /**
  * Quiet Mode — /settings/activity/quiet-mode
- *   instaclone://settings/activity/quiet-mode
+ *   esogram://settings/activity/quiet-mode
  *
  * During the schedule: push is paused and DM sends the auto-reply. The badge is
  * drawn from `isQuietNow`, which handles a range that crosses midnight.

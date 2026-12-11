@@ -3,9 +3,9 @@
  *
  * Route: /direct/t/:threadId/emoji
  * Deep links:
- *   instaclone://direct/t/123/emoji
- *   https://instaclone.app/direct/t/123/emoji
- *   instaclone://direct/emoji   (opens on the latest chat)
+ *   esogram://direct/t/123/emoji
+ *   https://esogram.app/direct/t/123/emoji
+ *   esogram://direct/emoji   (opens on the latest chat)
  */
 import { useLocalSearchParams } from 'expo-router';
 import { EmojiScreen } from '@/components/dm/theme/EmojiScreen';

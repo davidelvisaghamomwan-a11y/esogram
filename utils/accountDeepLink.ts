@@ -4,8 +4,8 @@
  * One table maps every screen name to its path, and the helpers build and parse
  * the three prefixes the app answers to:
  *
- *   instaclone://settings/account
- *   https://instaclone.app/settings/account
+ *   esogram://settings/account
+ *   https://esogram.app/settings/account
  *   esogram://settings/account
  *
  * `parseAccountLink` is the account-level twin of `utils/deepLink.ts`: it
@@ -15,7 +15,7 @@
  * The table is the same list as the brief's `linking.config.screens`, written
  * as data because Expo Router already maps the file tree (`app/settings/...`).
  */
-import { APP_SCHEME, INSTAGRAM_DOMAIN, generateProfileLink } from '@/utils/deepLink';
+import { APP_SCHEME, APP_DOMAIN, generateProfileLink } from '@/utils/deepLink';
 
 /** Screen name -> path. `:username` is filled from the active account. */
 export const ACCOUNT_LINK_SCREENS = {
@@ -42,7 +42,7 @@ export const ACCOUNT_LINK_SCREENS = {
 
 export type AccountScreenName = keyof typeof ACCOUNT_LINK_SCREENS;
 
-/** Fills `:username` and returns `instaclone://settings/...`. */
+/** Fills `:username` and returns `esogram://settings/...`. */
 export function buildAccountLink(name: AccountScreenName, username = ''): string {
   const path = ACCOUNT_LINK_SCREENS[name].replace(':username', encodeURIComponent(username));
   return `${APP_SCHEME}${path}`;
@@ -51,24 +51,24 @@ export function buildAccountLink(name: AccountScreenName, username = ''): string
 /** The https form, for a button that someone can paste elsewhere. */
 export function buildAccountWebLink(name: AccountScreenName, username = ''): string {
   const path = ACCOUNT_LINK_SCREENS[name].replace(':username', encodeURIComponent(username));
-  return `${INSTAGRAM_DOMAIN}/${path}`;
+  return `${APP_DOMAIN}/${path}`;
 }
 
-/** https://instaclone.app/profile/:username — the Share Profile link. */
+/** https://esogram.app/profile/:username — the Share Profile link. */
 export function shareProfileLink(username: string): string {
   return generateProfileLink(username);
 }
 
-/** instaclone://profile/:username/edit — the Edit Profile deep link. */
+/** esogram://profile/:username/edit — the Edit Profile deep link. */
 export function editProfileLink(username: string): string {
   return `${APP_SCHEME}profile/${encodeURIComponent(username)}/edit`;
 }
 
 const PREFIXES = [
-  'instaclone://',
-  'https://instaclone.app/',
-  'https://instaclone.app',
-  'https://www.instaclone.app/',
+  'esogram://',
+  'https://esogram.app/',
+  'https://esogram.app',
+  'https://www.esogram.app/',
   'esogram://',
 ];
 
@@ -96,9 +96,9 @@ function split(raw: string): { path: string; params: Record<string, string> } {
  * Reads an account link. Returns null for a foreign URL, so the browser can
  * keep it instead of the app opening a blank page.
  *
- *   instaclone://settings/account/password
+ *   esogram://settings/account/password
  *     -> { screen: 'account-settings/password', path: '/settings/account/password' }
- *   instaclone://profile/alex_travels/edit
+ *   esogram://profile/alex_travels/edit
  *     -> { screen: 'account-settings/edit-profile', path: '/profile/alex_travels/edit',
  *          params: { username: 'alex_travels' } }
  */
@@ -142,11 +142,11 @@ export const REQUIRED_ACCOUNT_LINKS: { label: string; url: string }[] = [
   { label: 'Two-factor auth', url: `${APP_SCHEME}settings/security/2fa` },
   { label: 'Blocked users', url: `${APP_SCHEME}settings/blocked` },
   { label: 'Delete account', url: `${APP_SCHEME}settings/account/delete` },
-  { label: 'Account Settings on the web', url: `${INSTAGRAM_DOMAIN}/settings/account` },
+  { label: 'Account Settings on the web', url: `${APP_DOMAIN}/settings/account` },
   { label: 'Deactivate account', url: `${APP_SCHEME}settings/account/deactivate` },
   { label: 'Switch account', url: `${APP_SCHEME}settings/account/switch` },
   { label: 'Add account', url: `${APP_SCHEME}settings/account/add` },
   { label: 'Data download', url: `${APP_SCHEME}settings/data/download` },
   { label: 'Login activity', url: `${APP_SCHEME}settings/security/login-activity` },
-  { label: 'Share profile', url: `${INSTAGRAM_DOMAIN}/profile/alex_travels` },
+  { label: 'Share profile', url: `${APP_DOMAIN}/profile/alex_travels` },
 ];

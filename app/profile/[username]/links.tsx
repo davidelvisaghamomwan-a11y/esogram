@@ -1,7 +1,7 @@
 /**
  * Link-in-bio — /profile/:username/links
  *
- * Deep link: instaclone://profile/alex_travels/links
+ * Deep link: esogram://profile/alex_travels/links
  *
  * Each row opens the link (POST /links/:id/click is recorded in the store) and
  * the Share button copies the public link page URL.

@@ -1,8 +1,8 @@
 /**
  * Account Center — /settings/account
  *
- * Deep links: instaclone://settings/account
- *             https://instaclone.app/settings/account
+ * Deep links: esogram://settings/account
+ *             https://esogram.app/settings/account
  *
  * Why this screen looks like this:
  *   - The profile card is first, so you know which account you are editing

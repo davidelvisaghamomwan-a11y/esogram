@@ -1,5 +1,5 @@
 /**
- * Shared media — instaclone://direct/t/:threadId/media
+ * Shared media — esogram://direct/t/:threadId/media
  *
  * Three tabs, as on Instagram: Media (photos, videos, shared posts and reels),
  * Files (voice messages) and Links (URLs sent in the chat). Every tile opens

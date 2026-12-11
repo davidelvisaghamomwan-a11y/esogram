@@ -7,7 +7,6 @@
     "icon": "./assets/images/icon.png",
     "scheme": [
       "esogram",
-      "instaclone",
       "com.esogram.app",
       "com.googleusercontent.apps.70074875481-77l4594e8trrg0tom175rk6gu44bksde"
     ],
@@ -16,7 +15,7 @@
     "ios": {
       "supportsTablet": true,
       "associatedDomains": [
-        "applinks:instaclone.app"
+        "applinks:esogram.app"
       ]
     },
     "android": {
@@ -38,7 +37,7 @@
           "data": [
             {
               "scheme": "https",
-              "host": "instaclone.app"
+              "host": "esogram.app"
             }
           ],
           "category": [

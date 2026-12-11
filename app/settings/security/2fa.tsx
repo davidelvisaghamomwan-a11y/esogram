@@ -1,7 +1,7 @@
 /**
  * Two-factor authentication — /settings/security/2fa
  *
- * Deep link: instaclone://settings/security/2fa
+ * Deep link: esogram://settings/security/2fa
  *
  * Security flow:
  *   1. Turning it on picks a method: authenticator app, SMS or WhatsApp.

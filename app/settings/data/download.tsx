@@ -1,7 +1,7 @@
 /**
  * Download your data — /settings/data/download
  *
- * Deep link: instaclone://settings/data/download
+ * Deep link: esogram://settings/data/download
  *
  * Four parts, as the brief lists:
  *   1. Request a download: POST /api/settings/data-download, then a note that

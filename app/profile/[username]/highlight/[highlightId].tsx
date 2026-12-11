@@ -1,7 +1,7 @@
 /**
  * Highlight viewer — /profile/:username/highlight/:highlightId
  *
- * Deep link: instaclone://profile/alex_travels/highlight/travel
+ * Deep link: esogram://profile/alex_travels/highlight/travel
  *
  * Five-second auto-play, tap right = next, tap left = prev, tap the username
  * for that profile, heart to like, reply to send a message, ... for share,

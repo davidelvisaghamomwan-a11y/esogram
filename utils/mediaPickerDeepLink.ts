@@ -4,19 +4,19 @@
  * Every route below is a real file route, so a cold start and a warm link open
  * the same screen:
  *
- *   instaclone://create/story/picker   app/create/story/picker.tsx
- *   instaclone://create/reel/picker    app/create/reel/picker.tsx
- *   instaclone://create/post/picker    app/create/post/picker.tsx
- *   instaclone://create/camera         app/create/camera.tsx
- *   instaclone://create/albums         app/create/albums.tsx
- *   instaclone://create/preview/:id    app/create/preview/[mediaId].tsx
+ *   esogram://create/story/picker   app/create/story/picker.tsx
+ *   esogram://create/reel/picker    app/create/reel/picker.tsx
+ *   esogram://create/post/picker    app/create/post/picker.tsx
+ *   esogram://create/camera         app/create/camera.tsx
+ *   esogram://create/albums         app/create/albums.tsx
+ *   esogram://create/preview/:id    app/create/preview/[mediaId].tsx
  *
  * `app/_layout.tsx` hands `Linking.getInitialURL()` and every `url` event to
  * `parseDeepLink`, then pushes the returned path. This file adds the picker
  * names on top: builders for Share / test links and the editor target after a
  * pick.
  */
-import { parseDeepLink, INSTAGRAM_DOMAIN, APP_SCHEME } from '@/utils/deepLink';
+import { parseDeepLink, APP_DOMAIN, APP_SCHEME } from '@/utils/deepLink';
 import type { PickerKind } from '@/lib/mediaPickerData';
 
 export type PickerScreen = 'picker' | 'camera' | 'albums' | 'preview';
@@ -28,7 +28,7 @@ export const PICKER_PATHS = {
   preview: (mediaId: string) => `/create/preview/${encodeURIComponent(mediaId)}`,
 } as const;
 
-/** instaclone://create/story/picker — used by the in-app "+" and by tests. */
+/** esogram://create/story/picker — used by the in-app "+" and by tests. */
 export function buildPickerLink(screen: PickerScreen, kind: PickerKind = 'story', mediaId?: string): string {
   if (screen === 'camera') return `${APP_SCHEME}create/camera`;
   if (screen === 'albums') return `${APP_SCHEME}create/albums`;
@@ -36,14 +36,14 @@ export function buildPickerLink(screen: PickerScreen, kind: PickerKind = 'story'
   return `${APP_SCHEME}create/${kind}/picker`;
 }
 
-/** https://instaclone.app/create/story/picker — the shareable form. */
+/** https://esogram.app/create/story/picker — the shareable form. */
 export function buildPickerWebLink(screen: PickerScreen, kind: PickerKind = 'story', mediaId?: string): string {
-  if (screen === 'camera') return `${INSTAGRAM_DOMAIN}/create/camera`;
-  if (screen === 'albums') return `${INSTAGRAM_DOMAIN}/create/albums`;
+  if (screen === 'camera') return `${APP_DOMAIN}/create/camera`;
+  if (screen === 'albums') return `${APP_DOMAIN}/create/albums`;
   if (screen === 'preview') {
-    return `${INSTAGRAM_DOMAIN}/create/preview/${encodeURIComponent(mediaId ?? '')}`;
+    return `${APP_DOMAIN}/create/preview/${encodeURIComponent(mediaId ?? '')}`;
   }
-  return `${INSTAGRAM_DOMAIN}${PICKER_PATHS.picker(kind)}`;
+  return `${APP_DOMAIN}${PICKER_PATHS.picker(kind)}`;
 }
 
 export type ParsedPickerLink = {

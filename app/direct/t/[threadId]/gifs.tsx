@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/gifs
  * Deep links:
- *   instaclone://direct/t/123/gifs
- *   https://instaclone.app/direct/t/123/gifs
+ *   esogram://direct/t/123/gifs
+ *   https://esogram.app/direct/t/123/gifs
  */
 import { Redirect, useLocalSearchParams } from 'expo-router';
 

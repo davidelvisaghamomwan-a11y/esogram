@@ -3,9 +3,9 @@
  *
  * Route: /direct/t/:threadId/wallpaper
  * Deep links:
- *   instaclone://direct/t/123/wallpaper
- *   https://instaclone.app/direct/t/123/wallpaper
- *   instaclone://direct/wallpaper   (opens on the latest chat)
+ *   esogram://direct/t/123/wallpaper
+ *   https://esogram.app/direct/t/123/wallpaper
+ *   esogram://direct/wallpaper   (opens on the latest chat)
  */
 import { useLocalSearchParams } from 'expo-router';
 import { WallpaperScreen } from '@/components/dm/theme/WallpaperScreen';

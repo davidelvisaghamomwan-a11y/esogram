@@ -1,7 +1,7 @@
 /**
  * Search → Accounts — /search/users/:query
  *
- * Deep link: instaclone://search/users/maya
+ * Deep link: esogram://search/users/maya
  *
  * The same results page as `/search/:query`, with the Accounts tab open. It is
  * a real route so the link works on a cold start, not a tab that only exists

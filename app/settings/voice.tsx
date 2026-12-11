@@ -2,7 +2,7 @@
  * Voice settings.
  *
  * Route: /settings/voice
- * Deep links: instaclone://settings/voice, https://instaclone.app/settings/voice
+ * Deep links: esogram://settings/voice, https://esogram.app/settings/voice
  *
  * Who may send you voice messages, auto-transcription, quality, auto-play, and
  * the two storage actions. The values live in `store/voiceStore.ts`.

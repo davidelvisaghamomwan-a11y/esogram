@@ -1,7 +1,7 @@
 /**
  * Video settings — /settings/video
  *
- * Deep link: instaclone://settings/video
+ * Deep link: esogram://settings/video
  *
  * Three choices, all saved on the device in `store/feedVideoStore.ts`:
  *   - Autoplay: a visible feed video starts on its own. OFF shows Play.

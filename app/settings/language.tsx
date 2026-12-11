@@ -1,7 +1,7 @@
 /**
  * Language — /settings/language
  *
- * Deep link: instaclone://settings/language
+ * Deep link: esogram://settings/language
  *
  * 20 languages. Four have real strings in lib/i18n.tsx; the rest are selectable
  * and read in English until their table lands. The choice is stored in

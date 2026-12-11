@@ -5,9 +5,9 @@
  *   app/profile/[username]/index.tsx  -> /profile/:username (deep link target)
  *
  * Deep links that land here:
- *   instaclone://profile/alex_travels
- *   instaclone://profile/alex_travels?tab=reels
- *   https://instaclone.app/profile/alex_travels
+ *   esogram://profile/alex_travels
+ *   esogram://profile/alex_travels?tab=reels
+ *   https://esogram.app/profile/alex_travels
  *
  * The header (`components/ProfileHeader`), tabs (`components/ProfileTabs`) and
  * grid (`components/ProfileGrid`) are separate components. This screen owns the
@@ -215,7 +215,7 @@ export function ProfileScreen() {
     const url = generateProfileLink(account.username);
     setShareSheet(false);
     try {
-      await Share.share({ message: `${account.displayName} (@${account.username}) on Instaclone\n${url}`, url });
+      await Share.share({ message: `${account.displayName} (@${account.username}) on Esogram\n${url}`, url });
     } catch {
       show('Could not open the share sheet.');
     }

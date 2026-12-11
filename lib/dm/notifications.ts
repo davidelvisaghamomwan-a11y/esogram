@@ -2,7 +2,7 @@
  * Local notifications for direct messages.
  *
  * A new message that arrives while another screen is open shows a banner. The
- * banner carries `instaclone://direct/t/:threadId`, which `app/_layout.tsx`
+ * banner carries `esogram://direct/t/:threadId`, which `app/_layout.tsx`
  * turns into the chat screen, so a tap opens the right conversation.
  *
  * Push notifications (a message that arrives while the app is closed) need a
@@ -56,7 +56,7 @@ export async function notifyRequest(username: string, threadId: string): Promise
       content: {
         title: `${username} wants to send you a message`,
         body: 'Tap to review the request.',
-        data: { url: `instaclone://direct/requests/${threadId}` },
+        data: { url: `esogram://direct/requests/${threadId}` },
         sound: 'default',
       },
       trigger: null,
@@ -79,7 +79,7 @@ export async function notifyRequestAccepted(username: string, threadId: string):
       content: {
         title: 'Your message request was accepted',
         body: `${username} can now reply to you.`,
-        data: { url: `instaclone://direct/t/${threadId}` },
+        data: { url: `esogram://direct/t/${threadId}` },
         sound: 'default',
       },
       trigger: null,
@@ -99,7 +99,7 @@ export async function notifyDm(title: string, body: string, threadId: string): P
       content: {
         title,
         body,
-        data: { url: `instaclone://direct/t/${threadId}` },
+        data: { url: `esogram://direct/t/${threadId}` },
         sound: false,
       },
       trigger: null,

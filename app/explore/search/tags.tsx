@@ -1,8 +1,8 @@
 /**
  * Search → Tags — /explore/search/tags?q=napoli
  *
- * Deep links: instaclone://explore/search/tags
- *             https://instaclone.app/explore/search/tags?q=napoli
+ * Deep links: esogram://explore/search/tags
+ *             https://esogram.app/explore/search/tags?q=napoli
  */
 import { useLocalSearchParams } from 'expo-router';
 import { DiscoverSearchScreen } from '@/components/discover/DiscoverSearchScreen';

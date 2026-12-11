@@ -1,7 +1,7 @@
 /**
  * Schedule a live — /live/schedule
  *
- * Deep link: instaclone://live/schedule
+ * Deep link: esogram://live/schedule
  *
  * A date, a time, a title and a topic. POST /live/schedule creates the reminder
  * and notifies the followers. The reminder is kept in the live store, so the

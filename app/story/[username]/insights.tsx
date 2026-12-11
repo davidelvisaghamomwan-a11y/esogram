@@ -1,7 +1,7 @@
 /**
  * Story insights — /story/:storyId/insights
- * Deep links: instaclone://story/123/insights and
- *             https://instaclone.app/story/123/insights
+ * Deep links: esogram://story/123/insights and
+ *             https://esogram.app/story/123/insights
  *
  * Owner only: a 403 shows the locked card, never a metric.
  *

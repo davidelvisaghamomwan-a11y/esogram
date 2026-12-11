@@ -1,7 +1,7 @@
 /**
  * Tagged people — /post/:postId/tags
- *   instaclone://post/:postId/tags
- *   https://instaclone.app/post/:postId/tags
+ *   esogram://post/:postId/tags
+ *   https://esogram.app/post/:postId/tags
  *
  * Saved tags keep an x/y point, so this list also shows where each chip sits on
  * the photo. The signed-in account gets Approve / Remove me for its own tag.

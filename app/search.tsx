@@ -1,8 +1,8 @@
 /**
  * Search — /search
  *
- * Deep links: instaclone://search, esogram://search,
- *             https://instaclone.app/search
+ * Deep links: esogram://search, esogram://search,
+ *             https://esogram.app/search
  *
  * The keyboard opens with the screen, because the first thing anyone does here
  * is type. Two states keep it fast:

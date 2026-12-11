@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/quiz/:quizId
  * Deep links:
- *   instaclone://direct/t/123/quiz/456
- *   https://instaclone.app/direct/t/123/quiz/456
+ *   esogram://direct/t/123/quiz/456
+ *   https://esogram.app/direct/t/123/quiz/456
  */
 import { useLocalSearchParams } from 'expo-router';
 import { QuizDetailScreen } from '@/components/dm/polls/DetailScreens';

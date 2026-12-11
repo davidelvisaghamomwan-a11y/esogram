@@ -1,7 +1,7 @@
 /**
  * Search → Places — /search/places/:query
  *
- * Deep link: instaclone://search/places/lisbon
+ * Deep link: esogram://search/places/lisbon
  *
  * `/search/places/lisbon` opens the results page with the Places tab selected.
  */

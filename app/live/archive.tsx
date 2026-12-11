@@ -1,7 +1,7 @@
 /**
  * Live archive and insights — /live/archive
  *
- * Deep link: instaclone://live/archive
+ * Deep link: esogram://live/archive
  *
  * Top: the insights across every past live (total views, best peak, comments,
  * gifts earned, new followers). Below: one row per live with its thumbnail,

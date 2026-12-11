@@ -1,6 +1,6 @@
 /**
  * Request a review — /account/suspended/appeal
- * Deep link: instaclone://account/suspended/appeal
+ * Deep link: esogram://account/suspended/appeal
  *
  * The form is saved as a secure draft. ID images stay in the app's local file
  * storage; the secure draft stores only the text fields and file names.

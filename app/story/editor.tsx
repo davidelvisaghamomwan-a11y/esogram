@@ -100,7 +100,7 @@ const DEFAULTS: Record<string, StickerDefaults> = {
   slider: { a: '🔥', b: '', c: '', emoji: '🔥', correct: 0 },
   music: { a: 'Night Market', b: 'Kaito', c: '', emoji: '🎧', correct: 0 },
   countdown: { a: 'Sunrise hike', b: '', c: '', emoji: '⏳', correct: 0 },
-  link: { a: 'https://instaclone.app', b: 'Open link', c: '', emoji: '🔗', correct: 0 },
+  link: { a: 'https://esogram.app', b: 'Open link', c: '', emoji: '🔗', correct: 0 },
   gif: { a: '✨', b: 'GIF', c: '', emoji: '✨', correct: 0 },
 };
 
@@ -353,7 +353,7 @@ export default function StoryEditorScreen() {
         sticker = { ...base, type: 'hashtag', tag: config.a.replace(/^#/, '') };
         break;
       case 'link':
-        sticker = { ...base, type: 'link', url: config.a || 'https://instaclone.app', label: config.b || 'Open link' };
+        sticker = { ...base, type: 'link', url: config.a || 'https://esogram.app', label: config.b || 'Open link' };
         break;
       case 'music':
         sticker = { ...base, type: 'music', audioId: 'audio-night-market', title: config.a, artist: config.b };

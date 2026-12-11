@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/gift/:giftId
  * Deep links:
- *   instaclone://direct/t/123/gift/456
- *   https://instaclone.app/direct/t/123/gift/456
+ *   esogram://direct/t/123/gift/456
+ *   https://esogram.app/direct/t/123/gift/456
  *
  * The card scales in with sparkles, then Accept or Thank you. Accept adds the
  * gift to your collection and sends "Thank you! ❤️" to the sender.
@@ -74,7 +74,7 @@ function GiftDetail({ threadId, giftId }: { threadId: string; giftId: string }) 
         <Text style={[styles.title, { color: theme.text }]}>Gift</Text>
         <Pressable
           onPress={() =>
-            void Share.share({ message: `https://instaclone.app/direct/t/${gift.threadId ?? threadId}/gift/${gift.id}` })
+            void Share.share({ message: `https://esogram.app/direct/t/${gift.threadId ?? threadId}/gift/${gift.id}` })
           }
           style={styles.iconButton}
           accessibilityRole="button"

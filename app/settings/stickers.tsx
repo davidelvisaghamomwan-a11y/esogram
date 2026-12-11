@@ -2,7 +2,7 @@
  * Sticker, GIF and emoji settings.
  *
  * Route: /settings/stickers
- * Deep links: instaclone://settings/stickers, https://instaclone.app/settings/stickers
+ * Deep links: esogram://settings/stickers, https://esogram.app/settings/stickers
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';

@@ -2,7 +2,7 @@
  * My packs.
  *
  * Route: /direct/stickers/packs
- * Deep links: instaclone://direct/stickers/packs, https://instaclone.app/direct/stickers/packs
+ * Deep links: esogram://direct/stickers/packs, https://esogram.app/direct/stickers/packs
  *
  * Opened from Settings → Stickers. Shows every pack with Add / Remove, and a
  * row to the pack page.

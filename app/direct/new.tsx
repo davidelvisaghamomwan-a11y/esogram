@@ -1,5 +1,5 @@
 /**
- * New message — instaclone://direct/new
+ * New message — esogram://direct/new
  *
  * Pick one person for a chat, or several for a group. `?to=username` preselects
  * a person, so a "Message" button elsewhere can jump straight here.

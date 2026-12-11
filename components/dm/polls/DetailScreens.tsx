@@ -6,9 +6,9 @@
  *   /direct/t/:threadId/question/:questionId
  *   /direct/t/:threadId/quiz/:quizId
  * Deep links:
- *   instaclone://direct/t/123/poll/456
- *   instaclone://direct/t/123/question/456
- *   instaclone://direct/t/123/quiz/456
+ *   esogram://direct/t/123/poll/456
+ *   esogram://direct/t/123/question/456
+ *   esogram://direct/t/123/quiz/456
  *
  * The bubble is the quick view; here you get every voter, every answer and the
  * quiz leaderboard, plus Share and Close.
@@ -183,7 +183,7 @@ export function PollDetailScreen({ pollId }: { pollId: string }) {
       ) : null}
       <Pressable
         onPress={() =>
-          void Share.share({ message: `https://instaclone.app/direct/t/${poll.threadId}/poll/${poll.id}` })
+          void Share.share({ message: `https://esogram.app/direct/t/${poll.threadId}/poll/${poll.id}` })
         }
         style={[styles.primary, { backgroundColor: theme.accent }]}
         accessibilityRole="button">

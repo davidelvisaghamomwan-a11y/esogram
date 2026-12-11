@@ -11,11 +11,11 @@
  *   /live/schedule            app/live/schedule.tsx
  *   /live/archive             app/live/archive.tsx
  *
- * `instaclone://live/123` and `https://instaclone.app/live/123` both open the
- * stream. `instaclone://live/go`, `/live/schedule` and `/live/archive` are the
+ * `esogram://live/123` and `https://esogram.app/live/123` both open the
+ * stream. `esogram://live/go`, `/live/schedule` and `/live/archive` are the
  * static screens, checked before the id so "go" is never an id.
  */
-import { APP_SCHEME, INSTAGRAM_DOMAIN } from '@/utils/deepLink';
+import { APP_SCHEME, APP_DOMAIN } from '@/utils/deepLink';
 
 export const LIVE_LINK_PATHS = {
   'live/go': 'live/go',
@@ -28,7 +28,7 @@ export const LIVE_LINK_PATHS = {
 
 export type LiveScreenName = keyof typeof LIVE_LINK_PATHS;
 
-/** instaclone://live/123, instaclone://live/123/gifts, instaclone://live/go */
+/** esogram://live/123, esogram://live/123/gifts, esogram://live/go */
 export function buildLiveLink(name: LiveScreenName, liveId = ''): string {
   const path = LIVE_LINK_PATHS[name].replace(':liveId', encodeURIComponent(liveId));
   return `${APP_SCHEME}${path}`;
@@ -37,19 +37,19 @@ export function buildLiveLink(name: LiveScreenName, liveId = ''): string {
 /** The https form, for Share. */
 export function buildLiveWebLink(name: LiveScreenName, liveId = ''): string {
   const path = LIVE_LINK_PATHS[name].replace(':liveId', encodeURIComponent(liveId));
-  return `${INSTAGRAM_DOMAIN}/${path}`;
+  return `${APP_DOMAIN}/${path}`;
 }
 
-/** https://instaclone.app/live/123 — what the Share button sends. */
+/** https://esogram.app/live/123 — what the Share button sends. */
 export function shareLiveLink(liveId: string): string {
   return buildLiveWebLink('live/watch', liveId);
 }
 
 const PREFIXES = [
-  'instaclone://',
-  'https://instaclone.app/',
-  'https://instaclone.app',
-  'https://www.instaclone.app/',
+  'esogram://',
+  'https://esogram.app/',
+  'https://esogram.app',
+  'https://www.esogram.app/',
   'esogram://',
 ];
 
@@ -63,9 +63,9 @@ export type ParsedLiveLink = {
 /**
  * Reads a live link. Returns null for a foreign URL.
  *
- *   instaclone://live/123          -> { screen: 'live/watch', path: '/live/123' }
- *   instaclone://live/123/gifts    -> { screen: 'live/gifts', path: '/live/123/gifts' }
- *   https://instaclone.app/live/go -> { screen: 'live/go', path: '/live/go' }
+ *   esogram://live/123          -> { screen: 'live/watch', path: '/live/123' }
+ *   esogram://live/123/gifts    -> { screen: 'live/gifts', path: '/live/123/gifts' }
+ *   https://esogram.app/live/go -> { screen: 'live/go', path: '/live/go' }
  */
 export function parseLiveLink(url: string | null | undefined): ParsedLiveLink | null {
   if (!url) return null;
@@ -140,5 +140,5 @@ export const REQUIRED_LIVE_LINKS: { label: string; url: string }[] = [
   { label: 'Live gifts', url: `${APP_SCHEME}live/123/gifts` },
   { label: 'Schedule a live', url: `${APP_SCHEME}live/schedule` },
   { label: 'Live archive', url: `${APP_SCHEME}live/archive` },
-  { label: 'Watch live on the web', url: `${INSTAGRAM_DOMAIN}/live/123` },
+  { label: 'Watch live on the web', url: `${APP_DOMAIN}/live/123` },
 ];

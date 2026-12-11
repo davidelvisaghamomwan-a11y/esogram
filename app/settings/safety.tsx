@@ -2,8 +2,8 @@
  * Safety Center — /settings/safety
  *
  * Deep links:
- *   instaclone://settings/safety
- *   https://instaclone.app/settings/safety
+ *   esogram://settings/safety
+ *   https://esogram.app/settings/safety
  *
  * Four jobs in one place:
  *   - open the blocked, restricted and muted lists;

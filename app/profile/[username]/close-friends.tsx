@@ -3,7 +3,7 @@ import { CloseFriendsScreen } from '@/components/closefriends/CloseFriendsScreen
 
 /**
  * /profile/:username/close-friends
- * Deep link: instaclone://profile/alex_travels/close-friends
+ * Deep link: esogram://profile/alex_travels/close-friends
  *
  * Owner only. Another account sees "This list is private" and no rows.
  */

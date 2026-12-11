@@ -1,7 +1,7 @@
 /**
  * Ad center — /ads
  *
- * Deep links: instaclone://ads and https://instaclone.app/ads
+ * Deep links: esogram://ads and https://esogram.app/ads
  * Shows the coin balance, the AI credits from rewarded ads, and the two
  * controls that matter: watch a rewarded ad, or turn ads off.
  */

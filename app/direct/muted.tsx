@@ -1,6 +1,6 @@
 /**
- * Muted chats — instaclone://direct/muted
- * https://instaclone.app/direct/muted
+ * Muted chats — esogram://direct/muted
+ * https://esogram.app/direct/muted
  *
  * Muted chats stay in the inbox; this screen is only a filter, so you can find
  * them all in one place. A muted chat shows a grey count and a crossed bell,

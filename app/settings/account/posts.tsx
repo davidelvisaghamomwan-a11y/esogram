@@ -2,8 +2,8 @@
  * Your posts — /settings/account/posts
  *
  * Deep links:
- *   instaclone://settings/account/posts
- *   https://instaclone.app/settings/account/posts
+ *   esogram://settings/account/posts
+ *   https://esogram.app/settings/account/posts
  *
  * Why this screen exists: deleting six old posts one by one means opening each
  * post, its menu and its confirm dialog. This screen removes all of them in one

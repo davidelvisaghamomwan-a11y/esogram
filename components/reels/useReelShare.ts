@@ -2,7 +2,7 @@
  * Sharing a reel.
  *
  * One hook, two surfaces: the sheet over the player and the `/reel/:id/share`
- * screen. Every option carries the public link https://instaclone.app/reel/:id,
+ * screen. Every option carries the public link https://esogram.app/reel/:id,
  * so the receiver opens the same reel in the app or on the web:
  *   - Send in Direct: the reel arrives as a DM card in the thread.
  *   - Copy link, WhatsApp, Add to your story, the system share sheet.
@@ -26,7 +26,7 @@ export function useReelShare(reel: Reel | undefined) {
 
   const link = reel ? generateReelLink(reel.id) : '';
   const message = reel
-    ? `${reel.username} on Instaclone: ${reel.caption || 'Watch this reel'}\n${link}`
+    ? `${reel.username} on Esogram: ${reel.caption || 'Watch this reel'}\n${link}`
     : link;
 
   const flash = (text: string) => {

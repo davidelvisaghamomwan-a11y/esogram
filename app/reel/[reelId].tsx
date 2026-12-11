@@ -1,8 +1,8 @@
 /**
  * Reel player — /reel/:reelId
  *
- * Deep link: instaclone://reel/456
- *            https://instaclone.app/reel/456
+ * Deep link: esogram://reel/456
+ *            https://esogram.app/reel/456
  *
  * Opens full screen on that reel and plays it. `?source=explore&order=a,b,c`
  * arrives from the Explore wall: the player then swipes through those reels in

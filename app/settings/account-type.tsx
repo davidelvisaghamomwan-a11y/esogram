@@ -1,7 +1,7 @@
 /**
  * Account type — /settings/account-type
  *
- * Deep link: instaclone://settings/account-type
+ * Deep link: esogram://settings/account-type
  *
  * Personal, Creator or Business. The choice unlocks the professional rows
  * (Insights, contact buttons) and is saved with PATCH /api/settings/account-type.

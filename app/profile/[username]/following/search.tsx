@@ -1,7 +1,7 @@
 /**
  * Following search — /profile/:username/following/search
  *
- * Deep link: instaclone://profile/alex_travels/following/search
+ * Deep link: esogram://profile/alex_travels/following/search
  *
  * The same live search as followers, over the following list.
  */

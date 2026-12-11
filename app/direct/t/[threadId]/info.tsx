@@ -1,5 +1,5 @@
 /**
- * Chat and group details — instaclone://direct/t/:threadId/info
+ * Chat and group details — esogram://direct/t/:threadId/info
  *
  * Direct chat: profile link, nickname, mute, pin, theme, shared media, starred
  * messages, block and delete.

@@ -1,7 +1,7 @@
 /**
  * Muted messages — /settings/muted/messages
  *
- * Deep link: instaclone://settings/muted/messages
+ * Deep link: esogram://settings/muted/messages
  *
  * This is the "Muted notifications" sub-link from Settings → Notifications.
  * Their DMs move to the General tab and send no push notification. The thread

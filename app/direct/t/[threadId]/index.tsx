@@ -1,5 +1,5 @@
 /**
- * One conversation — instaclone://direct/t/:threadId
+ * One conversation — esogram://direct/t/:threadId
  *
  * This screen owns everything you can do inside a thread:
  *   send text, photo, camera photo, voice note, post, reel, location, profile
@@ -86,7 +86,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     noteUser?: string;
     noteId?: string;
     callReply?: string;
-    /** instaclone://direct/t/123?replyTo=456 opens with 456 quoted. */
+    /** esogram://direct/t/123?replyTo=456 opens with 456 quoted. */
     replyTo?: string;
     /** /direct/t/123?archived=true shows the archived banner. */
     archived?: string;

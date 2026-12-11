@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/quiz/create
  * Deep links:
- *   instaclone://direct/t/123/quiz/create
- *   https://instaclone.app/direct/t/123/quiz/create
+ *   esogram://direct/t/123/quiz/create
+ *   https://esogram.app/direct/t/123/quiz/create
  */
 import { useLocalSearchParams } from 'expo-router';
 import { QuizCreateScreen } from '@/components/dm/polls/CreateScreens';

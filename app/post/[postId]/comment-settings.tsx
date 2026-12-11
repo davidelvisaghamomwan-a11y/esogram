@@ -1,7 +1,7 @@
 /**
  * Comment settings for one post — /post/:postId/comment-settings
  *
- * Deep link: instaclone://post/123/comment-settings
+ * Deep link: esogram://post/123/comment-settings
  *
  * Owner only. The sheet shows the gear only when you own the post, and this
  * screen writes the same `commentStore` settings the sheet reads:

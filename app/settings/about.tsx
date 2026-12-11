@@ -1,7 +1,7 @@
 /**
  * About — /settings/about
  *
- * Deep link: instaclone://settings/about
+ * Deep link: esogram://settings/about
  *
  * Version, update check, developer, rate link and the three legal pages.
  */
@@ -33,14 +33,14 @@ export default function AboutScreen() {
     setChecking(true);
     setTimeout(() => {
       setChecking(false);
-      show(`Instaclone ${version} is the latest version.`);
+      show(`Esogram ${version} is the latest version.`);
     }, 600);
   };
 
   return (
     <SettingsScreen title="About">
       <View style={styles.hero}>
-        <Text style={[styles.wordmark, { color: palette.text }]}>Instaclone</Text>
+        <Text style={[styles.wordmark, { color: palette.text }]}>Esogram</Text>
         <Text style={[styles.version, { color: palette.secondary }]}>
           Version {version} · Build {String(build)}
         </Text>
@@ -61,11 +61,11 @@ export default function AboutScreen() {
           showChevron={false}
         />
         <SettingsRow
-          title="Rate Instaclone"
+          title="Rate Esogram"
           subtitle="Tell others what you think"
           icon="star-outline"
           onPress={() =>
-            void Linking.openURL('https://instaclone.app/rate').catch(() =>
+            void Linking.openURL('https://esogram.app/rate').catch(() =>
               show('Could not open the store page.')
             )
           }
@@ -86,15 +86,15 @@ export default function AboutScreen() {
         ))}
       </SettingsGroup>
 
-      <SettingsNote text="Instaclone is a learning clone. It is not affiliated with Instagram or Meta." icon="information-circle-outline" />
-      <SettingsNote text="Deep links: instaclone://settings and https://instaclone.app/settings open this menu from another app." icon="link-outline" />
+      <SettingsNote text="Esogram is a social app. It is not affiliated with Instagram or Meta." icon="information-circle-outline" />
+      <SettingsNote text="Deep links: esogram://settings and https://esogram.app/settings open this menu from another app." icon="link-outline" />
 
       <View style={styles.footer}>
         <SettingsButton
           label="Open the privacy center"
           variant="secondary"
           onPress={() =>
-            void Linking.openURL('https://instaclone.app/privacy').catch(() =>
+            void Linking.openURL('https://esogram.app/privacy').catch(() =>
               show('Could not open that page.')
             )
           }

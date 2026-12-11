@@ -1,5 +1,5 @@
 /**
- * Forward a message — instaclone://direct/forward/:messageId
+ * Forward a message — esogram://direct/forward/:messageId
  *
  * The chat's Forward action opens this screen. It shows the message you picked,
  * then one row per conversation; tick one or more and send. The forwarded copy

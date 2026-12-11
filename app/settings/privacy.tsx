@@ -1,7 +1,7 @@
 /**
  * Privacy — /settings/privacy
  *
- * Deep link: instaclone://settings/privacy
+ * Deep link: esogram://settings/privacy
  *
  * Private account is stored twice on purpose: `profileStore.setPrivate` draws
  * the lock on the profile, and `settingsStore` keeps the switch value with the

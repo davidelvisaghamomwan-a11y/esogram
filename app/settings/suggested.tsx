@@ -2,8 +2,8 @@
  * /settings/suggested — Suggested accounts.
  *
  * Deep links:
- *   instaclone://settings/suggested
- *   https://instaclone.app/settings/suggested
+ *   esogram://settings/suggested
+ *   https://esogram.app/settings/suggested
  *
  * The two section switches only hide Suggested in the Feed and on a Profile.
  * /explore/people still works with both off. Contacts and Location change which

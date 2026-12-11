@@ -1,6 +1,6 @@
 /**
- * Message request settings — instaclone://settings/message-requests
- * https://instaclone.app/settings/message-requests
+ * Message request settings — esogram://settings/message-requests
+ * https://esogram.app/settings/message-requests
  *
  * What each control does:
  * - Allow message requests: OFF is the same as "Nobody can message you". A

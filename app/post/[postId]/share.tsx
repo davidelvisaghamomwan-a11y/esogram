@@ -1,9 +1,9 @@
 /**
  * Share a post — /post/:postId/share
  *
- * Deep link: instaclone://post/123/share
+ * Deep link: esogram://post/123/share
  *
- * Every option uses the public link https://instaclone.app/post/:postId, so the
+ * Every option uses the public link https://esogram.app/post/:postId, so the
  * receiver opens the same post on the web or in the app:
  *   - Send in Direct: pick a thread, the post arrives as a DM card.
  *   - Add to your story: the create flow opens with this post attached.
@@ -51,7 +51,7 @@ export default function SharePostScreen() {
 
   const link = generatePostLink(postId);
   const message = post
-    ? `${post.author.username} on Instaclone: ${post.caption}\n${link}`
+    ? `${post.author.username} on Esogram: ${post.caption}\n${link}`
     : link;
 
   const flash = (text: string) => {

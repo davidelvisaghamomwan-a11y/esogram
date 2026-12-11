@@ -21,12 +21,12 @@
  *     /reel/:id are stack screens, bar hidden.
  *
  * Deep links that land on a tab:
- *   instaclone://feed, instaclone://home      /home
- *   instaclone://explore                      /explore
- *   instaclone://reels                        /reels
- *   instaclone://profile                      /profile
- *   instaclone://profile/alex_travels         /profile/alex_travels (stack)
- *   instaclone://create/post                  /create/post (bar hidden)
+ *   esogram://feed, esogram://home      /home
+ *   esogram://explore                      /explore
+ *   esogram://reels                        /reels
+ *   esogram://profile                      /profile
+ *   esogram://profile/alex_travels         /profile/alex_travels (stack)
+ *   esogram://create/post                  /create/post (bar hidden)
  *
  * A link to /post/123 or /direct/t/123 opens over the Home tab through the root
  * stack, so Back returns to the tab root, not to another tab.

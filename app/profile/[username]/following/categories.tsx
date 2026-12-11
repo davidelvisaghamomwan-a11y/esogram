@@ -1,7 +1,7 @@
 /**
  * Following categories — /profile/:username/following/categories
  *
- * Deep link: instaclone://profile/alex_travels/following/categories
+ * Deep link: esogram://profile/alex_travels/following/categories
  *
  * The explanation page behind the chips on the Following list. Each card
  * opens the list with that category selected. Only the owner sees it, because

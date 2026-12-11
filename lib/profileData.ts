@@ -7,7 +7,7 @@
  * with real `lib/api.ts` calls later does not change the UI.
  *
  * Accounts: `alex_travels` is the device user. The other handles exist so the
- * deep link `instaclone://profile/alex_travels` and the follow lists have real
+ * deep link `esogram://profile/alex_travels` and the follow lists have real
  * rows to open.
  */
 
@@ -137,7 +137,7 @@ export const DEMO_USERS: Record<string, ProfileUser> = {
     displayName: 'Alex Rivera',
     avatar: photo('avatar-alex', 240, 240),
     bio: 'Chasing golden hour around the world 🌍\nLisbon → Kyoto → everywhere between.',
-    website: 'https://instaclone.app/profile/alex_travels',
+    website: 'https://esogram.app/profile/alex_travels',
     pronouns: 'he/him',
     gender: 'Male',
     isPrivate: false,

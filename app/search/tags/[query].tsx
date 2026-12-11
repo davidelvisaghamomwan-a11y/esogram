@@ -1,7 +1,7 @@
 /**
  * Search → Tags — /search/tags/:query
  *
- * Deep link: instaclone://search/tags/travel
+ * Deep link: esogram://search/tags/travel
  *
  * `/search/tags/travel` opens the results page with the Tags tab selected.
  */

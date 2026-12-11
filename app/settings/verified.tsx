@@ -1,8 +1,8 @@
 /**
  * Meta Verified — /settings/verified
  *
- * Deep links: instaclone://settings/verified
- *             https://instaclone.app/settings/verified
+ * Deep links: esogram://settings/verified
+ *             https://esogram.app/settings/verified
  *
  * One screen, four states, because a person in a hurry should not hunt for the
  * next step:

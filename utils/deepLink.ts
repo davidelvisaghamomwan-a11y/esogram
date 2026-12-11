@@ -2,24 +2,24 @@
  * Deep link parsing and building.
  *
  * Supported prefixes (also declared in `app.json`):
- *   instaclone://profile/alex_travels
+ *   esogram://profile/alex_travels
  *   esogram://profile/alex_travels            (the existing app scheme)
- *   https://instaclone.app/profile/alex_travels  (universal link)
+ *   https://esogram.app/profile/alex_travels  (universal link)
  *
  * `parseDeepLink` turns any of those into one of the app routes below, so
  * `app/_layout.tsx` can navigate from `Linking.getInitialURL()` (cold start)
  * and from `Linking.addEventListener('url')` (warm start).
  */
 
-export const INSTAGRAM_DOMAIN = 'https://instaclone.app';
-export const APP_SCHEME = 'instaclone://';
+export const APP_DOMAIN = 'https://esogram.app';
+export const APP_SCHEME = 'esogram://';
 
 /** Every prefix the app answers to, longest first so `esogram://` wins over `esogram:`. */
 export const LINK_PREFIXES = [
-  'instaclone://',
-  'https://instaclone.app/',
-  'https://instaclone.app',
-  'https://www.instaclone.app/',
+  'esogram://',
+  'https://esogram.app/',
+  'https://esogram.app',
+  'https://www.esogram.app/',
   'esogram://',
 ] as const;
 
@@ -271,7 +271,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     return { route: 'profile', path: '/profile', params };
   }
 
-  /* The Home tab. `instaclone://home` lands on /home; /feed is the alias. */
+  /* The Home tab. `esogram://home` lands on /home; /feed is the alias. */
   if (parts[0] === 'home' && !parts[1]) {
     return { route: 'home', path: '/home', params };
   }
@@ -299,9 +299,9 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /help/report             same form (short link)
    *   /report/:type/:id        app/report/[type]/[id].tsx
    *
-   *   instaclone://report/post/123
-   *   instaclone://report/user/maya.films
-   *   https://instaclone.app/help/report-problem
+   *   esogram://report/post/123
+   *   esogram://report/user/maya.films
+   *   https://esogram.app/help/report-problem
    */
   if (parts[0] === 'help') {
     if (parts[1] === 'report-problem' || parts[1] === 'report') {
@@ -325,7 +325,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    * Notes:
    *   /direct/notes         app/direct/notes/index.tsx
    *   /direct/notes/create  app/direct/notes/create.tsx
-   *   instaclone://direct/notes
+   *   esogram://direct/notes
    */
   if (parts[0] === 'notes') {
     return { route: 'notes', path: withQuery('/direct/notes'), params };
@@ -432,8 +432,8 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
      * Close Friends settings:
      *   /settings/close-friends       app/settings/close-friends.tsx
      *   /settings/close-friends/add   app/settings/close-friends/add.tsx
-     *   instaclone://settings/close-friends
-     *   https://instaclone.app/settings/close-friends
+     *   esogram://settings/close-friends
+     *   https://esogram.app/settings/close-friends
      */
     if (parts[1] === 'close-friends') {
       if (parts[2] === 'add') {
@@ -451,7 +451,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Message request settings:
      *   /settings/message-requests   app/settings/message-requests.tsx
-     *   instaclone://settings/message-requests
+     *   esogram://settings/message-requests
      */
     if (parts[1] === 'message-requests') {
       return { route: 'settings/message-requests', path: '/settings/message-requests', params };
@@ -459,7 +459,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Chat organisation:
      *   /settings/chats   app/settings/chats.tsx
-     *   instaclone://settings/chats
+     *   esogram://settings/chats
      */
     if (parts[1] === 'chats') {
       return { route: 'settings/chats', path: '/settings/chats', params };
@@ -467,7 +467,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Voice settings:
      *   /settings/voice   app/settings/voice.tsx
-     *   instaclone://settings/voice
+     *   esogram://settings/voice
      */
     if (parts[1] === 'voice') {
       return { route: 'settings/voice', path: '/settings/voice', params };
@@ -480,7 +480,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Gift settings:
      *   /settings/gift   app/settings/gift.tsx
-     *   instaclone://settings/gift
+     *   esogram://settings/gift
      */
     if (parts[1] === 'gift') {
       return { route: 'settings/gift', path: '/settings/gift', params };
@@ -507,7 +507,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Blocking defaults:
      *   /settings/privacy/blocked  app/settings/privacy/blocked.tsx
-     *   instaclone://settings/privacy/blocked
+     *   esogram://settings/privacy/blocked
      * Checked before the general /settings/* fallback, so it keeps its route.
      */
     if (parts[1] === 'privacy' && parts[2] === 'blocked') {
@@ -542,8 +542,8 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (parts[1] === 'appeal') return { route: 'settings/appeal', path: '/settings/appeal', params };
     /*
      * Display settings, three names on purpose:
-     *   /settings/display  instaclone://settings/display
-     *   /feed              instaclone://feed (opens the Home tab)
+     *   /settings/display  esogram://settings/display
+     *   /feed              esogram://feed (opens the Home tab)
      *   /profile/:username shareable, locked for a non-follower
      */
     if (parts[1] === 'display') return { route: 'settings', path: '/settings/display', params };
@@ -556,7 +556,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
      *   /settings/verified/subscribe   app/settings/verified/subscribe.tsx
      *   /settings/verified/status      app/settings/verified/status.tsx
      *
-     * instaclone://settings/verified/subscribe and the https form both parse
+     * esogram://settings/verified/subscribe and the https form both parse
      * here, so a cold start and a warm link arrive at the same screen.
      */
     if (parts[1] === 'verified') {
@@ -591,7 +591,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
    *   /post/:postId/report     app/post/[postId]/report.tsx
    */
   /*
-   * The Home tab lives at /home. `instaclone://feed` and `/feed` are the
+   * The Home tab lives at /home. `esogram://feed` and `/feed` are the
    * Instagram-style aliases, so they point straight at the tab instead of a
    * redirect screen. `/feed/saved` stays its own stack screen.
    */
@@ -602,7 +602,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Suggested in Feed:
      *   /feed/suggested    app/feed/suggested.tsx
-     *   instaclone://feed/suggested
+     *   esogram://feed/suggested
      */
     if (parts[1] === 'suggested') {
       return { route: 'suggested/feed', path: '/feed/suggested', params };
@@ -613,7 +613,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   if (parts[0] === 'post' && parts[1]) {
     const postId = parts[1];
     const sub = parts[2];
-    /* Gifts under a post: instaclone://post/123/gift -> app/post/[postId]/gift.tsx */
+    /* Gifts under a post: esogram://post/123/gift -> app/post/[postId]/gift.tsx */
     if (sub === 'gift') {
       return {
         route: 'post/gift',
@@ -647,7 +647,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Tagged people:
      *   /post/:postId/tags   app/post/[postId]/tags.tsx
-     *   instaclone://post/123/tags
+     *   esogram://post/123/tags
      */
     if (sub === 'tags') {
       return {
@@ -666,7 +666,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Video post:
      *   /post/:postId/video   app/post/[postId]/video.tsx
-     *   instaclone://post/123/video
+     *   esogram://post/123/video
      * The screen reads the card the feed cached, then auto-plays it.
      */
     if (sub === 'video') {
@@ -818,7 +818,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   if (parts[0] === 'search') {
     const segment = parts[1];
     if (!segment) {
-      // `instaclone://search?q=travel` opens the results, not an empty field.
+      // `esogram://search?q=travel` opens the results, not an empty field.
       if (params.q) {
         return {
           route: 'search/results',
@@ -911,7 +911,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Hashtag page, short path:
      *   /explore/tag/napoli    app/explore/tag/[tag].tsx
-     *   instaclone://explore/tag/napoli
+     *   esogram://explore/tag/napoli
      */
     if (parts[1] === 'tag' && parts[2]) {
       return {
@@ -998,13 +998,13 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   /*
    * Stories. Every path is a file route under `app/story/`:
    *
-   *   /story/camera      app/story/camera.tsx       instaclone://story/camera
+   *   /story/camera      app/story/camera.tsx       esogram://story/camera
    *   /story/editor      app/story/editor.tsx
-   *   /story/drafts      app/story/drafts.tsx       instaclone://story/drafts
-   *   /story/settings    app/story/settings.tsx     instaclone://story/settings
+   *   /story/drafts      app/story/drafts.tsx       esogram://story/drafts
+   *   /story/settings    app/story/settings.tsx     esogram://story/settings
    *   /story/viewers/:id app/story/viewers/[storyId].tsx (redirects to /story/:id/viewers)
-   *   /story/:username   app/story/[username].tsx   instaclone://story/alex_travels
-   *   /story/:storyId    app/story/[username].tsx   instaclone://story/123
+   *   /story/:username   app/story/[username].tsx   esogram://story/alex_travels
+   *   /story/:storyId    app/story/[username].tsx   esogram://story/123
    *
    * The last two are the same shape: the viewer resolves the segment as a
    * story id first, then as a username.
@@ -1029,7 +1029,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Close Friends stories:
      *   /story/close-friends   app/story/close-friends.tsx
-     *   instaclone://story/close-friends
+     *   esogram://story/close-friends
      * Checked before the generic handle, so "close-friends" never opens a profile.
      */
     if (segment === 'close-friends') {
@@ -1198,7 +1198,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
       return { route: 'live', path: withQuery('/live/archive'), params };
     }
     const liveId = parts[1];
-    /* Gifts during a stream: instaclone://live/123/gift -> app/live/[liveId]/gift.tsx */
+    /* Gifts during a stream: esogram://live/123/gift -> app/live/[liveId]/gift.tsx */
     if (parts[2] === 'gift') {
       return {
         route: 'live/gift',
@@ -1297,9 +1297,9 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Theme / wallpaper / emoji without a chat in the path. They open on your
      * most recent chat:
-     *   /direct/theme      instaclone://direct/theme
-     *   /direct/wallpaper  instaclone://direct/wallpaper
-     *   /direct/emoji      instaclone://direct/emoji
+     *   /direct/theme      esogram://direct/theme
+     *   /direct/wallpaper  esogram://direct/wallpaper
+     *   /direct/emoji      esogram://direct/emoji
      */
     /*
      * Voice history:
@@ -1309,13 +1309,13 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
      * Sticker packs:
      *   /direct/stickers/pack/:packId  app/direct/stickers/pack/[packId].tsx
      *   /direct/stickers/packs         app/direct/stickers/packs.tsx
-     *   instaclone://direct/stickers/pack/456
+     *   esogram://direct/stickers/pack/456
      */
     /*
      * The gift shop and history:
      *   /gift/shop      app/gift/shop.tsx
      *   /gift/history   app/gift/history.tsx
-     *   instaclone://gift/shop
+     *   esogram://gift/shop
      */
     if (rest[0] === 'gift' && rest[1] === 'shop') {
       return { route: 'dm/gift-shop', path: '/gift/shop', params };
@@ -1348,7 +1348,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Forward one message:
      *   /direct/forward/:messageId   app/direct/forward/[messageId].tsx
-     *   instaclone://direct/forward/456
+     *   esogram://direct/forward/456
      */
     if (rest[0] === 'forward' && rest[1]) {
       return {
@@ -1360,7 +1360,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Blocked conversation:
      *   /direct/blocked/:username   app/direct/blocked/[username].tsx
-     *   instaclone://direct/blocked/alex_travels
+     *   esogram://direct/blocked/alex_travels
      * The screen shows the history, a disabled input and an Unblock action.
      */
     if (rest[0] === 'blocked' && rest[1]) {
@@ -1624,7 +1624,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Mutual followers:
      *   /profile/:username/mutual   app/profile/[username]/mutual.tsx
-     *   instaclone://profile/alex_travels/mutual
+     *   esogram://profile/alex_travels/mutual
      */
     if (parts[2] === 'mutual') {
       return {
@@ -1636,7 +1636,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Profile Close Friends (owner only):
      *   /profile/:username/close-friends   app/profile/[username]/close-friends.tsx
-     *   instaclone://profile/alex_travels/close-friends
+     *   esogram://profile/alex_travels/close-friends
      */
     if (parts[2] === 'close-friends') {
       return {
@@ -1648,7 +1648,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Suggested on a profile:
      *   /profile/:username/suggested   app/profile/[username]/suggested.tsx
-     *   instaclone://profile/alex_travels/suggested
+     *   esogram://profile/alex_travels/suggested
      */
     if (parts[2] === 'suggested') {
       return {
@@ -1686,7 +1686,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Tagged tab:
      *   /profile/:username/tagged  app/profile/[username]/index.tsx?tab=tagged
-     *   instaclone://profile/alex_travels/tagged
+     *   esogram://profile/alex_travels/tagged
      * The profile screen reads `tab` and opens the Tagged grid.
      */
     if (parts[2] === 'tagged') {
@@ -1760,7 +1760,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     /*
      * Badge details:
      *   /profile/:username/verified  app/profile/[username]/verified.tsx
-     *   instaclone://profile/alex_travels/verified
+     *   esogram://profile/alex_travels/verified
      * A tapped tick opens the in-app sheet; this route is the shareable page.
      */
     if (parts[2] === 'verified') {
@@ -1779,311 +1779,311 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   return null;
 }
 
-/** https://instaclone.app/profile/alex_travels — used by every Share button. */
+/** https://esogram.app/profile/alex_travels — used by every Share button. */
 export function generateProfileLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}`;
 }
 
-/** https://instaclone.app/profile/alex_travels/followers */
+/** https://esogram.app/profile/alex_travels/followers */
 export function generateFollowersLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/followers`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/followers`;
 }
 
-/** https://instaclone.app/profile/alex_travels/following */
+/** https://esogram.app/profile/alex_travels/following */
 export function generateFollowingLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/following`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/following`;
 }
 
-/** https://instaclone.app/profile/alex_travels/followers/search */
+/** https://esogram.app/profile/alex_travels/followers/search */
 export function generateFollowersSearchLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/followers/search`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/followers/search`;
 }
 
-/** https://instaclone.app/profile/alex_travels/following/categories */
+/** https://esogram.app/profile/alex_travels/following/categories */
 export function generateFollowingCategoriesLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/following/categories`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/following/categories`;
 }
 
-/** https://instaclone.app/profile/alex_travels/mutual */
+/** https://esogram.app/profile/alex_travels/mutual */
 export function generateMutualLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/mutual`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/mutual`;
 }
 
-/** https://instaclone.app/settings/close-friends */
+/** https://esogram.app/settings/close-friends */
 export function generateCloseFriendsLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/close-friends`;
+  return `${APP_DOMAIN}/settings/close-friends`;
 }
 
-/** https://instaclone.app/profile/alex_travels/close-friends (owner only) */
+/** https://esogram.app/profile/alex_travels/close-friends (owner only) */
 export function generateProfileCloseFriendsLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/close-friends`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/close-friends`;
 }
 
-/** https://instaclone.app/settings/close-friends/add */
+/** https://esogram.app/settings/close-friends/add */
 export function generateAddCloseFriendsLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/close-friends/add`;
+  return `${APP_DOMAIN}/settings/close-friends/add`;
 }
 
-/** https://instaclone.app/story/close-friends */
+/** https://esogram.app/story/close-friends */
 export function generateCloseFriendsStoryLink(): string {
-  return `${INSTAGRAM_DOMAIN}/story/close-friends`;
+  return `${APP_DOMAIN}/story/close-friends`;
 }
 
-/** https://instaclone.app/profile/alex_travels/verified — a shareable badge page. */
+/** https://esogram.app/profile/alex_travels/verified — a shareable badge page. */
 export function generateVerifiedBadgeLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/verified`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/verified`;
 }
 
-/** https://instaclone.app/post/123 */
+/** https://esogram.app/post/123 */
 export function generatePostLink(postId: string): string {
-  return `${INSTAGRAM_DOMAIN}/post/${encodeURIComponent(postId)}`;
+  return `${APP_DOMAIN}/post/${encodeURIComponent(postId)}`;
 }
 
-/** https://instaclone.app/reel/456 */
+/** https://esogram.app/reel/456 */
 export function generateReelLink(reelId: string): string {
-  return `${INSTAGRAM_DOMAIN}/reel/${encodeURIComponent(reelId)}`;
+  return `${APP_DOMAIN}/reel/${encodeURIComponent(reelId)}`;
 }
 
-/** https://instaclone.app/reel/456/comments — a comment link in a DM. */
+/** https://esogram.app/reel/456/comments — a comment link in a DM. */
 export function generateReelCommentsLink(reelId: string): string {
-  return `${INSTAGRAM_DOMAIN}/reel/${encodeURIComponent(reelId)}/comments`;
+  return `${APP_DOMAIN}/reel/${encodeURIComponent(reelId)}/comments`;
 }
 
-/** https://instaclone.app/explore — the wall. */
+/** https://esogram.app/explore — the wall. */
 export function generateExploreLink(): string {
-  return `${INSTAGRAM_DOMAIN}/explore`;
+  return `${APP_DOMAIN}/explore`;
 }
 
-/** https://instaclone.app/explore/search — the search screen. */
+/** https://esogram.app/explore/search — the search screen. */
 export function generateExploreSearchLink(): string {
-  return `${INSTAGRAM_DOMAIN}/explore/search`;
+  return `${APP_DOMAIN}/explore/search`;
 }
 
-/** https://instaclone.app/explore/search/travel — a shareable result page. */
+/** https://esogram.app/explore/search/travel — a shareable result page. */
 export function generateSearchLink(query: string): string {
-  return `${INSTAGRAM_DOMAIN}/explore/search/${encodeURIComponent(query)}`;
+  return `${APP_DOMAIN}/explore/search/${encodeURIComponent(query)}`;
 }
 
-/** https://instaclone.app/explore/tags/travel — the hashtag share link. */
+/** https://esogram.app/explore/tags/travel — the hashtag share link. */
 export function generateHashtagLink(tag: string): string {
-  return `${INSTAGRAM_DOMAIN}/explore/tags/${encodeURIComponent(tag.replace(/^#/, ''))}`;
+  return `${APP_DOMAIN}/explore/tags/${encodeURIComponent(tag.replace(/^#/, ''))}`;
 }
 
-/** https://instaclone.app/explore/location/lagos — the place share link. */
+/** https://esogram.app/explore/location/lagos — the place share link. */
 export function generateLocationLink(locationId: string): string {
-  return `${INSTAGRAM_DOMAIN}/explore/location/${encodeURIComponent(locationId)}`;
+  return `${APP_DOMAIN}/explore/location/${encodeURIComponent(locationId)}`;
 }
 
-/** https://instaclone.app/explore/tag/napoli — the brief's short tag link. */
+/** https://esogram.app/explore/tag/napoli — the brief's short tag link. */
 export function generateTagLink(tag: string): string {
-  return `${INSTAGRAM_DOMAIN}/explore/tag/${encodeURIComponent(tag.replace(/^#/, ''))}`;
+  return `${APP_DOMAIN}/explore/tag/${encodeURIComponent(tag.replace(/^#/, ''))}`;
 }
 
-/** https://instaclone.app/explore/place/naples — the brief's place link. */
+/** https://esogram.app/explore/place/naples — the brief's place link. */
 export function generatePlaceLink(placeId: string): string {
-  return `${INSTAGRAM_DOMAIN}/explore/place/${encodeURIComponent(placeId)}`;
+  return `${APP_DOMAIN}/explore/place/${encodeURIComponent(placeId)}`;
 }
 
-/** https://instaclone.app/explore/place/naples/map */
+/** https://esogram.app/explore/place/naples/map */
 export function generatePlaceMapLink(placeId: string): string {
-  return `${INSTAGRAM_DOMAIN}/explore/place/${encodeURIComponent(placeId)}/map`;
+  return `${APP_DOMAIN}/explore/place/${encodeURIComponent(placeId)}/map`;
 }
 
-/** https://instaclone.app/explore/search/people?q=alex — one tab, linkable. */
+/** https://esogram.app/explore/search/people?q=alex — one tab, linkable. */
 export function generateSearchTabLink(
   group: 'people' | 'tags' | 'places' | 'audio',
   query: string
 ): string {
-  const base = `${INSTAGRAM_DOMAIN}/explore/search/${group}`;
+  const base = `${APP_DOMAIN}/explore/search/${group}`;
   return query ? `${base}?q=${encodeURIComponent(query)}` : base;
 }
 
-/** https://instaclone.app/explore/category/food */
+/** https://esogram.app/explore/category/food */
 export function generateCategoryLink(categoryId: string): string {
-  return `${INSTAGRAM_DOMAIN}/explore/category/${encodeURIComponent(categoryId)}`;
+  return `${APP_DOMAIN}/explore/category/${encodeURIComponent(categoryId)}`;
 }
 
-/** https://instaclone.app/explore/trending */
+/** https://esogram.app/explore/trending */
 export function generateTrendingLink(): string {
-  return `${INSTAGRAM_DOMAIN}/explore/trending`;
+  return `${APP_DOMAIN}/explore/trending`;
 }
 
-/** https://instaclone.app/explore/people — Discover People. */
+/** https://esogram.app/explore/people — Discover People. */
 export function generatePeopleLink(): string {
-  return `${INSTAGRAM_DOMAIN}/explore/people`;
+  return `${APP_DOMAIN}/explore/people`;
 }
 
-/** https://instaclone.app/explore/people — the suggested route name. */
+/** https://esogram.app/explore/people — the suggested route name. */
 export function generateSuggestedLink(): string {
-  return `${INSTAGRAM_DOMAIN}/explore/people`;
+  return `${APP_DOMAIN}/explore/people`;
 }
 
-/** https://instaclone.app/explore/people/all */
+/** https://esogram.app/explore/people/all */
 export function generateSuggestedAllLink(): string {
-  return `${INSTAGRAM_DOMAIN}/explore/people/all`;
+  return `${APP_DOMAIN}/explore/people/all`;
 }
 
-/** https://instaclone.app/feed/suggested */
+/** https://esogram.app/feed/suggested */
 export function generateSuggestedFeedLink(): string {
-  return `${INSTAGRAM_DOMAIN}/feed/suggested`;
+  return `${APP_DOMAIN}/feed/suggested`;
 }
 
-/** https://instaclone.app/profile/alex_travels/suggested */
+/** https://esogram.app/profile/alex_travels/suggested */
 export function generateSuggestedProfileLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/suggested`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/suggested`;
 }
 
-/** https://instaclone.app/settings/suggested */
+/** https://esogram.app/settings/suggested */
 export function generateSuggestedSettingsLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/suggested`;
+  return `${APP_DOMAIN}/settings/suggested`;
 }
 
-/** https://instaclone.app/reels/audio/:audioId — the audio page. */
+/** https://esogram.app/reels/audio/:audioId — the audio page. */
 export function generateAudioLink(audioId: string): string {
-  return `${INSTAGRAM_DOMAIN}/reels/audio/${encodeURIComponent(audioId)}`;
+  return `${APP_DOMAIN}/reels/audio/${encodeURIComponent(audioId)}`;
 }
 
-/** https://instaclone.app/reels/effects/:effectId — the effect page. */
+/** https://esogram.app/reels/effects/:effectId — the effect page. */
 export function generateEffectLink(effectId: string): string {
-  return `${INSTAGRAM_DOMAIN}/reels/effects/${encodeURIComponent(effectId)}`;
+  return `${APP_DOMAIN}/reels/effects/${encodeURIComponent(effectId)}`;
 }
 
 export type DisabledLinkType = 'main' | 'appeal' | 'status' | 'learn';
 
-/** instaclone://account/disabled or https://instaclone.app/account/disabled */
+/** esogram://account/disabled or https://esogram.app/account/disabled */
 export function generateDisabledLink(type: DisabledLinkType = 'main'): string {
   return type === 'main'
-    ? `${INSTAGRAM_DOMAIN}/account/disabled`
-    : `${INSTAGRAM_DOMAIN}/account/disabled/${type}`;
+    ? `${APP_DOMAIN}/account/disabled`
+    : `${APP_DOMAIN}/account/disabled/${type}`;
 }
 
-/** instaclone://account/disabled?type=permanent — a preview of another state. */
+/** esogram://account/disabled?type=permanent — a preview of another state. */
 export function generateDisabledPreviewLink(type: 'temporary' | 'permanent' | 'suspended' | 'self'): string {
-  return `${INSTAGRAM_DOMAIN}/account/disabled?type=${encodeURIComponent(type)}`;
+  return `${APP_DOMAIN}/account/disabled?type=${encodeURIComponent(type)}`;
 }
 
 export type SuspendedLinkType = 'main' | 'appeal' | 'status' | 'learn';
 
-/** instaclone://account/suspended or https://instaclone.app/account/suspended */
+/** esogram://account/suspended or https://esogram.app/account/suspended */
 export function generateSuspendedLink(type: SuspendedLinkType = 'main'): string {
   return type === 'main'
-    ? `${INSTAGRAM_DOMAIN}/account/suspended`
-    : `${INSTAGRAM_DOMAIN}/account/suspended/${type}`;
+    ? `${APP_DOMAIN}/account/suspended`
+    : `${APP_DOMAIN}/account/suspended/${type}`;
 }
 
-/** instaclone://account/suspended?type=permanent */
+/** esogram://account/suspended?type=permanent */
 export function generatePermanentSuspensionLink(): string {
-  return `${INSTAGRAM_DOMAIN}/account/suspended?type=permanent`;
+  return `${APP_DOMAIN}/account/suspended?type=permanent`;
 }
 
-/** instaclone://account/restricted or /account/restricted/learn */
+/** esogram://account/restricted or /account/restricted/learn */
 export function generateRestrictedLink(type: 'main' | 'learn' = 'main'): string {
   return type === 'main'
-    ? `${INSTAGRAM_DOMAIN}/account/restricted`
-    : `${INSTAGRAM_DOMAIN}/account/restricted/learn`;
+    ? `${APP_DOMAIN}/account/restricted`
+    : `${APP_DOMAIN}/account/restricted/learn`;
 }
 
-/** instaclone://settings/account-status */
+/** esogram://settings/account-status */
 export function generateAccountStatusLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/account-status`;
+  return `${APP_DOMAIN}/settings/account-status`;
 }
 
 export type DeletedAccountLinkType = 'deactivated' | 'deleted' | 'reactivate' | 'signup';
 
 /**
- * instaclone://account/deactivated
- * instaclone://account/deleted
- * instaclone://account/reactivate?username=alex_travels
- * instaclone://signup
- * `https://instaclone.app/...` uses the same paths.
+ * esogram://account/deactivated
+ * esogram://account/deleted
+ * esogram://account/reactivate?username=alex_travels
+ * esogram://signup
+ * `https://esogram.app/...` uses the same paths.
  */
 export function generateDeletedAccountLink(
   type: DeletedAccountLinkType = 'deactivated',
   username?: string
 ): string {
-  const base = type === 'signup' ? `${INSTAGRAM_DOMAIN}/signup` : `${INSTAGRAM_DOMAIN}/account/${type}`;
+  const base = type === 'signup' ? `${APP_DOMAIN}/signup` : `${APP_DOMAIN}/account/${type}`;
   if (!username) return base;
   return `${base}?username=${encodeURIComponent(username)}`;
 }
 
 /** The settings forms: /settings/account/deactivate and /delete. */
 export function generateAccountSettingsLink(type: 'deactivate' | 'delete'): string {
-  return `${INSTAGRAM_DOMAIN}/settings/account/${type}`;
+  return `${APP_DOMAIN}/settings/account/${type}`;
 }
 
 /** /settings/data/download — the archive page before deletion. */
 export function generateDataDownloadLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/data/download`;
+  return `${APP_DOMAIN}/settings/data/download`;
 }
 
-/** https://instaclone.app/direct/notes/alex_travels */
-/** https://instaclone.app/direct/t/123/call/video */
+/** https://esogram.app/direct/notes/alex_travels */
+/** https://esogram.app/direct/t/123/call/video */
 export function generateCallLink(threadId: string, mode: 'audio' | 'video' | 'group' = 'video'): string {
-  return `${INSTAGRAM_DOMAIN}/direct/t/${encodeURIComponent(threadId)}/call/${mode}`;
+  return `${APP_DOMAIN}/direct/t/${encodeURIComponent(threadId)}/call/${mode}`;
 }
 
-/** https://instaclone.app/direct/call/incoming/456 */
+/** https://esogram.app/direct/call/incoming/456 */
 export function generateIncomingCallLink(callId: string): string {
-  return `${INSTAGRAM_DOMAIN}/direct/call/incoming/${encodeURIComponent(callId)}`;
+  return `${APP_DOMAIN}/direct/call/incoming/${encodeURIComponent(callId)}`;
 }
 
 export function generateNoteLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/direct/notes/${encodeURIComponent(username)}`;
+  return `${APP_DOMAIN}/direct/notes/${encodeURIComponent(username)}`;
 }
 
-/** https://instaclone.app/profile/alex_travels/saved/collection/travel */
+/** https://esogram.app/profile/alex_travels/saved/collection/travel */
 export function generateCollectionLink(username: string, collectionId: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/saved/collection/${encodeURIComponent(collectionId)}`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/saved/collection/${encodeURIComponent(collectionId)}`;
 }
 
-/** https://instaclone.app/profile/alex_travels/highlight/travel */
+/** https://esogram.app/profile/alex_travels/highlight/travel */
 export function generateHighlightLink(username: string, highlightId: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/highlight/${encodeURIComponent(highlightId)}`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/highlight/${encodeURIComponent(highlightId)}`;
 }
 
-/** https://instaclone.app/story/:storyId — the Share Story link. */
+/** https://esogram.app/story/:storyId — the Share Story link. */
 export function generateStoryLink(storyId: string): string {
-  return `${INSTAGRAM_DOMAIN}/story/${encodeURIComponent(storyId)}`;
+  return `${APP_DOMAIN}/story/${encodeURIComponent(storyId)}`;
 }
 
-/** https://instaclone.app/story/:username — a profile's live story. */
+/** https://esogram.app/story/:username — a profile's live story. */
 export function generateStoryUserLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/story/${encodeURIComponent(username)}`;
+  return `${APP_DOMAIN}/story/${encodeURIComponent(username)}`;
 }
 
-/** instaclone://story/camera — opens the camera tab from anywhere. */
+/** esogram://story/camera — opens the camera tab from anywhere. */
 export function generateStoryCameraLink(): string {
   return `${APP_SCHEME}story/camera`;
 }
 
-/** https://instaclone.app/profile/alex_travels/archive/stories */
+/** https://esogram.app/profile/alex_travels/archive/stories */
 export function generateStoryArchiveLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/archive/stories`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/archive/stories`;
 }
 
-/** https://instaclone.app/profile/alex_travels/links */
+/** https://esogram.app/profile/alex_travels/links */
 export function generateLinkInBioLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/links`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/links`;
 }
 
-/** https://instaclone.app/direct/inbox — the DM inbox share link. */
+/** https://esogram.app/direct/inbox — the DM inbox share link. */
 export function generateDmInboxLink(): string {
-  return `${INSTAGRAM_DOMAIN}/direct/inbox`;
+  return `${APP_DOMAIN}/direct/inbox`;
 }
 
-/** https://instaclone.app/direct/forward/456 — forward one message. */
+/** https://esogram.app/direct/forward/456 — forward one message. */
 export function generateForwardLink(messageId: string): string {
-  return `${INSTAGRAM_DOMAIN}/direct/forward/${encodeURIComponent(messageId)}`;
+  return `${APP_DOMAIN}/direct/forward/${encodeURIComponent(messageId)}`;
 }
 
-/** https://instaclone.app/direct/t/:threadId — used by "share conversation". */
+/** https://esogram.app/direct/t/:threadId — used by "share conversation". */
 export function generateThreadLink(threadId: string): string {
-  return `${INSTAGRAM_DOMAIN}/direct/t/${encodeURIComponent(threadId)}`;
+  return `${APP_DOMAIN}/direct/t/${encodeURIComponent(threadId)}`;
 }
 
-/** https://instaclone.app/direct/:username — opens or starts a chat. */
+/** https://esogram.app/direct/:username — opens or starts a chat. */
 export function generateDirectUserLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/direct/${encodeURIComponent(username)}`;
+  return `${APP_DOMAIN}/direct/${encodeURIComponent(username)}`;
 }
 
 /** Every step of the create flow, in the order the user sees it. */
@@ -2102,18 +2102,18 @@ export type CreateLinkType =
   | 'drafts';
 
 /**
- * https://instaclone.app/create/select — used by the draft share sheet.
- * `instaclone://create/select` opens the same route on the device.
+ * https://esogram.app/create/select — used by the draft share sheet.
+ * `esogram://create/select` opens the same route on the device.
  */
 export function generateCreateLink(type: CreateLinkType = 'post'): string {
-  return `${INSTAGRAM_DOMAIN}/create/${type}`;
+  return `${APP_DOMAIN}/create/${type}`;
 }
 
 /**
  * Reads a create deep link and returns the route plus its params.
  *
- *   instaclone://create/caption?kind=reel -> { path: '/create/caption?kind=reel', ... }
- *   https://instaclone.app/create/drafts     -> { path: '/create/drafts', ... }
+ *   esogram://create/caption?kind=reel -> { path: '/create/caption?kind=reel', ... }
+ *   https://esogram.app/create/drafts     -> { path: '/create/drafts', ... }
  */
 export function parseCreateLink(
   url: string | null | undefined
@@ -2127,37 +2127,37 @@ export function parseCreateLink(
 /* Blocked + Muted links                                                      */
 /* -------------------------------------------------------------------------- */
 
-/** https://instaclone.app/settings/blocked */
+/** https://esogram.app/settings/blocked */
 export function generateBlockedLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/blocked`;
+  return `${APP_DOMAIN}/settings/blocked`;
 }
 
-/** https://instaclone.app/settings/muted */
+/** https://esogram.app/settings/muted */
 export function generateMutedLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/muted`;
+  return `${APP_DOMAIN}/settings/muted`;
 }
 
-/** https://instaclone.app/settings/muted/stories */
+/** https://esogram.app/settings/muted/stories */
 export function generateMutedStoriesLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/muted/stories`;
+  return `${APP_DOMAIN}/settings/muted/stories`;
 }
 
-/** https://instaclone.app/settings/muted/posts */
+/** https://esogram.app/settings/muted/posts */
 export function generateMutedPostsLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/muted/posts`;
+  return `${APP_DOMAIN}/settings/muted/posts`;
 }
 
-/** https://instaclone.app/settings/muted/messages */
+/** https://esogram.app/settings/muted/messages */
 export function generateMutedMessagesLink(): string {
-  return `${INSTAGRAM_DOMAIN}/settings/muted/messages`;
+  return `${APP_DOMAIN}/settings/muted/messages`;
 }
 
-/** https://instaclone.app/profile/alex_travels/block */
+/** https://esogram.app/profile/alex_travels/block */
 export function generateBlockUserLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/block`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/block`;
 }
 
-/** https://instaclone.app/profile/alex_travels/mute */
+/** https://esogram.app/profile/alex_travels/mute */
 export function generateMuteUserLink(username: string): string {
-  return `${INSTAGRAM_DOMAIN}/profile/${encodeURIComponent(username)}/mute`;
+  return `${APP_DOMAIN}/profile/${encodeURIComponent(username)}/mute`;
 }

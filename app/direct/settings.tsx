@@ -1,5 +1,5 @@
 /**
- * Message settings — instaclone://direct/settings
+ * Message settings — esogram://direct/settings
  *
  * The DM side of Settings > Messages and story replies: who can message you,
  * who can add you to groups, who can call, requests, read receipts, presence,

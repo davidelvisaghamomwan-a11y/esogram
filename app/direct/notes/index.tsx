@@ -1,5 +1,5 @@
 /**
- * Notes — /direct/notes (instaclone://direct/notes)
+ * Notes — /direct/notes (esogram://direct/notes)
  *
  * The same note row as the top of the DM inbox, but full screen and easier to
  * scan. A note is a 24-hour text bubble with an optional song. A tap opens the

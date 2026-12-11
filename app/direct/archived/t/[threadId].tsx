@@ -1,5 +1,5 @@
 /**
- * An archived conversation — instaclone://direct/archived/t/:threadId
+ * An archived conversation — esogram://direct/archived/t/:threadId
  *
  * Opens the normal chat with the archived banner: it stays archived while you
  * read and reply, and Unarchive is one tap. The route is separate so a link

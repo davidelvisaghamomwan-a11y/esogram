@@ -1,8 +1,8 @@
 /**
  * Location page — /explore/location/:locationId
  *
- *   instaclone://explore/location/lagos
- *   https://instaclone.app/explore/location/lagos
+ *   esogram://explore/location/lagos
+ *   https://esogram.app/explore/location/lagos
  *
  * Top: a 200 px map card. A tap opens the full map
  * (/explore/location/lagos/map), not Google Maps. The info block confirms the

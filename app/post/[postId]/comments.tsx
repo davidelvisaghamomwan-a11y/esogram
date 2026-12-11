@@ -1,8 +1,8 @@
 /**
  * Comments — /post/:postId/comments
  *
- * Deep link: instaclone://post/123/comments
- *            https://instaclone.app/post/123/comments
+ * Deep link: esogram://post/123/comments
+ *            https://esogram.app/post/123/comments
  *
  * The post stays visible above the sheet, which is the point of the overlay:
  * you read the photo and the thread together, and a close tap returns to the

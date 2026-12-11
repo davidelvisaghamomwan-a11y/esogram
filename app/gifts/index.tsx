@@ -1,5 +1,5 @@
 /**
- * Gifts — /gifts (instaclone://gifts)
+ * Gifts — /gifts (esogram://gifts)
  *
  * Coin balance, buy coins, creator earnings and the history of gifts. The live
  * gifts screen and reels use the same store, so a sent Rose shows here at once.

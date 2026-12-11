@@ -1,6 +1,6 @@
 /**
- * Pinned chats — instaclone://direct/pinned
- * https://instaclone.app/direct/pinned
+ * Pinned chats — esogram://direct/pinned
+ * https://esogram.app/direct/pinned
  *
  * The edit screen for the Pinned section: the pinned chats first, then every
  * other chat with a Pin button. Three is the cap; a fourth shows the same alert

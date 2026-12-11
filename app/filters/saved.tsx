@@ -1,5 +1,5 @@
 /**
- * Saved effects — /filters/saved (instaclone://filters/saved)
+ * Saved effects — /filters/saved (esogram://filters/saved)
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect } from 'react';

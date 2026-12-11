@@ -2,12 +2,12 @@
  * Report wizard — /report/:type/:id
  *
  * Deep links:
- *   instaclone://report/post/123
- *   instaclone://report/user/maya.films
- *   instaclone://report/comment/456
- *   instaclone://report/reel/789
- *   instaclone://report/story/maya.films
- *   https://instaclone.app/report/post/123
+ *   esogram://report/post/123
+ *   esogram://report/user/maya.films
+ *   esogram://report/comment/456
+ *   esogram://report/reel/789
+ *   esogram://report/story/maya.films
+ *   https://esogram.app/report/post/123
  *
  * Three steps, one decision each, so the person is never asked eight things at
  * once:

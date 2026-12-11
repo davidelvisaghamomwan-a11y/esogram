@@ -1,11 +1,11 @@
 /**
  * Share a reel — /reel/:reelId/share
  *
- * Deep link: instaclone://reel/456/share
+ * Deep link: esogram://reel/456/share
  *
  * Same options as the share sheet over the player, on a full page so the link
  * works from a notification or the browser too. Every option carries
- * https://instaclone.app/reel/:reelId.
+ * https://esogram.app/reel/:reelId.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -41,7 +41,7 @@ export default function ReelShareScreen() {
                 {reel.username}
               </Text>
               <Text style={styles.previewCaption} numberOfLines={2}>
-                {reel.caption || 'Watch this reel on Instaclone'}
+                {reel.caption || 'Watch this reel on Esogram'}
               </Text>
               <View style={styles.previewMeta}>
                 <Ionicons name="musical-note" size={11} color={REEL_COLORS.muted} />

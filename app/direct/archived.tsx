@@ -1,6 +1,6 @@
 /**
- * Archived chats — instaclone://direct/archived
- * https://instaclone.app/direct/archived
+ * Archived chats — esogram://direct/archived
+ * https://esogram.app/direct/archived
  *
  * Archived chats leave the inbox and get no badge. With "Keep archived" on
  * (the default) a new message does not pull them back; off, it does, and it

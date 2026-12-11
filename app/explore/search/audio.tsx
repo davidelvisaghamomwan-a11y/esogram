@@ -1,8 +1,8 @@
 /**
  * Search → Audio — /explore/search/audio?q=night
  *
- * Deep links: instaclone://explore/search/audio
- *             https://instaclone.app/explore/search/audio?q=night
+ * Deep links: esogram://explore/search/audio
+ *             https://esogram.app/explore/search/audio?q=night
  */
 import { useLocalSearchParams } from 'expo-router';
 import { DiscoverSearchScreen } from '@/components/discover/DiscoverSearchScreen';

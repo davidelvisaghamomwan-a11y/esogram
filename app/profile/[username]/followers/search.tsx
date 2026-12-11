@@ -1,7 +1,7 @@
 /**
  * Followers search — /profile/:username/followers/search
  *
- * Deep link: instaclone://profile/alex_travels/followers/search
+ * Deep link: esogram://profile/alex_travels/followers/search
  *
  * Full-screen live search over the same follower rows. It opens with the
  * keyboard up and keeps every follow, remove and message action.

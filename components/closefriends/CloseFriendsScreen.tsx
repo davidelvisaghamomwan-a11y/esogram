@@ -2,9 +2,9 @@
  * Close Friends main list.
  *
  * Routes:
- *   /settings/close-friends                     instaclone://settings/close-friends
+ *   /settings/close-friends                     esogram://settings/close-friends
  *   /profile/:username/close-friends            owner only
- *   https://instaclone.app/settings/close-friends
+ *   https://esogram.app/settings/close-friends
  *
  * The list is private. A profile route opened by anyone else shows the lock and
  * never reads a member row.

@@ -1,7 +1,7 @@
 /**
  * Go live — /live/go
  *
- * Deep link: instaclone://live/go
+ * Deep link: esogram://live/go
  *
  * Full-screen camera, black, white controls:
  *   top    X close · "Live" · audience chip (Everyone / Followers)

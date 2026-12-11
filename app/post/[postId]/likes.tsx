@@ -1,7 +1,7 @@
 /**
  * Likes — /post/:postId/likes
  *
- * Deep link: instaclone://post/123/likes
+ * Deep link: esogram://post/123/likes
  *
  * Every row opens a profile and carries a Follow button. The list comes from
  * the accounts the app knows about, in the order they liked; it never invents a

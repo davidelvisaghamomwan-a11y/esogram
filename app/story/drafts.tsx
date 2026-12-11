@@ -1,5 +1,5 @@
 /**
- * Story drafts — /story/drafts (instaclone://story/drafts).
+ * Story drafts — /story/drafts (esogram://story/drafts).
  *
  * Saving from the editor writes to `useStoryStore.drafts`. A row reopens the
  * editor with its media and duration; the overlays are not stored in the draft,

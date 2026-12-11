@@ -1,7 +1,7 @@
 /**
  * Change password — /settings/account/password
  *
- * Deep link: instaclone://settings/account/password
+ * Deep link: esogram://settings/account/password
  *
  * Live checks under the fields: 8 characters, one number, one symbol. The
  * strength bar reads the same rules, so it never says "Strong" for a password

@@ -1,7 +1,7 @@
 /**
  * Live gifts — /live/:liveId/gifts
  *
- * Deep link: instaclone://live/123/gifts
+ * Deep link: esogram://live/123/gifts
  *
  * The same four gifts as the sheet on the stream, on their own screen so a gift
  * can be deep-linked. A tap sends it, plays the full-screen animation and posts

@@ -1,5 +1,5 @@
 /**
- * Search messages — instaclone://direct/search
+ * Search messages — esogram://direct/search
  *
  * Search is at the top of the inbox because finding one person fast is the
  * main job of a DM list. This screen searches conversations, people and the

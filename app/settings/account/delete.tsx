@@ -2,8 +2,8 @@
  * Delete account — /settings/account/delete
  *
  * Deep links:
- *   instaclone://settings/account/delete
- *   https://instaclone.app/settings/account/delete
+ *   esogram://settings/account/delete
+ *   https://esogram.app/settings/account/delete
  *
  * The permanent path, in four steps:
  *   1. choose a reason

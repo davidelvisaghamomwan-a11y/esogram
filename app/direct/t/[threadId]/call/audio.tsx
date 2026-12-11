@@ -1,6 +1,6 @@
 /**
- * Audio call — instaclone://direct/t/:threadId/call/audio
- * https://instaclone.app/direct/t/123/call/audio
+ * Audio call — esogram://direct/t/:threadId/call/audio
+ * https://esogram.app/direct/t/123/call/audio
  *
  * White call stage: avatar, name, timer, mute / speaker / keypad / add person /
  * switch to video / End. The call store writes the chat bubble and history.

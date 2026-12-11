@@ -1,5 +1,5 @@
 /**
- * Hashtag page (/explore/tags/:tag, instaclone://explore/tags/travel, and the
+ * Hashtag page (/explore/tags/:tag, esogram://explore/tags/travel, and the
  * older /explore/hashtag/:tag).
  *
  * A hashtag is a community, so the page leads with its name, its size and one

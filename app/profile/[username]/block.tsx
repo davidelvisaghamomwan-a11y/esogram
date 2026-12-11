@@ -1,8 +1,8 @@
 /**
  * Block a profile — /profile/:username/block
  *
- * Deep link: instaclone://profile/:username/block
- * Web:       https://instaclone.app/profile/:username/block
+ * Deep link: esogram://profile/:username/block
+ * Web:       https://esogram.app/profile/:username/block
  *
  * This is the shareable action page behind the profile [...] → Block row and
  * the Muted long-press → Block row. It shows the three facts before the red

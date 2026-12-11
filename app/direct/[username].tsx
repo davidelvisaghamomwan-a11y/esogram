@@ -1,7 +1,7 @@
 /**
- * Open a chat with a person — instaclone://direct/:username
+ * Open a chat with a person — esogram://direct/:username
  *
- * The Profile screen's Message button and a shared `instaclone://direct/alex`
+ * The Profile screen's Message button and a shared `esogram://direct/alex`
  * link both land here. The screen finds an existing thread or creates one (as a
  * message request when the person does not follow you) and then replaces itself
  * with the chat, so Back goes to the inbox, not to this resolver.

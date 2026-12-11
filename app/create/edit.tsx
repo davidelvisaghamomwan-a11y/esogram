@@ -1,5 +1,5 @@
 /**
- * Edit step — /create/edit (instaclone://create/edit)
+ * Edit step — /create/edit (esogram://create/edit)
  *
  * Back  -> /create/select (selection is still in the store)
  * Next  -> /create/caption

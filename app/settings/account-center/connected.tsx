@@ -1,6 +1,6 @@
 /**
  * Connected experiences — /settings/account-center/connected
- *   instaclone://settings/account-center/connected
+ *   esogram://settings/account-center/connected
  *
  * The profile sync switch and the Meta login switch. They are local
  * preferences.

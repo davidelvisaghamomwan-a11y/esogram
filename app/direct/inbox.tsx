@@ -1,5 +1,5 @@
 /**
- * Direct inbox — instaclone://direct/inbox
+ * Direct inbox — esogram://direct/inbox
  *
  * The order of the screen is the point of it:
  *   1. Pinned (max 3, newest pin first, light grey block) — the chats you always

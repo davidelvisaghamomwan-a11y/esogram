@@ -1,7 +1,7 @@
 /**
  * Search settings — /search/settings
  *
- * Deep link: instaclone://search/settings
+ * Deep link: esogram://search/settings
  *
  * Two controls, the same two Instagram puts under Search:
  *   Clear search history   removes every saved query from this device

@@ -1,7 +1,7 @@
 /**
  * Blocking settings — /settings/privacy/blocked
  *
- * Deep link: instaclone://settings/privacy/blocked
+ * Deep link: esogram://settings/privacy/blocked
  *
  * Sub-links:
  *   /settings/blocked       the Blocked Accounts list

@@ -1,5 +1,5 @@
 /**
- * Create note — /direct/notes/create (instaclone://direct/notes/create)
+ * Create note — /direct/notes/create (esogram://direct/notes/create)
  *
  * A small sheet-like screen: avatar, bubble preview, 60-character input, emoji,
  * Text / Music / Video type, audience and Share. A second note replaces the

@@ -60,7 +60,7 @@ function messageOf(error: unknown): string {
 
 /** The demo archive link. A live Worker replaces it with the real signed URL. */
 export function localArchiveUrl(username: string): string {
-  return `https://instaclone.app/account/archive/${encodeURIComponent(username)}.zip`;
+  return `https://esogram.app/account/archive/${encodeURIComponent(username)}.zip`;
 }
 
 export function deletedInfoFromRow(

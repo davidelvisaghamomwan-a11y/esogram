@@ -6,9 +6,9 @@
  *   /direct/t/:threadId/question/create  app/direct/t/[threadId]/question/create.tsx
  *   /direct/t/:threadId/quiz/create      app/direct/t/[threadId]/quiz/create.tsx
  * Deep links:
- *   instaclone://direct/t/123/poll/create
- *   instaclone://direct/t/123/question/create
- *   instaclone://direct/t/123/quiz/create
+ *   esogram://direct/t/123/poll/create
+ *   esogram://direct/t/123/question/create
+ *   esogram://direct/t/123/quiz/create
  *
  * The form creates the card in `store/pollStore.ts`, then sends a DM message
  * with `interactionId`, so the bubble and the detail screen read one record.

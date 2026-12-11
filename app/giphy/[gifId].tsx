@@ -1,5 +1,5 @@
 /**
- * One GIF — /giphy/:gifId (instaclone://giphy/:gifId)
+ * One GIF — /giphy/:gifId (esogram://giphy/:gifId)
  *
  * The screen a shared link opens: the GIF at full width, its title, the
  * GIPHY credit and the actions the API terms expect (favorite, share, copy,
@@ -52,7 +52,7 @@ export default function GifDetailScreen() {
   }, [addRecent, getGifById, gifId]);
 
   const favorite = Boolean(gif && favorites.some((item) => item.id === gif.id));
-  const link = gif ? `https://instaclone.app/giphy/${gif.id}` : '';
+  const link = gif ? `https://esogram.app/giphy/${gif.id}` : '';
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]} edges={['top']}>

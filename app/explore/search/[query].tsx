@@ -1,9 +1,9 @@
 /**
- * Search results (/explore/search/:query, instaclone://explore/search/travel).
+ * Search results (/explore/search/:query, esogram://explore/search/travel).
  *
  * The fixed-query version of the search screen: no field, so the result page is
  * linkable and shareable. The paper plane copies
- * https://instaclone.app/explore/search/:query.
+ * https://esogram.app/explore/search/:query.
  */
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useMemo, useState } from 'react';

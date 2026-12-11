@@ -1,7 +1,7 @@
 /**
  * Reel comments — /reel/:reelId/comments
  *
- * Deep link: instaclone://reel/456/comments
+ * Deep link: esogram://reel/456/comments
  *
  * Opens the player on the reel with the comment sheet already up, which is what
  * a notification or a shared comment link should show.

@@ -1,11 +1,11 @@
 /**
  * Search results — /search/:query
  *
- * Deep links: instaclone://search/travel
- *             https://instaclone.app/search/travel
+ * Deep links: esogram://search/travel
+ *             https://esogram.app/search/travel
  *
  * A fixed query with the same five tabs as the live search, plus Share, which
- * copies `https://instaclone.app/search/travel`. Share is the point of this
+ * copies `https://esogram.app/search/travel`. Share is the point of this
  * screen: one link that opens the same answer on the web or in the app.
  *
  * `data/mockSearch.ts` is not used here directly; the body is

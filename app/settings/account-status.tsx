@@ -1,6 +1,6 @@
 /**
  * Account status — /settings/account-status
- * Deep link: instaclone://settings/account-status
+ * Deep link: esogram://settings/account-status
  *
  * One screen shows the current standing, the live countdown, the violations
  * history and the detail behind each action. `?preview=restricted|suspended`

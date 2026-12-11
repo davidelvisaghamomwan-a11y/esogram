@@ -2,8 +2,8 @@
  * /feed/suggested — Suggested for you.
  *
  * Deep links:
- *   instaclone://feed/suggested
- *   https://instaclone.app/feed/suggested
+ *   esogram://feed/suggested
+ *   https://esogram.app/feed/suggested
  *
  * The Feed shows the first eight as horizontal 160 px cards after the third
  * post (components/suggested/SuggestedSection.tsx). This route is the full

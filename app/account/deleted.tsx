@@ -2,8 +2,8 @@
  * Deleted account — /account/deleted
  *
  * Deep links:
- *   instaclone://account/deleted
- *   https://instaclone.app/account/deleted
+ *   esogram://account/deleted
+ *   https://esogram.app/account/deleted
  *   /account/deleted?type=permanent       preview after the 30 days
  *
  * `pending_deletion` is the 30-day window: log in to cancel, download data or

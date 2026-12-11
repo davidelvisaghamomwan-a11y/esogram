@@ -1,9 +1,9 @@
 /**
  * Place page — /explore/place/:placeId
  *
- * Deep links: instaclone://explore/place/naples
- *             instaclone://explore/place/123
- *             https://instaclone.app/explore/place/naples
+ * Deep links: esogram://explore/place/naples
+ *             esogram://explore/place/123
+ *             https://esogram.app/explore/place/naples
  *
  * The same page as `/explore/location/:locationId`, which this app has used
  * since the Explore work. The location screen reads either param, so both

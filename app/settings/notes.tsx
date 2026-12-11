@@ -1,6 +1,6 @@
 /**
  * Notes settings — /settings/notes
- *   instaclone://settings/notes (fallback settings path)
+ *   esogram://settings/notes (fallback settings path)
  *
  * Show the row, choose who can reply, mute people, and clear hidden state.
  */

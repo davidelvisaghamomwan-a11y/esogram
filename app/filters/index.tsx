@@ -1,5 +1,5 @@
 /**
- * Filters — /filters (instaclone://filters, https://instaclone.app/filters)
+ * Filters — /filters (esogram://filters, https://esogram.app/filters)
  *
  * Story and Post tabs change the preview shape: a story card is 9:16, a post
  * card is 4:5. Category chips narrow the shelf. Every card shows the filter on

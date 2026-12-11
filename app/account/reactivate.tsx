@@ -2,8 +2,8 @@
  * Reactivate account — /account/reactivate
  *
  * Deep links:
- *   instaclone://account/reactivate
- *   https://instaclone.app/account/reactivate
+ *   esogram://account/reactivate
+ *   https://esogram.app/account/reactivate
  *   /account/reactivate?username=alex_travels
  *
  * Deactivated: log in -> POST /account/reactivate -> /feed.

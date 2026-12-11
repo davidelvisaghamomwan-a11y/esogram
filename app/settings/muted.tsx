@@ -2,8 +2,8 @@
  * Muted accounts — /settings/muted
  *
  * Deep links:
- *   instaclone://settings/muted
- *   https://instaclone.app/settings/muted
+ *   esogram://settings/muted
+ *   https://esogram.app/settings/muted
  *
  * Sub-links:
  *   All / Stories / Posts / Notes tabs

@@ -1,6 +1,6 @@
 /**
- * Story likes deep link: instaclone://story/:storyId/likes
- * and https://instaclone.app/story/:storyId/likes
+ * Story likes deep link: esogram://story/:storyId/likes
+ * and https://esogram.app/story/:storyId/likes
  * Owner only — a 403 shows "Only owner can see viewers".
  */
 import { StorySheetRoute } from '@/components/story/StorySheetRoute';

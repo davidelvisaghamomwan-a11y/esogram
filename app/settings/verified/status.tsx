@@ -2,7 +2,7 @@
  * Verification status and subscription management —
  * /settings/verified/status
  *
- * Deep link: instaclone://settings/verified/status
+ * Deep link: esogram://settings/verified/status
  *
  * What this screen answers, in one place:
  *   pending   when it was sent, what happens next, how to withdraw it

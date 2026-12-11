@@ -2,7 +2,7 @@
  * Gift a post or a reel.
  *
  * Route: /post/:postId/gift
- * Deep links: instaclone://post/123/gift, https://instaclone.app/post/123/gift
+ * Deep links: esogram://post/123/gift, https://esogram.app/post/123/gift
  *
  * The gift is public: "Gifted by Alex 🌹" shows under the post. The creator is
  * paid the coins; there is no private accept step.

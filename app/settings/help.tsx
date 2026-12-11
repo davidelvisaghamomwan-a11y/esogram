@@ -1,8 +1,8 @@
 /**
  * Help — /settings/help
  *
- * Deep link: instaclone://settings/help
- *            https://instaclone.app/settings/help
+ * Deep link: esogram://settings/help
+ *            https://esogram.app/settings/help
  *
  * A search field, seven quick links and a short answer for each article.
  * External pages open with Linking; in-app pages use their own route, so every
@@ -123,7 +123,7 @@ export default function HelpScreen() {
         <Pressable
           onPress={() => {
             setArticle(null);
-            void Linking.openURL('https://instaclone.app/help').catch(() => show('Could not open that page.'));
+            void Linking.openURL('https://esogram.app/help').catch(() => show('Could not open that page.'));
           }}
           accessibilityRole="link"
           style={styles.articleLink}>

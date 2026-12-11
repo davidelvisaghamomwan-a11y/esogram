@@ -2,7 +2,7 @@
  * Gift history.
  *
  * Route: /gift/history
- * Deep links: instaclone://gift/history, https://instaclone.app/gift/history
+ * Deep links: esogram://gift/history, https://esogram.app/gift/history
  *
  * Sent, Received and Claimed, with a balance card (balance, earned, spent) and
  * the two money actions: buy coins, withdraw creator earnings.

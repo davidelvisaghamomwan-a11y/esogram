@@ -1,5 +1,5 @@
 /**
- * One filter — /filters/:filterId (instaclone://filters/:filterId)
+ * One filter — /filters/:filterId (esogram://filters/:filterId)
  *
  * A full preview on the user's media (or the sample photo), the intensity
  * slider, Favorite, Share and the two ways to use it: Story (9:16) or Post

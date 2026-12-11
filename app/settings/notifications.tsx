@@ -1,7 +1,7 @@
 /**
  * Notification settings — /settings/notifications
  *
- * Deep link: instaclone://settings/notifications
+ * Deep link: esogram://settings/notifications
  *
  * Every switch writes three places at once: the Zustand store (so the badge and
  * the list react at once), AsyncStorage (so a restart keeps it) and

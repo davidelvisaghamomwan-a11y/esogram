@@ -2,8 +2,8 @@
  * Deactivated account — /account/deactivated
  *
  * Deep links:
- *   instaclone://account/deactivated
- *   https://instaclone.app/account/deactivated
+ *   esogram://account/deactivated
+ *   https://esogram.app/account/deactivated
  *   /account/deactivated?username=alex_travels
  *
  * Full screen, no tab bar and no feed. The only ways out are:

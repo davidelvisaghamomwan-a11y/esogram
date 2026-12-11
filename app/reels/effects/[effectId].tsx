@@ -1,8 +1,8 @@
 /**
  * Effect page — /reels/effects/:effectId
  *
- * Deep link: instaclone://reels/effects/glitter
- *            https://instaclone.app/reels/effects/glitter
+ * Deep link: esogram://reels/effects/glitter
+ *            https://esogram.app/reels/effects/glitter
  *
  * Shows who made the effect, how many reels use it and every reel that used it.
  * [Use effect] opens the reel camera with the effect's filter applied, so the

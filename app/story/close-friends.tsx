@@ -2,7 +2,7 @@ import { CloseFriendsStoriesScreen } from '@/components/closefriends/CloseFriend
 
 /**
  * /story/close-friends
- * Deep link: instaclone://story/close-friends
+ * Deep link: esogram://story/close-friends
  *
  * The static file wins over /story/:username, so "close-friends" is never read
  * as a handle.

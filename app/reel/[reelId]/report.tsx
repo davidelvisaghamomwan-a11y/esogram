@@ -1,7 +1,7 @@
 /**
  * Report a reel — /reel/:reelId/report
  *
- * Deep link: instaclone://reel/456/report
+ * Deep link: esogram://reel/456/report
  *
  * One reason at a time, then Submit. The report is anonymous and the reel stays
  * visible: a report is not a block and not "not interested".

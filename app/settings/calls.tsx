@@ -1,6 +1,6 @@
 /**
  * Call settings — /settings/calls
- *   instaclone://settings/calls
+ *   esogram://settings/calls
  *
  * Who can call, audio/video switches, history, ringtone, vibration, data saver
  * and the blocked-accounts link.

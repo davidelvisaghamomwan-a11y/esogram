@@ -1,5 +1,5 @@
 /**
- * My filters — /filters/my (instaclone://filters/my)
+ * My filters — /filters/my (esogram://filters/my)
  *
  * The filters this account made and the filters it kept. Each row shows the
  * look on the sample photo, so two custom filters with close names are still

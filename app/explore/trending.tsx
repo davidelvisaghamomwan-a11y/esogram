@@ -1,5 +1,5 @@
 /**
- * Trending Now (/explore/trending, instaclone://explore/trending).
+ * Trending Now (/explore/trending, esogram://explore/trending).
  *
  * Four lists that answer "what is happening": reels by reach, hashtags by
  * growth, audio by use and creators by attention. The page asks the store for a

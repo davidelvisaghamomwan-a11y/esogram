@@ -1,5 +1,5 @@
 /**
- * Group video call — instaclone://direct/t/:threadId/call/group
+ * Group video call — esogram://direct/t/:threadId/call/group
  *
  * Up to four tiles in a 2x2 grid. Add person fills an empty tile; Mute All is
  * in the control row. The same call store carries participants across screens.

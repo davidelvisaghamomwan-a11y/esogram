@@ -51,7 +51,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
 /*
  * Deep link routing
  * -----------------
- * `instaclone://` and `https://instaclone.app` are declared in `app.json`.
+ * `esogram://` and `https://esogram.app` are declared in `app.json`.
  * Expo Router maps the file tree to these paths:
  *
  *   /direct/notes                             app/direct/notes/index.tsx
@@ -79,12 +79,12 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /profile/:username/suggested               app/profile/[username]/suggested.tsx
  *   /settings/suggested                        app/settings/suggested.tsx
  *
- *   instaclone://explore/people
- *   instaclone://explore/people/all
- *   instaclone://feed/suggested
- *   instaclone://profile/alex_travels/suggested
- *   instaclone://settings/suggested
- *   https://instaclone.app/explore/people
+ *   esogram://explore/people
+ *   esogram://explore/people/all
+ *   esogram://feed/suggested
+ *   esogram://profile/alex_travels/suggested
+ *   esogram://settings/suggested
+ *   https://esogram.app/explore/people
  *
  *   /profile/:username/highlight/:highlightId app/profile/[username]/highlight/[highlightId].tsx
  *   /post/:postId                             app/post/[postId].tsx
@@ -190,7 +190,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /live/:liveId/gifts          app/live/[liveId]/gifts.tsx
  *   /live/:liveId/gift           app/live/[liveId]/gift/index.tsx  (gift picker)
  *
- * Gifts (every path below is a deep link, e.g. instaclone://gift/shop):
+ * Gifts (every path below is a deep link, e.g. esogram://gift/shop):
  *   /gift/shop                   app/gift/shop.tsx     balance, grid, coin packs
  *   /gift/history                app/gift/history.tsx  sent, received, claimed
  *   /direct/t/:id/gift/send      app/direct/t/[threadId]/gift/send.tsx
@@ -199,21 +199,21 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /post/:postId/gift           app/post/[postId]/gift.tsx
  *   /settings/gift               app/settings/gift.tsx
  *
- * `instaclone://live/123`, `https://instaclone.app/live/123` and
- * `instaclone://live/go` all work. An old `/live/:username` link still opens:
+ * `esogram://live/123`, `https://esogram.app/live/123` and
+ * `esogram://live/go` all work. An old `/live/:username` link still opens:
  * the room resolves the handle to the seeded live, or says it has ended.
  * `utils/liveDeepLink.ts` holds the table and builds the share link.
  *
  * Account Settings (every path is a file route, cold start and warm link):
- *   instaclone://settings/account             Account Center
- *   instaclone://profile/alex_travels/edit    Edit Profile
- *   instaclone://settings/account/personal-details
- *   instaclone://settings/account/password
- *   instaclone://settings/security/2fa
- *   instaclone://settings/blocked
- *   instaclone://settings/account/delete
- *   https://instaclone.app/settings/account   same screen, web prefix
- *   https://instaclone.app/profile/alex_travels  Share Profile
+ *   esogram://settings/account             Account Center
+ *   esogram://profile/alex_travels/edit    Edit Profile
+ *   esogram://settings/account/personal-details
+ *   esogram://settings/account/password
+ *   esogram://settings/security/2fa
+ *   esogram://settings/blocked
+ *   esogram://settings/account/delete
+ *   https://esogram.app/settings/account   same screen, web prefix
+ *   https://esogram.app/profile/alex_travels  Share Profile
  *
  * Comments (every path is a file route, cold start and warm link):
  *   /post/:postId/comments               app/post/[postId]/comments.tsx
@@ -223,7 +223,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /comments/:commentId/report          app/comments/[commentId]/report.tsx
  *   /reel/:reelId/comments               app/reel/[reelId]/comments.tsx
  *
- * `instaclone://post/123/comments`, `.../comments/456/replies` and the https
+ * `esogram://post/123/comments`, `.../comments/456/replies` and the https
  * forms all open the sheet on the right post. `store/commentStore.ts` holds the
  * thread, likes, pins, reports and the per-post settings.
  *
@@ -236,8 +236,8 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /search/audio/:query    app/search/audio/[query].tsx
  *   /search/settings        app/search/settings.tsx
  *
- * `instaclone://search`, `instaclone://search/travel`,
- * `instaclone://search/tags/travel` and `https://instaclone.app/search/travel`
+ * `esogram://search`, `esogram://search/travel`,
+ * `esogram://search/tags/travel` and `https://esogram.app/search/travel`
  * all open the same screens. `store/searchStore.ts` holds the last 20 rows and
  * the pause switch; `lib/mockSearch.ts` answers every query from the posts,
  * reels and accounts on the device.
@@ -252,14 +252,14 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /explore/place/:placeId            app/explore/place/[placeId]/index.tsx
  *   /explore/place/:placeId/map        app/explore/place/[placeId]/map.tsx
  *
- *   instaclone://explore/search
- *   instaclone://explore/search?tab=tags
- *   instaclone://explore/search/people?q=alex
- *   instaclone://explore/tag/napoli
- *   instaclone://explore/place/naples
- *   instaclone://explore/place/naples/map
- *   https://instaclone.app/explore/tag/napoli
- *   https://instaclone.app/explore/search/places?q=naples
+ *   esogram://explore/search
+ *   esogram://explore/search?tab=tags
+ *   esogram://explore/search/people?q=alex
+ *   esogram://explore/tag/napoli
+ *   esogram://explore/place/naples
+ *   esogram://explore/place/naples/map
+ *   https://esogram.app/explore/tag/napoli
+ *   https://esogram.app/explore/search/places?q=naples
  *
  * One screen answers all four tabs (`components/discover/DiscoverSearchScreen`),
  * and one pure matcher answers every group (`lib/searchData.ts`). A row tap
@@ -274,9 +274,9 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /notifications   app/notifications.tsx      stack screen, bar hidden
  *   /create          app/create.tsx             opens the Create sheet
  *
- * `instaclone://feed`, `instaclone://explore`, `instaclone://reels`,
- * `instaclone://notifications`, `instaclone://profile/alex_travels` and
- * `instaclone://create/post` are the tab links. Create is an action, not a tab:
+ * `esogram://feed`, `esogram://explore`, `esogram://reels`,
+ * `esogram://notifications`, `esogram://profile/alex_travels` and
+ * `esogram://create/post` are the tab links. Create is an action, not a tab:
  * the centre + opens `components/CreateSheet.tsx`. The bar hides on every
  * route outside the group (story, chat, camera, live, create steps, the
  * full-screen reel player), so nothing needs a special case. The unread
@@ -295,8 +295,8 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /settings/appeal               app/settings/appeal.tsx
  *   /settings/account-status       app/settings/account-status.tsx
  *
- * `instaclone://settings/help`, `instaclone://report/post/123`,
- * `instaclone://settings/safety` and `https://instaclone.app/settings/help` all
+ * `esogram://settings/help`, `esogram://report/post/123`,
+ * `esogram://settings/safety` and `https://esogram.app/settings/help` all
  * open the same screens. The report wizard takes post, comment, user, reel and
  * story targets. `store/safetyStore.ts` holds reports, removed content, appeals
  * and the Safety Center choices; blocked, restricted and muted lists stay in
@@ -308,17 +308,17 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /settings/verified/subscribe   app/settings/verified/subscribe.tsx
  *   /settings/verified/status      app/settings/verified/status.tsx
  *
- * `instaclone://settings/verified`, `instaclone://settings/verified/subscribe`
- * and `https://instaclone.app/settings/verified` all open the same screens.
+ * `esogram://settings/verified`, `esogram://settings/verified/subscribe`
+ * and `https://esogram.app/settings/verified` all open the same screens.
  * `store/verifiedStore.ts` holds the status, the request, the subscription and
  * the receipts; the profile header reads `isVerified` from it for the blue
  * tick. ID photos live in expo-secure-store through `lib/verifiedVault.ts`.
  *
- * Expo Router builds the prefix table (instaclone://, https://instaclone.app)
+ * Expo Router builds the prefix table (esogram://, https://esogram.app)
  * from `app.json` and this file tree. `utils/deepLink.ts` mirrors that table so
  * a link can be parsed, shared and tested without a native build.
  * `utils/accountDeepLink.ts` holds the Account Settings table, builds the
- * `instaclone://` and https forms and parses them back to a route.
+ * `esogram://` and https forms and parses them back to a route.
  *
  * Reels (all of these are deep links, with or without the prefix):
  *   /reels                                    app/reels/index.tsx (the tab)
@@ -333,7 +333,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /audio/:audioId                           app/audio/[audioId].tsx (re-export)
  *   /create/reel                              app/create/reel.tsx
  *
- * A push with `{ url: "instaclone://reel/456" }` or `{ reelId: "456" }` opens
+ * A push with `{ url: "esogram://reel/456" }` or `{ reelId: "456" }` opens
  * the player on that reel.
  *
  * Media picker (all of these are deep links, with or without the prefix):
@@ -344,8 +344,8 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /create/albums               app/create/albums.tsx        (album list)
  *   /create/preview/:mediaId     app/create/preview/[mediaId].tsx
  *
- * `instaclone://create/story/picker`, `instaclone://create/reel/picker` and
- * `https://instaclone.app/create/post/picker` all work from a cold start and
+ * `esogram://create/story/picker`, `esogram://create/reel/picker` and
+ * `https://esogram.app/create/post/picker` all work from a cold start and
  * while the app is open. After a pick, Next opens the editor with `mediaId`.
  *
  * Create flow (all of these are deep links, with or without the prefix):
@@ -362,7 +362,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /create/story                app/create/story.tsx
  *   /create/live                 app/create/live.tsx
  *
- * `instaclone://create/post` is the cold-start link the profile "+" uses too.
+ * `esogram://create/post` is the cold-start link the profile "+" uses too.
  *
  * Direct messages (all of these are deep links, with or without the prefix):
  *   /direct/inbox                     app/direct/inbox.tsx
@@ -428,8 +428,8 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *   /profile/:username/archive/stories app/profile/[username]/archive/stories.tsx
  *   /create/story                     app/create/story.tsx
  *
- * `instaclone://story/alex_travels`, `https://instaclone.app/story/alex_travels`
- * and `https://instaclone.app/story/123` all open the viewer; the `new_story`
+ * `esogram://story/alex_travels`, `https://esogram.app/story/alex_travels`
+ * and `https://esogram.app/story/123` all open the viewer; the `new_story`
  * and `new_viewer` socket events keep its ring and viewer count live.
  *
  * Private accounts (owner-only routes and public profile links):
@@ -442,13 +442,13 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  * A profile link is shareable; a private account shows the lock to anyone who
  * does not follow it. Follow requests live in Activity, never on the profile.
  *
- * Viewer routes are owner-only. `instaclone://story/123/viewers` (or
+ * Viewer routes are owner-only. `esogram://story/123/viewers` (or
  * /likes, /replies, /insights) opens the white sheet over the story; any other
  * account sees "Only owner can see viewers". These links are never shared:
  * a viewer list is private, so only the owner has one.
  *
  * The in-app prefix map lives in `utils/deepLink.ts`. A notification tap also
- * carries `instaclone://direct/t/:threadId`.
+ * carries `esogram://direct/t/:threadId`.
  *
  * The listener below covers the cold start (`getInitialURL`) and links that
  * arrive while the app is already open (`addEventListener('url')`). It uses

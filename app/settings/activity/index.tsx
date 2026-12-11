@@ -1,7 +1,7 @@
 /**
  * Your activity — /settings/activity
  *
- * Deep link: instaclone://settings/activity
+ * Deep link: esogram://settings/activity
  *
  * Five tabs: Likes, Comments, Posts, History, Recently deleted.
  *   - a tile opens /post/:postId;

@@ -1,6 +1,6 @@
 /**
  * Note music picker — /direct/notes/music
- *   instaclone://direct/notes/music
+ *   esogram://direct/notes/music
  *
  * Search a track and tap it. The picker replaces itself with the create sheet
  * and passes `musicId`, so the chosen 15-second clip is kept.

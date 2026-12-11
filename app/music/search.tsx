@@ -1,5 +1,5 @@
 /**
- * Music search — /music/search (instaclone://music/search)
+ * Music search — /music/search (esogram://music/search)
  *
  * Debounced live filter over the local library. Trending words fill the empty
  * field, so a cold search is one tap away.

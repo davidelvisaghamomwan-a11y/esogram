@@ -1,7 +1,7 @@
 /**
  * One follow request — /notifications/follow-requests/:requestId
  *
- * Deep link: instaclone://notifications/follow-requests/fr-jordan
+ * Deep link: esogram://notifications/follow-requests/fr-jordan
  *
  * A single request deserves a full screen: the photo, the name, when it came
  * and the two decisions. Confirm accepts (the requester becomes a follower and

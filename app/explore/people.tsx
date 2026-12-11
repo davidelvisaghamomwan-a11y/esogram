@@ -2,8 +2,8 @@
  * /explore/people — Discover People.
  *
  * Deep links:
- *   instaclone://explore/people
- *   https://instaclone.app/explore/people
+ *   esogram://explore/people
+ *   https://esogram.app/explore/people
  *
  * Every interaction lives in components/suggested/SuggestedBrowseScreen.tsx:
  * search and recent searches, All/Mutual/New/Popular/Near You/Creators/Artists,

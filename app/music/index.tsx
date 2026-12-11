@@ -1,5 +1,5 @@
 /**
- * Music — /music (instaclone://music)
+ * Music — /music (esogram://music)
  *
  * Tabs: For You, Trending, Saved, Original Audio. Search opens /music/search;
  * a row opens /reels/audio/:audioId. Use sends the track to the reel camera.

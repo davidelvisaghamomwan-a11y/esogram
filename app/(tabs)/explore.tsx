@@ -1,5 +1,5 @@
 /**
- * Explore — the discovery wall (/explore, instaclone://explore).
+ * Explore — the discovery wall (/explore, esogram://explore).
  *
  * No title, no tabs: a search pill, one row of category chips and the photos.
  * That is deliberate. A title would brand a page whose job is to move the

@@ -2,7 +2,7 @@
  * Voice history — every voice message you sent or received.
  *
  * Route: /direct/voice/history
- * Deep links: instaclone://direct/voice/history, https://instaclone.app/direct/voice/history
+ * Deep links: esogram://direct/voice/history, https://esogram.app/direct/voice/history
  *
  * Rows are grouped by day. The search box looks in the transcription, so a
  * transcribed voice can be found by its words. Play is inline: one player for

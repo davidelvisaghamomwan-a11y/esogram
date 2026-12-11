@@ -1,7 +1,7 @@
 /**
  * Add account — /settings/account/add
  *
- * Deep link: instaclone://settings/account/add
+ * Deep link: esogram://settings/account/add
  *
  * Two real paths, as Instagram has:
  *   Log in to an existing account -> /login

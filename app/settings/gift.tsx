@@ -2,7 +2,7 @@
  * Gift settings.
  *
  * Route: /settings/gift
- * Deep links: instaclone://settings/gift, https://instaclone.app/settings/gift
+ * Deep links: esogram://settings/gift, https://esogram.app/settings/gift
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';

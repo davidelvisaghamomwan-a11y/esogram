@@ -1,5 +1,5 @@
 /**
- * Caption step — /create/caption (instaclone://create/caption)
+ * Caption step — /create/caption (esogram://create/caption)
  *
  * The last stop of the flow. Share publishes:
  *   POST /api/uploads -> POST /api/posts -> the device store -> /post/:newPostId

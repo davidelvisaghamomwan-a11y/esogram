@@ -1,6 +1,6 @@
 /**
  * Story archive — /profile/:username/archive/stories
- * (instaclone://profile/alex_travels/archive/stories).
+ * (esogram://profile/alex_travels/archive/stories).
  *
  * Settings → Save to archive puts every published story here. A tile opens the
  * viewer at that story; the viewer's Delete removes it from the archive too.

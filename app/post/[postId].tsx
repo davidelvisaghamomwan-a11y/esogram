@@ -1,8 +1,8 @@
 /**
  * Post detail — /post/:postId
  *
- * Deep link: instaclone://post/123
- *            https://instaclone.app/post/123
+ * Deep link: esogram://post/123
+ *            https://esogram.app/post/123
  *
  * Every element is a link: username -> profile, location -> explore location,
  * #hashtag -> hashtag page, tagged people -> their profile, comments -> the

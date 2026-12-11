@@ -1,7 +1,7 @@
 /**
  * Report a post — /post/:postId/report
  *
- * Deep link: instaclone://post/123/report
+ * Deep link: esogram://post/123/report
  *
  * One reason at a time, then Submit. The report is sent through the store and
  * the screen closes; the post stays visible, because a report is not a block.

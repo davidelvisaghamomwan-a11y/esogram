@@ -1,5 +1,5 @@
 /**
- * Select step — /create/select (instaclone://create/select)
+ * Select step — /create/select (esogram://create/select)
  *
  * Gallery  : photos from expo-media-library, 4 across, multi-select up to 10
  * Photo    : expo-camera still capture, then Retake / Use photo

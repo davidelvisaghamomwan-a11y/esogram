@@ -1,7 +1,7 @@
 /**
  * Data and storage — /settings/data
  *
- * Deep link: instaclone://settings/data
+ * Deep link: esogram://settings/data
  * Also reachable as /settings/data-usage (data-usage.tsx re-exports this file).
  *
  * Download your data (POST /api/settings/data-download), a storage breakdown
@@ -78,7 +78,7 @@ export default function DataScreen() {
 
       <SectionHeader title="Storage usage" />
       <View style={[styles.storage, { backgroundColor: palette.row, borderColor: palette.border }]}>
-        <Text style={[styles.totalLabel, { color: palette.secondary }]}>Used by Instaclone</Text>
+        <Text style={[styles.totalLabel, { color: palette.secondary }]}>Used by Esogram</Text>
         <Text style={[styles.total, { color: palette.text }]}>{formatBytes(total)}</Text>
         <View style={[styles.bar, { backgroundColor: palette.iconBackground }]}>
           {categories.map((item, index) => (

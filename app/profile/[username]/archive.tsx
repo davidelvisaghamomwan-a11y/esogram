@@ -1,7 +1,7 @@
 /**
  * Archive — /profile/:username/archive
  *
- * Deep link: instaclone://profile/alex_travels/archive
+ * Deep link: esogram://profile/alex_travels/archive
  *
  * Posts Archive: tap a tile for Restore / Delete / View.
  * Stories Archive: tap opens the highlight viewer.

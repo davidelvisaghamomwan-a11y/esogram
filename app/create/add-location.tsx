@@ -1,5 +1,5 @@
 /**
- * Add location — /create/add-location (instaclone://create/add-location)
+ * Add location — /create/add-location (esogram://create/add-location)
  *
  * Order on the page:
  *   1. Search bar, auto-focus, live search (300 ms debounce).

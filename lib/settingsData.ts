@@ -34,7 +34,7 @@ export type SettingsGroup = {
 /**
  * The main Settings menu. Every path below is a real file route:
  * /settings/account, /settings/privacy, /settings/security, ... so every row
- * is also a deep link (instaclone://settings/privacy).
+ * is also a deep link (esogram://settings/privacy).
  */
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   {
@@ -277,7 +277,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         key: 'privacy-center',
         title: 'Privacy Center',
         icon: 'shield-checkmark-outline',
-        url: 'https://instaclone.app/privacy',
+        url: 'https://esogram.app/privacy',
         keywords: 'policy data privacy center',
       },
       {
@@ -536,9 +536,9 @@ export const HELP_TOPICS = [
 ];
 
 export const ABOUT_LINKS = [
-  { key: 'privacy', title: 'Privacy Policy', url: 'https://instaclone.app/privacy' },
-  { key: 'terms', title: 'Terms of Use', url: 'https://instaclone.app/terms' },
-  { key: 'cookies', title: 'Cookies Policy', url: 'https://instaclone.app/cookies' },
+  { key: 'privacy', title: 'Privacy Policy', url: 'https://esogram.app/privacy' },
+  { key: 'terms', title: 'Terms of Use', url: 'https://esogram.app/terms' },
+  { key: 'cookies', title: 'Cookies Policy', url: 'https://esogram.app/cookies' },
 ];
 
 export const ACCOUNT_STATUS_CHECKS = [

@@ -723,7 +723,7 @@ paths automatically:
 
 HTTPS App Links are not configured until the real Esogram public domain is supplied and its
 Android assetlinks / iOS apple-app-site-association files are hosted. Do not use the example
-`instaclone.app` domain for production.
+`esogram.app` domain for production.
 
 Live feature delivery notes:
 
@@ -863,7 +863,7 @@ progress bar and a Cancel button. The job row is written either way, and
 `GET /api/ai/jobs/:id` is ready for long video jobs (a queue worker is not part
 of the Worker runtime; a poll returns the same row).
 
-Drafts live on the server, so `instaclone://studio/drafts/:draftId` opens the
+Drafts live on the server, so `esogram://studio/drafts/:draftId` opens the
 same draft on a second device. Deep links: `/studio`, `/studio/caption`,
 `/studio/hashtags`, `/studio/reel-edit`, `/studio/subtitles`,
 `/studio/thumbnail`, `/studio/best-time`, `/studio/ai-host`, `/studio/drafts`.

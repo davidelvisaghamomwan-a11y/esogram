@@ -1,6 +1,6 @@
 /**
  * Advanced settings — /create/advanced-settings
- * (instaclone://create/advanced-settings)
+ * (esogram://create/advanced-settings)
  *
  * Each switch writes to createStore, so the caption screen and the published
  * post both see the choice. Learn More opens the help page.
@@ -45,7 +45,7 @@ export default function AdvancedSettingsScreen() {
         ))}
 
         <Pressable
-          onPress={() => void Linking.openURL('https://instaclone.app/help/advanced-settings')}
+          onPress={() => void Linking.openURL('https://esogram.app/help/advanced-settings')}
           style={[styles.linkRow, { borderBottomColor: theme.border }]}
           accessibilityRole="link">
           <Text style={[styles.linkText, { color: theme.accent }]}>Learn more</Text>

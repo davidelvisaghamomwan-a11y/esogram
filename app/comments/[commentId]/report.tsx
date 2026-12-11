@@ -1,7 +1,7 @@
 /**
  * Report a comment — /comments/:commentId/report
  *
- * Deep link: instaclone://comments/456/report
+ * Deep link: esogram://comments/456/report
  *
  * Five reasons, one choice, then Submit. Submitting writes
  * POST /comments/:id/report, hides the comment for you and shows a thank-you

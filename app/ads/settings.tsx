@@ -1,7 +1,7 @@
 /**
  * Ad settings — /ads/settings
  *
- * Deep links: instaclone://ads/settings and https://instaclone.app/ads/settings
+ * Deep links: esogram://ads/settings and https://esogram.app/ads/settings
  * Personalized ads, Premium (ads off), hidden ads and muted advertisers.
  */
 import { Ionicons } from '@expo/vector-icons';

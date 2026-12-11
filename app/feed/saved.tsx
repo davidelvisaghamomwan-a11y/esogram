@@ -1,7 +1,7 @@
 /**
  * Saved posts — /feed/saved
  *
- * Deep link: instaclone://feed/saved
+ * Deep link: esogram://feed/saved
  *
  * The same list the bookmark writes to. A post saved in the feed appears here
  * at once, and unsaving from the post detail removes the tile. Collections stay

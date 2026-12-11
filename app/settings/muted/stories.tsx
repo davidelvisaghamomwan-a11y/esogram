@@ -1,7 +1,7 @@
 /**
  * Muted stories — /settings/muted/stories
  *
- * Deep link: instaclone://settings/muted/stories
+ * Deep link: esogram://settings/muted/stories
  *
  * Only accounts with `muteStory` are listed. Unmuting here brings their ring
  * back to the Stories row; their profile story is always reachable.

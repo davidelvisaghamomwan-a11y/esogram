@@ -1,4 +1,4 @@
-/** GIFs — /giphy (instaclone://giphy, https://instaclone.app/giphy) */
+/** GIFs — /giphy (esogram://giphy, https://esogram.app/giphy) */
 import { GiphyBrowser } from '@/components/giphy/GiphyBrowser';
 
 export default function GiphyScreen() {

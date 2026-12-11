@@ -1,5 +1,5 @@
 /**
- * Saved audio — /music/saved (instaclone://music/saved)
+ * Saved audio — /music/saved (esogram://music/saved)
  *
  * A saved track opens /reels/audio/:audioId. The bookmark removes it.
  */

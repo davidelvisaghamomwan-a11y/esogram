@@ -2,8 +2,8 @@
  * Watch or host a live — /live/:liveId
  *
  * Deep links:
- *   instaclone://live/123            open the stream as a viewer
- *   https://instaclone.app/live/123  same screen on the web
+ *   esogram://live/123            open the stream as a viewer
+ *   https://esogram.app/live/123  same screen on the web
  *   /live/123?host=1                 the host's own view (after Go Live)
  *
  * HOST VIEW

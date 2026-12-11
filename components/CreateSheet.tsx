@@ -11,7 +11,7 @@
  *   Live   /live/go
  *
  * The sheet reads `tabStore.createSheetOpen`, so the tab bar can open it and the
- * deep link `instaclone://create` can open it too.
+ * deep link `esogram://create` can open it too.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';

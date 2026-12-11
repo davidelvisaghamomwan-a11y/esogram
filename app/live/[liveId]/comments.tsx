@@ -1,7 +1,7 @@
 /**
  * Live comments — /live/:liveId/comments
  *
- * Deep link: instaclone://live/123/comments
+ * Deep link: esogram://live/123/comments
  *
  * The full chat, newest at the bottom, with the same input as the stream. A tap
  * on a handle opens that profile. Reached from "View all comments" on the live.

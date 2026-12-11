@@ -1,7 +1,7 @@
 /**
  * Blocked conversation — /direct/blocked/:username
  *
- * Deep link: instaclone://direct/blocked/:username
+ * Deep link: esogram://direct/blocked/:username
  *
  * Two different states, never mixed:
  *   - You blocked them: the banner says so and shows Unblock. The history stays

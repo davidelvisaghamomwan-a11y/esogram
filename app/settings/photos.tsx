@@ -1,7 +1,7 @@
 /**
  * Photo settings — /settings/photos
  *
- * Deep link: instaclone://settings/photos
+ * Deep link: esogram://settings/photos
  *
  *   - High Quality Upload: keep the original file instead of downscaling.
  *   - Auto Alt Text: generate a description when a photo has none.

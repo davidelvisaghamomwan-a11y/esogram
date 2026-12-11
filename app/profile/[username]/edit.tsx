@@ -1,7 +1,7 @@
 /**
  * Edit profile — /profile/:username/edit
  *
- * Deep link: instaclone://profile/alex_travels/edit
+ * Deep link: esogram://profile/alex_travels/edit
  *
  * Sub-links wired here:
  *   Change photo  -> expo-image-picker -> preview -> PUT /users/me/avatar

@@ -1,7 +1,7 @@
 /**
  * Replies — /post/:postId/comments/:commentId/replies
  *
- * Deep link: instaclone://post/123/comments/456/replies
+ * Deep link: esogram://post/123/comments/456/replies
  *
  * The parent comment stays at the top, then every reply, then a composer that
  * already says "Replying to @name". A reply written here is a normal comment

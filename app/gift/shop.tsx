@@ -2,7 +2,7 @@
  * The gift shop.
  *
  * Route: /gift/shop
- * Deep links: instaclone://gift/shop, https://instaclone.app/gift/shop
+ * Deep links: esogram://gift/shop, https://esogram.app/gift/shop
  *
  * Balance at the top, a 3-column grid of gifts (gold border on premium), a
  * preview sheet with Send Gift, and the coin packs.

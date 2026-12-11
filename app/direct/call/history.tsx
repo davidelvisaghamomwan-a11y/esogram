@@ -1,6 +1,6 @@
 /**
- * Call history — instaclone://direct/call/history
- * https://instaclone.app/direct/call/history
+ * Call history — esogram://direct/call/history
+ * https://esogram.app/direct/call/history
  *
  * Tabs All / Missed / Audio / Video. Swipe a row for Delete and Block. The
  * phone button starts a new call of the same type.

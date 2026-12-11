@@ -1,7 +1,7 @@
 /**
  * Comment settings — /settings/comments
  *
- * Deep link: instaclone://settings/comments
+ * Deep link: esogram://settings/comments
  *
  * Who can comment, the offensive-word filter and the manual keyword list.
  * Keywords save one by one through PATCH /api/settings/commentKeywords.

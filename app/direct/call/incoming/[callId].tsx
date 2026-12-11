@@ -1,6 +1,6 @@
 /**
- * Incoming call — instaclone://direct/call/incoming/:callId
- * https://instaclone.app/direct/call/incoming/456
+ * Incoming call — esogram://direct/call/incoming/:callId
+ * https://esogram.app/direct/call/incoming/456
  *
  * Full-screen ring with Accept (green) and Decline (red), Remind me later and
  * Message. An active call makes this call "Busy" and auto-declines it.

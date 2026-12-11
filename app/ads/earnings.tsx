@@ -1,7 +1,7 @@
 /**
  * Ad earnings — /ads/earnings
  *
- * Deep links: instaclone://ads/earnings and https://instaclone.app/ads/earnings
+ * Deep links: esogram://ads/earnings and https://esogram.app/ads/earnings
  * Shows this account's own numbers: impressions, clicks, rewards and coins,
  * plus network revenue when the Worker holds AdMob reporting keys.
  */

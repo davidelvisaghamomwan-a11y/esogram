@@ -1,7 +1,7 @@
 /**
  * Blocked profile preview — /profile/:username/blocked
  *
- * Deep link: instaclone://profile/:username/blocked
+ * Deep link: esogram://profile/:username/blocked
  *
  * Why this screen exists: the normal profile of someone you blocked shows
  * "User not found". From Settings → Blocked you can still see the handle, the

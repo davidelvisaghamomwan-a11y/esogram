@@ -7,11 +7,11 @@
  *   app/profile/[username]/suggested.tsx   mode="profile"
  *
  * Deep links that land here:
- *   instaclone://explore/people
- *   instaclone://explore/people/all
- *   instaclone://feed/suggested
- *   instaclone://profile/alex_travels/suggested
- *   https://instaclone.app/explore/people
+ *   esogram://explore/people
+ *   esogram://explore/people/all
+ *   esogram://feed/suggested
+ *   esogram://profile/alex_travels/suggested
+ *   https://esogram.app/explore/people
  *
  * Search, recent searches, chips, pull-to-refresh, infinite scroll, long-press
  * actions and the 3 s Undo bar are all here, so every route behaves the same.

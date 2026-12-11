@@ -1,7 +1,7 @@
 /**
  * Saved — /profile/:username/saved
  *
- * Deep link: instaclone://profile/alex_travels/saved
+ * Deep link: esogram://profile/alex_travels/saved
  *
  * Tabs: All Saved | Collections. A post opens /post/:postId; a collection
  * opens /profile/:username/saved/collection/:collectionId. Unsaving from post

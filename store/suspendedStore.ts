@@ -434,7 +434,7 @@ export const useSuspendedStore = create<SuspendedState>((set, get) => ({
       },
     });
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
-    await SecureStore.deleteItemAsync('instaclone.appeal.draft.v1').catch(() => {});
+    await SecureStore.deleteItemAsync('esogram.appeal.draft.v1').catch(() => {});
   },
 
   dismissBannerForToday: async () => {
@@ -487,7 +487,7 @@ export const useSuspendedStore = create<SuspendedState>((set, get) => ({
 
   logout: async () => {
     await signOut().catch(() => {});
-    await SecureStore.deleteItemAsync('instaclone.appeal.draft.v1').catch(() => {});
+    await SecureStore.deleteItemAsync('esogram.appeal.draft.v1').catch(() => {});
     set({
       status: 'active',
       suspendedInfo: null,
@@ -514,6 +514,6 @@ export const useSuspendedStore = create<SuspendedState>((set, get) => ({
       error: null,
     });
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
-    await SecureStore.deleteItemAsync('instaclone.appeal.draft.v1').catch(() => {});
+    await SecureStore.deleteItemAsync('esogram.appeal.draft.v1').catch(() => {});
   },
 }));

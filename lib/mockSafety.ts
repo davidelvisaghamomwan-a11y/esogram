@@ -300,9 +300,9 @@ export const HELP_LINKS: HelpLink[] = [
   {
     key: 'center',
     title: 'Help Center',
-    subtitle: 'instaclone.app/help',
+    subtitle: 'esogram.app/help',
     icon: 'help-circle-outline',
-    url: 'https://instaclone.app/help',
+    url: 'https://esogram.app/help',
     keywords: 'help center articles support',
   },
   {
@@ -317,21 +317,21 @@ export const HELP_LINKS: HelpLink[] = [
     key: 'privacy',
     title: 'Privacy Policy',
     icon: 'document-text-outline',
-    url: 'https://instaclone.app/privacy',
+    url: 'https://esogram.app/privacy',
     keywords: 'privacy policy data',
   },
   {
     key: 'terms',
     title: 'Terms of Use',
     icon: 'document-outline',
-    url: 'https://instaclone.app/terms',
+    url: 'https://esogram.app/terms',
     keywords: 'terms service rules',
   },
   {
     key: 'guidelines',
     title: 'Community Guidelines',
     icon: 'people-outline',
-    url: 'https://instaclone.app/guidelines',
+    url: 'https://esogram.app/guidelines',
     keywords: 'guidelines community rules',
   },
   {

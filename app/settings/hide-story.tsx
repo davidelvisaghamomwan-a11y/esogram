@@ -1,7 +1,7 @@
 /**
  * Hide story from — /settings/hide-story
  *
- * Deep link: instaclone://settings/hide-story
+ * Deep link: esogram://settings/hide-story
  *
  * Every row is a toggle: checked means that person cannot see your stories.
  * The list is stored and sent with PATCH /api/settings/hideStoryFrom.

@@ -1,9 +1,9 @@
 /**
  * Audio page — /reels/audio/:audioId
  *
- * Deep link: instaclone://reels/audio/789
- *            https://instaclone.app/reels/audio/789
- *            instaclone://audio/789 (the older path re-exports this screen)
+ * Deep link: esogram://reels/audio/789
+ *            https://esogram.app/reels/audio/789
+ *            esogram://audio/789 (the older path re-exports this screen)
  *
  * Shows the sound, who made it, how many reels use it, and every one of those
  * reels as a grid. [Use audio] opens the reel camera with this sound attached,

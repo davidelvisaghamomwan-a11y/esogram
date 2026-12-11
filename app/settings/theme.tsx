@@ -1,7 +1,7 @@
 /**
  * Theme — /settings/theme
  *
- * Deep link: instaclone://settings/theme
+ * Deep link: esogram://settings/theme
  *
  * Writes the global `ThemeProvider` (lib/theme.tsx), which every screen reads,
  * and mirrors the choice in the settings store for the menu subtitle.

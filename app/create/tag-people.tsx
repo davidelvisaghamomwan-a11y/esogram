@@ -1,5 +1,5 @@
 /**
- * Tag people — /create/tag-people (instaclone://create/tag-people)
+ * Tag people — /create/tag-people (esogram://create/tag-people)
  *
  * The photo is full screen. A tap drops a red pin, then the search sheet
  * slides up. Pick a person and the pin becomes a black username chip that can

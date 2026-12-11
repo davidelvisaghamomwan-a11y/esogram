@@ -1,6 +1,6 @@
 /**
  * Restricted account — /account/restricted
- * Deep link: instaclone://account/restricted
+ * Deep link: esogram://account/restricted
  *
  * A restriction is softer than a suspension: the feed stays open, the yellow
  * banner stays visible, and only the actions in `blockedActions` stop.

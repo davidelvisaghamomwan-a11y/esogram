@@ -1,6 +1,6 @@
 /**
  * Full-screen preview — /create/preview/:mediaId
- * Deep link: instaclone://create/preview/:mediaId
+ * Deep link: esogram://create/preview/:mediaId
  *
  * Pinch/double-tap zoom, swipe to the next selected media, and the same Crop /
  * Filter / Trim / Mute actions as the picker. [Select] puts this media in the

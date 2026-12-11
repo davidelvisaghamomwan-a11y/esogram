@@ -581,7 +581,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     persist(get());
   },
 
-  /** The viewer resolves `instaclone://story/123` (an id) or a username. */
+  /** The viewer resolves `esogram://story/123` (an id) or a username. */
   findStory: (idOrUsername) => {
     const found = findStoryIn(get().stories, idOrUsername);
     return found ? found.story : null;

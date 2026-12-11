@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/voice/:messageId
  * Deep links:
- *   instaclone://direct/t/123/voice/456
- *   https://instaclone.app/direct/t/123/voice/456
+ *   esogram://direct/t/123/voice/456
+ *   https://esogram.app/direct/t/123/voice/456
  *
  * The bubble in the chat is the quick player; this screen is the one you open
  * from the history list or a link: big waveform, speed, transcription and the

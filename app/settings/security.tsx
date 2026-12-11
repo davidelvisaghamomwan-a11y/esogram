@@ -1,7 +1,7 @@
 /**
  * Security — /settings/security
  *
- * Deep link: instaclone://settings/security
+ * Deep link: esogram://settings/security
  *
  * Password change (form + validation), two-factor setup (authenticator, SMS or
  * WhatsApp, with a QR block and a 6-digit check), login activity with per-device
@@ -252,9 +252,9 @@ export default function SecurityScreen() {
   return (
     <SettingsScreen title="Security">
       {/* Each step below has its own screen and its own deep link:
-            instaclone://settings/account/password
-            instaclone://settings/security/2fa
-            instaclone://settings/security/login-activity */}
+            esogram://settings/account/password
+            esogram://settings/security/2fa
+            esogram://settings/security/login-activity */}
       <SectionHeader title="Security shortcuts" />
       <SettingsGroup footer="The same steps are also in the Account Center, under Security.">
         <SettingsRow

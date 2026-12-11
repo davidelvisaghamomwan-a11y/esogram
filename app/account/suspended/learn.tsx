@@ -1,6 +1,6 @@
 /**
  * Learn about suspensions — /account/suspended/learn
- * Deep link: instaclone://account/suspended/learn
+ * Deep link: esogram://account/suspended/learn
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';

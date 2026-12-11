@@ -1,5 +1,5 @@
 /**
- * Albums — /create/albums (instaclone://create/albums).
+ * Albums — /create/albums (esogram://create/albums).
  *
  * The full-screen form of the albums sheet. The pickers open the sheet, but the
  * deep link needs a real screen, so this route lists the same rows.

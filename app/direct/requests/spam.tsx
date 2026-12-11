@@ -1,6 +1,6 @@
 /**
- * Spam requests — instaclone://direct/requests/spam
- * https://instaclone.app/direct/requests/spam
+ * Spam requests — esogram://direct/requests/spam
+ * https://esogram.app/direct/requests/spam
  *
  * Same list as /direct/requests, on the Spam tab. The filter hides these from
  * the inbox, sends no push and adds no badge; this screen is where you review

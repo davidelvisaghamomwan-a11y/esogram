@@ -1,5 +1,5 @@
 /**
- * Custom filter builder — /filters/create (instaclone://filters/create)
+ * Custom filter builder — /filters/create (esogram://filters/create)
  *
  * Nine sliders and a tint make a look. The preview follows every move, so the
  * builder sees the real photo, not a sample swatch. Save puts the filter at the

@@ -1,7 +1,7 @@
 /**
  * Restricted accounts — /settings/restricted
  *
- * Deep link: instaclone://settings/restricted
+ * Deep link: esogram://settings/restricted
  *
  * Restricted is not block and not mute:
  *   - they can still see your posts

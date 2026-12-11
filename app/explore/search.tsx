@@ -1,9 +1,9 @@
 /**
  * Search — /explore/search
  *
- * Deep links: instaclone://explore/search
- *             instaclone://explore/search?tab=tags
- *             https://instaclone.app/explore/search
+ * Deep links: esogram://explore/search
+ *             esogram://explore/search?tab=tags
+ *             https://esogram.app/explore/search
  *
  * The keyboard opens with the screen. The field is 300 ms ahead of the answer,
  * and the answer is split into five tabs (Top, Accounts, Audio, Tags, Places).

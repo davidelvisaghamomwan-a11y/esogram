@@ -2,7 +2,7 @@
  * Comment sheet for a post or a reel.
  *
  * Tapping a commenter's name closes the sheet and opens that profile, which is
- * the same route as `instaclone://profile/:username`. Sending a comment calls
+ * the same route as `esogram://profile/:username`. Sending a comment calls
  * POST /posts/:id/comments through the store.
  */
 import { useState } from 'react';

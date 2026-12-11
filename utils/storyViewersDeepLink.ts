@@ -4,12 +4,12 @@
  * Every path is a real file route, so a cold start and an in-app tap open the
  * same sheet:
  *
- *   instaclone://story/123/viewers     app/story/[username]/viewers.tsx
- *   instaclone://story/123/likes       app/story/[username]/likes.tsx
- *   instaclone://story/123/replies     app/story/[username]/replies.tsx
- *   instaclone://story/123/insights    app/story/[username]/insights.tsx
- *   instaclone://story/settings        app/story/settings.tsx
- *   https://instaclone.app/story/123/viewers
+ *   esogram://story/123/viewers     app/story/[username]/viewers.tsx
+ *   esogram://story/123/likes       app/story/[username]/likes.tsx
+ *   esogram://story/123/replies     app/story/[username]/replies.tsx
+ *   esogram://story/123/insights    app/story/[username]/insights.tsx
+ *   esogram://story/settings        app/story/settings.tsx
+ *   https://esogram.app/story/123/viewers
  *
  * `123` may be the story id or the owner's username; the screens resolve the
  * id first and fall back to the handle, like the story viewer itself.
@@ -18,7 +18,7 @@
  * that lands for anyone else shows "Only owner can see viewers"; it is never
  * shared, because a share link would leak the viewer list.
  */
-const INSTAGRAM_DOMAIN = 'https://instaclone.app';
+const APP_DOMAIN = 'https://esogram.app';
 
 export type StoryViewersScreen = 'viewers' | 'likes' | 'replies' | 'insights';
 
@@ -54,9 +54,9 @@ export function buildStorySettingsLink(): string {
   return '/story/settings';
 }
 
-/** https://instaclone.app/story/123/viewers */
+/** https://esogram.app/story/123/viewers */
 export function storyViewersShareUrl(storyId: string): string {
-  return `${INSTAGRAM_DOMAIN}/story/${encodeURIComponent(storyId)}/viewers`;
+  return `${APP_DOMAIN}/story/${encodeURIComponent(storyId)}/viewers`;
 }
 
 const SCREENS: StoryViewersScreen[] = ['viewers', 'likes', 'replies', 'insights'];

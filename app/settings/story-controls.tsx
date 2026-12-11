@@ -1,7 +1,7 @@
 /**
  * Story controls — /settings/story-controls
  *
- * Deep link: instaclone://settings/story-controls
+ * Deep link: esogram://settings/story-controls
  *
  * Replies, sharing and remixes, plus the two audience lists that change who can
  * see a story at all.

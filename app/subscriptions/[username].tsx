@@ -1,6 +1,6 @@
 /**
  * Creator subscription — /subscriptions/:username
- *   instaclone://subscriptions/alex_travels
+ *   esogram://subscriptions/alex_travels
  *
  * Pick a plan, pick a payment method, Subscribe. Cancel keeps the row until the
  * period ends and removes the badge.

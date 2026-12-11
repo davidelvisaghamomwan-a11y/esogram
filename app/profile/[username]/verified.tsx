@@ -2,8 +2,8 @@
  * Verified badge details — /profile/:username/verified
  *
  * Deep links:
- *   instaclone://profile/alex_travels/verified
- *   https://instaclone.app/profile/alex_travels/verified
+ *   esogram://profile/alex_travels/verified
+ *   https://esogram.app/profile/alex_travels/verified
  *
  * This is the full-page version of the badge sheet. The sheet is for a quick
  * tap inside the feed; this page is the shareable, readable answer.

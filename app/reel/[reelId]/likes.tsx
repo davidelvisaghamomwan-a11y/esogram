@@ -1,7 +1,7 @@
 /**
  * Reel likes — /reel/:reelId/likes
  *
- * Deep link: instaclone://reel/456/likes
+ * Deep link: esogram://reel/456/likes
  *
  * Every row opens a profile and has a Follow button. The header count is the
  * reel's own like count, so the list and the heart never disagree.

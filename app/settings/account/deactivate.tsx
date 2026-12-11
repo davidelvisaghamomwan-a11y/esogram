@@ -1,7 +1,7 @@
 /**
  * Deactivate account — /settings/account/deactivate
  *
- * Deep link: instaclone://settings/account/deactivate
+ * Deep link: esogram://settings/account/deactivate
  *
  * Flow:
  *   choose a reason -> enter the password -> [Deactivate]

@@ -1,7 +1,7 @@
 /**
  * Follow settings — /settings/follow
  *
- * Deep link: instaclone://settings/follow
+ * Deep link: esogram://settings/follow
  *
  * Three switches and the three sub-lists people need while managing follows:
  * blocked accounts, close friends and muted accounts.

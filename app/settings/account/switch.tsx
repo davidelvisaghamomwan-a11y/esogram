@@ -1,7 +1,7 @@
 /**
  * Switch account — /settings/account/switch
  *
- * Deep link: instaclone://settings/account/switch
+ * Deep link: esogram://settings/account/switch
  *
  * Five accounts can stay signed in. A tap switches with no logout:
  *   1. `accountStore.switchAccount` reads the other account's keychain token;

@@ -1,5 +1,5 @@
 /**
- * Drafts — /create/drafts (instaclone://create/drafts)
+ * Drafts — /create/drafts (esogram://create/drafts)
  *
  * Drafts are the only create data written to disk (AsyncStorage key in
  * store/createStore.ts). Tap resumes the edit step with everything restored;

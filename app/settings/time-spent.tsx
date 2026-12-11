@@ -1,7 +1,7 @@
 /**
  * Time spent — /settings/time-spent
  *
- * Deep link: instaclone://settings/time-spent
+ * Deep link: esogram://settings/time-spent
  *
  * Today's estimate, a seven-day chart, a daily limit and a reminder. The daily
  * limit is stored in minutes (0 = off) and applies to the reminder line.

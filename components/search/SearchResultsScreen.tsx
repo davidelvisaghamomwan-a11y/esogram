@@ -7,7 +7,7 @@
  * the right tab already selected.
  *
  * Header: Back + the query + Share. Share copies the https link
- * `https://instaclone.app/search/:query`, which is the same page on the web.
+ * `https://esogram.app/search/:query`, which is the same page on the web.
  */
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';

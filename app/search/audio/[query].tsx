@@ -1,7 +1,7 @@
 /**
  * Search → Audio — /search/audio/:query
  *
- * Deep link: instaclone://search/audio/night
+ * Deep link: esogram://search/audio/night
  *
  * `/search/audio/night` opens the results page with the Audio tab selected.
  */

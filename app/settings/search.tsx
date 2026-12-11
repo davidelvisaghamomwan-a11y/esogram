@@ -1,7 +1,7 @@
 /**
  * Settings search — /settings/search
  *
- * Deep link: instaclone://settings/search
+ * Deep link: esogram://settings/search
  *
  * Searches every menu row plus a short list of the settings that live inside a
  * screen (read receipts, 2FA, cache). A result opens that screen; nothing is a

@@ -1,6 +1,6 @@
 /**
  * Suspended account — /account/suspended
- * Deep link: instaclone://account/suspended
+ * Deep link: esogram://account/suspended
  *
  * The page blocks all normal use until an appeal is approved or the temporary
  * suspension ends. `?type=permanent` opens the permanent copy.

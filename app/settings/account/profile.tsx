@@ -1,7 +1,7 @@
 /**
  * Account profile — /settings/account/profile
  *
- * Deep link: instaclone://settings/account/profile
+ * Deep link: esogram://settings/account/profile
  *
  * The brief maps this name to `settings/account/profile`. The profile lives at
  * `/profile/:username`, so this route reads the active handle and replaces

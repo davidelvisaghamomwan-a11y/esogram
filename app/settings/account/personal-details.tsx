@@ -1,7 +1,7 @@
 /**
  * Personal details — /settings/account/personal-details
  *
- * Deep link: instaclone://settings/account/personal-details
+ * Deep link: esogram://settings/account/personal-details
  *
  * These fields are private: only the account owner sees them. Email and phone
  * each have a Verify step: the Worker makes a six-digit code and sends it by SMS

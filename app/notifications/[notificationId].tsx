@@ -1,8 +1,8 @@
 /**
  * One notification — /notifications/:notificationId
  *
- * Deep link: instaclone://notifications/:id
- *            https://instaclone.app/notifications/:id
+ * Deep link: esogram://notifications/:id
+ *            https://esogram.app/notifications/:id
  *
  * A row has one line; this page has the whole thing: who, what, when, the post
  * or reel it is about, and every next step (open, reply, delete).

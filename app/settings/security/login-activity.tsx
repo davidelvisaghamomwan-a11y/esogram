@@ -1,7 +1,7 @@
 /**
  * Login activity — /settings/security/login-activity
  *
- * Deep link: instaclone://settings/security/login-activity
+ * Deep link: esogram://settings/security/login-activity
  *
  * Shows where the account is signed in: the current device first, in green,
  * then every other device with its location, IP and last use.

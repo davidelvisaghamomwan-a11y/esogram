@@ -2,7 +2,7 @@
  * Add to Close Friends.
  *
  * Route: /settings/close-friends/add
- * Deep link: instaclone://settings/close-friends/add
+ * Deep link: esogram://settings/close-friends/add
  *
  * Only accounts you follow are listed. Tap Add and the row stays in place, with
  * its button changed to Remove, so a mistake is one tap away.

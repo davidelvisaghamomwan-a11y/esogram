@@ -1,6 +1,6 @@
 /**
- * Chat organisation settings — instaclone://settings/chats
- * https://instaclone.app/settings/chats
+ * Chat organisation settings — esogram://settings/chats
+ * https://esogram.app/settings/chats
  *
  * Four switches and three clear buttons. Nothing here deletes a message: it
  * only changes where a chat is kept, and how loud it is.

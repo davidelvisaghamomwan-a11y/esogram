@@ -1,5 +1,5 @@
 /**
- * Create reel — /create/reel (instaclone://create/reel)
+ * Create reel — /create/reel (esogram://create/reel)
  *
  * Record (15/30/60/90s) -> edit with music, text, filter effects and a
  * voiceover -> caption (reused /create/caption) -> POST /reels -> /reel/:id.

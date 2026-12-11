@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/voice/record
  * Deep links:
- *   instaclone://direct/t/123/voice/record
- *   https://instaclone.app/direct/t/123/voice/record
+ *   esogram://direct/t/123/voice/record
+ *   https://esogram.app/direct/t/123/voice/record
  *
  * It opens the chat with `?record=true`, and the composer starts the recorder
  * on mount. The recording bar then owns the screen: slide to cancel, slide up

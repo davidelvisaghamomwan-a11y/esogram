@@ -1,7 +1,7 @@
 /**
  * Message settings — /settings/messages
  *
- * Deep link: instaclone://settings/messages
+ * Deep link: esogram://settings/messages
  * Message requests, receipts, activity status and the typing indicator.
  * Read receipts and activity status are the same switches as on Privacy.
  */

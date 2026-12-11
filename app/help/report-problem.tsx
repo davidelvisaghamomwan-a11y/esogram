@@ -2,9 +2,9 @@
  * Report a problem — /help/report-problem
  *
  * Deep links:
- *   instaclone://help/report-problem
- *   instaclone://help/report            (same form, short form)
- *   https://instaclone.app/help/report-problem
+ *   esogram://help/report-problem
+ *   esogram://help/report            (same form, short form)
+ *   https://esogram.app/help/report-problem
  *
  * Type, description, optional screenshot and an Include Logs switch, then
  * POST /report/problem. The Worker route is not live yet, so the screen says
@@ -150,7 +150,7 @@ export default function ReportProblemScreen() {
       <SettingsGroup>
         <SettingsRow
           title="Help Center"
-          subtitle="instaclone.app/help"
+          subtitle="esogram.app/help"
           icon="help-circle-outline"
           onPress={() => goBack('/settings/help')}
         />

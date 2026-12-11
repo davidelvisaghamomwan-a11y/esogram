@@ -1,5 +1,5 @@
 /**
- * Story settings — /story/settings (instaclone://story/settings).
+ * Story settings — /story/settings (esogram://story/settings).
  *
  * Writes to `useStoryStore.settings`:
  *   Hide story from     (a list of accounts that never see a story)

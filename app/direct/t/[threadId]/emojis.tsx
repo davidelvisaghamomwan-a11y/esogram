@@ -3,8 +3,8 @@
  *
  * Route: /direct/t/:threadId/emojis
  * Deep links:
- *   instaclone://direct/t/123/emojis
- *   https://instaclone.app/direct/t/123/emojis
+ *   esogram://direct/t/123/emojis
+ *   https://esogram.app/direct/t/123/emojis
  */
 import { Redirect, useLocalSearchParams } from 'expo-router';
 

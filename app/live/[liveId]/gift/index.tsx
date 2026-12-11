@@ -2,7 +2,7 @@
  * Gifts during a live stream.
  *
  * Route: /live/:liveId/gift
- * Deep links: instaclone://live/123/gift, https://instaclone.app/live/123/gift
+ * Deep links: esogram://live/123/gift, https://esogram.app/live/123/gift
  *
  * A tap sends at once: the gift floats up over the stream and a line joins the
  * live chat. The host keeps 80% of the coins (20% platform fee). The

@@ -1,7 +1,7 @@
 /**
  * Tags and mentions — /settings/tags
  *
- * Deep link: instaclone://settings/tags
+ * Deep link: esogram://settings/tags
  *
  * Two separate audiences (tags, mentions) and an approval switch for tags.
  */

@@ -1,4 +1,4 @@
-/** GIPHY search — /giphy/search (instaclone://giphy/search) */
+/** GIPHY search — /giphy/search (esogram://giphy/search) */
 import { GiphyBrowser } from '@/components/giphy/GiphyBrowser';
 
 export default function GiphySearchScreen() {

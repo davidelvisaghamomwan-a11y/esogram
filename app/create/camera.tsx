@@ -1,5 +1,5 @@
 /**
- * Camera — /create/camera (instaclone://create/camera).
+ * Camera — /create/camera (esogram://create/camera).
  *
  * Opens the camera directly, without the gallery. The PickerCamera is the same
  * component the Camera tab uses, so flash, flip, timer, beauty, portrait, dual

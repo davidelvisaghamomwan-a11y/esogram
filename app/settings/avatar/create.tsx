@@ -2,7 +2,7 @@
  * Avatar creator.
  *
  * Route: /settings/avatar/create
- * Deep links: instaclone://settings/avatar/create, https://instaclone.app/settings/avatar/create
+ * Deep links: esogram://settings/avatar/create, https://esogram.app/settings/avatar/create
  *
  * Pick a skin tone, hair, outfit and mood. The preview is an emoji build, the
  * same figure the Avatars tab sends, so the picker and this screen agree.

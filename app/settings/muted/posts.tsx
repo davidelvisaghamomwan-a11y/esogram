@@ -1,7 +1,7 @@
 /**
  * Muted posts — /settings/muted/posts
  *
- * Deep link: instaclone://settings/muted/posts
+ * Deep link: esogram://settings/muted/posts
  *
  * Only accounts with `mutePosts` are listed. Their posts leave the feed, but
  * their profile grid still shows them.

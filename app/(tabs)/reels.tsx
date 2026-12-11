@@ -1,5 +1,5 @@
 /**
- * Reels — /reels (instaclone://reels)
+ * Reels — /reels (esogram://reels)
  *
  * The Reels tab: the player opens on the first reel. The tab bar comes from
  * `app/(tabs)/_layout.tsx`; this screen only asks for light status-bar icons

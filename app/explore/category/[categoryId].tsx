@@ -1,6 +1,6 @@
 /**
  * Category page (/explore/category/:categoryId,
- * instaclone://explore/category/food).
+ * esogram://explore/category/food).
  *
  * The category is a smaller Explore: its best reels on top, its sub-categories
  * as chips and its posts as a grid. Follow Category asks for those posts in the

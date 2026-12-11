@@ -2,7 +2,7 @@
  * Wallpaper catalogue without a chat in the path. It opens on your most recent chat.
  *
  * Route: /direct/wallpaper
- * Deep links: instaclone://direct/wallpaper, https://instaclone.app/direct/wallpaper
+ * Deep links: esogram://direct/wallpaper, https://esogram.app/direct/wallpaper
  */
 import { Redirect } from 'expo-router';
 import { useDmStore } from '@/store/dmStore';

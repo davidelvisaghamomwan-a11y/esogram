@@ -2,7 +2,7 @@
  * Theme catalogue without a chat in the path. It opens on your most recent chat.
  *
  * Route: /direct/theme
- * Deep links: instaclone://direct/theme, https://instaclone.app/direct/theme
+ * Deep links: esogram://direct/theme, https://esogram.app/direct/theme
  */
 import { Redirect } from 'expo-router';
 import { useDmStore } from '@/store/dmStore';
