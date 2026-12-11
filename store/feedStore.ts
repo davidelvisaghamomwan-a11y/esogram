@@ -71,6 +71,8 @@ export type FeedState = {
   toggleCommentLike: (commentId: string) => void;
   hidePost: (postId: string) => void;
   removePost: (postId: string) => void;
+  /** Show a post the user just made at the top of the feed at once. */
+  prependPost: (post: FeedPost) => void;
   showToast: (text: string, savedPostId?: string) => void;
   clearToast: () => void;
 };
@@ -256,6 +258,11 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       page: 1,
     });
   },
+
+  prependPost: (post) =>
+    set((state) => ({
+      posts: [post, ...state.posts.filter((item) => item.id !== post.id)],
+    })),
 
   refresh: async () => {
     set({ refreshing: true });

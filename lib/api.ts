@@ -702,7 +702,13 @@ export type NewPostInput = {
  */
 export async function createPost(
   input: NewPostInput
-): Promise<{ post: FeedPost | null; mocked: boolean; moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number } }> {
+): Promise<{
+  post: FeedPost | null;
+  /** The stored row, when the Worker returned it. */
+  row?: import('./feed').PostRow | null;
+  mocked: boolean;
+  moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number };
+}> {
   if (!isApiConfigured) {
     return {
       mocked: true,
@@ -730,7 +736,10 @@ export async function createPost(
     };
   }
 
-  const result = await apiRequest<{ moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number } }>('/api/posts', {
+  const result = await apiRequest<{
+    post?: import('./feed').PostRow | null;
+    moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number };
+  }>('/api/posts', {
     method: 'POST',
           body: JSON.stringify({
       image_key: input.imageKey,
@@ -741,7 +750,13 @@ export async function createPost(
       audio: input.audio ?? null,
     }),
   }, 90000);
-  return { post: null, mocked: false, moderation: result.moderation };
+  return {
+    post: null,
+    /** The row the Worker stored, so the caller can show it at once. */
+    row: result.post ?? null,
+    mocked: false,
+    moderation: result.moderation,
+  };
 }
 
 /* -------------------------------------------------------------------------- */

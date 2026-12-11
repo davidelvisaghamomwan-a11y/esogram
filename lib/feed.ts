@@ -140,7 +140,7 @@ export type FeedPage = {
 /* D1 row shapes as returned by the Worker                                    */
 /* -------------------------------------------------------------------------- */
 
-type PostRow = {
+export type PostRow = {
   audio?: { id: string; name: string; artist: string; artwork_url?: string | null } | null;
   id: string;
   user_id: string;
@@ -210,7 +210,8 @@ function mapComment(row: CommentRow): FeedComment {
   };
 }
 
-function mapPost(row: PostRow): FeedPost {
+/** One row from GET /api/home or POST /api/posts, as the feed draws it. */
+export function feedPostFromRow(row: PostRow): FeedPost {
   const url = mediaUrl(row.image_key);
   const type: PostMediaKind = row.media_type === 'video' ? 'video' : 'image';
   const poster = row.poster_url ? mediaUrl(row.poster_url) : undefined;
@@ -317,7 +318,7 @@ export async function loadHomeFeed(
     const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
     const data = await request<HomeResponse>(`/api/home?${query}`);
     return {
-      posts: (data.posts ?? []).map(mapPost),
+      posts: (data.posts ?? []).map(feedPostFromRow),
       stories: (data.stories ?? []).map(mapStory),
       cursor: data.next_cursor ?? null,
       source: 'd1',

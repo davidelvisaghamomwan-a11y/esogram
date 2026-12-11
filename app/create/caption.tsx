@@ -37,6 +37,7 @@ import { createPost } from '@/lib/api';
 import { attachPostLocation } from '@/lib/locationApi';
 import { createPosterFrame, isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
 import { useFeedStore } from '@/store/feedStore';
+import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
@@ -188,6 +189,7 @@ export default function CreateCaptionScreen() {
       // Publish to the Worker first: the R2 object and the D1 row are what
       // GET /api/home returns. A device-only post never shows in the feed.
       let imageUrl = asset.uri;
+      let createdRow: PostRow | null = null;
       if (isUploadApiConfigured) {
         const picked = {
           uri: asset.uri,
@@ -207,7 +209,7 @@ export default function CreateCaptionScreen() {
           if (!frame) throw new Error('No poster frame');
           posterKey = (await uploadMedia(frame)).key;
         }
-        const { moderation } = await createPost({
+        const { moderation, row } = await createPost({
           imageKey: uploaded.key,
           mediaUrl: uploaded.url,
           mediaType: asset.type,
@@ -219,6 +221,7 @@ export default function CreateCaptionScreen() {
             ? { id: audioId, name: audioName ?? audioId, artist: '', artworkUrl: null }
             : null,
         });
+        createdRow = row ?? null;
         if (moderation?.status) {
           show(
             moderation.status === 'blocked'
@@ -227,6 +230,12 @@ export default function CreateCaptionScreen() {
           );
           return;
         }
+      }
+      // Show the stored post at the top of the feed at once, with the same id
+      // and media URL the Worker returned, so a photo or video is not missing
+      // until the next refresh.
+      if (createdRow) {
+        useFeedStore.getState().prependPost(feedPostFromRow(createdRow));
       }
       const id = addPost(imageUrl, caption, {
         locationId: location?.id,
