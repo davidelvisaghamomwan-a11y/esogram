@@ -2,10 +2,10 @@
  * Three-column square grid for the profile, saved and tagged tabs.
  *
  * Layout rules:
- *   - `FlatList numColumns={3}` adapts to a phone, a foldable or a tablet.
+ *   - `FlatList numColumns={3}` keeps the Instagram-style three-column layout.
  *   - Each tile uses `aspectRatio: 1`, so it stays square at any width.
  *   - The list is at most 600 wide and centred, so a tablet does not stretch
- *     four photos across a huge row.
+ *     the three photo columns across a huge row.
  *   - `useWindowDimensions()` reads the live width; a rotation or an unfolded
  *     device re-renders with new tiles.
  *
@@ -15,7 +15,6 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { FlatList, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 
 export type GridItem = {
@@ -49,9 +48,8 @@ export function ProfileGrid({
 }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  const { gridColumns } = useLayout();
-  // Profile is 3 on a phone and 4 on a tablet or open Fold.
-  const columns = Math.min(4, gridColumns);
+  // Instagram-style profile grids stay three columns on every device.
+  const columns = 3;
   // Two 1px gutters between three columns; the same on every device.
   const gridWidth = Math.min(width, MAX_WIDTH);
   // 3 columns on a phone, 4 on a tablet or an open fold.
