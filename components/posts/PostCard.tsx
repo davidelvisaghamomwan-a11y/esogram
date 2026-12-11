@@ -6,7 +6,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { deletePost as deletePostRemote } from '@/lib/api';
-import { removePostEverywhere } from '@/lib/postRemoval';
+import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
@@ -206,8 +206,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
 
   const archive = () => {
     setOptionsOpen(false);
-    hidePost(post.id);
-    showToast('Post archived');
+    archivePostEverywhere(post.id);
+    showToast('Post moved to your archive');
   };
 
   const confirmDelete = () => {
@@ -217,8 +217,15 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
       onDelete(post);
       return;
     }
-    Alert.alert('Delete post?', 'This photo will be removed from your profile and the feed.', [
+    Alert.alert('Delete post?', 'Move it to your archive, or delete it for good.', [
       { text: labels.cancel, style: 'cancel' },
+      {
+        text: 'Archive',
+        onPress: () => {
+          archivePostEverywhere(post.id);
+          showToast('Post moved to your archive');
+        },
+      },
       {
         text: 'Delete',
         style: 'destructive',

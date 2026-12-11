@@ -8,6 +8,15 @@
 import { useFeedStore } from '@/store/feedStore';
 import { useProfileStore } from '@/store/profileStore';
 
+/**
+ * Archive keeps a post: it leaves the profile and the feed, and waits in the
+ * account's Archive until the user restores or deletes it there.
+ */
+export function archivePostEverywhere(postId: string): void {
+  useFeedStore.getState().removePost(postId);
+  useProfileStore.getState().archivePost(postId);
+}
+
 export function removePostEverywhere(postId: string): void {
   useFeedStore.getState().removePost(postId);
   useProfileStore.setState((state) => ({

@@ -31,7 +31,7 @@ import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { loadHomeFeed } from '@/lib/feed';
 import { deletePost } from '@/lib/api';
-import { removePostEverywhere } from '@/lib/postRemoval';
+import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
@@ -250,8 +250,16 @@ export default function PostDetailScreen() {
 
   const deleteOwnPost = () => {
     setMoreOpen(false);
-    Alert.alert('Delete post?', 'This photo will be removed from your profile and the feed.', [
+    Alert.alert('Delete post?', 'Move it to your archive, or delete it for good.', [
       { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Archive',
+        onPress: () => {
+          archivePostEverywhere(post.id);
+          show('Post moved to your archive');
+          goBack('/profile');
+        },
+      },
       {
         text: 'Delete',
         style: 'destructive',

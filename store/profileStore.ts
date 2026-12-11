@@ -113,6 +113,8 @@ export type ProfileState = {
   addHighlight: (title: string, image: string, images?: string[]) => string;
   renameHighlight: (id: string, title: string) => void;
   deleteHighlight: (id: string) => void;
+  /** POST /archive — the post leaves the profile and waits in the Archive. */
+  archivePost: (postId: string) => void;
   restoreArchivePost: (id: string) => void;
   deleteArchivePost: (id: string) => void;
   /**
@@ -554,6 +556,27 @@ export const useProfileStore = create<ProfileState>()(
       deleteHighlight: (id) =>
         set((state) => ({ highlights: state.highlights.filter((highlight) => highlight.id !== id) })),
 
+      /** POST /archive */
+      archivePost: (postId) =>
+        set((state) => {
+          const post = state.posts.find((item) => item.id === postId);
+          if (!post) return {};
+          return {
+            posts: state.posts.filter((item) => item.id !== postId),
+            savedPostIds: state.savedPostIds.filter((id) => id !== postId),
+            archivePosts: [
+              {
+                id: post.id,
+                username: post.username,
+                image: post.image,
+                caption: post.caption,
+                archivedAt: new Date().toISOString(),
+              },
+              ...state.archivePosts,
+            ],
+          };
+        }),
+
       /** POST /archive/restore */
       restoreArchivePost: (id) =>
         set((state) => {
@@ -572,7 +595,7 @@ export const useProfileStore = create<ProfileState>()(
                 hashtags: [],
                 tagged: [],
                 likes: 0,
-                createdAt: new Date().toISOString(),
+                createdAt: item.archivedAt ?? new Date().toISOString(),
               },
               ...state.posts,
             ],

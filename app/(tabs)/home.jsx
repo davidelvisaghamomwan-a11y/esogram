@@ -54,7 +54,7 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
-import { removePostEverywhere } from '@/lib/postRemoval';
+import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
@@ -350,8 +350,16 @@ const Home = () => {
   // profile grid, and its row stays in the account archive.
   const handleDeletePost = useCallback(
     (post) => {
-      Alert.alert(t.home.deleteTitle, t.home.deleteBody, [
+      Alert.alert(t.home.deleteTitle, 'Move it to your archive, or delete it for good.', [
         { text: t.home.cancel, style: 'cancel' },
+        {
+          text: 'Archive',
+          onPress: () => {
+            setPosts((current) => current.filter((item) => item.id !== post.id));
+            archivePostEverywhere(post.id);
+            showNote('Post moved to your archive');
+          },
+        },
         {
           text: t.home.deletePost,
           style: 'destructive',
