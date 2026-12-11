@@ -886,6 +886,14 @@ async function health(_request, env) {
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
       openai: Boolean(env.OPENAI_API_KEY),
+      // Contact verification: true only when a send can really leave.
+      sms: Boolean(
+        env.TWILIO_ACCOUNT_SID &&
+          (env.TWILIO_AUTH_TOKEN || (env.TWILIO_API_KEY && env.TWILIO_API_SECRET)) &&
+          (env.TWILIO_FROM || env.TWILIO_MESSAGING_SERVICE_SID)
+      ),
+      email_brevo: Boolean(env.BREVO_API_KEY && env.MAIL_FROM),
+      email_resend: Boolean(env.RESEND_API_KEY && env.MAIL_FROM),
     },
   });
 }
