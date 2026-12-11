@@ -9,12 +9,15 @@ on:
     tags:
       - 'v*'
 
-# One build per ref. A newer commit cancels the older build, so a fresh APK
-# never waits behind a build of yesterday's code. The "Confirm this build is
-# still the latest main commit" step still refuses to publish a stale APK.
+# Give every invocation its own concurrency group. GitHub's shared-ref
+# concurrency queue retains only one pending run, so cancel-in-progress:false
+# alone can still replace queued builds during rapid pushes. A run-specific
+# group prevents both active-run cancellation and pending-run replacement.
+# The publication guard below ensures only a build for the current main SHA
+# can publish/update the public APK releases.
 concurrency:
-  group: android-apk-${{ github.ref }}
-  cancel-in-progress: true
+  group: android-apk-${{ github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -79,9 +82,9 @@ jobs:
             throw new Error(`Android versionCode is outside the supported range: ${versionCode}`);
           }
           config.expo.android.versionCode = versionCode;
-          fs.writeFileSync('app.json', JSON.stringify(config, null, 2) + '\n');
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${versionCode}\n`);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${config.expo.version || '0.0.0'}\n`);
+          fs.writeFileSync('app.json', JSON.stringify(config, null, 2) + '\\n');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${versionCode}\\n`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${config.expo.version || '0.0.0'}\\n`);
           console.log(`Android versionCode=${versionCode} version=${config.expo.version} (workflow run ${runNumber})`);
           NODE
 
@@ -171,8 +174,8 @@ jobs:
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt 2>/dev/null | sort -V | tail -1)
           test -n "$AAPT" || { echo "::error::Android aapt was not found"; exit 1; }
           BADGING=$("$AAPT" dump badging "$APK")
-          ACTUAL_PACKAGE=$(printf '%s\n' "$BADGING" | sed -n "1s/^package: name='\\([^']*\\)'.*/\\1/p")
-          ACTUAL_VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "1s/.*versionCode='\\([^']*\\)'.*/\\1/p")
+          ACTUAL_PACKAGE=$(printf '%s\\n' "$BADGING" | sed -n "1s/^package: name='\\\\([^']*\\\\)'.*/\\\\1/p")
+          ACTUAL_VERSION_CODE=$(printf '%s\\n' "$BADGING" | sed -n "1s/.*versionCode='\\\\([^']*\\\\)'.*/\\\\1/p")
           test "$ACTUAL_PACKAGE" = "com.esogram.app" || { echo "::error::Unexpected APK package: $ACTUAL_PACKAGE"; exit 1; }
           test "$ACTUAL_VERSION_CODE" = "$ANDROID_VERSION_CODE" || { echo "::error::APK versionCode $ACTUAL_VERSION_CODE does not match expected $ANDROID_VERSION_CODE"; exit 1; }
           unzip -o -q "$APK" assets/index.android.bundle -d /tmp/apkcheck
@@ -208,10 +211,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          CURRENT_SHA=$(curl -fsSL \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" \
+          CURRENT_SHA=$(curl -fsSL \\
+            -H "Authorization: Bearer $GH_TOKEN" \\
+            -H "Accept: application/vnd.github+json" \\
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/commits/main" \\
             | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(JSON.parse(s).sha))")
           if [ "$CURRENT_SHA" != "$GITHUB_SHA" ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -258,8 +261,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const all=JSON.parse(s);const old=all.filter(r=>r.tag_name.startsWith('apk-v')).slice(8);for(const r of old)console.log(r.id+' '+r.tag_name)})" \
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \\
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const all=JSON.parse(s);const old=all.filter(r=>r.tag_name.startsWith('apk-v')).slice(8);for(const r of old)console.log(r.id+' '+r.tag_name)})" \\
             | while read -r id tag; do
                 tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
                 gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" || true
