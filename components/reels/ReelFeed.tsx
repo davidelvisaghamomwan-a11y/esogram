@@ -13,6 +13,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import { useIsFocused } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -94,6 +95,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const hideReel = useReelsStore((state) => state.hideReel);
   const removeReel = useReelsStore((state) => state.removeReel);
   const showToast = useReelsStore((state) => state.showToast);
+
+  // False while another screen sits on top of the player, so the video stops.
+  const focused = useIsFocused();
 
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
@@ -361,7 +365,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             <View style={{ height, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
               <ReelVideo
                 reel={item}
-                active={active && sheet === null}
+                active={active && sheet === null && focused}
                 muted={muted}
                 labels={LABELS}
                 onLongPress={() => {

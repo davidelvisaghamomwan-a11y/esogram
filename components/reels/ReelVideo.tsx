@@ -11,7 +11,7 @@
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, AppState, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { toImageSource } from '@/lib/feed';
@@ -57,6 +57,19 @@ export function ReelVideo({
   useEffect(() => {
     player.muted = muted;
   }, [muted, player]);
+
+  // The phone leaves the app (home button, another app): the reel stops. When
+  // the app comes back the reel on screen plays again, unless it was paused.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') {
+        player.pause();
+        return;
+      }
+      if (active && !paused) player.play();
+    });
+    return () => subscription.remove();
+  }, [active, paused, player]);
 
   useEffect(() => {
     if (!active) {
@@ -126,6 +139,9 @@ export function ReelVideo({
       lastTap.current = 0;
       onDoubleTapLike();
       setBurst((value) => value + 1);
+      // The first tap of the pair paused the reel. A double tap means "like",
+      // so the reel keeps playing.
+      setPaused(false);
       return;
     }
     lastTap.current = now;
