@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "70074875481-sv408hkd0cilgplb0nfm1o57a2rgtoti.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.esogram.app",
+            "certificate_hash": "c459c3195f5d668b78d638fba43eff0704806869"
+          }
+        },
+        {
           "client_id": "70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com",
           "client_type": 3
         }
