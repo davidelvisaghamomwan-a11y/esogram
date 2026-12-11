@@ -1239,16 +1239,31 @@ async function getMyPosts(request, env) {
 
 async function deleteMyPosts(request, env) {
   const viewer = await requireUser(request, env);
-  // Soft-delete every post owned by the authenticated account in one statement.
   // Never accept a user ID or username from the client for this operation.
-  const result = await run(
+  // Include tombstones so a prior R2 failure can be retried by pressing delete again.
+  const posts = await all(
     env,
-    'UPDATE posts SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL',
-    now(),
+    'SELECT id, user_id, image_key, poster_key FROM posts WHERE user_id = ?',
     viewer.id
   );
-  const deleted = Number(result.meta?.changes ?? 0);
-  return json({ success: true, deleted });
+  let deleted = 0;
+  for (const post of posts) {
+    try {
+      await permanentlyDeletePostMedia(env, post);
+      deleted += 1;
+    } catch (cause) {
+      console.error('Bulk post media deletion failed; tombstone retained for retry', {
+        postId: post.id,
+        error: String(cause?.message ?? cause),
+      });
+      throw new HttpError(
+        503,
+        'media_delete_failed',
+        `Deleted ${deleted} posts. Cleanup for another post is pending; retry to finish.`
+      );
+    }
+  }
+  return json({ success: true, deleted, permanent: true, media_deleted: true });
 }
 
 async function getUserPosts(request, env, params) {
@@ -1755,18 +1770,51 @@ async function createPost(request, env) {
   return json(await postPayload(request, env, id, user.id), 201);
 }
 
+async function permanentlyDeletePostMedia(env, post) {
+  // Mark first: the media route immediately stops serving this post, including
+  // while an R2 retry is pending. Keep the tombstone until every object is gone.
+  await run(env, 'UPDATE posts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?', now(), post.id);
+
+  const keys = [...new Set([post.image_key, post.poster_key].filter(
+    (key) => typeof key === 'string' && key.length > 0
+  ))];
+
+  // R2 delete is idempotent. If it fails, leave the tombstone so a retry can
+  // finish cleanup; do not report a successful permanent deletion.
+  if (keys.length) await env.FILES.delete(keys);
+
+  // Remove dependent D1 rows only after R2 confirms deletion.
+  await run(env, 'DELETE FROM likes WHERE post_id = ?', post.id);
+  await run(env, 'DELETE FROM saves WHERE post_id = ?', post.id);
+  await run(env, 'DELETE FROM comments WHERE post_id = ?', post.id);
+  await run(env, 'DELETE FROM notifications WHERE post_id = ?', post.id);
+  await run(env, "DELETE FROM ai_moderation_items WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
+  await run(env, "DELETE FROM platform_reports WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
+  await run(env, 'DELETE FROM posts WHERE id = ?', post.id);
+}
+
 async function deletePost(request, env, params) {
   const user = await requireUser(request, env);
+  // Include tombstones so a previous R2 failure can be safely retried.
   const post = await one(
     env,
-    'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL',
+    'SELECT id, user_id, image_key, poster_key FROM posts WHERE id = ?',
     params.id
   );
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
   if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
-  await run(env, 'UPDATE posts SET deleted_at = ? WHERE id = ?', now(), params.id);
-  return json({ deleted: true, id: params.id });
+  try {
+    await permanentlyDeletePostMedia(env, post);
+  } catch (cause) {
+    console.error('Permanent post media deletion failed; tombstone retained for retry', {
+      postId: post.id,
+      error: String(cause?.message ?? cause),
+    });
+    throw new HttpError(503, 'media_delete_failed', 'The post is hidden, but its media cleanup is pending. Please retry deletion.');
+  }
+  return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
+
 
 async function explore(request, env) {
   const viewer = await currentUser(request, env);
@@ -5656,13 +5704,21 @@ async function deleteReel(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(
     env,
-    "SELECT id FROM posts WHERE id = ? AND user_id = ? AND media_type = 'video' AND deleted_at IS NULL",
+    "SELECT id, user_id, image_key, poster_key FROM posts WHERE id = ? AND user_id = ? AND media_type = 'video'",
     params.id,
     user.id
   );
   if (!row) throw new HttpError(404, 'reel_not_found', 'No such reel on your account');
-  await run(env, 'UPDATE posts SET deleted_at = ? WHERE id = ?', now(), params.id);
-  return json({ deleted: true, id: params.id });
+  try {
+    await permanentlyDeletePostMedia(env, row);
+  } catch (cause) {
+    console.error('Permanent reel media deletion failed; tombstone retained for retry', {
+      postId: row.id,
+      error: String(cause?.message ?? cause),
+    });
+    throw new HttpError(503, 'media_delete_failed', 'The reel is hidden, but its media cleanup is pending. Please retry deletion.');
+  }
+  return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
 
 async function reportReel(request, env, params) {
@@ -6515,6 +6571,7 @@ const ROUTES = [
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],
   ['POST', /^\/api\/posts$/, createPost],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
+
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],

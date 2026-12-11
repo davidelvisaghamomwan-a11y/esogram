@@ -131,10 +131,15 @@ export function PostVideoPlayer({
   useEffect(() => {
     const uri = typeof source === 'string' ? source : (source as { uri?: string })?.uri;
     if (!uri) return;
+    const headers =
+      typeof source === 'object' && source
+        ? (source as { headers?: Record<string, string> }).headers
+        : undefined;
     const next = withQuality(uri, dataSaver);
     if (next !== uri) {
       try {
-        player.replace({ uri: next });
+        // Keep the Firebase bearer header when swapping to the data-saver URL.
+        player.replace({ uri: next, ...(headers ? { headers } : {}) });
       } catch {
         // A source that cannot be replaced keeps the original file.
       }

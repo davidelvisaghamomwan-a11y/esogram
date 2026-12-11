@@ -14,7 +14,7 @@ import { useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
-import type { FeedPost } from '@/lib/feed';
+import { toImageSource, type FeedPost } from '@/lib/feed';
 import { mediaAspectRatio, useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
@@ -88,7 +88,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
         />
       ) : single.type === 'video' ? (
         <PostVideoPlayer
-          source={typeof single.url === 'string' ? { uri: single.url } : single.url}
+          source={toImageSource(single.url) as never}
           poster={single.thumbnail}
           audio={post.audio}
           width={mediaWidth}

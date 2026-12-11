@@ -147,6 +147,8 @@ export type PostRow = {
   username: string;
   avatar_key: string | null;
   image_key: string;
+  image_url?: string | null;
+  poster_key?: string | null;
   poster_url?: string | null;
   media_type?: string;
   caption: string | null;
@@ -212,9 +214,11 @@ function mapComment(row: CommentRow): FeedComment {
 
 /** One row from GET /api/home or POST /api/posts, as the feed draws it. */
 export function feedPostFromRow(row: PostRow): FeedPost {
-  const url = mediaUrl(row.image_key);
+  // Prefer canonical URLs returned by the Worker; fall back to stored R2 keys
+  // for older API responses. This keeps media on the same origin as the feed.
+  const url = row.image_url || mediaUrl(row.image_key);
   const type: PostMediaKind = row.media_type === 'video' ? 'video' : 'image';
-  const poster = row.poster_url ? mediaUrl(row.poster_url) : undefined;
+  const poster = row.poster_url || mediaUrl(row.poster_key) || undefined;
   return {
     id: row.id,
     author: {

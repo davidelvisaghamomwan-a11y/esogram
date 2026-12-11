@@ -210,7 +210,8 @@ lock is drawn from `GET /users/:username`.
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`) |
 | POST | `/api/posts` | body `{ image_key, poster_key, media_type, caption, tags }` → `PostRow`. A `video` post must also send `poster_key` (400 `missing_poster`). Limits: video 60 MB, image 8 MB. |
-| DELETE | `/api/posts/:id` | author only (403 `forbidden` for anyone else). Sets `posts.deleted_at`, so the post leaves the feed, explore and the profile grid and stays in the account archive. The row is kept: nothing is erased. |
+| DELETE | `/api/posts/:id` | author only (403 `forbidden` for anyone else). Hides the post, deletes its photo/video and poster objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
+| DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
 Limits live in `UPLOAD_LIMITS` (`lib/uploads.ts`) and the Worker must enforce the same ones:
