@@ -9,12 +9,12 @@ on:
     tags:
       - 'v*'
 
-# Keep APK builds serialized and preserve every pending run.
-# GitHub's default concurrency queue replaces older pending runs; queue: max
-# retains up to 100 pending builds and processes them sequentially.
+# One build per ref. A newer commit cancels the older build, so a fresh APK
+# never waits behind a build of yesterday's code. The "Confirm this build is
+# still the latest main commit" step still refuses to publish a stale APK.
 concurrency:
-  group: android-apk-release
-  queue: max
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
