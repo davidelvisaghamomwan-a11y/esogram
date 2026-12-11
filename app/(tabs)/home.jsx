@@ -216,21 +216,25 @@ const Home = () => {
   };
 
   const loadFirstPage = useCallback(async () => {
-    const [page, liveNow, adResult] = await Promise.all([
-      loadHomeFeed(null, PAGE_SIZE),
-      fetchLiveSessions().catch(() => []),
-      fetchDeliveredAds('FEED').catch(() => ({ ads: [] })),
-      // Tray and viewer read the store; the server rows merge into it, and the
-      // device rows stay when this call fails.
-      useStoryStore.getState().syncFromServer(),
-    ]);
-    setSponsoredAds(adResult.ads ?? []);
-    setPosts(page.posts);
-    setStories(page.stories);
-    setLiveSessions(liveNow);
-    setCursor(page.cursor);
-    setLoading(false);
-  }, []);
+    try {
+      const [page, liveNow, adResult] = await Promise.all([
+        loadHomeFeed(null, PAGE_SIZE),
+        fetchLiveSessions().catch(() => []),
+        fetchDeliveredAds('FEED').catch(() => ({ ads: [] })),
+        // A story-sync outage must not prevent the post feed from rendering.
+        useStoryStore.getState().syncFromServer().catch(() => {}),
+      ]);
+      setSponsoredAds(adResult.ads ?? []);
+      setPosts(page.posts.filter((post) => !hiddenPostIds.includes(post.id)));
+      setStories(page.stories);
+      setLiveSessions(liveNow);
+      setCursor(page.cursor);
+    } catch {
+      showNote('Could not refresh the feed. Pull down to try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, [hiddenPostIds, showNote]);
 
   useEffect(() => {
     loadFirstPage();
@@ -272,18 +276,32 @@ const Home = () => {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadFirstPage();
-    setRefreshing(false);
+    try {
+      await loadFirstPage();
+    } finally {
+      setRefreshing(false);
+    }
   }, [loadFirstPage]);
 
   const handleLoadMore = useCallback(async () => {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
-    const page = await loadHomeFeed(cursor, PAGE_SIZE);
-    setPosts((current) => [...current, ...page.posts]);
-    setCursor(page.cursor);
-    setLoadingMore(false);
-  }, [cursor, loadingMore]);
+    try {
+      const page = await loadHomeFeed(cursor, PAGE_SIZE);
+      setPosts((current) => {
+        const existing = new Set(current.map((post) => post.id));
+        const incoming = page.posts.filter(
+          (post) => !existing.has(post.id) && !hiddenPostIds.includes(post.id)
+        );
+        return [...current, ...incoming];
+      });
+      setCursor(page.cursor);
+    } catch {
+      showNote('Could not load more posts. Scroll again to retry.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor, hiddenPostIds, loadingMore, showNote]);
 
   const handleToggleLike = useCallback(async (post) => {
     if (!guardRestrictedAction('like')) return;
@@ -452,6 +470,7 @@ const Home = () => {
   // accounts are filtered out first, as before.
   const feedPosts = useMemo(() => {
     const shown = posts.filter((post) => {
+      if (hiddenPostIds.includes(post.id)) return false;
       if (blockedUsers.includes(post.username)) return false;
       if (mutedPosts.has(post.username)) return false;
       if (goneAccounts[post.username]) return false;
@@ -463,17 +482,11 @@ const Home = () => {
       if (feedView === 'favorites') return favoriteAccounts.includes(post.username);
       return true;
     });
-    if (feedView !== 'forYou') return shown;
-    // For You mixes the people you follow, the people who follow you and the
-    // other accounts in a new order on each load.
-    const mixed = [...shown];
-    for (let i = mixed.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
-    }
-    return mixed;
+    // Keep the server's newest-first order stable. Randomizing here made
+    // posts jump around whenever likes, saves or other state changed.
   }, [
     posts,
+    hiddenPostIds,
     blockedUsers,
     mutedPosts,
     goneAccounts,
