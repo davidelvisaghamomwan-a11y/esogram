@@ -20,7 +20,7 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase';
 import { loadSession } from './session';
-import { getSecureToken, setSecureToken, deleteSecureToken } from './secureTokens';
+import { getAuthSessionToken, setAuthSessionToken, deleteAuthSessionToken } from './secureTokens';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { setMediaAuthToken } from './media-auth';
@@ -77,9 +77,9 @@ export class ApiError extends Error {
 
 async function ensureServerLoginSession(firebaseToken: string): Promise<string> {
   const uid = auth?.currentUser?.uid ?? '';
-  const existing = await getSecureToken('authSession');
+  const existing = await getAuthSessionToken();
   if (existing && uid && existing.startsWith(`${uid}:`)) return existing.slice(uid.length + 1);
-  if (existing) await deleteSecureToken('authSession');
+  if (existing) await deleteAuthSessionToken();
   const deviceName = Device.deviceName || Device.modelName || (Platform.OS === 'ios' ? 'iPhone or iPad' : Platform.OS === 'android' ? 'Android device' : 'Web browser');
   const platform = Platform.OS === 'web' ? 'laptop' : 'phone';
   const system = [Device.osName, Device.osVersion].filter(Boolean).join(' ') || Platform.OS;
@@ -94,7 +94,7 @@ async function ensureServerLoginSession(firebaseToken: string): Promise<string> 
   }
   const data = await response.json() as { session_token?: string };
   if (!data.session_token) throw new ApiError('The server did not return a secure device session', 502, 'session_token_missing');
-  const saved = await setSecureToken('authSession', `${uid}:${data.session_token}`);
+  const saved = await setAuthSessionToken(`${uid}:${data.session_token}`);
   if (!saved) {
     await fetch(`${API_BASE}/api/auth/sessions/current`, { method: 'DELETE', headers: { Authorization: `Bearer ${firebaseToken}`, 'x-esogram-session': data.session_token } }).catch(() => {});
     throw new ApiError('Secure storage is unavailable. This device could not be registered safely.', 503, 'secure_storage_unavailable');
