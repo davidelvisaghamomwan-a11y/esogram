@@ -3887,7 +3887,7 @@ async function createAuthSession(request, env) {
 async function listAuthSessions(request, env) {
   const claims = await requireClaims(request, env);
   const currentHash = await hashSessionToken(request.headers.get('x-esogram-session') ?? '');
-  const rows = await all(env, 'SELECT id,device_name,platform,client,system,ip,city,region,country,created_at,last_active_at,revoked_at,token_hash FROM auth_sessions WHERE user_id=? AND revoked_at IS NULL AND datetime(last_active_at)>datetime('now','-90 days') ORDER BY last_active_at DESC LIMIT 50', claims.sub);
+  const rows = await all(env, "SELECT id,device_name,platform,client,system,ip,city,region,country,created_at,last_active_at,revoked_at,token_hash FROM auth_sessions WHERE user_id=? AND revoked_at IS NULL AND datetime(last_active_at)>datetime('now','-90 days') ORDER BY last_active_at DESC LIMIT 50", claims.sub);
   return json({ sessions: rows.map((row) => ({
     id: row.id, name: row.device_name, platform: row.platform, client: row.client, meta: row.system,
     ip: row.ip ?? 'Unavailable',
