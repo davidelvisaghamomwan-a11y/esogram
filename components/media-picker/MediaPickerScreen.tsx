@@ -28,7 +28,9 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import * as ImagePicker from 'expo-image-picker';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -60,7 +62,6 @@ import {
   type PickerKind,
 } from '@/lib/mediaPickerData';
 import { PICKER_BLUE, PICKER_LAYOUT, PICKER_TOKENS } from '@/lib/mediaPickerTheme';
-import { mockAssetsForAlbum, MOCK_ALBUMS } from '@/lib/mockMedia';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore } from '@/store/createStore';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
@@ -116,6 +117,9 @@ export function MediaPickerScreen({ kind }: Props) {
 
   /* ------------------------------- Local state ---------------------------- */
   const [rawAssets, setRawAssets] = useState<PickerAsset[]>([]);
+  const cursor = useRef<string | null>(null);
+  const loadingMore = useRef(false);
+  const requestId = useRef(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [albumSheet, setAlbumSheet] = useState(false);
@@ -135,7 +139,7 @@ export function MediaPickerScreen({ kind }: Props) {
   const loadAlbums = useCallback(
     async (cover?: string) => {
       if (Platform.OS === 'web') {
-        setAlbums(MOCK_ALBUMS);
+        setAlbums([{ id: 'recents', title: 'Recents', count: 0 }]);
         return;
       }
       try {
@@ -154,24 +158,28 @@ export function MediaPickerScreen({ kind }: Props) {
 
   const loadLibrary = useCallback(async () => {
     if (Platform.OS === 'web') {
-      const list = mockAssetsForAlbum(selectedAlbumId);
-      setRawAssets(list);
-      void loadAlbums(list[0]?.thumbnail);
+      void loadAlbums();
       return;
     }
 
+    const request = ++requestId.current;
+    cursor.current = null;
     setLoading(true);
     try {
       const page = await MediaLibrary.getAssetsAsync({
         first: 100,
-        mediaType: ['photo', 'video'],
-        sortBy: ['creationTime'],
+        mediaType: tab === 'photo' ? ['photo'] : tab === 'video' || tab === 'boomerang' ? ['video'] : ['photo', 'video'],
+        sortBy: [[Platform.OS === 'android' ? MediaLibrary.SortBy.default : MediaLibrary.SortBy.creationTime, false]],
         ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
       });
+      if (request !== requestId.current) return;
+      cursor.current = page.hasNextPage ? page.endCursor : null;
       const list = page.assets.map(toAsset);
       setRawAssets(list);
+      setError(null);
       void loadAlbums(list[0]?.thumbnail ?? list[0]?.uri);
     } catch (cause) {
+      if (request !== requestId.current) return;
       // A full disk is a different problem from a denied permission.
       const message = cause instanceof Error ? cause.message : '';
       if (/storage|space|disk/i.test(message)) {
@@ -180,9 +188,35 @@ export function MediaPickerScreen({ kind }: Props) {
         setError('Could not read your photos. Try again.');
       }
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
-  }, [selectedAlbumId, loadAlbums]);
+  }, [selectedAlbumId, loadAlbums, tab]);
+
+  const loadMore = useCallback(async () => {
+    if (Platform.OS === 'web' || !cursor.current || loadingMore.current) return;
+    const request = requestId.current;
+    const after = cursor.current;
+    loadingMore.current = true;
+    try {
+      const page = await MediaLibrary.getAssetsAsync({
+        first: 100,
+        after,
+        mediaType: tab === 'photo' ? ['photo'] : tab === 'video' || tab === 'boomerang' ? ['video'] : ['photo', 'video'],
+        sortBy: [[Platform.OS === 'android' ? MediaLibrary.SortBy.default : MediaLibrary.SortBy.creationTime, false]],
+        ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
+      });
+      if (request !== requestId.current) return;
+      cursor.current = page.hasNextPage ? page.endCursor : null;
+      setRawAssets((current) => {
+        const ids = new Set(current.map((asset) => asset.id));
+        return [...current, ...page.assets.map(toAsset).filter((asset) => !ids.has(asset.id))];
+      });
+    } catch {
+      if (request === requestId.current) setError('Could not load more photos and videos.');
+    } finally {
+      loadingMore.current = false;
+    }
+  }, [selectedAlbumId, tab]);
 
   // Ask for access once, then load. A granted permission skips the prompt.
   useEffect(() => {
@@ -201,6 +235,46 @@ export function MediaPickerScreen({ kind }: Props) {
     // The granted flag is the trigger; the permission object is read inside.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [permission?.granted, requestPermission, loadLibrary]);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'web' && permission?.granted) void loadLibrary();
+  }, [loadLibrary, permission?.granted]));
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !permission?.granted) return;
+    const subscription = MediaLibrary.addListener(() => { void loadLibrary(); });
+    return () => subscription.remove();
+  }, [loadLibrary, permission?.granted]);
+
+  const openSystemPicker = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: tab === 'photo' ? ['images'] : tab === 'video' || tab === 'boomerang' ? ['videos'] : ['images', 'videos'],
+        allowsMultipleSelection: multiSelect,
+        selectionLimit: multiSelect ? config.maxSelect : 1,
+        quality: 1,
+      });
+      if (result.canceled) return;
+      const list: PickerAsset[] = result.assets.map((asset) => ({
+        id: asset.assetId ?? asset.uri,
+        uri: asset.uri,
+        type: asset.type === 'video' ? 'video' : 'image',
+        width: asset.width,
+        height: asset.height,
+        duration: (asset.duration ?? 0) / 1000,
+      }));
+      const tooLong = list.find((asset) => asset.type === 'video' && asset.duration > (kind === 'reel' ? length : config.maxSeconds));
+      if (tooLong) {
+        setError('A selected video is too long. Choose a shorter video.');
+        return;
+      }
+      setRawAssets(list);
+      useMediaPickerStore.getState().setSelected(list);
+      setError(null);
+    } catch {
+      setError('Could not open your gallery. Try again.');
+    }
+  };
 
   /* ------------------------------- Derived -------------------------------- */
   const assets = useMemo(() => {
@@ -431,6 +505,11 @@ export function MediaPickerScreen({ kind }: Props) {
           : null}
       </ScrollView>
 
+      {(Platform.OS === 'web' || permission?.accessPrivileges === 'limited') ? (
+        <Pressable onPress={() => void openSystemPicker()} style={styles.multiButton} accessibilityRole="button">
+          <Text style={[styles.multiText, { color: tokens.text }]}>Choose media</Text>
+        </Pressable>
+      ) : null}
       <Pressable
         onPress={() => setMultiSelect(!multiSelect)}
         style={styles.multiButton}
@@ -688,8 +767,9 @@ export function MediaPickerScreen({ kind }: Props) {
             maxSeconds={limit}
             emptyLabel={tab === 'video' ? 'No videos yet' : tab === 'photo' ? 'No photos yet' : 'No media yet'}
             onSelect={onSelect}
+            onEndReached={() => void loadMore()}
             onTooLong={onTooLong}
-            onEmptyAction={() => setTab('camera')}
+            onEmptyAction={Platform.OS === 'web' ? undefined : () => setTab('camera')}
             header={timeline}
             footer={
               kind === 'reel' && selected.length ? (

@@ -488,9 +488,9 @@ export default function StoryEditorScreen() {
     void id;
   };
 
-  const sendTo = (username: string) => {
+  const sendTo = async (username: string) => {
     const dm = useDmStore.getState();
-    const threadId = dm.ensureThreadWith(username);
+    const threadId = await dm.ensureThreadWith(username);
     const storyId = addStory({
       kind,
       image: isVideo ? undefined : uri,

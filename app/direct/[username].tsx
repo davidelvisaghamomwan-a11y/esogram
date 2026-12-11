@@ -27,29 +27,33 @@ export default function DirectUserScreen() {
   const username = typeof params.username === 'string' ? params.username : '';
   const theme = useTheme();
   const me = useProfileStore((state) => state.me);
-  const users = useProfileStore((state) => state.users);
   const blocked = useProfileStore((state) => state.blocked);
   const ensureThreadWith = useDmStore((state) => state.ensureThreadWith);
   const threads = useDmStore((state) => state.threads);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
 
   // The resolver runs in an effect: creating a thread writes to the store, and
   // a store write during render would update another component mid-render.
   useEffect(() => {
-    if (!username || username === me || !users[username] || blocked.includes(username)) {
+    if (!me) return;
+    if (!username || username === me || blocked.includes(username)) {
       setThreadId(null);
+      setLoading(false);
       return;
     }
+    setLoading(true);
     // Load the Worker threads first, so a chat that already exists is reused
     // instead of a second, device-only copy.
     let alive = true;
-    void useDmStore.getState().syncThreads().then(() => {
-      if (alive) setThreadId(ensureThreadWith(username));
-    });
+    void useDmStore.getState().syncThreads().then(() => ensureThreadWith(username)).then((id) => {
+      if (alive) { setThreadId(id); setLoading(false); }
+    }).catch(() => { if (alive) setLoading(false); });
     return () => {
       alive = false;
     };
-  }, [blocked, ensureThreadWith, me, username, users]);
+  }, [attempt, blocked, ensureThreadWith, me, username]);
 
   if (threadId) {
     // A request opens its preview, where Accept is the next step.
@@ -68,6 +72,8 @@ export default function DirectUserScreen() {
     );
   }
 
+  if (loading) return <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}><ScreenHeader title="Message" /><Text style={[styles.name, { color: theme.textMuted }]}>Opening chat…</Text></SafeAreaView>;
+
   const blockedUser = blocked.includes(username);
 
   return (
@@ -80,10 +86,10 @@ export default function DirectUserScreen() {
         text={
           blockedUser
             ? 'This account is blocked. Unblock it in Settings to message again.'
-            : 'The account does not exist, or it is your own account.'
+            : 'Check the account and your connection, then try again.'
         }
-        actionLabel="Open inbox"
-        onAction={() => go('/direct/inbox')}
+        actionLabel={blockedUser ? 'Open inbox' : 'Try again'}
+        onAction={() => blockedUser ? go('/direct/inbox') : setAttempt((value) => value + 1)}
       />
     </SafeAreaView>
   );

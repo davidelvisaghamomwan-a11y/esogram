@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { API_BASE_URL as API_BASE, isApiConfigured as isUploadApiConfigured } from './config';
 import { loadSession } from './session';
+import { apiRequest } from './api';
 
 export { isUploadApiConfigured };
 
@@ -145,17 +146,23 @@ export async function capturePhoto(): Promise<PickedMedia | null> {
 
 /**
  * Grabs one still frame from a picked video and returns it as image media, so
- * the feed can show a poster before the video loads. Falls back to `null` when
- * the platform cannot decode the file; the caller then uses the video itself.
+ * the feed can show a poster before the video loads. Returns `null` when
+ * the platform cannot decode the file.
  */
 export async function createPosterFrame(media: PickedMedia): Promise<PickedMedia | null> {
   if (media.kind !== 'video') return null;
   if (Platform.OS === 'web') return createWebPoster(media);
   try {
-    const frame = await VideoThumbnails.getThumbnailAsync(media.uri, {
-      time: Math.min(500, Math.max(0, (media.durationMs ?? 1000) / 4)),
-      quality: 0.7,
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const frame = await Promise.race([
+      VideoThumbnails.getThumbnailAsync(media.uri, {
+        time: 0,
+        quality: 0.7,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Video preview timed out')), 15000);
+      }),
+    ]).finally(() => clearTimeout(timer));
     return {
       uri: frame.uri,
       kind: 'image',
@@ -176,18 +183,23 @@ export async function createPosterFrame(media: PickedMedia): Promise<PickedMedia
  * element onto a canvas and kept as a JPEG data URL.
  */
 async function createWebPoster(media: PickedMedia): Promise<PickedMedia | null> {
+  const video = document.createElement('video');
   try {
-    const video = document.createElement('video');
-    video.src = media.uri;
     video.muted = true;
     video.playsInline = true;
     await new Promise<void>((resolve, reject) => {
-      video.onloadeddata = () => resolve();
-      video.onerror = () => reject(new Error('cannot read video'));
-    });
-    video.currentTime = Math.min(0.5, Math.max(0, video.duration / 4 || 0));
-    await new Promise<void>((resolve) => {
-      video.onseeked = () => resolve();
+      const timer = setTimeout(() => finish(false), 15000);
+      const finish = (loaded: boolean) => {
+        clearTimeout(timer);
+        video.onloadeddata = null;
+        video.onerror = null;
+        if (loaded) resolve();
+        else reject(new Error('cannot read video'));
+      };
+      video.onloadeddata = () => finish(true);
+      video.onerror = () => finish(false);
+      video.src = media.uri;
+      video.load();
     });
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth || 720;
@@ -205,6 +217,9 @@ async function createWebPoster(media: PickedMedia): Promise<PickedMedia | null> 
     };
   } catch {
     return null;
+  } finally {
+    video.removeAttribute('src');
+    video.load();
   }
 }
 
@@ -245,16 +260,11 @@ async function uploadMediaAs(media: PickedMedia, kind: 'post' | 'story'): Promis
   }
   form.append('kind', kind);
 
-  const token = await loadSession();
-  const response = await fetch(`${API_BASE}/api/uploads`, {
-    method: 'POST',
-    body: form,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
-  if (!response.ok) {
-    throw new Error(`upload failed with ${response.status}`);
-  }
-  const data = (await response.json()) as { key: string; url?: string };
+  const data = await apiRequest<{ key: string; url?: string }>(
+    '/api/uploads',
+    { method: 'POST', body: form },
+    90000
+  );
   return {
     key: data.key,
     url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\/+/, '')}`,

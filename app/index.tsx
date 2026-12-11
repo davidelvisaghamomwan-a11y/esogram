@@ -31,6 +31,7 @@ import {
   signIn,
   signInWithGoogleIdToken,
   signInWithFacebookAccessToken,
+  signInWithFacebookPopup,
   signOut,
   fetchSessionUser,
   getTwoFactorDeviceToken,
@@ -39,7 +40,7 @@ import {
 } from '@/lib/api';
 import { getSecureToken } from '@/lib/secureTokens';
 import { signInWithGoogleNative } from '@/lib/googleSignIn';
-import { FACEBOOK_APP_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+import { FACEBOOK_APP_ID, FACEBOOK_NATIVE_REDIRECT, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_IOS_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured, isGoogleIosConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -88,22 +89,35 @@ export default function App() {
   // id in reverse. Any other scheme (for example com.esogram.app) answers
   // "Access blocked: Esogram's request is invalid".
   const googleRedirect = (() => {
+    if (Platform.OS === 'ios' && GOOGLE_IOS_CLIENT_ID) {
+      const id = GOOGLE_IOS_CLIENT_ID.replace(/\.apps\.googleusercontent\.com$/, '');
+      return id ? `com.googleusercontent.apps.${id}:/oauthredirect` : undefined;
+    }
     const id = GOOGLE_ANDROID_CLIENT_ID.replace(/\.apps\.googleusercontent\.com$/, '');
     return id ? `com.googleusercontent.apps.${id}:/oauthredirect` : undefined;
   })();
   const [googleRequest, , promptGoogle] = useIdTokenAuthRequest({
     androidClientId: GOOGLE_ANDROID_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
+    iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,
     webClientId: GOOGLE_WEB_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
     selectAccount: true,
   }, googleRedirect ? { native: googleRedirect } : undefined);
-  const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
-    clientId: FACEBOOK_APP_ID || 'not-configured',
-    responseType: AuthSession.ResponseType.Token,
-    scopes: ['public_profile', 'email'],
-    redirectUri: AuthSession.makeRedirectUri({ scheme: 'esogram' }),
-  }, {
-    authorizationEndpoint: 'https://www.facebook.com/v22.0/dialog/oauth',
-  });
+  /*
+   * A phone cannot reuse Meta's web dialog: Meta rejects a custom app scheme
+   * as a redirect. The native app scheme is fb<APP_ID>://authorize, so that is
+   * the only redirect the phone asks for.
+   */
+  const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest(
+    {
+      clientId: FACEBOOK_APP_ID || 'not-configured',
+      responseType: AuthSession.ResponseType.Token,
+      scopes: ['public_profile', 'email'],
+      redirectUri: Platform.OS === 'web'
+        ? AuthSession.makeRedirectUri()
+        : FACEBOOK_NATIVE_REDIRECT || AuthSession.makeRedirectUri({ scheme: 'esogram' }),
+    },
+    { authorizationEndpoint: 'https://www.facebook.com/v22.0/dialog/oauth' }
+  );
   const [checkingSession, setCheckingSession] = useState(true);
   // Shown when the Worker answers `two_factor_required` after a good password.
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(false);
@@ -180,32 +194,46 @@ export default function App() {
       setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
       return;
     }
+    if (Platform.OS === 'ios' && !isGoogleIosConfigured) {
+      setError('Google sign-in on iPhone needs the iOS client ID (EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID).');
+      return;
+    }
     setGoogleBusy(true);
     try {
       let idToken: string | undefined;
-      if (Platform.OS === 'web') {
-        // The browser keeps the expo-auth-session flow.
+      // The browser flow also covers a phone build without the native module.
+      const openBrowser = async () => {
         if (!googleRequest) {
           setError('Google sign-in is still loading. Try again in a moment.');
-          return;
+          return undefined;
         }
         const result = await promptGoogle();
-        if (result.type !== 'success') return;
-        idToken = result.authentication?.idToken ?? result.params?.id_token;
+        if (result.type !== 'success') return undefined;
+        return result.authentication?.idToken ?? result.params?.id_token;
+      };
+      if (Platform.OS === 'web' || (Platform.OS === 'ios' && !GOOGLE_IOS_CLIENT_ID)) {
+        idToken = await openBrowser();
+        if (!idToken) return;
       } else {
         // Android and iOS use the native Google sheet. Its token carries the
         // Web client in the audience, which is what Firebase accepts.
         const outcome = await signInWithGoogleNative();
         if (outcome.status === 'cancelled') return;
         if (outcome.status === 'failed') {
-          setError(outcome.message);
-          return;
+          if (outcome.message !== 'NEED_NATIVE_BROWSER') {
+            setError(outcome.message);
+            return;
+          }
+          idToken = await openBrowser();
+          if (!idToken) return;
+        } else {
+          idToken = outcome.idToken;
         }
-        idToken = outcome.idToken;
       }
       if (!idToken) throw new Error('Google did not return an ID token.');
       const signedIn = await signInWithGoogleIdToken(idToken);
       if (signedIn.profile) {
+        await useAccountDeleteStore.getState().reset();
         router.replace('/home');
       } else {
         setProfileFullName(signedIn.displayName);
@@ -224,22 +252,33 @@ export default function App() {
   const onFacebookLoginPress = async () => {
     if (busy || facebookBusy) return;
     setError('');
-    if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured yet. Add the Meta Facebook App ID to the Esogram Android build configuration.');
+    // On the web Firebase holds the Meta app secret, so the public app id is
+    // only needed by the phone flow.
+    if (Platform.OS === 'web' ? !isFirebaseConfigured : !isFacebookConfigured) {
+      setError(Platform.OS === 'web'
+        ? t.login.notConfigured
+        : 'Facebook sign-in is not configured. Add EXPO_PUBLIC_FACEBOOK_APP_ID to the build.');
       return;
     }
-    if (!facebookRequest) {
+    if (Platform.OS !== 'web' && !facebookRequest) {
       setError('Facebook sign-in is still loading. Try again in a moment.');
       return;
     }
     setFacebookBusy(true);
     try {
-      const result = await promptFacebook();
-      if (result.type !== 'success') return;
-      const accessToken = result.authentication?.accessToken ?? result.params?.access_token;
-      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Meta OAuth redirect settings.');
-      const signedIn = await signInWithFacebookAccessToken(accessToken);
+      let signedIn: { profile: Awaited<ReturnType<typeof signInWithGoogleIdToken>>['profile']; displayName: string };
+      if (Platform.OS === 'web') {
+        // Firebase hosts the callback, so Meta sees an https address it trusts.
+        signedIn = await signInWithFacebookPopup();
+      } else {
+        const result = await promptFacebook();
+        if (result.type !== 'success') return;
+        const accessToken = result.authentication?.accessToken ?? result.params?.access_token;
+        if (!accessToken) throw new ApiError('Facebook did not return an access token. Check the Facebook Login redirect settings.', 401, 'facebook_token_missing');
+        signedIn = await signInWithFacebookAccessToken(accessToken);
+      }
       if (signedIn.profile) {
+        await useAccountDeleteStore.getState().reset();
         router.replace('/home');
       } else {
         setProfileFullName(signedIn.displayName);
@@ -487,6 +526,7 @@ export default function App() {
     setBusy(true);
     try {
       await createProfileForSignedInAccount(username, profileFullName.trim());
+      await useAccountDeleteStore.getState().reset();
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'username_taken') {

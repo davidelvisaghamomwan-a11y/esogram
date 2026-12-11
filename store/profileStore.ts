@@ -25,6 +25,7 @@ import {
   type StorySlide,
 } from '@/lib/profileData';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import type { UserProfile } from '@/lib/api';
 
 export type NotificationSettings = {
   likes: boolean;
@@ -62,6 +63,7 @@ export type ProfileState = {
   updateAvatar: (uri: string) => void;
   replaceMe: (username: string) => void;
   setAuthenticatedProfile: (profile: { id: string; username: string; displayName: string; avatar: string; bio: string; website: string | null; isVerified?: boolean }) => void;
+  setViewedProfile: (profile: UserProfile) => void;
   /** PUT /users/me { username }: moves every row that carries the handle. */
   renameMe: (nextUsername: string) => boolean;
   toggleFollow: (username: string) => void;
@@ -84,6 +86,7 @@ export type ProfileState = {
     image: string,
     caption: string,
     meta?: {
+      id?: string;
       locationId?: string;
       locationName?: string;
       tagged?: string[];
@@ -239,6 +242,26 @@ export const useProfileStore = create<ProfileState>()(
           } : {}),
         });
       },
+
+      setViewedProfile: (profile) => set((state) => {
+        const username = profile.username.trim().toLowerCase();
+        if (!username || username === state.me) return {};
+        const previous = state.users[username];
+        const avatar = typeof profile.avatar === 'string' ? profile.avatar :
+          typeof profile.avatar === 'object' && 'uri' in profile.avatar ? profile.avatar.uri : '';
+        const user: ProfileUser = {
+          id: profile.id, username, displayName: profile.displayName || username,
+          avatar, bio: profile.bio, website: profile.website,
+          pronouns: previous?.pronouns ?? '', gender: previous?.gender ?? '',
+          isPrivate: Boolean(profile.isPrivate), isVerified: previous?.isVerified ?? false,
+          links: profile.website ? [{ id: 'website', title: 'Website', url: profile.website, visible: true }] : [],
+        };
+        const current = state.following[state.me] ?? [];
+        const following = profile.isFollowing
+          ? current.includes(username) ? current : [...current, username]
+          : current.filter((name) => name !== username);
+        return { users: { ...state.users, [username]: user }, following: { ...state.following, [state.me]: following } };
+      }),
 
       renameMe: (nextUsername) => {
         const next = nextUsername.trim().toLowerCase();
@@ -403,7 +426,7 @@ export const useProfileStore = create<ProfileState>()(
 
       addPost: (image, caption, meta) => {
         if (!guardRestrictedAction('post')) return '';
-        const id = `${Date.now()}`;
+        const id = meta?.id ?? `${Date.now()}`;
         set((state) => ({
           posts: [
             {
@@ -707,7 +730,7 @@ const LEGACY_DEMO_STORAGE_KEY = 'instaclone.profile.v1';
  */
 function persistedFields(state: ProfileState): Record<string, unknown> {
   const {
-    updateUser, updateAvatar, replaceMe, setAuthenticatedProfile, renameMe, toggleFollow, removeFollower, toggleSave,
+    updateUser, updateAvatar, replaceMe, setAuthenticatedProfile, setViewedProfile, renameMe, toggleFollow, removeFollower, toggleSave,
     toggleLikePost, toggleLikeReel, toggleLikeStory, addComment, addPost, addReel,
     addLink, updateLink, deleteLink, removeLink, toggleLinkVisible, trackLinkClick, addHighlight,
     renameHighlight, deleteHighlight, restoreArchivePost, deleteArchivePost, blockUser, unblock, removeTagFromPost, addCollection, addToCollection, removeFromCollection, renameCollection, deleteCollection,

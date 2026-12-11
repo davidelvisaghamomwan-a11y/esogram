@@ -6,12 +6,12 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { searchAll, type SearchUser } from '@/lib/api';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
-import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { EmptyDm, PersonAvatar } from '@/components/dm/ui';
 import { go, goBack, goReplace } from '@/utils/navigation';
@@ -25,18 +25,31 @@ export default function NewMessageScreen() {
   const users = useProfileStore((state) => state.users);
   const blocked = useProfileStore((state) => state.blocked);
   const following = useProfileStore((state) => state.following);
-  const ensureThreadWith = useDmStore((state) => state.ensureThreadWith);
-  const threads = useDmStore((state) => state.threads);
 
   const preselected = typeof params.to === 'string' ? params.to : '';
   const [selected, setSelected] = useState<string[]>(
     preselected && users[preselected] ? [preselected] : []
   );
   const [term, setTerm] = useState('');
+  const [remotePeople, setRemotePeople] = useState<SearchUser[]>([]);
+  const [searchError, setSearchError] = useState('');
+  useEffect(() => {
+    const query = term.trim();
+    if (!query) { setRemotePeople([]); setSearchError(''); return; }
+    let active = true;
+    const timer = setTimeout(() => {
+      void searchAll(query).then((result) => { if (active) { setRemotePeople(result.users); setSearchError(''); } }).catch(() => { if (active) { setRemotePeople([]); setSearchError('Could not search people. Try again.'); } });
+    }, 400);
+    return () => { active = false; clearTimeout(timer); };
+  }, [term]);
 
   const people = useMemo(() => {
     const query = term.trim().toLowerCase();
-    return Object.values(users)
+    const all = new Map(Object.values(users).map((user) => [user.username, user]));
+    for (const user of remotePeople) {
+      if (!all.has(user.username)) all.set(user.username, { id: user.id, username: user.username, displayName: user.displayName, avatar: typeof user.avatar === 'string' ? user.avatar : '', bio: '', website: null, pronouns: '', gender: '', isPrivate: false, isVerified: false, links: [] });
+    }
+    return [...all.values()]
       .filter(
         (user) =>
           user.username !== me &&
@@ -46,7 +59,7 @@ export default function NewMessageScreen() {
             user.displayName.toLowerCase().includes(query))
       )
       .sort((a, b) => Number(b.isVerified) - Number(a.isVerified));
-  }, [blocked, me, term, users]);
+  }, [blocked, me, remotePeople, term, users]);
 
   const suggested = useMemo(
     () => (following[me] ?? []).filter((username) => users[username] && !blocked.includes(username)),
@@ -63,27 +76,14 @@ export default function NewMessageScreen() {
   const next = () => {
     if (selected.length === 0) return;
     if (selected.length === 1) {
-      const id = ensureThreadWith(selected[0]);
-      if (id) goReplace(`/direct/t/${id}`);
+      goReplace(`/direct/${encodeURIComponent(selected[0])}`);
       return;
     }
     go(`/direct/group/create?members=${encodeURIComponent(selected.join(','))}`);
   };
 
   const openChat = (username: string) => {
-    const existing = threads.find(
-      (thread) =>
-        thread.kind === 'direct' &&
-        thread.members.includes(me) &&
-        thread.members.includes(username) &&
-        !thread.request
-    );
-    if (existing) {
-      go(`/direct/t/${existing.id}`);
-      return;
-    }
-    const id = ensureThreadWith(username);
-    if (id) go(`/direct/t/${id}`);
+    go(`/direct/${encodeURIComponent(username)}`);
   };
 
   return (
@@ -148,6 +148,7 @@ export default function NewMessageScreen() {
           <Text style={[styles.section, { color: theme.textMuted }]}>Suggested</Text>
         ) : null}
 
+        {searchError ? <Text style={[styles.section, { color: theme.danger }]}>{searchError}</Text> : null}
         {people.length === 0 ? (
           <EmptyDm icon="person-outline" title="No people found" text="Try the exact username." />
         ) : (

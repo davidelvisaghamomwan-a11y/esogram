@@ -18,13 +18,14 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
-import { apiRequest } from '@/lib/api';
+import { ApiError, apiRequest, fetchProfile, fetchUserPosts, isApiConfigured, type UserPostTile } from '@/lib/api';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useLiveStore } from '@/store/liveStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
@@ -94,6 +95,9 @@ export function ProfileScreen() {
   const account: ProfileUser | undefined = users[username];
   const isMe = username === me;
   const [hasModeratorAccess, setHasModeratorAccess] = useState(false);
+  const setViewedProfile = useProfileStore((state) => state.setViewedProfile);
+  const [remoteProfile, setRemoteProfile] = useState<{ username: string; attempt: number; status: 'loading' | 'ready' | 'missing' | 'error'; posts: UserPostTile[] }>({ username: '', attempt: 0, status: 'loading', posts: [] });
+  const [profileRetry, setProfileRetry] = useState(0);
   const gone = goneAccounts[username];
   const publicStanding = useSuspendedStore((state) => state.publicStatuses[username]);
   const { notice, show } = useNotice();
@@ -107,6 +111,30 @@ export function ProfileScreen() {
     useCallback(() => {
       setTab(params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts');
     }, [params.tab])
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (isMe || !username || !isApiConfigured) return;
+      let active = true;
+      setRemoteProfile({ username, attempt: profileRetry, status: 'loading', posts: [] });
+      void (async () => {
+        try {
+          const profile = await fetchProfile(username);
+          if (!active) return;
+          setViewedProfile(profile);
+          const tiles = profile.isPrivate && !profile.isFollowing ? [] : await fetchUserPosts(username);
+          if (!active) return;
+          for (const tile of tiles) {
+            if (tile.post) useFeedVideoStore.getState().rememberPost(tile.post);
+          }
+          setRemoteProfile({ username, attempt: profileRetry, status: 'ready', posts: tiles });
+        } catch (error) {
+          if (active) setRemoteProfile({ username, attempt: profileRetry, status: error instanceof ApiError && error.status === 404 ? 'missing' : 'error', posts: [] });
+        }
+      })();
+      return () => { active = false; };
+    }, [isMe, profileRetry, setViewedProfile, username])
   );
 
   // Ask the Worker whether this signed-in identity has moderator access.
@@ -263,14 +291,34 @@ export function ProfileScreen() {
     ]);
   };
 
-  if (!account) {
+  const loadingRemote = !isMe && Boolean(username) && isApiConfigured &&
+    (remoteProfile.username !== username || remoteProfile.attempt !== profileRetry || remoteProfile.status === 'loading');
+  if (loadingRemote) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <View style={styles.missing}><ActivityIndicator color={theme.accent} /><Text style={{ color: theme.textMuted }}>Loading profile…</Text></View>
+      </SafeAreaView>
+    );
+  }
+  if (!isMe && remoteProfile.username === username && remoteProfile.status === 'error') {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+        <View style={styles.missing}>
+          <Text style={[styles.missingText, { color: theme.textMuted }]}>Could not load this profile. Try again.</Text>
+          <PrimaryButton label="Try again" onPress={() => setProfileRetry((value) => value + 1)} />
+          <PrimaryButton label="Back" variant="secondary" onPress={() => goBack('/home')} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+  if (!account || (!isMe && remoteProfile.username === username && remoteProfile.status === 'missing')) {
     return (
       <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
         <View style={styles.missing}>
           <Ionicons name="person-circle-outline" size={64} color={theme.textMuted} />
           <Text style={[styles.missingTitle, { color: theme.text }]}>Profile not found</Text>
           <Text style={[styles.missingText, { color: theme.textMuted }]}>@{username} does not exist.</Text>
-          <PrimaryButton label="Back" onPress={() => go('/profile')} />
+          <PrimaryButton label="Back" onPress={() => goBack('/home')} />
         </View>
       </SafeAreaView>
     );
@@ -331,12 +379,19 @@ export function ProfileScreen() {
           image: reel.image,
           views: reel.views,
         }))
-      : (tab === 'tagged' ? taggedPosts : myPosts).map((post) => ({
-          key: `post-${post.id}`,
-          id: post.id,
-          type: 'post' as const,
-          image: post.image,
-        }));
+      : !isMe && tab === 'posts' && remoteProfile.username === username && remoteProfile.status === 'ready'
+        ? remoteProfile.posts.map((post) => ({
+            key: `post-${post.id}`,
+            id: post.id,
+            type: 'post' as const,
+            image: typeof post.image === 'string' ? post.image : typeof post.image === 'object' && 'uri' in post.image ? post.image.uri : '',
+          }))
+        : (tab === 'tagged' ? taggedPosts : myPosts).map((post) => ({
+            key: `post-${post.id}`,
+            id: post.id,
+            type: 'post' as const,
+            image: post.image,
+          }));
 
   const gridEmptyText =
     tab === 'reels' ? 'No reels yet.' : tab === 'tagged' ? 'No tagged posts yet.' : 'No posts yet.';

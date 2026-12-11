@@ -16,10 +16,11 @@ import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
-import { createPost } from '@/lib/api';
+import { ApiError, createPost } from '@/lib/api';
 import { useAdStore } from '@/store/adStore';
 import MusicPicker from '@/components/MusicPicker';
 import { prependLocalPost } from '@/lib/feed';
+import { useProfileStore } from '@/store/profileStore';
 import {
   capturePhoto,
   createPosterFrame,
@@ -53,7 +54,7 @@ export default function UploadScreen() {
   const [tags, setTags] = useState('');
   const [selectedTrack, setSelectedTrack] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   const [moderationNotice, setModerationNotice] = useState(null);
 
   const issueText = (code) => {
@@ -79,16 +80,11 @@ export default function UploadScreen() {
     setBusy(true);
     setFailed(false);
     try {
+      const frame = media.kind === 'video' ? poster ?? (await createPosterFrame(media)) : null;
+      if (media.kind === 'video' && !frame) throw new Error('Could not create a preview for this video. Try another video.');
       const uploaded = await uploadMedia(media);
-      let posterUpload = null;
-      if (media.kind === 'video') {
-        // The poster is a still frame, so the feed has something to show while
-        // the video loads.
-        const frame = poster ?? (await createPosterFrame(media));
-        if (!frame) throw new Error('No poster frame');
-        posterUpload = await uploadMedia(frame);
-      }
-      const { post, moderation } = await createPost({
+      const posterUpload = frame ? await uploadMedia(frame) : null;
+      const { post, row, moderation } = await createPost({
         imageKey: uploaded.key,
         mediaUrl: uploaded.url,
         mediaType: media.kind,
@@ -108,11 +104,15 @@ export default function UploadScreen() {
         return;
       }
       if (post) prependLocalPost(post);
+      const profile = useProfileStore.getState();
+      profile.addPost(row?.poster_url || uploaded.url, caption, { id: row?.id });
       // Interstitial between actions: after Publish, never during the editor.
       useAdStore.getState().showInterstitial('publish');
-      router.replace('/home');
-    } catch {
-      setFailed(true);
+      if (router.canDismiss()) router.dismissAll();
+      router.navigate('/home');
+      router.push(`/profile/${encodeURIComponent(profile.me)}?tab=posts`);
+    } catch (error) {
+      setFailed(error instanceof ApiError || (error instanceof Error && error.message.startsWith('Could not create a preview')) ? error.message : t.upload.failed);
     } finally {
       setBusy(false);
     }
@@ -228,7 +228,7 @@ export default function UploadScreen() {
             <Text style={[styles.limit, { color: theme.textMuted }]}>{t.upload.videoLimit}</Text>
           ) : null}
           {issue ? <Text style={[styles.error, { color: theme.danger }]}>{issueText(issue)}</Text> : null}
-          {failed ? <Text style={[styles.error, { color: theme.danger }]}>{t.upload.failed}</Text> : null}
+          {failed ? <Text style={[styles.error, { color: theme.danger }]}>{failed}</Text> : null}
           {moderationNotice ? (
             <View style={[styles.moderationNotice, { borderColor: theme.border, backgroundColor: theme.surface }]}>
               <Text style={[styles.moderationTitle, { color: theme.text }]}>{moderationNotice.status === 'blocked' ? 'Upload blocked by Esogram AI' : 'Upload held for moderator review'}</Text>

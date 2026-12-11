@@ -35,11 +35,16 @@ export const isFirebaseConfigured = Boolean(
   FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.authDomain && FIREBASE_CONFIG.projectId && FIREBASE_CONFIG.appId
 );
 
-/** Google OAuth client IDs created for the Esogram Android app in Google Cloud. */
+/** Google OAuth client IDs created for the Esogram apps in Google Cloud. */
 export const GOOGLE_ANDROID_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ?? '';
 export const GOOGLE_WEB_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '';
+export const GOOGLE_IOS_CLIENT_ID = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? '';
 export const isGoogleConfigured = Boolean(GOOGLE_ANDROID_CLIENT_ID && GOOGLE_WEB_CLIENT_ID);
+/** iOS needs its own client id; the reverse client id is also the redirect scheme. */
+export const isGoogleIosConfigured = Boolean(GOOGLE_WEB_CLIENT_ID && GOOGLE_IOS_CLIENT_ID);
 
-/** Meta Facebook Login app ID. Configure this public value in the Android build environment. */
+/** Meta Facebook Login app ID. Configure this public value in the build environment. */
 export const FACEBOOK_APP_ID = process.env.EXPO_PUBLIC_FACEBOOK_APP_ID ?? '';
 export const isFacebookConfigured = FACEBOOK_APP_ID.length > 0;
+/** Facebook only accepts a native app redirect on its SDK scheme: fb<APP_ID>://authorize. */
+export const FACEBOOK_NATIVE_REDIRECT = FACEBOOK_APP_ID ? `fb${FACEBOOK_APP_ID}://authorize` : '';

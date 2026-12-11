@@ -13,7 +13,7 @@ import {
   isErrorWithCode,
   statusCodes,
 } from '@react-native-google-signin/google-signin';
-import { GOOGLE_WEB_CLIENT_ID } from './config';
+import { GOOGLE_IOS_CLIENT_ID, GOOGLE_WEB_CLIENT_ID } from './config';
 import type { GoogleSignInResult } from './googleSignIn';
 
 let configured = false;
@@ -24,6 +24,8 @@ function configure() {
     // The Web client ID is the server client: it sets the token audience and
     // turns on `idToken` in the response.
     webClientId: GOOGLE_WEB_CLIENT_ID,
+    // iOS needs its own client: the native sheet refuses to open without it.
+    iosClientId: GOOGLE_IOS_CLIENT_ID || undefined,
     offlineAccess: false,
   });
   configured = true;
@@ -53,7 +55,11 @@ export async function signInWithGoogleNative(): Promise<GoogleSignInResult> {
     }
     return {
       status: 'failed',
-      message: error instanceof Error ? error.message : 'Google sign-in failed.',
+      // "NEED_NATIVE_MODULE" lets the login screen try the browser flow, which
+      // works in Expo Go and in any build without the Google native module.
+      message: /native module|not linked|RNGoogleSignin|MissingModule/i.test(String((error as Error)?.message ?? ''))
+        ? 'NEED_NATIVE_BROWSER'
+        : error instanceof Error ? error.message : 'Google sign-in failed.',
     };
   }
 }

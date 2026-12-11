@@ -11,19 +11,20 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { CameraCapture } from '@/components/create/CameraCapture';
+import { Thumb } from '@/components/MediaGrid';
 import { CreateHeader, PermissionScreen } from '@/components/create/ui';
 import { PrimaryButton, Sheet } from '@/components/profile/ui';
 import { useCreateStore, type CreateMedia } from '@/store/createStore';
 import { go, goBack } from '@/utils/navigation';
 
 type Stage = 'gallery' | 'photo' | 'video';
-type GalleryAsset = { id: string; uri: string; width: number; height: number };
+type GalleryAsset = { id: string; uri: string; width: number; height: number; type: 'image' | 'video'; duration?: number };
 
 export default function CreateSelectScreen() {
   const theme = useTheme();
@@ -33,6 +34,9 @@ export default function CreateSelectScreen() {
 
   const [stage, setStage] = useState<Stage>('gallery');
   const [assets, setAssets] = useState<GalleryAsset[]>([]);
+  const cursor = useRef<string | null>(null);
+  const requestId = useRef(0);
+  const loadingMore = useRef(false);
   const [albums, setAlbums] = useState<{ id: string; title: string }[]>([]);
   const [albumId, setAlbumId] = useState<string | null>(null);
   const [albumSheet, setAlbumSheet] = useState(false);
@@ -43,18 +47,33 @@ export default function CreateSelectScreen() {
   const [error, setError] = useState('');
 
   const loadAssets = useCallback(
-    async (album?: string | null) => {
-      if (Platform.OS === 'web') return;
+    async (album?: string | null, more = false) => {
+      if (Platform.OS === 'web' || (more && (!cursor.current || loadingMore.current))) return;
+      const request = more ? requestId.current : ++requestId.current;
+      const after = more ? cursor.current : null;
+      if (more) loadingMore.current = true;
+      else cursor.current = null;
       try {
         const page = await MediaLibrary.getAssetsAsync({
           first: 120,
-          mediaType: ['photo'],
-          sortBy: ['creationTime'],
+          mediaType: ['photo', 'video'],
+          sortBy: [[Platform.OS === 'android' ? MediaLibrary.SortBy.default : MediaLibrary.SortBy.creationTime, false]],
+          ...(after ? { after } : {}),
           ...(album ? { album } : {}),
         });
-        setAssets(page.assets.map((asset) => ({ id: asset.id, uri: asset.uri, width: asset.width, height: asset.height })));
+        if (request !== requestId.current) return;
+        cursor.current = page.hasNextPage ? page.endCursor : null;
+        const next: GalleryAsset[] = page.assets.map((asset) => ({ id: asset.id, uri: asset.uri, width: asset.width, height: asset.height, type: asset.mediaType === 'video' ? 'video' : 'image', duration: asset.duration }));
+        setAssets((current) => {
+          if (!more) return next;
+          const ids = new Set(current.map((asset) => asset.id));
+          return [...current, ...next.filter((asset) => !ids.has(asset.id))];
+        });
+        setError('');
       } catch {
-        setError('Could not read the photo library.');
+        if (request === requestId.current) setError('Could not read the photo and video library.');
+      } finally {
+        if (more) loadingMore.current = false;
       }
     },
     []
@@ -81,13 +100,20 @@ export default function CreateSelectScreen() {
   useFocusEffect(
     useCallback(() => {
       setCaptured(null);
-    }, [])
+      if (permission?.granted) void loadAssets(albumId);
+    }, [albumId, loadAssets, permission?.granted])
   );
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !permission?.granted) return;
+    const subscription = MediaLibrary.addListener(() => { void loadAssets(albumId); });
+    return () => subscription.remove();
+  }, [albumId, loadAssets, permission?.granted]);
 
   const pickFromSystem = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsMultipleSelection: true,
+      mediaTypes: ['images', 'videos'],
+      allowsMultipleSelection: multi,
       selectionLimit: multi ? 10 : 1,
       quality: 0.85,
     });
@@ -97,6 +123,8 @@ export default function CreateSelectScreen() {
       uri: asset.uri,
       width: asset.width,
       height: asset.height,
+      type: asset.type === 'video' ? 'video' as const : 'image' as const,
+      duration: asset.duration != null ? asset.duration / 1000 : undefined,
     }));
     setSelected(multi ? picked.slice(0, 10) : picked.slice(0, 1));
   };
@@ -112,22 +140,19 @@ export default function CreateSelectScreen() {
   };
 
   const next = () => {
-    const chosen = selected.length
-      ? selected
-      : captured
-        ? [captured]
-        : [];
+    const chosen = captured ? [captured] : selected;
     if (!chosen.length) {
-      setError('Select at least one photo.');
+      setError('Select at least one photo or video.');
       return;
     }
     setKind('post');
     setMedia(
       chosen.map((item) => ({
         uri: item.uri,
-        type: 'image' as const,
+        type: item.type,
         width: item.width,
         height: item.height,
+        ...('duration' in item ? { duration: item.duration } : {}),
       }))
     );
     go('/create/edit');
@@ -197,7 +222,7 @@ export default function CreateSelectScreen() {
         <View style={styles.webWrap}>
           <Ionicons name="images-outline" size={54} color={theme.textMuted} />
           <Text style={[styles.webText, { color: theme.textMuted }]}>{openSettingsMessage}</Text>
-          <PrimaryButton label="Choose photos" onPress={() => void pickFromSystem()} />
+          <PrimaryButton label="Choose photos or videos" onPress={() => void pickFromSystem()} />
           <View style={{ height: 8 }} />
           <PrimaryButton label="Open camera" variant="secondary" onPress={() => setStage('photo')} />
           {selected.length ? (
@@ -264,10 +289,12 @@ export default function CreateSelectScreen() {
       <View style={{ width, height: width * 0.72, backgroundColor: '#000000' }}>
         {selected[0] ? (
           <Pressable
-            onPress={() => go('/create/edit')}
+            onPress={next}
             accessibilityRole="button"
             accessibilityLabel="Open crop and zoom editor">
-            <Image source={{ uri: selected[0].uri }} style={{ width, height: width * 0.72 }} resizeMode="cover" />
+            <View style={{ width, height: width * 0.72 }}>
+              <Thumb asset={{ ...selected[0], duration: selected[0].duration ?? 0 }} />
+            </View>
           </Pressable>
         ) : (
           <View style={styles.previewEmpty}>
@@ -303,6 +330,8 @@ export default function CreateSelectScreen() {
         data={assets}
         keyExtractor={(item) => item.id}
         numColumns={4}
+        onEndReached={() => void loadAssets(albumId, true)}
+        onEndReachedThreshold={0.5}
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 90 }}
         renderItem={({ item }) => {
@@ -313,7 +342,10 @@ export default function CreateSelectScreen() {
               style={{ width: tile, height: tile, padding: 1 }}
               accessibilityRole="button"
               accessibilityLabel={order >= 0 ? `Selected photo ${order + 1}` : 'Photo'}>
-              <Image source={{ uri: item.uri }} style={styles.tile} />
+              <View style={styles.tile}>
+                <Thumb asset={{ ...item, duration: item.duration ?? 0 }} />
+                {item.type === 'video' ? <View style={styles.orderBadge}><Ionicons name="play" size={14} color="#FFFFFF" /></View> : null}
+              </View>
               {order >= 0 ? (
                 <View style={[styles.orderBadge, { backgroundColor: theme.accent }]}>
                   <Text style={styles.orderText}>{order + 1}</Text>
@@ -337,6 +369,7 @@ export default function CreateSelectScreen() {
       ) : null}
 
       <View style={[styles.bottomBar, { backgroundColor: theme.background, borderTopColor: theme.border }]}>
+        {permission?.accessPrivileges === 'limited' ? <Pressable onPress={() => void pickFromSystem()}><Text style={{ color: theme.accent }}>Choose more</Text></Pressable> : null}
         <Text style={{ color: theme.textMuted, fontSize: 12 }}>
           {multi ? `Select up to 10 · ${selected.length} selected` : '1 photo'}
         </Text>

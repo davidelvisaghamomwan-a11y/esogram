@@ -76,7 +76,8 @@ export default function DmInboxScreen() {
       organize.refreshMutes();
       // GET /api/threads: a chat that exists on the Worker shows up here.
       void useDmStore.getState().syncThreads();
-      return undefined;
+      const timer = setInterval(() => { void useDmStore.getState().syncThreads(); }, 10000);
+      return () => clearInterval(timer);
     }, [organize])
   );
 

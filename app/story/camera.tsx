@@ -28,6 +28,7 @@ import {
   Image,
   Linking,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -106,7 +107,7 @@ export default function StoryCameraScreen() {
         const page = await MediaLibrary.getAssetsAsync({
           first: 1,
           mediaType: 'photo',
-          sortBy: [MediaLibrary.SortBy.creationTime],
+          sortBy: [[Platform.OS === 'android' ? MediaLibrary.SortBy.default : MediaLibrary.SortBy.creationTime, false]],
         });
         if (alive) setGalleryUri(page.assets[0]?.uri ?? null);
       } catch {

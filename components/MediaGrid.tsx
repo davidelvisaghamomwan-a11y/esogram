@@ -31,6 +31,7 @@ type Props = {
   onLongPress?: (asset: PickerAsset) => void;
   onTooLong: (asset: PickerAsset) => void;
   onEmptyAction?: () => void;
+  onEndReached?: () => void;
   /** Shown under the last row (e.g. "Total: 45s / 90s"). */
   footer?: React.ReactNode;
   header?: React.ReactNode;
@@ -48,6 +49,7 @@ function MediaGrid({
   onLongPress,
   onTooLong,
   onEmptyAction,
+  onEndReached,
   footer,
   header,
 }: Props) {
@@ -63,6 +65,8 @@ function MediaGrid({
       numColumns={columns}
       style={styles.list}
       showsVerticalScrollIndicator={false}
+      onEndReached={onEndReached}
+      onEndReachedThreshold={0.5}
       contentContainerStyle={styles.content}
       ListHeaderComponent={header ? <>{header}</> : null}
       ListFooterComponent={footer ? <>{footer}</> : null}
@@ -133,7 +137,7 @@ function MediaGrid({
  * once with expo-video-thumbnails and cached by uri. On web the demo asset
  * already carries a thumbnail.
  */
-function Thumb({ asset }: { asset: PickerAsset }) {
+export function Thumb({ asset }: { asset: PickerAsset }) {
   const [uri, setUri] = useState(asset.thumbnail ?? (asset.type === 'image' ? asset.uri : ''));
   const [failed, setFailed] = useState(false);
 

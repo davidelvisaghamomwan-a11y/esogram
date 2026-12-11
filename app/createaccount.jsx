@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Pressable,
   ScrollView,
   Text,
@@ -16,12 +18,12 @@ import {
   Roboto_600SemiBold,
   useFonts,
 } from '@expo-google-fonts/roboto';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
-import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
+import { ApiError, checkUsernameAvailability, fetchSessionUser, isApiConfigured, refreshEmailVerified, sendVerificationEmail, signOut, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 
@@ -29,6 +31,7 @@ const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const Createaccount = () => {
+  const params = useLocalSearchParams();
   const theme = useTheme();
   const styles = makeStyles(theme);
   const { width, gutter } = useLayout();
@@ -45,12 +48,77 @@ const Createaccount = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [birthday, setBirthday] = useState('');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [focused, setFocused] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [facebookNote, setFacebookNote] = useState('');
   const [usernameStatus, setUsernameStatus] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
+  const [usernameAvailable, setUsernameAvailable] = useState(null);
+  const [verifyPending, setVerifyPending] = useState(params.verify === '1');
+  const [verifyNotice, setVerifyNotice] = useState('');
+
+  useEffect(() => {
+    const handle = username.trim().toLowerCase();
+    setUsernameAvailable(null);
+    setUsernameStatus('');
+    setCheckingUsername(false);
+    if (!USERNAME_PATTERN.test(handle) || !isApiConfigured) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      setCheckingUsername(true);
+      try {
+        const available = await checkUsernameAvailability(handle);
+        if (!active) return;
+        setUsernameAvailable(available);
+        setUsernameStatus(available ? 'Username is available' : 'That username is already taken');
+      } catch {
+        if (active) setUsernameStatus('Could not check username. It will be checked when you register.');
+      } finally {
+        if (active) setCheckingUsername(false);
+      }
+    }, 500);
+    return () => { active = false; clearTimeout(timer); };
+  }, [username]);
+
+  const passwordScore = [password.length >= 8, /[a-z]/.test(password) && /[A-Z]/.test(password), /\d/.test(password), /[^a-zA-Z0-9]/.test(password)].filter(Boolean).length;
+  const fieldStyle = (name) => [styles.field, { borderColor: focused === name ? theme.accent : theme.border }];
+
+  const checkVerification = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (!(await refreshEmailVerified())) {
+        setError('Verify your email first, then try again.');
+      } else if (await fetchSessionUser()) {
+        await useAccountDeleteStore.getState().reset();
+        router.replace('/home');
+      } else {
+        setError('Your email is verified. Sign in to finish setting up your profile.');
+      }
+    } catch {
+      setError('Could not check your email. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resendVerification = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await sendVerificationEmail();
+      setVerifyNotice('Verification email sent. Check your inbox and spam folder.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not send the email. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleCreate = async () => {
     if (busy) return;
@@ -60,10 +128,7 @@ const Createaccount = () => {
 
     // Offline preview: no Worker, so there is nothing to register against.
     if (!isApiConfigured) {
-      // A new account leaves the deleted/deactivated flow, so the root guard
-      // must stop sending this device back to /account/deleted.
-      await useAccountDeleteStore.getState().reset();
-      router.replace('/home');
+      setError(t.login.notConfigured);
       return;
     }
     if (!isFirebaseConfigured) {
@@ -87,12 +152,32 @@ const Createaccount = () => {
       setError(t.createAccount.weakPassword);
       return;
     }
+    if (usernameAvailable === false) {
+      setError('That username is already taken.');
+      return;
+    }
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthday.trim());
+    const date = match ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) : null;
+    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== birthday.trim()) {
+      setError('Enter a valid date of birth as YYYY-MM-DD.');
+      return;
+    }
+    const today = new Date();
+    const age = today.getUTCFullYear() - date.getUTCFullYear() - (today.getUTCMonth() < date.getUTCMonth() || (today.getUTCMonth() === date.getUTCMonth() && today.getUTCDate() < date.getUTCDate()) ? 1 : 0);
+    if (age < 13 || age > 120) {
+      setError('You must be at least 13 years old. Check your date of birth.');
+      return;
+    }
+    if (!acceptedTerms) {
+      setError('Please agree to the terms and privacy policy.');
+      return;
+    }
 
     setBusy(true);
     try {
-      await signUp(handle, password, displayName.trim(), address);
-      await useAccountDeleteStore.getState().reset();
-      router.replace('/home');
+      const result = await signUp(handle, password, displayName.trim(), address, birthday.trim());
+      setVerifyPending(true);
+      setVerifyNotice(result.verificationEmailSent ? 'Check your inbox and spam folder for a verification link.' : 'We could not send the verification email. Please resend it below.');
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError(
@@ -121,23 +206,29 @@ const Createaccount = () => {
     }
   };
 
-  const checkUsername = async (value) => {
-    const handle = value.trim().toLowerCase();
-    setUsernameStatus('');
-    if (!USERNAME_PATTERN.test(handle) || !isApiConfigured) return;
-    setCheckingUsername(true);
-    try {
-      const available = await checkUsernameAvailability(handle);
-      setUsernameStatus(available ? 'Username is available' : 'That username is already taken');
-    } catch {
-      setUsernameStatus('Could not check username. It will be checked when you register.');
-    } finally {
-      setCheckingUsername(false);
-    }
-  };
-
   if (!fontsLoaded && !fontError) {
     return null; // or a loading spinner
+  }
+
+  if (verifyPending) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
+        <View style={[styles.content, { paddingHorizontal: gutter }]}>
+          <Text style={styles.helper}>Verify your email before going to the feed. Open the link in your email, then come back here.</Text>
+          {verifyNotice ? <Text style={styles.helper}>{verifyNotice}</Text> : null}
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          <TouchableOpacity style={styles.primaryButton} onPress={checkVerification} disabled={busy}>
+            {busy ? <ActivityIndicator color={theme.onAccent} /> : <Text style={styles.primaryLabel}>I verified my email</Text>}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.footerTap} onPress={resendVerification} disabled={busy}>
+            <Text style={styles.footerLink}>Resend verification email</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.footerTap} onPress={async () => { await signOut(); router.replace('/'); }} disabled={busy}>
+            <Text style={styles.footerLink}>Sign in with another account</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
   }
 
   return (
@@ -172,13 +263,12 @@ const Createaccount = () => {
 
         <TouchableOpacity
           style={styles.facebookRow}
-          onPress={() => setFacebookNote(t.login.facebookSoon)}>
+          onPress={() => router.replace('/')}>
           <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
             <Text style={styles.facebookBadgeText}>f</Text>
           </View>
-          <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
+          <Text style={styles.facebookLabel}>Sign in with Google or Facebook</Text>
         </TouchableOpacity>
-        {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
 
         <View style={styles.orRow}>
           <View style={styles.orLine} />
@@ -194,7 +284,9 @@ const Createaccount = () => {
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
-          style={styles.field}
+          onFocus={() => setFocused('email')}
+          onBlur={() => setFocused('')}
+          style={fieldStyle('email')}
         />
         <TextInput
           placeholder="Full name (required)"
@@ -203,20 +295,25 @@ const Createaccount = () => {
           onChangeText={setDisplayName}
           autoCapitalize="words"
           autoCorrect={false}
-          style={styles.field}
+          maxLength={80}
+          onFocus={() => setFocused('name')}
+          onBlur={() => setFocused('')}
+          style={fieldStyle('name')}
         />
         <TextInput
           placeholder={t.createAccount.usernamePlaceholder}
           placeholderTextColor={theme.textMuted}
           value={username}
-          onChangeText={(value) => { setUsername(value); setUsernameStatus(''); }}
-          onEndEditing={() => checkUsername(username)}
+          onChangeText={setUsername}
+          maxLength={30}
+          onFocus={() => setFocused('username')}
+          onBlur={() => setFocused('')}
           autoCapitalize="none"
           autoCorrect={false}
-          style={styles.field}
+          style={fieldStyle('username')}
         />
-        {checkingUsername ? <Text style={styles.usernameStatus}>Checking username…</Text> : usernameStatus ? <Text style={styles.usernameStatus}>{usernameStatus}</Text> : null}
-        <View style={styles.passwordRow}>
+        {checkingUsername ? <Text style={styles.usernameStatus}>Checking username…</Text> : usernameStatus ? <Text style={[styles.usernameStatus, { color: usernameAvailable === true ? theme.closeFriend : usernameAvailable === false ? theme.danger : theme.textMuted }]}>{usernameStatus}</Text> : null}
+        <View style={[styles.passwordRow, { borderColor: focused === 'password' ? theme.accent : theme.border }]}>
           <TextInput
             placeholder={t.createAccount.passwordPlaceholder}
             placeholderTextColor={theme.textMuted}
@@ -225,6 +322,8 @@ const Createaccount = () => {
             secureTextEntry={!showPassword}
             autoCapitalize="none"
             autoCorrect={false}
+            onFocus={() => setFocused('password')}
+            onBlur={() => setFocused('')}
             style={styles.passwordInput}
           />
           <TouchableOpacity
@@ -237,12 +336,32 @@ const Createaccount = () => {
           </TouchableOpacity>
         </View>
 
-        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {password ? <View style={styles.strengthRow}><View style={[styles.strengthBar, { width: `${passwordScore * 25}%`, backgroundColor: passwordScore >= 3 ? theme.closeFriend : passwordScore === 2 ? theme.giftAccent : theme.danger }]} /><Text style={styles.usernameStatus}>{passwordScore >= 3 ? 'Strong password' : passwordScore === 2 ? 'Add numbers or symbols' : 'Use at least 8 characters'}</Text></View> : null}
+        <TextInput
+          placeholder="Date of birth (YYYY-MM-DD)"
+          placeholderTextColor={theme.textMuted}
+          value={birthday}
+          onChangeText={setBirthday}
+          maxLength={10}
+          onFocus={() => setFocused('birthday')}
+          onBlur={() => setFocused('')}
+          style={fieldStyle('birthday')}
+          accessibilityLabel="Date of birth, year month day"
+        />
+        <Pressable onPress={() => setAcceptedTerms((value) => !value)} style={styles.termsCheck} accessibilityRole="checkbox" accessibilityState={{ checked: acceptedTerms }}>
+          <Ionicons name={acceptedTerms ? 'checkbox' : 'square-outline'} size={22} color={acceptedTerms ? theme.accent : theme.textMuted} />
+          <Text style={styles.termsCheckText}>I agree to the Terms of Use and Privacy Policy.</Text>
+        </Pressable>
+        <View style={styles.legalLinks}>
+          <Pressable onPress={() => void Linking.openURL('https://esogram.app/terms').catch(() => setError('Could not open the terms.'))}><Text style={styles.footerLink}>Terms of Use</Text></Pressable>
+          <Pressable onPress={() => void Linking.openURL('https://esogram.app/privacy').catch(() => setError('Could not open the privacy policy.'))}><Text style={styles.footerLink}>Privacy Policy</Text></Pressable>
+        </View>
+        {error ? <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text> : null}
 
         <TouchableOpacity
-          style={[styles.primaryButton, busy && styles.primaryButtonBusy]}
+          style={[styles.primaryButton, (busy || !acceptedTerms) && styles.primaryButtonBusy]}
           onPress={handleCreate}
-          disabled={busy}>
+          disabled={busy || !acceptedTerms}>
           {busy ? (
             <ActivityIndicator color={theme.onAccent} />
           ) : (
@@ -353,10 +472,14 @@ const makeStyles = (theme) => ({
     fontWeight: '600',
   },
   field: {
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 12,
+    backgroundColor: theme.input,
     minHeight: TOUCH_TARGET,
-    paddingVertical: 14,
+    paddingHorizontal: 14,
+    marginTop: 12,
+    paddingVertical: 12,
     fontSize: 15,
     color: theme.text,
     fontFamily: 'Roboto_400Regular',
@@ -365,9 +488,18 @@ const makeStyles = (theme) => ({
   passwordRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: 12,
+    backgroundColor: theme.input,
+    marginTop: 12,
+    paddingHorizontal: 14,
   },
+  strengthRow: { marginTop: 6, gap: 4 },
+  strengthBar: { height: 4, borderRadius: 2 },
+  termsCheck: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH_TARGET, marginTop: 10 },
+  termsCheckText: { color: theme.textMuted, fontSize: 12, flex: 1 },
+  legalLinks: { flexDirection: 'row', gap: 20, marginLeft: 32 },
   passwordInput: {
     flex: 1,
     minHeight: TOUCH_TARGET,
@@ -395,7 +527,7 @@ const makeStyles = (theme) => ({
   },
   primaryButton: {
     backgroundColor: theme.accent,
-    borderRadius: 8,
+    borderRadius: 12,
     minHeight: TOUCH_TARGET,
     alignItems: 'center',
     justifyContent: 'center',

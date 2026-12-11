@@ -230,9 +230,9 @@ export default function StoryViewerScreen() {
     [linkSticker]
   );
 
-  const sendViaDm = (payload: { text?: string; kind?: 'text' | 'story' }) => {
+  const sendViaDm = async (payload: { text?: string; kind?: 'text' | 'story' }) => {
     const dm = useDmStore.getState();
-    const threadId = dm.ensureThreadWith(owner);
+    const threadId = await dm.ensureThreadWith(owner);
     if (!threadId) {
       flash('Could not open a chat');
       return;
@@ -248,7 +248,7 @@ export default function StoryViewerScreen() {
 
   const submitReply = () => {
     if (!story || !reply.trim() || settings.replies === 'off') return;
-    sendViaDm({ text: reply.trim(), kind: 'story' });
+    void sendViaDm({ text: reply.trim(), kind: 'story' });
     // POST /stories/:id/reply, in addition to the local DM row.
     void sendStoryReply(story.id, reply.trim());
     setReply('');
@@ -260,7 +260,7 @@ export default function StoryViewerScreen() {
     const nextLiked = !liked[story.id];
     toggleLike(story.id);
     if (nextLiked) {
-      sendViaDm({ text: '❤️', kind: 'story' });
+      void sendViaDm({ text: '❤️', kind: 'story' });
       flash('Liked');
     }
   };
@@ -790,9 +790,9 @@ export default function StoryViewerScreen() {
             .map((person) => (
               <Pressable
                 key={person.username}
-                onPress={() => {
+                onPress={async () => {
                   const dm = useDmStore.getState();
-                  const threadId = dm.ensureThreadWith(person.username);
+                  const threadId = await dm.ensureThreadWith(person.username);
                   if (threadId) {
                     dm.send(threadId, {
                       kind: 'story',

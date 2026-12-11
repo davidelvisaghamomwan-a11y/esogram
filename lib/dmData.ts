@@ -154,6 +154,8 @@ export type DmThread = {
   createdAt: string;
   /** Sorted by this, pinned first, in the inbox. */
   lastActivity: string;
+  /** Latest server message for inbox previews before the conversation is loaded. */
+  lastMessageText?: string;
   unread: number;
   pinned: boolean;
   /** When the pin was added. The Pinned section sorts on this, newest first. */

@@ -5,7 +5,7 @@
  * either hit the Worker (`EXPO_PUBLIC_API_URL`) or return the fixtures in
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
-import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
+import { feedPostFromRow, type FeedComment, type FeedPost, type FeedUser, type MediaSource, type PostRow } from './feed';
 import type { LiveGift } from '../store/liveUpgradeStore';
 import {
   createUserWithEmailAndPassword,
@@ -15,6 +15,7 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut as firebaseSignOut,
   updateProfile,
 } from 'firebase/auth';
@@ -181,7 +182,16 @@ function firebaseError(err: unknown): ApiError {
       return new ApiError('Could not reach Firebase', 503, code);
     case 'auth/operation-not-allowed':
     case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
-      return new ApiError('Email sign-in is off in the Firebase project', 503, code);
+      return new ApiError('This sign-in method is off in the Firebase project', 503, code);
+    case 'auth/account-exists-with-different-credential':
+      return new ApiError('That email already uses another sign-in method. Sign in that way first, then try again.', 409, code);
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return new ApiError('Sign-in was cancelled', 400, code);
+    case 'auth/popup-blocked':
+      return new ApiError('The browser blocked the sign-in window. Allow pop-ups and try again.', 400, code);
+    case 'auth/unauthorized-domain':
+      return new ApiError('This web address is not allowed in Firebase Authentication. Add it under Authorized domains.', 400, code);
     default:
       return new ApiError(
         (err as Error)?.message || 'Sign-in failed',
@@ -232,6 +242,31 @@ export async function signInWithFacebookAccessToken(
   try {
     const credential = FacebookAuthProvider.credential(accessToken);
     const result = await signInWithCredential(instance, credential);
+    try {
+      const data = await apiRequest<AuthResponse>('/api/me');
+      return { profile: mapProfile(data.user), displayName: result.user.displayName ?? '' };
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'profile_missing') {
+        return { profile: null, displayName: result.user.displayName ?? '' };
+      }
+      throw err;
+    }
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/**
+ * Facebook sign-in in a browser: Firebase holds the OAuth callback, so Meta
+ * never needs a custom app scheme. This is the supported web path.
+ */
+export async function signInWithFacebookPopup(): Promise<{ profile: UserProfile | null; displayName: string }> {
+  const instance = authInstance();
+  try {
+    const provider = new FacebookAuthProvider();
+    provider.addScope('email');
+    provider.addScope('public_profile');
+    const result = await signInWithPopup(instance, provider);
     try {
       const data = await apiRequest<AuthResponse>('/api/me');
       return { profile: mapProfile(data.user), displayName: result.user.displayName ?? '' };
@@ -322,8 +357,9 @@ export async function signUp(
   username: string,
   password: string,
   displayName: string,
-  email: string
-): Promise<UserProfile> {
+  email: string,
+  birthday?: string
+): Promise<{ profile: UserProfile; verificationEmailSent: boolean }> {
   const instance = authInstance();
   if (!displayName.trim()) throw new ApiError('Enter your full name', 400, 'missing_full_name');
   let credential;
@@ -334,19 +370,18 @@ export async function signUp(
   }
   try {
     await updateProfile(credential.user, { displayName: displayName.trim() });
-    // Old D1 accounts are linked by email, so a verified address is useful from
-    // the start. A failure here must not stop the sign-up itself.
-    await sendEmailVerification(credential.user).catch(() => {});
     const data = await apiRequest<AuthResponse>('/api/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ username, display_name: displayName ?? username }),
+      body: JSON.stringify({ username, display_name: displayName ?? username, ...(birthday ? { birthday } : {}) }),
     });
-    return mapProfile(data.user);
+    const verificationEmailSent = await sendEmailVerification(credential.user).then(() => true, () => false);
+    return { profile: mapProfile(data.user), verificationEmailSent };
   } catch (err) {
     // A retry after a lost response finds the row already there: that is success.
     if (err instanceof ApiError && err.code === 'already_registered') {
       const existing = await apiRequest<AuthResponse>('/api/me');
-      return mapProfile(existing.user);
+      const verificationEmailSent = await sendEmailVerification(credential.user).then(() => true, () => false);
+      return { profile: mapProfile(existing.user), verificationEmailSent };
     }
     // Free the email address when the Worker clearly refused (4xx, no row written),
     // except `email_taken`: that row belongs to an old account the user can still
@@ -419,8 +454,9 @@ export async function sendVerificationEmail(): Promise<void> {
 export async function refreshEmailVerified(): Promise<boolean> {
   const user = auth?.currentUser;
   if (!user) return false;
-  await user.reload().catch(() => {});
-  return isEmailVerified();
+  await user.reload();
+  if (user.emailVerified) await user.getIdToken(true);
+  return user.emailVerified;
 }
 
 /** Sends the Firebase reset email. Unknown addresses get the same answer. */
@@ -525,6 +561,7 @@ export type UserProfile = FeedUser & {
   followers: number;
   following: number;
   isFollowing: boolean;
+  isPrivate?: boolean;
   isMe: boolean;
   email?: string | null;
 };
@@ -533,6 +570,7 @@ export type UserProfile = FeedUser & {
 export type UserPostTile = {
   id: string;
   image: MediaSource;
+  post?: FeedPost;
 };
 
 type UserRow = {
@@ -546,6 +584,7 @@ type UserRow = {
   follower_count: number;
   following_count: number;
   is_following: number;
+  is_private?: number | boolean;
   is_me: number;
   email?: string | null;
   location?: string | null;
@@ -580,6 +619,7 @@ function mapProfile(row: UserRow): UserProfile {
     followers: Number(row.follower_count ?? 0),
     following: Number(row.following_count ?? 0),
     isFollowing: Boolean(row.is_following),
+    isPrivate: Boolean(row.is_private),
     isMe: Boolean(row.is_me),
     email: row.email ?? null,
     location: row.location ?? null,
@@ -598,8 +638,11 @@ export async function fetchProfile(username?: string): Promise<UserProfile> {
 export async function fetchUserPosts(username?: string): Promise<UserPostTile[]> {
   if (!isApiConfigured) return MOCK_USER_POSTS;
   const base = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
-  const rows = await apiRequest<PostTileRow[]>(`${base}/posts?limit=60`);
-  return (rows ?? []).map((row) => ({ id: row.id, image: mediaUrl(row.image_key) }));
+  const rows = await apiRequest<PostRow[]>(`${base}/posts?limit=60`);
+  return (rows ?? []).map((row) => {
+    const post = feedPostFromRow(row);
+    return { id: row.id, image: post.image ?? mediaUrl(row.image_key), post };
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -782,7 +825,7 @@ export async function createPost(
     };
   }
 
-  const result = await apiRequest<{
+  const result = await apiRequest<import('./feed').PostRow | {
     post?: import('./feed').PostRow | null;
     moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number };
   }>('/api/posts', {
@@ -799,9 +842,9 @@ export async function createPost(
   return {
     post: null,
     /** The row the Worker stored, so the caller can show it at once. */
-    row: result.post ?? null,
+    row: 'id' in result ? result : result.post ?? null,
     mocked: false,
-    moderation: result.moderation,
+    moderation: 'id' in result ? undefined : result.moderation,
   };
 }
 

@@ -43,6 +43,8 @@ import { VerifiedInfoSheet } from "@/components/verified/VerifiedInfoSheet";
 import { useAdStore } from "@/store/adStore";
 import { InterstitialHost } from "@/components/ads/InterstitialHost";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
+import { auth } from "@/lib/firebase";
+import { onIdTokenChanged } from "firebase/auth";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -515,6 +517,17 @@ function RootNavigator() {
    * device. The white cover hides the old screen until the replace finishes.
    */
   const pathname = usePathname();
+  const [emailBlocked, setEmailBlocked] = useState<boolean | null>(auth ? null : false);
+  useEffect(() => {
+    if (!auth) return;
+    return onIdTokenChanged(auth, (user) => {
+      setEmailBlocked(Boolean(user && user.providerData.some((provider) => provider.providerId === 'password') && !user.emailVerified));
+    });
+  }, []);
+  const inEmailFlow = pathname === '/' || pathname === '/login' || pathname === '/createaccount' || pathname === '/forgot-password';
+  useEffect(() => {
+    if (emailBlocked && !inEmailFlow) router.replace('/createaccount?verify=1' as Href);
+  }, [emailBlocked, inEmailFlow]);
   const suspendedInfo = useSuspendedStore((state) => state.suspendedInfo);
   const suspendedStatus = useSuspendedStore((state) => state.status);
   const suspendedPreview = useSuspendedStore((state) => state.preview);
@@ -715,7 +728,7 @@ function RootNavigator() {
       {/* One sheet for every blue tick in the app. */}
       <VerifiedInfoSheet />
       <RestrictedToast />
-      {((suspendedBlocked && !inSuspendedFlow) ||
+      {(((emailBlocked === null || emailBlocked) && !inEmailFlow) || (suspendedBlocked && !inSuspendedFlow) ||
         (deletionBlocked && !inAccountFlow && !suspendedBlocked)) ? (
         <View style={styles.guardCover}>
           <ActivityIndicator size="large" color="#0095F6" />

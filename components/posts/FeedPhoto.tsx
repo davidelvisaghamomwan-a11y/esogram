@@ -95,7 +95,7 @@ export function FeedPhoto({
 }
 
 const styles = StyleSheet.create({
-  wrap: { overflow: 'hidden', backgroundColor: '#EFEFEF' },
+  wrap: { flex: 1, overflow: 'hidden', backgroundColor: '#EFEFEF' },
   skeleton: { backgroundColor: '#DBDBDB' },
   error: {
     ...StyleSheet.absoluteFillObject,

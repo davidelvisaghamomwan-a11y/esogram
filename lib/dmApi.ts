@@ -50,15 +50,14 @@ export async function fetchThreadMessages(threadId: string): Promise<MessageRow[
 }
 
 /** Text only for now; media needs the upload route first. */
-export async function postThreadMessage(threadId: string, body: string): Promise<boolean> {
+export async function postThreadMessage(threadId: string, body: string): Promise<{ id: string; created_at: string } | null> {
   try {
-    await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
+    return await apiRequest<{ id: string; created_at: string }>(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
       body: JSON.stringify({ body }),
     });
-    return true;
   } catch {
-    return false;
+    return null;
   }
 }
 

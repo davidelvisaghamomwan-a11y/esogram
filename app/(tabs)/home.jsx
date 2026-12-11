@@ -21,7 +21,7 @@ import {
   Roboto_700Bold,
   useFonts,
 } from '@expo-google-fonts/roboto';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { followersOf, useProfileStore } from '@/store/profileStore';
@@ -117,6 +117,7 @@ const Home = () => {
   const [sponsoredAds, setSponsoredAds] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [feedError, setFeedError] = useState(false);
 
   // Home only renders when someone is signed in, so the token reaches the
   // account that should receive the pushes. A repeat call replaces the row.
@@ -216,25 +217,25 @@ const Home = () => {
   };
 
   const loadFirstPage = useCallback(async () => {
-    const [page, liveNow, adResult] = await Promise.all([
-      loadHomeFeed(null, PAGE_SIZE),
-      fetchLiveSessions().catch(() => []),
-      fetchDeliveredAds('FEED').catch(() => ({ ads: [] })),
-      // Tray and viewer read the store; the server rows merge into it, and the
-      // device rows stay when this call fails.
-      useStoryStore.getState().syncFromServer(),
-    ]);
-    setSponsoredAds(adResult.ads ?? []);
-    setPosts(page.posts);
-    setStories(page.stories);
-    setLiveSessions(liveNow);
-    setCursor(page.cursor);
-    setLoading(false);
+    void fetchLiveSessions().then(setLiveSessions).catch(() => {});
+    void fetchDeliveredAds('FEED').then((result) => setSponsoredAds(result.ads ?? [])).catch(() => {});
+    void useStoryStore.getState().syncFromServer().catch(() => {});
+    try {
+      const page = await loadHomeFeed(null, PAGE_SIZE);
+      setPosts(page.posts);
+      setStories(page.stories);
+      setCursor(page.cursor);
+      setFeedError(false);
+    } catch {
+      setFeedError(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  useEffect(() => {
-    loadFirstPage();
-  }, [loadFirstPage]);
+  useFocusEffect(useCallback(() => {
+    void loadFirstPage();
+  }, [loadFirstPage]));
 
   useEffect(() => {
     const ad=sponsoredAds[0];
@@ -279,11 +280,16 @@ const Home = () => {
   const handleLoadMore = useCallback(async () => {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
-    const page = await loadHomeFeed(cursor, PAGE_SIZE);
-    setPosts((current) => [...current, ...page.posts]);
-    setCursor(page.cursor);
-    setLoadingMore(false);
-  }, [cursor, loadingMore]);
+    try {
+      const page = await loadHomeFeed(cursor, PAGE_SIZE);
+      setPosts((current) => [...current, ...page.posts]);
+      setCursor(page.cursor);
+    } catch {
+      showNote('Could not load more posts. Please try again.');
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [cursor, loadingMore, showNote]);
 
   const handleToggleLike = useCallback(async (post) => {
     if (!guardRestrictedAction('like')) return;
@@ -452,15 +458,18 @@ const Home = () => {
   // accounts are filtered out first, as before.
   const feedPosts = useMemo(() => {
     const shown = posts.filter((post) => {
-      if (blockedUsers.includes(post.username)) return false;
-      if (mutedPosts.has(post.username)) return false;
-      if (goneAccounts[post.username]) return false;
-      if (publicStatuses[post.username]?.status === 'suspended') return false;
+      // Feed posts carry the handle on the author, not on the post itself.
+      const username = post.author?.username;
+      if (!username || hiddenPostIds.includes(post.id)) return false;
+      if (blockedUsers.includes(username)) return false;
+      if (mutedPosts.has(username)) return false;
+      if (goneAccounts[username]) return false;
+      if (publicStatuses[username]?.status === 'suspended') return false;
       if (feedView === 'following') {
-        return post.username === me || followingList.includes(post.username);
+        return username === me || followingList.includes(username);
       }
-      if (feedView === 'followers') return followerList.includes(post.username);
-      if (feedView === 'favorites') return favoriteAccounts.includes(post.username);
+      if (feedView === 'followers') return followerList.includes(username);
+      if (feedView === 'favorites') return favoriteAccounts.includes(username);
       return true;
     });
     if (feedView !== 'forYou') return shown;
@@ -474,6 +483,7 @@ const Home = () => {
     return mixed;
   }, [
     posts,
+    hiddenPostIds,
     blockedUsers,
     mutedPosts,
     goneAccounts,
@@ -659,7 +669,9 @@ const Home = () => {
               <PostSkeleton />
             </View>
           ) : (
-            <Text style={[styles.empty, { color: theme.textMuted }]}>{emptyText}</Text>
+            <Text style={[styles.empty, { color: theme.textMuted }]}>
+              {feedError ? 'Could not load posts. Pull down to try again.' : emptyText}
+            </Text>
           )
         }
         viewabilityConfig={viewabilityConfig}

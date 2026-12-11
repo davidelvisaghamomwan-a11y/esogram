@@ -14,11 +14,13 @@
  *   Advanced Settings -> /create/advanced-settings
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -33,16 +35,17 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateAudience } from '@/store/createStore';
 import { useTagStore } from '@/store/tagStore';
-import { createPost } from '@/lib/api';
+import { ApiError, createPost } from '@/lib/api';
 import { attachPostLocation } from '@/lib/locationApi';
 import { createPosterFrame, isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
 import { useFeedStore } from '@/store/feedStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
-import { CreateHeader, ProgressBar } from '@/components/create/ui';
+import { CreateHeader } from '@/components/create/ui';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { generatePostLink } from '@/utils/deepLink';
@@ -87,7 +90,6 @@ export default function CreateCaptionScreen() {
   const reelCover = useCreateStore((state) => state.reelCover);
   const shareTo = useCreateStore((state) => state.shareTo);
   const audience = useCreateStore((state) => state.audience);
-  const progress = useCreateStore((state) => state.progress);
   const setCaption = useCreateStore((state) => state.setCaption);
   const setShareTo = useCreateStore((state) => state.setShareTo);
   const setAudience = useCreateStore((state) => state.setAudience);
@@ -100,6 +102,7 @@ export default function CreateCaptionScreen() {
   const [audienceSheet, setAudienceSheet] = useState(false);
   const [reminderSheet, setReminderSheet] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [shareStage, setShareStage] = useState('');
   const inputRef = useRef<TextInput>(null);
 
   const flow = typeof params.kind === 'string' ? params.kind : kind;
@@ -148,17 +151,9 @@ export default function CreateCaptionScreen() {
       return;
     }
     setPublishing(true);
-    setProgress(3);
-    // POST /posts would report upload progress here.
-    const ticker = setInterval(() => {
-      const current = useCreateStore.getState().progress;
-      setProgress(Math.min(92, current + 8));
-    }, 130);
+    setShareStage('Preparing your post…');
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-      clearInterval(ticker);
-      setProgress(100);
 
       if (isReel) {
         // The cover chosen in the reel editor becomes the still the grid shows.
@@ -191,24 +186,25 @@ export default function CreateCaptionScreen() {
       let imageUrl = asset.uri;
       let createdRow: PostRow | null = null;
       if (isUploadApiConfigured) {
+        const isQuickTime = asset.type === 'video' &&
+          (/\.mov(?:[?#]|$)/i.test(asset.uri) || (Platform.OS === 'ios' && !/\.mp4(?:[?#]|$)/i.test(asset.uri)));
         const picked = {
           uri: asset.uri,
           kind: asset.type,
-          fileName: `post-${Date.now()}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
-          mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
+          fileName: `post-${Date.now()}.${asset.type === 'video' ? (isQuickTime ? 'mov' : 'mp4') : 'jpg'}`,
+          mimeType: asset.type === 'video' ? (isQuickTime ? 'video/quicktime' : 'video/mp4') : 'image/jpeg',
           width: asset.width,
           height: asset.height,
           fileSize: null,
-          durationMs: asset.duration ?? null,
+          durationMs: asset.duration != null ? asset.duration * 1000 : null,
         };
+        const frame = asset.type === 'video' ? await createPosterFrame(picked) : null;
+        if (asset.type === 'video' && !frame) throw new Error('Could not create a preview for this video. Try another video.');
+        setShareStage(asset.type === 'video' ? 'Uploading video…' : 'Uploading photo…');
         const uploaded = await uploadMedia(picked);
         imageUrl = uploaded.url;
-        let posterKey: string | null = null;
-        if (asset.type === 'video') {
-          const frame = await createPosterFrame(picked);
-          if (!frame) throw new Error('No poster frame');
-          posterKey = (await uploadMedia(frame)).key;
-        }
+        const posterKey = frame ? (await uploadMedia(frame)).key : null;
+        setShareStage('Sharing your post…');
         const { moderation, row } = await createPost({
           imageKey: uploaded.key,
           mediaUrl: uploaded.url,
@@ -235,9 +231,12 @@ export default function CreateCaptionScreen() {
       // and media URL the Worker returned, so a photo or video is not missing
       // until the next refresh.
       if (createdRow) {
-        useFeedStore.getState().prependPost(feedPostFromRow(createdRow));
+        const createdPost = feedPostFromRow(createdRow);
+        useFeedStore.getState().prependPost(createdPost);
+        if (asset.type === 'video') useFeedVideoStore.getState().rememberPost(createdPost);
       }
       const id = addPost(imageUrl, caption, {
+        id: createdRow?.id,
         locationId: location?.id,
         locationName: location?.name,
         tagged: tags.map((tag) => tag.username),
@@ -252,22 +251,27 @@ export default function CreateCaptionScreen() {
       if (location) void attachPostLocation(id, location.id).catch(() => {});
       clearCreate();
       show('Your post has been shared');
-      // Open the new post, so the user sees it as other people will.
-      goReplace(`/post/${id}`);
+      // Remove the create screens so Back from the profile returns to the feed.
+      if (router.canDismiss()) router.dismissAll();
+      router.navigate('/home');
+      go(`/profile/${encodeURIComponent(me)}?tab=posts`);
 
       const targets = [shareTo.whatsapp && 'WhatsApp'].filter(Boolean);
       if (targets.length) {
         await Share.share({ message: `${caption}\n${generatePostLink(id)}` }).catch(() => {});
       }
-    } catch {
-      clearInterval(ticker);
+    } catch (error) {
       setProgress(0);
       saveDraft();
-      Alert.alert('Failed to share', 'Your changes were saved to Drafts.', [
+      const reason = error instanceof ApiError || (error instanceof Error && error.message.startsWith('Could not create a preview'))
+        ? error.message
+        : 'Check your connection and try again.';
+      Alert.alert('Failed to share', `${reason}\n\nYour changes were saved to Drafts.`, [
         { text: 'OK' },
         { text: 'Open drafts', onPress: () => go('/create/drafts') },
       ]);
     } finally {
+      setShareStage('');
       setPublishing(false);
     }
   };
@@ -290,7 +294,12 @@ export default function CreateCaptionScreen() {
           </Pressable>
         }
       />
-      <ProgressBar value={progress} />
+      {publishing ? (
+        <View accessibilityRole="progressbar" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: gutter }}>
+          <ActivityIndicator color={theme.accent} />
+          <Text style={{ color: theme.textMuted }}>{shareStage}</Text>
+        </View>
+      ) : null}
 
       <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
         <View style={styles.topRow}>

@@ -1043,12 +1043,12 @@ function normaliseEmail(value) {
  * same row is written again with an empty value for that column. Any other
  * error (a taken username or email) passes straight through.
  */
-async function insertUser(env, uid, username, email, displayName) {
-  const values = [uid, uid, username, email, displayName, ''];
+async function insertUser(env, uid, username, email, displayName, birthday = null) {
+  const values = [uid, uid, username, email, displayName, '', birthday];
   try {
     await run(
       env,
-      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, created_at) VALUES (?,?,?,?,?,?,?)',
+      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, birthday, created_at) VALUES (?,?,?,?,?,?,?,?)',
       ...values,
       now()
     );
@@ -1056,7 +1056,7 @@ async function insertUser(env, uid, username, email, displayName) {
     if (!String(err?.message ?? '').includes('password_hash')) throw err;
     await run(
       env,
-      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      'INSERT INTO users (id, firebase_uid, username, email, display_name, bio, birthday, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
       ...values,
       '',
       now()
@@ -1096,6 +1096,17 @@ async function register(request, env) {
     throw new HttpError(400, 'missing_full_name', 'Enter your full name (up to 80 characters)');
   }
   const email = normaliseEmail(claims.email);
+  const birthday = body.birthday == null ? null : String(body.birthday).trim();
+  if (birthday !== null) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthday);
+    const date = match ? new Date(`${birthday}T00:00:00.000Z`) : null;
+    if (!date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== birthday) {
+      throw new HttpError(400, 'invalid_birthday', 'Enter a valid date of birth');
+    }
+    const today = new Date();
+    const age = today.getUTCFullYear() - date.getUTCFullYear() - (today.getUTCMonth() < date.getUTCMonth() || (today.getUTCMonth() === date.getUTCMonth() && today.getUTCDate() < date.getUTCDate()) ? 1 : 0);
+    if (age < 13 || age > 120) throw new HttpError(400, 'invalid_age', 'You must be at least 13 years old');
+  }
 
   const uid = String(claims.sub);
   const mine = await one(
@@ -1118,7 +1129,7 @@ async function register(request, env) {
   }
 
   try {
-    await insertUser(env, uid, username, email, displayName);
+    await insertUser(env, uid, username, email, displayName, birthday);
   } catch (err) {
     // The unique expression index is the final authority under concurrent
     // registrations; translate its conflict into a useful 409 response.
@@ -2664,13 +2675,35 @@ async function serveMedia(request, env, params) {
        WHERE m.media_key = ? AND tm.user_id = ? LIMIT 1`, key, viewer.id);
     if (!allowed) return new Response('Not found', { status: 404, headers: CORS });
   }
-  const object = await env.FILES.get(key);
+  let object;
+  try {
+    object = await env.FILES.get(key, {
+      range: request.headers.has('if-range') ? undefined : request.headers,
+    });
+  } catch (error) {
+    if (!(error instanceof Error) || !error.message.endsWith('(10039)')) throw error;
+    const info = await env.FILES.head(key);
+    if (!info) return new Response('Not found', { status: 404, headers: CORS });
+    return new Response(null, {
+      status: 416,
+      headers: { ...CORS, 'accept-ranges': 'bytes', 'content-range': `bytes */${info.size}` },
+    });
+  }
   if (!object) return new Response('Not found', { status: 404, headers: CORS });
   const headers = new Headers(CORS);
   object.writeHttpMetadata(headers);
   headers.set('etag', object.httpEtag);
+  headers.set('accept-ranges', 'bytes');
   headers.set('x-content-type-options', 'nosniff');
   headers.set('cache-control', kind === 'avatar' ? 'public, max-age=86400' : 'private, no-store');
+  const range = object.range;
+  if (range && typeof range.offset === 'number' && typeof range.length === 'number' &&
+      range.length > 0 && range.length < object.size) {
+    headers.set('content-range', `bytes ${range.offset}-${range.offset + range.length - 1}/${object.size}`);
+    headers.set('content-length', String(range.length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set('content-length', String(object.size));
   return new Response(object.body, { headers });
 }
 

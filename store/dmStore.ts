@@ -29,7 +29,8 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
-import { fetchThreadMessages, fetchThreads, postThreadMessage } from '@/lib/dmApi';
+import { fetchThreadMessages, fetchThreads, openThread, postThreadMessage } from '@/lib/dmApi';
+import { fetchProfile, isApiConfigured } from '@/lib/api';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export type OutgoingMessage = {
@@ -91,7 +92,7 @@ export type DmState = {
   togglePinMessage: (threadId: string, messageId: string) => void;
   forward: (messageId: string, fromThreadId: string, toThreadIds: string[]) => void;
 
-  ensureThreadWith: (username: string) => string | null;
+  ensureThreadWith: (username: string) => Promise<string | null>;
   createGroup: (title: string, members: string[], avatar?: string) => string;
   renameGroup: (threadId: string, title: string) => void;
   setGroupAvatar: (threadId: string, avatar: string) => void;
@@ -197,7 +198,9 @@ export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThre
     lastMessage,
     other,
     name: thread.nickname || thread.title || other || 'Conversation',
-    preview: thread.request && !lastMessage ? 'Message request' : preview,
+    preview: thread.lastMessageText && (!lastMessage || thread.lastActivity > lastMessage.createdAt)
+      ? thread.lastMessageText
+      : thread.request && !lastMessage ? 'Message request' : preview,
     online: Boolean(other && useDmStore.getState().onlineUsers.includes(other)),
   };
 }
@@ -217,14 +220,6 @@ function findDirect(threads: DmThread[], handle: string, username: string): DmTh
  * True when `username` does not follow the signed-in account. Instagram puts
  * those conversations in Message requests instead of the inbox.
  */
-function isUnknownSender(username: string): boolean {
-  const profile = useProfileStore.getState();
-  return !(profile.following[username] ?? []).includes(profile.me);
-}
-
-/** Demo transport: delivered at once, seen a moment later, when no socket is set. */
-const HAS_SOCKET = Boolean(process.env.EXPO_PUBLIC_DM_SOCKET_URL);
-
 export const useDmStore = create<DmState>()((set, get) => ({
   ...initialState(),
 
@@ -242,7 +237,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
         const at = row.last_message_at ?? row.created_at;
         const index = threads.findIndex((item) => item.id === row.id);
         if (index >= 0) {
-          threads[index] = { ...threads[index], lastActivity: at };
+          if (at >= threads[index].lastActivity) threads[index] = { ...threads[index], lastActivity: at, lastMessageText: row.last_message ?? undefined };
           continue;
         }
         threads.push({
@@ -251,6 +246,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
           members: [handle, peer],
           createdAt: row.created_at,
           lastActivity: at,
+          lastMessageText: row.last_message ?? undefined,
           unread: 0,
           pinned: false,
           muted: false,
@@ -266,12 +262,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
   },
 
   loadMessages: async (threadId) => {
+    const startedAt = nowIso();
     const rows = await fetchThreadMessages(threadId);
     if (!rows) return;
     set((state) => {
       // A message that is still on its way here must not be dropped.
+      const remoteIds = new Set(rows.map((row) => row.id));
       const pending = (state.messages[threadId] ?? []).filter(
-        (item) => item.status === 'sending' || item.status === 'failed'
+        (item) => !remoteIds.has(item.id) && (item.status === 'sending' || item.status === 'failed' || item.createdAt >= startedAt)
       );
       const remote: DmMessage[] = rows.map((row) => ({
         id: row.id,
@@ -284,7 +282,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
         status: 'sent',
         createdAt: row.created_at,
       }));
-      return { messages: { ...state.messages, [threadId]: [...remote, ...pending] } };
+      return { messages: { ...state.messages, [threadId]: [...remote, ...pending].sort((a, b) => a.createdAt.localeCompare(b.createdAt)) } };
     });
   },
 
@@ -319,29 +317,17 @@ export const useDmStore = create<DmState>()((set, get) => ({
     set((state) => ({
       messages: { ...state.messages, [threadId]: [...(state.messages[threadId] ?? []), message] },
       threads: state.threads.map((item) =>
-        item.id === threadId ? { ...item, lastActivity: message.createdAt, unread: 0 } : item
+        item.id === threadId ? { ...item, lastActivity: message.createdAt, lastMessageText: undefined, unread: 0 } : item
       ),
       drafts: { ...state.drafts, [threadId]: '' },
     }));
 
-    // The socket ack replaces these timers when a server is configured.
-    const timer = (ms: number, status: DmMessage['status']) =>
-      setTimeout(() => {
-        set((state) => ({
-          messages: {
-            ...state.messages,
-            [threadId]: (state.messages[threadId] ?? []).map((item) =>
-              item.id === id && item.status !== 'failed' ? { ...item, status } : item
-            ),
-          },
-        }));
-      }, ms);
-    const settle = (status: DmMessage['status']) =>
+    const settle = (status: DmMessage['status'], remote?: { id: string; created_at: string }) =>
       set((state) => ({
         messages: {
           ...state.messages,
           [threadId]: (state.messages[threadId] ?? []).map((item) =>
-            item.id === id ? { ...item, status } : item
+            item.id === id ? { ...item, status, ...(remote ? { id: remote.id, createdAt: remote.created_at } : {}) } : item
           ),
         },
       }));
@@ -349,14 +335,9 @@ export const useDmStore = create<DmState>()((set, get) => ({
     // Text goes to the Worker. A rejected message says so and stays on the
     // device, so the screen can offer Retry.
     if (message.text) {
-      void postThreadMessage(threadId, message.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+      void postThreadMessage(threadId, message.text).then((result) => settle(result ? 'sent' : 'failed', result ?? undefined));
     } else {
-      timer(400, 'sent');
-      timer(1000, 'delivered');
-    }
-    if (!HAS_SOCKET && thread.kind === 'direct') {
-      // Demo only: the other person "reads" the message a moment later.
-      timer(2800, 'seen');
+      settle('failed');
     }
     return id;
   },
@@ -442,23 +423,21 @@ export const useDmStore = create<DmState>()((set, get) => ({
         ),
       },
     }));
-    const settle = (status: DmMessage['status']) =>
+    const settle = (status: DmMessage['status'], remote?: { id: string; created_at: string }) =>
       set((state) => ({
         messages: {
           ...state.messages,
           [threadId]: (state.messages[threadId] ?? []).map((item) =>
-            item.id === messageId ? { ...item, status } : item
+            item.id === messageId ? { ...item, status, ...(remote ? { id: remote.id, createdAt: remote.created_at } : {}) } : item
           ),
         },
       }));
     // A retry sends the same text again; the answer decides the bubble state.
     if (target.text) {
-      void postThreadMessage(threadId, target.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+      void postThreadMessage(threadId, target.text).then((result) => settle(result ? 'sent' : 'failed', result ?? undefined));
       return;
     }
-    const timer = (ms: number, status: DmMessage['status']) => setTimeout(() => settle(status), ms);
-    timer(400, 'sent');
-    timer(1000, 'delivered');
+    settle('failed');
   },
 
   markRead: (threadId) =>
@@ -629,14 +608,26 @@ export const useDmStore = create<DmState>()((set, get) => ({
     }
   },
 
-  ensureThreadWith: (username) => {
+  ensureThreadWith: async (username) => {
     const handle = me();
-    if (!username || username === handle) return null;
+    if (!handle || !username || username === handle) return null;
     const profile = useProfileStore.getState();
-    if (!profile.users[username] || profile.blocked.includes(username)) return null;
-    const existing = findDirect(get().threads, handle, username);
+    if (profile.blocked.includes(username)) return null;
+    let peer = profile.users[username];
+    if (!peer && isApiConfigured) {
+      try {
+        const remote = await fetchProfile(username);
+        useProfileStore.getState().setViewedProfile(remote);
+        peer = useProfileStore.getState().users[username];
+      } catch { return null; }
+    }
+    if (!peer) return null;
+    const existing = findDirect(get().threads.filter((thread) => !thread.id.startsWith('dm-')), handle, username);
     if (existing) return existing.id;
-    const id = `dm-${username}-${Date.now()}`;
+    const id = await openThread(peer.id);
+    if (!id || me() !== handle) return null;
+    const already = get().threads.find((thread) => thread.id === id);
+    if (already) return id;
     const thread: DmThread = {
       id,
       kind: 'direct',
@@ -647,7 +638,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       pinned: false,
       muted: false,
       archived: false,
-      request: isUnknownSender(username),
+      request: false,
       hiddenRequest: false,
       blocked: false,
       theme: 'default',

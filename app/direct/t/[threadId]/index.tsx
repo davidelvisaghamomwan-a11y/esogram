@@ -237,7 +237,8 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
       setActiveThread(threadId);
       // GET /api/threads/:id/messages: the Worker's rows replace the cache.
       void loadMessages(threadId);
-      return () => setActiveThread(null);
+      const timer = setInterval(() => { void loadMessages(threadId); }, 5000);
+      return () => { clearInterval(timer); setActiveThread(null); };
     }, [threadId, setActiveThread, loadMessages])
   );
 

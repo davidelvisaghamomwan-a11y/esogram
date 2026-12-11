@@ -210,6 +210,7 @@ lock is drawn from `GET /users/:username`.
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`) |
 | POST | `/api/posts` | body `{ image_key, poster_key, media_type, caption, tags }` → `PostRow`. A `video` post must also send `poster_key` (400 `missing_poster`). Limits: video 60 MB, image 8 MB. |
+| GET | `/media/:key` | Returns authorized media. Supports byte-range requests for video playback (`206` with `Content-Range`, or `416` for an invalid range). |
 | DELETE | `/api/posts/:id` | author only (403 `forbidden` for anyone else). Hides the post, deletes its photo/video and poster objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
 | DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
 
@@ -255,11 +256,12 @@ Metrics are derived from existing D1 tables and scoped to the signed-in creator.
 are activity metrics, not withdrawable cash. Subscription billing and payouts remain disabled
 until Stripe Connect onboarding and payout configuration are completed.
 
-### Direct messages (not built yet)
+### Direct messages (text chat wired to Worker)
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/threads` | thread list with last message + members |
+| POST | `/api/threads` | body `{ user_id }`; creates or reuses a direct thread |
 | GET | `/api/threads/:id/messages?cursor=` | message page |
 | POST | `/api/threads/:id/messages` | body `{ body, media_key? }` |
 | POST | `/api/threads/:id/poll` | body `{ question, options, duration, allowMultiple }`; returns the poll |
@@ -382,7 +384,7 @@ the Worker, and the `sessions` table is no longer used.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/auth/register` | `Authorization: Bearer <idToken>`, body `{ username, display_name? }` → `{ user }`; writes `users.id = users.firebase_uid = token.sub`, `email = token.email`, `password_hash = ''`; username `[a-z0-9._]{3,30}` unique, email unique; 409 `username_taken` or `email_taken`; idempotent, so a repeat call for the same uid returns 200 with the row it already made |
+| POST | `/api/auth/register` | `Authorization: Bearer <idToken>`, body `{ username, display_name, birthday? }` → `{ user }`; `birthday` is `YYYY-MM-DD` and, when supplied, must indicate an age from 13 to 120; writes `users.id = users.firebase_uid = token.sub`, `email = token.email`, `password_hash = ''`; username `[a-z0-9._]{3,30}` unique, email unique; 409 `username_taken` or `email_taken`; idempotent, so a repeat call for the same uid returns 200 with the row it already made |
 | POST | `/api/auth/link` | attaches an old D1 row to the caller's Firebase account by matching its email; see "Old accounts" below |
 
 - Client: `lib/firebase.ts` starts the SDK (`firebase/app` + `firebase/auth`, AsyncStorage
@@ -411,9 +413,24 @@ the Worker, and the `sessions` table is no longer used.
 | `EXPO_PUBLIC_FIREBASE_APP_ID` | web app id |
 | `EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | optional |
 | `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` | optional |
+| `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | Google OAuth Web client id: required by the phone sheet and the browser flow |
+| `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` | Google OAuth Android client id for package `com.esogram.app` |
+| `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` | Google OAuth iOS client id; the reversed id is also the redirect scheme |
+| `EXPO_PUBLIC_FACEBOOK_APP_ID` | Meta Facebook Login app id |
 
 These values are public: a Firebase web config is bundled into every client. Without the
 first four the app builds, and the sign-in screens say sign-in is not set up.
+
+**Google sign-in needs, in Firebase → Authentication → Sign-in method:** the Google provider
+on, with the Web client id; then the Android client (package + release SHA-1) in Google Cloud.
+iPhone needs its own iOS client id, otherwise the sheet cannot open.
+
+**Facebook sign-in needs:** the Facebook provider on in Firebase, with the app id and secret.
+In the Meta app → Facebook Login → Settings → Valid OAuth redirect URIs, add
+`https://<project>.firebaseapp.com/__/auth/handler` (the browser flow). The phone asks Meta for
+`fb<APP_ID>://authorize`, which Meta only accepts from its own native SDK, so a phone build
+needs `react-native-fbsdk-next` and a development build before Facebook works on the device.
+The browser adds the page origin to Firebase → Authentication → Settings → Authorized domains.
 
 ### Password reset (built — `app/forgot-password.jsx`)
 
@@ -608,7 +625,10 @@ Before the first real push, these are still needed:
    added to the app config — these are per-app credentials I cannot create.
 2. Google sign-in: switch the provider on in Firebase, then call `signInWithPopup` (web) or
    the Google provider from `expo-auth-session`. The Worker already accepts the resulting
-   Firebase ID token, so no extra endpoint is needed.
+   Firebase ID token, so no extra endpoint is needed. The app uses the native Google sheet on
+   Android and falls back to the browser flow when that module is missing.
+3. Facebook sign-in: the browser path completes inside Firebase (`signInWithPopup`), so Meta
+   only needs the Firebase handler address. The phone path needs the Facebook native SDK.
 3. FCM: `google-services.json` for package `com.esogram.app`, and the Worker secret
    `FCM_SERVICE_ACCOUNT_JSON` (the private key file from Firebase → Project settings →
    Service accounts). Health reports the secret as `fcm_service_account`.

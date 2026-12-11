@@ -19,13 +19,12 @@
  *   POST /api/posts/:id/save     { saved: boolean }
  *   POST /api/posts/:id/comments { body: string } -> created comment row
  *
- * Without an API base URL (or when the Worker is unreachable) the screen falls
- * back to the bundled sample feed, so the home page keeps working offline.
+ * When the Worker cannot be reached, the caller can show a retry message.
  */
 
 import { API_BASE_URL as API_BASE, isApiConfigured as isFeedApiConfigured } from './config';
-import { loadSession } from './session';
-import { getMediaAuthHeaders, setMediaAuthToken } from './media-auth';
+import { apiRequest } from './api';
+import { getMediaAuthHeaders } from './media-auth';
 
 export { isFeedApiConfigured };
 
@@ -227,7 +226,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       avatar: mediaUrl(row.avatar_key),
     },
     media: [{ id: `${row.id}-media-0`, type, url, thumbnail: poster }],
-    image: url,
+    image: type === 'video' ? poster ?? url : url,
     caption: row.caption ?? '',
     tags: splitTags(row.tags),
     createdAt: row.created_at,
@@ -259,28 +258,7 @@ function mapStory(row: StoryRow): FeedStory {
 /* -------------------------------------------------------------------------- */
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
-  try {
-    const token = await loadSession();
-    setMediaAuthToken(token);
-    const response = await fetch(`${API_BASE}${path}`, {
-      ...init,
-      signal: controller.signal,
-      headers: {
-        Accept: 'application/json',
-        ...(init?.body ? { 'Content-Type': 'application/json' } : null),
-        ...(token ? { Authorization: `Bearer ${token}` } : null),
-        ...init?.headers,
-      },
-    });
-    if (!response.ok) {
-      throw new Error(`${path} failed with ${response.status}`);
-    }
-    return (await response.json()) as T;
-  } finally {
-    clearTimeout(timeout);
-  }
+  return apiRequest<T>(path, init);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -306,7 +284,7 @@ function updateLocalPost(postId: string, patch: Partial<FeedPost>) {
 
 /**
  * Loads one page of the home feed. `cursor === null` fetches the first page.
- * Falls back to the sample feed when no Worker is configured or it errors.
+ * Returns an empty page in mock mode; network errors are reported to the caller.
  */
 export async function loadHomeFeed(
   cursor: string | null = null,
@@ -318,18 +296,14 @@ export async function loadHomeFeed(
     return { ...page, posts: [...localPosts, ...page.posts] };
   }
 
-  try {
-    const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
-    const data = await request<HomeResponse>(`/api/home?${query}`);
-    return {
-      posts: (data.posts ?? []).map(feedPostFromRow),
-      stories: (data.stories ?? []).map(mapStory),
-      cursor: data.next_cursor ?? null,
-      source: 'd1',
-    };
-  } catch {
-    return cursor ? emptyPage() : samplePage();
-  }
+  const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+  const data = await request<HomeResponse>(`/api/home?${query}`);
+  return {
+    posts: (data.posts ?? []).map(feedPostFromRow),
+    stories: (data.stories ?? []).map(mapStory),
+    cursor: data.next_cursor ?? null,
+    source: 'd1',
+  };
 }
 
 export async function setPostLiked(postId: string, liked: boolean): Promise<void> {
