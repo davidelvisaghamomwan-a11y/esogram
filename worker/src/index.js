@@ -5687,13 +5687,21 @@ async function deleteReel(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(
     env,
-    "SELECT id FROM posts WHERE id = ? AND user_id = ? AND media_type = 'video' AND deleted_at IS NULL",
+    "SELECT id, user_id, image_key, poster_key FROM posts WHERE id = ? AND user_id = ? AND media_type = 'video'",
     params.id,
     user.id
   );
   if (!row) throw new HttpError(404, 'reel_not_found', 'No such reel on your account');
-  await run(env, 'UPDATE posts SET deleted_at = ? WHERE id = ?', now(), params.id);
-  return json({ deleted: true, id: params.id });
+  try {
+    await permanentlyDeletePostMedia(env, row);
+  } catch (cause) {
+    console.error('Permanent reel media deletion failed; tombstone retained for retry', {
+      postId: row.id,
+      error: String(cause?.message ?? cause),
+    });
+    throw new HttpError(503, 'media_delete_failed', 'The reel is hidden, but its media cleanup is pending. Please retry deletion.');
+  }
+  return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
 
 async function reportReel(request, env, params) {
