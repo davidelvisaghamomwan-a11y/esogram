@@ -5,6 +5,7 @@ import {
   Alert,
   FlatList,
   Image,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -29,6 +30,7 @@ import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { useTabStore } from '@/store/tabStore';
+import { useFeedViewStore } from '@/store/feedViewStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { Icon } from '@/components/Icon';
@@ -89,6 +91,15 @@ const Home = () => {
     () => new Set(mutedAccounts.filter((row) => row.muteStory).map((row) => row.username)),
     [mutedAccounts]
   );
+  // The logo chevron opens the feed menu: Following or Favorites.
+  const feedView = useFeedViewStore((state) => state.view);
+  const favoriteAccounts = useFeedViewStore((state) => state.favorites);
+  const setFeedView = useFeedViewStore((state) => state.setView);
+  const hydrateFeedView = useFeedViewStore((state) => state.hydrate);
+  const [feedMenuOpen, setFeedMenuOpen] = useState(false);
+  useEffect(() => {
+    void hydrateFeedView();
+  }, [hydrateFeedView]);
   // A deactivated/deleted account on this device stays out of the feed too.
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const publicStatuses = useSuspendedStore((state) => state.publicStatuses);
@@ -408,6 +419,43 @@ const Home = () => {
     <View style={{ height: 8 }} />
   );
 
+  const followingList = useMemo(() => following[me] ?? [], [following, me]);
+  // The dropdown decides which posts reach the list; blocked, muted and gone
+  // accounts are filtered out first, as before.
+  const feedPosts = useMemo(
+    () =>
+      posts.filter((post) => {
+        if (blockedUsers.includes(post.username)) return false;
+        if (mutedPosts.has(post.username)) return false;
+        if (goneAccounts[post.username]) return false;
+        if (publicStatuses[post.username]?.status === 'suspended') return false;
+        if (feedView === 'following') {
+          return post.username === me || followingList.includes(post.username);
+        }
+        if (feedView === 'favorites') return favoriteAccounts.includes(post.username);
+        return true;
+      }),
+    [
+      posts,
+      blockedUsers,
+      mutedPosts,
+      goneAccounts,
+      publicStatuses,
+      feedView,
+      followingList,
+      favoriteAccounts,
+      me,
+    ]
+  );
+  const emptyText =
+    feedView === 'following'
+      ? 'No posts from the accounts you follow yet.'
+      : feedView === 'favorites'
+        ? favoriteAccounts.length
+          ? 'No posts from your favorite accounts yet.'
+          : 'No favorite accounts yet. Open a post, tap the three dots and choose Add to favorites.'
+        : t.home.noPosts;
+
   if (!fontsLoaded && !fontError) {
     return null;
   }
@@ -421,7 +469,11 @@ const Home = () => {
           styles.header,
           { borderBottomColor: theme.border, paddingHorizontal: gutter, backgroundColor: theme.background },
         ]}>
-        <View style={styles.brandRow}>
+        <Pressable
+          onPress={() => setFeedMenuOpen(true)}
+          style={styles.brandRow}
+          accessibilityRole="button"
+          accessibilityLabel="Choose the feed: Following or Favorites">
           <EsogramLogo
             tone={theme.isDark ? 'light' : 'dark'}
             markWidth={48}
@@ -432,7 +484,7 @@ const Home = () => {
             source={require('@/assets/images/down-arrow.png')}
             style={[styles.caret, { tintColor: theme.text }]}
           />
-        </View>
+        </Pressable>
         <View style={styles.headerActions}>
           <Pressable
             onPress={() => showNote(t.home.notificationsEmpty)}
@@ -477,15 +529,23 @@ const Home = () => {
         </Text>
       ) : null}
 
+      {feedView !== 'all' ? (
+        <View style={[styles.viewBar, { borderBottomColor: theme.border }]}>
+          <Text style={[styles.viewName, { color: theme.text }]}>
+            {feedView === 'following' ? 'Following' : 'Favorites'}
+          </Text>
+          <Pressable
+            onPress={() => setFeedView('all')}
+            accessibilityRole="button"
+            accessibilityLabel="Show all posts">
+            <Text style={[styles.viewAll, { color: theme.accent }]}>Show all</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       <FlatList
         ref={listRef}
-        data={posts.filter(
-          (post) =>
-            !blockedUsers.includes(post.username) &&
-            !mutedPosts.has(post.username) &&
-            !goneAccounts[post.username] &&
-            publicStatuses[post.username]?.status !== 'suspended'
-        )}
+        data={feedPosts}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
         style={styles.list}
@@ -554,7 +614,7 @@ const Home = () => {
               <PostSkeleton />
             </View>
           ) : (
-            <Text style={[styles.empty, { color: theme.textMuted }]}>{t.home.noPosts}</Text>
+            <Text style={[styles.empty, { color: theme.textMuted }]}>{emptyText}</Text>
           )
         }
         viewabilityConfig={viewabilityConfig}
@@ -598,6 +658,57 @@ const Home = () => {
 
       {/* Bottom banner: 320x50, dismissible, above the tab bar. */}
       <AdBanner placement="feed" />
+
+      <Modal
+        visible={feedMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFeedMenuOpen(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setFeedMenuOpen(false)}>
+          <View
+            style={[
+              styles.menuSheet,
+              { backgroundColor: theme.background, borderColor: theme.border },
+            ]}>
+            {[
+              { key: 'following', title: 'Following', body: 'Posts from the accounts you follow' },
+              { key: 'favorites', title: 'Favorites', body: 'Posts from your favorite accounts' },
+            ].map((option) => {
+              const active = feedView === option.key;
+              return (
+                <Pressable
+                  key={option.key}
+                  onPress={() => {
+                    setFeedView(option.key);
+                    setFeedMenuOpen(false);
+                  }}
+                  style={[styles.menuRow, { borderBottomColor: theme.border }]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}>
+                  <View style={styles.menuText}>
+                    <Text style={[styles.menuTitle, { color: theme.text }]}>{option.title}</Text>
+                    <Text style={[styles.menuBody, { color: theme.textMuted }]}>{option.body}</Text>
+                  </View>
+                  {active ? (
+                    <Text style={[styles.menuCheck, { color: theme.accent }]}>✓</Text>
+                  ) : null}
+                </Pressable>
+              );
+            })}
+            {feedView !== 'all' ? (
+              <Pressable
+                onPress={() => {
+                  setFeedView('all');
+                  setFeedMenuOpen(false);
+                }}
+                style={styles.menuRow}
+                accessibilityRole="button">
+                <Text style={[styles.menuTitle, { color: theme.text }]}>All posts</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </Pressable>
+      </Modal>
 
     </SafeAreaView>
   );
@@ -645,6 +756,40 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  viewBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  viewName: { fontSize: 15, fontWeight: '800' },
+  viewAll: { fontSize: 13, fontWeight: '700' },
+  menuBackdrop: { flex: 1 },
+  menuSheet: {
+    position: 'absolute',
+    top: 58,
+    left: 12,
+    width: 280,
+    maxWidth: '86%',
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 60,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  menuText: { flex: 1, gap: 2 },
+  menuTitle: { fontSize: 15, fontWeight: '700' },
+  menuBody: { fontSize: 12 },
+  menuCheck: { fontSize: 18, fontWeight: '800' },
   list: {
     flex: 1,
   },

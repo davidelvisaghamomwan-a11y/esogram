@@ -13,6 +13,7 @@ import { useFeedStore, usePostComments } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { useFeedViewStore } from '@/store/feedViewStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { generatePostLink } from '@/utils/deepLink';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -97,6 +98,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const muteUser = useBlockMuteStore((state) => state.muteUser);
   const unmuteUser = useBlockMuteStore((state) => state.unmuteUser);
   const mutedFor = useBlockMuteStore((state) => state.mutedFor);
+  const favoriteAccounts = useFeedViewStore((state) => state.favorites);
+  const toggleFavoriteAuthor = useFeedViewStore((state) => state.toggleFavorite);
   const storeComments = usePostComments(post.id);
   const comments = storeComments.length ? storeComments : post.comments;
 
@@ -172,6 +175,17 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
     setOptionsOpen(false);
     toggleFollow(post.author.username);
     showToast(`Unfollowed ${post.author.username}`);
+  };
+
+  const toggleFavorite = () => {
+    setOptionsOpen(false);
+    const next = !favoriteAccounts.includes(post.author.username);
+    toggleFavoriteAuthor(post.author.username);
+    showToast(
+      next
+        ? `Added @${post.author.username} to favorites`
+        : `Removed @${post.author.username} from favorites`
+    );
   };
 
   const toggleMuteAuthor = () => {
@@ -338,6 +352,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         }}
         onDelete={confirmDelete}
         onArchive={archive}
+        isFavorite={favoriteAccounts.includes(post.author.username)}
+        onToggleFavorite={toggleFavorite}
       />
 
       <BlockConfirmSheet

@@ -26,6 +26,9 @@ type Props = {
   onEdit: () => void;
   onDelete: () => void;
   onArchive: () => void;
+  /** The author is in the Home > Favorites feed. */
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
 };
 
 /**
@@ -54,6 +57,8 @@ export function PostOptionsModal({
   onEdit,
   onDelete,
   onArchive,
+  isFavorite,
+  onToggleFavorite,
 }: Props) {
   const theme = useTheme();
   const { safeBottom, contentMax } = useLayout();
@@ -88,6 +93,10 @@ export function PostOptionsModal({
             <>
               <Row label={labels.report} onPress={onReport} />
               {following ? <Row label="Unfollow" onPress={onUnfollow} destructive /> : null}
+              <Row
+                label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                onPress={onToggleFavorite}
+              />
               <Row label={muted ? 'Unmute author' : 'Mute author'} onPress={onMute} />
               <Row label="Block author" onPress={onBlock} destructive />
               <Row label="Copy link" onPress={onCopyLink} />
