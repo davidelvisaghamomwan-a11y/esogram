@@ -14,9 +14,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -35,6 +32,7 @@ import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { filterStyle, scaleParams } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
 import { CreateHeader, Slider } from '@/components/create/ui';
+import { PhotoOverlay, type PhotoOverlayItem } from '@/components/create/PhotoOverlay';
 import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack, goReplace } from '@/utils/navigation';
 import { useProfileStore } from '@/store/profileStore';
@@ -98,12 +96,15 @@ export default function CreateEditScreen() {
   const [toolsTab, setToolsTab] = useState<'filter' | 'edit'>('filter');
   const [crop, setCrop] = useState(0);
   const [rotation, setRotation] = useState(0);
-  const [texts, setTexts] = useState<string[]>([]);
-  const [stickers, setStickers] = useState<string[]>([]);
+  const [texts, setTexts] = useState<PhotoOverlayItem[]>([]);
+  const [stickers, setStickers] = useState<PhotoOverlayItem[]>([]);
   const [textSheet, setTextSheet] = useState(false);
   const [stickerSheet, setStickerSheet] = useState(false);
   const [cropSheet, setCropSheet] = useState(false);
   const [draftText, setDraftText] = useState('');
+  // The text being written again after a tap, and the box the finger picked.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const current = media[activeIndex];
   const previewWidth = width - gutter * 2;
@@ -135,11 +136,43 @@ export default function CreateEditScreen() {
     );
   }
 
+  const patchText = (id: string, patch: Partial<Pick<PhotoOverlayItem, 'x' | 'y' | 'scale'>>) =>
+    setTexts((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+
+  const patchSticker = (id: string, patch: Partial<Pick<PhotoOverlayItem, 'x' | 'y' | 'scale'>>) =>
+    setStickers((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+
+  /** A tap on a word opens it again, with its own words in the field. */
+  const editText = (id: string) => {
+    const found = texts.find((item) => item.id === id);
+    if (!found) return;
+    setSelectedId(id);
+    setEditingId(id);
+    setDraftText(found.text);
+    setTextSheet(true);
+  };
+
+  const closeTextSheet = () => {
+    setTextSheet(false);
+    setEditingId(null);
+    setDraftText('');
+  };
+
   const addText = () => {
     const value = draftText.trim();
     if (!value) return;
-    setTexts((list) => [...list, value]);
+    if (editingId) {
+      setTexts((list) => list.map((item) => (item.id === editingId ? { ...item, text: value } : item)));
+    } else {
+      const id = `text-${Date.now()}`;
+      setTexts((list) => [
+        ...list,
+        { id, text: value, x: 0.12, y: 0.18 + Math.min(list.length, 5) * 0.1, scale: 1 },
+      ]);
+      setSelectedId(id);
+    }
     setDraftText('');
+    setEditingId(null);
     setTextSheet(false);
   };
 
@@ -189,15 +222,37 @@ export default function CreateEditScreen() {
             />
           ) : null}
 
-          {texts.map((value, index) => (
-            <Text key={`${value}-${index}`} style={[styles.overlayText, { top: 40 + index * 34 }]}>
-              {value}
-            </Text>
+          {/* A tap on the photo clears the selection. */}
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSelectedId(null)}
+            accessibilityLabel="Photo"
+          />
+          {texts.map((item) => (
+            <PhotoOverlay
+              key={item.id}
+              item={item}
+              width={previewWidth}
+              height={previewHeight}
+              fontSize={22}
+              selected={selectedId === item.id}
+              onSelect={setSelectedId}
+              onTap={editText}
+              onChange={patchText}
+            />
           ))}
-          {stickers.map((value, index) => (
-            <Text key={`${value}-${index}`} style={[styles.overlaySticker, { bottom: 30 + index * 40 }]}>
-              {value}
-            </Text>
+          {stickers.map((item) => (
+            <PhotoOverlay
+              key={item.id}
+              item={item}
+              width={previewWidth}
+              height={previewHeight}
+              fontSize={34}
+              selected={selectedId === item.id}
+              onSelect={setSelectedId}
+              onTap={setSelectedId}
+              onChange={patchSticker}
+            />
           ))}
 
           {media.length > 1 ? (
@@ -298,7 +353,15 @@ export default function CreateEditScreen() {
           <Tool icon="crop-outline" label="Crop" onPress={() => setCropSheet(true)} />
           <Tool icon="refresh-outline" label="Rotate" onPress={() => setRotation((value) => (value + 90) % 360)} />
           <Tool icon="options-outline" label="Adjust" onPress={() => setToolsTab('edit')} />
-          <Tool icon="text-outline" label="Text" onPress={() => setTextSheet(true)} />
+          <Tool
+            icon="text-outline"
+            label="Text"
+            onPress={() => {
+              setEditingId(null);
+              setDraftText('');
+              setTextSheet(true);
+            }}
+          />
           <Tool icon="happy-outline" label="Sticker" onPress={() => setStickerSheet(true)} />
         </View>
 
@@ -320,27 +383,23 @@ export default function CreateEditScreen() {
         </View>
       </ScrollView>
 
-      {/* Text overlay */}
-      <Modal visible={textSheet} transparent animationType="slide" onRequestClose={() => setTextSheet(false)}>
-        {/* The keyboard must not cover the field: the sheet rides above it. */}
-        <KeyboardAvoidingView
-          style={styles.modalRoot}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={() => setTextSheet(false)} accessibilityLabel="Close" />
-          <View style={[styles.modalSheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
-            <Text style={[styles.modalTitle, { color: theme.text }]}>Add text</Text>
-            <TextInput
-              value={draftText}
-              onChangeText={setDraftText}
-              placeholder="Type something…"
-              placeholderTextColor={theme.textMuted}
-              style={[styles.textInput, { color: theme.text, borderColor: theme.border }]}
-              autoFocus
-            />
-            <PrimaryButton label="Add text" onPress={addText} />
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* Text overlay. Sheet lifts the field above the keyboard. */}
+      <Sheet
+        visible={textSheet}
+        onClose={closeTextSheet}
+        title={editingId ? 'Edit text' : 'Add text'}>
+        <TextInput
+          value={draftText}
+          onChangeText={setDraftText}
+          placeholder="Type something…"
+          placeholderTextColor={theme.textMuted}
+          style={[styles.textInput, { color: theme.text, borderColor: theme.border }]}
+          autoFocus
+          onSubmitEditing={addText}
+          returnKeyType="done"
+        />
+        <PrimaryButton label={editingId ? 'Save text' : 'Add text'} onPress={addText} />
+      </Sheet>
 
       <Sheet visible={stickerSheet} onClose={() => setStickerSheet(false)} title="Stickers">
         <View style={styles.stickerGrid}>
@@ -348,7 +407,12 @@ export default function CreateEditScreen() {
             <Pressable
               key={sticker}
               onPress={() => {
-                setStickers((list) => [...list, sticker]);
+                const id = `sticker-${Date.now()}`;
+                setStickers((list) => [
+                  ...list,
+                  { id, text: sticker, x: 0.15, y: 0.55 + Math.min(list.length, 4) * 0.08, scale: 1 },
+                ]);
+                setSelectedId(id);
                 setStickerSheet(false);
               }}
               style={styles.stickerButton}
@@ -405,8 +469,6 @@ const styles = StyleSheet.create({
   headerActionText: { fontSize: 15, fontWeight: '700' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   previewWrap: { overflow: 'hidden', backgroundColor: '#000000', borderRadius: 6, marginTop: 12 },
-  overlayText: { position: 'absolute', left: 16, color: '#FFFFFF', fontSize: 22, fontWeight: '700' },
-  overlaySticker: { position: 'absolute', left: 16, fontSize: 34 },
   counter: {
     position: 'absolute',
     top: 10,
@@ -430,9 +492,6 @@ const styles = StyleSheet.create({
   toolsRow: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 14 },
   tool: { alignItems: 'center', gap: 4, paddingHorizontal: 6 },
   toolLabel: { fontSize: 11 },
-  modalRoot: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
-  modalSheet: { borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 12, borderTopWidth: StyleSheet.hairlineWidth },
-  modalTitle: { fontSize: 15, fontWeight: '700', textAlign: 'center' },
   textInput: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
   stickerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 12 },
   stickerButton: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
