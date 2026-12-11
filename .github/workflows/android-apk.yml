@@ -9,15 +9,12 @@ on:
     tags:
       - 'v*'
 
-# Give every APK run its own concurrency group. GitHub retains only one
-# pending run per group and silently cancels/replaces older pending runs when
-# another run enters that same group, even with cancel-in-progress: false.
-# A unique run_id prevents newer commits from cancelling queued APK builds.
-# The publish step independently checks that the build is still the latest main
-# commit, so older queued builds may finish without publishing stale APKs.
+# Keep APK builds serialized and preserve every pending run.
+# GitHub's default concurrency queue replaces older pending runs; queue: max
+# retains up to 100 pending builds and processes them sequentially.
 concurrency:
-  group: android-apk-${{ github.run_id }}
-  cancel-in-progress: false
+  group: android-apk
+  queue: max
 
 permissions:
   contents: write
