@@ -121,13 +121,16 @@ export default function AddMusicScreen() {
     return () => clearTimeout(timer);
   }, [load, query]);
 
-  // Leaving the screen stops playback; the native hook owns player disposal.
+  // Invalidate pending catalogue requests and stop preview once on unmount.
+  // Do not also pause inside applyTrack: that duplicates the native pause
+  // while expo-video is releasing its player during Android route transitions.
   useEffect(() => {
     return () => {
+      requestId.current += 1;
       try {
         player.pause();
       } catch {
-        // The native player may already be disposed during route transitions.
+        // useVideoPlayer owns native disposal; cleanup is best-effort.
       }
     };
   }, [player]);
@@ -155,12 +158,10 @@ export default function AddMusicScreen() {
   };
 
   const applyTrack = (row: Row) => {
+    // Save the soundtrack, then let unmount cleanup stop preview playback once.
+    // Calling pause here too can race expo-video's native disposal on Android.
     setMusic({ id: row.id, title: row.title, artist: row.artist });
-    try {
-      player.pause();
-    } catch {
-      // Selecting a track must still complete if Android is disposing preview audio.
-    }
+    setPlayingId(null);
     goBack('/create/caption');
   };
 
