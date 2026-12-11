@@ -9,11 +9,14 @@ on:
     tags:
       - 'v*'
 
-# Serialize builds for each ref. The active build finishes; if more commits
-# arrive while it runs, GitHub keeps only the newest pending build. This avoids
-# parallel native builds competing for runners and stale APKs racing to publish.
+# Give every APK run its own concurrency group. GitHub retains only one
+# pending run per group and silently cancels/replaces older pending runs when
+# another run enters that same group, even with cancel-in-progress: false.
+# A unique run_id prevents newer commits from cancelling queued APK builds.
+# The publish step independently checks that the build is still the latest main
+# commit, so older queued builds may finish without publishing stale APKs.
 concurrency:
-  group: android-apk-${{ github.ref }}
+  group: android-apk-${{ github.run_id }}
   cancel-in-progress: false
 
 permissions:
