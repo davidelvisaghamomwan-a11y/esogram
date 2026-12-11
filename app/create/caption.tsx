@@ -217,9 +217,14 @@ export default function CreateCaptionScreen() {
           posterUrl: null,
           caption: caption.trim(),
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
-          audio: audioId
-            ? { id: audioId, name: audioName ?? audioId, artist: '', artworkUrl: null }
-            : null,
+          // The Add Music screen stores the selected track in createStore.
+          // Use that selection for photo posts and reels instead of relying only
+          // on optional deep-link parameters (which are absent in the normal flow).
+          audio: music
+            ? { id: music.id, name: music.title, artist: music.artist, artworkUrl: null }
+            : audioId
+              ? { id: audioId, name: audioName ?? audioId, artist: '', artworkUrl: null }
+              : null,
         });
         createdRow = row ?? null;
         if (moderation?.status) {
