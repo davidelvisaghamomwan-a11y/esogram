@@ -243,8 +243,8 @@ export default function CreateCaptionScreen() {
       if (location) void attachPostLocation(id, location.id).catch(() => {});
       clearCreate();
       show('Your post has been shared');
-      // Back to the post media picker, so the next upload starts at once.
-      goReplace('/create/post');
+      // Open the new post, so the user sees it as other people will.
+      goReplace(`/post/${id}`);
 
       const targets = [shareTo.whatsapp && 'WhatsApp'].filter(Boolean);
       if (targets.length) {
