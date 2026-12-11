@@ -76,8 +76,10 @@ export class ApiError extends Error {
 }
 
 async function ensureServerLoginSession(firebaseToken: string): Promise<string> {
+  const uid = auth?.currentUser?.uid ?? '';
   const existing = await getSecureToken('authSession');
-  if (existing) return existing;
+  if (existing && uid && existing.startsWith(`${uid}:`)) return existing.slice(uid.length + 1);
+  if (existing) await deleteSecureToken('authSession');
   const deviceName = Device.deviceName || Device.modelName || (Platform.OS === 'ios' ? 'iPhone or iPad' : Platform.OS === 'android' ? 'Android device' : 'Web browser');
   const platform = Platform.OS === 'web' ? 'laptop' : 'phone';
   const system = [Device.osName, Device.osVersion].filter(Boolean).join(' ') || Platform.OS;
@@ -92,7 +94,7 @@ async function ensureServerLoginSession(firebaseToken: string): Promise<string> 
   }
   const data = await response.json() as { session_token?: string };
   if (!data.session_token) throw new ApiError('The server did not return a secure device session', 502, 'session_token_missing');
-  const saved = await setSecureToken('authSession', data.session_token);
+  const saved = await setSecureToken('authSession', `${uid}:${data.session_token}`);
   if (!saved) {
     await fetch(`${API_BASE}/api/auth/sessions/current`, { method: 'DELETE', headers: { Authorization: `Bearer ${firebaseToken}`, 'x-esogram-session': data.session_token } }).catch(() => {});
     throw new ApiError('Secure storage is unavailable. This device could not be registered safely.', 503, 'secure_storage_unavailable');
@@ -432,7 +434,8 @@ export async function sendPasswordReset(email: string): Promise<void> {
 export async function signOut(): Promise<void> {
   if (!auth) return;
   const firebaseToken = await loadSession().catch(() => null);
-  const serverSession = await getSecureToken('authSession');
+  const storedSession = await getSecureToken('authSession');
+  const serverSession = storedSession?.split(':').slice(1).join(':') || null;
   if (firebaseToken && serverSession) {
     await fetch(`${API_BASE}/api/auth/sessions/current`, {
       method: 'DELETE',
