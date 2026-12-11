@@ -72,5 +72,6 @@ export async function clearSecureTokens(): Promise<void> {
     deleteSecureToken('twoFactorSecret'),
     deleteSecureToken('twoFactorDevice'),
     deleteSecureToken('savedLoginToken'),
+    deleteSecureToken('authSession'),
   ]);
 }
