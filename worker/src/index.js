@@ -3880,13 +3880,14 @@ async function createAuthSession(request, env) {
     id, claims.sub, tokenHash, deviceName, platform, client, system, ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts, ts);
   await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
     crypto.randomUUID(), claims.sub, id, 'login', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
+  await run(env, "DELETE FROM login_activity_audit WHERE created_at < datetime('now','-180 days')").catch(() => {});
   return json({ session_token: token, session_id: id, created_at: ts }, 201);
 }
 
 async function listAuthSessions(request, env) {
   const claims = await requireClaims(request, env);
   const currentHash = await hashSessionToken(request.headers.get('x-esogram-session') ?? '');
-  const rows = await all(env, 'SELECT id,device_name,platform,client,system,ip,city,region,country,created_at,last_active_at,revoked_at,token_hash FROM auth_sessions WHERE user_id=? ORDER BY revoked_at IS NULL DESC,last_active_at DESC LIMIT 50', claims.sub);
+  const rows = await all(env, 'SELECT id,device_name,platform,client,system,ip,city,region,country,created_at,last_active_at,revoked_at,token_hash FROM auth_sessions WHERE user_id=? AND revoked_at IS NULL AND datetime(last_active_at)>datetime('now','-90 days') ORDER BY last_active_at DESC LIMIT 50', claims.sub);
   return json({ sessions: rows.map((row) => ({
     id: row.id, name: row.device_name, platform: row.platform, client: row.client, meta: row.system,
     ip: row.ip ?? 'Unavailable',
@@ -6728,7 +6729,7 @@ export default {
           const sessionToken = request.headers.get('x-esogram-session') ?? '';
           if (!sessionToken) throw new HttpError(401, 'session_required', 'This device needs a secure Esogram session. Sign in again.');
           const sessionHash = await hashSessionToken(sessionToken);
-          const activeSession = await one(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL', claims.sub, sessionHash);
+          const activeSession = await one(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL AND datetime(last_active_at)>datetime('now','-90 days')', claims.sub, sessionHash);
           if (!activeSession) throw new HttpError(401, 'session_revoked', 'This device session has been signed out. Sign in again.');
           await run(env, 'UPDATE auth_sessions SET last_active_at=? WHERE id=?', now(), activeSession.id);
           const user = await userForClaims(claims, env);
