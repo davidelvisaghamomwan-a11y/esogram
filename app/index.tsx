@@ -5,6 +5,7 @@ import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
 import {
   ActivityIndicator,
+  Platform,
   StyleSheet,
   ScrollView,
   Text,
@@ -37,6 +38,7 @@ import {
   verifyLoginTwoFactor,
 } from '@/lib/api';
 import { getSecureToken } from '@/lib/secureTokens';
+import { signInWithGoogleNative } from '@/lib/googleSignIn';
 import { FACEBOOK_APP_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
@@ -178,15 +180,29 @@ export default function App() {
       setError('Google sign-in needs the Android and Web OAuth client IDs to be configured for Esogram.');
       return;
     }
-    if (!googleRequest) {
-      setError('Google sign-in is still loading. Try again in a moment.');
-      return;
-    }
     setGoogleBusy(true);
     try {
-      const result = await promptGoogle();
-      if (result.type !== 'success') return;
-      const idToken = result.authentication?.idToken ?? result.params?.id_token;
+      let idToken: string | undefined;
+      if (Platform.OS === 'web') {
+        // The browser keeps the expo-auth-session flow.
+        if (!googleRequest) {
+          setError('Google sign-in is still loading. Try again in a moment.');
+          return;
+        }
+        const result = await promptGoogle();
+        if (result.type !== 'success') return;
+        idToken = result.authentication?.idToken ?? result.params?.id_token;
+      } else {
+        // Android and iOS use the native Google sheet. Its token carries the
+        // Web client in the audience, which is what Firebase accepts.
+        const outcome = await signInWithGoogleNative();
+        if (outcome.status === 'cancelled') return;
+        if (outcome.status === 'failed') {
+          setError(outcome.message);
+          return;
+        }
+        idToken = outcome.idToken;
+      }
       if (!idToken) throw new Error('Google did not return an ID token.');
       const signedIn = await signInWithGoogleIdToken(idToken);
       if (signedIn.profile) {
