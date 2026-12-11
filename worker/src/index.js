@@ -1182,7 +1182,39 @@ async function linkAccount(request, env) {
     throw new HttpError(409, 'already_registered', 'This sign-in already has a profile');
   }
 
-  await run(env, 'UPDATE users SET firebase_uid = ? WHERE id = ?', uid, legacy.id);
+  // Claim the legacy row only if no other D1 profile already owns this
+  // Firebase UID. Keep the guard in the UPDATE itself (not just the earlier
+  // SELECT) so two concurrent link requests cannot both pass the preflight.
+  let linkResult;
+  try {
+    linkResult = await run(
+      env,
+      'UPDATE users SET firebase_uid = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM users WHERE firebase_uid = ? AND id != ?)',
+      uid,
+      legacy.id,
+      uid,
+      legacy.id
+    );
+  } catch (err) {
+    // The unique Firebase UID index remains the final authority if two
+    // different legacy rows are linked at exactly the same time.
+    if (/UNIQUE constraint failed|idx_users_firebase/i.test(String(err?.message ?? ''))) {
+      throw new HttpError(409, 'already_registered', 'This sign-in already has a profile');
+    }
+    throw err;
+  }
+
+  if (Number(linkResult?.meta?.changes ?? 0) === 0) {
+    const owner = await one(env, 'SELECT id FROM users WHERE firebase_uid = ?', uid);
+    if (owner && owner.id !== legacy.id) {
+      throw new HttpError(409, 'already_registered', 'This sign-in already has a profile');
+    }
+    const current = await one(env, 'SELECT * FROM users WHERE id = ?', legacy.id);
+    if (current?.firebase_uid !== uid) {
+      throw new HttpError(409, 'link_conflict', 'This account changed while it was being linked. Sign in again and retry.');
+    }
+  }
+
   const linked = await one(env, 'SELECT * FROM users WHERE id = ?', legacy.id);
   return json({ user: mapUser(request, linked) });
 }
