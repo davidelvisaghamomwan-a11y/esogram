@@ -21,7 +21,6 @@ import {
   FlatList,
   Platform,
   Pressable,
-  Linking,
   StyleSheet,
   Text,
   View,
@@ -32,6 +31,9 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfileStore } from '@/store/profileStore';
 import { fetchDeliveredAds, recordAdEvent, type DeliveredAd } from '@/lib/api';
+import { NativeAdCard } from '@/components/ads/NativeAdCard';
+import { PLACEMENTS } from '@/config/ads';
+import { useAdStore } from '@/store/adStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
@@ -179,11 +181,18 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     return () => clearTimeout(timer);
   }, [initialReelId]);
 
+  // Every 5 swipes Reels takes one break. The ad sits between two reels, so a
+  // playing video is never covered: the modal opens after the swipe settles.
+  const swipes = useRef(0);
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (!scrollSettled.current) return;
     const index = Math.round(event.nativeEvent.contentOffset.y / height);
     if (index >= 0 && index < list.length && index !== currentIndex) {
       setCurrentIndex(index);
+      swipes.current += 1;
+      if (swipes.current % 5 === 0) {
+        useAdStore.getState().showInterstitial('reels_break');
+      }
     }
   };
 
@@ -405,17 +414,17 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onAudio={() => openAudio(item)}
               />
 
-              {active && currentIndex % 5 === 4 && sponsoredAds[0] ? (
-                <View style={{ position:'absolute',left:14,right:72,bottom:infoBottom+118,zIndex:6,borderRadius:12,backgroundColor:'rgba(0,0,0,0.82)',padding:12 }}>
-                  <Text style={{color:'#FFFFFF',fontSize:10,fontWeight:'900',marginBottom:4}}>SPONSORED</Text>
-                  <Text numberOfLines={1} style={{color:'#FFFFFF',fontSize:14,fontWeight:'800'}}>{sponsoredAds[0].title}</Text>
-                  {sponsoredAds[0].description ? <Text numberOfLines={2} style={{color:'#E6E6E6',fontSize:11,marginTop:3}}>{sponsoredAds[0].description}</Text> : null}
-                  <Pressable onPress={()=>{const ad=sponsoredAds[0];void recordAdEvent(ad.id,'click','REELS').catch(()=>{});void Linking.openURL(ad.cta_url).catch(()=>{});}} style={{alignSelf:'flex-start',marginTop:8,backgroundColor:'#0095F6',borderRadius:7,paddingHorizontal:12,paddingVertical:8}}>
-                    <Text style={{color:'#FFFFFF',fontSize:12,fontWeight:'800'}}>{sponsoredAds[0].cta_type.replaceAll('_',' ')}</Text>
-                  </Pressable>
-                  <Pressable onPress={()=>{const ad=sponsoredAds[0];setSponsoredAds(items=>items.filter(x=>x.id!==ad.id));void recordAdEvent(ad.id,'hide','REELS').catch(()=>{});}} style={{position:'absolute',right:8,top:8,padding:5}}>
-                    <Ionicons name="close" size={16} color="#FFFFFF"/>
-                  </Pressable>
+              {active && currentIndex % PLACEMENTS.reelsEvery === PLACEMENTS.reelsEvery - 1 ? (
+                <View style={{ position: 'absolute', left: 14, right: 72, bottom: infoBottom + 118, zIndex: 6 }}>
+                  <NativeAdCard
+                    ad={sponsoredAds[0] ?? null}
+                    placement="reels"
+                    variant="reels"
+                    onHidden={() => {
+                      const ad = sponsoredAds[0];
+                      if (ad) setSponsoredAds((items) => items.filter((item) => item.id !== ad.id));
+                    }}
+                  />
                 </View>
               ) : null}
               {active && item.video ? (

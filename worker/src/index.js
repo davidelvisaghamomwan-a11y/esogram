@@ -78,6 +78,15 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS ad_events (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('IMPRESSION','CLICK','HIDE','REPORT')), placement TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ad_events_ad ON ad_events(ad_id, event_type, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS ad_reports (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL, UNIQUE(ad_id,user_id))`,
+  `CREATE TABLE IF NOT EXISTS ad_impressions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, type TEXT NOT NULL, reward_type TEXT, reward_amount INTEGER NOT NULL DEFAULT 0, clicked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_impressions_user ON ad_impressions(user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_impressions_placement ON ad_impressions(placement, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS user_coins (user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, total_earned INTEGER NOT NULL DEFAULT 0, total_spent INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS user_ad_credits (user_id TEXT PRIMARY KEY, ai_credits INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ad_settings (user_id TEXT PRIMARY KEY, personalized_ads INTEGER NOT NULL DEFAULT 1, hide_ads INTEGER NOT NULL DEFAULT 0, muted_advertisers TEXT NOT NULL DEFAULT '[]', hidden_ads TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS ad_rewards (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day)`,
+  `CREATE TABLE IF NOT EXISTS admob_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL, reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS boost_campaigns (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL, daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS boosts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, target_type TEXT NOT NULL CHECK(target_type IN ('POST','REEL','LIVE','PROFILE')), target_id TEXT NOT NULL, goal TEXT NOT NULL CHECK(goal IN ('PROFILE_VISITS','WEBSITE_VISITS','MESSAGES','LIVE_VIEWERS')), audience_json TEXT NOT NULL DEFAULT '{\"type\":\"AUTOMATIC\"}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, duration_days INTEGER NOT NULL CHECK(duration_days BETWEEN 1 AND 90), estimated_reach_min INTEGER NOT NULL DEFAULT 0, estimated_reach_max INTEGER NOT NULL DEFAULT 0, actual_reach INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','ACTIVE','PAUSED','ENDED')), stripe_payment_id TEXT, ad_id TEXT UNIQUE, start_at TEXT, end_at TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_boosts_target_status ON boosts(target_id,status)`,
@@ -4242,6 +4251,414 @@ async function deliverAds(request,env) {
     ORDER BY a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
   return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:'Sponsored'}))});
 }
+/* -------------------------------------------------------------------------- */
+/* AdMob client events, coins, rewards and settings                            */
+/* -------------------------------------------------------------------------- */
+
+const AD_TYPES = new Set(['BANNER', 'INTERSTITIAL', 'REWARDED', 'NATIVE']);
+const AD_PLACEMENTS = new Set([
+  'feed',
+  'reels',
+  'publish',
+  'live_end',
+  'profile',
+  'shop',
+  'stories',
+  'camera',
+  'live',
+  'ai_studio',
+]);
+const AD_REWARD_TYPES = new Set(['COINS', 'AI_GENERATION']);
+const AD_DAILY_REWARD_LIMIT = 5;
+
+function adList(value) {
+  try {
+    const rows = JSON.parse(String(value ?? '[]'));
+    return Array.isArray(rows) ? rows.map((row) => String(row)).slice(0, 200) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function adSettingsFor(env, userId) {
+  await run(
+    env,
+    "INSERT OR IGNORE INTO ad_settings (user_id, personalized_ads, hide_ads, muted_advertisers, hidden_ads, updated_at) VALUES (?,1,0,'[]','[]',?)",
+    userId,
+    now()
+  );
+  return one(env, 'SELECT * FROM ad_settings WHERE user_id = ?', userId);
+}
+
+async function coinsFor(env, userId) {
+  await run(
+    env,
+    'INSERT OR IGNORE INTO user_coins (user_id, balance, total_earned, total_spent, updated_at) VALUES (?,0,0,0,?)',
+    userId,
+    now()
+  );
+  return one(env, 'SELECT * FROM user_coins WHERE user_id = ?', userId);
+}
+
+async function adCreditsFor(env, userId) {
+  await run(
+    env,
+    'INSERT OR IGNORE INTO user_ad_credits (user_id, ai_credits, updated_at) VALUES (?,0,?)',
+    userId,
+    now()
+  );
+  return one(env, 'SELECT ai_credits FROM user_ad_credits WHERE user_id = ?', userId);
+}
+
+function mapAdSettings(row) {
+  return {
+    personalizedAds: Boolean(row?.personalized_ads ?? 1),
+    hideAds: Boolean(row?.hide_ads),
+    mutedAdvertisers: adList(row?.muted_advertisers),
+    hiddenAds: adList(row?.hidden_ads),
+  };
+}
+
+/** GET /api/ads/config — the ids and rules the app needs before the first ad. */
+async function adConfigRoute(request, env) {
+  const units = {};
+  const names = {
+    ADMOB_BANNER_FEED: 'bannerFeed',
+    ADMOB_BANNER_PROFILE: 'bannerProfile',
+    ADMOB_BANNER_SHOP: 'bannerShop',
+    ADMOB_INTERSTITIAL_PUBLISH: 'interstitialPublish',
+    ADMOB_INTERSTITIAL_LIVE_END: 'interstitialLiveEnd',
+    ADMOB_REWARDED_AI: 'rewardedAI',
+    ADMOB_REWARDED_COINS: 'rewardedCoins',
+    ADMOB_NATIVE_FEED: 'nativeFeed',
+    ADMOB_NATIVE_REELS: 'nativeReels',
+  };
+  for (const [key, name] of Object.entries(names)) {
+    if (env[key]) units[name] = String(env[key]);
+  }
+  return json({
+    units,
+    placements: {
+      feedEvery: 5,
+      reelsEvery: 7,
+      showBannerIn: ['feed', 'profile', 'shop'],
+      hideBannerIn: ['live', 'reels', 'stories', 'camera'],
+      interstitialMinGapMs: 3 * 60 * 1000,
+    },
+    rewards: [
+      { type: 'COINS', amount: 50, label: '+50 Coins', unit: 'rewardedCoins' },
+      { type: 'AI_GENERATION', amount: 1, label: '+1 AI Generation', unit: 'rewardedAI' },
+    ],
+    dailyRewardLimit: AD_DAILY_REWARD_LIMIT,
+  });
+}
+
+/** POST /api/ads/impression */
+async function adImpressionRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const adUnitId = String(body.adUnitId ?? body.ad_unit_id ?? '').trim().slice(0, 200);
+  const placement = String(body.placement ?? '').trim().toLowerCase();
+  const type = String(body.type ?? 'NATIVE').trim().toUpperCase();
+  if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad unit was shown');
+  if (!AD_PLACEMENTS.has(placement)) throw new HttpError(400, 'invalid_placement', 'Unsupported ad placement');
+  if (!AD_TYPES.has(type)) throw new HttpError(400, 'invalid_ad_type', 'Unsupported ad type');
+  const rewardType = AD_REWARD_TYPES.has(String(body.rewardType ?? '').toUpperCase())
+    ? String(body.rewardType).toUpperCase()
+    : null;
+  const id = crypto.randomUUID();
+  await run(
+    env,
+    'INSERT INTO ad_impressions (id, user_id, ad_unit_id, placement, type, reward_type, reward_amount, clicked, created_at) VALUES (?,?,?,?,?,?,?,0,?)',
+    id,
+    user.id,
+    adUnitId,
+    placement,
+    type,
+    rewardType,
+    Math.max(0, Math.min(10000, Number(body.rewardAmount ?? 0) || 0)),
+    now()
+  );
+  return json({ id }, 201);
+}
+
+/** POST /api/ads/click */
+async function adClickRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const adUnitId = String(body.adUnitId ?? body.ad_unit_id ?? '').trim().slice(0, 200);
+  const placement = String(body.placement ?? '').trim().toLowerCase();
+  const type = String(body.type ?? 'NATIVE').trim().toUpperCase();
+  if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad unit was clicked');
+  if (!AD_PLACEMENTS.has(placement)) throw new HttpError(400, 'invalid_placement', 'Unsupported ad placement');
+  if (!AD_TYPES.has(type)) throw new HttpError(400, 'invalid_ad_type', 'Unsupported ad type');
+  const impressionId = String(body.impressionId ?? '').trim();
+  if (impressionId) {
+    await run(
+      env,
+      'UPDATE ad_impressions SET clicked = 1 WHERE id = ? AND user_id = ?',
+      impressionId,
+      user.id
+    );
+  }
+  await run(
+    env,
+    'INSERT INTO ad_impressions (id, user_id, ad_unit_id, placement, type, reward_type, reward_amount, clicked, created_at) VALUES (?,?,?,?,?,NULL,0,1,?)',
+    crypto.randomUUID(),
+    user.id,
+    adUnitId,
+    placement,
+    type,
+    now()
+  );
+  return json({ ok: true });
+}
+
+/** POST /api/ads/reward/claim — the Worker grants the reward, not the device. */
+async function adRewardClaimRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const adUnitId = String(body.adUnitId ?? body.ad_unit_id ?? '').trim().slice(0, 200);
+  const placement = String(body.placement ?? 'ai_studio').trim().toLowerCase();
+  const rewardType = String(body.rewardType ?? body.reward_type ?? '').trim().toUpperCase();
+  if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad unit was watched');
+  if (!AD_PLACEMENTS.has(placement)) throw new HttpError(400, 'invalid_placement', 'Unsupported ad placement');
+  if (!AD_REWARD_TYPES.has(rewardType)) throw new HttpError(400, 'invalid_reward', 'Choose coins or an AI generation');
+  const amount = rewardType === 'COINS' ? 50 : 1;
+  const day = now().slice(0, 10);
+  const coins = await coinsFor(env, user.id);
+  const credits = await adCreditsFor(env, user.id);
+  const used = await one(
+    env,
+    'SELECT COUNT(*) AS total FROM ad_rewards WHERE user_id = ? AND day = ?',
+    user.id,
+    day
+  );
+  if (Number(used?.total ?? 0) >= AD_DAILY_REWARD_LIMIT) {
+    return json({
+      granted: false,
+      alreadyClaimed: true,
+      rewardType,
+      rewardAmount: amount,
+      balance: Number(coins?.balance ?? 0),
+      aiCredits: Number(credits?.ai_credits ?? 0),
+      message: `Daily limit reached. Come back tomorrow for more rewards.`,
+    });
+  }
+  await run(
+    env,
+    'INSERT INTO ad_rewards (id, user_id, ad_unit_id, placement, reward_type, reward_amount, day, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    crypto.randomUUID(),
+    user.id,
+    adUnitId,
+    placement,
+    rewardType,
+    amount,
+    day,
+    now()
+  );
+  let balance = Number(coins?.balance ?? 0);
+  let aiCredits = Number(credits?.ai_credits ?? 0);
+  if (rewardType === 'COINS') {
+    balance += amount;
+    await run(
+      env,
+      'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?',
+      amount,
+      amount,
+      now(),
+      user.id
+    );
+  } else {
+    aiCredits += amount;
+    await run(
+      env,
+      'UPDATE user_ad_credits SET ai_credits = ai_credits + ?, updated_at = ? WHERE user_id = ?',
+      amount,
+      now(),
+      user.id
+    );
+  }
+  return json({
+    granted: true,
+    alreadyClaimed: false,
+    rewardType,
+    rewardAmount: amount,
+    balance,
+    aiCredits,
+    remainingToday: AD_DAILY_REWARD_LIMIT - Number(used?.total ?? 0) - 1,
+  });
+}
+
+/** GET /api/ads/settings */
+async function adSettingsRoute(request, env) {
+  const user = await requireUser(request, env);
+  const row = await adSettingsFor(env, user.id);
+  return json(mapAdSettings(row));
+}
+
+/** PATCH /api/ads/settings */
+async function adSettingsUpdateRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  await adSettingsFor(env, user.id);
+  if (typeof body.personalizedAds === 'boolean') {
+    await run(
+      env,
+      'UPDATE ad_settings SET personalized_ads = ?, updated_at = ? WHERE user_id = ?',
+      body.personalizedAds ? 1 : 0,
+      now(),
+      user.id
+    );
+  }
+  if (Array.isArray(body.hiddenAds)) {
+    await run(
+      env,
+      'UPDATE ad_settings SET hidden_ads = ?, updated_at = ? WHERE user_id = ?',
+      JSON.stringify(body.hiddenAds.map((item) => String(item)).slice(0, 200)),
+      now(),
+      user.id
+    );
+  }
+  if (Array.isArray(body.mutedAdvertisers)) {
+    await run(
+      env,
+      'UPDATE ad_settings SET muted_advertisers = ?, updated_at = ? WHERE user_id = ?',
+      JSON.stringify(body.mutedAdvertisers.map((item) => String(item)).slice(0, 200)),
+      now(),
+      user.id
+    );
+  }
+  const row = await one(env, 'SELECT * FROM ad_settings WHERE user_id = ?', user.id);
+  return json(mapAdSettings(row));
+}
+
+/** POST /api/ads/premium/remove-ads — the ad-free entitlement for this account. */
+async function adRemoveAdsRoute(request, env) {
+  const user = await requireUser(request, env);
+  await adSettingsFor(env, user.id);
+  await run(env, 'UPDATE ad_settings SET hide_ads = 1, updated_at = ? WHERE user_id = ?', now(), user.id);
+  return json({ adsRemoved: true, premiumUntil: null });
+}
+
+/** POST /api/ads/hide — hide one ad unit and optionally mute its advertiser. */
+async function adHideRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const adUnitId = String(body.adUnitId ?? '').trim().slice(0, 200);
+  const placement = String(body.placement ?? 'feed').trim().toLowerCase();
+  const advertiser = String(body.advertiser ?? '').trim().slice(0, 120);
+  const row = await adSettingsFor(env, user.id);
+  const hidden = adList(row?.hidden_ads);
+  if (adUnitId && !hidden.includes(adUnitId)) hidden.push(adUnitId);
+  const muted = adList(row?.muted_advertisers);
+  if (advertiser && !muted.includes(advertiser)) muted.push(advertiser);
+  await run(
+    env,
+    'UPDATE ad_settings SET hidden_ads = ?, muted_advertisers = ?, updated_at = ? WHERE user_id = ?',
+    JSON.stringify(hidden),
+    JSON.stringify(muted),
+    now(),
+    user.id
+  );
+  await run(
+    env,
+    'INSERT INTO ad_impressions (id, user_id, ad_unit_id, placement, type, reward_type, reward_amount, clicked, created_at) VALUES (?,?,?,?,?,NULL,0,0,?)',
+    crypto.randomUUID(),
+    user.id,
+    adUnitId || 'unknown',
+    AD_PLACEMENTS.has(placement) ? placement : 'feed',
+    'NATIVE',
+    now()
+  );
+  return json({ ok: true });
+}
+
+/** POST /api/ads/report — a reason for one ad, kept for review. */
+async function adReportRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const adUnitId = String(body.adUnitId ?? '').trim().slice(0, 200);
+  const placement = String(body.placement ?? 'feed').trim().toLowerCase();
+  const reason = String(body.reason ?? '').trim().slice(0, 80);
+  if (!adUnitId) throw new HttpError(400, 'missing_ad_unit', 'Say which ad was reported');
+  if (!reason) throw new HttpError(400, 'missing_reason', 'Choose a reason');
+  await run(
+    env,
+    'INSERT INTO admob_reports (id, user_id, ad_unit_id, placement, reason, details, created_at) VALUES (?,?,?,?,?,?,?)',
+    crypto.randomUUID(),
+    user.id,
+    adUnitId,
+    AD_PLACEMENTS.has(placement) ? placement : 'feed',
+    reason,
+    String(body.details ?? '').slice(0, 500) || null,
+    now()
+  );
+  const row = await adSettingsFor(env, user.id);
+  const hidden = adList(row?.hidden_ads);
+  if (!hidden.includes(adUnitId)) hidden.push(adUnitId);
+  await run(
+    env,
+    'UPDATE ad_settings SET hidden_ads = ?, updated_at = ? WHERE user_id = ?',
+    JSON.stringify(hidden),
+    now(),
+    user.id
+  );
+  return json({ ok: true });
+}
+
+/** GET /api/ads/earnings — this account's ad numbers. */
+async function adEarningsRoute(request, env) {
+  const user = await requireUser(request, env);
+  const totals = await one(
+    env,
+    'SELECT COUNT(*) AS impressions, COALESCE(SUM(clicked),0) AS clicks FROM ad_impressions WHERE user_id = ?',
+    user.id
+  );
+  const rewards = await one(
+    env,
+    'SELECT COUNT(*) AS rewards FROM ad_rewards WHERE user_id = ?',
+    user.id
+  );
+  const coins = await coinsFor(env, user.id);
+  const credits = await adCreditsFor(env, user.id);
+  const byPlacement = await all(
+    env,
+    'SELECT placement, COUNT(*) AS impressions, COALESCE(SUM(clicked),0) AS clicks FROM ad_impressions WHERE user_id = ? GROUP BY placement ORDER BY impressions DESC',
+    user.id
+  );
+  const byType = await all(
+    env,
+    'SELECT type, COUNT(*) AS impressions FROM ad_impressions WHERE user_id = ? GROUP BY type ORDER BY impressions DESC',
+    user.id
+  );
+  const recent = await all(
+    env,
+    'SELECT id, ad_unit_id, placement, type, clicked, created_at FROM ad_impressions WHERE user_id = ? ORDER BY created_at DESC LIMIT 20',
+    user.id
+  );
+  return json({
+    impressions: Number(totals?.impressions ?? 0),
+    clicks: Number(totals?.clicks ?? 0),
+    rewards: Number(rewards?.rewards ?? 0),
+    coins: Number(coins?.balance ?? 0),
+    ai_credits: Number(credits?.ai_credits ?? 0),
+    by_placement: byPlacement.map((row) => ({
+      placement: row.placement,
+      impressions: Number(row.impressions ?? 0),
+      clicks: Number(row.clicks ?? 0),
+    })),
+    by_type: byType.map((row) => ({ type: row.type, impressions: Number(row.impressions ?? 0) })),
+    recent: recent.map((row) => ({ ...row, clicked: Boolean(row.clicked) })),
+    revenue: {
+      available: false,
+      note: env.ADMOB_PUBLISHER_ID && env.ADMOB_OAUTH_TOKEN
+        ? 'AdMob keys are set. Network revenue is read from the AdMob console for the same date range.'
+        : 'AdMob reporting is not connected. Set ADMOB_PUBLISHER_ID and ADMOB_OAUTH_TOKEN to read network revenue.',
+    },
+  });
+}
+
 async function moderationAds(request,env) {
   await requireModerator(request,env);
   const rows=await all(env,`SELECT a.id,a.advertiser_id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.budget_cents,a.spent_cents,a.placement,a.status,a.created_at,u.username,u.email,
@@ -4820,6 +5237,16 @@ const ROUTES = [
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],
+  ['GET', /^\/api\/ads\/config$/, adConfigRoute],
+  ['POST', /^\/api\/ads\/impression$/, adImpressionRoute],
+  ['POST', /^\/api\/ads\/click$/, adClickRoute],
+  ['POST', /^\/api\/ads\/reward\/claim$/, adRewardClaimRoute],
+  ['GET', /^\/api\/ads\/earnings$/, adEarningsRoute],
+  ['GET', /^\/api\/ads\/settings$/, adSettingsRoute],
+  ['PATCH', /^\/api\/ads\/settings$/, adSettingsUpdateRoute],
+  ['POST', /^\/api\/ads\/premium\/remove-ads$/, adRemoveAdsRoute],
+  ['POST', /^\/api\/ads\/hide$/, adHideRoute],
+  ['POST', /^\/api\/ads\/report$/, adReportRoute],
   ['POST', /^\/api\/billing\/advertiser-checkout$/, advertiserCheckout],
   ['GET', /^\/api\/moderation\/ads$/, moderationAds],
   ['PATCH', /^\/api\/moderation\/ads\/(?<id>[^/]+)$/, reviewAd],

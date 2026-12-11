@@ -157,6 +157,12 @@ export default function SettingsMainScreen() {
         <SectionHeader title="Account" />
         <SettingsGroup footer="Log out of this device, switch account or delete the account.">
           <SettingsRow
+            title="Ad center"
+            subtitle="Coins, rewarded ads, ad settings and earnings"
+            icon="megaphone-outline"
+            onPress={() => go('/ads')}
+          />
+          <SettingsRow
             title="Accounts Center"
             subtitle="Meta accounts, personal details and connected experiences"
             icon="people-circle-outline"

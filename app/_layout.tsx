@@ -40,6 +40,9 @@ import {
   useAccountDeleteStore,
 } from "@/store/accountDeleteStore";
 import { VerifiedInfoSheet } from "@/components/verified/VerifiedInfoSheet";
+import { useAdStore } from "@/store/adStore";
+import { InterstitialHost } from "@/components/ads/InterstitialHost";
+import { initializeMobileAds } from "@/lib/ads/mobileAds";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -739,6 +742,11 @@ const InputAny = TextInput as unknown as { defaultProps?: Record<string, unknown
 InputAny.defaultProps = { ...(InputAny.defaultProps ?? {}), allowFontScaling: false };
 
 export default function RootLayout() {
+  // The ad store and the AdMob SDK start once, beside the other stores.
+  useEffect(() => {
+    void useAdStore.getState().hydrate();
+    void initializeMobileAds();
+  }, []);
   return (
     // Swipe-to-delete on a recent search needs one root for the gesture tree.
     <GestureHandlerRootView style={styles.root}>
@@ -746,6 +754,8 @@ export default function RootLayout() {
         <SafeAreaProvider>
           <LanguageProvider>
             <RootNavigator />
+            {/* One host for every interstitial, so no screen draws its own. */}
+            <InterstitialHost />
           </LanguageProvider>
         </SafeAreaProvider>
       </ThemeProvider>

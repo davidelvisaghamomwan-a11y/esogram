@@ -935,3 +935,32 @@ Known gaps: the feed is not loaded into the tray yet (the tray reads the device
 copy), the viewer list screen still reads the device store, `CLOSE_FRIENDS` is
 stored but not enforced (there is no server-side close-friends table), and the
 `socket` events are not present — the Worker is HTTP only.
+
+## Ads (AdMob) — built
+
+Client: `config/ads.ts` (units and placement rules), `store/adStore.ts`,
+`lib/adsApi.ts`, `components/ads/*`, screens `app/ads/{index,reward,settings,earnings}.tsx`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/ads/config` | unit ids from env, placement rules, reward table, daily cap (5) |
+| POST | `/api/ads/impression` | `{ adUnitId, placement, type, rewardType?, rewardAmount? }` → `{ id }` |
+| POST | `/api/ads/click` | `{ adUnitId, placement, type, impressionId? }` |
+| POST | `/api/ads/reward/claim` | `{ adUnitId, placement, rewardType }`; Worker grants +50 coins or +1 AI credit |
+| GET | `/api/ads/earnings` | impressions, clicks, rewards, coins, AI credits, by placement/type, recent |
+| GET/PATCH | `/api/ads/settings` | `personalizedAds`, `hideAds`, `hiddenAds`, `mutedAdvertisers` |
+| POST | `/api/ads/premium/remove-ads` | sets `hide_ads = 1` (entitlement flag; the store purchase is separate) |
+| POST | `/api/ads/hide` | hides one unit, optionally mutes its advertiser |
+| POST | `/api/ads/report` | reason kept in `admob_reports` |
+
+Tables: `ad_impressions`, `user_coins`, `user_ad_credits`, `ad_settings`,
+`ad_rewards`, `admob_reports`. `GET /api/ads/config` reads the unit ids from
+`ADMOB_BANNER_FEED`, `ADMOB_BANNER_PROFILE`, `ADMOB_BANNER_SHOP`,
+`ADMOB_INTERSTITIAL_PUBLISH`, `ADMOB_INTERSTITIAL_LIVE_END`,
+`ADMOB_REWARDED_AI`, `ADMOB_REWARDED_COINS`, `ADMOB_NATIVE_FEED`,
+`ADMOB_NATIVE_REELS`. Network revenue needs `ADMOB_PUBLISHER_ID` and
+`ADMOB_OAUTH_TOKEN`; without them earnings report app-side numbers only.
+
+Rewarded ads need a dev/release build for the native SDK. In Expo Go and on
+web the same flow runs with a designed player, so impression, claim and
+countdown can be used before the build.

@@ -632,6 +632,34 @@ CREATE TABLE IF NOT EXISTS ad_reports (
   id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, reason TEXT NOT NULL,
   details TEXT, created_at TEXT NOT NULL, UNIQUE(ad_id,user_id)
 );
+CREATE TABLE IF NOT EXISTS ad_impressions (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL,
+  type TEXT NOT NULL, reward_type TEXT, reward_amount INTEGER NOT NULL DEFAULT 0,
+  clicked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ad_impressions_user ON ad_impressions(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ad_impressions_placement ON ad_impressions(placement, created_at DESC);
+CREATE TABLE IF NOT EXISTS user_coins (
+  user_id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0, total_earned INTEGER NOT NULL DEFAULT 0,
+  total_spent INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS user_ad_credits (
+  user_id TEXT PRIMARY KEY, ai_credits INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ad_settings (
+  user_id TEXT PRIMARY KEY, personalized_ads INTEGER NOT NULL DEFAULT 1,
+  hide_ads INTEGER NOT NULL DEFAULT 0, muted_advertisers TEXT NOT NULL DEFAULT '[]',
+  hidden_ads TEXT NOT NULL DEFAULT '[]', updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ad_rewards (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL,
+  reward_type TEXT NOT NULL, reward_amount INTEGER NOT NULL, day TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ad_rewards_user_day ON ad_rewards(user_id, day);
+CREATE TABLE IF NOT EXISTS admob_reports (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, ad_unit_id TEXT NOT NULL, placement TEXT NOT NULL,
+  reason TEXT NOT NULL, details TEXT, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS boost_campaigns (
   id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL,
   daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT',

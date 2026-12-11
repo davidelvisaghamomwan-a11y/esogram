@@ -199,6 +199,10 @@ export type DeepLinkRoute =
   | 'filters/saved'
   | 'subscriptions'
   | 'subscription/creator'
+  | 'ads'
+  | 'ads/reward'
+  | 'ads/settings'
+  | 'ads/earnings'
   | 'gifts'
   | 'threads/share';
 
@@ -362,6 +366,21 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   /* Gifts: /gifts → app/gifts/index.tsx */
   if (parts[0] === 'gifts') {
     return { route: 'gifts', path: '/gifts', params };
+  }
+
+  /*
+   * Ad center and its three screens:
+   *
+   *   /ads          app/ads/index.tsx
+   *   /ads/reward   app/ads/reward.tsx
+   *   /ads/settings app/ads/settings.tsx
+   *   /ads/earnings app/ads/earnings.tsx
+   */
+  if (parts[0] === 'ads') {
+    if (parts[1] === 'reward') return { route: 'ads/reward', path: withQuery('/ads/reward'), params };
+    if (parts[1] === 'settings') return { route: 'ads/settings', path: '/ads/settings', params };
+    if (parts[1] === 'earnings') return { route: 'ads/earnings', path: '/ads/earnings', params };
+    return { route: 'ads', path: '/ads', params };
   }
 
   /*

@@ -21,6 +21,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest } from '@/lib/api';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
@@ -719,6 +720,9 @@ export function ProfileScreen() {
           goBack('/home');
         }}
       />
+
+      {/* Bottom banner: the profile is a banner screen, Live and Reels are not. */}
+      <AdBanner placement="profile" />
     </SafeAreaView>
   );
 }

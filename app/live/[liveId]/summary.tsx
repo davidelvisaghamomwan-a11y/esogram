@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { fetchLiveHistory, saveLiveReplay, type LiveHistoryEntry } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { useAdStore } from '@/store/adStore';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 
 export default function LiveSummaryScreen() {
@@ -19,6 +20,10 @@ export default function LiveSummaryScreen() {
     finally { setLoading(false); }
   };
   useEffect(() => { load(); }, [liveId]);
+  // Interstitial after the broadcast ends, not during it.
+  useEffect(() => {
+    useAdStore.getState().showInterstitial('live_end');
+  }, []);
   const saveReplay = async () => {
     setSaving(true); setMessage('');
     try { await saveLiveReplay(liveId); setMessage('Replay saved and added to your history.'); await load(); }

@@ -114,6 +114,13 @@ export default function AiStudioScreen() {
             <Ionicons name="mic-outline" size={18} color={theme.ai} />
             <Text style={[styles.quickText, { color: theme.text }]}>{host ? host.name : 'AI host'}</Text>
           </Pressable>
+          <Pressable
+            onPress={() => router.push('/ads/reward?reward=AI_GENERATION' as never)}
+            accessibilityRole="button"
+            style={[styles.quick, { backgroundColor: theme.aiSurface, borderColor: theme.border }]}>
+            <Ionicons name="play-circle-outline" size={18} color={theme.ai} />
+            <Text style={[styles.quickText, { color: theme.text }]}>Earn +1</Text>
+          </Pressable>
         </View>
 
         <Text style={[styles.section, { color: theme.text }]}>Tools</Text>

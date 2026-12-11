@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { AdBanner } from '@/components/ads/AdBanner';
 import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
 import { useDmStore } from '@/store/dmStore';
@@ -121,6 +122,7 @@ export default function GiftShopRoute() {
       </Modal>
 
       <Notice message={notice} />
+      <AdBanner placement="shop" />
     </SafeAreaView>
   );
 }

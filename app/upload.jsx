@@ -17,6 +17,7 @@ import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { createPost } from '@/lib/api';
+import { useAdStore } from '@/store/adStore';
 import MusicPicker from '@/components/MusicPicker';
 import { prependLocalPost } from '@/lib/feed';
 import {
@@ -107,6 +108,8 @@ export default function UploadScreen() {
         return;
       }
       if (post) prependLocalPost(post);
+      // Interstitial between actions: after Publish, never during the editor.
+      useAdStore.getState().showInterstitial('publish');
       router.replace('/home');
     } catch {
       setFailed(true);
