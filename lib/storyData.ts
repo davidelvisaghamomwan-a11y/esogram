@@ -108,8 +108,10 @@ export type Story = {
   /** Editor layers. */
   texts?: StoryTextLayer[];
   drawings?: StoryDrawing[];
-  /** Name from STORY_FILTERS; the viewer tints the photo. */
+  /** Filter name (config/filters.ts); the viewer redraws the same numbers. */
   filter?: string;
+  /** 0 to 1. Missing means the full filter, as before intensity existed. */
+  filterIntensity?: number;
   /** Camera/editor effect name from STORY_EFFECTS. */
   effect?: string;
   /** Chosen track; also shown as a music pill by the editor. */

@@ -744,3 +744,45 @@ CREATE TABLE IF NOT EXISTS giphy_recents (
   UNIQUE(user_id, gif_id)
 );
 CREATE INDEX IF NOT EXISTS idx_giphy_recents_user ON giphy_recents(user_id, used_at DESC);
+
+/* Filters — built-in presets, creator filters, favorites and recents */
+CREATE TABLE IF NOT EXISTS filters (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'CLASSIC',
+  params_json TEXT NOT NULL DEFAULT '{}',
+  preview_url TEXT,
+  is_custom INTEGER NOT NULL DEFAULT 0,
+  creator_id TEXT,
+  uses_count INTEGER NOT NULL DEFAULT 0,
+  is_public INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_filters_category ON filters(category, is_custom);
+CREATE INDEX IF NOT EXISTS idx_filters_creator ON filters(creator_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS filter_favorites (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  filter_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(user_id, filter_id)
+);
+CREATE INDEX IF NOT EXISTS idx_filter_favorites_user ON filter_favorites(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS filter_recents (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  filter_id TEXT NOT NULL,
+  used_at TEXT NOT NULL,
+  UNIQUE(user_id, filter_id)
+);
+CREATE INDEX IF NOT EXISTS idx_filter_recents_user ON filter_recents(user_id, used_at DESC);
+
+CREATE TABLE IF NOT EXISTS story_filter_uses (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  filter_id TEXT NOT NULL,
+  surface TEXT NOT NULL DEFAULT 'story',
+  created_at TEXT NOT NULL
+);

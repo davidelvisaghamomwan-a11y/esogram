@@ -60,6 +60,7 @@ export type NewStoryInput = {
   texts?: StoryTextLayer[];
   drawings?: StoryDrawing[];
   filter?: string;
+  filterIntensity?: number;
   effect?: string;
   music?: Story['music'];
 };

@@ -197,6 +197,10 @@ export type DeepLinkRoute =
   | 'music/saved'
   | 'filters'
   | 'filters/saved'
+  | 'filters/effects'
+  | 'filters/create'
+  | 'filters/my'
+  | 'filters/filter'
   | 'subscriptions'
   | 'subscription/creator'
   | 'giphy'
@@ -341,12 +345,26 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   }
 
   /*
-   * Filters / effects:
-   *   /filters        app/filters/index.tsx
-   *   /filters/saved  app/filters/saved.tsx
+   * Filters:
+   *   /filters            app/filters/index.tsx
+   *   /filters/create     app/filters/create.tsx
+   *   /filters/my         app/filters/my.tsx
+   *   /filters/effects    app/filters/effects.tsx   (AR effect shelf)
+   *   /filters/saved      app/filters/saved.tsx     (saved effects)
+   *   /filters/:filterId  app/filters/[filterId].tsx
    */
   if (parts[0] === 'filters') {
+    if (parts[1] === 'create') return { route: 'filters/create', path: '/filters/create', params };
+    if (parts[1] === 'my') return { route: 'filters/my', path: '/filters/my', params };
+    if (parts[1] === 'effects') return { route: 'filters/effects', path: '/filters/effects', params };
     if (parts[1] === 'saved') return { route: 'filters/saved', path: '/filters/saved', params };
+    if (parts[1]) {
+      return {
+        route: 'filters/filter',
+        path: `/filters/${encodeURIComponent(parts[1])}`,
+        params: { ...params, filterId: parts[1] },
+      };
+    }
     return { route: 'filters', path: '/filters', params };
   }
 

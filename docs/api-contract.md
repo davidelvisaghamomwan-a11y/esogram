@@ -1000,3 +1000,34 @@ Used in: story editor and viewer (draggable, scalable, rotatable sticker),
 reel editor (same sticker on the preview), DM picker (3-column grid, GIF
 bubble that plays muted and loops), live chat (inline 80×80 GIF that floats
 up for 1 s) and the `/giphy`, `/giphy/search`, `/giphy/:gifId` deep links.
+
+## Filters
+
+Photo filters are a small set of numbers, never a baked image. The client draws
+them with the `filter` style plus tint, warmth, fade, grain and vignette
+layers, so the same row looks right on a story (9:16), a post (1:1 / 4:5) and a
+reel. Rows live in D1.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/filters?category=&q=&mode=` | optional | Built-in presets and public custom filters |
+| GET | `/api/filters/:filterId` | optional | One filter for the detail screen and a deep link |
+| POST | `/api/filters/custom` | yes | Save a creator's own filter |
+| GET | `/api/filters/my` | yes | The filters this account made |
+| GET | `/api/filters/favorites` | yes | The filters this account kept |
+| POST | `/api/filters/:filterId/favorite` | yes | Add to Favorites |
+| DELETE | `/api/filters/:filterId/favorite` | yes | Remove from Favorites |
+| POST | `/api/filters/:filterId/use` | yes | One use: bumps `uses_count`, writes a recent row |
+| DELETE | `/api/filters/:filterId` | yes | Delete an own custom filter |
+
+`params` is `{brightness, contrast, saturation, warmth, vignette, grain, fade,
+sepia, grayscale, tintColor, tintIntensity}`. Brightness, contrast and
+saturation are 1 when unchanged; warmth is -1 to 1; the others are 0 to 1. The
+Worker clamps every value before it stores it. A filter row is `{id, name,
+category, params, preview_url, is_custom, creator_id, creator_username,
+uses_count, is_favorite, is_public, created_at}`.
+
+Tables: `filters`, `filter_favorites`, `filter_recents`, `story_filter_uses`.
+The Worker seeds the built-in presets (same ids as `config/filters.ts`) on the
+first read, so a deep link always resolves. Stories keep `filter_id` and
+`filter_intensity`; the viewer redraws the saved look.

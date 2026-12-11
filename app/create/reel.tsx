@@ -26,11 +26,17 @@ import {
 } from 'react-native';
 import { GifSticker, type GifStickerTransform } from '@/components/giphy/GifSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { FilterOverlay } from '@/components/filters/FilteredLayer';
+import { FilterTray } from '@/components/filters/FilterTray';
+import { IntensitySlider } from '@/components/filters/IntensitySlider';
+import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
+import { NEUTRAL_PARAMS, filterStyle, scaleParams } from '@/lib/filters';
+import { useFilterStore } from '@/store/filterStore';
 import { gifPreview, type GiphyGif } from '@/lib/giphy';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { effectById } from '@/lib/reels';
-import { FILTERS, useCreateStore } from '@/store/createStore';
+import { useCreateStore } from '@/store/createStore';
 import { findPost, useFeedStore } from '@/store/feedStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { CameraCapture } from '@/components/create/CameraCapture';
@@ -71,7 +77,6 @@ export default function CreateReelScreen() {
   const setKind = useCreateStore((state) => state.setKind);
   const media = useCreateStore((state) => state.media);
   const setMedia = useCreateStore((state) => state.setMedia);
-  const filter = useCreateStore((state) => state.filter);
   const setFilter = useCreateStore((state) => state.setFilter);
   const setCaption = useCreateStore((state) => state.setCaption);
   const clearCreate = useCreateStore((state) => state.clearCreate);
@@ -84,6 +89,15 @@ export default function CreateReelScreen() {
   // GIPHY stickers on the reel preview: drag, pinch, twist.
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [gifSheet, setGifSheet] = useState(false);
+  // The same tray as the story editor, over the reel preview.
+  const [filterSheet, setFilterSheet] = useState(false);
+  const reelFilters = useFilterStore((state) => state.storyFilters);
+  const reelSelectedId = useFilterStore((state) => state.selectedFilter);
+  const reelIntensity = useFilterStore((state) => state.intensity);
+  const applyReelFilter = useFilterStore((state) => state.applyFilter);
+  const setReelIntensity = useFilterStore((state) => state.setIntensity);
+  const activeReelFilter = reelFilters.find((item) => item.id === reelSelectedId) ?? reelFilters[0];
+  const reelParams = scaleParams(activeReelFilter?.params ?? NEUTRAL_PARAMS, reelIntensity);
   const [selectedGifId, setSelectedGifId] = useState<string | null>(null);
   const [gifStickers, setGifStickers] = useState<
     ({ gif: GiphyGif; id: string } & GifStickerTransform)[]
@@ -256,7 +270,6 @@ export default function CreateReelScreen() {
   }
 
   const preview = media[0];
-  const tint = FILTERS.find((item) => item.name === filter) ?? FILTERS[0];
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -278,8 +291,10 @@ export default function CreateReelScreen() {
       />
 
       <View style={styles.preview}>
-        <Image source={{ uri: preview.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint.tint, opacity: tint.opacity }]} />
+        <View style={[StyleSheet.absoluteFill, filterStyle(reelParams)]}>
+          <Image source={{ uri: preview.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        </View>
+        <FilterOverlay params={reelParams} />
         {texts.map((value, index) => (
           <Text key={`${value}-${index}`} style={[styles.overlayText, { top: 28 + index * 32 }]}>
             {value}
@@ -356,9 +371,9 @@ export default function CreateReelScreen() {
         />
         <ListRow
           title="Add effects"
-          subtitle={filter === 'Original' ? 'Filters' : filter}
+          subtitle={activeReelFilter?.name === 'Normal' ? 'Filters' : `${activeReelFilter?.name ?? 'Filters'} · ${Math.round(reelIntensity * 100)}`}
           icon="color-filter-outline"
-          onPress={() => setFilter(FILTERS[(FILTERS.findIndex((item) => item.name === filter) + 1) % FILTERS.length].name)}
+          onPress={() => setFilterSheet(true)}
         />
         <ListRow
           title={voiceUri ? 'Replace voiceover' : 'Add voiceover'}
@@ -403,8 +418,6 @@ export default function CreateReelScreen() {
         initialTab="stickers"
         onClose={() => setGifSheet(false)}
         onPick={(gif) => {
-          const width = Number(gif.images.fixed_width.width) || 0;
-          const height = Number(gif.images.fixed_width.height) || 0;
           setGifStickers((list) => [
             ...list,
             {
@@ -419,6 +432,42 @@ export default function CreateReelScreen() {
           setGifSheet(false);
         }}
       />
+
+      <Modal
+        visible={filterSheet}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFilterSheet(false)}>
+        <View style={styles.filterSheetWrap}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setFilterSheet(false)}
+            accessibilityLabel="Close filters"
+          />
+          <View style={styles.filterSheet}>
+            <Text style={styles.filterSheetTitle}>Filter</Text>
+            {activeReelFilter && activeReelFilter.id !== 'original' ? (
+              <IntensitySlider value={reelIntensity} onChange={setReelIntensity} surface="story" />
+            ) : null}
+            <FilterTray
+              filters={reelFilters}
+              selectedId={activeReelFilter?.id ?? 'original'}
+              intensity={reelIntensity}
+              thumbUri={preview.uri || FILTER_SAMPLE_MEDIA}
+              surface="story"
+              onSelect={(item) => {
+                applyReelFilter(item.id);
+                setFilter(item.name);
+              }}
+              onLongPress={(item) => void useFilterStore.getState().toggleFavorite(item.id)}
+              onCreate={() => {
+                setFilterSheet(false);
+                go(`/filters/create?uri=${encodeURIComponent(preview.uri || FILTER_SAMPLE_MEDIA)}`);
+              }}
+            />
+          </View>
+        </View>
+      </Modal>
 
       <Sheet visible={voiceSheet} onClose={() => setVoiceSheet(false)} title="Voiceover">
         {voiceDenied ? (
@@ -472,6 +521,9 @@ const styles = StyleSheet.create({
   durationText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   durationTextActive: { color: '#000000' },
   preview: { height: 300, backgroundColor: '#000000', overflow: 'hidden', marginHorizontal: 16, borderRadius: 8 },
+  filterSheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
+  filterSheet: { backgroundColor: '#111111', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 12, paddingBottom: 26 },
+  filterSheetTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
   overlayText: { position: 'absolute', left: 14, color: '#FFFFFF', fontSize: 20, fontWeight: '700' },
   reelBadge: {
     position: 'absolute',

@@ -17,7 +17,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Modal,
   PanResponder,
@@ -35,12 +35,17 @@ import { StoryMedia } from '@/components/story/StoryMedia';
 import { GifSticker } from '@/components/giphy/GifSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { gifPreview, type GiphyGif } from '@/lib/giphy';
+import { FilterOverlay } from '@/components/filters/FilteredLayer';
+import { FilterTray } from '@/components/filters/FilterTray';
+import { IntensitySlider } from '@/components/filters/IntensitySlider';
+import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
+import { filterStyle, scaleParams } from '@/lib/filters';
+import { useFilterStore } from '@/store/filterStore';
 import { STORY } from '@/lib/storyTheme';
 import {
   STICKER_LABELS,
   STICKER_TYPES,
   STORY_EFFECTS,
-  STORY_FILTERS,
   STORY_TRACKS,
   type Story,
   type StoryDrawing,
@@ -108,6 +113,8 @@ export default function StoryEditorScreen() {
     sticker?: string;
     effect?: string;
     musicId?: string;
+    filter?: string;
+    intensity?: string;
     musicTitle?: string;
     musicArtist?: string;
   }>();
@@ -171,7 +178,20 @@ export default function StoryEditorScreen() {
   const [brush, setBrush] = useState(BRUSHES[0]);
   const [brushWidth, setBrushWidth] = useState(6);
   const [eraser, setEraser] = useState(false);
-  const [filterIndex, setFilterIndex] = useState(0);
+  // Filters: the tray, the intensity and the live params for this photo.
+  const filterList = useFilterStore((state) => state.storyFilters);
+  const selectedFilterId = useFilterStore((state) => state.selectedFilter);
+  const filterIntensity = useFilterStore((state) => state.intensity);
+  const applyFilter = useFilterStore((state) => state.applyFilter);
+  const setFilterIntensity = useFilterStore((state) => state.setIntensity);
+  const activeFilter = useMemo(
+    () => filterList.find((item) => item.id === selectedFilterId) ?? filterList[0],
+    [filterList, selectedFilterId]
+  );
+  const filterParams = useMemo(
+    () => scaleParams(activeFilter?.params ?? { brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0, fade: 0, sepia: 0, grayscale: 0, tintColor: '#FFFFFF', tintIntensity: 0 }, filterIntensity),
+    [activeFilter, filterIntensity]
+  );
   const [effectIndex, setEffectIndex] = useState(() =>
     Math.max(0, STORY_EFFECTS.findIndex((effect) => effect === initialEffect))
   );
@@ -196,6 +216,13 @@ export default function StoryEditorScreen() {
   const [selectedGifId, setSelectedGifId] = useState<string | null>(null);
 
   const strokeRef = useRef<{ x: number; y: number }[]>([]);
+
+  // A deep link or "Use in story" opens on that filter at that intensity.
+  useEffect(() => {
+    if (typeof params.filter !== 'string' || !params.filter) return;
+    const value = Number(params.intensity);
+    applyFilter(params.filter, Number.isFinite(value) ? value : 1);
+  }, [applyFilter, params.filter, params.intensity]);
 
   const previewStory: Story = useMemo(
     () => ({
@@ -444,7 +471,8 @@ export default function StoryEditorScreen() {
       stickers,
       texts,
       drawings,
-      filter: STORY_FILTERS[filterIndex].name,
+      filter: activeFilter?.name ?? 'Original',
+      filterIntensity,
       effect: STORY_EFFECTS[effectIndex],
       music: music ?? undefined,
     });
@@ -472,7 +500,8 @@ export default function StoryEditorScreen() {
       stickers,
       texts,
       drawings,
-      filter: STORY_FILTERS[filterIndex].name,
+      filter: activeFilter?.name ?? 'Original',
+      filterIntensity,
       music: music ?? undefined,
     });
     if (threadId) {
@@ -519,9 +548,11 @@ export default function StoryEditorScreen() {
 
   return (
     <View style={styles.screen}>
-      {/* Media. */}
+      {/* Media, with the live filter on it. */}
       {uri ? (
-        <StoryMedia story={previewStory} paused={false} />
+        <View style={[StyleSheet.absoluteFill, filterStyle(filterParams)]}>
+          <StoryMedia story={previewStory} paused={false} />
+        </View>
       ) : (
         <View style={styles.mediaEmpty}>
           <Ionicons name="image-outline" size={44} color={STORY.muted} />
@@ -529,16 +560,8 @@ export default function StoryEditorScreen() {
         </View>
       )}
 
-      {/* Filter + effect tints. */}
-      {filterIndex > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: STORY_FILTERS[filterIndex].tint, opacity: STORY_FILTERS[filterIndex].opacity },
-          ]}
-        />
-      ) : null}
+      {/* Filter layers and the effect tint. */}
+      <FilterOverlay params={filterParams} />
       {effectIndex > 0 ? (
         <View
           pointerEvents="none"
@@ -876,26 +899,28 @@ export default function StoryEditorScreen() {
           ) : null}
 
           {tool === 'filter' ? (
-            <View style={styles.sheetContent}>
+            <View style={styles.filterPanel}>
               <Text style={styles.sheetTitle}>Filter</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-                {STORY_FILTERS.map((filter, index) => (
-                  <Pressable
-                    key={filter.name}
-                    onPress={() => setFilterIndex(index)}
-                    style={styles.filterCell}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Filter ${filter.name}`}
-                  >
-                    <View style={[styles.filterSwatch, { backgroundColor: filter.tint === 'transparent' ? '#3A3A3A' : filter.tint }]}>
-                      {filterIndex === index ? <Ionicons name="checkmark" size={18} color="#FFFFFF" /> : null}
-                    </View>
-                    <Text style={[styles.filterName, filterIndex === index && styles.filterNameActive]}>
-                      {filter.name}
-                    </Text>
-                  </Pressable>
-                ))}
-              </ScrollView>
+              {activeFilter && activeFilter.id !== 'original' ? (
+                <IntensitySlider
+                  value={filterIntensity}
+                  onChange={setFilterIntensity}
+                  surface="story"
+                />
+              ) : null}
+              <FilterTray
+                filters={filterList}
+                selectedId={activeFilter?.id ?? 'original'}
+                intensity={filterIntensity}
+                thumbUri={uri || FILTER_SAMPLE_MEDIA}
+                surface="story"
+                onSelect={(filter) => applyFilter(filter.id)}
+                onLongPress={(filter) => void useFilterStore.getState().toggleFavorite(filter.id)}
+                onCreate={() => {
+                  setTool(null);
+                  go(`/filters/create?uri=${encodeURIComponent(uri || FILTER_SAMPLE_MEDIA)}`);
+                }}
+              />
             </View>
           ) : null}
 
@@ -1569,6 +1594,7 @@ const styles = StyleSheet.create({
   trackText: { flex: 1 },
   trackTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
   trackArtist: { color: STORY.muted, fontSize: 12, marginTop: 1 },
+  filterPanel: { paddingTop: 4, paddingBottom: 2 },
   filterRow: { gap: 12, paddingVertical: 6 },
   filterCell: { alignItems: 'center', gap: 5 },
   filterSwatch: { width: 64, height: 64, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

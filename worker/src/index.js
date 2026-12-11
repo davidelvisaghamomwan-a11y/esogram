@@ -93,6 +93,14 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_giphy_favorites_user ON giphy_favorites(user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS giphy_recents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, gif_id TEXT NOT NULL, gif_url TEXT NOT NULL, gif_mp4 TEXT, preview_url TEXT, title TEXT, is_sticker INTEGER NOT NULL DEFAULT 0, used_at TEXT NOT NULL, UNIQUE(user_id, gif_id))`,
   `CREATE INDEX IF NOT EXISTS idx_giphy_recents_user ON giphy_recents(user_id, used_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS filters (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'CLASSIC', params_json TEXT NOT NULL DEFAULT '{}', preview_url TEXT, is_custom INTEGER NOT NULL DEFAULT 0, creator_id TEXT, uses_count INTEGER NOT NULL DEFAULT 0, is_public INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_filters_category ON filters(category, is_custom)`,
+  `CREATE INDEX IF NOT EXISTS idx_filters_creator ON filters(creator_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS filter_favorites (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, filter_id TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, filter_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_filter_favorites_user ON filter_favorites(user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS filter_recents (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, filter_id TEXT NOT NULL, used_at TEXT NOT NULL, UNIQUE(user_id, filter_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_filter_recents_user ON filter_recents(user_id, used_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS story_filter_uses (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, filter_id TEXT NOT NULL, surface TEXT NOT NULL DEFAULT 'story', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS boost_campaigns (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, goal TEXT NOT NULL, daily_budget_cents INTEGER NOT NULL CHECK(daily_budget_cents > 0), status TEXT NOT NULL DEFAULT 'DRAFT', created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS boosts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, target_type TEXT NOT NULL CHECK(target_type IN ('POST','REEL','LIVE','PROFILE')), target_id TEXT NOT NULL, goal TEXT NOT NULL CHECK(goal IN ('PROFILE_VISITS','WEBSITE_VISITS','MESSAGES','LIVE_VIEWERS')), audience_json TEXT NOT NULL DEFAULT '{\"type\":\"AUTOMATIC\"}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, duration_days INTEGER NOT NULL CHECK(duration_days BETWEEN 1 AND 90), estimated_reach_min INTEGER NOT NULL DEFAULT 0, estimated_reach_max INTEGER NOT NULL DEFAULT 0, actual_reach INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','ACTIVE','PAUSED','ENDED')), stripe_payment_id TEXT, ad_id TEXT UNIQUE, start_at TEXT, end_at TEXT, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_boosts_target_status ON boosts(target_id,status)`,
@@ -5474,7 +5482,296 @@ async function giphyRecentRoute(request, env) {
   return json({ recent: rows.map((row) => giphyRow(row, 'recent')) });
 }
 
+/* -------------------------------------------------------------------------- */
+/* Filters — presets, custom filters, favorites and recents per account        */
+/* -------------------------------------------------------------------------- */
+
+const FILTER_CATEGORIES = ['CLASSIC', 'VINTAGE', 'CINEMATIC', 'BEAUTY', 'BLACK_WHITE', 'CUSTOM'];
+
+/** Same ids and numbers as config/filters.ts, so a deep link always resolves. */
+const FILTER_SEED = [
+  ['original', 'Normal', 'CLASSIC', {}],
+  ['clarendon', 'Clarendon', 'CLASSIC', { brightness: 1.06, contrast: 1.2, saturation: 1.16, warmth: 0.04, tintColor: '#3B6EA5', tintIntensity: 0.1 }],
+  ['juno', 'Juno', 'CLASSIC', { brightness: 1.04, contrast: 1.1, saturation: 1.3, warmth: 0.2, tintColor: '#FF7A00', tintIntensity: 0.1 }],
+  ['gingham', 'Gingham', 'VINTAGE', { brightness: 1.08, contrast: 0.95, saturation: 0.9, fade: 0.14, tintColor: '#F4E7D3', tintIntensity: 0.16 }],
+  ['lark', 'Lark', 'BEAUTY', { brightness: 1.1, contrast: 1.05, saturation: 1.1, warmth: 0.05, tintColor: '#87CEEB', tintIntensity: 0.08 }],
+  ['moon', 'Moon', 'BLACK_WHITE', { brightness: 1.02, contrast: 1.15, grayscale: 0.35, tintColor: '#8E8E8E', tintIntensity: 0.1 }],
+  ['reyes', 'Reyes', 'VINTAGE', { brightness: 1.05, contrast: 0.92, saturation: 0.85, warmth: 0.12, fade: 0.18, sepia: 0.2 }],
+  ['valencia', 'Valencia', 'CLASSIC', { brightness: 1.08, contrast: 1.05, saturation: 1.15, warmth: 0.18, fade: 0.08 }],
+  ['xpro', 'X-Pro II', 'CLASSIC', { contrast: 1.15, saturation: 1.2, warmth: 0.1, grain: 0.15 }],
+  ['lofi', 'Lo-Fi', 'VINTAGE', { contrast: 1.25, saturation: 1.2, vignette: 0.35, grain: 0.1 }],
+  ['aden', 'Aden', 'BEAUTY', { brightness: 1.06, contrast: 0.95, saturation: 0.9, tintColor: '#E8B7B0', tintIntensity: 0.12 }],
+  ['perpetua', 'Perpetua', 'CLASSIC', { brightness: 1.05, contrast: 1.05, saturation: 0.95, tintColor: '#7FC7B0', tintIntensity: 0.1 }],
+  ['nashville', 'Nashville', 'VINTAGE', { brightness: 1.08, contrast: 1.05, warmth: 0.15, fade: 0.06, tintColor: '#E8B7B0', tintIntensity: 0.1 }],
+  ['sierra', 'Sierra', 'VINTAGE', { brightness: 1.05, contrast: 0.9, saturation: 0.85, warmth: 0.18, vignette: 0.25 }],
+  ['hudson', 'Hudson', 'CLASSIC', { brightness: 1.02, contrast: 1.15, saturation: 0.9, tintColor: '#A8C7E8', tintIntensity: 0.15 }],
+  ['kelvin', 'Kelvin', 'BEAUTY', { brightness: 1.1, contrast: 1.05, saturation: 1.25, warmth: 0.25, vignette: 0.18 }],
+  ['maven', 'Maven', 'VINTAGE', { brightness: 1.05, saturation: 0.9, sepia: 0.25, vignette: 0.25 }],
+  ['stinson', 'Stinson', 'BEAUTY', { brightness: 1.12, contrast: 0.98, saturation: 0.85, fade: 0.1, tintColor: '#C9B7E8', tintIntensity: 0.08 }],
+  ['vesper', 'Vesper', 'BEAUTY', { brightness: 1.1, contrast: 1.05, saturation: 1.1, warmth: 0.2 }],
+  ['noir', 'Noir', 'BLACK_WHITE', { brightness: 0.98, contrast: 1.25, grayscale: 1, grain: 0.12, vignette: 0.2 }],
+  ['silver', 'Silver', 'BLACK_WHITE', { brightness: 1.08, contrast: 0.95, grayscale: 1, fade: 0.12 }],
+  ['film', 'Film', 'CINEMATIC', { contrast: 1.1, saturation: 0.9, grain: 0.25, vignette: 0.35, fade: 0.1 }],
+  ['teal-orange', 'Teal & Orange', 'CINEMATIC', { contrast: 1.15, saturation: 1.15, warmth: 0.12, tintColor: '#1F8A8A', tintIntensity: 0.12 }],
+  ['golden-hour', 'Golden Hour', 'BEAUTY', { brightness: 1.08, saturation: 1.05, warmth: 0.22, tintColor: '#FFC98A', tintIntensity: 0.12 }],
+  ['soft-glow', 'Soft Glow', 'BEAUTY', { brightness: 1.12, contrast: 0.9, saturation: 1.05, fade: 0.15 }],
+  ['peach', 'Peach', 'BEAUTY', { warmth: 0.15, tintColor: '#FFB7A0', tintIntensity: 0.1 }],
+  ['night', 'Night', 'CINEMATIC', { brightness: 0.92, contrast: 1.2, saturation: 0.9, tintColor: '#2B3F8A', tintIntensity: 0.2 }],
+];
+
+function clampNumber(value, min, max, fallback) {
+  const number = Number(value);
+  return Math.max(min, Math.min(max, Number.isFinite(number) ? number : fallback));
+}
+
+/** Every param in range, so a saved filter cannot break a preview. */
+function filterParams(input) {
+  const raw = input && typeof input === 'object' ? input : {};
+  return {
+    brightness: clampNumber(raw.brightness, 0.4, 1.8, 1),
+    contrast: clampNumber(raw.contrast, 0.4, 1.8, 1),
+    saturation: clampNumber(raw.saturation, 0, 2, 1),
+    warmth: clampNumber(raw.warmth, -1, 1, 0),
+    vignette: clampNumber(raw.vignette, 0, 1, 0),
+    grain: clampNumber(raw.grain, 0, 1, 0),
+    fade: clampNumber(raw.fade, 0, 1, 0),
+    sepia: clampNumber(raw.sepia, 0, 1, 0),
+    grayscale: clampNumber(raw.grayscale, 0, 1, 0),
+    tintColor: /^#[0-9a-fA-F]{6}$/.test(String(raw.tintColor ?? '')) ? String(raw.tintColor) : '#FFFFFF',
+    tintIntensity: clampNumber(raw.tintIntensity, 0, 0.6, 0),
+  };
+}
+
+let filterSeedReady = false;
+
+/** The built-in preset rows, once per isolate. */
+async function ensureFilterSeed(env) {
+  if (filterSeedReady) return;
+  const statements = FILTER_SEED.map(([id, name, category, params]) =>
+    env.DB.prepare(
+      `INSERT INTO filters (id, name, category, params_json, is_custom, uses_count, is_public, created_at)
+       VALUES (?,?,?,?,0,0,1,?) ON CONFLICT(id) DO NOTHING`
+    ).bind(id, name, category, JSON.stringify(filterParams(params)), '2026-01-01T00:00:00.000Z')
+  );
+  if (statements.length) await env.DB.batch(statements);
+  filterSeedReady = true;
+}
+
+/** The signed-in account, or null for a public read. */
+async function filterViewer(request, env) {
+  try {
+    return await requireUser(request, env);
+  } catch {
+    return null;
+  }
+}
+
+async function filterFavoriteIds(env, user) {
+  if (!user) return new Set();
+  const rows = await all(env, 'SELECT filter_id FROM filter_favorites WHERE user_id = ?', user.id);
+  return new Set(rows.map((row) => row.filter_id));
+}
+
+/** One filter row in the shape the app stores. */
+function filterResponse(row, favoriteIds) {
+  let params = {};
+  try {
+    params = JSON.parse(row.params_json ?? '{}');
+  } catch {
+    params = {};
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category,
+    params: filterParams(params),
+    preview_url: row.preview_url ?? null,
+    is_custom: Boolean(row.is_custom),
+    creator_id: row.creator_id ?? null,
+    creator_username: row.creator_username ?? null,
+    uses_count: Number(row.uses_count ?? 0),
+    is_favorite: favoriteIds.has(row.id),
+    is_public: Boolean(row.is_public),
+    created_at: row.created_at,
+  };
+}
+
+const FILTER_SELECT =
+  'SELECT f.*, u.username AS creator_username FROM filters f LEFT JOIN users u ON u.id = f.creator_id';
+
+/** GET /api/filters?category=&q=&mode= — built-in presets and public customs. */
+async function filtersRoute(request, env) {
+  await ensureFilterSeed(env);
+  const url = new URL(request.url);
+  const category = String(url.searchParams.get('category') ?? '').toUpperCase();
+  const q = String(url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 40);
+  const viewer = await filterViewer(request, env);
+  const favoriteIds = await filterFavoriteIds(env, viewer);
+
+  let sql = `${FILTER_SELECT} WHERE (f.is_custom = 0 OR f.is_public = 1)`;
+  const args = [];
+  if (FILTER_CATEGORIES.includes(category)) {
+    sql += ' AND f.category = ?';
+    args.push(category);
+  }
+  if (q) {
+    sql += ' AND lower(f.name) LIKE ?';
+    args.push(`%${q}%`);
+  }
+  sql += ' ORDER BY f.is_custom ASC, f.uses_count DESC, f.created_at ASC LIMIT 150';
+  const rows = await all(env, sql, ...args);
+  return json({ filters: rows.map((row) => filterResponse(row, favoriteIds)) });
+}
+
+/** GET /api/filters/my — the signed-in creator's own filters. */
+async function myFiltersRoute(request, env) {
+  const user = await requireUser(request, env);
+  const favoriteIds = await filterFavoriteIds(env, user);
+  const rows = await all(
+    env,
+    `${FILTER_SELECT} WHERE f.creator_id = ? ORDER BY f.created_at DESC LIMIT 100`,
+    user.id
+  );
+  return json({ filters: rows.map((row) => filterResponse(row, favoriteIds)) });
+}
+
+/** GET /api/filters/favorites — the filters this account kept. */
+async function favoriteFiltersRoute(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `${FILTER_SELECT} JOIN filter_favorites ff ON ff.filter_id = f.id WHERE ff.user_id = ? ORDER BY ff.created_at DESC LIMIT 100`,
+    user.id
+  );
+  return json({ filters: rows.map((row) => filterResponse(row, new Set(rows.map((item) => item.id)))) });
+}
+
+/** GET /api/filters/:filterId — one filter, for a deep link. */
+async function filterByIdRoute(request, env, params) {
+  await ensureFilterSeed(env);
+  const id = String(params?.id ?? '').slice(0, 60);
+  if (!id) throw new HttpError(400, 'missing_filter', 'Say which filter');
+  const viewer = await filterViewer(request, env);
+  const favoriteIds = await filterFavoriteIds(env, viewer);
+  const row = await one(env, `${FILTER_SELECT} WHERE f.id = ?`, id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such filter');
+  if (row.is_custom && !row.is_public) {
+    const owner = String(row.creator_id ?? '') === String(viewer?.id ?? '');
+    if (!owner) throw new HttpError(403, 'private_filter', 'This filter is private');
+  }
+  return json({ filter: filterResponse(row, favoriteIds) });
+}
+
+/** POST /api/filters/custom — save a creator's own filter. */
+async function createFilterRoute(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name ?? '').trim().slice(0, 30);
+  if (!name) throw new HttpError(400, 'missing_name', 'Give the filter a name');
+  const category = FILTER_CATEGORIES.includes(String(body.category)) ? String(body.category) : 'CUSTOM';
+  const id = `f_${crypto.randomUUID()}`;
+  const isPublic = body.isPublic === false ? 0 : 1;
+  await run(
+    env,
+    `INSERT INTO filters (id, name, category, params_json, preview_url, is_custom, creator_id, uses_count, is_public, created_at)
+     VALUES (?,?,?,?,?,1,?,0,?,?)`,
+    id,
+    name,
+    category,
+    JSON.stringify(filterParams(body.params)),
+    body.previewUrl ? String(body.previewUrl).slice(0, 500) : null,
+    user.id,
+    isPublic,
+    now()
+  );
+  const row = await one(env, `${FILTER_SELECT} WHERE f.id = ?`, id);
+  return json({ filter: filterResponse(row, new Set()) }, 201);
+}
+
+/** POST /api/filters/:filterId/favorite */
+async function favoriteFilterRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  const id = String(params?.id ?? '').slice(0, 60);
+  if (!id) throw new HttpError(400, 'missing_filter', 'Say which filter');
+  await ensureFilterSeed(env);
+  const row = await one(env, 'SELECT id FROM filters WHERE id = ?', id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such filter');
+  await run(
+    env,
+    'INSERT INTO filter_favorites (id, user_id, filter_id, created_at) VALUES (?,?,?,?) ON CONFLICT(user_id, filter_id) DO NOTHING',
+    crypto.randomUUID(),
+    user.id,
+    id,
+    now()
+  );
+  return json({ favorite: true }, 201);
+}
+
+/** DELETE /api/filters/:filterId/favorite */
+async function unfavoriteFilterRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  const id = String(params?.id ?? '').slice(0, 60);
+  await run(env, 'DELETE FROM filter_favorites WHERE user_id = ? AND filter_id = ?', user.id, id);
+  return json({ favorite: false });
+}
+
+/** POST /api/filters/:filterId/use — one use, for the creator's count. */
+async function useFilterRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  const id = String(params?.id ?? '').slice(0, 60);
+  if (!id) throw new HttpError(400, 'missing_filter', 'Say which filter');
+  await ensureFilterSeed(env);
+  const row = await one(env, 'SELECT id FROM filters WHERE id = ?', id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such filter');
+  await run(env, 'UPDATE filters SET uses_count = uses_count + 1 WHERE id = ?', id);
+  await run(
+    env,
+    'INSERT INTO filter_recents (id, user_id, filter_id, used_at) VALUES (?,?,?,?) ON CONFLICT(user_id, filter_id) DO UPDATE SET used_at = excluded.used_at',
+    crypto.randomUUID(),
+    user.id,
+    id,
+    now()
+  );
+  const body = await request.json().catch(() => ({}));
+  const surface = ['story', 'post', 'reel'].includes(String(body.surface)) ? String(body.surface) : 'story';
+  await run(
+    env,
+    'INSERT INTO story_filter_uses (id, user_id, filter_id, surface, created_at) VALUES (?,?,?,?,?)',
+    crypto.randomUUID(),
+    user.id,
+    id,
+    surface,
+    now()
+  );
+  const updated = await one(env, 'SELECT uses_count FROM filters WHERE id = ?', id);
+  return json({ uses: Number(updated?.uses_count ?? 0) });
+}
+
+/** DELETE /api/filters/:filterId — a creator removes their own custom filter. */
+async function deleteFilterRoute(request, env, params) {
+  const user = await requireUser(request, env);
+  const id = String(params?.id ?? '').slice(0, 60);
+  const row = await one(env, 'SELECT id, creator_id, is_custom FROM filters WHERE id = ?', id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such filter');
+  if (!row.is_custom || String(row.creator_id ?? '') !== String(user.id)) {
+    throw new HttpError(403, 'not_owner', 'Only the creator can delete this filter');
+  }
+  await run(env, 'DELETE FROM filter_favorites WHERE filter_id = ?', id);
+  await run(env, 'DELETE FROM filter_recents WHERE filter_id = ?', id);
+  await run(env, 'DELETE FROM filters WHERE id = ?', id);
+  return json({ deleted: true });
+}
+
 const ROUTES = [
+  ['GET', /^\/api\/filters$/, filtersRoute],
+  ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
+  ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],
+  ['POST', /^\/api\/filters\/custom$/, createFilterRoute],
+  ['POST', /^\/api\/filters\/(?<id>[^/]+)\/favorite$/, favoriteFilterRoute],
+  ['DELETE', /^\/api\/filters\/(?<id>[^/]+)\/favorite$/, unfavoriteFilterRoute],
+  ['POST', /^\/api\/filters\/(?<id>[^/]+)\/use$/, useFilterRoute],
+  ['GET', /^\/api\/filters\/(?<id>[^/]+)$/, filterByIdRoute],
+  ['DELETE', /^\/api\/filters\/(?<id>[^/]+)$/, deleteFilterRoute],
   ['GET', /^\/api\/giphy\/trending$/, giphyTrendingRoute],
   ['GET', /^\/api\/giphy\/search$/, giphySearchRoute],
   ['GET', /^\/api\/giphy\/categories$/, giphyCategoriesRoute],

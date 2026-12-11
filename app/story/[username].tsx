@@ -39,7 +39,10 @@ import { StoryMedia } from '@/components/story/StoryMedia';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
 import { STORY } from '@/lib/storyTheme';
-import { STORY_FILTERS, storyTimeAgo, type Story } from '@/lib/storyData';
+import { storyTimeAgo, type Story } from '@/lib/storyData';
+import { FilterOverlay } from '@/components/filters/FilteredLayer';
+import { findBuiltIn } from '@/config/filters';
+import { filterStyle, scaleParams } from '@/lib/filters';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryViewersStore } from '@/store/storyViewersStore';
 import { usePrivateStore } from '@/store/privateStore';
@@ -378,6 +381,24 @@ export default function StoryViewerScreen() {
     );
   }
 
+  // The editor saved the filter name and the strength; draw the same numbers.
+  const storyParams = scaleParams(
+    findBuiltIn(typeof story.filter === 'string' ? story.filter : null)?.params ?? {
+      brightness: 1,
+      contrast: 1,
+      saturation: 1,
+      warmth: 0,
+      vignette: 0,
+      grain: 0,
+      fade: 0,
+      sepia: 0,
+      grayscale: 0,
+      tintColor: '#FFFFFF',
+      tintIntensity: 0,
+    },
+    story.filterIntensity ?? 1
+  );
+
   return (
     <Animated.View
       style={[
@@ -386,22 +407,12 @@ export default function StoryViewerScreen() {
         width >= 600 ? { width: storyFrameWidth, alignSelf: 'center' } : null,
       ]}
       {...swipe.panHandlers}>
-      <StoryMedia story={story} paused={paused} />
+      <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
+        <StoryMedia story={story} paused={paused} />
+      </View>
 
-      {/* Editor filter: the same tint the editor showed. */}
-      {story.filter && story.filter !== 'Original' ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.filterTint,
-            {
-              backgroundColor:
-                STORY_FILTERS.find((filter) => filter.name === story.filter)?.tint ?? 'transparent',
-              opacity: STORY_FILTERS.find((filter) => filter.name === story.filter)?.opacity ?? 0,
-            },
-          ]}
-        />
-      ) : null}
+      {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
+      <FilterOverlay params={storyParams} />
 
       {/* Drawn strokes from the editor, as round brush dots. */}
       {story.drawings?.map((stroke) =>

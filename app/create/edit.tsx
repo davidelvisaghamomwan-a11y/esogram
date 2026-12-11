@@ -9,8 +9,8 @@
  * so the preview updates on every change without re-encoding the file.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -25,7 +25,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
-import { FILTERS, useCreateStore } from '@/store/createStore';
+import { useCreateStore } from '@/store/createStore';
+import { FilterOverlay } from '@/components/filters/FilteredLayer';
+import { FilterTray } from '@/components/filters/FilterTray';
+import { IntensitySlider } from '@/components/filters/IntensitySlider';
+import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
+import { filterStyle, scaleParams } from '@/lib/filters';
+import { useFilterStore } from '@/store/filterStore';
 import { CreateHeader, Slider } from '@/components/create/ui';
 import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack, goReplace } from '@/utils/navigation';
@@ -44,10 +50,40 @@ export default function CreateEditScreen() {
   const theme = useTheme();
   const { width, gutter } = useLayout();
   const router = useRouter();
+  const params = useLocalSearchParams<{ filter?: string; intensity?: string; uri?: string }>();
   const me = useProfileStore((state) => state.me);
+
+  // The filter tray shares one store with stories and reels.
+  const postFilters = useFilterStore((state) => state.postFilters);
+  const selectedFilterId = useFilterStore((state) => state.selectedFilter);
+  const filterIntensity = useFilterStore((state) => state.intensity);
+  const applyFilter = useFilterStore((state) => state.applyFilter);
+  const setFilterIntensity = useFilterStore((state) => state.setIntensity);
+  const activeFilter = postFilters.find((item) => item.id === selectedFilterId) ?? postFilters[0];
+  const postParams = scaleParams(
+    activeFilter?.params ?? {
+      brightness: 1,
+      contrast: 1,
+      saturation: 1,
+      warmth: 0,
+      vignette: 0,
+      grain: 0,
+      fade: 0,
+      sepia: 0,
+      grayscale: 0,
+      tintColor: '#FFFFFF',
+      tintIntensity: 0,
+    },
+    filterIntensity
+  );
+
+  useEffect(() => {
+    if (typeof params.filter !== 'string' || !params.filter) return;
+    const value = Number(params.intensity);
+    applyFilter(params.filter, Number.isFinite(value) ? value : 1);
+  }, [applyFilter, params.filter, params.intensity]);
   const media = useCreateStore((state) => state.media);
   const activeIndex = useCreateStore((state) => state.activeIndex);
-  const filter = useCreateStore((state) => state.filter);
   const adjustments = useCreateStore((state) => state.adjustments);
   const setActiveIndex = useCreateStore((state) => state.setActiveIndex);
   const setFilter = useCreateStore((state) => state.setFilter);
@@ -71,7 +107,6 @@ export default function CreateEditScreen() {
   const previewWidth = width - gutter * 2;
   const previewHeight = crop === 0 ? previewWidth : previewWidth / (CROPS[crop]?.ratio || 1);
 
-  const tint = FILTERS.find((item) => item.name === filter) ?? FILTERS[0];
   const brightnessOverlay = useMemo(() => {
     const value = adjustments.brightness;
     if (!value) return null;
@@ -131,12 +166,14 @@ export default function CreateEditScreen() {
       <ScrollView contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
         {/* Preview with filter tint, slider overlays, text and stickers */}
         <View style={[styles.previewWrap, { width: previewWidth, height: previewHeight, marginHorizontal: gutter }]}>
-          <Image
-            source={{ uri: current.uri }}
-            style={[StyleSheet.absoluteFill, { transform: [{ rotate: `${rotation}deg` }] }]}
-            resizeMode="cover"
-          />
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: tint.tint, opacity: tint.opacity }]} />
+          <View style={[StyleSheet.absoluteFill, filterStyle(postParams)]}>
+            <Image
+              source={{ uri: current.uri }}
+              style={[StyleSheet.absoluteFill, { transform: [{ rotate: `${rotation}deg` }] }]}
+              resizeMode="cover"
+            />
+          </View>
+          <FilterOverlay params={postParams} />
           {brightnessOverlay ? (
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: brightnessOverlay }]} />
           ) : null}
@@ -217,35 +254,30 @@ export default function CreateEditScreen() {
         </View>
 
         {toolsTab === 'filter' ? (
-          <FlatList
-            horizontal
-            data={FILTERS}
-            keyExtractor={(item) => item.name}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ paddingHorizontal: gutter, gap: 12, paddingBottom: 12 }}
-            renderItem={({ item }) => (
-              <Pressable
-                onPress={() => setFilter(item.name)}
-                style={styles.filterItem}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.name} filter`}>
-                <View style={[styles.filterThumbWrap, { borderColor: filter === item.name ? theme.text : theme.border }]}>
-                  <Image source={{ uri: current.uri }} style={styles.filterThumb} />
-                  <View
-                    pointerEvents="none"
-                    style={[StyleSheet.absoluteFill, { backgroundColor: item.tint, opacity: item.opacity }]}
-                  />
-                </View>
-                <Text
-                  style={[
-                    styles.filterLabel,
-                    { color: filter === item.name ? theme.text : theme.textMuted },
-                  ]}>
-                  {item.name}
-                </Text>
-              </Pressable>
-            )}
-          />
+          <View style={{ paddingBottom: 6 }}>
+            {activeFilter && activeFilter.id !== 'original' ? (
+              <View style={{ paddingHorizontal: gutter }}>
+                <IntensitySlider
+                  value={filterIntensity}
+                  onChange={setFilterIntensity}
+                  surface="post"
+                />
+              </View>
+            ) : null}
+            <FilterTray
+              filters={postFilters}
+              selectedId={activeFilter?.id ?? 'original'}
+              intensity={filterIntensity}
+              thumbUri={current.uri || FILTER_SAMPLE_MEDIA}
+              surface="post"
+              onSelect={(item) => {
+                applyFilter(item.id);
+                setFilter(item.name);
+              }}
+              onLongPress={(item) => void useFilterStore.getState().toggleFavorite(item.id)}
+              onCreate={() => go(`/filters/create?uri=${encodeURIComponent(current.uri || FILTER_SAMPLE_MEDIA)}`)}
+            />
+          </View>
         ) : (
           <View style={{ paddingHorizontal: gutter }}>
             <Slider label="Brightness" value={adjustments.brightness} onChange={(v) => setAdjustment('brightness', v)} />
