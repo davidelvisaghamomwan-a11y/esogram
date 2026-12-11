@@ -8,9 +8,11 @@ on:
       - '.github/workflows/worker-deploy.yml'
   workflow_dispatch:
 
+# Serialize production deployments without replacing earlier pending deploys.
+# queue: max retains up to 100 pending runs and processes them sequentially.
 concurrency:
   group: esogram-worker-deploy
-  cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

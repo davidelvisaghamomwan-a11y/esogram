@@ -27,22 +27,23 @@ const TEST = {
 const units = TEST[Platform.OS === 'ios' ? 'ios' : 'android'];
 
 export const AD_UNITS = {
-  bannerFeed: process.env.EXPO_PUBLIC_ADMOB_BANNER_FEED || units.banner,
-  bannerProfile: process.env.EXPO_PUBLIC_ADMOB_BANNER_PROFILE || units.banner,
-  bannerShop: process.env.EXPO_PUBLIC_ADMOB_BANNER_SHOP || units.banner,
+  bannerFeed: process.env.EXPO_PUBLIC_ADMOB_BANNER_FEED || 'ca-app-pub-7512724792621012/3913124882',
+  bannerProfile: process.env.EXPO_PUBLIC_ADMOB_BANNER_PROFILE || 'ca-app-pub-7512724792621012/3913124882',
+  bannerShop: process.env.EXPO_PUBLIC_ADMOB_BANNER_SHOP || 'ca-app-pub-7512724792621012/3913124882',
   interstitialPublish: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_PUBLISH || units.interstitial,
   interstitialLiveEnd: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_LIVE_END || units.interstitial,
   rewardedAI: process.env.EXPO_PUBLIC_ADMOB_REWARDED_AI || units.rewarded,
   rewardedCoins: process.env.EXPO_PUBLIC_ADMOB_REWARDED_COINS || units.rewarded,
-  nativeFeed: process.env.EXPO_PUBLIC_ADMOB_NATIVE_FEED || units.native,
-  nativeReels: process.env.EXPO_PUBLIC_ADMOB_NATIVE_REELS || units.native,
+  // Production Android native unit supplied for Esogram. Keep iOS on Google's test unit until an iOS unit is provided.
+  nativeFeed: process.env.EXPO_PUBLIC_ADMOB_NATIVE_FEED || (Platform.OS === 'android' ? 'ca-app-pub-7512724792621012/3968965209' : units.native),
+  nativeReels: process.env.EXPO_PUBLIC_ADMOB_NATIVE_REELS || (Platform.OS === 'android' ? 'ca-app-pub-7512724792621012/3968965209' : units.native),
 } as const;
 
 export type AdUnitKey = keyof typeof AD_UNITS;
 
 /** Test app ids for the Expo config plugin. */
 export const ADMOB_APP_ID = {
-  android: process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID || TEST.android.appId,
+  android: process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID || 'ca-app-pub-7512724792621012~4786067904',
   ios: process.env.EXPO_PUBLIC_ADMOB_IOS_APP_ID || TEST.ios.appId,
 };
 

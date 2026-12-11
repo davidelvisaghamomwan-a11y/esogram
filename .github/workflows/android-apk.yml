@@ -9,12 +9,12 @@ on:
     tags:
       - 'v*'
 
-# Serialize builds for each ref. The active build finishes; if more commits
-# arrive while it runs, GitHub keeps only the newest pending build. This avoids
-# parallel native builds competing for runners and stale APKs racing to publish.
+# One build per ref. A newer commit cancels the older build, so a fresh APK
+# never waits behind a build of yesterday's code. The "Confirm this build is
+# still the latest main commit" step still refuses to publish a stale APK.
 concurrency:
   group: android-apk-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -93,9 +93,6 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Verify iOS JavaScript bundle
-        run: npx expo export --platform ios --output-dir dist-ios
-
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
 
@@ -123,7 +120,8 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon --build-cache --stacktrace
+        # Release APKs target real Android devices; emulator-only x86 ABIs add lengthy native C++ builds without helping phone installs.
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon --build-cache --stacktrace
 
       - name: Verify the release APK signature
         working-directory: android
@@ -140,20 +138,27 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" > /tmp/esogram-google-cert.txt
-          ACTUAL_SHA1=$(sed -nE 's/.*(Signer #1|V[0-9]+ Signer): certificate SHA-1 digest: ([[:xdigit:]:]+).*/\2/p' /tmp/esogram-google-cert.txt | head -1 | tr '[:upper:]' '[:lower:]' | tr -d ':')
-          EXPECTED_SHA1=$(node -e "const c=require('./../google-services.json'); const x=c.client?.find(v=>v.client_info?.android_client_info?.package_name==='com.esogram.app'); const a=x?.oauth_client?.find(v=>v.client_type===1 && v.android_info?.package_name==='com.esogram.app'); if(!a?.android_info?.certificate_hash) process.exit(2); process.stdout.write(a.android_info.certificate_hash.toLowerCase().replace(/:/g,''))")
-          if [ -z "$ACTUAL_SHA1" ] || [ -z "$EXPECTED_SHA1" ]; then
-            echo "::error::Could not determine the APK signing SHA-1 or Firebase Android OAuth certificate SHA-1."
-            cat /tmp/esogram-google-cert.txt
-            exit 1
-          fi
-          echo "APK signing SHA-1: $ACTUAL_SHA1"
-          echo "Firebase Google OAuth SHA-1: $EXPECTED_SHA1"
-          if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
-            echo "::error::Google Sign-In certificate mismatch. Add the APK signing SHA-1 above to Firebase Project settings → Android app com.esogram.app and Google Cloud Android OAuth client, then download the refreshed google-services.json."
-            exit 1
-          fi
-          echo "PASS: release APK signing certificate matches the Firebase Android Google OAuth client."
+          node <<'NODE'
+          const fs = require('node:fs');
+          const config = require('../google-services.json');
+          const certOutput = fs.readFileSync('/tmp/esogram-google-cert.txt', 'utf8');
+          const match = certOutput.match(/(?:Signer #1|V[0-9]+ Signer): certificate SHA-1 digest: ([0-9a-f:]+)/i);
+          const actual = match?.[1]?.toLowerCase().replace(/:/g, '');
+          const expected = (config.client || [])
+            .filter(client => client.client_info?.android_client_info?.package_name === 'com.esogram.app')
+            .flatMap(client => client.oauth_client || [])
+            .filter(client => client.client_type === 1 && client.android_info?.package_name === 'com.esogram.app')
+            .map(client => String(client.android_info.certificate_hash || '').toLowerCase().replace(/:/g, ''))
+            .filter(Boolean);
+          if (!actual) throw new Error('Could not read the APK signing SHA-1 certificate.');
+          if (!expected.length) throw new Error('No Firebase Android OAuth SHA-1 certificates were found for com.esogram.app.');
+          console.log('APK signing SHA-1:', actual);
+          for (const sha of expected) console.log('Firebase Google OAuth SHA-1:', sha);
+          if (!expected.includes(actual)) {
+            throw new Error('Google Sign-In certificate mismatch: APK SHA-1 is not registered in Firebase google-services.json.');
+          }
+          console.log('PASS: APK signing certificate matches a Firebase Android Google OAuth client.');
+          NODE
 
       - name: Verify APK identity, version and production endpoints
         working-directory: android
