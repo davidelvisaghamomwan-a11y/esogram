@@ -20,7 +20,9 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase';
 import { loadSession } from './session';
-import { setSecureToken } from './secureTokens';
+import { getSecureToken, setSecureToken, deleteSecureToken } from './secureTokens';
+import * as Device from 'expo-device';
+import { Platform } from 'react-native';
 import { setMediaAuthToken } from './media-auth';
 import {
   MOCK_COMMENTS,
@@ -73,6 +75,31 @@ export class ApiError extends Error {
   }
 }
 
+async function ensureServerLoginSession(firebaseToken: string): Promise<string> {
+  const existing = await getSecureToken('authSession');
+  if (existing) return existing;
+  const deviceName = Device.deviceName || Device.modelName || (Platform.OS === 'ios' ? 'iPhone or iPad' : Platform.OS === 'android' ? 'Android device' : 'Web browser');
+  const platform = Platform.OS === 'web' ? 'laptop' : 'phone';
+  const system = [Device.osName, Device.osVersion].filter(Boolean).join(' ') || Platform.OS;
+  const response = await fetch(`${API_BASE}/api/auth/sessions`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${firebaseToken}` },
+    body: JSON.stringify({ device_name: deviceName, platform, client: 'Esogram app', system }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({})) as { error?: { message?: string; code?: string } };
+    throw new ApiError(data.error?.message || 'Could not register this device login', response.status, data.error?.code || 'session_registration_failed');
+  }
+  const data = await response.json() as { session_token?: string };
+  if (!data.session_token) throw new ApiError('The server did not return a secure device session', 502, 'session_token_missing');
+  const saved = await setSecureToken('authSession', data.session_token);
+  if (!saved) {
+    await fetch(`${API_BASE}/api/auth/sessions/current`, { method: 'DELETE', headers: { Authorization: `Bearer ${firebaseToken}`, 'x-esogram-session': data.session_token } }).catch(() => {});
+    throw new ApiError('Secure storage is unavailable. This device could not be registered safely.', 503, 'secure_storage_unavailable');
+  }
+  return data.session_token;
+}
+
 export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000, forceTokenRefresh = false): Promise<T> {
   const controller = new AbortController();
   // Firebase token verification may need a cold Google JWKS fetch on the Worker.
@@ -80,6 +107,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
   try {
     const token = await loadSession(forceTokenRefresh);
     setMediaAuthToken(token);
+    const serverSession = token && path !== '/api/auth/sessions' ? await ensureServerLoginSession(token) : null;
     const response = await fetch(`${API_BASE}${path}`, {
       ...init,
       signal: controller.signal,
@@ -88,6 +116,7 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
         ...(init?.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData) ? { 'Content-Type': 'application/json' } : null),
         ...(token ? { Authorization: `Bearer ${token}` } : null),
         ...(token && twoFactorDeviceToken ? { 'x-2fa-device': twoFactorDeviceToken } : null),
+        ...(serverSession ? { 'x-esogram-session': serverSession } : null),
         ...init?.headers,
       },
     });
@@ -402,6 +431,15 @@ export async function sendPasswordReset(email: string): Promise<void> {
 /** Signs out of Firebase. The Worker keeps no session to revoke. */
 export async function signOut(): Promise<void> {
   if (!auth) return;
+  const firebaseToken = await loadSession().catch(() => null);
+  const serverSession = await getSecureToken('authSession');
+  if (firebaseToken && serverSession) {
+    await fetch(`${API_BASE}/api/auth/sessions/current`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${firebaseToken}`, 'x-esogram-session': serverSession },
+    }).catch(() => {});
+  }
+  await deleteSecureToken('authSession');
   await firebaseSignOut(auth).catch(() => {});
   setMediaAuthToken(null);
 }
