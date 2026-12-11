@@ -132,6 +132,10 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
       } catch {
         // Non-JSON error body: keep the generic message.
       }
+      if (code === 'session_revoked' || code === 'session_required') {
+        await deleteAuthSessionToken();
+        if (auth) await firebaseSignOut(auth).catch(() => {});
+      }
       throw new ApiError(message, response.status, code);
     }
     return (await response.json()) as T;
