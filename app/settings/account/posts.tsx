@@ -11,7 +11,7 @@
  *
  * What happens on confirm:
  *   1. GET /api/me/posts returns every post of this account (up to 60);
- *   2. DELETE /api/posts/:id runs for each one (the Worker soft-deletes);
+ *   2. DELETE /api/me/posts permanently removes each post and its R2 media;
  *   3. the profile store drops the same rows at once, so the profile, saved
  *      list and collections stop showing them without a reload.
  */
@@ -62,7 +62,7 @@ export default function MyPostsScreen() {
       let removed = left;
       if (isApiConfigured) {
         // The server is authoritative. Do not clear local state unless it
-        // confirms the authenticated account's posts were soft-deleted.
+        // confirms the authenticated account's posts and R2 media were deleted.
         removed = await deleteAllMyPosts();
       }
 
@@ -82,7 +82,7 @@ export default function MyPostsScreen() {
   return (
     <SettingsScreen title="Your posts" subtitle={`@${me}`}>
       <SectionHeader title="Pictures on your profile" />
-      <SettingsGroup footer="A deleted post leaves your profile, the feed, saved lists and collections. It cannot be restored from this screen.">
+      <SettingsGroup footer="A deleted post and its photo/video files are permanently removed from Esogram storage. It cannot be restored from this screen.">
         <SettingsRow
           title="Posts"
           subtitle={left === 0 ? 'Nothing left to delete' : 'Photos and videos on your profile'}
