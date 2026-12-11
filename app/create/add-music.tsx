@@ -10,7 +10,8 @@
  * screen still works offline.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useEvent } from 'expo';
+import { useVideoPlayer } from 'expo-video';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MOCK_AUDIO } from '@/lib/mockAll';
@@ -62,8 +63,13 @@ export default function AddMusicScreen() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [playingId, setPlayingId] = useState<string | null>(null);
-  const player = useAudioPlayer(null);
-  const status = useAudioPlayerStatus(player);
+  // Use the same native playback engine as the inline music picker. This avoids
+  // the Android AudioPlayer lifecycle crash when a track is replaced then the
+  // picker immediately navigates away.
+  const player = useVideoPlayer(null, (instance) => {
+    instance.timeUpdateEventInterval = 0.5;
+  });
+  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const requestId = useRef(0);
 
   const sampleRows = useMemo<Row[]>(
@@ -115,30 +121,46 @@ export default function AddMusicScreen() {
     return () => clearTimeout(timer);
   }, [load, query]);
 
-  // Leaving the screen stops the sound.
-  useEffect(() => () => player.pause(), [player]);
-
-  // A song that reaches its end clears the icon. The icon follows the last tap,
-  // because some platforms report "playing" a moment late.
+  // Leaving the screen stops playback; the native hook owns player disposal.
   useEffect(() => {
-    if (status.didJustFinish) setPlayingId(null);
-  }, [status.didJustFinish]);
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // The native player may already be disposed during route transitions.
+      }
+    };
+  }, [player]);
 
   const play = (row: Row) => {
-    if (!row.previewUrl) return;
-    if (playingId === row.id) {
-      player.pause();
-      setPlayingId(null);
+    if (!row.previewUrl) {
+      setNotice('A preview is not available for this track.');
       return;
     }
-    player.replace({ uri: row.previewUrl });
-    player.play();
-    setPlayingId(row.id);
+    try {
+      if (playingId === row.id && isPlaying) {
+        player.pause();
+        setPlayingId(null);
+        return;
+      }
+      if (playingId !== row.id) {
+        player.replace({ uri: row.previewUrl });
+      }
+      player.play();
+      setPlayingId(row.id);
+    } catch {
+      setPlayingId(null);
+      setNotice('This track preview could not be played. You can still add the song.');
+    }
   };
 
   const applyTrack = (row: Row) => {
     setMusic({ id: row.id, title: row.title, artist: row.artist });
-    player.pause();
+    try {
+      player.pause();
+    } catch {
+      // Selecting a track must still complete if Android is disposing preview audio.
+    }
     goBack('/create/caption');
   };
 
