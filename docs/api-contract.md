@@ -296,7 +296,7 @@ until Stripe Connect onboarding and payout configuration are completed.
 | POST | `/api/threads/:id/mute` | body `{ duration: '8h' \| '1w' \| '1y' \| 'forever' }` |
 | GET | `/api/gifts/shop` | the catalogue: 18 gifts with `category`, `priceCoins`, `isPremium` |
 | GET | `/api/gifts/balance` | `{ balance, earned, spent }` for the viewer |
-| POST | `/api/gifts/buy-coins` | body `{ coins }` (100, 500, 1000); mock payment, returns the new balance |
+| POST | `/api/gifts/buy-coins` | **live.** body `{ coins }` or `{ package_id }` (100, 500, 1,000); mock payment adds the pack to `user_coins`, returns `{ coins, balance, mock: true }`. Replace with a verified store receipt or Stripe webhook before the packs go on sale. |
 | POST | `/api/gifts/send` | **live.** body `{ gift_id, thread_id?, live_id?, post_id?, message? }`; the Worker holds the price, takes the coins from `user_coins` in one update, writes `gift_sends`, and pays a Live host 80%; returns `{ gift, balance }`, `402 insufficient_coins` when the wallet is short |
 | POST | `/api/threads/:id/gift` | body `{ giftId, message, receiverId }`; takes the coins, returns the gift (not built; use `/api/gifts/send`) |
 | POST | `/api/gift/:id/accept` | receiver only; status `accepted`, writes "Thank you! ❤️" in the chat |

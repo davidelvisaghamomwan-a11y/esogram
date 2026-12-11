@@ -53,6 +53,22 @@ export async function fetchGiftHistory(): Promise<GiftHistoryRow[] | null> {
   }
 }
 
+/**
+ * Adds one coin pack to the wallet. The Worker owns the pack sizes. A mock
+ * purchase: no money moves until store billing is connected.
+ */
+export async function buyCoinsFromWorker(coins: number): Promise<{ balance: number } | null> {
+  try {
+    const data = await apiRequest<{ balance?: number }>('/api/gifts/buy-coins', {
+      method: 'POST',
+      body: JSON.stringify({ coins }),
+    });
+    return { balance: Number(data?.balance ?? 0) };
+  } catch {
+    return null;
+  }
+}
+
 export type GiftSendInput = {
   giftId: string;
   threadId?: string;

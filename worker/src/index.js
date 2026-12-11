@@ -2990,6 +2990,36 @@ async function giftHistory(request, env) {
   });
 }
 
+/** The coin packs the app sells. The Worker holds the amounts. */
+const COIN_PACKAGES = { 'coins-100': 100, 'coins-500': 500, 'coins-1000': 1000 };
+
+/**
+ * POST /api/gifts/buy-coins — a mock purchase, as the contract says.
+ *
+ * The app has no Google Play or Stripe key yet, so this route adds the pack to
+ * the wallet without money moving. Replace it with a verified store receipt or
+ * a Stripe webhook before the packs go on sale.
+ */
+async function giftBuyCoins(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const coins = COIN_PACKAGES[String(body.package_id ?? '')] ?? Number(body.coins);
+  if (![100, 500, 1000].includes(coins)) {
+    throw new HttpError(400, 'invalid_package', 'Choose the 100, 500 or 1,000 coin pack');
+  }
+  await coinsFor(env, user.id);
+  const updatedAt = now();
+  await run(
+    env,
+    'UPDATE user_coins SET balance = balance + ?, updated_at = ? WHERE user_id = ?',
+    coins,
+    updatedAt,
+    user.id
+  );
+  const wallet = await one(env, 'SELECT balance FROM user_coins WHERE user_id = ?', user.id);
+  return json({ coins, balance: Number(wallet?.balance ?? 0), mock: true }, 201);
+}
+
 /** The gift catalogue the app shows. Prices are the Worker's rule, not the client's. */
 const GIFT_CATALOG = {
   'gift-rose': { name: 'Rose', emoji: '🌹', coins: 10 },
@@ -6352,6 +6382,7 @@ const ROUTES = [
   ['GET', /^\/api\/gifts\/balance$/, giftBalance],
   ['GET', /^\/api\/gifts\/history$/, giftHistory],
   ['POST', /^\/api\/gifts\/send$/, giftSend],
+  ['POST', /^\/api\/gifts\/buy-coins$/, giftBuyCoins],
   ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['GET', /^\/api\/music\/trending$/, musicTrending],

@@ -19,7 +19,12 @@ import {
   type Gift,
   type GiftItem,
 } from '@/data/mockGifts';
-import { fetchGiftHistory, fetchGiftWallet, sendGiftToWorker } from '@/lib/giftApi';
+import {
+  buyCoinsFromWorker,
+  fetchGiftHistory,
+  fetchGiftWallet,
+  sendGiftToWorker,
+} from '@/lib/giftApi';
 
 export type GiftSettings = {
   allow: 'everyone' | 'followers' | 'nobody';
@@ -49,8 +54,8 @@ type GiftState = {
 
   /** GET /api/gifts/balance + GET /api/gifts/history */
   syncFromServer: () => Promise<void>;
-  /** POST /gifts/buy-coins */
-  buyCoins: (coins: number) => void;
+  /** POST /gifts/buy-coins. True when the Worker added the pack. */
+  buyCoins: (coins: number) => Promise<boolean>;
   /** POST /threads/:id/gift or /live/:id/gift or /post/:id/gift */
   sendGift: (input: {
     item: GiftItem;
@@ -119,7 +124,19 @@ export const useGiftStore = create<GiftState>((set, get) => ({
     });
   },
 
-  buyCoins: (coins) => set((state) => ({ balance: state.balance + coins })),
+  // The Worker adds the pack to the wallet, so the balance it returns is the
+  // real one. A refused purchase takes the device count back.
+  buyCoins: async (coins) => {
+    set((state) => ({ balance: state.balance + coins }));
+    const result = await buyCoinsFromWorker(coins);
+    if (result) {
+      set({ balance: result.balance });
+      return true;
+    }
+    set((state) => ({ balance: Math.max(0, state.balance - coins) }));
+    void get().syncFromServer();
+    return false;
+  },
 
   sendGift: ({ item, senderId, receiverId, message, threadId, liveId, postId }) => {
     if (get().balance < item.priceCoins) return null;

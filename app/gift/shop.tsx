@@ -117,10 +117,15 @@ export default function GiftShopRoute() {
           </Text>
           <CoinPacks
             onBuy={(coins) => {
-              buyCoins(coins);
-              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-              setCoinsOpen(false);
-              show('Coins added');
+              void buyCoins(coins).then((ok) => {
+                if (!ok) {
+                  show('Could not add coins. Try again.');
+                  return;
+                }
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                setCoinsOpen(false);
+                show('Coins added');
+              });
             }}
           />
         </View>
