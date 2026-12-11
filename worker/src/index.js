@@ -2939,6 +2939,53 @@ async function liveGiftLeaderboard(request, env, params) {
   return json({ leaderboard: rows.map((r) => ({ user_id: r.user_id, username: r.username, avatar_url: r.avatar_key ? mediaUrl(request, r.avatar_key) : null, gifts_count: Number(r.gifts_count ?? 0), coins_sent: Number(r.coins_sent ?? 0) })) });
 }
 
+/** GET /api/gifts/balance — the signed-in account's coin wallet. */
+async function giftBalance(request, env) {
+  const user = await requireUser(request, env);
+  const coins = await coinsFor(env, user.id);
+  return json({
+    balance: Number(coins?.balance ?? 0),
+    earned: Number(coins?.total_earned ?? 0),
+    spent: Number(coins?.total_spent ?? 0),
+  });
+}
+
+/**
+ * GET /api/gifts/history — the Live gifts this account sent or received.
+ * Live gifts are the only gifts the Worker stores today, so the list is empty
+ * until someone sends one on a stream.
+ */
+async function giftHistory(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT g.id, g.live_id, g.gift_id, g.gift_name, g.gift_emoji, g.coins, g.created_at,
+       s.username AS sender_username, o.username AS receiver_username, l.owner_id
+     FROM live_gifts g
+     JOIN users s ON s.id = g.sender_id
+     JOIN live_sessions l ON l.id = g.live_id
+     JOIN users o ON o.id = l.owner_id
+     WHERE g.sender_id = ? OR l.owner_id = ?
+     ORDER BY g.created_at DESC LIMIT 200`,
+    user.id,
+    user.id
+  );
+  return json({
+    gifts: rows.map((row) => ({
+      id: row.id,
+      live_id: row.live_id,
+      item_id: row.gift_id,
+      name: row.gift_name,
+      emoji: row.gift_emoji,
+      coins: Number(row.coins ?? 0),
+      sender_username: row.sender_username,
+      receiver_username: row.receiver_username,
+      created_at: row.created_at,
+      direction: row.sender_username === user.username ? 'sent' : 'received',
+    })),
+  });
+}
+
 async function moderateLive(request, env, params) {
   const { user, live: session } = await accessibleLiveSession(request, env, params.id);
   const live = await requireLiveModerator(env, params.id, user.id);
@@ -6152,6 +6199,8 @@ const ROUTES = [
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/replay$/, getLiveReplay],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/replay$/, saveLiveReplay],
   ['GET', /^\/api\/creator\/insights$/, creatorInsights],
+  ['GET', /^\/api\/gifts\/balance$/, giftBalance],
+  ['GET', /^\/api\/gifts\/history$/, giftHistory],
   ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['GET', /^\/api\/music\/trending$/, musicTrending],

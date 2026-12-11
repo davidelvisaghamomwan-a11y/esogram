@@ -19,6 +19,7 @@ import {
   type Gift,
   type GiftItem,
 } from '@/data/mockGifts';
+import { fetchGiftHistory, fetchGiftWallet } from '@/lib/giftApi';
 
 export type GiftSettings = {
   allow: 'everyone' | 'followers' | 'nobody';
@@ -46,6 +47,8 @@ type GiftState = {
    */
   giftAllowance: Record<string, GiftSettings['allow']>;
 
+  /** GET /api/gifts/balance + GET /api/gifts/history */
+  syncFromServer: () => Promise<void>;
   /** POST /gifts/buy-coins */
   buyCoins: (coins: number) => void;
   /** POST /threads/:id/gift or /live/:id/gift or /post/:id/gift */
@@ -80,6 +83,39 @@ export const useGiftStore = create<GiftState>((set, get) => ({
   spent: 0,
   settings: DEFAULT_SETTINGS,
   giftAllowance: {} as GiftState['giftAllowance'],
+
+  // The Worker owns the wallet and the Live gifts. A device row that the
+  // Worker does not return stays, so an unsent gift never disappears.
+  syncFromServer: async () => {
+    const [wallet, history] = await Promise.all([fetchGiftWallet(), fetchGiftHistory()]);
+    if (!wallet && !history) return;
+    set((state) => {
+      const remote: Gift[] = (history ?? []).map((row) => ({
+        id: row.id,
+        itemId: row.item_id,
+        name: row.name,
+        emoji: row.emoji,
+        priceCoins: row.coins,
+        senderId: row.sender_username ?? '',
+        senderUsername: row.sender_username ?? '',
+        receiverId: row.receiver_username ?? '',
+        liveId: row.live_id,
+        message: '',
+        createdAt: row.created_at,
+        status: 'accepted',
+        isPremium: false,
+      }));
+      const known = new Set(remote.map((gift) => gift.id));
+      return {
+        gifts: history
+          ? [...remote, ...state.gifts.filter((gift) => !known.has(gift.id))]
+          : state.gifts,
+        balance: wallet ? wallet.balance : state.balance,
+        earned: wallet ? wallet.earned : state.earned,
+        spent: wallet ? wallet.spent : state.spent,
+      };
+    });
+  },
 
   buyCoins: (coins) => set((state) => ({ balance: state.balance + coins })),
 
@@ -186,6 +222,8 @@ export async function hydrateGiftStore(): Promise<void> {
   } catch {
     // A bad record starts fresh.
   }
+  // Then the Worker numbers replace the saved ones.
+  void useGiftStore.getState().syncFromServer();
 }
 
 useGiftStore.subscribe((state) => {

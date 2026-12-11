@@ -9,7 +9,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
@@ -32,6 +32,11 @@ export default function GiftShopRoute() {
   const { notice, show } = useNotice();
   const [preview, setPreview] = useState<GiftItem | null>(null);
   const [coinsOpen, setCoinsOpen] = useState(false);
+
+  // GET /api/gifts/balance + /api/gifts/history fill the wallet on open.
+  useEffect(() => {
+    void useGiftStore.getState().syncFromServer();
+  }, []);
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>

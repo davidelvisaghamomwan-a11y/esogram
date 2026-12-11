@@ -8,7 +8,7 @@
  * the two money actions: buy coins, withdraw creator earnings.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
@@ -38,6 +38,11 @@ export default function GiftHistoryRoute() {
   const withdraw = useGiftStore((state) => state.withdraw);
   const { notice, show } = useNotice();
   const [tab, setTab] = useState<Tab>('sent');
+
+  // GET /api/gifts/balance + /api/gifts/history fill the wallet on open.
+  useEffect(() => {
+    void useGiftStore.getState().syncFromServer();
+  }, []);
 
   const rows = gifts.filter((gift) => {
     if (tab === 'sent') return gift.senderId === me;
