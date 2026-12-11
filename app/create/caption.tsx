@@ -161,7 +161,7 @@ export default function CreateCaptionScreen() {
 
       if (isReel) {
         // The cover chosen in the reel editor becomes the still the grid shows.
-        addReel(reelCover ?? media[0].uri, caption, {
+        const reelId = addReel(reelCover ?? media[0].uri, caption, {
           // A recorded video plays in the player; a photo stays a poster frame.
           video: media[0].type === 'video' ? media[0].uri : undefined,
           effectId,
@@ -172,8 +172,8 @@ export default function CreateCaptionScreen() {
         show('Your reel has been shared');
         // The Reels player reads its own store: load it with the new reel.
         await useReelsStore.getState().load();
-        // Back to the reel media picker, so the next upload starts at once.
-        goReplace('/create/reel/picker');
+        // Open the reel page on the new video, so it plays at once.
+        goReplace(reelId ? `/reel/${reelId}` : '/reels');
         return;
       }
       if (isStory) {
