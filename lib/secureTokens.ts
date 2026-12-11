@@ -66,12 +66,37 @@ export async function deleteSecureToken(key: SecureTokenKey): Promise<void> {
   await AsyncStorage.removeItem(webKey(key)).catch(() => {});
 }
 
+/** Auth session credentials must stay in Keychain/Android Keystore on native. */
+export async function setAuthSessionToken(value: string): Promise<boolean> {
+  if (Platform.OS === 'web') {
+    try { await AsyncStorage.setItem(webKey('authSession'), value); return true; } catch { return false; }
+  }
+  if (!(await available())) return false;
+  try { await SecureStore.setItemAsync('authSession', value); return true; } catch { return false; }
+}
+
+export async function getAuthSessionToken(): Promise<string | null> {
+  if (Platform.OS === 'web') {
+    try { return await AsyncStorage.getItem(webKey('authSession')); } catch { return null; }
+  }
+  if (!(await available())) return null;
+  try { return await SecureStore.getItemAsync('authSession'); } catch { return null; }
+}
+
+export async function deleteAuthSessionToken(): Promise<void> {
+  if (Platform.OS === 'web') {
+    await AsyncStorage.removeItem(webKey('authSession')).catch(() => {});
+    return;
+  }
+  if (await available()) await SecureStore.deleteItemAsync('authSession').catch(() => {});
+}
+
 /** Log out and delete-account both wipe every secret this app keeps. */
 export async function clearSecureTokens(): Promise<void> {
   await Promise.all([
     deleteSecureToken('twoFactorSecret'),
     deleteSecureToken('twoFactorDevice'),
     deleteSecureToken('savedLoginToken'),
-    deleteSecureToken('authSession'),
+    deleteAuthSessionToken(),
   ]);
 }
