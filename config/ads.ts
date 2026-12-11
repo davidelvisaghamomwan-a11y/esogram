@@ -34,8 +34,9 @@ export const AD_UNITS = {
   interstitialLiveEnd: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_LIVE_END || units.interstitial,
   rewardedAI: process.env.EXPO_PUBLIC_ADMOB_REWARDED_AI || units.rewarded,
   rewardedCoins: process.env.EXPO_PUBLIC_ADMOB_REWARDED_COINS || units.rewarded,
-  nativeFeed: process.env.EXPO_PUBLIC_ADMOB_NATIVE_FEED || units.native,
-  nativeReels: process.env.EXPO_PUBLIC_ADMOB_NATIVE_REELS || units.native,
+  // Production Android native unit supplied for Esogram. Keep iOS on Google's test unit until an iOS unit is provided.
+  nativeFeed: process.env.EXPO_PUBLIC_ADMOB_NATIVE_FEED || (Platform.OS === 'android' ? 'ca-app-pub-7512724792621012/3968965209' : units.native),
+  nativeReels: process.env.EXPO_PUBLIC_ADMOB_NATIVE_REELS || (Platform.OS === 'android' ? 'ca-app-pub-7512724792621012/3968965209' : units.native),
 } as const;
 
 export type AdUnitKey = keyof typeof AD_UNITS;
