@@ -1239,16 +1239,31 @@ async function getMyPosts(request, env) {
 
 async function deleteMyPosts(request, env) {
   const viewer = await requireUser(request, env);
-  // Soft-delete every post owned by the authenticated account in one statement.
   // Never accept a user ID or username from the client for this operation.
-  const result = await run(
+  // Include tombstones so a prior R2 failure can be retried by pressing delete again.
+  const posts = await all(
     env,
-    'UPDATE posts SET deleted_at = ? WHERE user_id = ? AND deleted_at IS NULL',
-    now(),
+    'SELECT id, user_id, image_key, poster_key FROM posts WHERE user_id = ?',
     viewer.id
   );
-  const deleted = Number(result.meta?.changes ?? 0);
-  return json({ success: true, deleted });
+  let deleted = 0;
+  for (const post of posts) {
+    try {
+      await permanentlyDeletePostMedia(env, post);
+      deleted += 1;
+    } catch (cause) {
+      console.error('Bulk post media deletion failed; tombstone retained for retry', {
+        postId: post.id,
+        error: String(cause?.message ?? cause),
+      });
+      throw new HttpError(
+        503,
+        'media_delete_failed',
+        `Deleted ${deleted} posts. Cleanup for another post is pending; retry to finish.`
+      );
+    }
+  }
+  return json({ success: true, deleted, permanent: true, media_deleted: true });
 }
 
 async function getUserPosts(request, env, params) {
@@ -1800,32 +1815,6 @@ async function deletePost(request, env, params) {
   return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
 
-async function deleteAllMyPosts(request, env) {
-  const user = await requireUser(request, env);
-  const posts = await all(
-    env,
-    'SELECT id, user_id, image_key, poster_key FROM posts WHERE user_id = ?',
-    user.id
-  );
-  let deleted = 0;
-  for (const post of posts) {
-    try {
-      await permanentlyDeletePostMedia(env, post);
-      deleted += 1;
-    } catch (cause) {
-      console.error('Bulk post media deletion failed; tombstone retained for retry', {
-        postId: post.id,
-        error: String(cause?.message ?? cause),
-      });
-      throw new HttpError(
-        503,
-        'media_delete_failed',
-        `Deleted ${deleted} posts. Cleanup for another post is pending; retry to finish.`
-      );
-    }
-  }
-  return json({ success: true, deleted, permanent: true, media_deleted: true });
-}
 
 async function explore(request, env) {
   const viewer = await currentUser(request, env);
@@ -6582,7 +6571,7 @@ const ROUTES = [
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],
   ['POST', /^\/api\/posts$/, createPost],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
-  ['DELETE', /^\/api\/me\/posts$/, deleteAllMyPosts],
+
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
