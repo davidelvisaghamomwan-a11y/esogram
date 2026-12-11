@@ -17,7 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
@@ -101,6 +101,13 @@ export function ProfileScreen() {
   const initialTab: ProfileTabKey =
     params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts';
   const [tab, setTab] = useState<ProfileTabKey>(initialTab);
+  const [visibleGridCount, setVisibleGridCount] = useState(15);
+
+  // Each profile/tab starts with 15 tiles; scrolling reveals the next batch.
+  useEffect(() => {
+    setVisibleGridCount(15);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [username, tab]);
 
   // Another profile can be opened while this screen is mounted (`router.push`).
   useFocusEffect(
@@ -340,6 +347,10 @@ export function ProfileScreen() {
 
   const gridEmptyText =
     tab === 'reels' ? 'No reels yet.' : tab === 'tagged' ? 'No tagged posts yet.' : 'No posts yet.';
+  const visibleGridItems = gridItems.slice(0, visibleGridCount);
+  const loadNextGridPage = () => {
+    setVisibleGridCount((current) => Math.min(current + 15, gridItems.length));
+  };
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -349,7 +360,14 @@ export function ProfileScreen() {
         // them only on your own profile.
         stickyHeaderIndices={[isMe && nextLive ? 2 : 1]}
         contentContainerStyle={{ paddingBottom: 48, width: '100%', maxWidth: 600, alignSelf: 'center' }}
-        showsVerticalScrollIndicator={false}>
+        showsVerticalScrollIndicator={false}
+        scrollEventThrottle={250}
+        onScroll={({ nativeEvent }) => {
+          const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+          if (contentOffset.y + layoutMeasurement.height >= contentSize.height - 500) {
+            loadNextGridPage();
+          }
+        }}>
         {/* Child 0: banner + header, wrapped so the sticky tab index holds. */}
         <View>
         {isMe ? <RestrictedBanner /> : null}
@@ -453,7 +471,7 @@ export function ProfileScreen() {
 
         {/* Child 2: grid */}
         <ProfileGrid
-          items={gridItems}
+          items={visibleGridItems}
           emptyText={gridEmptyText}
           onPressPost={(postId) => go(`/post/${postId}`)}
           onPressReel={(reelId) => go(`/reel/${reelId}`)}
