@@ -81,7 +81,8 @@ jobs:
           config.expo.android.versionCode = versionCode;
           fs.writeFileSync('app.json', JSON.stringify(config, null, 2) + '\n');
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version_code=${versionCode}\n`);
-          console.log(`Android versionCode=${versionCode} (workflow run ${runNumber})`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${config.expo.version || '0.0.0'}\n`);
+          console.log(`Android versionCode=${versionCode} version=${config.expo.version} (workflow run ${runNumber})`);
           NODE
 
       - name: Verify live email authentication
@@ -220,19 +221,51 @@ jobs:
           fi
 
       # A public download that a phone can use: a plain .apk on a release, not a zip.
-      - name: Publish the APK on the release page
+      # Each build gets its own release, so the release page shows a new date and
+      # a new "Latest" for the new APK.
+      - name: Publish the APK as a new release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.latest.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-apk
-          name: Esogram Android APK
+          tag_name: apk-v${{ steps.android_version.outputs.version }}-${{ github.run_number }}
+          name: Esogram APK ${{ steps.android_version.outputs.version }} (build ${{ github.run_number }})
+          make_latest: true
           body: |
-            Latest release build from `${{ github.sha }}`.
+            Build from `${{ github.sha }}` on ${{ github.event.head_commit.timestamp }}.
             Android version code: `${{ steps.android_version.outputs.version_code }}`.
 
             Tap the `.apk` file below on the phone, then allow install from this source.
           files: android/app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
+
+      # The old link stays alive: someone with an earlier message keeps working.
+      - name: Update the stable android-apk release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.latest.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-apk
+          name: Esogram Android APK (always current)
+          make_latest: false
+          body: |
+            This release always holds the newest APK. New builds also get their own release above.
+            Android version code: `${{ steps.android_version.outputs.version_code }}`.
+          files: android/app/build/outputs/apk/release/app-release.apk
+          fail_on_unmatched_files: true
+
+      # Keep the release page short: the newest eight versioned releases stay.
+      - name: Remove older versioned releases
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.latest.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const all=JSON.parse(s);const old=all.filter(r=>r.tag_name.startsWith('apk-v')).slice(8);for(const r of old)console.log(r.id+' '+r.tag_name)})" \
+            | while read -r id tag; do
+                tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" --jq '.object.sha' 2>/dev/null || true)
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" || true
+                if [ -n "$tag_sha" ]; then gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" || true; fi
+                echo "Removed old release $tag"
+              done
 
       - name: Upload build logs
         if: always()
