@@ -776,7 +776,7 @@ export async function deletePost(postId: string): Promise<void> {
   await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
 }
 
-/** Soft-delete every post owned by the authenticated account on the server. */
+/** Permanently delete every post and its R2 media owned by the authenticated account. */
 export async function deleteAllMyPosts(): Promise<number> {
   if (!isApiConfigured) return 0;
   const result = await apiRequest<{ success: boolean; deleted: number }>('/api/me/posts', {
