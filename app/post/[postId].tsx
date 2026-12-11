@@ -314,7 +314,6 @@ export default function PostDetailScreen() {
               </Text>
             ) : null}
           </View>
-          <Ionicons name="ellipsis-horizontal" size={20} color={theme.text} />
         </Pressable>
 
         {/* Photo + tagged people */}
