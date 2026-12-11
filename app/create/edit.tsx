@@ -14,7 +14,9 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -320,7 +322,10 @@ export default function CreateEditScreen() {
 
       {/* Text overlay */}
       <Modal visible={textSheet} transparent animationType="slide" onRequestClose={() => setTextSheet(false)}>
-        <View style={styles.modalRoot}>
+        {/* The keyboard must not cover the field: the sheet rides above it. */}
+        <KeyboardAvoidingView
+          style={styles.modalRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setTextSheet(false)} accessibilityLabel="Close" />
           <View style={[styles.modalSheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
             <Text style={[styles.modalTitle, { color: theme.text }]}>Add text</Text>
@@ -334,7 +339,7 @@ export default function CreateEditScreen() {
             />
             <PrimaryButton label="Add text" onPress={addText} />
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Sheet visible={stickerSheet} onClose={() => setStickerSheet(false)} title="Stickers">

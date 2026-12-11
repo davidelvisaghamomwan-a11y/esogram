@@ -16,7 +16,9 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -390,9 +392,20 @@ export default function CreateReelScreen() {
       </View>
 
       <Modal visible={textSheet} transparent animationType="slide" onRequestClose={() => setTextSheet(false)}>
-        <View style={styles.modalRoot}>
+        {/* The keyboard must not cover the field: the sheet rides above it. */}
+        <KeyboardAvoidingView
+          style={styles.modalRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setTextSheet(false)} accessibilityLabel="Close" />
-          <View style={[styles.modalSheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                backgroundColor: theme.background,
+                borderColor: theme.border,
+                paddingBottom: 16 + insets.bottom,
+              },
+            ]}>
             <Text style={[styles.modalTitle, { color: theme.text }]}>Add text</Text>
             <TextInput
               value={textDraft}
@@ -411,7 +424,7 @@ export default function CreateReelScreen() {
               }}
             />
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <GiphyPickerSheet
