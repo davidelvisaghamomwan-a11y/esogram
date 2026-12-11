@@ -42,7 +42,7 @@ export type AdUnitKey = keyof typeof AD_UNITS;
 
 /** Test app ids for the Expo config plugin. */
 export const ADMOB_APP_ID = {
-  android: process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID || TEST.android.appId,
+  android: process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID || 'ca-app-pub-7512724792621012~4786067904',
   ios: process.env.EXPO_PUBLIC_ADMOB_IOS_APP_ID || TEST.ios.appId,
 };
 
