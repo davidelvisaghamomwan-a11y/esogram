@@ -6729,7 +6729,7 @@ export default {
           const sessionToken = request.headers.get('x-esogram-session') ?? '';
           if (!sessionToken) throw new HttpError(401, 'session_required', 'This device needs a secure Esogram session. Sign in again.');
           const sessionHash = await hashSessionToken(sessionToken);
-          const activeSession = await one(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL AND datetime(last_active_at)>datetime('now','-90 days')', claims.sub, sessionHash);
+          const activeSession = await one(env, "SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL AND datetime(last_active_at)>datetime('now','-90 days')", claims.sub, sessionHash);
           if (!activeSession) throw new HttpError(401, 'session_revoked', 'This device session has been signed out. Sign in again.');
           await run(env, 'UPDATE auth_sessions SET last_active_at=? WHERE id=?', now(), activeSession.id);
           const user = await userForClaims(claims, env);
