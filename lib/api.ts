@@ -20,7 +20,7 @@ import {
 } from 'firebase/auth';
 import { auth } from './firebase';
 import { loadSession } from './session';
-import { getAuthSessionToken, setAuthSessionToken, deleteAuthSessionToken } from './secureTokens';
+import { getAuthSessionToken, setAuthSessionToken, deleteAuthSessionToken, getSecureToken, setSecureToken, deleteSecureToken } from './secureTokens';
 import * as Device from 'expo-device';
 import { Platform } from 'react-native';
 import { setMediaAuthToken } from './media-auth';
