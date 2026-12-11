@@ -82,11 +82,18 @@ export default function App() {
   const [profileFullName, setProfileFullName] = useState('');
   const [googleBusy, setGoogleBusy] = useState(false);
   const [facebookBusy, setFacebookBusy] = useState(false);
+  // Google accepts one redirect scheme for an Android OAuth client: the client
+  // id in reverse. Any other scheme (for example com.esogram.app) answers
+  // "Access blocked: Esogram's request is invalid".
+  const googleRedirect = (() => {
+    const id = GOOGLE_ANDROID_CLIENT_ID.replace(/\.apps\.googleusercontent\.com$/, '');
+    return id ? `com.googleusercontent.apps.${id}:/oauthredirect` : undefined;
+  })();
   const [googleRequest, , promptGoogle] = useIdTokenAuthRequest({
     androidClientId: GOOGLE_ANDROID_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
     webClientId: GOOGLE_WEB_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
     selectAccount: true,
-  }, { native: 'com.esogram.app:/oauthredirect' });
+  }, googleRedirect ? { native: googleRedirect } : undefined);
   const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
     clientId: FACEBOOK_APP_ID || 'not-configured',
     responseType: AuthSession.ResponseType.Token,

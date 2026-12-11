@@ -56,7 +56,11 @@ export default function AccountCenterScreen() {
   const profile = users[me];
   const accounts = useAccountStore((state) => state.accounts);
   const activeId = useAccountStore((state) => state.activeId);
-  const account = accounts.find((item) => item.id === activeId);
+  const storedAccount = accounts.find((item) => item.id === activeId);
+  // A record fills the card only for the handle that is signed in. A leftover
+  // record from another account, or an old demo account, must never stand in
+  // for the real one.
+  const account = storedAccount && storedAccount.username === me ? storedAccount : undefined;
   const updateActive = useAccountStore((state) => state.updateActive);
   const logout = useAccountStore((state) => state.logout);
 

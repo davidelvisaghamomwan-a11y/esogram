@@ -8,7 +8,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -77,6 +79,23 @@ export function Sheet({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // A Modal opens its own window on Android, so the screen does not resize for
+  // the keyboard and the keys can cover the sheet. Track the height and keep
+  // the sheet content above the keys.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const onChange = Keyboard.addListener(showEvent, (event) =>
+      setKeyboardHeight(Math.max(0, event.endCoordinates?.height ?? 0))
+    );
+    const onHide = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      onChange.remove();
+      onHide.remove();
+    };
+  }, []);
+  const bottomPadding = keyboardHeight > 0 ? keyboardHeight + 12 : insets.bottom + 12;
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.sheetRoot}>
@@ -84,7 +103,7 @@ export function Sheet({
         <View
           style={[
             styles.sheet,
-            { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: insets.bottom + 12 },
+            { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: bottomPadding },
           ]}>
           <View style={[styles.sheetHandle, { backgroundColor: theme.border }]} />
           {title ? (

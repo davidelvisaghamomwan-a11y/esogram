@@ -22,6 +22,7 @@ import {
 } from '@/lib/mockAccount';
 import { saveAccountField } from '@/lib/settingsApi';
 import { useAccountStore } from '@/store/accountStore';
+import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
   SettingsButton,
@@ -61,7 +62,11 @@ export default function PersonalDetailsScreen() {
   const palette = useSettingsPalette();
   const personal = useSettingsStore((state) => state.personal);
   const updatePersonal = useSettingsStore((state) => state.updatePersonal);
-  const account = useAccountStore((state) => state.accounts.find((item) => item.id === state.activeId));
+  const me = useProfileStore((state) => state.me);
+  const storedAccount = useAccountStore((state) => state.accounts.find((item) => item.id === state.activeId));
+  // Only the signed-in handle may fill these private fields. An old demo record
+  // kept on the device must not answer for the real account.
+  const account = storedAccount && storedAccount.username === me ? storedAccount : undefined;
   const updateActive = useAccountStore((state) => state.updateActive);
   const { notice, show } = useNotice();
 

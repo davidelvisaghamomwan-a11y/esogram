@@ -1,5 +1,5 @@
 /**
- * Account data: demo accounts, menu registry, pickers and login hardware.
+ * Account data: the account shape, menu registry, pickers and login hardware.
  *
  * Fixtures only, so they live in `lib/` next to `profileData.ts` and
  * `settingsData.ts`. No token is ever written here: tokens belong to the
@@ -40,57 +40,6 @@ export type AccountRecord = {
   /** ISO time the account was added to this device. */
   addedAt: string;
 };
-
-export const SEED_ACCOUNTS: AccountRecord[] = [
-  {
-    id: 'alex_travels',
-    username: 'alex_travels',
-    name: 'Alex Rivera',
-    avatar: 'https://picsum.photos/seed/alex-rivera/200/200',
-    email: 'alex.rivera@example.com',
-    phone: '+351 912 345 678',
-    birthday: '1994-05-12',
-    gender: 'Prefer not to say',
-    pronouns: 'he/him',
-    showPronouns: true,
-    category: 'creator',
-    verifiedEmail: true,
-    verifiedPhone: false,
-    addedAt: '2024-02-11T09:00:00.000Z',
-  },
-  {
-    id: 'lina_bakes',
-    username: 'lina_bakes',
-    name: 'Lina Costa',
-    avatar: 'https://picsum.photos/seed/lina-bakes/200/200',
-    email: 'lina@example.com',
-    phone: '+351 933 221 110',
-    birthday: '1997-09-03',
-    gender: 'Female',
-    pronouns: 'she/her',
-    showPronouns: true,
-    category: 'business',
-    verifiedEmail: true,
-    verifiedPhone: true,
-    addedAt: '2024-06-19T18:30:00.000Z',
-  },
-  {
-    id: 'maya.films',
-    username: 'maya.films',
-    name: 'Maya Okafor',
-    avatar: 'https://picsum.photos/seed/maya-films/200/200',
-    email: 'maya@example.com',
-    phone: '+44 7700 900123',
-    birthday: '1991-01-27',
-    gender: 'Non-binary',
-    pronouns: 'they/them',
-    showPronouns: true,
-    category: 'creator',
-    verifiedEmail: true,
-    verifiedPhone: false,
-    addedAt: '2025-01-08T11:15:00.000Z',
-  },
-];
 
 /* -------------------------------------------------------------------------- */
 /* Account Center menu                                                        */

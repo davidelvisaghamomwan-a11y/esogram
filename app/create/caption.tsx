@@ -2,9 +2,9 @@
  * Caption step — /create/caption (instaclone://create/caption)
  *
  * The last stop of the flow. Share publishes:
- *   POST /posts (or /reels, /stories) -> Zustand feed -> /post/:newPostId
- * The Worker has no create endpoints yet, so the store is the "server" and the
- * code below keeps the same shape the request will have.
+ *   POST /api/uploads -> POST /api/posts -> the device store -> /post/:newPostId
+ * A post reaches the feed only when the Worker has the row, because the home
+ * screen reads GET /api/home. Without an API the post stays on the device.
  *
  * Sub-links, all functional:
  *   Tag People        -> /create/tag-people
@@ -33,7 +33,10 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateAudience } from '@/store/createStore';
 import { useTagStore } from '@/store/tagStore';
+import { createPost } from '@/lib/api';
 import { attachPostLocation } from '@/lib/locationApi';
+import { createPosterFrame, isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
+import { useFeedStore } from '@/store/feedStore';
 import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
@@ -156,7 +159,7 @@ export default function CreateCaptionScreen() {
       setProgress(100);
 
       if (isReel) {
-        const id = addReel(media[0].uri, caption, {
+        addReel(media[0].uri, caption, {
           // A recorded video plays in the player; a photo stays a poster frame.
           video: media[0].type === 'video' ? media[0].uri : undefined,
           effectId,
@@ -165,9 +168,10 @@ export default function CreateCaptionScreen() {
         });
         clearCreate();
         show('Your reel has been shared');
-        // The Reels player reads its own store: load it before opening the reel.
+        // The Reels player reads its own store: load it with the new reel.
         await useReelsStore.getState().load();
-        goReplace(`/reel/${id}`);
+        // Back to the reel media picker, so the next upload starts at once.
+        goReplace('/create/reel/picker');
         return;
       }
       if (isStory) {
@@ -178,7 +182,51 @@ export default function CreateCaptionScreen() {
         return;
       }
 
-      const id = addPost(media[0].uri, caption, {
+      const asset = media[0];
+      // Publish to the Worker first: the R2 object and the D1 row are what
+      // GET /api/home returns. A device-only post never shows in the feed.
+      let imageUrl = asset.uri;
+      if (isUploadApiConfigured) {
+        const picked = {
+          uri: asset.uri,
+          kind: asset.type,
+          fileName: `post-${Date.now()}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
+          mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
+          width: asset.width,
+          height: asset.height,
+          fileSize: null,
+          durationMs: asset.duration ?? null,
+        };
+        const uploaded = await uploadMedia(picked);
+        imageUrl = uploaded.url;
+        let posterKey: string | null = null;
+        if (asset.type === 'video') {
+          const frame = await createPosterFrame(picked);
+          if (!frame) throw new Error('No poster frame');
+          posterKey = (await uploadMedia(frame)).key;
+        }
+        const { moderation } = await createPost({
+          imageKey: uploaded.key,
+          mediaUrl: uploaded.url,
+          mediaType: asset.type,
+          posterKey,
+          posterUrl: null,
+          caption: caption.trim(),
+          tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
+          audio: audioId
+            ? { id: audioId, name: audioName ?? audioId, artist: '', artworkUrl: null }
+            : null,
+        });
+        if (moderation?.status) {
+          show(
+            moderation.status === 'blocked'
+              ? 'This photo cannot be shared.'
+              : 'Your post is under review. It is not in the feed yet.'
+          );
+          return;
+        }
+      }
+      const id = addPost(imageUrl, caption, {
         locationId: location?.id,
         locationName: location?.name,
         tagged: tags.map((tag) => tag.username),
@@ -187,11 +235,14 @@ export default function CreateCaptionScreen() {
       });
       // Keep x/y points for the feed chips and the Tagged tab.
       useTagStore.getState().savePostTags(id, tags);
+      // The home screen reads GET /api/home, so refresh it with the new row.
+      void useFeedStore.getState().refresh();
       // Best effort: POST /posts/:id/location, so the place also lives on the row.
       if (location) void attachPostLocation(id, location.id).catch(() => {});
       clearCreate();
       show('Your post has been shared');
-      goReplace(`/post/${id}`);
+      // Back to the post media picker, so the next upload starts at once.
+      goReplace('/create/post');
 
       const targets = [shareTo.facebook && 'Facebook', shareTo.threads && 'Threads', shareTo.whatsapp && 'WhatsApp'].filter(Boolean);
       if (targets.length) {

@@ -13,7 +13,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { SEED_ACCOUNTS, MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
+import { MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
 import {
   deleteAccountToken,
   ensureAccountToken,
@@ -62,8 +62,15 @@ type AccountState = {
   clearAll: () => Promise<void>;
 };
 
+/**
+ * Old builds shipped three demo accounts. A saved list can still hold them, so
+ * hydrate drops these ids: the app now shows only accounts that logged in.
+ */
+const LEGACY_DEMO_IDS = new Set(['alex_travels', 'lina_bakes', 'maya.films']);
+
+/** No account is signed in until a real login adds one. */
 function seedState(): Persisted {
-  return { accounts: SEED_ACCOUNTS.map((account) => ({ ...account })), activeId: SEED_ACCOUNTS[0].id };
+  return { accounts: [], activeId: '' };
 }
 
 function save(data: Persisted) {
@@ -89,21 +96,24 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<Persisted>;
-        if (Array.isArray(saved.accounts) && saved.accounts.length) {
+        const kept = (Array.isArray(saved.accounts) ? saved.accounts : []).filter(
+          (account) => !LEGACY_DEMO_IDS.has(account.id)
+        );
+        if (kept.length) {
           data = {
-            accounts: saved.accounts,
+            accounts: kept,
             activeId:
-              saved.activeId && saved.accounts.some((account) => account.id === saved.activeId)
+              saved.activeId && kept.some((account) => account.id === saved.activeId)
                 ? saved.activeId
-                : saved.accounts[0].id,
+                : kept[0].id,
           };
         }
       }
     } catch {
-      // A corrupt blob starts from the seeds.
+      // A corrupt blob starts with no account.
     }
 
-    // Every account needs a keychain token, including the seeded ones.
+    // Every account needs a keychain token.
     await Promise.all(data.accounts.map((account) => ensureAccountToken(account.id)));
 
     set({ ...data, status: 'ready' });
