@@ -25,8 +25,6 @@ import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
 import { deleteBlock, fetchBlocked, postBlock } from '@/lib/blockedApi';
 import {
-  DEMO_BLOCKED_USERS,
-  DEMO_HAS_BLOCKED_ME,
   syncEntries,
   type BlockedUser,
   type BlockReason,
@@ -35,7 +33,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { useDmStore } from '@/store/dmStore';
 import { useFeedStore } from '@/store/feedStore';
 
-const STORAGE_KEY = 'instaclone.blocked.v1';
+const STORAGE_KEY = 'esogram.blocked.v1';
 
 type BlockedPrefs = {
   /** The checkbox in the Block alert starts checked. */
@@ -142,15 +140,15 @@ function haptic(style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle
 }
 
 export const useBlockedStore = create<BlockedState>((set, get) => ({
-  entries: DEMO_BLOCKED_USERS,
-  hasBlockedMe: DEMO_HAS_BLOCKED_ME,
+  entries: [] as BlockedUser[],
+  hasBlockedMe: [] as string[],
   ...DEFAULT_PREFS,
   status: 'idle',
 
   hydrate: async () => {
     if (get().status === 'ready') return;
-    let entries = DEMO_BLOCKED_USERS;
-    let hasBlockedMe = DEMO_HAS_BLOCKED_ME;
+    let entries: BlockedUser[] = [];
+    let hasBlockedMe: string[] = [];
     let prefs = DEFAULT_PREFS;
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
@@ -170,7 +168,7 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
         };
       }
     } catch {
-      // Broken storage keeps the demo records.
+      // Broken storage keeps an empty list.
     }
 
     // The profile list wins for membership; missing rows get a plain record.

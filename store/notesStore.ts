@@ -16,7 +16,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
-import { seedNotes, type Note, type NoteMusic } from '@/lib/mockAll';
+import { type Note, type NoteMusic } from '@/lib/mockAll';
+import { fetchNotes } from '@/lib/notesApi';
 import { useProfileStore } from '@/store/profileStore';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -26,7 +27,7 @@ import {
   replyToNote as replyRemote,
 } from '@/lib/notesApi';
 
-const STORAGE_KEY = 'instaclone.notes.v1';
+const STORAGE_KEY = 'esogram.notes.v1';
 const DAY = 24 * 60 * 60 * 1000;
 
 export type NoteAudience = 'followers' | 'close';
@@ -122,7 +123,8 @@ function normalizeNote(raw: LegacyNote): Note {
 }
 
 export const useNotesStore = create<NotesState>((set, get) => ({
-  notes: seedNotes(),
+  // Notes come from the user or GET /notes, never from a seed list.
+  notes: [] as Note[],
   hidden: false,
   muted: [],
   allowReplies: 'followers',
@@ -152,9 +154,16 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         }
       }
     } catch {
-      // Start from the seed notes.
+      // A broken blob starts empty.
     }
     set({ status: 'ready' });
+
+    // The Worker is the shared source; a failed call keeps the device notes.
+    const remote = await fetchNotes().catch(() => null);
+    if (remote?.ok && Array.isArray(remote.data)) {
+      set({ notes: remote.data.map(normalizeNote) });
+      persist(get());
+    }
   },
 
   active: () => {
@@ -269,7 +278,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   reset: () => {
     set({
-      notes: seedNotes(),
+      notes: [] as Note[],
       hidden: false,
       muted: [],
       allowReplies: 'followers',

@@ -16,11 +16,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import {
   DEFAULT_DM_SETTINGS,
-  DEMO_MESSAGES,
-  DM_ONLINE,
-  DEMO_NOTES,
-  DEMO_RECENT_SEARCHES,
-  DEMO_THREADS,
   type DmMessage,
   type DmMessageKind,
   type DmNote,
@@ -148,14 +143,16 @@ export type DmState = {
 
 function initialState() {
   return {
-    threads: DEMO_THREADS,
-    messages: DEMO_MESSAGES,
-    notes: DEMO_NOTES,
+    // Nothing is invented: a thread exists only after the app or the Worker
+    // made it, so the inbox starts empty.
+    threads: [] as DmThread[],
+    messages: {} as Record<string, DmMessage[]>,
+    notes: [] as DmNote[],
     drafts: {} as Record<string, string>,
     settings: DEFAULT_DM_SETTINGS,
-    recentSearches: DEMO_RECENT_SEARCHES,
+    recentSearches: [] as string[],
     typing: {} as Record<string, string[]>,
-    onlineUsers: [...DM_ONLINE],
+    onlineUsers: [] as string[],
     activeThreadId: null,
   };
 }
@@ -195,7 +192,7 @@ export function summarizeThread(state: Pick<DmState, 'messages'>, thread: DmThre
     other,
     name: thread.nickname || thread.title || other || 'Conversation',
     preview: thread.request && !lastMessage ? 'Message request' : preview,
-    online: Boolean(other && DM_ONLINE.includes(other)),
+    online: Boolean(other && useDmStore.getState().onlineUsers.includes(other)),
   };
 }
 
@@ -922,7 +919,8 @@ export const useDmStore = create<DmState>()((set, get) => ({
 /* AsyncStorage persistence                                                   */
 /* -------------------------------------------------------------------------- */
 
-const STORAGE_KEY = 'instaclone.dm.v1';
+// v2: builds before this shipped demo threads, so their saved rows are dropped.
+const STORAGE_KEY = 'esogram.dm.v1';
 
 /**
  * Data fields only. Zustand's `persist` middleware ships `import.meta`, which
@@ -956,7 +954,7 @@ async function hydrate() {
       useDmStore.setState((state) => ({ ...state, ...saved, activeThreadId: null, typing: {} }));
     }
   } catch {
-    // Corrupt or missing values start from the demo set.
+    // Corrupt or missing values start empty.
   } finally {
     hydrated = true;
   }

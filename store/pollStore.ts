@@ -8,9 +8,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import {
-  DEMO_POLLS,
-  DEMO_QUESTIONS,
-  DEMO_QUIZZES,
   durationEnd,
   DURATIONS,
   type Poll,
@@ -19,7 +16,7 @@ import {
   type Quiz,
 } from '@/data/mockPolls';
 
-const STORAGE_KEY = 'instaclone.polls.v1';
+const STORAGE_KEY = 'esogram.polls.v1';
 
 const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -68,9 +65,10 @@ type PollState = {
 };
 
 export const usePollStore = create<PollState>((set, get) => ({
-  polls: DEMO_POLLS,
-  questions: DEMO_QUESTIONS,
-  quizzes: DEMO_QUIZZES,
+  // A poll, question or quiz comes from a real thread or the user, never a seed.
+  polls: [] as Poll[],
+  questions: [] as Question[],
+  quizzes: [] as Quiz[],
 
   createPoll: ({ threadId, senderId, question, options, duration, allowMultiple }) => {
     const text = question.trim();
@@ -235,7 +233,7 @@ export const usePollStore = create<PollState>((set, get) => ({
     return { correct: option.isCorrect };
   },
 
-  reset: () => set({ polls: DEMO_POLLS, questions: DEMO_QUESTIONS, quizzes: DEMO_QUIZZES }),
+  reset: () => set({ polls: [], questions: [], quizzes: [] }),
 }));
 
 /* AsyncStorage persistence                                                   */
@@ -252,9 +250,9 @@ export async function hydratePollStore(): Promise<void> {
     if (!raw) return;
     const saved = JSON.parse(raw) as Partial<Persisted>;
     usePollStore.setState({
-      polls: saved.polls ?? DEMO_POLLS,
-      questions: saved.questions ?? DEMO_QUESTIONS,
-      quizzes: saved.quizzes ?? DEMO_QUIZZES,
+      polls: saved.polls ?? [],
+      questions: saved.questions ?? [],
+      quizzes: saved.quizzes ?? [],
     });
   } catch {
     // A bad record starts fresh.

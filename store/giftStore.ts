@@ -13,7 +13,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import {
-  DEMO_GIFTS,
   GIFT_EXPIRY_MS,
   HOST_SHARE,
   itemById,
@@ -74,12 +73,13 @@ type GiftState = {
 };
 
 export const useGiftStore = create<GiftState>((set, get) => ({
-  gifts: DEMO_GIFTS,
-  balance: 120,
-  earned: 500,
-  spent: 380,
+  // Gifts and coins start at zero: only a real send or purchase changes them.
+  gifts: [] as Gift[],
+  balance: 0,
+  earned: 0,
+  spent: 0,
   settings: DEFAULT_SETTINGS,
-  giftAllowance: { lina_bakes: 'nobody' },
+  giftAllowance: {} as GiftState['giftAllowance'],
 
   buyCoins: (coins) => set((state) => ({ balance: state.balance + coins })),
 
@@ -154,7 +154,7 @@ export const useGiftStore = create<GiftState>((set, get) => ({
   setSetting: (key, value) => set((state) => ({ settings: { ...state.settings, [key]: value } })),
 
   reset: () =>
-    set({ gifts: DEMO_GIFTS, balance: 120, earned: 500, spent: 380, settings: DEFAULT_SETTINGS }),
+    set({ gifts: [], balance: 0, earned: 0, spent: 0, settings: DEFAULT_SETTINGS, giftAllowance: {} }),
 }));
 
 /* AsyncStorage persistence                                                   */
@@ -173,14 +173,14 @@ function persistedFields(state: GiftState): Persisted {
 
 export async function hydrateGiftStore(): Promise<void> {
   try {
-    const raw = await AsyncStorage.getItem('instaclone.gifts.v1');
+    const raw = await AsyncStorage.getItem('esogram.gifts.v1');
     if (!raw) return;
     const saved = JSON.parse(raw) as Partial<Persisted>;
     useGiftStore.setState({
-      gifts: saved.gifts ?? DEMO_GIFTS,
-      balance: saved.balance ?? 120,
-      earned: saved.earned ?? 500,
-      spent: saved.spent ?? 380,
+      gifts: saved.gifts ?? [],
+      balance: saved.balance ?? 0,
+      earned: saved.earned ?? 0,
+      spent: saved.spent ?? 0,
       settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
     });
   } catch {
@@ -189,7 +189,7 @@ export async function hydrateGiftStore(): Promise<void> {
 }
 
 useGiftStore.subscribe((state) => {
-  AsyncStorage.setItem('instaclone.gifts.v1', JSON.stringify(persistedFields(state))).catch(() => {});
+  AsyncStorage.setItem('esogram.gifts.v1', JSON.stringify(persistedFields(state))).catch(() => {});
 });
 
 void hydrateGiftStore();

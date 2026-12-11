@@ -18,7 +18,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
 import {
-  DEMO_MUTED_USERS,
   EMPTY_MUTE_FLAGS,
   hasAnyMute,
   muteFlagsOf,
@@ -36,7 +35,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSafetyStore } from '@/store/safetyStore';
 
-const STORAGE_KEY = 'instaclone.blockMute.v1';
+const STORAGE_KEY = 'esogram.blockMute.v1';
 
 type BlockMuteState = {
   /** Read-only mirror of `blockedStore.entries`, for the requested API shape. */
@@ -158,7 +157,7 @@ function legacyMuted(): MutedUser[] {
 
 export const useBlockMuteStore = create<BlockMuteState>((set, get) => ({
   blocked: useBlockedStore.getState().entries,
-  muted: DEMO_MUTED_USERS,
+  muted: [] as MutedUser[],
   status: 'idle',
   refreshing: false,
 
@@ -166,7 +165,7 @@ export const useBlockMuteStore = create<BlockMuteState>((set, get) => ({
     if (get().status === 'ready') return;
     await useBlockedStore.getState().hydrate();
 
-    let muted = DEMO_MUTED_USERS;
+    let muted: MutedUser[] = [];
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -174,7 +173,7 @@ export const useBlockMuteStore = create<BlockMuteState>((set, get) => ({
         if (Array.isArray(saved.muted)) muted = saved.muted;
       }
     } catch {
-      // A broken blob keeps the demo rows.
+      // A broken blob keeps an empty list.
     }
 
     const merged = mergeMuted(muted, legacyMuted());
