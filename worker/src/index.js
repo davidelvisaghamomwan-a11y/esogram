@@ -167,6 +167,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_settings (owner_id TEXT PRIMARY KEY, allow_gifts INTEGER NOT NULL DEFAULT 1, allow_hearts INTEGER NOT NULL DEFAULT 1, allow_comments INTEGER NOT NULL DEFAULT 1, allow_guests INTEGER NOT NULL DEFAULT 1, guest_approval_required INTEGER NOT NULL DEFAULT 1, save_replay_by_default INTEGER NOT NULL DEFAULT 1, show_gift_banner INTEGER NOT NULL DEFAULT 1, heart_sound INTEGER NOT NULL DEFAULT 0, auto_delete_replay_days INTEGER NOT NULL DEFAULT 7, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS live_gifts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, sender_id TEXT NOT NULL, gift_id TEXT NOT NULL, gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_gifts_live ON live_gifts (live_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS gift_sends (id TEXT PRIMARY KEY, sender_id TEXT NOT NULL, receiver_id TEXT, receiver_username TEXT, gift_id TEXT NOT NULL, gift_name TEXT NOT NULL, gift_emoji TEXT NOT NULL, coins INTEGER NOT NULL, thread_id TEXT, live_id TEXT, post_id TEXT, message TEXT, status TEXT NOT NULL DEFAULT 'accepted', created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_gift_sends_sender ON gift_sends (sender_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_gift_sends_receiver ON gift_sends (receiver_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_gift_sends_live ON gift_sends (live_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_replays (id TEXT PRIMARY KEY, live_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL, title TEXT NOT NULL, video_url TEXT NOT NULL, thumbnail_url TEXT, duration_seconds INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, expires_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS live_replay_comments (id TEXT PRIMARY KEY, replay_id TEXT NOT NULL, username TEXT NOT NULL, avatar_key TEXT, body TEXT NOT NULL, timestamp_seconds REAL NOT NULL, created_at TEXT NOT NULL, is_pinned INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS idx_live_replay_comments_time ON live_replay_comments (replay_id, timestamp_seconds)`,
@@ -2959,13 +2963,10 @@ async function giftHistory(request, env) {
   const user = await requireUser(request, env);
   const rows = await all(
     env,
-    `SELECT g.id, g.live_id, g.gift_id, g.gift_name, g.gift_emoji, g.coins, g.created_at,
-       s.username AS sender_username, o.username AS receiver_username, l.owner_id
-     FROM live_gifts g
-     JOIN users s ON s.id = g.sender_id
-     JOIN live_sessions l ON l.id = g.live_id
-     JOIN users o ON o.id = l.owner_id
-     WHERE g.sender_id = ? OR l.owner_id = ?
+    `SELECT g.id, g.live_id, g.thread_id, g.post_id, g.gift_id, g.gift_name, g.gift_emoji, g.coins,
+       g.created_at, g.status, s.username AS sender_username, g.receiver_username
+     FROM gift_sends g JOIN users s ON s.id = g.sender_id
+     WHERE g.sender_id = ? OR g.receiver_id = ?
      ORDER BY g.created_at DESC LIMIT 200`,
     user.id,
     user.id
@@ -2974,6 +2975,8 @@ async function giftHistory(request, env) {
     gifts: rows.map((row) => ({
       id: row.id,
       live_id: row.live_id,
+      thread_id: row.thread_id,
+      post_id: row.post_id,
       item_id: row.gift_id,
       name: row.gift_name,
       emoji: row.gift_emoji,
@@ -2981,9 +2984,156 @@ async function giftHistory(request, env) {
       sender_username: row.sender_username,
       receiver_username: row.receiver_username,
       created_at: row.created_at,
+      status: row.status,
       direction: row.sender_username === user.username ? 'sent' : 'received',
     })),
   });
+}
+
+/** The gift catalogue the app shows. Prices are the Worker's rule, not the client's. */
+const GIFT_CATALOG = {
+  'gift-rose': { name: 'Rose', emoji: '🌹', coins: 10 },
+  'gift-tulip': { name: 'Tulip', emoji: '🌷', coins: 15 },
+  'gift-bouquet': { name: 'Bouquet', emoji: '💐', coins: 50 },
+  'gift-cherry': { name: 'Cherry Blossom', emoji: '🌸', coins: 25 },
+  'gift-heart': { name: 'Heart', emoji: '❤️', coins: 5 },
+  'gift-sparkle': { name: 'Sparkle Heart', emoji: '💖', coins: 20 },
+  'gift-cupid': { name: 'Cupid', emoji: '🏹', coins: 100 },
+  'gift-teddy': { name: 'Teddy', emoji: '🧸', coins: 60 },
+  'gift-puppy': { name: 'Puppy', emoji: '🐶', coins: 30 },
+  'gift-unicorn': { name: 'Unicorn', emoji: '🦄', coins: 200 },
+  'gift-diamond': { name: 'Diamond', emoji: '💎', coins: 500 },
+  'gift-crown': { name: 'Crown', emoji: '👑', coins: 300 },
+  'gift-ring': { name: 'Ring', emoji: '💍', coins: 400 },
+  'gift-car': { name: 'Sports Car', emoji: '🏎️', coins: 800 },
+  'gift-cake': { name: 'Cake', emoji: '🎂', coins: 40 },
+  'gift-donut': { name: 'Donut', emoji: '🍩', coins: 8 },
+  'gift-champagne': { name: 'Champagne', emoji: '🍾', coins: 150 },
+  'gift-coffee': { name: 'Coffee', emoji: '☕', coins: 12 },
+};
+
+/**
+ * POST /api/gifts/send — one gift in a chat, under a post or on a Live.
+ *
+ * The Worker holds the price, takes the coins from the sender in one atomic
+ * update, and writes the row. A Live gift also joins the stream list and pays
+ * the host 80%. A sender without enough coins gets 402.
+ */
+async function giftSend(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const giftId = String(body.gift_id ?? '');
+  const gift = GIFT_CATALOG[giftId];
+  if (!gift) throw new HttpError(400, 'invalid_gift', 'This gift is not available');
+
+  const liveId = body.live_id ? String(body.live_id) : null;
+  const threadId = body.thread_id ? String(body.thread_id) : null;
+  const postId = body.post_id ? String(body.post_id) : null;
+  if ([liveId, threadId, postId].filter(Boolean).length > 1) {
+    throw new HttpError(400, 'invalid_target', 'Send a gift to one place');
+  }
+
+  let receiverId = null;
+  let hostShare = 0;
+  if (liveId) {
+    const live = await one(env, 'SELECT id, owner_id FROM live_sessions WHERE id = ?', liveId);
+    if (!live) throw new HttpError(404, 'not_found', 'No live session found');
+    receiverId = live.owner_id;
+    hostShare = Math.floor((gift.coins * 80) / 100);
+  } else if (threadId) {
+    await ensureThreadMember(env, threadId, user.id);
+    const peer = await one(
+      env,
+      'SELECT user_id FROM thread_members WHERE thread_id = ? AND user_id != ? LIMIT 1',
+      threadId,
+      user.id
+    );
+    receiverId = peer?.user_id ?? null;
+  } else if (postId) {
+    const post = await one(env, 'SELECT user_id FROM posts WHERE id = ?', postId);
+    receiverId = post?.user_id ?? null;
+  }
+
+  await coinsFor(env, user.id);
+  const createdAt = now();
+  const debit = await env.DB.prepare(
+    'UPDATE user_coins SET balance = balance - ?, total_spent = total_spent + ?, updated_at = ? WHERE user_id = ? AND balance >= ?'
+  )
+    .bind(gift.coins, gift.coins, createdAt, user.id, gift.coins)
+    .run();
+  if (!debit.meta?.changes) {
+    throw new HttpError(402, 'insufficient_coins', 'You do not have enough coins');
+  }
+
+  const id = crypto.randomUUID();
+  const receiver = receiverId
+    ? await one(env, 'SELECT username FROM users WHERE id = ?', receiverId)
+    : null;
+  await run(
+    env,
+    `INSERT INTO gift_sends
+      (id, sender_id, receiver_id, receiver_username, gift_id, gift_name, gift_emoji, coins, thread_id, live_id, post_id, message, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?)`,
+    id,
+    user.id,
+    receiverId,
+    receiver?.username ?? null,
+    giftId,
+    gift.name,
+    gift.emoji,
+    gift.coins,
+    threadId,
+    liveId,
+    postId,
+    body.message ? String(body.message).slice(0, 200) : null,
+    createdAt
+  );
+
+  if (liveId) {
+    await run(
+      env,
+      'INSERT INTO live_gifts (id, live_id, sender_id, gift_id, gift_name, gift_emoji, coins, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id,
+      liveId,
+      user.id,
+      giftId,
+      gift.name,
+      gift.emoji,
+      gift.coins,
+      createdAt
+    );
+    if (receiverId && hostShare > 0) {
+      await run(
+        env,
+        'UPDATE user_coins SET balance = balance + ?, total_earned = total_earned + ?, updated_at = ? WHERE user_id = ?',
+        hostShare,
+        hostShare,
+        createdAt,
+        receiverId
+      );
+    }
+  }
+
+  const wallet = await one(env, 'SELECT balance FROM user_coins WHERE user_id = ?', user.id);
+  return json(
+    {
+      gift: {
+        id,
+        item_id: giftId,
+        name: gift.name,
+        emoji: gift.emoji,
+        coins: gift.coins,
+        thread_id: threadId,
+        live_id: liveId,
+        post_id: postId,
+        receiver_username: receiver?.username ?? null,
+        created_at: createdAt,
+        status: 'accepted',
+      },
+      balance: Number(wallet?.balance ?? 0),
+    },
+    201
+  );
 }
 
 async function moderateLive(request, env, params) {
@@ -6201,6 +6351,7 @@ const ROUTES = [
   ['GET', /^\/api\/creator\/insights$/, creatorInsights],
   ['GET', /^\/api\/gifts\/balance$/, giftBalance],
   ['GET', /^\/api\/gifts\/history$/, giftHistory],
+  ['POST', /^\/api\/gifts\/send$/, giftSend],
   ['GET', /^\/api\/live\/history$/, getLiveHistory],
   ['DELETE', /^\/api\/live\/history\/(?<id>[^/]+)$/, deleteLiveHistory],
   ['GET', /^\/api\/music\/trending$/, musicTrending],

@@ -1,8 +1,9 @@
 /**
- * Gifts and coins. The Worker keeps the coin wallet and the Live gifts.
+ * Gifts and coins. The Worker keeps the coin wallet and the gift rows.
  *
- *   GET /api/gifts/balance   { balance, earned, spent }
- *   GET /api/gifts/history   { gifts: [...] }
+ *   GET  /api/gifts/balance   { balance, earned, spent }
+ *   GET  /api/gifts/history   { gifts: [...] }
+ *   POST /api/gifts/send      body { gift_id, thread_id?, live_id?, post_id? }
  *
  * A failed call returns null, so the device numbers stay on screen.
  */
@@ -16,7 +17,9 @@ export type GiftWalletRow = {
 
 export type GiftHistoryRow = {
   id: string;
-  live_id: string;
+  live_id: string | null;
+  thread_id?: string | null;
+  post_id?: string | null;
   item_id: string;
   name: string;
   emoji: string;
@@ -45,6 +48,38 @@ export async function fetchGiftHistory(): Promise<GiftHistoryRow[] | null> {
   try {
     const data = await apiRequest<{ gifts?: GiftHistoryRow[] }>('/api/gifts/history');
     return Array.isArray(data?.gifts) ? data.gifts : null;
+  } catch {
+    return null;
+  }
+}
+
+export type GiftSendInput = {
+  giftId: string;
+  threadId?: string;
+  liveId?: string;
+  postId?: string;
+  message?: string;
+};
+
+/**
+ * Sends one gift. The Worker sets the price and takes the coins, so the answer
+ * is the only proof that the gift exists. Null means it was not sent.
+ */
+export async function sendGiftToWorker(
+  input: GiftSendInput
+): Promise<{ balance: number } | null> {
+  try {
+    const data = await apiRequest<{ balance?: number }>('/api/gifts/send', {
+      method: 'POST',
+      body: JSON.stringify({
+        gift_id: input.giftId,
+        thread_id: input.threadId,
+        live_id: input.liveId,
+        post_id: input.postId,
+        message: input.message,
+      }),
+    });
+    return { balance: Number(data?.balance ?? 0) };
   } catch {
     return null;
   }

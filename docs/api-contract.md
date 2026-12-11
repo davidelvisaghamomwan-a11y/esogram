@@ -297,11 +297,12 @@ until Stripe Connect onboarding and payout configuration are completed.
 | GET | `/api/gifts/shop` | the catalogue: 18 gifts with `category`, `priceCoins`, `isPremium` |
 | GET | `/api/gifts/balance` | `{ balance, earned, spent }` for the viewer |
 | POST | `/api/gifts/buy-coins` | body `{ coins }` (100, 500, 1000); mock payment, returns the new balance |
-| POST | `/api/threads/:id/gift` | body `{ giftId, message, receiverId }`; takes the coins, returns the gift |
+| POST | `/api/gifts/send` | **live.** body `{ gift_id, thread_id?, live_id?, post_id?, message? }`; the Worker holds the price, takes the coins from `user_coins` in one update, writes `gift_sends`, and pays a Live host 80%; returns `{ gift, balance }`, `402 insufficient_coins` when the wallet is short |
+| POST | `/api/threads/:id/gift` | body `{ giftId, message, receiverId }`; takes the coins, returns the gift (not built; use `/api/gifts/send`) |
 | POST | `/api/gift/:id/accept` | receiver only; status `accepted`, writes "Thank you! ❤️" in the chat |
 | POST | `/api/gift/:id/claim` | receiver only; moves an accepted gift to the collection (`claimed`) |
 | POST | `/api/gift/:id/thank` | receiver only; sends the message without accepting |
-| GET | `/api/gifts/history?tab=sent\|received\|claimed` | gifts with sender, receiver, status and time |
+| GET | `/api/gifts/history?tab=sent\|received\|claimed` | **live.** `{ gifts }` from `gift_sends`, newest first; the `?tab` filter is not used yet |
 | POST | `/api/gifts/withdraw` | body `{ coins }`; creator payout, 100 coins = $0.99 |
 | GET | `/api/gifts/settings` | `{ allow, showBadge, notify }` |
 | PATCH | `/api/gifts/settings` | body `{ allow?: 'everyone'\|'followers'\|'nobody', showBadge?, notify? }` |

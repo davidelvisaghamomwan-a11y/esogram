@@ -19,7 +19,7 @@ import {
   type Gift,
   type GiftItem,
 } from '@/data/mockGifts';
-import { fetchGiftHistory, fetchGiftWallet } from '@/lib/giftApi';
+import { fetchGiftHistory, fetchGiftWallet, sendGiftToWorker } from '@/lib/giftApi';
 
 export type GiftSettings = {
   allow: 'everyone' | 'followers' | 'nobody';
@@ -99,7 +99,9 @@ export const useGiftStore = create<GiftState>((set, get) => ({
         senderId: row.sender_username ?? '',
         senderUsername: row.sender_username ?? '',
         receiverId: row.receiver_username ?? '',
-        liveId: row.live_id,
+        threadId: row.thread_id ?? undefined,
+        liveId: row.live_id ?? undefined,
+        postId: row.post_id ?? undefined,
         message: '',
         createdAt: row.created_at,
         status: 'accepted',
@@ -146,6 +148,29 @@ export const useGiftStore = create<GiftState>((set, get) => ({
       // A live host earns their share at once.
       earned: state.earned + hostCoins,
     }));
+
+    // The Worker holds the coins and the row. Its balance replaces the count
+    // here; a refused gift leaves the list and the device numbers go back.
+    void sendGiftToWorker({
+      giftId: item.id,
+      threadId,
+      liveId,
+      postId,
+      message: message.trim() || undefined,
+    }).then((result) => {
+      if (result) {
+        set({ balance: result.balance });
+        return;
+      }
+      set((state) => ({
+        gifts: state.gifts.filter((row) => row.id !== gift.id),
+        balance: state.balance + item.priceCoins,
+        spent: Math.max(0, state.spent - item.priceCoins),
+        earned: Math.max(0, state.earned - hostCoins),
+      }));
+      void get().syncFromServer();
+    });
+
     return gift;
   },
 
