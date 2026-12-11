@@ -77,7 +77,7 @@ export default function LoginActivityScreen() {
       .catch((error) => { if (active) show(error instanceof Error ? error.message : 'Could not load login activity'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [show]);
 
   const others = devices.filter((device) => !device.current);
 
