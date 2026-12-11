@@ -96,6 +96,17 @@ CREATE TABLE IF NOT EXISTS stories (
   moderation_status TEXT NOT NULL DEFAULT 'approved'
 );
 
+CREATE TABLE IF NOT EXISTS phone_codes (
+  user_id TEXT PRIMARY KEY,
+  phone TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  sent_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  sends INTEGER NOT NULL DEFAULT 1,
+  window_start TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS story_views (
   story_id TEXT NOT NULL,
   viewer_id TEXT NOT NULL,

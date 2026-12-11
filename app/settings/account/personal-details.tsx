@@ -20,7 +20,7 @@ import {
   GENDER_OPTIONS,
   MIN_AGE,
 } from '@/lib/mockAccount';
-import { saveAccountField } from '@/lib/settingsApi';
+import { checkPhoneCode, saveAccountField, sendPhoneCode } from '@/lib/settingsApi';
 import { useAccountStore } from '@/store/accountStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -92,26 +92,65 @@ export default function PersonalDetailsScreen() {
   const [verifyKind, setVerifyKind] = useState<VerifyKind | null>(null);
   const [codeSent, setCodeSent] = useState(false);
   const [code, setCode] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
 
   const age = useMemo(() => ageFrom(birthday), [birthday]);
 
-  const sendCode = () => {
+  /** E.164 of the field: the country code plus the typed digits. */
+  const phoneNumber = () => `+${phone.replace(/\D/g, '')}`;
+
+  const sendCode = async () => {
+    if (verifyKind === 'phone') {
+      if (phone.replace(/\D/g, '').length < 8) {
+        setSendError('Enter a full phone number first.');
+        return;
+      }
+      setSending(true);
+      setSendError('');
+      const result = await sendPhoneCode(phoneNumber());
+      setSending(false);
+      if (!result.ok) {
+        setSendError(result.message);
+        return;
+      }
+      setCodeSent(true);
+      setCode('');
+      show('Code sent by SMS');
+      return;
+    }
     setCodeSent(true);
     setCode('');
-    show(verifyKind === 'email' ? 'Code sent to your email' : 'Code sent by SMS');
+    show('Code sent to your email');
   };
 
-  const confirmCode = () => {
+  const confirmCode = async () => {
     if (!/^\d{6}$/.test(code)) {
       show('Enter the 6-digit code.');
       return;
     }
-    if (verifyKind === 'email') setVerifiedEmail(true);
-    if (verifyKind === 'phone') setVerifiedPhone(true);
+    if (verifyKind === 'phone') {
+      setSending(true);
+      setSendError('');
+      const result = await checkPhoneCode(phoneNumber(), code);
+      setSending(false);
+      if (!result.ok) {
+        setSendError(result.message);
+        return;
+      }
+      setVerifiedPhone(true);
+      updateActive({ phone, verifiedPhone: true });
+      setVerifyKind(null);
+      setCodeSent(false);
+      setCode('');
+      show('Phone verified');
+      return;
+    }
+    setVerifiedEmail(true);
     setVerifyKind(null);
     setCodeSent(false);
     setCode('');
-    show(verifyKind === 'email' ? 'Email verified' : 'Phone verified');
+    show('Email verified');
   };
 
   const saveBirthday = () => {
@@ -236,6 +275,8 @@ export default function PersonalDetailsScreen() {
                 onPress={() => {
                   setVerifyKind('phone');
                   setCodeSent(false);
+                  setSendError('');
+                  setCode('');
                 }}
                 accessibilityRole="button"
                 style={[styles.verify, { color: palette.accent }]}>
@@ -323,12 +364,17 @@ export default function PersonalDetailsScreen() {
         onClose={() => setVerifyKind(null)}
         title={verifyKind === 'email' ? 'Verify email' : 'Verify phone'}>
         <Text style={[styles.sheetBody, { color: palette.secondary }]}>
-          {codeSent
-            ? verifyKind === 'email'
+          {verifyKind === 'phone'
+            ? codeSent
+              ? `A 6-digit code went by SMS to ${phone}.`
+              : `We will send a 6-digit code by SMS to ${phone}.`
+            : codeSent
               ? `A 6-digit code went to ${email}.`
-              : `A 6-digit code went by SMS to ${phone}.`
-            : 'We send a 6-digit code to check that the address belongs to you.'}
+              : 'We send a 6-digit code to check that the address belongs to you.'}
         </Text>
+        {sendError ? (
+          <Text style={[styles.sheetBody, { color: palette.danger }]}>{sendError}</Text>
+        ) : null}
         {codeSent ? (
           <>
             <TextInput
@@ -346,13 +392,26 @@ export default function PersonalDetailsScreen() {
               ]}
             />
             <View style={styles.sheetActions}>
-              <SettingsButton label="Confirm code" onPress={confirmCode} disabled={code.length !== 6} />
-              <SettingsButton label="Send again" variant="secondary" onPress={sendCode} />
+              <SettingsButton
+                label={sending ? 'Checking…' : 'Confirm code'}
+                onPress={confirmCode}
+                disabled={sending || code.length !== 6}
+              />
+              <SettingsButton
+                label={sending ? 'Sending…' : 'Send again'}
+                variant="secondary"
+                onPress={sendCode}
+                disabled={sending}
+              />
             </View>
           </>
         ) : (
           <View style={styles.sheetActions}>
-            <SettingsButton label="Send code" onPress={sendCode} />
+            <SettingsButton
+              label={sending ? 'Sending…' : 'Send code'}
+              onPress={sendCode}
+              disabled={sending}
+            />
           </View>
         )}
       </Sheet>

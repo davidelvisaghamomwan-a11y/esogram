@@ -51,6 +51,40 @@ export function saveAccountField(field: string, value: string): Promise<RemoteRe
   });
 }
 
+/** POST /api/verify/phone/send — the Worker sends the SMS; a code alone verifies nothing. */
+export async function sendPhoneCode(phone: string): Promise<RemoteResult & { phone?: string }> {
+  try {
+    const data = await apiRequest<{ phone: string }>('/api/verify/phone/send', {
+      method: 'POST',
+      body: JSON.stringify({ phone }),
+    });
+    return { ok: true, phone: data.phone ?? phone };
+  } catch (error) {
+    return {
+      ok: false,
+      offline: false,
+      message: error instanceof ApiError ? error.message : 'No connection. Try again.',
+    };
+  }
+}
+
+/** POST /api/verify/phone/check — only the right code returns ok. */
+export async function checkPhoneCode(phone: string, code: string): Promise<RemoteResult> {
+  try {
+    await apiRequest('/api/verify/phone/check', {
+      method: 'POST',
+      body: JSON.stringify({ phone, code }),
+    });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      offline: false,
+      message: error instanceof ApiError ? error.message : 'No connection. Try again.',
+    };
+  }
+}
+
 /** POST /api/settings/password */
 export function changePassword(current: string, next: string): Promise<RemoteResult> {
   return send('/api/settings/password', {

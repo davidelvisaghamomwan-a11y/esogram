@@ -261,6 +261,20 @@ async function ensureSchema(env) {
   // Optional contact details from Settings → Personal details.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN phone TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN birthday TEXT').run().catch(() => {});
+  // Set only after the user enters the code we sent by SMS.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS phone_codes (
+      user_id TEXT PRIMARY KEY,
+      phone TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      sent_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      sends INTEGER NOT NULL DEFAULT 1,
+      window_start TEXT NOT NULL
+    )`
+  ).run().catch(() => {});
   // Self-service deactivation and the 30-day deletion window live on the row.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN deactivated_at TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN deletion_requested_at TEXT').run().catch(() => {});
@@ -3649,7 +3663,14 @@ async function saveAccountDetails(request, env) {
     if (value && !/^\+?[0-9 ()-]{6,20}$/.test(value)) {
       throw new HttpError(400, 'invalid_phone', 'Use digits, spaces, brackets, + or -');
     }
-    await run(env, 'UPDATE users SET phone = ? WHERE id = ?', value || null, user.id);
+    // A different number is not verified any more. The CASE reads the old row.
+    await run(
+      env,
+      'UPDATE users SET phone = ?, phone_verified = CASE WHEN phone = ? THEN phone_verified ELSE 0 END WHERE id = ?',
+      value || null,
+      value || null,
+      user.id
+    );
     return json({ saved: true, field, value: value || null });
   }
   if (field === 'birthday') {
@@ -3660,6 +3681,144 @@ async function saveAccountDetails(request, env) {
     return json({ saved: true, field, value: value || null });
   }
   throw new HttpError(400, 'field_not_supported', 'That detail cannot be changed here');
+}
+
+/* -------------------------------------------------------------------------- */
+/* Phone verification (SMS)                                                   */
+/* -------------------------------------------------------------------------- */
+
+const PHONE_CODE_TTL_MS = 10 * 60 * 1000;
+const PHONE_CODE_RESEND_MS = 60 * 1000;
+const PHONE_CODE_MAX_TRIES = 5;
+const PHONE_CODE_SENDS_PER_HOUR = 5;
+
+/** One E.164 number, so `+39 351...` and `0039 351...` compare equal. */
+function e164(value) {
+  const raw = String(value ?? '').replace(/[^\d+]/g, '');
+  const digits = raw.replace(/^\+/, '').replace(/^00/, '');
+  if (!/^\d{8,15}$/.test(digits)) {
+    throw new HttpError(400, 'invalid_phone', 'Use a full phone number with a country code');
+  }
+  return `+${digits}`;
+}
+
+async function codeHash(userId, code) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`${userId}:${code}`));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Twilio accepts an API key pair or the account auth token. */
+function twilioAuth(env) {
+  if (env.TWILIO_API_KEY && env.TWILIO_API_SECRET) {
+    return { user: env.TWILIO_API_KEY, pass: env.TWILIO_API_SECRET };
+  }
+  if (env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) {
+    return { user: env.TWILIO_ACCOUNT_SID, pass: env.TWILIO_AUTH_TOKEN };
+  }
+  return null;
+}
+
+/** Sends one SMS. A missing secret is a clear 503, never a silent success. */
+async function sendSms(env, to, body) {
+  const auth = twilioAuth(env);
+  const accountSid = env.TWILIO_ACCOUNT_SID;
+  const sender = env.TWILIO_FROM || env.TWILIO_MESSAGING_SERVICE_SID;
+  if (!auth || !accountSid || !sender) {
+    throw new HttpError(503, 'sms_unconfigured', 'SMS is not set up yet');
+  }
+  const form = new URLSearchParams({ To: to, Body: body });
+  if (env.TWILIO_MESSAGING_SERVICE_SID) {
+    form.set('MessagingServiceSid', env.TWILIO_MESSAGING_SERVICE_SID);
+  } else {
+    form.set('From', env.TWILIO_FROM);
+  }
+  const response = await fetch(
+    `https://api.twilio.com/2010-04-01/Accounts/${accountSid}/Messages.json`,
+    {
+      method: 'POST',
+      headers: {
+        authorization: `Basic ${btoa(`${auth.user}:${auth.pass}`)}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    }
+  );
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    console.error('sms_send_failed', response.status, detail.slice(0, 300));
+    throw new HttpError(502, 'sms_failed', 'The SMS could not be sent. Try again.');
+  }
+}
+
+/** POST /api/verify/phone/send — one code, one SMS. */
+async function sendPhoneCode(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const phone = e164(body.phone);
+  const nowMs = Date.now();
+  const previous = await one(env, 'SELECT * FROM phone_codes WHERE user_id = ?', user.id);
+  if (previous && nowMs - Date.parse(previous.sent_at) < PHONE_CODE_RESEND_MS) {
+    throw new HttpError(429, 'code_throttled', 'Wait a minute before you ask for another code.');
+  }
+  const windowStart = previous?.window_start ?? '';
+  const inWindow = windowStart && nowMs - Date.parse(windowStart) < 60 * 60 * 1000;
+  const sends = inWindow ? Number(previous.sends ?? 0) + 1 : 1;
+  if (inWindow && sends > PHONE_CODE_SENDS_PER_HOUR) {
+    throw new HttpError(429, 'code_throttled', 'Too many codes. Try again later.');
+  }
+  const bytes = crypto.getRandomValues(new Uint32Array(1));
+  const code = String(bytes[0] % 1_000_000).padStart(6, '0');
+  const sentAt = new Date(nowMs).toISOString();
+  await run(
+    env,
+    `INSERT INTO phone_codes (user_id, phone, code_hash, sent_at, expires_at, attempts, sends, window_start)
+     VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET phone = excluded.phone, code_hash = excluded.code_hash,
+       sent_at = excluded.sent_at, expires_at = excluded.expires_at, attempts = 0,
+       sends = excluded.sends, window_start = excluded.window_start`,
+    user.id,
+    phone,
+    await codeHash(user.id, code),
+    sentAt,
+    new Date(nowMs + PHONE_CODE_TTL_MS).toISOString(),
+    sends,
+    inWindow ? windowStart : sentAt
+  );
+  try {
+    await sendSms(env, phone, `Esogram code ${code}. It expires in 10 minutes.`);
+  } catch (error) {
+    await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id).catch(() => {});
+    throw error;
+  }
+  return json({ sent: true, phone });
+}
+
+/** POST /api/verify/phone/check — the code turns the number on. */
+async function checkPhoneCode(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const phone = e164(body.phone);
+  const code = String(body.code ?? '').replace(/\D/g, '');
+  if (code.length !== 6) throw new HttpError(400, 'invalid_code', 'Enter the 6-digit code.');
+  const row = await one(env, 'SELECT * FROM phone_codes WHERE user_id = ?', user.id);
+  if (!row || row.phone !== phone) {
+    throw new HttpError(400, 'code_missing', 'Ask for a new code.');
+  }
+  if (Date.parse(row.expires_at) < Date.now()) {
+    await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id);
+    throw new HttpError(400, 'code_expired', 'That code has expired. Ask for a new one.');
+  }
+  if (Number(row.attempts) >= PHONE_CODE_MAX_TRIES) {
+    await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id);
+    throw new HttpError(429, 'code_locked', 'Too many wrong codes. Ask for a new one.');
+  }
+  if ((await codeHash(user.id, code)) !== row.code_hash) {
+    await run(env, 'UPDATE phone_codes SET attempts = attempts + 1 WHERE user_id = ?', user.id);
+    throw new HttpError(400, 'code_wrong', 'That code is not correct.');
+  }
+  await run(env, 'UPDATE users SET phone = ?, phone_verified = 1 WHERE id = ?', phone, user.id);
+  await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id);
+  return json({ verified: true, phone });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -5897,6 +6056,8 @@ const ROUTES = [
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/translations$/, listLiveTranslations],
   ['GET', /^\/api\/settings$/, getSettings],
   ['PATCH', /^\/api\/settings\/account$/, saveAccountDetails],
+  ['POST', /^\/api\/verify\/phone\/send$/, sendPhoneCode],
+  ['POST', /^\/api\/verify\/phone\/check$/, checkPhoneCode],
   ['POST', /^\/api\/settings\/two-factor\/setup$/, setupTwoFactor],
   ['POST', /^\/api\/settings\/two-factor\/backup-codes$/, regenerateBackupCodes],
   ['GET', /^\/api\/settings\/two-factor\/devices$/, listTwoFactorDevices],
