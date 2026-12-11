@@ -40,6 +40,7 @@ import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { findBuiltIn } from '@/config/filters';
 import { filterStyle, scaleParams } from '@/lib/filters';
@@ -69,6 +70,7 @@ export default function StoryViewerScreen() {
   }>();
   const raw = storyViewerParam(params);
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const blockedEntries = useBlockedStore((state) => state.entries);
   const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
   const { width, height } = useWindowDimensions();
@@ -575,9 +577,17 @@ export default function StoryViewerScreen() {
       ) : null}
 
       {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
+      {/* Android draws edge to edge: the window does not shrink for the
+          keyboard, so the reply field needs the height as bottom padding. */}
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 14) + 6 }]}
+        style={[
+          styles.bottom,
+          {
+            paddingBottom:
+              Math.max(insets.bottom, 14) + 6 + (Platform.OS === 'ios' ? 0 : keyboardHeight),
+          },
+        ]}
       >
         {isMine ? (
           <View style={styles.ownRow}>

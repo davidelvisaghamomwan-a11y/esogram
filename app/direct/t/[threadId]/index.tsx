@@ -30,6 +30,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import type { DmMessage } from '@/lib/dmData';
 import { dayLabel, previewOf, sameDay } from '@/lib/dm/format';
 import { useDmStore } from '@/store/dmStore';
@@ -99,6 +100,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const theme = useTheme();
   const { safeBottom, tablet } = useLayout();
   const me = useProfileStore((state) => state.me);
+  const keyboardHeight = useKeyboardHeight();
   const users = useProfileStore((state) => state.users);
   const posts = useProfileStore((state) => state.posts);
   const reels = useProfileStore((state) => state.reels);
@@ -480,9 +482,11 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         </Pressable>
       ) : null}
 
+      {/* Android draws edge to edge: the window does not shrink for the
+          keyboard, so the composer needs the height as bottom padding. */}
       <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        style={{ flex: 1, paddingBottom: Platform.OS === 'ios' ? 0 : keyboardHeight }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={{ flex: 1 }}>
         <ChatBackground theme={chatTheme} wallpaper={chatWallpaper} />
         <FlatList
