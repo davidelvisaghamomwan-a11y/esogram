@@ -21,7 +21,7 @@ import {
   Roboto_700Bold,
   useFonts,
 } from '@expo-google-fonts/roboto';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { followersOf, useProfileStore } from '@/store/profileStore';
@@ -236,9 +236,14 @@ const Home = () => {
     }
   }, [hiddenPostIds, showNote]);
 
-  useEffect(() => {
-    loadFirstPage();
-  }, [loadFirstPage]);
+  // Tabs often keep Home mounted while the upload screen is open. Refresh
+  // whenever Home regains focus so a post committed to D1 appears immediately
+  // after Publish navigates back, without requiring an app restart or pull.
+  useFocusEffect(
+    useCallback(() => {
+      void loadFirstPage();
+    }, [loadFirstPage])
+  );
 
   useEffect(() => {
     const ad=sponsoredAds[0];
