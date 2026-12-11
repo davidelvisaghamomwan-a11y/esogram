@@ -33,7 +33,7 @@ import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { NEUTRAL_PARAMS, filterStyle, scaleParams } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
 import { gifPreview, type GiphyGif } from '@/lib/giphy';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { effectById } from '@/lib/reels';
 import { useCreateStore } from '@/store/createStore';
@@ -48,6 +48,7 @@ const DURATIONS = [15, 30, 60, 90] as const;
 
 export default function CreateReelScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   // An effect page, the audio page or a post's menu can open the camera with
   // part of the reel already chosen.
   const params = useLocalSearchParams<{
@@ -259,7 +260,8 @@ export default function CreateReelScreen() {
 
         <Pressable
           onPress={() => void pickFromLibrary()}
-          style={styles.libraryButton}
+          // Above the shutter and its hint, clear of the phone's bottom bar.
+          style={[styles.libraryButton, { bottom: 164 + insets.bottom }]}
           accessibilityRole="button"
           accessibilityLabel="Choose a video from photos">
           <Ionicons name="images-outline" size={16} color="#FFFFFF" />
@@ -570,7 +572,6 @@ const styles = StyleSheet.create({
   },
   libraryButton: {
     position: 'absolute',
-    bottom: 24,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
