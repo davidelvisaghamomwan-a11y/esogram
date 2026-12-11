@@ -43,6 +43,10 @@ function PostGift({ postId }: { postId: string }) {
   const postGifts = gifts.filter((gift) => gift.postId === postId);
 
   const send = (item: GiftItem) => {
+    if (author === me) {
+      show('You cannot gift yourself');
+      return;
+    }
     const gift = sendGift({ item, senderId: me, receiverId: author, message: '', postId });
     if (!gift) {
       show('Not enough coins');

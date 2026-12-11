@@ -139,6 +139,9 @@ export const useGiftStore = create<GiftState>((set, get) => ({
   },
 
   sendGift: ({ item, senderId, receiverId, message, threadId, liveId, postId }) => {
+    // A gift always goes to someone else. Your own post, live or chat has no
+    // receiver, so the send stops here.
+    if (!receiverId || senderId === receiverId) return null;
     if (get().balance < item.priceCoins) return null;
     const gift: Gift = {
       id: uid('gift'),

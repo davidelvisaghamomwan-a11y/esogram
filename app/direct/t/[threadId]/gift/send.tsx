@@ -63,6 +63,10 @@ function GiftSend({ threadId, initialItem }: { threadId: string; initialItem?: s
   const canSend = acceptsGifts && balance >= item.priceCoins;
 
   const send = () => {
+    if (receiver === me) {
+      show('You cannot gift yourself');
+      return;
+    }
     const gift = sendGift({ item, senderId: me, receiverId: receiver, message, threadId });
     if (!gift) {
       show('Not enough coins');

@@ -3088,6 +3088,12 @@ async function giftSend(request, env) {
     receiverId = post?.user_id ?? null;
   }
 
+  // A gift must go to someone else. Never charge coins for your own post,
+  // live or chat.
+  if (receiverId && receiverId === user.id) {
+    throw new HttpError(400, 'self_gift', 'You cannot gift yourself');
+  }
+
   await coinsFor(env, user.id);
   const createdAt = now();
   const debit = await env.DB.prepare(

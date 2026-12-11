@@ -51,6 +51,10 @@ function LiveGift({ liveId }: { liveId: string }) {
   ).sort((a, b) => b[1] - a[1]);
 
   const send = (item: GiftItem) => {
+    if (HOST === me) {
+      show('You cannot gift yourself');
+      return;
+    }
     const gift = sendGift({ item, senderId: me, receiverId: HOST, message: '', liveId });
     if (!gift) {
       show('Not enough coins');

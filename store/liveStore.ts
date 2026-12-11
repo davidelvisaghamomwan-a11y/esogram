@@ -310,6 +310,8 @@ export const useLiveStore = create<LiveState>((set, get) => ({
     const gift = giftById(giftId);
     if (!session || !gift) return null;
     const profile = useProfileStore.getState();
+    // You cannot gift your own live.
+    if (session.hostUsername === profile.me) return null;
     const me = profile.users[profile.me];
     const item: LiveGiftItem = {
       id: makeId('gift'),
