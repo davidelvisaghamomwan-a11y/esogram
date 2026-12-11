@@ -51,7 +51,7 @@ export type CreateSettings = {
   allowRemix: boolean;
 };
 
-export type ShareTargets = { facebook: boolean; threads: boolean; whatsapp: boolean };
+export type ShareTargets = { whatsapp: boolean };
 export type CreateAudience = 'Everyone' | 'Followers only' | 'Close friends';
 
 export type MediaEdit = { filter: string; adjustments: Adjustments };
@@ -161,7 +161,7 @@ function emptyCreate() {
     location: null,
     music: null,
     settings: { ...DEFAULT_SETTINGS },
-    shareTo: { facebook: false, threads: false, whatsapp: false },
+    shareTo: { whatsapp: false },
     audience: 'Everyone' as CreateAudience,
     reminder: null,
     progress: 0,

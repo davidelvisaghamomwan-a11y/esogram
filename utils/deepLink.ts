@@ -210,8 +210,7 @@ export type DeepLinkRoute =
   | 'ads/reward'
   | 'ads/settings'
   | 'ads/earnings'
-  | 'gifts'
-  | 'threads/share';
+  | 'gifts';
 
 export type DeepLink = {
   /** The route group that matched. */
@@ -418,18 +417,6 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (parts[1] === 'settings') return { route: 'ads/settings', path: '/ads/settings', params };
     if (parts[1] === 'earnings') return { route: 'ads/earnings', path: '/ads/earnings', params };
     return { route: 'ads', path: '/ads', params };
-  }
-
-  /*
-   * Threads share:
-   *   /threads/share/:postId → app/threads/share/[postId].tsx
-   */
-  if (parts[0] === 'threads' && parts[1] === 'share' && parts[2]) {
-    return {
-      route: 'threads/share',
-      path: `/threads/share/${encodeURIComponent(parts[2])}`,
-      params: { ...params, postId: parts[2] },
-    };
   }
 
   if (parts[0] === 'settings') {

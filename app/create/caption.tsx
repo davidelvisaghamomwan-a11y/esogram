@@ -246,7 +246,7 @@ export default function CreateCaptionScreen() {
       // Back to the post media picker, so the next upload starts at once.
       goReplace('/create/post');
 
-      const targets = [shareTo.facebook && 'Facebook', shareTo.threads && 'Threads', shareTo.whatsapp && 'WhatsApp'].filter(Boolean);
+      const targets = [shareTo.whatsapp && 'WhatsApp'].filter(Boolean);
       if (targets.length) {
         await Share.share({ message: `${caption}\n${generatePostLink(id)}` }).catch(() => {});
       }
@@ -385,11 +385,7 @@ export default function CreateCaptionScreen() {
         {/* Share to other apps */}
         <Text style={[styles.section, { color: theme.textMuted }]}>Also share to</Text>
         {(
-          [
-            ['facebook', 'Facebook'],
-            ['threads', 'Threads'],
-            ['whatsapp', 'WhatsApp'],
-          ] as const
+          [['whatsapp', 'WhatsApp']] as const
         ).map(([key, label]) => (
           <View key={key} style={[styles.switchRow, { borderBottomColor: theme.border }]}>
             <Text style={[styles.switchLabel, { color: theme.text }]}>{label}</Text>

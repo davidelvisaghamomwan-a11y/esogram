@@ -2,8 +2,8 @@
  * Connected experiences — /settings/account-center/connected
  *   instaclone://settings/account-center/connected
  *
- * The two cross-post switches and the Meta login switch. They are local
- * preferences; a publish checks them before it shares to another app.
+ * The profile sync switch and the Meta login switch. They are local
+ * preferences.
  */
 import { useState } from 'react';
 import {
@@ -17,35 +17,13 @@ import { Notice, useNotice } from '@/components/profile/ui';
 
 export default function ConnectedExperiencesScreen() {
   const { notice, show } = useNotice();
-  const [sharePosts, setSharePosts] = useState(false);
-  const [shareStories, setShareStories] = useState(false);
   const [syncProfile, setSyncProfile] = useState(true);
   const [metaLogin, setMetaLogin] = useState(false);
 
   return (
     <SettingsScreen title="Connected experiences">
-      <SectionHeader title="Share across apps" />
-      <SettingsGroup footer="These switches only apply when you connect a Facebook account.">
-        <SettingsToggleRow
-          title="Share posts to Facebook"
-          subtitle="Your next post can also appear on Facebook"
-          icon="logo-facebook"
-          value={sharePosts}
-          onChange={(value) => {
-            setSharePosts(value);
-            show(value ? 'Posts can share to Facebook' : 'Post sharing off');
-          }}
-        />
-        <SettingsToggleRow
-          title="Share stories to Facebook"
-          subtitle="Stories can appear on Facebook"
-          icon="images-outline"
-          value={shareStories}
-          onChange={(value) => {
-            setShareStories(value);
-            show(value ? 'Stories can share to Facebook' : 'Story sharing off');
-          }}
-        />
+      <SectionHeader title="Sync across apps" />
+      <SettingsGroup>
         <SettingsToggleRow
           title="Sync profile info"
           subtitle="Keep name and photo in step"
