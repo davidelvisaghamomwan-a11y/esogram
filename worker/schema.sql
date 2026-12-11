@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_key TEXT,
   is_private INTEGER NOT NULL DEFAULT 0,
   phone TEXT,
+  phone_verified INTEGER NOT NULL DEFAULT 0,
+  email_verified INTEGER NOT NULL DEFAULT 0,
   birthday TEXT,
   -- Self-service lifecycle. A account with either timestamp is hidden.
   deactivated_at TEXT,
@@ -96,15 +98,17 @@ CREATE TABLE IF NOT EXISTS stories (
   moderation_status TEXT NOT NULL DEFAULT 'approved'
 );
 
-CREATE TABLE IF NOT EXISTS phone_codes (
-  user_id TEXT PRIMARY KEY,
-  phone TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS verification_codes (
+  user_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  target TEXT NOT NULL,
   code_hash TEXT NOT NULL,
   sent_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   sends INTEGER NOT NULL DEFAULT 1,
-  window_start TEXT NOT NULL
+  window_start TEXT NOT NULL,
+  PRIMARY KEY (user_id, channel)
 );
 
 CREATE TABLE IF NOT EXISTS story_views (

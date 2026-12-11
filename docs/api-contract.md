@@ -537,20 +537,26 @@ known device: the client sends `x-2fa-device: <token>`. Without it the Worker an
 `403 two_factor_required`. Only `/api/auth/two-factor`, `/api/health` and the account
 recovery routes stay open, so a user can always complete the step or appeal.
 
-### Phone verification (SMS)
+### Contact verification (SMS and email)
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/verify/phone/send` | body `{ phone }`; sends one 6-digit code by SMS, valid 10 minutes. Returns `{ sent, phone }`. |
+| POST | `/api/verify/phone/send` | body `{ phone }`; sends one 6-digit code by SMS, valid 10 minutes. Returns `{ sent, target }`. |
 | POST | `/api/verify/phone/check` | body `{ phone, code }`; the right code sets `users.phone_verified = 1`. |
+| POST | `/api/verify/email/send` | body `{ email }`; sends one 6-digit code by email, valid 10 minutes. Returns `{ sent, target }`. |
+| POST | `/api/verify/email/check` | body `{ email, code }`; the right code sets `users.email_verified = 1`. |
 
-Codes are stored as SHA-256 hashes in `phone_codes`, one row per account. A second send
-within 60 seconds answers `429 code_throttled`; five sends an hour is the limit. Five wrong
-codes delete the row. The SMS goes through Twilio (Messages API): set `TWILIO_ACCOUNT_SID`
-and `TWILIO_AUTH_TOKEN` (or `TWILIO_API_KEY` and `TWILIO_API_SECRET`), plus `TWILIO_FROM`
-(an E.164 number or an approved alphanumeric sender) or `TWILIO_MESSAGING_SERVICE_SID`.
-Without them the route answers `503 sms_unconfigured` and the app shows that, never a false
-"code sent". A different number saved later clears `phone_verified`.
+Codes are stored as SHA-256 hashes in `verification_codes`, one row per account and
+channel (`phone`, `email`). A second send within 60 seconds answers `429 code_throttled`;
+five sends an hour is the limit. Five wrong codes delete the row.
+
+SMS goes through Twilio (Messages API): set `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`
+(or `TWILIO_API_KEY` and `TWILIO_API_SECRET`), plus `TWILIO_FROM` (an E.164 number or an
+approved alphanumeric sender) or `TWILIO_MESSAGING_SERVICE_SID`. Email goes through Brevo
+(`POST https://api.brevo.com/v3/smtp/email`): set `BREVO_API_KEY` and `MAIL_FROM`, the
+verified sender address, plus optional `MAIL_FROM_NAME`. Without the matching secrets the
+route answers `503 sms_unconfigured` or `503 email_unconfigured`, and the app shows that,
+never a false "code sent". A different number or address saved later clears its flag.
 
 The secret never leaves the server. The app shows the setup key once, and stores only the
 device token (SecureStore). Spare codes are stored as SHA-256 hashes and each one works

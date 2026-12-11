@@ -85,6 +85,40 @@ export async function checkPhoneCode(phone: string, code: string): Promise<Remot
   }
 }
 
+/** POST /api/verify/email/send — the Worker sends the email and keeps only the hash. */
+export async function sendEmailCode(email: string): Promise<RemoteResult & { email?: string }> {
+  try {
+    const data = await apiRequest<{ target: string }>('/api/verify/email/send', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+    return { ok: true, email: data.target ?? email };
+  } catch (error) {
+    return {
+      ok: false,
+      offline: false,
+      message: error instanceof ApiError ? error.message : 'No connection. Try again.',
+    };
+  }
+}
+
+/** POST /api/verify/email/check — only the right code returns ok. */
+export async function checkEmailCode(email: string, code: string): Promise<RemoteResult> {
+  try {
+    await apiRequest('/api/verify/email/check', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      offline: false,
+      message: error instanceof ApiError ? error.message : 'No connection. Try again.',
+    };
+  }
+}
+
 /** POST /api/settings/password */
 export function changePassword(current: string, next: string): Promise<RemoteResult> {
   return send('/api/settings/password', {

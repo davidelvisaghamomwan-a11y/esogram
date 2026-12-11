@@ -263,18 +263,23 @@ async function ensureSchema(env) {
   await env.DB.prepare('ALTER TABLE users ADD COLUMN birthday TEXT').run().catch(() => {});
   // Set only after the user enters the code we sent by SMS.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS phone_codes (
-      user_id TEXT PRIMARY KEY,
-      phone TEXT NOT NULL,
+    `CREATE TABLE IF NOT EXISTS verification_codes (
+      user_id TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      target TEXT NOT NULL,
       code_hash TEXT NOT NULL,
       sent_at TEXT NOT NULL,
       expires_at TEXT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
       sends INTEGER NOT NULL DEFAULT 1,
-      window_start TEXT NOT NULL
+      window_start TEXT NOT NULL,
+      PRIMARY KEY (user_id, channel)
     )`
   ).run().catch(() => {});
+  // Replaced by verification_codes; the table only held unconfirmed codes.
+  await env.DB.prepare('DROP TABLE IF EXISTS phone_codes').run().catch(() => {});
   // Self-service deactivation and the 30-day deletion window live on the row.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN deactivated_at TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN deletion_requested_at TEXT').run().catch(() => {});
@@ -3673,6 +3678,17 @@ async function saveAccountDetails(request, env) {
     );
     return json({ saved: true, field, value: value || null });
   }
+  if (field === 'email') {
+    const email = body.value ? contactEmail(value) : '';
+    await run(
+      env,
+      'UPDATE users SET email = ?, email_verified = CASE WHEN lower(email) = lower(?) THEN email_verified ELSE 0 END WHERE id = ?',
+      email || null,
+      email || null,
+      user.id
+    );
+    return json({ saved: true, field, value: email || null });
+  }
   if (field === 'birthday') {
     if (value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       throw new HttpError(400, 'invalid_birthday', 'Use the year-month-day format');
@@ -3684,13 +3700,13 @@ async function saveAccountDetails(request, env) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Phone verification (SMS)                                                   */
+/* Contact verification (SMS and email)                                       */
 /* -------------------------------------------------------------------------- */
 
-const PHONE_CODE_TTL_MS = 10 * 60 * 1000;
-const PHONE_CODE_RESEND_MS = 60 * 1000;
-const PHONE_CODE_MAX_TRIES = 5;
-const PHONE_CODE_SENDS_PER_HOUR = 5;
+const CODE_TTL_MS = 10 * 60 * 1000;
+const CODE_RESEND_MS = 60 * 1000;
+const CODE_MAX_TRIES = 5;
+const CODE_SENDS_PER_HOUR = 5;
 
 /** One E.164 number, so `+39 351...` and `0039 351...` compare equal. */
 function e164(value) {
@@ -3702,8 +3718,19 @@ function e164(value) {
   return `+${digits}`;
 }
 
-async function codeHash(userId, code) {
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`${userId}:${code}`));
+function contactEmail(value) {
+  const email = String(value ?? '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 120) {
+    throw new HttpError(400, 'invalid_email', 'Use a valid email address');
+  }
+  return email;
+}
+
+async function codeHash(userId, channel, code) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(`${userId}:${channel}:${code}`)
+  );
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
@@ -3750,75 +3777,149 @@ async function sendSms(env, to, body) {
   }
 }
 
-/** POST /api/verify/phone/send — one code, one SMS. */
-async function sendPhoneCode(request, env) {
-  const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  const phone = e164(body.phone);
+/** Sends one email through Brevo. `MAIL_FROM` must be a verified sender. */
+async function sendEmail(env, to, code) {
+  const key = env.BREVO_API_KEY;
+  const from = env.MAIL_FROM;
+  if (!key || !from) {
+    throw new HttpError(503, 'email_unconfigured', 'Email is not set up yet');
+  }
+  const safeCode = String(code).replace(/\D/g, '');
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      sender: { email: from, name: env.MAIL_FROM_NAME || 'Esogram' },
+      to: [{ email: to }],
+      subject: `Esogram code ${safeCode}`,
+      textContent: `Your Esogram code is ${safeCode}. It expires in 10 minutes. If you did not ask for it, ignore this email.`,
+      htmlContent: `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:24px"><p>Your Esogram code is</p><p style="font-size:32px;letter-spacing:6px;font-weight:700;margin:8px 0">${safeCode}</p><p style="color:#737373">It expires in 10 minutes. If you did not ask for it, ignore this email.</p></div>`,
+    }),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    console.error('email_send_failed', response.status, detail.slice(0, 300));
+    throw new HttpError(502, 'email_failed', 'The email could not be sent. Try again.');
+  }
+}
+
+/** Makes a code, keeps its hash, sends it once and reports the real result. */
+async function issueCode(env, user, channel, target, deliver) {
   const nowMs = Date.now();
-  const previous = await one(env, 'SELECT * FROM phone_codes WHERE user_id = ?', user.id);
-  if (previous && nowMs - Date.parse(previous.sent_at) < PHONE_CODE_RESEND_MS) {
+  const previous = await one(
+    env,
+    'SELECT * FROM verification_codes WHERE user_id = ? AND channel = ?',
+    user.id,
+    channel
+  );
+  if (previous && nowMs - Date.parse(previous.sent_at) < CODE_RESEND_MS) {
     throw new HttpError(429, 'code_throttled', 'Wait a minute before you ask for another code.');
   }
   const windowStart = previous?.window_start ?? '';
   const inWindow = windowStart && nowMs - Date.parse(windowStart) < 60 * 60 * 1000;
   const sends = inWindow ? Number(previous.sends ?? 0) + 1 : 1;
-  if (inWindow && sends > PHONE_CODE_SENDS_PER_HOUR) {
+  if (inWindow && sends > CODE_SENDS_PER_HOUR) {
     throw new HttpError(429, 'code_throttled', 'Too many codes. Try again later.');
   }
-  const bytes = crypto.getRandomValues(new Uint32Array(1));
-  const code = String(bytes[0] % 1_000_000).padStart(6, '0');
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
   const sentAt = new Date(nowMs).toISOString();
   await run(
     env,
-    `INSERT INTO phone_codes (user_id, phone, code_hash, sent_at, expires_at, attempts, sends, window_start)
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET phone = excluded.phone, code_hash = excluded.code_hash,
-       sent_at = excluded.sent_at, expires_at = excluded.expires_at, attempts = 0,
-       sends = excluded.sends, window_start = excluded.window_start`,
+    `INSERT INTO verification_codes (user_id, channel, target, code_hash, sent_at, expires_at, attempts, sends, window_start)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+     ON CONFLICT(user_id, channel) DO UPDATE SET target = excluded.target,
+       code_hash = excluded.code_hash, sent_at = excluded.sent_at, expires_at = excluded.expires_at,
+       attempts = 0, sends = excluded.sends, window_start = excluded.window_start`,
     user.id,
-    phone,
-    await codeHash(user.id, code),
+    channel,
+    target,
+    await codeHash(user.id, channel, code),
     sentAt,
-    new Date(nowMs + PHONE_CODE_TTL_MS).toISOString(),
+    new Date(nowMs + CODE_TTL_MS).toISOString(),
     sends,
     inWindow ? windowStart : sentAt
   );
   try {
-    await sendSms(env, phone, `Esogram code ${code}. It expires in 10 minutes.`);
+    await deliver(code);
   } catch (error) {
-    await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id).catch(() => {});
+    await run(
+      env,
+      'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?',
+      user.id,
+      channel
+    ).catch(() => {});
     throw error;
   }
-  return json({ sent: true, phone });
+  return json({ sent: true, target });
 }
 
-/** POST /api/verify/phone/check — the code turns the number on. */
-async function checkPhoneCode(request, env) {
+/** Only the right, fresh code marks the contact as verified. */
+async function confirmCode(env, user, channel, target, rawCode) {
+  const code = String(rawCode ?? '').replace(/\D/g, '');
+  if (code.length !== 6) throw new HttpError(400, 'invalid_code', 'Enter the 6-digit code.');
+  const row = await one(
+    env,
+    'SELECT * FROM verification_codes WHERE user_id = ? AND channel = ?',
+    user.id,
+    channel
+  );
+  if (!row || row.target !== target) throw new HttpError(400, 'code_missing', 'Ask for a new code.');
+  if (Date.parse(row.expires_at) < Date.now()) {
+    await run(env, 'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
+    throw new HttpError(400, 'code_expired', 'That code has expired. Ask for a new one.');
+  }
+  if (Number(row.attempts) >= CODE_MAX_TRIES) {
+    await run(env, 'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
+    throw new HttpError(429, 'code_locked', 'Too many wrong codes. Ask for a new one.');
+  }
+  if ((await codeHash(user.id, channel, code)) !== row.code_hash) {
+    await run(
+      env,
+      'UPDATE verification_codes SET attempts = attempts + 1 WHERE user_id = ? AND channel = ?',
+      user.id,
+      channel
+    );
+    throw new HttpError(400, 'code_wrong', 'That code is not correct.');
+  }
+  if (channel === 'phone') {
+    await run(env, 'UPDATE users SET phone = ?, phone_verified = 1 WHERE id = ?', target, user.id);
+  } else {
+    await run(env, 'UPDATE users SET email = ?, email_verified = 1 WHERE id = ?', target, user.id);
+  }
+  await run(env, 'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
+  return json({ verified: true, target });
+}
+
+/** POST /api/verify/phone/send */
+async function sendPhoneCode(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const phone = e164(body.phone);
-  const code = String(body.code ?? '').replace(/\D/g, '');
-  if (code.length !== 6) throw new HttpError(400, 'invalid_code', 'Enter the 6-digit code.');
-  const row = await one(env, 'SELECT * FROM phone_codes WHERE user_id = ?', user.id);
-  if (!row || row.phone !== phone) {
-    throw new HttpError(400, 'code_missing', 'Ask for a new code.');
-  }
-  if (Date.parse(row.expires_at) < Date.now()) {
-    await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id);
-    throw new HttpError(400, 'code_expired', 'That code has expired. Ask for a new one.');
-  }
-  if (Number(row.attempts) >= PHONE_CODE_MAX_TRIES) {
-    await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id);
-    throw new HttpError(429, 'code_locked', 'Too many wrong codes. Ask for a new one.');
-  }
-  if ((await codeHash(user.id, code)) !== row.code_hash) {
-    await run(env, 'UPDATE phone_codes SET attempts = attempts + 1 WHERE user_id = ?', user.id);
-    throw new HttpError(400, 'code_wrong', 'That code is not correct.');
-  }
-  await run(env, 'UPDATE users SET phone = ?, phone_verified = 1 WHERE id = ?', phone, user.id);
-  await run(env, 'DELETE FROM phone_codes WHERE user_id = ?', user.id);
-  return json({ verified: true, phone });
+  return issueCode(env, user, 'phone', phone, (code) =>
+    sendSms(env, phone, `Esogram code ${code}. It expires in 10 minutes.`)
+  );
+}
+
+/** POST /api/verify/phone/check */
+async function checkPhoneCode(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  return confirmCode(env, user, 'phone', e164(body.phone), body.code);
+}
+
+/** POST /api/verify/email/send */
+async function sendEmailCode(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const email = contactEmail(body.email);
+  return issueCode(env, user, 'email', email, (code) => sendEmail(env, email, code));
+}
+
+/** POST /api/verify/email/check */
+async function checkEmailCode(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  return confirmCode(env, user, 'email', contactEmail(body.email), body.code);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -6058,6 +6159,8 @@ const ROUTES = [
   ['PATCH', /^\/api\/settings\/account$/, saveAccountDetails],
   ['POST', /^\/api\/verify\/phone\/send$/, sendPhoneCode],
   ['POST', /^\/api\/verify\/phone\/check$/, checkPhoneCode],
+  ['POST', /^\/api\/verify\/email\/send$/, sendEmailCode],
+  ['POST', /^\/api\/verify\/email\/check$/, checkEmailCode],
   ['POST', /^\/api\/settings\/two-factor\/setup$/, setupTwoFactor],
   ['POST', /^\/api\/settings\/two-factor\/backup-codes$/, regenerateBackupCodes],
   ['GET', /^\/api\/settings\/two-factor\/devices$/, listTwoFactorDevices],

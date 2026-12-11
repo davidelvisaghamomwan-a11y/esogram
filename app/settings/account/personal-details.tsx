@@ -4,7 +4,8 @@
  * Deep link: instaclone://settings/account/personal-details
  *
  * These fields are private: only the account owner sees them. Email and phone
- * each have a Verify step (a six-digit code, sent by POST /users/me/verify).
+ * each have a Verify step: the Worker makes a six-digit code and sends it by SMS
+ * (Twilio) or email (Brevo); only the right code sets the tick.
  * The birth date must make the account 13 or older, the Instagram rule, and the
  * screen shows the age it works out.
  *
@@ -20,7 +21,13 @@ import {
   GENDER_OPTIONS,
   MIN_AGE,
 } from '@/lib/mockAccount';
-import { checkPhoneCode, saveAccountField, sendPhoneCode } from '@/lib/settingsApi';
+import {
+  checkEmailCode,
+  checkPhoneCode,
+  saveAccountField,
+  sendEmailCode,
+  sendPhoneCode,
+} from '@/lib/settingsApi';
 import { useAccountStore } from '@/store/accountStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -119,6 +126,19 @@ export default function PersonalDetailsScreen() {
       show('Code sent by SMS');
       return;
     }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(cleanEmail)) {
+      setSendError('Enter a valid email address first.');
+      return;
+    }
+    setSending(true);
+    setSendError('');
+    const result = await sendEmailCode(cleanEmail);
+    setSending(false);
+    if (!result.ok) {
+      setSendError(result.message);
+      return;
+    }
     setCodeSent(true);
     setCode('');
     show('Code sent to your email');
@@ -146,7 +166,16 @@ export default function PersonalDetailsScreen() {
       show('Phone verified');
       return;
     }
+    setSending(true);
+    setSendError('');
+    const result = await checkEmailCode(email.trim().toLowerCase(), code);
+    setSending(false);
+    if (!result.ok) {
+      setSendError(result.message);
+      return;
+    }
     setVerifiedEmail(true);
+    updateActive({ email, verifiedEmail: true });
     setVerifyKind(null);
     setCodeSent(false);
     setCode('');
@@ -234,6 +263,8 @@ export default function PersonalDetailsScreen() {
                 onPress={() => {
                   setVerifyKind('email');
                   setCodeSent(false);
+                  setSendError('');
+                  setCode('');
                 }}
                 accessibilityRole="button"
                 style={[styles.verify, { color: palette.accent }]}>
