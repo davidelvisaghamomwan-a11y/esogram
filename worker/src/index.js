@@ -129,6 +129,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS push_tokens (user_id TEXT NOT NULL, token TEXT NOT NULL, platform TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, token))`,
   `CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, key))`,
+  `CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, device_name TEXT NOT NULL, platform TEXT NOT NULL, client TEXT NOT NULL, system TEXT NOT NULL, ip TEXT, city TEXT, region TEXT, country TEXT, created_at TEXT NOT NULL, last_active_at TEXT NOT NULL, revoked_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_active ON auth_sessions (user_id, revoked_at, last_active_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS login_activity_audit (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, session_id TEXT, action TEXT NOT NULL, ip TEXT, city TEXT, region TEXT, country TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_login_activity_audit_created ON login_activity_audit (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS user_two_factor (user_id TEXT PRIMARY KEY, method TEXT NOT NULL DEFAULT 'authenticator', secret TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, backup_codes TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS two_factor_devices (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS account_data_requests (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued', created_at TEXT NOT NULL)`,
@@ -3856,7 +3860,89 @@ async function decideAccountAppeal(request, env, params) {
   return json({ success: true, decision, user_restored: decision === 'approved' });
 }
 
-async function moderationLoginActivity(request,env){await requireModerator(request,env);return json({available:false,message:'Login IP and device history is not currently collected.',entries:[]});}
+async function hashSessionToken(token) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(token));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function createAuthSession(request, env) {
+  const claims = await requireClaims(request, env);
+  const body = await request.json().catch(() => ({}));
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const id = crypto.randomUUID(), ts = now(), tokenHash = await hashSessionToken(token);
+  const cf = request.cf ?? {};
+  const ip = request.headers.get('CF-Connecting-IP') ?? null;
+  const deviceName = String(body.device_name ?? 'Esogram device').slice(0, 100);
+  const platform = String(body.platform ?? 'unknown').slice(0, 24);
+  const client = String(body.client ?? 'Esogram app').slice(0, 100);
+  const system = String(body.system ?? 'Unknown system').slice(0, 100);
+  await run(env, 'INSERT INTO auth_sessions (id,user_id,token_hash,device_name,platform,client,system,ip,city,region,country,created_at,last_active_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, claims.sub, tokenHash, deviceName, platform, client, system, ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts, ts);
+  await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    crypto.randomUUID(), claims.sub, id, 'login', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
+  return json({ session_token: token, session_id: id, created_at: ts }, 201);
+}
+
+async function listAuthSessions(request, env) {
+  const claims = await requireClaims(request, env);
+  const currentHash = await hashSessionToken(request.headers.get('x-esogram-session') ?? '');
+  const rows = await all(env, 'SELECT id,device_name,platform,client,system,ip,city,region,country,created_at,last_active_at,revoked_at,token_hash FROM auth_sessions WHERE user_id=? ORDER BY revoked_at IS NULL DESC,last_active_at DESC LIMIT 50', claims.sub);
+  return json({ sessions: rows.map((row) => ({
+    id: row.id, name: row.device_name, platform: row.platform, client: row.client, meta: row.system,
+    ip: row.ip ?? 'Unavailable',
+    location: [row.city,row.region,row.country].filter(Boolean).join(', ') || 'Location unavailable',
+    created_at: row.created_at, last_active_at: row.last_active_at,
+    current: row.token_hash === currentHash, revoked: Boolean(row.revoked_at),
+  })) });
+}
+
+async function revokeAuthSession(request, env, params) {
+  const claims = await requireClaims(request, env);
+  const currentHash = await hashSessionToken(request.headers.get('x-esogram-session') ?? '');
+  const target = await one(env, 'SELECT id,token_hash FROM auth_sessions WHERE id=? AND user_id=? AND revoked_at IS NULL', params.id, claims.sub);
+  if (!target) throw new HttpError(404, 'session_not_found', 'This login session was not found or is already signed out');
+  if (target.token_hash === currentHash) throw new HttpError(400, 'cannot_revoke_current', 'Use Log out to end the current session');
+  const ts = now(), cf = request.cf ?? {}, ip = request.headers.get('CF-Connecting-IP') ?? null;
+  await run(env, 'UPDATE auth_sessions SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL', ts, target.id, claims.sub);
+  await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    crypto.randomUUID(), claims.sub, target.id, 'session_revoked', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
+  return json({ success: true, revoked_session_id: target.id });
+}
+
+async function revokeOtherAuthSessions(request, env) {
+  const claims = await requireClaims(request, env);
+  const currentHash = await hashSessionToken(request.headers.get('x-esogram-session') ?? '');
+  const current = await one(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL', claims.sub, currentHash);
+  if (!current) throw new HttpError(401, 'session_revoked', 'This login session is no longer active');
+  const ts = now(), cf = request.cf ?? {}, ip = request.headers.get('CF-Connecting-IP') ?? null;
+  const rows = await all(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND revoked_at IS NULL AND id<>?', claims.sub, current.id);
+  await run(env, 'UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND id<>?', ts, claims.sub, current.id);
+  for (const row of rows) await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    crypto.randomUUID(), claims.sub, row.id, 'session_revoked', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
+  return json({ success: true, revoked_count: rows.length });
+}
+
+async function revokeCurrentAuthSession(request, env) {
+  const claims = await requireClaims(request, env);
+  const hash = await hashSessionToken(request.headers.get('x-esogram-session') ?? '');
+  const row = await one(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL', claims.sub, hash);
+  if (row) {
+    const ts = now(), cf = request.cf ?? {}, ip = request.headers.get('CF-Connecting-IP') ?? null;
+    await run(env, 'UPDATE auth_sessions SET revoked_at=? WHERE id=?', ts, row.id);
+    await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      crypto.randomUUID(), claims.sub, row.id, 'logout', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
+  }
+  return json({ success: true });
+}
+
+async function moderationLoginActivity(request,env) {
+  await requireModerator(request,env);
+  const rows = await all(env, `SELECT a.id,a.user_id,a.session_id,a.action,a.ip,a.city,a.region,a.country,a.created_at,
+    COALESCE(u.username,'Unknown account') AS username, u.email
+    FROM login_activity_audit a LEFT JOIN users u ON (u.firebase_uid=a.user_id OR u.id=a.user_id)
+    ORDER BY a.created_at DESC LIMIT 100`);
+  return json({ available: true, entries: rows });
+}
 
 /* Router                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -6483,6 +6569,11 @@ const ROUTES = [
   ['GET', /^\/api\/moderation\/users$/, moderationUsers],
   ['GET', /^\/api\/moderation\/audit$/, moderationAudit],
   ['POST', /^\/api\/moderation\/users\/(?<id>[^/]+)\/enforcement$/, enforceUser],
+  ['POST', /^\/api\/auth\/sessions$/, createAuthSession],
+  ['DELETE', /^\/api\/auth\/sessions\/current$/, revokeCurrentAuthSession],
+  ['GET', /^\/api\/settings\/sessions$/, listAuthSessions],
+  ['DELETE', /^\/api\/settings\/sessions$/, revokeOtherAuthSessions],
+  ['DELETE', /^\/api\/settings\/sessions\/(?<id>[^/]+)$/, revokeAuthSession],
   ['GET', /^\/api\/moderation\/login-activity$/, moderationLoginActivity],
   ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
   ['GET', /^\/api\/billing\/return$/, checkoutReturn],
@@ -6630,9 +6721,16 @@ export default {
       const recoveryRoute =
         (request.method === 'GET' && url.pathname === '/api/account/status') ||
         (request.method === 'POST' && url.pathname === '/api/account/appeals');
+      const sessionBootstrap = request.method === 'POST' && url.pathname === '/api/auth/sessions';
       if (url.pathname.startsWith('/api/') && !recoveryRoute) {
         const claims = await requestClaims(request, env);
-        if (claims) {
+        if (claims && !sessionBootstrap) {
+          const sessionToken = request.headers.get('x-esogram-session') ?? '';
+          if (!sessionToken) throw new HttpError(401, 'session_required', 'This device needs a secure Esogram session. Sign in again.');
+          const sessionHash = await hashSessionToken(sessionToken);
+          const activeSession = await one(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL', claims.sub, sessionHash);
+          if (!activeSession) throw new HttpError(401, 'session_revoked', 'This device session has been signed out. Sign in again.');
+          await run(env, 'UPDATE auth_sessions SET last_active_at=? WHERE id=?', now(), activeSession.id);
           const user = await userForClaims(claims, env);
           if (user) {
             const restriction = await activeAccountEnforcement(env, user.id);
