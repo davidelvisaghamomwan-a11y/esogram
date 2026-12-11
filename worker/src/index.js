@@ -6736,7 +6736,8 @@ export default {
           if (user) {
             const restriction = await activeAccountEnforcement(env, user.id);
             if (restriction) throw new HttpError(403, 'account_disabled', 'This Esogram account is disabled');
-            await enforceTwoFactor(request, env, claims, user);
+            const isSessionLogout = request.method === 'DELETE' && url.pathname === '/api/auth/sessions/current';
+            if (!isSessionLogout) await enforceTwoFactor(request, env, claims, user);
           }
         }
       }
