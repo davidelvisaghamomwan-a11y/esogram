@@ -215,6 +215,18 @@ async function createWebPoster(media: PickedMedia): Promise<PickedMedia | null> 
  * keeps the local URI and is flagged `mocked` so the UI can say so.
  */
 export async function uploadMedia(media: PickedMedia): Promise<UploadResult> {
+  return uploadMediaAs(media, 'post');
+}
+
+/**
+ * Sends a story photo or video to R2. The Worker stores story objects under
+ * `story/<user id>/`, which `POST /api/stories` checks before publishing.
+ */
+export async function uploadStoryMedia(media: PickedMedia): Promise<UploadResult> {
+  return uploadMediaAs(media, 'story');
+}
+
+async function uploadMediaAs(media: PickedMedia, kind: 'post' | 'story'): Promise<UploadResult> {
   if (!isUploadApiConfigured) {
     return { key: `local/${media.fileName}`, url: media.uri, mocked: true };
   }
@@ -231,7 +243,7 @@ export async function uploadMedia(media: PickedMedia): Promise<UploadResult> {
       type: media.mimeType,
     } as unknown as Blob);
   }
-  form.append('kind', 'post');
+  form.append('kind', kind);
 
   const token = await loadSession();
   const response = await fetch(`${API_BASE}/api/uploads`, {

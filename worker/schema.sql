@@ -103,6 +103,52 @@ CREATE TABLE IF NOT EXISTS story_views (
   PRIMARY KEY (story_id, viewer_id)
 );
 
+
+-- Story canvas fields (added by ensureSchema on old databases).
+-- media_type, poster_key, duration, filter_id, filter_intensity, music_*,
+-- background_color, audience, stickers, text_layers, link_url, caption,
+-- is_highlighted, highlight_id.
+
+CREATE TABLE IF NOT EXISTS story_reactions (
+  id TEXT PRIMARY KEY,
+  story_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  emoji TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_story_reactions_one ON story_reactions (story_id, user_id, emoji);
+
+CREATE TABLE IF NOT EXISTS story_poll_votes (
+  story_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  option_index INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (story_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS story_question_answers (
+  id TEXT PRIMARY KEY,
+  story_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS story_highlights (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  cover_key TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS story_highlight_items (
+  highlight_id TEXT NOT NULL,
+  story_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (highlight_id, story_id)
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,

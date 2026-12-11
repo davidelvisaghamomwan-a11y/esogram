@@ -94,6 +94,12 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS story_views (story_id TEXT NOT NULL, viewer_id TEXT NOT NULL, seen_at TEXT NOT NULL, PRIMARY KEY (story_id, viewer_id))`,
+  `CREATE TABLE IF NOT EXISTS story_reactions (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_story_reactions_one ON story_reactions (story_id, user_id, emoji)`,
+  `CREATE TABLE IF NOT EXISTS story_poll_votes (story_id TEXT NOT NULL, user_id TEXT NOT NULL, option_index INTEGER NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (story_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS story_question_answers (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, answer TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS story_highlights (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, cover_key TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS story_highlight_items (highlight_id TEXT NOT NULL, story_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (highlight_id, story_id))`,
   `CREATE TABLE IF NOT EXISTS notifications (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, actor_id TEXT NOT NULL, type TEXT NOT NULL, post_id TEXT, created_at TEXT NOT NULL, read_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
@@ -198,6 +204,29 @@ async function ensureSchema(env) {
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
   await env.DB.prepare("ALTER TABLE stories ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
+  // Full story canvas: media type, filters, music, stickers, text and audience.
+  for (const sql of [
+    "ALTER TABLE stories ADD COLUMN media_type TEXT NOT NULL DEFAULT 'IMAGE'",
+    'ALTER TABLE stories ADD COLUMN poster_key TEXT',
+    'ALTER TABLE stories ADD COLUMN duration INTEGER NOT NULL DEFAULT 5',
+    'ALTER TABLE stories ADD COLUMN filter_id TEXT',
+    'ALTER TABLE stories ADD COLUMN filter_intensity REAL NOT NULL DEFAULT 1',
+    'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
+    'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE stories ADD COLUMN music_title TEXT',
+    'ALTER TABLE stories ADD COLUMN music_artist TEXT',
+    'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
+    "ALTER TABLE stories ADD COLUMN background_color TEXT NOT NULL DEFAULT '#000000'",
+    "ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'",
+    "ALTER TABLE stories ADD COLUMN stickers TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE stories ADD COLUMN text_layers TEXT NOT NULL DEFAULT '[]'",
+    'ALTER TABLE stories ADD COLUMN link_url TEXT',
+    'ALTER TABLE stories ADD COLUMN caption TEXT',
+    'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
+  ]) {
+    await env.DB.prepare(sql).run().catch(() => {});
+  }
   // Do not swallow this migration error; it must be visible if legacy data
   // already contains case-only duplicates rather than silently weakening it.
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username))').run();
@@ -1784,64 +1813,215 @@ async function suggestions(request, env) {
   return json({ users: users.map((user) => mapUser(request, user)), hashtags });
 }
 
-async function listStories(request, env) {
+function parseStoryList(value) {
+  try {
+    const parsed = JSON.parse(value ?? '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+const STORY_MEDIA_TYPES = new Set(['IMAGE', 'VIDEO', 'TEXT', 'BOOMERANG']);
+const STORY_AUDIENCES = new Set(['EVERYONE', 'CLOSE_FRIENDS', 'HIDE']);
+
+function mapStoryRow(request, row, viewerId, extras = {}) {
+  const mine = viewerId === row.user_id;
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    username: row.username,
+    avatar_url: mediaUrl(request, row.avatar_key),
+    media_type: row.media_type ?? 'IMAGE',
+    media_url: row.media_key ? mediaUrl(request, row.media_key) : null,
+    thumbnail_url: row.poster_key ? mediaUrl(request, row.poster_key) : null,
+    duration: Number(row.duration ?? 5),
+    filter_id: row.filter_id ?? null,
+    filter_intensity: Number(row.filter_intensity ?? 1),
+    music: row.music_track_id
+      ? {
+          trackId: row.music_track_id,
+          startAt: Number(row.music_start_at ?? 0),
+          title: row.music_title ?? null,
+          artist: row.music_artist ?? null,
+          coverUrl: row.music_cover_url ?? null,
+        }
+      : null,
+    background_color: row.background_color ?? '#000000',
+    audience: row.audience ?? 'EVERYONE',
+    stickers: parseStoryList(row.stickers),
+    text_layers: parseStoryList(row.text_layers),
+    link_url: row.link_url ?? null,
+    caption: row.caption ?? null,
+    is_highlighted: Boolean(row.is_highlighted),
+    highlight_id: row.highlight_id ?? null,
+    created_at: row.created_at,
+    expires_at: row.expires_at,
+    seen: Boolean(row.seen),
+    is_mine: mine,
+    reaction_count: Number(row.reaction_count ?? 0),
+    my_reaction: row.my_reaction ?? null,
+    poll_votes: extras.pollVotes ?? [],
+    my_poll_option: extras.myVote ?? null,
+    answers_count: Number(row.answers_count ?? 0),
+    viewer_count: mine ? Number(row.viewer_count ?? 0) : null,
+  };
+}
+
+async function storyFeedRows(request, env) {
   const viewer = await currentUser(request, env);
+  const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
     `SELECT s.*, u.username, u.avatar_key,
-            EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen
+            EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
+            (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id = s.id) AS reaction_count,
+            (SELECT r.emoji FROM story_reactions r WHERE r.story_id = s.id AND r.user_id = ? LIMIT 1) AS my_reaction,
+            (SELECT COUNT(*) FROM story_question_answers q WHERE q.story_id = s.id) AS answers_count,
+            (SELECT COUNT(*) FROM story_views v2 WHERE v2.story_id = s.id) AS viewer_count
        FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.expires_at > ?
+        AND COALESCE(s.moderation_status, 'approved') = 'approved'
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND (s.audience IS NULL OR s.audience != 'HIDE' OR s.user_id = ?)
         AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
           OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
-      ORDER BY s.created_at DESC LIMIT 40`,
-    viewer?.id ?? '',
+      ORDER BY s.created_at DESC LIMIT 60`,
+    viewerId,
+    viewerId,
     now(),
-    viewer?.id ?? '',
-    viewer?.id ?? ''
+    viewerId,
+    viewerId,
+    viewerId
   );
-  return json(
-    rows.map((story) => ({
-      id: story.id,
-      user_id: story.user_id,
-      username: story.username,
-      avatar_url: mediaUrl(request, story.avatar_key),
-      media_url: mediaUrl(request, story.media_key),
-      created_at: story.created_at,
-      expires_at: story.expires_at,
-      seen: Boolean(story.seen),
-      is_mine: viewer?.id === story.user_id,
-    }))
+  if (!rows.length) return { viewerId, stories: [] };
+  const ids = rows.map((row) => row.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const pollRows = await all(
+    env,
+    `SELECT story_id, option_index, COUNT(*) AS total FROM story_poll_votes
+      WHERE story_id IN (${placeholders}) GROUP BY story_id, option_index`,
+    ...ids
   );
+  const myVoteRows = viewerId
+    ? await all(
+        env,
+        `SELECT story_id, option_index FROM story_poll_votes WHERE user_id = ? AND story_id IN (${placeholders})`,
+        viewerId,
+        ...ids
+      )
+    : [];
+  const votesBy = {};
+  for (const row of pollRows) {
+    votesBy[row.story_id] = votesBy[row.story_id] ?? [];
+    votesBy[row.story_id].push({ option: Number(row.option_index), total: Number(row.total) });
+  }
+  const myVote = {};
+  for (const row of myVoteRows) myVote[row.story_id] = Number(row.option_index);
+  return {
+    viewerId,
+    stories: rows.map((row) =>
+      mapStoryRow(request, row, viewerId, { pollVotes: votesBy[row.id] ?? [], myVote: myVote[row.id] })
+    ),
+  };
+}
+
+async function listStories(request, env) {
+  const { stories } = await storyFeedRows(request, env);
+  return json(stories);
+}
+
+async function storyFeed(request, env) {
+  const { stories } = await storyFeedRows(request, env);
+  const byUsername = {};
+  for (const story of stories) {
+    byUsername[story.username] = byUsername[story.username] ?? [];
+    byUsername[story.username].push(story);
+  }
+  return json({ stories, by_username: byUsername });
 }
 
 async function createStory(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const mediaKey = String(body.media_key ?? '');
-  if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload media first');
-  if (!mediaKey.startsWith(`story/${user.id}/`) || !(await env.FILES.head(mediaKey))) {
-    throw new HttpError(400, 'invalid_media', 'Upload your story media before publishing');
+  const mediaType = String(body.media_type ?? body.mediaType ?? 'IMAGE').toUpperCase();
+  if (!STORY_MEDIA_TYPES.has(mediaType)) throw new HttpError(400, 'invalid_media_type', 'Choose a valid story type');
+  const mediaKey = String(body.media_key ?? '').trim();
+  const stickers = Array.isArray(body.stickers) ? body.stickers : [];
+  const textLayers = Array.isArray(body.text_layers) ? body.text_layers : Array.isArray(body.texts) ? body.texts : [];
+  const caption = String(body.caption ?? body.text ?? '').slice(0, 500) || null;
+  if (mediaType !== 'TEXT') {
+    if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload media first');
+    if (!mediaKey.startsWith(`story/${user.id}/`) || !(await env.FILES.head(mediaKey))) {
+      throw new HttpError(400, 'invalid_media', 'Upload your story media before publishing');
+    }
+  } else if (!caption && !stickers.length && !textLayers.length) {
+    throw new HttpError(400, 'empty_story', 'Add text or a sticker to the story');
   }
+  const audience = String(body.audience ?? 'EVERYONE').toUpperCase();
+  if (!STORY_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
   const id = crypto.randomUUID();
   const createdAt = now();
-  const object = await env.FILES.get(mediaKey);
-  const mimeType = object?.httpMetadata?.contentType || 'image/jpeg';
-  const moderation = await inspectR2Media(env, mediaKey, mimeType);
-  const moderationStatus = moderation.decision === 'review' ? 'review' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
+  let moderationStatus = 'approved';
+  let moderation = null;
+  if (mediaKey) {
+    const object = await env.FILES.get(mediaKey);
+    const mimeType = object?.httpMetadata?.contentType || 'image/jpeg';
+    moderation = await inspectR2Media(env, mediaKey, mimeType);
+    moderationStatus = moderation.decision === 'review' ? 'review' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
+  }
+  const music = body.music && typeof body.music === 'object' ? body.music : {};
+  const posterKey = String(body.poster_key ?? body.posterKey ?? '').trim() || null;
+  const link = String(body.link_url ?? body.linkUrl ?? '').trim().slice(0, 500) || null;
   await run(
     env,
-    'INSERT INTO stories (id, user_id, media_key, created_at, expires_at, moderation_status) VALUES (?,?,?,?,?,?)',
+    `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
+       music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
+       stickers, text_layers, link_url, caption, created_at, expires_at, moderation_status)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id,
     user.id,
     mediaKey,
+    mediaType,
+    posterKey,
+    Math.max(1, Math.min(15, Number(body.duration ?? 5) || 5)),
+    String(body.filter_id ?? body.filterId ?? '').slice(0, 40) || null,
+    Number(body.filter_intensity ?? body.filterIntensity ?? 1) || 1,
+    String(music.trackId ?? music.track_id ?? '').slice(0, 120) || null,
+    Number(music.startAt ?? music.start_at ?? 0) || 0,
+    String(music.title ?? '').slice(0, 120) || null,
+    String(music.artist ?? '').slice(0, 120) || null,
+    String(music.coverUrl ?? music.cover_url ?? '').slice(0, 500) || null,
+    String(body.background_color ?? body.background ?? '#000000').slice(0, 20),
+    audience,
+    JSON.stringify(stickers).slice(0, 20000),
+    JSON.stringify(textLayers).slice(0, 20000),
+    link,
+    caption,
     createdAt,
     new Date(Date.now() + 86_400_000).toISOString(),
     moderationStatus
   );
-  const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'story', contentId: id, mediaKey, previewKey: mediaKey, mediaType: mimeType.startsWith('video/') ? 'video' : 'image', result: moderation });
-  if (moderationStatus !== 'approved') return json({ id, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
-  return json({ id, media_key: mediaKey, created_at: createdAt }, 201);
+  let moderationId = null;
+  if (moderation) {
+    moderationId = await saveAiModerationItem(env, {
+      userId: user.id,
+      contentType: 'story',
+      contentId: id,
+      mediaKey,
+      previewKey: mediaKey,
+      mediaType: String(mediaKey).endsWith('.mp4') ? 'video' : 'image',
+      result: moderation,
+    });
+  }
+  if (moderationStatus !== 'approved') {
+    return json(
+      { id, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } },
+      202
+    );
+  }
+  const row = await one(env, 'SELECT * FROM stories WHERE id = ?', id);
+  return json({ id, story: mapStoryRow(request, { ...row, username: user.username, avatar_key: user.avatar_key }, user.id) }, 201);
 }
 
 async function deleteStory(request, env, params) {
@@ -1863,6 +2043,259 @@ async function markStorySeen(request, env, params) {
     now()
   );
   return json({ seen: true });
+}
+
+async function storiesByUser(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const user = await userByUsername(env, params.username);
+  if (!user) throw new HttpError(404, 'not_found', 'No such profile');
+  const viewerId = viewer?.id ?? '';
+  const rows = await all(
+    env,
+    `SELECT s.*, u.username, u.avatar_key,
+            EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
+            (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id = s.id) AS reaction_count,
+            (SELECT r.emoji FROM story_reactions r WHERE r.story_id = s.id AND r.user_id = ? LIMIT 1) AS my_reaction,
+            (SELECT COUNT(*) FROM story_question_answers q WHERE q.story_id = s.id) AS answers_count,
+            (SELECT COUNT(*) FROM story_views v2 WHERE v2.story_id = s.id) AS viewer_count
+       FROM stories s JOIN users u ON u.id = s.user_id
+      WHERE s.user_id = ? AND s.expires_at > ?
+        AND COALESCE(s.moderation_status, 'approved') = 'approved'
+      ORDER BY s.created_at ASC LIMIT 60`,
+    viewerId,
+    viewerId,
+    user.id,
+    now()
+  );
+  return json(rows.map((row) => mapStoryRow(request, row, viewerId)));
+}
+
+/** Owner only: who watched this story, newest first. */
+async function storyViewers(request, env, params) {
+  const user = await requireUser(request, env);
+  const story = await one(env, 'SELECT user_id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the owner can see viewers');
+  const rows = await all(
+    env,
+    `SELECT u.id, u.username, u.display_name, u.avatar_key, v.seen_at
+       FROM story_views v JOIN users u ON u.id = v.viewer_id
+      WHERE v.story_id = ? ORDER BY v.seen_at DESC LIMIT 200`,
+    params.id
+  );
+  return json(
+    rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      display_name: row.display_name ?? row.username,
+      avatar_url: mediaUrl(request, row.avatar_key),
+      seen_at: row.seen_at,
+      is_close_friend: false,
+    }))
+  );
+}
+
+async function reactStory(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const story = await one(env, 'SELECT id, user_id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  const emoji = String(body.emoji ?? '❤️').slice(0, 8);
+  if (body.liked === false) {
+    await run(env, 'DELETE FROM story_reactions WHERE story_id = ? AND user_id = ?', params.id, user.id);
+  } else {
+    await run(
+      env,
+      'INSERT OR IGNORE INTO story_reactions (id, story_id, user_id, emoji, created_at) VALUES (?,?,?,?,?)',
+      crypto.randomUUID(),
+      params.id,
+      user.id,
+      emoji,
+      now()
+    );
+  }
+  const total = await one(env, 'SELECT COUNT(*) AS total FROM story_reactions WHERE story_id = ?', params.id);
+  return json({ ok: true, reaction_count: Number(total?.total ?? 0) });
+}
+
+async function storyReply(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim().slice(0, 1000);
+  if (!text) throw new HttpError(400, 'empty_reply', 'Write a reply first');
+  const story = await one(env, 'SELECT id, user_id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  if (story.user_id === user.id) throw new HttpError(400, 'own_story', 'Reply to someone else');
+  let thread = await one(
+    env,
+    `SELECT t.id FROM threads t
+       JOIN thread_members a ON a.thread_id = t.id AND a.user_id = ?
+       JOIN thread_members b ON b.thread_id = t.id AND b.user_id = ? LIMIT 1`,
+    user.id,
+    story.user_id
+  );
+  if (!thread) {
+    const threadId = crypto.randomUUID();
+    await run(env, 'INSERT INTO threads (id, created_at) VALUES (?,?)', threadId, now());
+    await run(env, 'INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)', threadId, user.id);
+    await run(env, 'INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)', threadId, story.user_id);
+    thread = { id: threadId };
+  }
+  await run(
+    env,
+    'INSERT INTO messages (id, thread_id, sender_id, body, created_at) VALUES (?,?,?,?,?)',
+    crypto.randomUUID(),
+    thread.id,
+    user.id,
+    text,
+    now()
+  );
+  return json({ ok: true, thread_id: thread.id });
+}
+
+async function storyPollVote(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const story = await one(env, 'SELECT id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  const option = Number(body.optionIndex ?? body.option_index ?? body.optionId ?? body.option_id);
+  if (!Number.isInteger(option) || option < 0 || option > 1) {
+    throw new HttpError(400, 'invalid_option', 'Choose one of the two answers');
+  }
+  await run(
+    env,
+    'INSERT INTO story_poll_votes (story_id, user_id, option_index, created_at) VALUES (?,?,?,?) ON CONFLICT(story_id, user_id) DO UPDATE SET option_index = excluded.option_index, created_at = excluded.created_at',
+    params.id,
+    user.id,
+    option,
+    now()
+  );
+  const rows = await all(
+    env,
+    'SELECT option_index, COUNT(*) AS total FROM story_poll_votes WHERE story_id = ? GROUP BY option_index',
+    params.id
+  );
+  return json({
+    ok: true,
+    my_option: option,
+    votes: rows.map((row) => ({ option: Number(row.option_index), total: Number(row.total) })),
+  });
+}
+
+/** Quiz and slider reuse the poll row; the sticker checks the answer itself. */
+async function storyQuiz(request, env, params) {
+  return storyPollVote(request, env, params);
+}
+
+async function storyQuestionAnswer(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? body.answer ?? '').trim().slice(0, 500);
+  if (!text) throw new HttpError(400, 'empty_answer', 'Write an answer first');
+  const story = await one(env, 'SELECT id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  await run(
+    env,
+    'INSERT INTO story_question_answers (id, story_id, user_id, answer, created_at) VALUES (?,?,?,?,?)',
+    crypto.randomUUID(),
+    params.id,
+    user.id,
+    text,
+    now()
+  );
+  return json({ ok: true });
+}
+
+async function storySlider(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const value = Math.max(0, Math.min(100, Number(body.value ?? 50) || 0));
+  const story = await one(env, 'SELECT id FROM stories WHERE id = ?', params.id);
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  await run(
+    env,
+    'INSERT INTO story_question_answers (id, story_id, user_id, answer, created_at) VALUES (?,?,?,?,?)',
+    crypto.randomUUID(),
+    params.id,
+    user.id,
+    `slider:${value}`,
+    now()
+  );
+  return json({ ok: true, value });
+}
+
+async function createHighlight(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const title = String(body.title ?? '').trim().slice(0, 60);
+  if (!title) throw new HttpError(400, 'missing_title', 'Give the highlight a name');
+  const storyIds = Array.isArray(body.storyIds ?? body.story_ids)
+    ? (body.storyIds ?? body.story_ids).map(String).slice(0, 50)
+    : [];
+  if (!storyIds.length) throw new HttpError(400, 'missing_stories', 'Pick at least one story');
+  const placeholders = storyIds.map(() => '?').join(',');
+  const owned = await all(
+    env,
+    `SELECT id, media_key FROM stories WHERE user_id = ? AND id IN (${placeholders})`,
+    user.id,
+    ...storyIds
+  );
+  if (!owned.length) throw new HttpError(400, 'invalid_stories', 'Those stories are not yours');
+  const id = crypto.randomUUID();
+  const coverKey = String(body.coverKey ?? owned[0].media_key ?? '') || null;
+  await run(
+    env,
+    'INSERT INTO story_highlights (id, user_id, title, cover_key, created_at) VALUES (?,?,?,?,?)',
+    id,
+    user.id,
+    title,
+    coverKey,
+    now()
+  );
+  for (const story of owned) {
+    await run(
+      env,
+      'INSERT OR IGNORE INTO story_highlight_items (highlight_id, story_id, created_at) VALUES (?,?,?)',
+      id,
+      story.id,
+      now()
+    );
+  }
+  await run(
+    env,
+    `UPDATE stories SET is_highlighted = 1, highlight_id = COALESCE(highlight_id, ?) WHERE user_id = ? AND id IN (${placeholders})`,
+    id,
+    user.id,
+    ...storyIds
+  );
+  return json({ id, title, story_ids: owned.map((story) => story.id) }, 201);
+}
+
+async function listHighlights(request, env, params) {
+  const user = await userByUsername(env, params.userId);
+  if (!user) throw new HttpError(404, 'not_found', 'No such profile');
+  const rows = await all(
+    env,
+    'SELECT * FROM story_highlights WHERE user_id = ? ORDER BY created_at DESC LIMIT 50',
+    user.id
+  );
+  const highlights = [];
+  for (const row of rows) {
+    const items = await all(
+      env,
+      'SELECT story_id FROM story_highlight_items WHERE highlight_id = ?',
+      row.id
+    );
+    highlights.push({
+      id: row.id,
+      title: row.title,
+      cover_url: mediaUrl(request, row.cover_key),
+      cover_key: row.cover_key ?? null,
+      created_at: row.created_at,
+      story_ids: items.map((item) => item.story_id),
+    });
+  }
+  return json({ highlights });
 }
 
 async function notifications(request, env) {
@@ -4533,6 +4966,21 @@ const ROUTES = [
   ['POST', /^\/api\/stories$/, createStory],
   ['DELETE', /^\/api\/stories\/(?<id>[^/]+)$/, deleteStory],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/seen$/, markStorySeen],
+  ['GET', /^\/api\/stories\/feed$/, storyFeed],
+  ['GET', /^\/api\/stories\/(?<id>[^/]+)\/viewers$/, storyViewers],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/view$/, markStorySeen],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/react$/, reactStory],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/like$/, reactStory],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/reply$/, storyReply],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/poll\/vote$/, storyPollVote],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/quiz$/, storyQuiz],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/question$/, storyQuestionAnswer],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/question\/answer$/, storyQuestionAnswer],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/slider$/, storySlider],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/sticker$/, (r, e) => json({ ok: true })],
+  ['POST', /^\/api\/highlights$/, createHighlight],
+  ['GET', /^\/api\/highlights\/(?<userId>[^/]+)$/, listHighlights],
+  ['GET', /^\/api\/stories\/(?<username>[^/]+)$/, storiesByUser],
   ['GET', /^\/api\/notifications$/, notifications],
   ['GET', /^\/api\/reels$/, listReels],
   ['GET', /^\/api\/reels\/(?<id>[^/]+)\/comments$/, listComments],

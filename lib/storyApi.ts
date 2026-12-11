@@ -37,9 +37,33 @@ export async function fetchUserStories(username: string): Promise<Story[] | null
   }
 }
 
-/** POST /api/stories */
-export function createStory(story: Story): Promise<boolean> {
-  return send('/api/stories', { method: 'POST', body: JSON.stringify(story) });
+/** The body of POST /api/stories: the canvas, not just the file. */
+export type StoryPayload = {
+  media_type: 'IMAGE' | 'VIDEO' | 'TEXT' | 'BOOMERANG';
+  media_key?: string;
+  poster_key?: string;
+  duration?: number;
+  filter_id?: string | null;
+  filter_intensity?: number;
+  music?: unknown;
+  background_color?: string;
+  audience?: 'EVERYONE' | 'CLOSE_FRIENDS' | 'HIDE';
+  stickers?: unknown[];
+  text_layers?: unknown[];
+  link_url?: string | null;
+  caption?: string | null;
+};
+
+/** POST /api/stories — answers the stored story, or null when it failed. */
+export async function createStory(payload: StoryPayload): Promise<{ id: string } | null> {
+  try {
+    return await apiRequest<{ id: string }>('/api/stories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }, 60000);
+  } catch {
+    return null;
+  }
 }
 
 /** DELETE /api/stories/:id */

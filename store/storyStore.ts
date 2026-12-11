@@ -25,6 +25,7 @@ import {
   type StoryViewer,
 } from '@/lib/storyData';
 import { STORY_DURATION } from '@/lib/storyTheme';
+import { uploadStoryMedia } from '@/lib/uploads';
 import {
   answerQuestion,
   answerQuiz,
@@ -106,6 +107,55 @@ export type StoryState = {
   findStory: (idOrUsername: string) => Story | null;
   storyById: (id: string) => Story | null;
 };
+
+function storyMediaType(kind: Story['kind']): 'IMAGE' | 'VIDEO' | 'TEXT' | 'BOOMERANG' {
+  if (kind === 'video') return 'VIDEO';
+  if (kind === 'boomerang') return 'BOOMERANG';
+  if (kind === 'text') return 'TEXT';
+  return 'IMAGE';
+}
+
+function storyAudience(audience: Story['audience'] | undefined): 'EVERYONE' | 'CLOSE_FRIENDS' {
+  return audience === 'close_friends' ? 'CLOSE_FRIENDS' : 'EVERYONE';
+}
+
+/** Uploads the local file first, then posts the full canvas to the Worker. */
+async function publishStory(story: Story): Promise<void> {
+  const source = story.image ?? (typeof story.video === 'string' ? story.video : undefined);
+  let mediaKey: string | undefined;
+  if (source && !/^https?:/.test(source)) {
+    const isVideo = story.kind === 'video' || story.kind === 'boomerang';
+    const extension = source.split('.').pop()?.toLowerCase() ?? (isVideo ? 'mp4' : 'jpg');
+    try {
+      const uploaded = await uploadStoryMedia({
+        uri: source,
+        kind: isVideo ? 'video' : 'image',
+        fileName: `story-${story.id}.${extension}`,
+        mimeType: isVideo ? 'video/mp4' : 'image/jpeg',
+        width: 1080,
+        height: 1920,
+        fileSize: null,
+        durationMs: story.durationMs ?? null,
+      });
+      if (!uploaded.mocked) mediaKey = uploaded.key;
+    } catch {
+      return;
+    }
+  }
+  if (!mediaKey && story.kind !== 'text') return;
+  await createStoryRemote({
+    media_type: storyMediaType(story.kind),
+    media_key: mediaKey,
+    duration: Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
+    filter_id: story.filter ?? null,
+    background_color: story.background ?? '#000000',
+    audience: storyAudience(story.audience),
+    stickers: story.stickers ?? [],
+    text_layers: story.texts ?? [],
+    caption: story.caption ?? story.text ?? null,
+    music: story.music ?? null,
+  });
+}
 
 function mergeStories(created: Story[], deletedIds: string[]): Record<string, Story[]> {
   const merged = seedStories();
@@ -246,7 +296,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       return { stories, archived: collectArchived(stories) };
     });
     persist(get());
-    void createStoryRemote(story).catch(() => {});
+    void publishStory(story);
     return id;
   },
 

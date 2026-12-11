@@ -896,3 +896,42 @@ either approves or declines it. Declining sends no notification.
 now answers `has_requested` next to `is_private` and `is_following`.
 `lib/privateApi.ts` and `lib/followApi.ts` call these paths; both keep the
 device state when the route or the network is missing.
+
+## Stories (built)
+
+The Story is a full canvas stored in D1, not only a file: media type, filter,
+music, stickers, text layers, link, audience and expiry travel together. Media
+is uploaded first with `POST /api/uploads` and `kind=story`, so the key starts
+with `story/<user id>/`.
+
+| Method | Path | Body | Answer |
+| --- | --- | --- | --- |
+| GET | `/api/stories` | — | Array of story rows |
+| GET | `/api/stories/feed` | — | `{ stories, by_username }` |
+| GET | `/api/stories/:username` | — | That person's live stories |
+| POST | `/api/stories` | full canvas (below) | `{ id, story }`, `201`; `202` when moderation holds it |
+| DELETE | `/api/stories/:id` | — | `{ deleted: true }`, owner only |
+| POST | `/api/stories/:id/seen` or `/view` | — | `{ seen: true }` |
+| GET | `/api/stories/:id/viewers` | — | `[{ id, username, avatar_url, seen_at }]`, owner only, else `403` |
+| POST | `/api/stories/:id/react` or `/like` | `{ emoji, liked? }` | `{ reaction_count }` |
+| POST | `/api/stories/:id/reply` | `{ text }` | `{ thread_id }`; reply becomes a DM |
+| POST | `/api/stories/:id/poll/vote` | `{ optionIndex: 0\|1 }` | `{ my_option, votes }` |
+| POST | `/api/stories/:id/quiz` | same as poll | same as poll |
+| POST | `/api/stories/:id/question` | `{ text }` | `{ ok: true }` |
+| POST | `/api/stories/:id/slider` | `{ value: 0-100 }` | `{ ok: true }` |
+| POST | `/api/stories/:id/sticker` | — | `{ ok: true }` |
+| POST | `/api/highlights` | `{ title, storyIds }` | `{ id, story_ids }`, `201` |
+| GET | `/api/highlights/:username` | — | `{ highlights: [...] }` |
+
+POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
+for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,
+startAt, title, artist, coverUrl), `background_color`, `audience`
+(EVERYONE/CLOSE_FRIENDS/HIDE), `stickers`, `text_layers`, `link_url`, `caption`.
+
+Rows also live in `story_reactions`, `story_poll_votes`,
+`story_question_answers`, `story_highlights` and `story_highlight_items`.
+
+Known gaps: the feed is not loaded into the tray yet (the tray reads the device
+copy), the viewer list screen still reads the device store, `CLOSE_FRIENDS` is
+stored but not enforced (there is no server-side close-friends table), and the
+`socket` events are not present — the Worker is HTTP only.
