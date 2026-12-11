@@ -24,7 +24,7 @@ import {
 import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
-import { useProfileStore } from '@/store/profileStore';
+import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -96,7 +96,7 @@ const Home = () => {
     () => new Set(mutedAccounts.filter((row) => row.muteStory).map((row) => row.username)),
     [mutedAccounts]
   );
-  // The logo chevron opens the feed menu: Following or Favorites.
+  // The logo chevron opens the feed menu: For You, Following, Followers or Favorites.
   const feedView = useFeedViewStore((state) => state.view);
   const favoriteAccounts = useFeedViewStore((state) => state.favorites);
   const setFeedView = useFeedViewStore((state) => state.setView);
@@ -435,41 +435,65 @@ const Home = () => {
   );
 
   const followingList = useMemo(() => following[me] ?? [], [following, me]);
+  // Everyone who follows me: the Followers view shows only their posts.
+  const followerList = useMemo(
+    () => followersOf({ users, following }, me),
+    [users, following, me]
+  );
   // The dropdown decides which posts reach the list; blocked, muted and gone
   // accounts are filtered out first, as before.
-  const feedPosts = useMemo(
-    () =>
-      posts.filter((post) => {
-        if (blockedUsers.includes(post.username)) return false;
-        if (mutedPosts.has(post.username)) return false;
-        if (goneAccounts[post.username]) return false;
-        if (publicStatuses[post.username]?.status === 'suspended') return false;
-        if (feedView === 'following') {
-          return post.username === me || followingList.includes(post.username);
-        }
-        if (feedView === 'favorites') return favoriteAccounts.includes(post.username);
-        return true;
-      }),
-    [
-      posts,
-      blockedUsers,
-      mutedPosts,
-      goneAccounts,
-      publicStatuses,
-      feedView,
-      followingList,
-      favoriteAccounts,
-      me,
-    ]
-  );
+  const feedPosts = useMemo(() => {
+    const shown = posts.filter((post) => {
+      if (blockedUsers.includes(post.username)) return false;
+      if (mutedPosts.has(post.username)) return false;
+      if (goneAccounts[post.username]) return false;
+      if (publicStatuses[post.username]?.status === 'suspended') return false;
+      if (feedView === 'following') {
+        return post.username === me || followingList.includes(post.username);
+      }
+      if (feedView === 'followers') return followerList.includes(post.username);
+      if (feedView === 'favorites') return favoriteAccounts.includes(post.username);
+      return true;
+    });
+    if (feedView !== 'forYou') return shown;
+    // For You mixes the people you follow, the people who follow you and the
+    // other accounts in a new order on each load.
+    const mixed = [...shown];
+    for (let i = mixed.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [mixed[i], mixed[j]] = [mixed[j], mixed[i]];
+    }
+    return mixed;
+  }, [
+    posts,
+    blockedUsers,
+    mutedPosts,
+    goneAccounts,
+    publicStatuses,
+    feedView,
+    followingList,
+    followerList,
+    favoriteAccounts,
+    me,
+  ]);
+  const viewName =
+    feedView === 'following'
+      ? 'Following'
+      : feedView === 'followers'
+        ? 'Followers'
+        : feedView === 'favorites'
+          ? 'Favorites'
+          : 'For You';
   const emptyText =
     feedView === 'following'
       ? 'No posts from the accounts you follow yet.'
-      : feedView === 'favorites'
-        ? favoriteAccounts.length
-          ? 'No posts from your favorite accounts yet.'
-          : 'No favorite accounts yet. Open a post, tap the three dots and choose Add to favorites.'
-        : t.home.noPosts;
+      : feedView === 'followers'
+        ? 'No posts from your followers yet.'
+        : feedView === 'favorites'
+          ? favoriteAccounts.length
+            ? 'No posts from your favorite accounts yet.'
+            : 'No favorite accounts yet. Open a post, tap the three dots and choose Add to favorites.'
+          : t.home.noPosts;
 
   if (!fontsLoaded && !fontError) {
     return null;
@@ -488,7 +512,7 @@ const Home = () => {
           onPress={() => setFeedMenuOpen(true)}
           style={styles.brandRow}
           accessibilityRole="button"
-          accessibilityLabel="Choose the feed: Following or Favorites">
+          accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
           <EsogramLogo
             tone={theme.isDark ? 'light' : 'dark'}
             markWidth={48}
@@ -544,16 +568,14 @@ const Home = () => {
         </Text>
       ) : null}
 
-      {feedView !== 'all' ? (
+      {feedView !== 'forYou' ? (
         <View style={[styles.viewBar, { borderBottomColor: theme.border }]}>
-          <Text style={[styles.viewName, { color: theme.text }]}>
-            {feedView === 'following' ? 'Following' : 'Favorites'}
-          </Text>
+          <Text style={[styles.viewName, { color: theme.text }]}>{viewName}</Text>
           <Pressable
-            onPress={() => setFeedView('all')}
+            onPress={() => setFeedView('forYou')}
             accessibilityRole="button"
-            accessibilityLabel="Show all posts">
-            <Text style={[styles.viewAll, { color: theme.accent }]}>Show all</Text>
+            accessibilityLabel="Show For You posts">
+            <Text style={[styles.viewAll, { color: theme.accent }]}>Show For You</Text>
           </Pressable>
         </View>
       ) : null}
@@ -686,7 +708,9 @@ const Home = () => {
               { backgroundColor: theme.background, borderColor: theme.border },
             ]}>
             {[
+              { key: 'forYou', title: 'For You', body: 'Posts from people you follow, your followers and suggestions' },
               { key: 'following', title: 'Following', body: 'Posts from the accounts you follow' },
+              { key: 'followers', title: 'Followers', body: 'Posts from the accounts that follow you' },
               { key: 'favorites', title: 'Favorites', body: 'Posts from your favorite accounts' },
             ].map((option) => {
               const active = feedView === option.key;
@@ -710,17 +734,6 @@ const Home = () => {
                 </Pressable>
               );
             })}
-            {feedView !== 'all' ? (
-              <Pressable
-                onPress={() => {
-                  setFeedView('all');
-                  setFeedMenuOpen(false);
-                }}
-                style={styles.menuRow}
-                accessibilityRole="button">
-                <Text style={[styles.menuTitle, { color: theme.text }]}>All posts</Text>
-              </Pressable>
-            ) : null}
           </View>
         </Pressable>
       </Modal>

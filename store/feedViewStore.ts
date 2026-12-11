@@ -2,13 +2,16 @@
  * Which feed the Home dropdown shows, and the accounts in Favorites.
  *
  * The Worker has no favorites route, so both live on the device and survive a
- * restart. `view` is the choice the dropdown makes: every post, the accounts
- * you follow, or your favorite accounts only.
+ * restart. `view` is the choice the dropdown makes:
+ *   forYou    - everyone, mixed at random (the default)
+ *   following - only the accounts you follow
+ *   followers - only the accounts that follow you
+ *   favorites - only your favorite accounts
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
-export type FeedView = 'all' | 'following' | 'favorites';
+export type FeedView = 'forYou' | 'following' | 'followers' | 'favorites';
 
 type FeedViewState = {
   view: FeedView;
@@ -21,6 +24,8 @@ type FeedViewState = {
 
 const STORAGE_KEY = 'esogram.feedview.v1';
 
+const VIEWS: FeedView[] = ['forYou', 'following', 'followers', 'favorites'];
+
 function save(view: FeedView, favorites: string[]) {
   AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ view, favorites })).catch(() => {
     // The in-memory choice still holds for this session.
@@ -28,25 +33,27 @@ function save(view: FeedView, favorites: string[]) {
 }
 
 export const useFeedViewStore = create<FeedViewState>((set, get) => ({
-  view: 'all',
+  view: 'forYou',
   favorites: [],
   ready: false,
 
   hydrate: async () => {
     if (get().ready) return;
-    let view: FeedView = 'all';
+    let view: FeedView = 'forYou';
     let favorites: string[] = [];
     try {
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as { view?: string; favorites?: unknown };
-        if (saved.view === 'following' || saved.view === 'favorites') view = saved.view;
+        // 'all' was the old name for the mixed feed.
+        if (saved.view === 'all') view = 'forYou';
+        else if (VIEWS.includes(saved.view as FeedView)) view = saved.view as FeedView;
         if (Array.isArray(saved.favorites)) {
           favorites = saved.favorites.filter((item): item is string => typeof item === 'string');
         }
       }
     } catch {
-      // A bad record starts from all posts and no favorites.
+      // A bad record starts from the mixed feed and no favorites.
     }
     set({ view, favorites, ready: true });
   },
