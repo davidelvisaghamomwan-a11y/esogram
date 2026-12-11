@@ -31,11 +31,13 @@ import {
   answerQuiz,
   createStory as createStoryRemote,
   deleteStoryRemote,
+  fetchStoryFeed,
   likeStoryRemote,
   markStorySeen,
   replyToStory,
   slideEmoji,
   votePoll,
+  type StoryFeedRow,
 } from '@/lib/storyApi';
 
 const STORAGE_KEY = 'instaclone.stories.v1';
@@ -89,6 +91,8 @@ export type StoryState = {
   status: 'idle' | 'ready';
 
   hydrate: () => Promise<void>;
+  /** GET /api/stories/feed. Keeps the device rows when the call fails. */
+  syncFromServer: () => Promise<boolean>;
   addStory: (input: NewStoryInput) => string;
   deleteStory: (id: string) => void;
   archiveStory: (id: string) => void;
@@ -119,6 +123,47 @@ function storyAudience(audience: Story['audience'] | undefined): 'EVERYONE' | 'C
   return audience === 'close_friends' ? 'CLOSE_FRIENDS' : 'EVERYONE';
 }
 
+/** A Worker feed row as the viewer and the tray read it. */
+function storyFromRow(row: StoryFeedRow): Story {
+  const kind: Story['kind'] =
+    row.media_type === 'VIDEO'
+      ? 'video'
+      : row.media_type === 'BOOMERANG'
+        ? 'boomerang'
+        : row.media_type === 'TEXT'
+          ? 'text'
+          : 'photo';
+  const isVideo = kind === 'video' || kind === 'boomerang';
+  const music =
+    row.music && typeof row.music === 'object'
+      ? (row.music as { trackId?: string; title?: string; artist?: string })
+      : null;
+  return {
+    id: row.id,
+    remoteId: row.id,
+    username: row.username,
+    kind,
+    image: isVideo ? row.thumbnail_url ?? undefined : row.media_url ?? row.thumbnail_url ?? undefined,
+    video: isVideo ? row.media_url ?? undefined : undefined,
+    text: kind === 'text' ? row.caption ?? undefined : undefined,
+    background: row.background_color,
+    durationMs: Math.max(1000, Number(row.duration ?? 5) * 1000),
+    createdAt: row.created_at,
+    audience: row.audience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
+    caption: row.caption ?? undefined,
+    stickers: Array.isArray(row.stickers) ? (row.stickers as StorySticker[]) : [],
+    likes: Number(row.reaction_count ?? 0),
+    replies: Number(row.answers_count ?? 0),
+    viewers: [],
+    highlightId: row.highlight_id ?? undefined,
+    filter: row.filter_id ?? undefined,
+    texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
+    music: music?.trackId
+      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '' }
+      : undefined,
+  };
+}
+
 /** Uploads the local file first, then posts the full canvas to the Worker. */
 async function publishStory(story: Story): Promise<void> {
   const source = story.image ?? (typeof story.video === 'string' ? story.video : undefined);
@@ -143,7 +188,7 @@ async function publishStory(story: Story): Promise<void> {
     }
   }
   if (!mediaKey && story.kind !== 'text') return;
-  await createStoryRemote({
+  const created = await createStoryRemote({
     media_type: storyMediaType(story.kind),
     media_key: mediaKey,
     duration: Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
@@ -155,6 +200,22 @@ async function publishStory(story: Story): Promise<void> {
     caption: story.caption ?? story.text ?? null,
     music: story.music ?? null,
   });
+  if (!created?.id) return;
+  /*
+   * Keep the local id, so an open deep link still resolves, and store the
+   * Worker id. The feed sync then finds this row and updates its counts
+   * instead of adding a second ring for the same story.
+   */
+  useStoryStore.setState((state) => {
+    const stories: Record<string, Story[]> = {};
+    for (const [username, list] of Object.entries(state.stories)) {
+      stories[username] = list.map((item) =>
+        item.id === story.id ? { ...item, remoteId: created.id } : item
+      );
+    }
+    return { stories };
+  });
+  persist(useStoryStore.getState());
 }
 
 function mergeStories(created: Story[], deletedIds: string[]): Record<string, Story[]> {
@@ -253,6 +314,38 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       deletedIds,
       status: 'ready',
     });
+  },
+
+  syncFromServer: async () => {
+    const rows = await fetchStoryFeed();
+    if (!rows) return false;
+    // An empty feed keeps the device rows: they are the offline fallback.
+    if (!rows.length) return true;
+    set((state) => {
+      const stories: Record<string, Story[]> = { ...state.stories };
+      const seen = { ...state.seen };
+      for (const row of rows) {
+        const remote = storyFromRow(row);
+        const list = stories[remote.username] ?? [];
+        const at = list.findIndex(
+          (item) => item.id === remote.id || item.remoteId === remote.id
+        );
+        if (row.seen) seen[remote.id] = true;
+        if (at >= 0) {
+          // Keep the local canvas and id; take the live counts from the row.
+          stories[remote.username] = list.map((item, index) =>
+            index === at
+              ? { ...item, remoteId: remote.id, likes: remote.likes, replies: remote.replies }
+              : item
+          );
+        } else {
+          stories[remote.username] = [remote, ...list];
+        }
+      }
+      return { stories, seen, archived: collectArchived(stories) };
+    });
+    persist(get());
+    return true;
   },
 
   addStory: (input) => {

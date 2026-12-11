@@ -1,8 +1,9 @@
 /**
  * Story API calls.
  *
- * The Worker has no story routes yet. Every call tolerates 404/405 so the
- * device state stands; the screens work offline and say so where it matters.
+ * The Worker serves the feed, viewers, reactions, polls and highlights. Every
+ * read call answers `null` when the request fails, so the screens keep the
+ * device state and work offline.
  * Endpoints are listed in docs/api-contract.md → "Stories".
  */
 import { ApiError, apiRequest } from '@/lib/api';
@@ -23,6 +24,47 @@ async function send(path: string, init?: RequestInit): Promise<boolean> {
 export async function fetchStories(): Promise<Record<string, Story[]> | null> {
   try {
     return await apiRequest<Record<string, Story[]>>('/api/stories');
+  } catch {
+    return null;
+  }
+}
+
+/** One row of GET /api/stories/feed, as the Worker sends it. */
+export type StoryFeedRow = {
+  id: string;
+  user_id: string;
+  username: string;
+  avatar_url: string | null;
+  media_type: string;
+  media_url: string | null;
+  thumbnail_url: string | null;
+  duration: number;
+  filter_id: string | null;
+  filter_intensity: number;
+  music: unknown;
+  background_color: string;
+  audience: string;
+  stickers: unknown[];
+  text_layers: unknown[];
+  link_url: string | null;
+  caption: string | null;
+  is_highlighted: boolean;
+  highlight_id: string | null;
+  created_at: string;
+  expires_at: string;
+  seen: boolean;
+  is_mine: boolean;
+  reaction_count: number;
+  my_reaction: string | null;
+  answers_count: number;
+  viewer_count: number | null;
+};
+
+/** GET /api/stories/feed — the live stories this account may see. */
+export async function fetchStoryFeed(): Promise<StoryFeedRow[] | null> {
+  try {
+    const body = await apiRequest<{ stories?: StoryFeedRow[] }>('/api/stories/feed');
+    return Array.isArray(body?.stories) ? body.stories : [];
   } catch {
     return null;
   }

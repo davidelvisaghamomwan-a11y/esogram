@@ -71,6 +71,8 @@ export type StorySticker =
 
 export type Story = {
   id: string;
+  /** The Worker row id, when this row also lives on the server. */
+  remoteId?: string;
   username: string;
   kind: StoryKind;
   /** Photo URL, or the poster for a video. */

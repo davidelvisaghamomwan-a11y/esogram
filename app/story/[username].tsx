@@ -117,6 +117,15 @@ export default function StoryViewerScreen() {
   const held = useRef(false);
   const closed = useRef(false);
 
+  // A deep link can land before the home sync: pull the feed once when this
+  // story is not in the store yet.
+  useEffect(() => {
+    if (direct || stories.length) return;
+    void useStoryStore.getState().syncFromServer();
+    // Only the first miss triggers the call.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raw]);
+
   // A new link on an already mounted screen starts at that story, not at 0.
   // Keyed by the id, so a like or a viewer row does not jump the slide back.
   const lastDirectId = useRef<string | null>(null);

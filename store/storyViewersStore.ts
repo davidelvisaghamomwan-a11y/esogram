@@ -34,7 +34,12 @@ import {
   type StoryReplyRow,
   type ViewerRow,
 } from '@/lib/mockStoryViewers';
-import { postStoryHide, postStoryLike, postStorySeen } from '@/lib/storyViewersApi';
+import {
+  fetchStoryViewersRemote,
+  postStoryHide,
+  postStoryLike,
+  postStorySeen,
+} from '@/lib/storyViewersApi';
 import type { ProfileUser } from '@/lib/profileData';
 
 const STORAGE_KEY = 'instaclone.storyViewers.v1';
@@ -60,6 +65,8 @@ type StoryViewersState = {
   hydrate: () => Promise<void>;
   /** Build the rows for one story, once. Owner only. */
   ensure: (storyId: string) => void;
+  /** GET /api/stories/:id/viewers. Keeps the device rows when it fails. */
+  syncViewers: (storyId: string) => Promise<boolean>;
   /** True when the signed-in account owns the story. */
   canView: (storyId: string) => boolean;
   /** A socket `new_viewer`, or a view that arrives while the sheet is open. */
@@ -182,6 +189,47 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
       replies: { ...state.replies, [storyId]: replies },
     }));
     save(get());
+  },
+
+  syncViewers: async (storyId) => {
+    if (!get().canView(storyId)) return false;
+    const rows = await fetchStoryViewersRemote(storyId);
+    if (!rows) return false;
+    const profile = useProfileStore.getState();
+    const me = profile.me;
+    const following = profile.following[me] ?? [];
+    const followers = followersOf({ users: profile.users, following: profile.following }, me);
+    const closeFriends = useSettingsStore.getState().closeFriends;
+    set((state) => {
+      const previous = state.viewers[storyId] ?? [];
+      return {
+        loaded: { ...state.loaded, [storyId]: true },
+        viewers: {
+          ...state.viewers,
+          [storyId]: rows.map((row) => {
+            const user = profile.users[row.username];
+            return {
+              id: row.id,
+              username: row.username,
+              name: row.display_name || user?.displayName || row.username,
+              avatarUrl:
+                row.avatar_url ??
+                user?.avatar ??
+                `https://i.pravatar.cc/120?u=${encodeURIComponent(row.username)}`,
+              isFollowing: following.includes(row.username),
+              isFollower: followers.includes(row.username),
+              viewedAt: timeAgoLabel(row.seen_at),
+              viewedAtTimestamp: row.seen_at,
+              liked: previous.find((item) => item.username === row.username)?.liked ?? false,
+              isCloseFriend: row.is_close_friend || closeFriends.includes(row.username),
+              isVerified: Boolean(user?.isVerified),
+            };
+          }),
+        },
+      };
+    });
+    save(get());
+    return true;
   },
 
   addViewer: (storyId, username, at) => {

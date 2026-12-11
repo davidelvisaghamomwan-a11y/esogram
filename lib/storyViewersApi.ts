@@ -15,6 +15,7 @@
  * "Only owner can see viewers" instead of an empty list. Endpoints are listed in
  * docs/api-contract.md → "Stories".
  */
+import { apiRequest } from '@/lib/api';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import type { ViewerRow } from '@/lib/mockStoryViewers';
@@ -43,6 +44,31 @@ export function fetchStoryViewers(storyId: string): ViewerResult {
     return { ok: false, status: 403, message: OWNER_ONLY };
   }
   return { ok: true, viewers: [] };
+}
+
+/** One row of GET /api/stories/:id/viewers, as the Worker sends it. */
+export type ServerViewerRow = {
+  id: string;
+  username: string;
+  display_name: string;
+  avatar_url: string | null;
+  seen_at: string;
+  is_close_friend: boolean;
+};
+
+/**
+ * GET /api/stories/:storyId/viewers — owner only. Answers `null` on a failed
+ * request (offline, 401 or 403), so the sheet keeps the device rows.
+ */
+export async function fetchStoryViewersRemote(storyId: string): Promise<ServerViewerRow[] | null> {
+  try {
+    const rows = await apiRequest<ServerViewerRow[]>(
+      `/api/stories/${encodeURIComponent(storyId)}/viewers`
+    );
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return null;
+  }
 }
 
 /** GET /stories/:storyId/likes */

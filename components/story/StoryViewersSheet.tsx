@@ -138,11 +138,12 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
   const owner = story?.username ?? '';
   const isOwner = Boolean(story && owner === me);
 
-  // Build the rows for this story on open, and for every story today when the
-  // owner switches to "All Stories Today".
+  // Device rows first, then GET /api/stories/:id/viewers. When the call fails
+  // (offline or 403) the sheet keeps the device rows as the fallback.
   useEffect(() => {
     if (!visible || !id || !isOwner) return;
     ensure(id);
+    void useStoryViewersStore.getState().syncViewers(id);
   }, [ensure, id, isOwner, visible]);
 
   useEffect(() => {

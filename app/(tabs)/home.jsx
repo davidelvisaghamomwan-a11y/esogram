@@ -201,6 +201,9 @@ const Home = () => {
       loadHomeFeed(null, PAGE_SIZE),
       fetchLiveSessions().catch(() => []),
       fetchDeliveredAds('FEED').catch(() => ({ ads: [] })),
+      // Tray and viewer read the store; the server rows merge into it, and the
+      // device rows stay when this call fails.
+      useStoryStore.getState().syncFromServer(),
     ]);
     setSponsoredAds(adResult.ads ?? []);
     setPosts(page.posts);

@@ -9,6 +9,7 @@
  */
 import { Image } from 'expo-image';
 import { useLocalSearchParams } from 'expo-router';
+import { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { StoryViewersLocked, StoryViewersSheet, type ViewerTab } from '@/components/story/StoryViewersSheet';
 import { useProfileStore } from '@/store/profileStore';
@@ -25,6 +26,12 @@ export function StorySheetRoute({ tab }: { tab: ViewerTab }) {
     if (byId) return byId;
     return state.stories[raw]?.[0] ?? null;
   });
+
+  // A deep link can land before the feed sync: pull the server rows once.
+  useEffect(() => {
+    if (story) return;
+    void useStoryStore.getState().syncFromServer();
+  }, [story]);
 
   const close = () => goBack(`/story/${story?.id ?? raw}`);
 
