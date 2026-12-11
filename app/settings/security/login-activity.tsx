@@ -14,11 +14,11 @@
  * so a logout on either screen shows on both.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import type { SettingsDevice } from '@/lib/settingsData';
-import { useSettingsStore } from '@/store/settingsStore';
+import { fetchLoginSessions, logOutDevice as revokeLoginDevice, logOutOtherDevices as revokeOtherLoginDevices } from '@/lib/settingsApi';
 import {
   SectionHeader,
   SettingsButton,
@@ -67,9 +67,15 @@ function MapCard({ label }: { label: string }) {
 
 export default function LoginActivityScreen() {
   const palette = useSettingsPalette();
-  const devices = useSettingsStore((state) => state.devices);
-  const removeDevice = useSettingsStore((state) => state.removeDevice);
-  const logoutOtherDevices = useSettingsStore((state) => state.logoutOtherDevices);
+  const [devices, setDevices] = useState<SettingsDevice[]>([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    fetchLoginSessions().then((items) => { if (active) setDevices(items); })
+      .catch((error) => { if (active) show(error instanceof Error ? error.message : 'Could not load login activity'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
   const { notice, show } = useNotice();
   const [selected, setSelected] = useState<SettingsDevice | null>(null);
 
@@ -83,7 +89,9 @@ export default function LoginActivityScreen() {
       destructive: true,
     });
     if (!ok) return;
-    removeDevice(device.id);
+    const result = await revokeLoginDevice(device.id);
+    if (!result.ok) { show(result.message); return; }
+    setDevices((items) => items.filter((item) => item.id !== device.id));
     setSelected(null);
     show(`${device.name} logged out`);
   };
@@ -96,13 +104,15 @@ export default function LoginActivityScreen() {
       destructive: true,
     });
     if (!ok) return;
-    logoutOtherDevices();
+    const result = await revokeOtherLoginDevices();
+    if (!result.ok) { show(result.message); return; }
+    setDevices((items) => items.filter((item) => item.current));
     setSelected(null);
     show('All other devices logged out');
   };
 
   return (
-    <SettingsScreen title="Login activity" subtitle={`${devices.length} device${devices.length === 1 ? '' : 's'}`}>
+    <SettingsScreen title="Login activity" subtitle={loading ? 'Loading sessions…' : `${devices.length} device${devices.length === 1 ? '' : 's'}`}>
       <SectionHeader title="Current device" />
       <SettingsGroup footer="A login you do not recognise means someone has your password. Change it, then log out that device.">
         {devices
@@ -158,7 +168,7 @@ export default function LoginActivityScreen() {
       ) : null}
 
       <SettingsNote
-        text="Login activity uses the sessions from GET /api/settings/sessions. The location is approximate."
+        text="Sessions are verified by Firebase and stored in Esogram's Cloudflare D1 database. IP-based locations are approximate and may be unavailable."
         icon="information-circle-outline"
       />
 
