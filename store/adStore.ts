@@ -152,28 +152,13 @@ export const useAdStore = create<AdState>((set, get) => ({
     return SHOW_BANNER.includes(placement);
   },
 
-  /** Between actions only: never during a live stream or a full-screen video. */
-  showInterstitial: (placement) => {
-    if (get().adsRemoved || get().isPremium) return false;
-    if (HIDE_BANNER.includes(placement)) return false;
-    const elapsed = Date.now() - get().lastInterstitialAt;
-    if (elapsed < PLACEMENTS.interstitialMinGapMs) return false;
-    set({
-      lastInterstitialAt: Date.now(),
-      interstitialVisible: true,
-      interstitialPlacement: placement,
-    });
-    persist(get());
-    return true;
-  },
+  /** Esogram policy: never show full-screen/interstitial ads. */
+  showInterstitial: (_placement) => false,
 
   closeInterstitial: () => set({ interstitialVisible: false, interstitialPlacement: null }),
 
-  showRewarded: (reward) => {
-    // Premium removes every ad, including the optional ones.
-    if (get().adsRemoved || get().isPremium) return null;
-    return AD_REWARDS.find((item) => item.type === reward.type) ?? null;
-  },
+  /** Esogram policy: never require or offer a full-screen rewarded video. */
+  showRewarded: (_reward) => null,
 
   claimReward: async (reward) => {
     if (get().claimPending) return null;
