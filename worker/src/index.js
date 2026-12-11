@@ -1366,23 +1366,31 @@ async function setFollow(request, env, params) {
 async function home(request, env) {
   const viewer = await currentUser(request, env);
   const url = new URL(request.url);
-  const limit = Math.min(Number(url.searchParams.get('limit') ?? 10), 30);
+  const requestedLimit = Number(url.searchParams.get('limit') ?? 10);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+    ? Math.min(Math.floor(requestedLimit), 30)
+    : 10;
   const cursor = decodeCursor(url.searchParams.get('cursor'));
 
-  const rows = cursor
+  // The cursor is a (created_at, id) pair. Ordering and filtering on both
+  // columns prevents posts with identical timestamps being skipped between
+  // pages. The id is a deterministic tie-breaker for every client.
+  const rows = cursor?.createdAt && cursor?.id
     ? await all(
         env,
-        `${POST_SELECT} AND p.created_at < ? ORDER BY p.created_at DESC LIMIT ?`,
+        `${POST_SELECT} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
         cursor.createdAt,
+        cursor.createdAt,
+        cursor.id,
         limit
       )
     : await all(
         env,
-        `${POST_SELECT} ORDER BY p.created_at DESC LIMIT ?`,
+        `${POST_SELECT} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
