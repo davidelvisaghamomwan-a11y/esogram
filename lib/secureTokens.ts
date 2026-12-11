@@ -9,7 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-export type SecureTokenKey = 'twoFactorSecret' | 'twoFactorDevice' | 'savedLoginToken';
+export type SecureTokenKey = 'twoFactorSecret' | 'twoFactorDevice' | 'savedLoginToken' | 'authSession';
 
 const WEB_PREFIX = 'instaclone.secure.';
 
