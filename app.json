@@ -94,6 +94,9 @@
       ],
       "@react-native-google-signin/google-signin"
     ],
+    "extra": {
+      "facebookAppId": "1898082017853289"
+    },
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
