@@ -28,6 +28,7 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
+import { fetchThreadMessages, fetchThreads, postThreadMessage } from '@/lib/dmApi';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export type OutgoingMessage = {
@@ -66,6 +67,10 @@ export type DmState = {
   activeThreadId: string | null;
 
   send: (threadId: string, payload: OutgoingMessage) => string | null;
+  /** GET /api/threads — the inbox list from the Worker. */
+  syncThreads: () => Promise<void>;
+  /** GET /api/threads/:id/messages — fills one conversation. */
+  loadMessages: (threadId: string) => Promise<void>;
   receive: (threadId: string, payload: OutgoingMessage & { senderId: string }) => void;
   retry: (threadId: string, messageId: string) => void;
   markRead: (threadId: string) => void;
@@ -222,6 +227,66 @@ const HAS_SOCKET = Boolean(process.env.EXPO_PUBLIC_DM_SOCKET_URL);
 export const useDmStore = create<DmState>()((set, get) => ({
   ...initialState(),
 
+  // The Worker owns the shared threads. Saved device state keeps mute, theme
+  // and pin choices; a thread the Worker no longer returns stays until deleted.
+  syncThreads: async () => {
+    const rows = await fetchThreads();
+    if (!rows) return;
+    const handle = me();
+    set((state) => {
+      const threads = [...state.threads];
+      for (const row of rows) {
+        const peer = row.peer?.username;
+        if (!peer || peer === handle) continue;
+        const at = row.last_message_at ?? row.created_at;
+        const index = threads.findIndex((item) => item.id === row.id);
+        if (index >= 0) {
+          threads[index] = { ...threads[index], lastActivity: at };
+          continue;
+        }
+        threads.push({
+          id: row.id,
+          kind: 'direct',
+          members: [handle, peer],
+          createdAt: row.created_at,
+          lastActivity: at,
+          unread: 0,
+          pinned: false,
+          muted: false,
+          archived: false,
+          request: false,
+          hiddenRequest: false,
+          blocked: false,
+          theme: 'default',
+        });
+      }
+      return { threads: sortThreads(threads) };
+    });
+  },
+
+  loadMessages: async (threadId) => {
+    const rows = await fetchThreadMessages(threadId);
+    if (!rows) return;
+    set((state) => {
+      // A message that is still on its way here must not be dropped.
+      const pending = (state.messages[threadId] ?? []).filter(
+        (item) => item.status === 'sending' || item.status === 'failed'
+      );
+      const remote: DmMessage[] = rows.map((row) => ({
+        id: row.id,
+        threadId,
+        senderId: row.username,
+        kind: row.media_url ? 'photo' : 'text',
+        text: row.body ?? undefined,
+        media: row.media_url ?? undefined,
+        reactions: {},
+        status: 'sent',
+        createdAt: row.created_at,
+      }));
+      return { messages: { ...state.messages, [threadId]: [...remote, ...pending] } };
+    });
+  },
+
   send: (threadId, payload) => {
     if (!guardRestrictedAction('dm')) return null;
     const thread = get().threads.find((item) => item.id === threadId);
@@ -250,6 +315,10 @@ export const useDmStore = create<DmState>()((set, get) => ({
       status: 'sending',
       createdAt: nowIso(),
     };
+    // The Worker keeps the text. A thread that exists only on the device has
+    // no server row, and the call quietly does nothing.
+    if (message.text) void postThreadMessage(threadId, message.text);
+
     set((state) => ({
       messages: { ...state.messages, [threadId]: [...(state.messages[threadId] ?? []), message] },
       threads: state.threads.map((item) =>

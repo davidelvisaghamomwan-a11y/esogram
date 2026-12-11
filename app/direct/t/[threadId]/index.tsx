@@ -113,6 +113,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const typing = useDmStore((state) => state.typing[threadId]) ?? [];
   const definitions = useDmStore((state) => state.drafts[threadId]) ?? '';
   const send = useDmStore((state) => state.send);
+  const loadMessages = useDmStore((state) => state.loadMessages);
   const retry = useDmStore((state) => state.retry);
   const setDraft = useDmStore((state) => state.setDraft);
   const setActiveThread = useDmStore((state) => state.setActiveThread);
@@ -232,8 +233,10 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     useCallback(() => {
       if (!threadId) return undefined;
       setActiveThread(threadId);
+      // GET /api/threads/:id/messages: the Worker's rows replace the cache.
+      void loadMessages(threadId);
       return () => setActiveThread(null);
-    }, [threadId, setActiveThread])
+    }, [threadId, setActiveThread, loadMessages])
   );
 
   const rows = useMemo<Row[]>(() => {

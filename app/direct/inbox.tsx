@@ -74,6 +74,8 @@ export default function DmInboxScreen() {
   useFocusEffect(
     useCallback(() => {
       organize.refreshMutes();
+      // GET /api/threads: a chat that exists on the Worker shows up here.
+      void useDmStore.getState().syncThreads();
       return undefined;
     }, [organize])
   );

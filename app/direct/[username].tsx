@@ -40,7 +40,15 @@ export default function DirectUserScreen() {
       setThreadId(null);
       return;
     }
-    setThreadId(ensureThreadWith(username));
+    // Load the Worker threads first, so a chat that already exists is reused
+    // instead of a second, device-only copy.
+    let alive = true;
+    void useDmStore.getState().syncThreads().then(() => {
+      if (alive) setThreadId(ensureThreadWith(username));
+    });
+    return () => {
+      alive = false;
+    };
   }, [blocked, ensureThreadWith, me, username, users]);
 
   if (threadId) {
