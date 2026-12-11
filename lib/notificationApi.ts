@@ -14,7 +14,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { ApiError, apiRequest } from './api';
 import { isApiConfigured } from './config';
-import type { NotificationSettingsState } from './notificationData';
+import type { NotificationRow, NotificationSettingsState } from './notificationData';
 
 type Result = 'stored' | 'unsupported';
 
@@ -31,16 +31,17 @@ async function send(path: string, init: RequestInit): Promise<Result> {
   }
 }
 
-/** GET /api/notifications?page=1 — null when the Worker does not answer. */
-export async function fetchNotificationPage(page: number): Promise<unknown[] | null> {
+/** GET /api/notifications — null when the Worker does not answer. */
+export async function fetchNotificationPage(page: number): Promise<NotificationRow[] | null> {
   if (!isApiConfigured) return null;
   try {
-    const data = await apiRequest<{ notifications?: unknown[]; items?: unknown[] }>(
+    // The Worker answers with a bare array; older shapes wrap it.
+    const data = await apiRequest<NotificationRow[] | { notifications?: NotificationRow[]; items?: NotificationRow[] }>(
       `/api/notifications?page=${page}`
     );
+    if (Array.isArray(data)) return data;
     return data.notifications ?? data.items ?? null;
-  } catch (error) {
-    if (error instanceof ApiError && [404, 405, 500].includes(error.status)) return null;
+  } catch {
     return null;
   }
 }

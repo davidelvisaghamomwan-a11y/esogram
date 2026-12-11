@@ -13,14 +13,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { useProfileStore } from '@/store/profileStore';
-import { setAppBadge } from '@/lib/notificationApi';
+import { fetchNotificationPage, setAppBadge } from '@/lib/notificationApi';
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
-  SEED_FOLLOW_REQUESTS,
   actorAvatar,
   filterForKind,
+  notificationFromRow,
   notificationSentence,
-  seedNotifications,
   type AppNotification,
   type FollowRequest,
   type NotificationFilter,
@@ -139,7 +138,7 @@ function persist(state: NotificationState) {
 
 export const useNotificationStore = create<NotificationState>((set, get) => ({
   notifications: [],
-  followRequests: SEED_FOLLOW_REQUESTS,
+  followRequests: [],
   status: 'idle',
   refreshing: false,
   loadingMore: false,
@@ -172,13 +171,17 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const handledRequests = Array.isArray(data.handledRequests) ? data.handledRequests : [];
     const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, ...(data.settings ?? {}) };
 
-    const notifications = seedNotifications()
+    // The Worker is the only source. A failed call leaves the list empty:
+    // a made-up row must never mark the badge.
+    const remote = await fetchNotificationPage(1);
+    const notifications = (remote ?? [])
+      .map(notificationFromRow)
       .filter((row) => !deletedIds.includes(row.id))
       .map((row) => (readIds.includes(row.id) ? { ...row, read: true } : row));
 
     set({
       notifications,
-      followRequests: SEED_FOLLOW_REQUESTS.filter(
+      followRequests: get().followRequests.filter(
         (request) => !handledRequests.includes(request.username)
       ),
       readIds,
@@ -197,15 +200,16 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
 
   refresh: async () => {
     set({ refreshing: true });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const fresh = seedNotifications()
-      .filter((row) => !get().deletedIds.includes(row.id))
-      .map((row) => (get().readIds.includes(row.id) ? { ...row, read: true } : row));
-    const keep = get().notifications.filter(
-      (row) => !fresh.some((seed) => seed.id === row.id) && !get().deletedIds.includes(row.id)
-    );
+    const remote = await fetchNotificationPage(1);
+    // A failed call keeps the rows already on screen.
+    const fresh = remote
+      ? remote
+          .map(notificationFromRow)
+          .filter((row) => !get().deletedIds.includes(row.id))
+          .map((row) => (get().readIds.includes(row.id) ? { ...row, read: true } : row))
+      : get().notifications;
     set({
-      notifications: [...keep, ...fresh].sort((a, b) => (a.at < b.at ? 1 : -1)),
+      notifications: fresh.sort((a, b) => (a.at < b.at ? 1 : -1)),
       refreshing: false,
       page: 1,
       hasMore: fresh.length > PAGE_SIZE,

@@ -355,6 +355,70 @@ const SEEDS: Seed[] = [
   },
 ];
 
+/* -------------------------------------------------------------------------- */
+/* Worker rows                                                                */
+/* -------------------------------------------------------------------------- */
+
+/** One row from GET /api/notifications. */
+export type NotificationRow = {
+  id: string;
+  type: string;
+  post_id?: string | null;
+  created_at: string;
+  read_at?: string | null;
+  actor?: { username?: string; avatar_url?: string | null } | null;
+};
+
+const SERVER_KIND: Record<string, NotificationKind> = {
+  like: 'like',
+  reel_like: 'like_reel',
+  like_reel: 'like_reel',
+  comment: 'comment',
+  comment_like: 'comment_like',
+  follow: 'follow',
+  follow_request: 'follow_request',
+  follow_accepted: 'follow_accepted',
+  mention: 'mention_post',
+  tag: 'tag_post',
+  story_like: 'story_like',
+  story_reply: 'story_reply',
+  reel_remix: 'reel_remix',
+  live: 'live',
+  dm: 'dm',
+};
+
+const SERVER_TEXT: Partial<Record<NotificationKind, string>> = {
+  like: 'liked your post',
+  like_reel: 'liked your reel',
+  comment: 'commented on your post',
+  comment_like: 'liked your comment',
+  follow: 'started following you',
+  follow_request: 'asked to follow you',
+  follow_accepted: 'accepted your follow request',
+  mention_post: 'mentioned you',
+  tag_post: 'tagged you in a post',
+  story_like: 'liked your story',
+  story_reply: 'replied to your story',
+  reel_remix: 'used your reel',
+  live: 'went live',
+  dm: 'sent you a message',
+};
+
+/** A Worker row as the Activity list and the badge read it. */
+export function notificationFromRow(row: NotificationRow): AppNotification {
+  const kind = SERVER_KIND[String(row.type ?? '').toLowerCase()] ?? 'system';
+  return {
+    id: String(row.id),
+    kind,
+    actor: row.actor?.username || undefined,
+    text: SERVER_TEXT[kind] ?? 'sent you an update',
+    at: row.created_at,
+    read: Boolean(row.read_at),
+    postId: row.post_id ?? undefined,
+    thumbnail: row.actor?.avatar_url ?? undefined,
+  };
+}
+
 /** Builds the demo rows with fresh timestamps. */
 export function seedNotifications(): AppNotification[] {
   return SEEDS.map((seed) => {
