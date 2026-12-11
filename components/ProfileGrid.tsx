@@ -2,10 +2,10 @@
  * Three-column square grid for the profile, saved and tagged tabs.
  *
  * Layout rules:
- *   - `FlatList numColumns={3}` adapts to a phone, a foldable or a tablet.
+ *   - `FlatList numColumns={3}` keeps the Instagram-style three-column layout.
  *   - Each tile uses `aspectRatio: 1`, so it stays square at any width.
  *   - The list is at most 600 wide and centred, so a tablet does not stretch
- *     four photos across a huge row.
+ *     the three photo columns across a huge row.
  *   - `useWindowDimensions()` reads the live width; a rotation or an unfolded
  *     device re-renders with new tiles.
  *
