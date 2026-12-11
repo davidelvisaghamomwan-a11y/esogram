@@ -37,7 +37,45 @@ import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui
 import { go, goBack, goReplace } from '@/utils/navigation';
 import { useProfileStore } from '@/store/profileStore';
 
-const STICKERS = ['✨', '🌍', '🔥', '💛', '📍', '🎧', '🌴', '☕'];
+// Sticker groups. Each sticker is one emoji, laid on the photo like text.
+const STICKER_GROUPS: { label: string; items: string[] }[] = [
+  {
+    label: 'Faces',
+    items: ['😀', '😎', '🥳', '😍', '🤩', '😂', '😭', '😴', '🤔', '😇', '🥺', '😤', '🤯', '🫶'],
+  },
+  {
+    label: 'Hands',
+    items: ['👍', '👏', '🙌', '🤝', '✌️', '🤞', '👊', '🙏', '💪', '👋', '🤟', '☝️'],
+  },
+  {
+    label: 'Hearts',
+    items: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '💖', '💘', '💯', '💫'],
+  },
+  {
+    label: 'Nature',
+    items: ['🌍', '🌴', '🌵', '🌸', '🌻', '🌙', '⭐', '☀️', '🌈', '🔥', '❄️', '🍃', '🌊', '🦋'],
+  },
+  {
+    label: 'Food',
+    items: ['☕', '🍕', '🍔', '🍟', '🍩', '🍰', '🍦', '🍹', '🍿', '🍎', '🥑', '🍫'],
+  },
+  {
+    label: 'Things',
+    items: ['🎧', '🎤', '🎸', '🎉', '🎁', '📸', '📍', '✈️', '🚀', '⚽', '🏆', '💎', '🕶️', '📱'],
+  },
+  {
+    label: 'Symbols',
+    items: ['✨', '✅', '❗', '💥', '🔔', '♻️', '🔱', '🆒', '🈶', '💤', '⚡', '🎯'],
+  },
+];
+
+let overlayCount = 0;
+
+/** One id per overlay, so two fast taps never share an id. */
+function nextOverlayId(kind: 'text' | 'sticker'): string {
+  overlayCount += 1;
+  return `${kind}-${Date.now()}-${overlayCount}`;
+}
 
 const CROPS: { label: string; ratio: number }[] = [
   { label: 'Square 1:1', ratio: 1 },
@@ -158,13 +196,26 @@ export default function CreateEditScreen() {
     setDraftText('');
   };
 
+  /** The selected word or sticker, or null when nothing is picked. */
+  const selectedText = texts.find((item) => item.id === selectedId) ?? null;
+  const selectedSticker = stickers.find((item) => item.id === selectedId) ?? null;
+
+  /** Remove the picked word or sticker from the photo. */
+  const deleteSelected = () => {
+    if (!selectedId) return;
+    setTexts((list) => list.filter((item) => item.id !== selectedId));
+    setStickers((list) => list.filter((item) => item.id !== selectedId));
+    if (editingId === selectedId) closeTextSheet();
+    setSelectedId(null);
+  };
+
   const addText = () => {
     const value = draftText.trim();
     if (!value) return;
     if (editingId) {
       setTexts((list) => list.map((item) => (item.id === editingId ? { ...item, text: value } : item)));
     } else {
-      const id = `text-${Date.now()}`;
+      const id = nextOverlayId('text');
       setTexts((list) => [
         ...list,
         { id, text: value, x: 0.12, y: 0.18 + Math.min(list.length, 5) * 0.1, scale: 1 },
@@ -254,6 +305,16 @@ export default function CreateEditScreen() {
               onChange={patchSticker}
             />
           ))}
+
+          {selectedText || selectedSticker ? (
+            <Pressable
+              onPress={deleteSelected}
+              style={[styles.deleteBadge, { backgroundColor: theme.background, borderColor: theme.border }]}
+              accessibilityRole="button"
+              accessibilityLabel={selectedText ? 'Delete text' : 'Delete sticker'}>
+              <Ionicons name="trash-outline" size={18} color="#E5484D" />
+            </Pressable>
+          ) : null}
 
           {media.length > 1 ? (
             <View style={styles.counter}>
@@ -366,6 +427,14 @@ export default function CreateEditScreen() {
         </View>
 
         <View style={{ paddingHorizontal: gutter }}>
+          {selectedText || selectedSticker ? (
+            <PrimaryButton
+              label={selectedText ? 'Delete text' : 'Delete sticker'}
+              variant="secondary"
+              onPress={deleteSelected}
+            />
+          ) : null}
+
           {media.length > 1 ? (
             <>
               <PrimaryButton
@@ -399,29 +468,49 @@ export default function CreateEditScreen() {
           returnKeyType="done"
         />
         <PrimaryButton label={editingId ? 'Save text' : 'Add text'} onPress={addText} />
+        {editingId ? (
+          <>
+            <View style={{ height: 8 }} />
+            <PrimaryButton
+              label="Delete text"
+              variant="ghost"
+              onPress={() => {
+                const id = editingId;
+                setTexts((list) => list.filter((item) => item.id !== id));
+                setSelectedId(null);
+                closeTextSheet();
+              }}
+            />
+          </>
+        ) : null}
       </Sheet>
 
       <Sheet visible={stickerSheet} onClose={() => setStickerSheet(false)} title="Stickers">
-        <View style={styles.stickerGrid}>
-          {STICKERS.map((sticker) => (
-            <Pressable
-              key={sticker}
-              onPress={() => {
-                const id = `sticker-${Date.now()}`;
-                setStickers((list) => [
-                  ...list,
-                  { id, text: sticker, x: 0.15, y: 0.55 + Math.min(list.length, 4) * 0.08, scale: 1 },
-                ]);
-                setSelectedId(id);
-                setStickerSheet(false);
-              }}
-              style={styles.stickerButton}
-              accessibilityRole="button"
-              accessibilityLabel={`Add ${sticker}`}>
-              <Text style={styles.sticker}>{sticker}</Text>
-            </Pressable>
-          ))}
-        </View>
+        {STICKER_GROUPS.map((group) => (
+          <View key={group.label} style={{ paddingBottom: 6 }}>
+            <Text style={[styles.stickerGroupLabel, { color: theme.textMuted }]}>{group.label}</Text>
+            <View style={styles.stickerGrid}>
+              {group.items.map((sticker) => (
+                <Pressable
+                  key={sticker}
+                  onPress={() => {
+                    const id = nextOverlayId('sticker');
+                    setStickers((list) => [
+                      ...list,
+                      { id, text: sticker, x: 0.15, y: 0.55 + Math.min(list.length, 4) * 0.08, scale: 1 },
+                    ]);
+                    setSelectedId(id);
+                    setStickerSheet(false);
+                  }}
+                  style={styles.stickerButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${sticker}`}>
+                  <Text style={styles.sticker}>{sticker}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ))}
       </Sheet>
 
       <Sheet visible={cropSheet} onClose={() => setCropSheet(false)} title="Crop">
@@ -496,5 +585,17 @@ const styles = StyleSheet.create({
   stickerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 12 },
   stickerButton: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   sticker: { fontSize: 32 },
+  stickerGroupLabel: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
+  deleteBadge: {
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   cropRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth },
 });
