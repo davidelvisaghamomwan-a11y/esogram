@@ -69,6 +69,8 @@ export default function LoginActivityScreen() {
   const palette = useSettingsPalette();
   const [devices, setDevices] = useState<SettingsDevice[]>([]);
   const [loading, setLoading] = useState(true);
+  const { notice, show } = useNotice();
+  const [selected, setSelected] = useState<SettingsDevice | null>(null);
   useEffect(() => {
     let active = true;
     fetchLoginSessions().then((items) => { if (active) setDevices(items); })
@@ -76,8 +78,6 @@ export default function LoginActivityScreen() {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
-  const { notice, show } = useNotice();
-  const [selected, setSelected] = useState<SettingsDevice | null>(null);
 
   const others = devices.filter((device) => !device.current);
 
