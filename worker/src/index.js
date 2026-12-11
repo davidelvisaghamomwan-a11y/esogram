@@ -2579,10 +2579,13 @@ async function serveMedia(request, env, params) {
   const parts = key.split('/');
   const kind = parts[0];
   const ownerId = parts[1];
-  if (!['avatar', 'post', 'story', 'message'].includes(kind) || !ownerId) {
+  if (!['avatar', 'post', 'story', 'message', 'ai'].includes(kind) || !ownerId) {
     return new Response('Not found', { status: 404, headers: CORS });
   }
-  if (kind === 'post') {
+  if (kind === 'ai') {
+    // A random key, like an avatar. The app draws the image with a plain <Image>,
+    // which sends no Authorization header.
+  } else if (kind === 'post') {
     const post = await one(
       env,
       "SELECT user_id, moderation_status FROM posts WHERE (image_key = ? OR poster_key = ?) AND deleted_at IS NULL AND COALESCE(moderation_status, 'approved') = 'approved'",
@@ -5253,7 +5256,7 @@ async function openaiRequest(env, path, body) {
 async function workersAiText(env, system, prompt, maxTokens = 500) {
   if (!env.AI) return null;
   try {
-    const result = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+    const result = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', {
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: prompt },
@@ -5298,8 +5301,11 @@ function splitOptions(text, count = 3) {
   return (lines.length ? lines : [String(text)]).slice(0, count);
 }
 
-/** A free image from Workers AI, as a data URL the app can draw at once. */
-async function workersAiImage(env, prompt) {
+/**
+ * A free image from Workers AI. It goes to R2, not into the D1 row, because a
+ * base64 image is close to the row size limit.
+ */
+async function workersAiImage(env, prompt, ctx) {
   if (!env.AI) return null;
   try {
     const result = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
@@ -5308,13 +5314,18 @@ async function workersAiImage(env, prompt) {
     });
     const base64 = result?.image;
     if (typeof base64 !== 'string' || !base64) return null;
-    return `data:image/png;base64,${base64}`;
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    const key = `ai/${ctx.user.id}/${crypto.randomUUID()}.jpg`;
+    await env.FILES.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+    return `${ctx.origin}/media/${key}`;
   } catch {
     return null;
   }
 }
 
-async function openaiImage(env, prompt) {
+async function openaiImage(env, prompt, ctx) {
   let failure = null;
   try {
     const result = await openaiRequest(env, 'images/generations', {
@@ -5329,13 +5340,13 @@ async function openaiImage(env, prompt) {
   } catch (error) {
     failure = error;
   }
-  const fallback = await workersAiImage(env, prompt);
+  const fallback = await workersAiImage(env, prompt, ctx);
   if (fallback) return fallback;
   throw failure ?? new HttpError(502, 'ai_empty_result', 'The image provider returned no image');
 }
 
 /** The three text options a tool answers with. */
-async function runTextTool(env, type, body) {
+async function runTextTool(env, type, body, ctx) {
   const input = String(body.inputText ?? body.text ?? '').trim();
   const media = String(body.inputMediaUrl ?? '').trim();
   if (!input && !media) throw new HttpError(400, 'input_required', 'Write something or attach media first');
@@ -5382,7 +5393,7 @@ async function runTextTool(env, type, body) {
     }
     case 'THUMBNAIL': {
       const prompt = `Instagram cover image, bold, high contrast, no text: ${input.slice(0, 500)}`;
-      const url = await openaiImage(env, prompt);
+      const url = await openaiImage(env, prompt, ctx);
       return { outputs: [url] };
     }
     default:
@@ -5411,7 +5422,7 @@ async function aiGenerate(request, env, type) {
     now()
   );
   try {
-    const result = await runTextTool(env, type, body);
+    const result = await runTextTool(env, type, body, { user, origin: originOf(request) });
     await run(
       env,
       "UPDATE ai_jobs SET status='DONE', progress=100, result_text=?, result_url=? WHERE id=?",
@@ -5507,7 +5518,8 @@ async function createAiHost(request, env) {
   if (!name || !personality) throw new HttpError(400, 'host_details_required', 'Add a name and a personality');
   const avatarUrl = await openaiImage(
     env,
-    `Friendly social media host avatar, studio portrait, ${personality.slice(0, 200)}, no text`
+    `Friendly social media host avatar, studio portrait, ${personality.slice(0, 200)}, no text`,
+    { user, origin: originOf(request) }
   );
   const existing = await one(env, 'SELECT id FROM ai_hosts WHERE user_id = ?', user.id);
   if (existing) {
