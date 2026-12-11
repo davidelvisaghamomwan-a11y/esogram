@@ -42,6 +42,9 @@ import {
 
 const STORAGE_KEY = 'instaclone.stories.v1';
 
+/** The demo rows are fixtures, not accounts. A live feed replaces them. */
+const SEED_IDS = new Set(Object.values(seedStories()).flat().map((story) => story.id));
+
 export type NewStoryInput = {
   username?: string;
   kind: Story['kind'];
@@ -73,6 +76,8 @@ type Persisted = {
   settings: StorySettings;
   createdStories: Story[];
   deletedIds: string[];
+  /** True after a feed call succeeded, so a restart does not show the seeds. */
+  serverSynced?: boolean;
 };
 
 export type StoryState = {
@@ -89,6 +94,8 @@ export type StoryState = {
   archived: Story[];
   deletedIds: string[];
   status: 'idle' | 'ready';
+  /** True after GET /api/stories/feed succeeded. The demo rows are then gone. */
+  serverSynced: boolean;
 
   hydrate: () => Promise<void>;
   /** GET /api/stories/feed. Keeps the device rows when the call fails. */
@@ -218,8 +225,12 @@ async function publishStory(story: Story): Promise<void> {
   persist(useStoryStore.getState());
 }
 
-function mergeStories(created: Story[], deletedIds: string[]): Record<string, Story[]> {
-  const merged = seedStories();
+function mergeStories(
+  created: Story[],
+  deletedIds: string[],
+  includeSeeds = true
+): Record<string, Story[]> {
+  const merged = includeSeeds ? seedStories() : {};
   for (const story of created) {
     if (deletedIds.includes(story.id)) continue;
     merged[story.username] = [story, ...(merged[story.username] ?? [])];
@@ -249,8 +260,9 @@ function persist(state: StoryState) {
     settings: state.settings,
     createdStories: Object.values(state.stories)
       .flat()
-      .filter((story) => !seedStories()[story.username]?.some((seed) => seed.id === story.id)),
+      .filter((story) => !SEED_IDS.has(story.id)),
     deletedIds: state.deletedIds,
+    serverSynced: state.serverSynced,
   };
   AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
 }
@@ -285,6 +297,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   archived: [],
   deletedIds: [],
   status: 'idle',
+  serverSynced: false,
 
   hydrate: async () => {
     if (get().status !== 'idle') return;
@@ -298,7 +311,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     const settings = { ...DEFAULT_STORY_SETTINGS, ...(data.settings ?? {}) };
     const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
     const created = Array.isArray(data.createdStories) ? data.createdStories : [];
-    const stories = mergeStories(created, deletedIds);
+    const serverSynced = Boolean(data.serverSynced);
+    const stories = mergeStories(created, deletedIds, !serverSynced);
     set({
       stories,
       seen: data.seen ?? {},
@@ -312,25 +326,35 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       settings,
       archived: collectArchived(stories),
       deletedIds,
+      serverSynced,
       status: 'ready',
     });
   },
 
   syncFromServer: async () => {
     const rows = await fetchStoryFeed();
+    // A failed call keeps the device rows: they are the offline fallback.
     if (!rows) return false;
-    // An empty feed keeps the device rows: they are the offline fallback.
-    if (!rows.length) return true;
     set((state) => {
-      const stories: Record<string, Story[]> = { ...state.stories };
       const seen = { ...state.seen };
+      /*
+       * The Worker answered, so the demo rows go. Only rows this device made
+       * stay, and they are the stories the feed has not answered yet. This
+       * covers an empty feed too, and it never leaves a seed row beside a
+       * server row for the same account.
+       */
+      const stories: Record<string, Story[]> = {};
+      for (const [username, list] of Object.entries(state.stories)) {
+        const kept = list.filter((item) => !SEED_IDS.has(item.id));
+        if (kept.length) stories[username] = kept;
+      }
       for (const row of rows) {
         const remote = storyFromRow(row);
+        if (row.seen) seen[remote.id] = true;
         const list = stories[remote.username] ?? [];
         const at = list.findIndex(
           (item) => item.id === remote.id || item.remoteId === remote.id
         );
-        if (row.seen) seen[remote.id] = true;
         if (at >= 0) {
           // Keep the local canvas and id; take the live counts from the row.
           stories[remote.username] = list.map((item, index) =>
@@ -342,7 +366,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
           stories[remote.username] = [remote, ...list];
         }
       }
-      return { stories, seen, archived: collectArchived(stories) };
+      return { stories, seen, serverSynced: true, archived: collectArchived(stories) };
     });
     persist(get());
     return true;
