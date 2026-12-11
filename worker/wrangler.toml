@@ -14,3 +14,7 @@ database_id = "97c958e0-d25f-4381-a621-bcc95d2e43a0"
 [[r2_buckets]]
 binding = "FILES"
 bucket_name = "esogram"
+
+# Free text and image models, used when the OpenAI key has no credits left.
+[ai]
+binding = "AI"

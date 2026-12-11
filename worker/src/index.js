@@ -890,6 +890,7 @@ async function health(_request, env) {
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
       openai: Boolean(env.OPENAI_API_KEY),
+      workers_ai: Boolean(env.AI),
       // Contact verification: true only when a send can really leave.
       sms: Boolean(
         env.TWILIO_ACCOUNT_SID &&
@@ -5232,25 +5233,61 @@ async function openaiRequest(env, path, body) {
   });
   const result = await response.json().catch(() => null);
   if (!response.ok) {
-    const message = result?.error?.message ?? 'The AI provider refused this request';
-    throw new HttpError(response.status === 401 ? 503 : 502, 'ai_provider_error', String(message).slice(0, 300));
+    const message = String(result?.error?.message ?? '');
+    // A key with no credits answers 429. The user gets a plain sentence, not
+    // the provider's billing link.
+    if (response.status === 429 || /quota|credit|billing/i.test(message)) {
+      throw new HttpError(503, 'ai_out_of_credits', 'The AI service is out of credits. Try again later.');
+    }
+    throw new HttpError(response.status === 401 ? 503 : 502, 'ai_provider_error', (message || 'The AI provider refused this request').slice(0, 300));
   }
   return result;
 }
 
+/**
+ * Free text from Cloudflare Workers AI.
+ *
+ * The OpenAI key on this deployment can run out of credits. Text tools then use
+ * the Workers AI binding, so captions and hashtags keep working.
+ */
+async function workersAiText(env, system, prompt, maxTokens = 500) {
+  if (!env.AI) return null;
+  try {
+    const result = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: prompt },
+      ],
+      max_tokens: maxTokens,
+    });
+    const text = result?.response;
+    return typeof text === 'string' && text.trim() ? text.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 async function openaiText(env, system, prompt, maxTokens = 500) {
-  const result = await openaiRequest(env, 'chat/completions', {
-    model: 'gpt-4o',
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: prompt },
-    ],
-    temperature: 0.8,
-    max_tokens: maxTokens,
-  });
-  const text = result?.choices?.[0]?.message?.content;
-  if (!text) throw new HttpError(502, 'ai_empty_result', 'The AI provider returned no text');
-  return String(text).trim();
+  let failure = null;
+  try {
+    const result = await openaiRequest(env, 'chat/completions', {
+      model: 'gpt-4o',
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0.8,
+      max_tokens: maxTokens,
+    });
+    const text = result?.choices?.[0]?.message?.content;
+    if (!text) throw new HttpError(502, 'ai_empty_result', 'The AI provider returned no text');
+    return String(text).trim();
+  } catch (error) {
+    failure = error;
+  }
+  const fallback = await workersAiText(env, system, prompt, maxTokens);
+  if (fallback) return fallback;
+  throw failure ?? new HttpError(502, 'ai_empty_result', 'The AI provider returned no text');
 }
 
 function splitOptions(text, count = 3) {
@@ -5261,16 +5298,40 @@ function splitOptions(text, count = 3) {
   return (lines.length ? lines : [String(text)]).slice(0, count);
 }
 
+/** A free image from Workers AI, as a data URL the app can draw at once. */
+async function workersAiImage(env, prompt) {
+  if (!env.AI) return null;
+  try {
+    const result = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
+      prompt: String(prompt).slice(0, 1000),
+      steps: 4,
+    });
+    const base64 = result?.image;
+    if (typeof base64 !== 'string' || !base64) return null;
+    return `data:image/png;base64,${base64}`;
+  } catch {
+    return null;
+  }
+}
+
 async function openaiImage(env, prompt) {
-  const result = await openaiRequest(env, 'images/generations', {
-    model: 'dall-e-3',
-    prompt,
-    n: 1,
-    size: '1024x1024',
-  });
-  const url = result?.data?.[0]?.url;
-  if (!url) throw new HttpError(502, 'ai_empty_result', 'The image provider returned no image');
-  return String(url);
+  let failure = null;
+  try {
+    const result = await openaiRequest(env, 'images/generations', {
+      model: 'dall-e-3',
+      prompt,
+      n: 1,
+      size: '1024x1024',
+    });
+    const url = result?.data?.[0]?.url;
+    if (!url) throw new HttpError(502, 'ai_empty_result', 'The image provider returned no image');
+    return String(url);
+  } catch (error) {
+    failure = error;
+  }
+  const fallback = await workersAiImage(env, prompt);
+  if (fallback) return fallback;
+  throw failure ?? new HttpError(502, 'ai_empty_result', 'The image provider returned no image');
 }
 
 /** The three text options a tool answers with. */
