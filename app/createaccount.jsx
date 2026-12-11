@@ -3,6 +3,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Pressable,
   ScrollView,
   Text,
@@ -17,6 +18,7 @@ import {
   useFonts,
 } from '@expo-google-fonts/roboto';
 import { router } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
@@ -27,6 +29,21 @@ import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 
 const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Links for the terms checkbox. Confirm these URLs before release.
+const TERMS_URL = 'https://esogram.app/terms';
+const PRIVACY_URL = 'https://esogram.app/privacy';
+
+const passwordStrengthOf = (value) => {
+  let score = 0;
+  if (value.length >= 8) score += 1;
+  if (/[a-z]/.test(value) && /[A-Z]/.test(value)) score += 1;
+  if (/\d/.test(value)) score += 1;
+  if (/[^A-Za-z0-9]/.test(value)) score += 1;
+  if (score <= 1) return { label: 'Weak', color: '#FF3B30', percent: 33 };
+  if (score <= 2) return { label: 'Medium', color: '#FFC107', percent: 66 };
+  return { label: 'Strong', color: '#34C759', percent: 100 };
+};
 
 const Createaccount = () => {
   const theme = useTheme();
@@ -51,6 +68,7 @@ const Createaccount = () => {
   const [facebookNote, setFacebookNote] = useState('');
   const [usernameStatus, setUsernameStatus] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
+  const [agreed, setAgreed] = useState(false);
 
   const handleCreate = async () => {
     if (busy) return;
@@ -140,134 +158,205 @@ const Createaccount = () => {
     return null; // or a loading spinner
   }
 
+  const agreedAndFilled = Boolean(
+    agreed && displayName.trim() && username.trim() && email.trim() && password
+  );
+  const canSubmit = !busy && agreedAndFilled;
+  const strength = passwordStrengthOf(password);
+  const usernameTaken = usernameStatus === 'That username is already taken';
+  const usernameAvailable = usernameStatus === 'Username is available';
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
-<View style={styles.screen}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
-          style={styles.iconButton}
-          accessibilityRole="button"
-          accessibilityLabel="Back">
-          <Image
-            source={require('@/assets/images/arrow-left.png')}
-            style={styles.backArrow}
-          />
-        </Pressable>
-        <LanguageMenu />
-      </View>
-
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingHorizontal: gutter }]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <Image
-          source={require('../assets/images/icon.png')}
-          style={[styles.logo, { width: logoSize, height: logoSize }]}
-          resizeMode="contain"
-          accessibilityLabel="Esogram"
-        />
-
-        <Text style={styles.helper}>{t.createAccount.helper}</Text>
-
-        <TouchableOpacity
-          style={styles.facebookRow}
-          onPress={() => setFacebookNote(t.login.facebookSoon)}>
-          <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
-            <Text style={styles.facebookBadgeText}>f</Text>
-          </View>
-          <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
-        </TouchableOpacity>
-        {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
-
-        <View style={styles.orRow}>
-          <View style={styles.orLine} />
-          <Text style={styles.orText}>{t.login.or}</Text>
-          <View style={styles.orLine} />
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['top', 'bottom']}>
+      <View style={styles.screen}>
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back">
+            <Image
+              source={require('@/assets/images/arrow-left.png')}
+              style={styles.backArrow}
+            />
+          </Pressable>
+          <LanguageMenu />
         </View>
 
-        <TextInput
-          placeholder={t.createAccount.emailPlaceholder}
-          placeholderTextColor={theme.textMuted}
-          value={email}
-          onChangeText={setEmail}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.field}
-        />
-        <TextInput
-          placeholder="Full name (required)"
-          placeholderTextColor={theme.textMuted}
-          value={displayName}
-          onChangeText={setDisplayName}
-          autoCapitalize="words"
-          autoCorrect={false}
-          style={styles.field}
-        />
-        <TextInput
-          placeholder={t.createAccount.usernamePlaceholder}
-          placeholderTextColor={theme.textMuted}
-          value={username}
-          onChangeText={(value) => { setUsername(value); setUsernameStatus(''); }}
-          onEndEditing={() => checkUsername(username)}
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.field}
-        />
-        {checkingUsername ? <Text style={styles.usernameStatus}>Checking username…</Text> : usernameStatus ? <Text style={styles.usernameStatus}>{usernameStatus}</Text> : null}
-        <View style={styles.passwordRow}>
-          <TextInput
-            placeholder={t.createAccount.passwordPlaceholder}
-            placeholderTextColor={theme.textMuted}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!showPassword}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={styles.passwordInput}
+        <ScrollView
+          contentContainerStyle={[styles.content, { paddingHorizontal: Math.max(gutter, 24) }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <Image
+            source={require('../assets/images/icon.png')}
+            style={[styles.logo, { width: logoSize, height: logoSize }]}
+            resizeMode="contain"
+            accessibilityLabel="Esogram"
           />
+
+          <Text style={styles.title}>Create Account</Text>
+          <Text style={styles.subtitle}>Sign up to get started with Escogram</Text>
+
+          <View style={styles.inputBox}>
+            <Ionicons name="person-outline" size={20} color="#8E8E8E" />
+            <TextInput
+              placeholder="Enter your full name"
+              placeholderTextColor="#8E8E8E"
+              value={displayName}
+              onChangeText={setDisplayName}
+              autoCapitalize="words"
+              autoCorrect={false}
+              style={styles.inputText}
+            />
+          </View>
+
+          <View style={styles.inputBox}>
+            <Text style={styles.atIcon}>@</Text>
+            <TextInput
+              placeholder="Choose a username"
+              placeholderTextColor="#8E8E8E"
+              value={username}
+              onChangeText={(value) => { setUsername(value); setUsernameStatus(''); }}
+              onEndEditing={() => checkUsername(username)}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.inputText}
+            />
+            {checkingUsername ? null : usernameAvailable ? (
+              <Ionicons name="checkmark-circle" size={20} color="#34C759" />
+            ) : usernameTaken ? (
+              <Text style={styles.takenLabel}>Username taken</Text>
+            ) : null}
+          </View>
+          {!checkingUsername && usernameStatus && !usernameTaken && !usernameAvailable ? (
+            <Text style={styles.usernameStatus}>{usernameStatus}</Text>
+          ) : null}
+
+          <View style={styles.inputBox}>
+            <Ionicons name="mail-outline" size={20} color="#8E8E8E" />
+            <TextInput
+              placeholder="Enter your email"
+              placeholderTextColor="#8E8E8E"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.inputText}
+            />
+          </View>
+
+          <View style={styles.inputBox}>
+            <Ionicons name="lock-closed-outline" size={20} color="#8E8E8E" />
+            <TextInput
+              placeholder="Create a password"
+              placeholderTextColor="#8E8E8E"
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.inputText}
+            />
+            <TouchableOpacity
+              onPress={() => setShowPassword((shown) => !shown)}
+              style={styles.showButton}
+              accessibilityRole="button"
+              accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}>
+              <Ionicons
+                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                size={20}
+                color="#8E8E8E"
+              />
+            </TouchableOpacity>
+          </View>
+
+          {password ? (
+            <View style={styles.strengthWrap}>
+              <View style={styles.strengthTrack}>
+                <View
+                  style={[
+                    styles.strengthFill,
+                    { width: `${strength.percent}%`, backgroundColor: strength.color },
+                  ]}
+                />
+              </View>
+              <Text style={[styles.strengthLabel, { color: strength.color }]}>
+                {strength.label}
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={styles.termsRow}>
+            <TouchableOpacity
+              onPress={() => setAgreed((value) => !value)}
+              style={[styles.checkbox, agreed && styles.checkboxChecked]}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: agreed }}>
+              {agreed ? <Ionicons name="checkmark" size={16} color="#FFFFFF" /> : null}
+            </TouchableOpacity>
+            <Text style={styles.termsText}>
+              I agree to{' '}
+              <Text style={styles.link} onPress={() => void Linking.openURL(TERMS_URL)}>
+                Terms
+              </Text>
+              {' '}and{' '}
+              <Text style={styles.link} onPress={() => void Linking.openURL(PRIVACY_URL)}>
+                Privacy Policy
+              </Text>
+            </Text>
+          </View>
+
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+
           <TouchableOpacity
-            onPress={() => setShowPassword((shown) => !shown)}
-            style={styles.showButton}
-            accessibilityRole="button">
-            <Text style={styles.showLabel}>
-              {showPassword ? t.login.hide : t.login.show}
+            style={[styles.primaryButton, !canSubmit && styles.primaryButtonDisabled]}
+            onPress={handleCreate}
+            disabled={!canSubmit}>
+            <Text style={styles.primaryLabel}>
+              {busy ? 'Creating account...' : 'Sign Up'}
             </Text>
           </TouchableOpacity>
+
+          <View style={styles.orRow}>
+            <View style={styles.orLine} />
+            <Text style={styles.orText}>OR</Text>
+            <View style={styles.orLine} />
+          </View>
+
+          <TouchableOpacity
+            style={styles.googleRow}
+            onPress={() => setFacebookNote('Google sign-up is coming soon.')}>
+            <Text style={styles.googleG}>G</Text>
+            <Text style={styles.googleLabel}>Continue with Google</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.facebookRow}
+            onPress={() => setFacebookNote(t.login.facebookSoon)}>
+            <View style={styles.facebookBadge}>
+              <Text style={styles.facebookBadgeText}>f</Text>
+            </View>
+            <Text style={styles.facebookLabel}>Continue with Facebook</Text>
+          </TouchableOpacity>
+          {facebookNote ? <Text style={styles.socialNote}>{facebookNote}</Text> : null}
+        </ScrollView>
+
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>Already have an account? </Text>
+          <TouchableOpacity onPress={() => router.replace('/')} style={styles.footerTap}>
+            <Text style={styles.footerLink}>Log in</Text>
+          </TouchableOpacity>
         </View>
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-
-        <TouchableOpacity
-          style={[styles.primaryButton, busy && styles.primaryButtonBusy]}
-          onPress={handleCreate}
-          disabled={busy}>
-          {busy ? (
-            <ActivityIndicator color={theme.onAccent} />
-          ) : (
-            <Text style={styles.primaryLabel}>{t.createAccount.next}</Text>
-          )}
-        </TouchableOpacity>
-
-        <Text style={styles.terms}>{t.createAccount.terms}</Text>
-      </ScrollView>
-
-      <View style={styles.footer}>
-        <Text style={styles.footerText}>{t.createAccount.haveAccountLink} </Text>
-        <TouchableOpacity onPress={() => router.replace('/')} style={styles.footerTap}>
-          <Text style={styles.footerLink}>{t.createAccount.logIn}</Text>
-        </TouchableOpacity>
       </View>
-    </View>
-</SafeAreaView>
+    </SafeAreaView>
   );
 };
 
 const makeStyles = (theme) => ({
   screen: {
     flex: 1,
-    backgroundColor: theme.background,
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -277,8 +366,8 @@ const makeStyles = (theme) => ({
     paddingHorizontal: 8,
   },
   iconButton: {
-    width: TOUCH_TARGET,
-    height: TOUCH_TARGET,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -294,150 +383,232 @@ const makeStyles = (theme) => ({
   logo: {
     borderRadius: 20,
     alignSelf: 'center',
+    marginBottom: 12,
   },
-  helper: {
-    fontFamily: 'Roboto_400Regular',
-    fontSize: 14,
-    color: theme.textMuted,
-    textAlign: 'center',
-    marginTop: 16,
-    marginBottom: 18,
-    lineHeight: 19,
-  },
-  facebookRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: TOUCH_TARGET,
-  },
-  facebookBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  facebookBadgeText: {
-    color: theme.onAccent,
-    fontSize: 15,
+  title: {
+    color: '#000000',
+    fontSize: 28,
     fontWeight: '700',
-    lineHeight: 18,
+    textAlign: 'center',
   },
-  facebookLabel: {
-    color: theme.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  facebookNote: {
-    color: theme.textMuted,
-    fontSize: 13,
+  subtitle: {
+    color: '#737373',
+    fontSize: 14,
     textAlign: 'center',
     marginTop: 6,
+    marginBottom: 24,
   },
-  orRow: {
+  inputBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 18,
-    marginTop: 18,
-    marginBottom: 8,
+    gap: 10,
+    height: 48,
+    backgroundColor: '#FAFAFA',
+    borderWidth: 1,
+    borderColor: '#DBDBDB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginBottom: 12,
   },
-  orLine: {
+  inputText: {
     flex: 1,
-    height: 1,
-    backgroundColor: theme.border,
+    height: '100%',
+    fontSize: 15,
+    color: '#000000',
   },
-  orText: {
-    color: theme.textMuted,
+  atIcon: {
+    color: '#8E8E8E',
+    fontSize: 18,
+    fontWeight: '600',
+    width: 20,
+    textAlign: 'center',
+  },
+  takenLabel: {
+    color: '#FF3B30',
     fontSize: 13,
     fontWeight: '600',
   },
-  field: {
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
-    minHeight: TOUCH_TARGET,
-    paddingVertical: 14,
-    fontSize: 15,
-    color: theme.text,
-    fontFamily: 'Roboto_400Regular',
-  },
-  usernameStatus: { color: theme.textMuted, fontSize: 12, marginTop: 6 },
-  passwordRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
-  },
-  passwordInput: {
-    flex: 1,
-    minHeight: TOUCH_TARGET,
-    paddingVertical: 14,
-    fontSize: 15,
-    color: theme.text,
-    fontFamily: 'Roboto_400Regular',
+  usernameStatus: {
+    color: '#737373',
+    fontSize: 12,
+    marginTop: -6,
+    marginBottom: 12,
   },
   showButton: {
-    minWidth: TOUCH_TARGET,
-    minHeight: TOUCH_TARGET,
+    width: 32,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingLeft: 8,
   },
-  showLabel: {
-    color: theme.textMuted,
+  strengthWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: -4,
+    marginBottom: 12,
+  },
+  strengthTrack: {
+    flex: 1,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#EFEFEF',
+    overflow: 'hidden',
+  },
+  strengthFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  strengthLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    width: 56,
+    textAlign: 'right',
+  },
+  termsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  checkbox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#DBDBDB',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  checkboxChecked: {
+    backgroundColor: '#0095F6',
+    borderColor: '#0095F6',
+  },
+  termsText: {
+    flex: 1,
+    color: '#262626',
     fontSize: 13,
+    lineHeight: 19,
+  },
+  link: {
+    color: '#0095F6',
     fontWeight: '600',
   },
   error: {
     color: theme.danger,
     fontSize: 13,
-    marginTop: 12,
+    marginTop: 8,
   },
   primaryButton: {
-    backgroundColor: theme.accent,
-    borderRadius: 8,
-    minHeight: TOUCH_TARGET,
+    backgroundColor: '#0095F6',
+    borderRadius: 12,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 22,
+    marginTop: 16,
   },
-  primaryButtonBusy: {
-    opacity: 0.6,
+  primaryButtonDisabled: {
+    backgroundColor: '#B2DFFC',
   },
   primaryLabel: {
-    color: theme.onAccent,
-    fontWeight: '600',
-    fontSize: 15,
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 16,
   },
-  terms: {
-    fontFamily: 'Roboto_400Regular',
-    fontSize: 12,
-    color: theme.textMuted,
+  orRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 22,
+    marginBottom: 18,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#DBDBDB',
+  },
+  orText: {
+    color: '#737373',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  googleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    height: 48,
+    marginBottom: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DBDBDB',
+    borderRadius: 12,
+  },
+  googleG: {
+    color: '#4285F4',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  googleLabel: {
+    color: '#000000',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  facebookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    height: 48,
+    backgroundColor: '#1877F2',
+    borderRadius: 12,
+  },
+  facebookBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  facebookBadgeText: {
+    color: '#1877F2',
+    fontSize: 15,
+    fontWeight: '800',
+    lineHeight: 18,
+  },
+  facebookLabel: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  socialNote: {
+    color: '#737373',
+    fontSize: 13,
     textAlign: 'center',
-    marginTop: 18,
-    lineHeight: 17,
+    marginTop: 8,
   },
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     paddingBottom: 12,
-    borderTopWidth: 1,
-    borderTopColor: theme.border,
   },
   footerTap: {
-    minHeight: TOUCH_TARGET,
+    minHeight: 48,
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
   },
   footerText: {
-    color: theme.textMuted,
+    color: '#737373',
     fontSize: 14,
   },
   footerLink: {
-    color: theme.accent,
+    color: '#0095F6',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });
 

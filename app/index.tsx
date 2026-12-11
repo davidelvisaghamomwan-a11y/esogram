@@ -3,6 +3,7 @@ import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
 import * as AuthSession from 'expo-auth-session';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
+import { Ionicons } from '@expo/vector-icons';
 import {
   ActivityIndicator,
   Platform,
@@ -568,15 +569,19 @@ export default function App() {
           <EsogramLogo
             markWidth={logoWidth}
             fontSize={logoFont}
-            tone={theme.isDark ? 'light' : 'dark'}
+            tone="dark"
             stacked
           />
         </View>
 
+        <Text style={styles.title}>Welcome back</Text>
+        <Text style={styles.subtitle}>Log in to continue to Escogram</Text>
+
         <View style={styles.field}>
+          <Ionicons name="person-outline" size={20} color="#8E8E8E" />
           <TextInput
-            placeholder={t.login.username}
-            placeholderTextColor={theme.textMuted}
+            placeholder="Enter your username"
+            placeholderTextColor="#8E8E8E"
             value={identifier}
             onChangeText={setIdentifier}
             keyboardType="email-address"
@@ -587,9 +592,10 @@ export default function App() {
         </View>
 
         <View style={styles.field}>
+          <Ionicons name="lock-closed-outline" size={20} color="#8E8E8E" />
           <TextInput
-            placeholder={t.login.password}
-            placeholderTextColor={theme.textMuted}
+            placeholder="Enter your password"
+            placeholderTextColor="#8E8E8E"
             value={password}
             onChangeText={setPassword}
             secureTextEntry={!showPassword}
@@ -601,12 +607,19 @@ export default function App() {
           <TouchableOpacity
             onPress={() => setShowPassword((shown) => !shown)}
             style={styles.showButton}
-            accessibilityRole="button">
-            <Text style={styles.showLabel}>
-              {showPassword ? t.login.hide : t.login.show}
-            </Text>
+            accessibilityRole="button"
+            accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}>
+            <Ionicons
+              name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color="#8E8E8E"
+            />
           </TouchableOpacity>
         </View>
+
+        <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
+          <Text style={styles.forgotLabel}>Forgot password?</Text>
+        </TouchableOpacity>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -625,7 +638,7 @@ export default function App() {
             />
             <TouchableOpacity onPress={onTwoFactorPress} disabled={busy} style={styles.loginButton}>
               {busy ? (
-                <ActivityIndicator color={theme.onAccent} />
+                <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.loginLabel}>{t.login.twoFactorSubmit}</Text>
               )}
@@ -666,7 +679,7 @@ export default function App() {
             />
             <TouchableOpacity onPress={onCreateProfilePress} disabled={busy} style={styles.loginButton}>
               {busy ? (
-                <ActivityIndicator color={theme.onAccent} />
+                <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.loginLabel}>{t.createAccount.next}</Text>
               )}
@@ -698,19 +711,15 @@ export default function App() {
           onPress={onLoginPress}
           disabled={busy}>
           {busy ? (
-            <ActivityIndicator color={theme.onAccent} />
+            <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.loginLabel}>{t.login.submit}</Text>
+            <Text style={styles.loginLabel}>Log In</Text>
           )}
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={onForgotPasswordPress} style={styles.forgot}>
-          <Text style={styles.forgotLabel}>{t.login.forgot}</Text>
         </TouchableOpacity>
 
         <View style={styles.orRow}>
           <View style={styles.orLine} />
-          <Text style={styles.orText}>{t.login.or}</Text>
+          <Text style={styles.orText}>OR</Text>
           <View style={styles.orLine} />
         </View>
 
@@ -719,9 +728,9 @@ export default function App() {
           onPress={onGoogleLoginPress}
           disabled={busy || googleBusy}>
           {googleBusy ? (
-            <ActivityIndicator color={theme.google} />
+            <ActivityIndicator color="#000000" />
           ) : (
-            <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
+            <Text style={styles.googleG}>G</Text>
           )}
           <Text style={styles.googleLabel}>Continue with Google</Text>
         </TouchableOpacity>
@@ -730,19 +739,21 @@ export default function App() {
           style={styles.facebookRow}
           onPress={onFacebookLoginPress}
           disabled={busy || facebookBusy}>
-          {facebookBusy ? <ActivityIndicator color={theme.facebook} /> : (
-            <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
+          {facebookBusy ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <View style={styles.facebookBadge}>
               <Text style={styles.facebookBadgeText}>f</Text>
             </View>
           )}
-          <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
+          <Text style={styles.facebookLabel}>Continue with Facebook</Text>
         </TouchableOpacity>
       </ScrollView>
 
       <View style={styles.footer}>
-        <Text style={styles.footerText}>{t.login.noAccount} </Text>
+        <Text style={styles.footerText}>Don't have an account? </Text>
         <TouchableOpacity onPress={onCreateAccountPress} style={styles.footerTap}>
-          <Text style={styles.footerLink}>{t.login.signUp}</Text>
+          <Text style={styles.footerLink}>Sign up</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>
@@ -753,7 +764,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: theme.background,
+    backgroundColor: '#FFFFFF',
   },
   languageBar: {
     alignItems: 'center',
@@ -769,36 +780,65 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
   },
   logo: {
     alignSelf: 'center',
-    marginBottom: 26,
+    marginBottom: 20,
+  },
+  title: {
+    color: '#000000',
+    fontSize: 28,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  subtitle: {
+    color: '#737373',
+    fontSize: 14,
+    textAlign: 'center',
+    marginBottom: 28,
   },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: theme.elevated,
+    backgroundColor: '#FAFAFA',
     borderWidth: 1,
-    borderColor: theme.border,
-    borderRadius: 8,
+    borderColor: '#DBDBDB',
+    borderRadius: 12,
     paddingHorizontal: 14,
-    minHeight: 48,
+    height: 48,
     marginBottom: 12,
   },
   fieldInput: {
     flex: 1,
-    alignSelf: 'stretch',
-    paddingVertical: 14,
+    height: '100%',
     fontSize: 15,
-    color: theme.text,
+    color: '#000000',
+  },
+  showButton: {
+    width: 32,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   error: {
     color: theme.danger,
     fontSize: 13,
     marginBottom: 10,
   },
+  forgot: {
+    alignSelf: 'flex-end',
+    marginBottom: 16,
+    minHeight: 32,
+    justifyContent: 'center',
+  },
+  forgotLabel: {
+    color: '#0095F6',
+    fontSize: 14,
+    fontWeight: '500',
+  },
   loginButton: {
-    backgroundColor: theme.accent,
-    borderRadius: 8,
-    minHeight: TOUCH_TARGET,
+    backgroundColor: '#0095F6',
+    borderRadius: 12,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 4,
@@ -807,26 +847,14 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     opacity: 0.6,
   },
   loginLabel: {
-    color: theme.onAccent,
-    fontWeight: '600',
-    fontSize: 15,
-  },
-  forgot: {
-    alignSelf: 'center',
-    marginTop: 12,
-    minHeight: TOUCH_TARGET,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  forgotLabel: {
-    color: theme.text,
-    fontSize: 14,
-    fontWeight: '500',
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 16,
   },
   linkPanel: {
     borderWidth: 1,
     borderColor: theme.border,
-    borderRadius: 8,
+    borderRadius: 12,
     padding: 14,
     backgroundColor: theme.elevated,
     marginTop: 4,
@@ -842,93 +870,94 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     backgroundColor: theme.elevated,
     borderWidth: 1,
     borderColor: theme.border,
-    borderRadius: 8,
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 12,
-    minHeight: TOUCH_TARGET,
+    minHeight: 48,
     fontSize: 15,
     color: theme.text,
-  },
-  showButton: {
-    minWidth: TOUCH_TARGET,
-    minHeight: TOUCH_TARGET,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  showLabel: {
-    color: theme.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  orRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 18,
-    marginTop: 28,
-    marginBottom: 22,
-  },
-  orLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: theme.border,
-  },
-  orText: {
-    color: theme.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  googleRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
-    minHeight: TOUCH_TARGET, marginBottom: 8, backgroundColor: theme.elevated, borderWidth: 1,
-    borderColor: theme.border, borderRadius: 8,
-  },
-  googleG: { fontSize: 20, fontWeight: '700' },
-  googleLabel: { color: theme.text, fontSize: 15, fontWeight: '600' },
-  facebookRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: TOUCH_TARGET,
-  },
-  facebookBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  facebookBadgeText: {
-    color: theme.onAccent,
-    fontSize: 15,
-    fontWeight: '700',
-    lineHeight: 18,
-  },
-  facebookLabel: {
-    color: theme.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  facebookNote: {
-    color: theme.textMuted,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 6,
   },
   linkTap: {
-    minHeight: TOUCH_TARGET,
+    minHeight: 48,
     justifyContent: 'center',
   },
   linkAction: {
-    color: theme.accent,
+    color: '#0095F6',
     fontWeight: '600',
     textAlign: 'center',
   },
   linkCancel: {
-    color: theme.textMuted,
+    color: '#737373',
     fontWeight: '600',
     fontSize: 13,
     textAlign: 'center',
+  },
+  orRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 24,
+    marginBottom: 18,
+  },
+  orLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: '#DBDBDB',
+  },
+  orText: {
+    color: '#737373',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  googleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    height: 48,
+    marginBottom: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#DBDBDB',
+    borderRadius: 12,
+  },
+  googleG: {
+    color: '#4285F4',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  googleLabel: {
+    color: '#000000',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  facebookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    height: 48,
+    backgroundColor: '#1877F2',
+    borderRadius: 12,
+  },
+  facebookBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  facebookBadgeText: {
+    color: '#1877F2',
+    fontSize: 15,
+    fontWeight: '800',
+    lineHeight: 18,
+  },
+  facebookLabel: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '600',
   },
   footer: {
     flexDirection: 'row',
@@ -937,17 +966,17 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     paddingBottom: 12,
   },
   footerTap: {
-    minHeight: TOUCH_TARGET,
+    minHeight: 48,
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
   },
   footerText: {
-    color: theme.textMuted,
+    color: '#737373',
     fontSize: 14,
   },
   footerLink: {
-    color: theme.accent,
+    color: '#0095F6',
     fontSize: 14,
-    fontWeight: '600',
+    fontWeight: '700',
   },
 });

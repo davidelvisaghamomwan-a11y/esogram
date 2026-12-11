@@ -16,6 +16,8 @@ import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
+import { EsogramLogo } from '@/components/EsogramLogo';
+import { Ionicons } from '@expo/vector-icons';
 import { isApiConfigured, sendPasswordReset } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
 
@@ -29,7 +31,6 @@ const ForgottenLogin = () => {
   const theme = useTheme();
   const styles = makeStyles(theme);
   const { width, gutter } = useLayout();
-  const lockSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
   const [fontsLoaded, fontError] = useFonts({
     Roboto_500Medium,
     Roboto_400Regular,
@@ -85,91 +86,89 @@ const ForgottenLogin = () => {
     return null; // or a loading spinner
   }
 
+  const logoWidth = Math.round(Math.min(160, Math.max(112, width * 0.4)));
+  const logoFont = Math.round(Math.min(44, Math.max(32, width * 0.12)));
+  const emailEmpty = !email.trim();
+
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
-<View style={styles.screen}>
-      <View style={styles.header}>
-        <Pressable
-          onPress={() => router.replace('/')}
-          style={styles.iconButton}
-          accessibilityRole="button"
-          accessibilityLabel="Back">
-          <Image
-            source={require('@/assets/images/arrow-left.png')}
-            style={styles.backArrow}
-          />
-        </Pressable>
-        <LanguageMenu />
+    <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['top', 'bottom']}>
+      <View style={styles.screen}>
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => router.replace('/')}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Back">
+            <Image
+              source={require('@/assets/images/arrow-left.png')}
+              style={styles.backArrow}
+            />
+          </Pressable>
+          <LanguageMenu />
+        </View>
+
+        <ScrollView
+          contentContainerStyle={[styles.content, { paddingHorizontal: Math.max(gutter, 24) }]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <View style={styles.logo}>
+            <EsogramLogo
+              markWidth={logoWidth}
+              fontSize={logoFont}
+              tone="dark"
+              stacked
+            />
+          </View>
+
+          <View style={styles.iconCircle}>
+            <Ionicons name="lock-closed" size={56} color="#0B5CAD" />
+          </View>
+
+          <Text style={styles.title}>Forgot Password</Text>
+          <Text style={styles.subtitle}>Enter your email to receive reset code</Text>
+
+          <View style={styles.inputBox}>
+            <Ionicons name="mail-outline" size={20} color="#8E8E8E" />
+            <TextInput
+              placeholder="Email"
+              placeholderTextColor="#8E8E8E"
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              onSubmitEditing={handleRequest}
+              style={styles.inputText}
+            />
+          </View>
+
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+
+          <TouchableOpacity
+            style={[
+              styles.primaryButton,
+              (emailEmpty || busy) && styles.primaryButtonDisabled,
+            ]}
+            onPress={handleRequest}
+            disabled={emailEmpty || busy}>
+            <Text style={styles.primaryLabel}>{busy ? 'Sending...' : 'Send Code'}</Text>
+          </TouchableOpacity>
+
+          {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+
+          <TouchableOpacity onPress={() => router.replace('/')} style={styles.backLink}>
+            <Text style={styles.backLabel}>← Back to Login</Text>
+          </TouchableOpacity>
+        </ScrollView>
       </View>
-
-      <ScrollView
-        contentContainerStyle={[
-          styles.content,
-          { paddingHorizontal: gutter, paddingBottom: 24 },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        <View
-          style={[
-            styles.lockCircle,
-            { width: lockSize, height: lockSize, borderRadius: lockSize / 2 },
-          ]}>
-          <View style={styles.lockShackle} />
-          <View style={styles.lockBody} />
-        </View>
-
-        <Text style={styles.title}>{t.forgotPassword.title}</Text>
-        <Text style={styles.body}>{t.forgotPassword.promptEmail}</Text>
-
-        <TextInput
-          placeholder={t.forgotPassword.identifierPlaceholder}
-          placeholderTextColor={theme.textMuted}
-          value={email}
-          onChangeText={setEmail}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          onSubmitEditing={handleRequest}
-          style={styles.field}
-        />
-
-        <TouchableOpacity
-          style={[styles.primaryButton, busy && styles.primaryButtonBusy]}
-          onPress={handleRequest}
-          disabled={busy}>
-          {busy ? (
-            <ActivityIndicator color={theme.onAccent} />
-          ) : (
-            <Text style={styles.primaryLabel}>{t.forgotPassword.submit}</Text>
-          )}
-        </TouchableOpacity>
-
-        {error ? <Text style={styles.error}>{error}</Text> : null}
-        {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-
-        <View style={styles.orRow}>
-          <View style={styles.orLine} />
-          <Text style={styles.orText}>{t.forgotPassword.or}</Text>
-          <View style={styles.orLine} />
-        </View>
-
-        <TouchableOpacity onPress={() => router.replace('/createaccount')} style={styles.linkRow}>
-          <Text style={styles.link}>{t.forgotPassword.create}</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={() => router.replace('/')} style={styles.linkRow}>
-          <Text style={styles.link}>{t.forgotPassword.back}</Text>
-        </TouchableOpacity>
-      </ScrollView>
-    </View>
-</SafeAreaView>
+    </SafeAreaView>
   );
 };
 
 const makeStyles = (theme) => ({
   screen: {
     flex: 1,
-    backgroundColor: theme.background,
+    backgroundColor: '#FFFFFF',
   },
   header: {
     flexDirection: 'row',
@@ -179,8 +178,8 @@ const makeStyles = (theme) => ({
     paddingHorizontal: 8,
   },
   iconButton: {
-    width: TOUCH_TARGET,
-    height: TOUCH_TARGET,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -190,113 +189,92 @@ const makeStyles = (theme) => ({
     resizeMode: 'contain',
   },
   content: {
-    paddingTop: 26,
+    paddingTop: 60,
+    paddingBottom: 24,
   },
-  lockCircle: {
-    borderWidth: 2,
-    borderColor: theme.border,
+  logo: {
+    alignSelf: 'center',
+  },
+  iconCircle: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: '#DBEAFE',
     alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 22,
-  },
-  lockShackle: {
-    width: 20,
-    height: 16,
-    borderWidth: 2,
-    borderColor: theme.border,
-    borderTopLeftRadius: 10,
-    borderTopRightRadius: 10,
-    borderBottomWidth: 0,
-    marginBottom: -2,
-  },
-  lockBody: {
-    width: 28,
-    height: 20,
-    borderWidth: 2,
-    borderColor: theme.border,
-    borderRadius: 4,
+    marginTop: 40,
   },
   title: {
-    fontFamily: 'Roboto_600SemiBold',
-    fontSize: 20,
-    color: theme.text,
+    color: '#000000',
+    fontSize: 28,
+    fontWeight: '700',
     textAlign: 'center',
+    marginTop: 24,
   },
-  body: {
-    fontFamily: 'Roboto_400Regular',
+  subtitle: {
+    color: '#737373',
     fontSize: 14,
-    color: theme.text,
     textAlign: 'center',
-    lineHeight: 20,
-    marginTop: 12,
-    marginBottom: 22,
+    marginTop: 8,
   },
-  field: {
-    borderBottomWidth: 1,
-    borderBottomColor: theme.border,
-    minHeight: TOUCH_TARGET,
-    paddingVertical: 12,
-    fontSize: 15,
-    color: theme.text,
-    fontFamily: 'Roboto_400Regular',
-  },
-  primaryButton: {
-    backgroundColor: theme.accent,
-    borderRadius: 8,
-    minHeight: TOUCH_TARGET,
+  inputBox: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 22,
+    gap: 10,
+    height: 48,
+    backgroundColor: '#FAFAFA',
+    borderWidth: 1,
+    borderColor: '#DBDBDB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    marginTop: 32,
   },
-  primaryButtonBusy: {
-    opacity: 0.6,
-  },
-  primaryLabel: {
-    color: theme.onAccent,
-    fontWeight: '600',
+  inputText: {
+    flex: 1,
+    height: '100%',
     fontSize: 15,
+    color: '#000000',
   },
   error: {
     color: theme.danger,
     fontSize: 13,
-    marginTop: 12,
-    textAlign: 'center',
+    marginTop: 8,
+  },
+  primaryButton: {
+    backgroundColor: '#0095F6',
+    borderRadius: 12,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 24,
+  },
+  primaryButtonDisabled: {
+    backgroundColor: '#B2DFFC',
+  },
+  primaryLabel: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 16,
   },
   notice: {
-    color: theme.text,
+    color: '#262626',
     fontSize: 13,
     marginTop: 12,
     textAlign: 'center',
     lineHeight: 18,
   },
-  orRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 18,
-    marginTop: 26,
-    marginBottom: 18,
+  backLink: {
+    alignSelf: 'center',
+    marginTop: 24,
+    minHeight: 48,
+    justifyContent: 'center',
   },
-  orLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: theme.border,
-  },
-  orText: {
-    color: theme.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  link: {
-    color: theme.accent,
-    fontSize: 14,
+  backLabel: {
+    color: '#0095F6',
+    fontSize: 15,
     fontWeight: '600',
     textAlign: 'center',
-  },
-  linkRow: {
-    marginTop: 8,
-    minHeight: TOUCH_TARGET,
-    justifyContent: 'center',
   },
 });
 
