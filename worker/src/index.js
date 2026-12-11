@@ -1799,6 +1799,34 @@ async function deletePost(request, env, params) {
   }
   return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
+
+async function deleteAllMyPosts(request, env) {
+  const user = await requireUser(request, env);
+  const posts = await all(
+    env,
+    'SELECT id, user_id, image_key, poster_key FROM posts WHERE user_id = ?',
+    user.id
+  );
+  let deleted = 0;
+  for (const post of posts) {
+    try {
+      await permanentlyDeletePostMedia(env, post);
+      deleted += 1;
+    } catch (cause) {
+      console.error('Bulk post media deletion failed; tombstone retained for retry', {
+        postId: post.id,
+        error: String(cause?.message ?? cause),
+      });
+      throw new HttpError(
+        503,
+        'media_delete_failed',
+        `Deleted ${deleted} posts. Cleanup for another post is pending; retry to finish.`
+      );
+    }
+  }
+  return json({ success: true, deleted, permanent: true, media_deleted: true });
+}
+
 async function explore(request, env) {
   const viewer = await currentUser(request, env);
   const limit = Math.min(Number(new URL(request.url).searchParams.get('limit') ?? 30), 60);
@@ -6554,6 +6582,7 @@ const ROUTES = [
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],
   ['POST', /^\/api\/posts$/, createPost],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
+  ['DELETE', /^\/api\/me\/posts$/, deleteAllMyPosts],
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
