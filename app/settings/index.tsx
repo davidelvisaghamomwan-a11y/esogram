@@ -25,6 +25,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
@@ -163,6 +164,12 @@ export default function SettingsMainScreen() {
             onPress={() => go('/ads')}
           />
           <SettingsRow
+            title="Filters"
+            subtitle="Photo filters, presets and your own looks"
+            icon="color-filter-outline"
+            onPress={() => go('/filters')}
+          />
+          <SettingsRow
             title="GIFs"
             subtitle="Trending, stickers and your GIPHY favorites"
             icon="images-outline"
@@ -188,7 +195,7 @@ export default function SettingsMainScreen() {
         </SettingsGroup>
 
         <Text style={[styles.footer, { color: palette.secondary }]}>
-          Instaclone · Version 1.0.0{'\n'}Made by the Esogram team
+          Esogram · Version {Constants.expoConfig?.version ?? '1.0.0'}{'\n'}Made by the Esogram team
         </Text>
         <Notice message={notice} />
       </ScrollView>
