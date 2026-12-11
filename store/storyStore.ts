@@ -344,9 +344,16 @@ export const useStoryStore = create<StoryState>((set, get) => ({
        * covers an empty feed too, and it never leaves a seed row beside a
        * server row for the same account.
        */
+      const returned = new Set(rows.map((row) => row.id));
       const stories: Record<string, Story[]> = {};
       for (const [username, list] of Object.entries(state.stories)) {
-        const kept = list.filter((item) => !SEED_IDS.has(item.id));
+        const kept = list.filter((item) => {
+          if (SEED_IDS.has(item.id)) return false;
+          // A row from the Worker must still be in this answer. A deleted or
+          // expired story would otherwise stay on the device for good.
+          if (item.remoteId) return returned.has(item.remoteId);
+          return true;
+        });
         if (kept.length) stories[username] = kept;
       }
       for (const row of rows) {
