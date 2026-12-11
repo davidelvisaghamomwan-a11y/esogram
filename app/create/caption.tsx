@@ -83,6 +83,7 @@ export default function CreateCaptionScreen() {
   const music = useCreateStore((state) => state.music);
   const reminder = useCreateStore((state) => state.reminder);
   const settings = useCreateStore((state) => state.settings);
+  const reelCover = useCreateStore((state) => state.reelCover);
   const shareTo = useCreateStore((state) => state.shareTo);
   const audience = useCreateStore((state) => state.audience);
   const progress = useCreateStore((state) => state.progress);
@@ -159,7 +160,8 @@ export default function CreateCaptionScreen() {
       setProgress(100);
 
       if (isReel) {
-        addReel(media[0].uri, caption, {
+        // The cover chosen in the reel editor becomes the still the grid shows.
+        addReel(reelCover ?? media[0].uri, caption, {
           // A recorded video plays in the player; a photo stays a poster frame.
           video: media[0].type === 'video' ? media[0].uri : undefined,
           effectId,

@@ -118,8 +118,11 @@ type CreateState = {
   drafts: CreateDraft[];
   /** Upload progress 0-100 while publishing. */
   progress: number;
+  /** The frame the reel shows before it plays. Empty means the first frame. */
+  reelCover: string | null;
 
   setKind: (kind: CreateKind) => void;
+  setReelCover: (uri: string | null) => void;
   /** A new selection starts clean: tags/filter/edits belong to the old media. */
   setMedia: (media: CreateMedia[]) => void;
   addMedia: (media: CreateMedia) => void;
@@ -162,6 +165,7 @@ function emptyCreate() {
     audience: 'Everyone' as CreateAudience,
     reminder: null,
     progress: 0,
+    reelCover: null as string | null,
   };
 }
 
@@ -170,6 +174,8 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
   drafts: [],
 
   setKind: (kind) => set({ kind }),
+
+  setReelCover: (uri) => set({ reelCover: uri }),
 
   setMedia: (media) =>
     set({
@@ -184,6 +190,7 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
       music: null,
       settings: { ...DEFAULT_SETTINGS },
       progress: 0,
+      reelCover: null,
     }),
 
   addMedia: (media) =>

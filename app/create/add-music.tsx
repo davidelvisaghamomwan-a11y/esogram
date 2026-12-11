@@ -5,8 +5,10 @@
  * createStore and returns to the caption, which shows the title.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useAudioPlayer } from 'expo-audio';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { MOCK_AUDIO } from '@/lib/mockAll';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useCreateStore, type CreateMusic } from '@/store/createStore';
@@ -28,6 +30,22 @@ export default function AddMusicScreen() {
   const selected = useCreateStore((state) => state.music);
   const setMusic = useCreateStore((state) => state.setMusic);
   const [query, setQuery] = useState('');
+  const player = useAudioPlayer(null);
+
+  // The list starts silent. A tap plays the track, so the choice is heard
+  // before it goes into the reel.
+  useEffect(() => () => player.pause(), [player]);
+
+  const previewUrlOf = (id: string, title: string) =>
+    MOCK_AUDIO.find((track) => track.id === id)?.previewUrl ??
+    MOCK_AUDIO.find((track) => track.title === title)?.previewUrl ??
+    null;
+
+  const applyTrack = (track: CreateMusic) => {
+    setMusic(track);
+    player.pause();
+    goBack('/create/caption');
+  };
 
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -39,7 +57,21 @@ export default function AddMusicScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
-      <CreateHeader title="Add music" onBack={() => goBack('/create/caption')} />
+      <CreateHeader
+        title="Add music"
+        onBack={() => goBack('/create/caption')}
+        right={
+          selected ? (
+            <Pressable
+              onPress={() => applyTrack(selected)}
+              style={styles.useButton}
+              accessibilityRole="button"
+              accessibilityLabel="Use this sound">
+              <Text style={[styles.useText, { color: theme.accent }]}>Use</Text>
+            </Pressable>
+          ) : null
+        }
+      />
 
       <View style={[styles.searchWrap, { borderColor: theme.border, backgroundColor: theme.surface }]}>
         <Ionicons name="search" size={18} color={theme.textMuted} />
@@ -59,12 +91,22 @@ export default function AddMusicScreen() {
           <Pressable
             key={track.id}
             onPress={() => {
+              if (selected?.id === track.id) {
+                applyTrack(track);
+                return;
+              }
+              // First tap: choose it and play a sample. The Use button or a
+              // second tap puts it in the reel.
               setMusic(track);
-              goBack('/create/caption');
+              const url = previewUrlOf(track.id, track.title);
+              if (url) {
+                player.replace({ uri: url });
+                player.play();
+              }
             }}
             style={[styles.row, { borderBottomColor: theme.border }]}
             accessibilityRole="button"
-            accessibilityLabel={`Use ${track.title} by ${track.artist}`}>
+            accessibilityLabel={`Play ${track.title} by ${track.artist}`}>
             <View style={[styles.art, { backgroundColor: theme.surface }]}>
               <Ionicons name="musical-note" size={22} color={theme.text} />
             </View>
@@ -122,4 +164,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 15, fontWeight: '600' },
   artist: { fontSize: 12, marginTop: 2 },
   remove: { alignItems: 'center', paddingVertical: 22 },
+  useButton: { paddingHorizontal: 12, height: 36, justifyContent: 'center' },
+  useText: { fontSize: 15, fontWeight: '700' },
 });

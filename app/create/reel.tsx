@@ -13,13 +13,16 @@ import {
   useAudioRecorder,
 } from 'expo-audio';
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import * as VideoThumbnails from 'expo-video-thumbnails';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -43,7 +46,17 @@ import { findPost, useFeedStore } from '@/store/feedStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { CameraCapture } from '@/components/create/CameraCapture';
 import { CreateHeader, PermissionScreen } from '@/components/create/ui';
-import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
+import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
+import { TrimSlider } from '@/components/TrimSlider';
+import { ReelTextLayer } from '@/components/create/ReelTextLayer';
+import {
+  REEL_TEXT_COLORS,
+  REEL_TEXT_SIZES,
+  REEL_TEXT_STYLES,
+  createReelText,
+  type ReelTextOverlay,
+  type ReelTextStyle,
+} from '@/lib/reelText';
 import { go, goBack } from '@/utils/navigation';
 
 const DURATIONS = [15, 30, 60, 90] as const;
@@ -86,9 +99,24 @@ export default function CreateReelScreen() {
 
   const [duration, setDuration] = useState<number>(15);
   const [recording, setRecording] = useState(true);
-  const [texts, setTexts] = useState<string[]>([]);
+  const [texts, setTexts] = useState<ReelTextOverlay[]>([]);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [textSheet, setTextSheet] = useState(false);
+  const [textTarget, setTextTarget] = useState<ReelTextOverlay | null>(null);
   const [textDraft, setTextDraft] = useState('');
+  const [textStyle, setTextStyle] = useState<ReelTextStyle>('classic');
+  const [textColor, setTextColor] = useState('#FFFFFF');
+  const [textSize, setTextSize] = useState(32);
+  const [trimSheet, setTrimSheet] = useState(false);
+  const [trim, setTrim] = useState({ start: 0, end: 0 });
+  const [coverSheet, setCoverSheet] = useState(false);
+  const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [paused, setPaused] = useState(false);
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 300 });
+  const reelCover = useCreateStore((state) => state.reelCover);
+  const setReelCover = useCreateStore((state) => state.setReelCover);
   // GIPHY stickers on the reel preview: drag, pinch, twist.
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [gifSheet, setGifSheet] = useState(false);
@@ -112,6 +140,127 @@ export default function CreateReelScreen() {
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [voiceRecording, setVoiceRecording] = useState(false);
+
+  const preview = media[0];
+  const isVideo = preview?.type === 'video';
+  const clipDuration = Math.max(1, Number(preview?.duration) || duration);
+
+  // The preview plays the real clip, so a reel is edited against the video and
+  // not a still frame. Like Instagram and TikTok it starts muted.
+  const player = useVideoPlayer((isVideo ? preview?.uri : null) as VideoSource, (instance) => {
+    instance.loop = true;
+    instance.muted = true;
+  });
+
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
+  useEffect(() => {
+    setTrim((current) =>
+      current.end > 0
+        ? { start: Math.min(current.start, clipDuration - 1), end: Math.min(current.end, clipDuration) }
+        : { start: 0, end: clipDuration }
+    );
+  }, [clipDuration]);
+
+  // The trim window is the part the editor plays.
+  useEffect(() => {
+    if (!isVideo) return;
+    player.currentTime = trim.start;
+    player.play();
+    setPaused(false);
+  }, [isVideo, player, trim.start]);
+
+  useEffect(() => {
+    if (!isVideo) return;
+    const timer = setInterval(() => {
+      const end = trim.end || clipDuration;
+      if (!paused && player.currentTime >= end - 0.05) {
+        player.currentTime = trim.start;
+      }
+    }, 250);
+    return () => clearInterval(timer);
+  }, [clipDuration, isVideo, paused, player, trim]);
+
+  const selectedText = texts.find((item) => item.id === selectedTextId) ?? null;
+
+  const openTextSheet = (overlay: ReelTextOverlay | null) => {
+    setTextTarget(overlay);
+    setTextDraft(overlay?.text ?? '');
+    setTextStyle(overlay?.style ?? 'classic');
+    setTextColor(overlay?.color ?? '#FFFFFF');
+    setTextSize(overlay?.size ?? 32);
+    setTextSheet(true);
+  };
+
+  const saveText = () => {
+    const value = textDraft.trim();
+    if (!value) return;
+    if (textTarget) {
+      setTexts((list) =>
+        list.map((item) =>
+          item.id === textTarget.id
+            ? { ...item, text: value, style: textStyle, color: textColor, size: textSize }
+            : item
+        )
+      );
+    } else {
+      const overlay = { ...createReelText(value), style: textStyle, color: textColor, size: textSize };
+      setTexts((list) => [...list, overlay]);
+      setSelectedTextId(overlay.id);
+    }
+    setTextSheet(false);
+  };
+
+  const removeText = (id: string) => {
+    setTexts((list) => list.filter((item) => item.id !== id));
+    setSelectedTextId(null);
+  };
+
+  const cycleTextStyle = () => {
+    if (!selectedText) return;
+    const index = REEL_TEXT_STYLES.findIndex((item) => item.id === selectedText.style);
+    const next = REEL_TEXT_STYLES[(index + 1) % REEL_TEXT_STYLES.length].id;
+    setTexts((list) =>
+      list.map((item) => (item.id === selectedText.id ? { ...item, style: next } : item))
+    );
+  };
+
+  const changeTextSize = (delta: number) => {
+    if (!selectedText) return;
+    setTexts((list) =>
+      list.map((item) =>
+        item.id === selectedText.id
+          ? { ...item, size: Math.max(REEL_TEXT_SIZES[0], Math.min(REEL_TEXT_SIZES[REEL_TEXT_SIZES.length - 1], item.size + delta)) }
+          : item
+      )
+    );
+  };
+
+  // Frames for the cover sheet: six stills across the part of the clip in use.
+  const openCoverSheet = async () => {
+    setCoverSheet(true);
+    if (!isVideo || !preview) return;
+    setCoverBusy(true);
+    const from = trim.start;
+    const to = trim.end || clipDuration;
+    const frames: { uri: string; time: number }[] = [];
+    for (let index = 0; index < 6; index += 1) {
+      const time = from + ((to - from) * index) / 5;
+      try {
+        const frame = await VideoThumbnails.getThumbnailAsync(preview.uri, {
+          time: Math.round(time * 1000),
+          quality: 0.6,
+        });
+        frames.push({ uri: frame.uri, time });
+      } catch {
+        // A file the platform cannot decode shows the frames it can.
+      }
+    }
+    setCoverFrames(frames);
+    setCoverBusy(false);
+  };
 
   useEffect(() => {
     if (media.length) setRecording(false);
@@ -273,8 +422,6 @@ export default function CreateReelScreen() {
     );
   }
 
-  const preview = media[0];
-
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <CreateHeader
@@ -294,15 +441,50 @@ export default function CreateReelScreen() {
         }
       />
 
-      <View style={styles.preview}>
+      <View
+        style={styles.preview}
+        onLayout={(event) =>
+          setPreviewSize({
+            width: event.nativeEvent.layout.width,
+            height: event.nativeEvent.layout.height,
+          })
+        }>
         <View style={[StyleSheet.absoluteFill, filterStyle(reelParams)]}>
-          <Image source={{ uri: preview.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          {isVideo ? (
+            <VideoView
+              player={player}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              nativeControls={false}
+              accessibilityLabel="Reel preview"
+            />
+          ) : (
+            <Image source={{ uri: preview.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          )}
         </View>
         <FilterOverlay params={reelParams} />
-        {texts.map((value, index) => (
-          <Text key={`${value}-${index}`} style={[styles.overlayText, { top: 28 + index * 32 }]}>
-            {value}
-          </Text>
+        {/* A tap on the video clears the selected text, like the other editors. */}
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => setSelectedTextId(null)}
+          accessibilityLabel="Clear selection"
+        />
+        {texts.map((item) => (
+          <ReelTextLayer
+            key={item.id}
+            overlay={item}
+            width={previewSize.width || Math.max(1, screenWidth - 32)}
+            height={previewSize.height || 300}
+            selected={selectedTextId === item.id}
+            onSelect={() => setSelectedTextId(item.id)}
+            onChange={(position) =>
+              setTexts((list) =>
+                list.map((text) =>
+                  text.id === item.id ? { ...text, ...position } : text
+                )
+              )
+            }
+          />
         ))}
         {gifStickers.map((item) => (
           <GifSticker
@@ -355,37 +537,60 @@ export default function CreateReelScreen() {
             <Text style={styles.reelBadgeText}>Voiceover</Text>
           </View>
         ) : null}
+        {isVideo ? (
+          <>
+            <Pressable
+              onPress={() => {
+                setPaused((value) => {
+                  if (value) {
+                    player.currentTime = trim.start;
+                    player.play();
+                  } else {
+                    player.pause();
+                  }
+                  return !value;
+                });
+              }}
+              style={styles.playButton}
+              accessibilityRole="button"
+              accessibilityLabel={paused ? 'Play preview' : 'Pause preview'}>
+              <Ionicons name={paused ? 'play' : 'pause'} size={18} color="#FFFFFF" />
+            </Pressable>
+            <Pressable
+              onPress={() => setMuted((value) => !value)}
+              style={styles.muteButton}
+              accessibilityRole="button"
+              accessibilityLabel={muted ? 'Turn the sound on' : 'Turn the sound off'}>
+              <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={15} color="#FFFFFF" />
+            </Pressable>
+          </>
+        ) : null}
       </View>
 
-      <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
-        <ListRow title="Add music" icon="musical-notes-outline" onPress={() => go('/create/add-music')} />
-        <ListRow
-          title="Add text"
-          icon="text-outline"
-          onPress={() => {
-            setTextDraft('');
-            setTextSheet(true);
-          }}
-        />
-        <ListRow
-          title="Add GIF"
-          subtitle={gifStickers.length ? `${gifStickers.length} GIF sticker(s)` : 'GIPHY stickers'}
-          icon="images-outline"
-          onPress={() => setGifSheet(true)}
-        />
-        <ListRow
-          title="Add effects"
-          subtitle={activeReelFilter?.name === 'Normal' ? 'Filters' : `${activeReelFilter?.name ?? 'Filters'} · ${Math.round(reelIntensity * 100)}`}
-          icon="color-filter-outline"
-          onPress={() => setFilterSheet(true)}
-        />
-        <ListRow
-          title={voiceUri ? 'Replace voiceover' : 'Add voiceover'}
-          subtitle={voiceUri ? 'Voiceover recorded' : 'Record your own audio'}
-          icon="mic-outline"
-          onPress={() => setVoiceSheet(true)}
-        />
-      </View>
+      {selectedText ? (
+        <View style={[styles.textToolbar, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+          <TextTool icon="pencil" label="Edit" onPress={() => openTextSheet(selectedText)} />
+          <TextTool icon="color-palette-outline" label="Style" onPress={cycleTextStyle} />
+          <TextTool icon="add" label="Bigger" onPress={() => changeTextSize(4)} />
+          <TextTool icon="remove" label="Smaller" onPress={() => changeTextSize(-4)} />
+          <TextTool icon="trash-outline" label="Delete" danger onPress={() => removeText(selectedText.id)} />
+        </View>
+      ) : null}
+
+      {/* The editor tools, in the order a quick edit needs them. */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.toolScroll}
+        contentContainerStyle={styles.toolRow}>
+        <TextTool icon="musical-notes-outline" label="Music" onPress={() => go('/create/add-music')} />
+        <TextTool icon="text-outline" label="Text" onPress={() => openTextSheet(null)} />
+        <TextTool icon="image-outline" label="Cover" onPress={() => void openCoverSheet()} />
+        <TextTool icon="cut-outline" label="Trim" onPress={() => setTrimSheet(true)} />
+        <TextTool icon="images-outline" label="GIF" onPress={() => setGifSheet(true)} />
+        <TextTool icon="color-filter-outline" label="Effects" onPress={() => setFilterSheet(true)} />
+        <TextTool icon="mic-outline" label="Voice" onPress={() => setVoiceSheet(true)} />
+      </ScrollView>
 
       <View style={{ padding: 16 }}>
         <PrimaryButton label="Next" onPress={() => go(nextHref)} />
@@ -406,7 +611,25 @@ export default function CreateReelScreen() {
                 paddingBottom: 16 + insets.bottom,
               },
             ]}>
-            <Text style={[styles.modalTitle, { color: theme.text }]}>Add text</Text>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>
+              {textTarget ? 'Edit text' : 'Add text'}
+            </Text>
+            <View style={styles.textSample}>
+              <Text
+                style={[
+                  styles.textSampleValue,
+                  { color: textColor, fontSize: Math.min(28, textSize) },
+                  textStyle === 'box'
+                    ? styles.textSampleBox
+                    : textStyle === 'glow'
+                      ? { textShadowColor: textColor, textShadowRadius: 12 }
+                      : textStyle === 'shadow'
+                        ? { textShadowColor: '#000000', textShadowOffset: { width: 2, height: 2 }, textShadowRadius: 1 }
+                        : { textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 6 },
+                ]}>
+                {textDraft || 'Your text'}
+              </Text>
+            </View>
             <TextInput
               value={textDraft}
               onChangeText={setTextDraft}
@@ -415,16 +638,168 @@ export default function CreateReelScreen() {
               style={[styles.input, { color: theme.text, borderColor: theme.border }]}
               autoFocus
             />
-            <PrimaryButton
-              label="Add text"
-              onPress={() => {
-                if (!textDraft.trim()) return;
-                setTexts((list) => [...list, textDraft.trim()]);
-                setTextSheet(false);
-              }}
-            />
+            <Text style={[styles.sheetLabel, { color: theme.textMuted }]}>Style</Text>
+            <View style={styles.optionRow}>
+              {REEL_TEXT_STYLES.map((option) => (
+                <Pressable
+                  key={option.id}
+                  onPress={() => setTextStyle(option.id)}
+                  style={[
+                    styles.optionChip,
+                    {
+                      borderColor: textStyle === option.id ? theme.accent : theme.border,
+                      backgroundColor: textStyle === option.id ? theme.accent : 'transparent',
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${option.name} text style`}>
+                  <Text
+                    style={{
+                      color: textStyle === option.id ? '#FFFFFF' : theme.text,
+                      fontSize: 12,
+                      fontWeight: '600',
+                    }}>
+                    {option.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={[styles.sheetLabel, { color: theme.textMuted }]}>Colour</Text>
+            <View style={styles.optionRow}>
+              {REEL_TEXT_COLORS.map((color) => (
+                <Pressable
+                  key={color}
+                  onPress={() => setTextColor(color)}
+                  style={[
+                    styles.colorDot,
+                    {
+                      backgroundColor: color,
+                      borderColor: textColor === color ? theme.accent : theme.border,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Text colour ${color}`}
+                />
+              ))}
+            </View>
+            <View style={styles.sizeRow}>
+              <Text style={[styles.sheetLabel, { color: theme.textMuted }]}>Size</Text>
+              <Pressable
+                onPress={() => setTextSize((value) => Math.max(REEL_TEXT_SIZES[0], value - 4))}
+                style={[styles.sizeButton, { borderColor: theme.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Smaller text">
+                <Text style={{ color: theme.text, fontWeight: '700' }}>A-</Text>
+              </Pressable>
+              <Text style={{ color: theme.text, fontSize: 12, minWidth: 26, textAlign: 'center' }}>
+                {textSize}
+              </Text>
+              <Pressable
+                onPress={() => setTextSize((value) => Math.min(REEL_TEXT_SIZES[REEL_TEXT_SIZES.length - 1], value + 4))}
+                style={[styles.sizeButton, { borderColor: theme.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Bigger text">
+                <Text style={{ color: theme.text, fontWeight: '700' }}>A+</Text>
+              </Pressable>
+            </View>
+            <PrimaryButton label={textTarget ? 'Save text' : 'Add text'} onPress={saveText} />
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal visible={trimSheet} transparent animationType="slide" onRequestClose={() => setTrimSheet(false)}>
+        <View style={styles.modalRoot}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setTrimSheet(false)} accessibilityLabel="Close" />
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: 16 + insets.bottom },
+            ]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Trim clip</Text>
+            <TrimSlider
+              duration={clipDuration}
+              start={trim.start}
+              end={trim.end || clipDuration}
+              tokens={{ text: theme.text, muted: theme.textMuted }}
+              onChange={(start, end) => setTrim({ start, end })}
+            />
+            <Text style={[styles.sheetHint, { color: theme.textMuted }]}>
+              The editor plays only this part. The uploaded video keeps its full length.
+            </Text>
+            <PrimaryButton label="Done" onPress={() => setTrimSheet(false)} />
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={coverSheet} transparent animationType="slide" onRequestClose={() => setCoverSheet(false)}>
+        <View style={styles.modalRoot}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setCoverSheet(false)} accessibilityLabel="Close" />
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: 16 + insets.bottom },
+            ]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Choose cover</Text>
+            <ScrollView style={styles.coverScroll} contentContainerStyle={{ gap: 10 }}>
+            {coverBusy ? (
+              <Text style={[styles.sheetHint, { color: theme.textMuted }]}>Reading frames…</Text>
+            ) : null}
+            {!coverBusy && !coverFrames.length && isVideo ? (
+              <Text style={[styles.sheetHint, { color: theme.textMuted }]}>
+                This phone cannot show frames from this video.
+              </Text>
+            ) : null}
+            <View style={styles.coverGrid}>
+              {!isVideo && preview ? (
+                <Pressable
+                  onPress={() => {
+                    setReelCover(preview.uri);
+                    setCoverSheet(false);
+                  }}
+                  style={styles.coverCell}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use this picture as the cover">
+                  <Image source={{ uri: preview.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                  {reelCover === preview.uri ? (
+                    <View style={styles.coverCheck}>
+                      <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+                    </View>
+                  ) : null}
+                </Pressable>
+              ) : null}
+              {coverFrames.map((frame) => (
+                <Pressable
+                  key={frame.uri}
+                  onPress={() => {
+                    setReelCover(frame.uri);
+                    setCoverSheet(false);
+                  }}
+                  style={styles.coverCell}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Cover at ${Math.round(frame.time)} seconds`}>
+                  <Image source={{ uri: frame.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                  {reelCover === frame.uri ? (
+                    <View style={styles.coverCheck}>
+                      <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+                    </View>
+                  ) : null}
+                </Pressable>
+              ))}
+            </View>
+            </ScrollView>
+            {reelCover ? (
+              <Pressable
+                onPress={() => setReelCover(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Use the first frame">
+                <Text style={{ color: theme.danger, fontSize: 13, fontWeight: '600', textAlign: 'center' }}>
+                  Use the first frame
+                </Text>
+              </Pressable>
+            ) : null}
+            <PrimaryButton label="Done" onPress={() => setCoverSheet(false)} />
+          </View>
+        </View>
       </Modal>
 
       <GiphyPickerSheet
@@ -513,6 +888,26 @@ export default function CreateReelScreen() {
   );
 }
 
+function TextTool({
+  icon,
+  label,
+  onPress,
+  danger,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  onPress: () => void;
+  danger?: boolean;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable onPress={onPress} style={styles.tool} accessibilityRole="button" accessibilityLabel={label}>
+      <Ionicons name={icon} size={20} color={danger ? theme.danger : theme.text} />
+      <Text style={[styles.toolLabel, { color: danger ? theme.danger : theme.text }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   black: { flex: 1, backgroundColor: '#000000' },
@@ -539,7 +934,79 @@ const styles = StyleSheet.create({
   filterSheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
   filterSheet: { backgroundColor: '#111111', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 12, paddingBottom: 26 },
   filterSheetTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
-  overlayText: { position: 'absolute', left: 14, color: '#FFFFFF', fontSize: 20, fontWeight: '700' },
+  playButton: {
+    position: 'absolute',
+    left: 12,
+    bottom: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  muteButton: {
+    position: 'absolute',
+    left: 54,
+    bottom: 12,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textToolbar: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginTop: 8,
+    paddingVertical: 6,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  toolScroll: { flexGrow: 0, marginTop: 8 },
+  toolRow: { paddingHorizontal: 10, gap: 4 },
+  tool: { alignItems: 'center', justifyContent: 'center', gap: 4, minWidth: 62, height: 56, borderRadius: 10 },
+  toolLabel: { fontSize: 11, fontWeight: '600' },
+  textSample: {
+    minHeight: 64,
+    borderRadius: 10,
+    backgroundColor: '#262626',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+  },
+  textSampleValue: { fontWeight: '800', textAlign: 'center' },
+  textSampleBox: {
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  sheetLabel: { fontSize: 11, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.4 },
+  sheetHint: { fontSize: 12, lineHeight: 17 },
+  optionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  optionChip: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 6 },
+  colorDot: { width: 30, height: 30, borderRadius: 15, borderWidth: 2 },
+  sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sizeButton: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
+  coverScroll: { maxHeight: 300 },
+  coverGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  coverCell: {
+    flexBasis: '30%',
+    flexGrow: 1,
+    height: 130,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#262626',
+  },
+  coverCheck: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   reelBadge: {
     position: 'absolute',
     right: 10,
