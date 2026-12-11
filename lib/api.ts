@@ -434,7 +434,7 @@ export async function sendPasswordReset(email: string): Promise<void> {
 export async function signOut(): Promise<void> {
   if (!auth) return;
   const firebaseToken = await loadSession().catch(() => null);
-  const storedSession = await getSecureToken('authSession');
+  const storedSession = await getAuthSessionToken();
   const serverSession = storedSession?.split(':').slice(1).join(':') || null;
   if (firebaseToken && serverSession) {
     await fetch(`${API_BASE}/api/auth/sessions/current`, {
@@ -442,7 +442,7 @@ export async function signOut(): Promise<void> {
       headers: { Authorization: `Bearer ${firebaseToken}`, 'x-esogram-session': serverSession },
     }).catch(() => {});
   }
-  await deleteSecureToken('authSession');
+  await deleteAuthSessionToken();
   await firebaseSignOut(auth).catch(() => {});
   setMediaAuthToken(null);
 }
@@ -496,8 +496,9 @@ export async function submitAccountAppeal(input: { reason: string; front: Appeal
 }
 export async function fetchAccountAppealAttachment(appealId: string, kind: 'front' | 'back' | 'evidence'): Promise<{ uri: string; contentType: string }> {
   const token = await loadSession();
+  const serverSession = token ? await ensureServerLoginSession(token) : null;
   const response = await fetch(`${API_BASE}/api/moderation/account-appeals/${encodeURIComponent(appealId)}/attachments/${kind}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(serverSession ? { 'x-esogram-session': serverSession } : {}) },
   });
   if (!response.ok) throw new ApiError('Could not load appeal attachment', response.status, 'attachment_unavailable');
   const contentType = response.headers.get('content-type') || 'application/octet-stream';
