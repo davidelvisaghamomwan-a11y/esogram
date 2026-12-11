@@ -38,8 +38,8 @@ jobs:
       EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || '1:70074875481:web:c8b91cdc21c90d86927b48' }}
       EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '70074875481-77l4594e8trrg0tom175rk6gu44bksde.apps.googleusercontent.com' }}
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com' }}
-      # Optional until the Meta Facebook Login app is configured.
-      EXPO_PUBLIC_FACEBOOK_APP_ID: ${{ secrets.EXPO_PUBLIC_FACEBOOK_APP_ID || '' }}
+      # Facebook App ID is public; allow a repository secret override.
+      EXPO_PUBLIC_FACEBOOK_APP_ID: ${{ secrets.EXPO_PUBLIC_FACEBOOK_APP_ID || '1898082017853289' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -185,7 +185,7 @@ jobs:
             echo "::error::Old preview origin found in the bundle"
             exit 1
           fi
-          for value in 'esogram-fa6c6' 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' '1:70074875481:web:c8b91cdc21c90d86927b48'; do
+          for value in 'esogram-fa6c6' 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' '1:70074875481:web:c8b91cdc21c90d86927b48' '1898082017853289'; do
             if ! grep -q "$value" "$BUNDLE"; then
               echo "::error::Firebase config missing from the bundle: $value"
               exit 1
