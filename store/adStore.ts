@@ -157,8 +157,8 @@ export const useAdStore = create<AdState>((set, get) => ({
 
   closeInterstitial: () => set({ interstitialVisible: false, interstitialPlacement: null }),
 
-  /** Esogram policy: never require or offer a full-screen rewarded video. */
-  showRewarded: (_reward) => null,
+  /** A rewarded video runs unless this account already has ads removed. */
+  showRewarded: (reward) => (get().adsRemoved || get().isPremium ? null : reward),
 
   claimReward: async (reward) => {
     if (get().claimPending) return null;
