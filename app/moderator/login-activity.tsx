@@ -38,7 +38,7 @@ export default function LoginActivity() {
         {!loading && message ? <Text style={{ color: t.textMuted }}>{message}</Text> : null}
         {!loading && !message && entries.length === 0 ? <Text style={{ color: t.textMuted }}>No login events have been recorded yet.</Text> : null}
         {entries.map((entry) => (
-          <View key={entry.id} style={[s.card, { borderColor: t.border, backgroundColor: t.card }]}>
+          <View key={entry.id} style={[s.card, { borderColor: t.border, backgroundColor: t.surface }]}>
             <Text style={[s.action, { color: t.text }]}>{entry.action.replaceAll('_', ' ')}</Text>
             <Text style={{ color: t.text }}>{entry.username}{entry.email ? ` · ${entry.email}` : ''}</Text>
             <Text style={{ color: t.textMuted, fontSize: 12 }}>
