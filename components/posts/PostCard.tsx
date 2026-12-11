@@ -5,6 +5,7 @@ import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
+import { deletePost as deletePostRemote } from '@/lib/api';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
@@ -57,6 +58,10 @@ type Props = {
   /** The card is on screen; only visible videos play. */
   isVisible: boolean;
   labels?: Partial<PostLabels>;
+  /** The signed-in user wrote this post; the caller knows it by account id. */
+  canDelete?: boolean;
+  /** The caller removes the post from its list and calls the Worker. */
+  onDelete?: (post: FeedPost) => void;
 };
 
 /**
@@ -65,7 +70,7 @@ type Props = {
  * The card owns every link inside it, so a caption hashtag, a place tag, a
  * commenter name and the three-dot menu all land on their own deep-link route.
  */
-export function PostCard({ post, isVisible, labels: overrides }: Props) {
+export function PostCard({ post, isVisible, labels: overrides, canDelete, onDelete }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const labels = { ...DEFAULT_LABELS, ...overrides };
@@ -106,7 +111,7 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
     if (!isVideo) rememberPhotoPosts([post]);
   }, [isVideo, post, rememberPhotoPosts, rememberPost]);
 
-  const isOwn = post.author.username === me;
+  const isOwn = canDelete ?? post.author.username === me;
   const following = (followingMap[me] ?? []).includes(post.author.username);
   const locationSlug =
     post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
@@ -193,19 +198,28 @@ export function PostCard({ post, isVisible, labels: overrides }: Props) {
 
   const confirmDelete = () => {
     setOptionsOpen(false);
+    // The feed screen owns its list and its notice; it also calls the Worker.
+    if (onDelete) {
+      onDelete(post);
+      return;
+    }
     Alert.alert('Delete post?', 'This photo will be removed from your profile and the feed.', [
       { text: labels.cancel, style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: () => {
-          removePost(post.id);
-          const profile = useProfileStore.getState();
-          if (profile.posts.some((item) => item.id === post.id)) {
-            useProfileStore.setState((state) => ({
-              posts: state.posts.filter((item) => item.id !== post.id),
-            }));
+        onPress: async () => {
+          try {
+            await deletePostRemote(post.id);
+          } catch {
+            showToast('Could not delete the post. Try again.');
+            return;
           }
+          removePost(post.id);
+          useProfileStore.setState((state) => ({
+            posts: state.posts.filter((item) => item.id !== post.id),
+          }));
+          showToast('Post deleted');
         },
       },
     ]);

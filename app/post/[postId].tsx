@@ -14,6 +14,7 @@ import * as Haptics from 'expo-haptics';
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Image,
   Pressable,
   ScrollView,
@@ -29,6 +30,8 @@ import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { loadHomeFeed } from '@/lib/feed';
+import { deletePost } from '@/lib/api';
+import { useFeedStore } from '@/store/feedStore';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
@@ -245,6 +248,31 @@ export default function PostDetailScreen() {
     show('Link copied');
   };
 
+  const deleteOwnPost = () => {
+    setMoreOpen(false);
+    Alert.alert('Delete post?', 'This photo will be removed from your profile and the feed.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deletePost(post.id);
+          } catch {
+            show('Could not delete the post. Try again.');
+            return;
+          }
+          useFeedStore.getState().removePost(post.id);
+          useProfileStore.setState((state) => ({
+            posts: state.posts.filter((item) => item.id !== post.id),
+          }));
+          show('Post deleted');
+          goBack('/profile');
+        },
+      },
+    ]);
+  };
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <ScreenHeader
@@ -414,6 +442,15 @@ export default function PostDetailScreen() {
       <CommentsSheet visible={commentsOpen} postId={post.id} onClose={() => setCommentsOpen(false)} />
 
       <Sheet visible={moreOpen} onClose={() => setMoreOpen(false)} title="Post options">
+        {post.username === me ? (
+          <ListRow
+            title="Delete post"
+            subtitle="Removes it from your profile and the feed"
+            icon="trash-outline"
+            destructive
+            onPress={deleteOwnPost}
+          />
+        ) : null}
         <ListRow
           title="Copy link"
           icon="link-outline"
