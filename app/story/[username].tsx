@@ -799,7 +799,7 @@ export default function StoryViewerScreen() {
                 label="Add to highlight"
                 onPress={() => {
                   setMoreOpen(false);
-                  go(`/profile/${me}/highlight/create`);
+                  go(`/profile/${me}/highlight/create?storyId=${encodeURIComponent(story.remoteId ?? story.id)}`);
                 }}
               />
               <SheetRow

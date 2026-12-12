@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Image, Platform, StyleSheet, View } from 'react-native';
+import { Image, Platform, StyleSheet, View, type ImageStyle, type StyleProp } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { Story } from '@/lib/storyData';
@@ -47,7 +47,7 @@ function StoryVideo({ story, paused, muted = true, source }: Props & { source: V
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     source ? 'loading' : 'error'
   );
-  const poster = toImageSource(story.image);
+  const poster = story.image;
   const first = useRef(true);
 
   useEffect(() => {
@@ -80,7 +80,7 @@ function StoryVideo({ story, paused, muted = true, source }: Props & { source: V
 
   return (
     <View style={styles.fill}>
-      {poster ? <Image source={poster} style={styles.fill} resizeMode="cover" /> : null}
+      {poster ? <StoryThumbnail uri={poster} style={styles.fill} /> : null}
       {status !== 'error' ? (
         <VideoView
           player={player}
@@ -94,6 +94,12 @@ function StoryVideo({ story, paused, muted = true, source }: Props & { source: V
       {status === 'loading' && !playingEvent.isPlaying ? <View style={styles.black} /> : null}
     </View>
   );
+}
+
+export function StoryThumbnail({ uri, style }: { uri?: string | number; style?: StyleProp<ImageStyle> }) {
+  const source = useStorySource(uri);
+  if (!source) return null;
+  return <Image source={typeof source === 'object' ? source : toImageSource(source)} style={style} resizeMode="cover" />;
 }
 
 /** Authenticated media needs headers on native and a blob URL in browsers. */

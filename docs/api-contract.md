@@ -965,7 +965,19 @@ with `story/<user id>/`.
 | POST | `/api/stories/:id/slider` | `{ value: 0-100 }` | `{ ok: true }` |
 | POST | `/api/stories/:id/sticker` | — | `{ ok: true }` |
 | POST | `/api/highlights` | `{ title, storyIds }` | `{ id, story_ids }`, `201` |
-| GET | `/api/highlights/:username` | — | `{ highlights: [...] }` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:401e77f8249899e4fe0b185911b88588ce89decea49ff16ac4b578a8a59bff31 -->
+
+| GET | `/api/highlights/:username` | — | `{ highlights: [...] }` with audience-filtered story IDs and cover |
+| GET | `/api/highlights/:username/:id` | — | `{ id, title, stories: StoryFeedRow[] }` with the playable stories this viewer can see |
+| PATCH | `/api/highlights/:id` | `{ title }` | Renames the owner's highlight |
+| DELETE | `/api/highlights/:id` | — | Removes the highlight while retaining archived stories |
+| GET | `/api/me/story-archive` | Optional `include_active=1` query | Owner only: expired saved stories, plus active stories for the Highlight picker when requested |
+
+Story publishing accepts `save_to_archive` (default true, including existing rows whose historical preference was not stored). Expired highlights still follow the original story's moderation, account privacy, blocks and audience. Removing the last highlight stops other viewers from reading expired media; the archive remains private.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
 for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,

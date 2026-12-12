@@ -113,6 +113,7 @@ export type StoryPayload = {
   media_key?: string;
   poster_key?: string;
   duration?: number;
+  save_to_archive?: boolean;
   filter_id?: string | null;
   filter_intensity?: number;
   music?: unknown;

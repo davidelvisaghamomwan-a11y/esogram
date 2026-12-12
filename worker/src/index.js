@@ -332,6 +332,7 @@ async function ensureSchema(env) {
     "ALTER TABLE stories ADD COLUMN drawings TEXT NOT NULL DEFAULT '[]'",
     'ALTER TABLE stories ADD COLUMN link_url TEXT',
     'ALTER TABLE stories ADD COLUMN caption TEXT',
+    'ALTER TABLE stories ADD COLUMN save_to_archive INTEGER NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
   ]) {
@@ -2766,8 +2767,8 @@ async function createStory(request, env) {
     env,
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
-       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id,
     user.id,
     mediaKey,
@@ -2790,7 +2791,8 @@ async function createStory(request, env) {
     caption,
     createdAt,
     new Date(Date.now() + 86_400_000).toISOString(),
-    moderationStatus
+    moderationStatus,
+    body.save_to_archive === false ? 0 : 1
   );
   let moderationId = null;
   if (moderation) {
@@ -2822,6 +2824,7 @@ async function deleteStory(request, env, params) {
   // Delete the stored photo or video first. When R2 fails the row stays, so the
   // user can press delete again and nothing is left behind.
   if (story.media_key) await env.FILES.delete(story.media_key);
+  await run(env, 'DELETE FROM story_highlight_items WHERE story_id = ?', params.id);
   await run(env, 'DELETE FROM stories WHERE id = ?', params.id);
   await run(env, 'DELETE FROM story_views WHERE story_id = ?', params.id).catch(() => {});
   return json({ deleted: true, media_deleted: true, id: params.id });
@@ -3018,85 +3021,109 @@ async function storySlider(request, env, params) {
   return json({ ok: true, value });
 }
 
+async function listStoryArchive(request, env) {
+  const user = await requireUser(request, env);
+  const includeActive = new URL(request.url).searchParams.get('include_active') === '1';
+  const rows = await all(env, `SELECT * FROM stories WHERE user_id = ?
+    AND COALESCE(moderation_status, 'approved') = 'approved'
+    AND ((expires_at <= ? AND save_to_archive = 1) OR (expires_at > ? AND ? = 1))
+    ORDER BY created_at DESC, id DESC`, user.id, now(), now(), includeActive ? 1 : 0);
+  return json({ stories: rows.map((row) => mapStoryRow(request, { ...row, username: user.username }, user.id)) });
+}
+
 async function createHighlight(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const title = String(body.title ?? '').trim().slice(0, 60);
   if (!title) throw new HttpError(400, 'missing_title', 'Give the highlight a name');
-  const storyIds = Array.isArray(body.storyIds ?? body.story_ids)
-    ? (body.storyIds ?? body.story_ids).map(String).slice(0, 50)
-    : [];
-  if (!storyIds.length) throw new HttpError(400, 'missing_stories', 'Pick at least one story');
+  const ids = body.storyIds ?? body.story_ids;
+  const storyIds = Array.isArray(ids) ? [...new Set(ids.map(String))] : [];
+  if (!storyIds.length || storyIds.length > 50) throw new HttpError(400, 'invalid_stories', 'Pick 1 to 50 stories');
   const placeholders = storyIds.map(() => '?').join(',');
-  const owned = await all(
-    env,
-    `SELECT id, media_key FROM stories WHERE user_id = ? AND id IN (${placeholders})`,
-    user.id,
-    ...storyIds
-  );
-  if (!owned.length) throw new HttpError(400, 'invalid_stories', 'Those stories are not yours');
-  const id = crypto.randomUUID();
-  const coverKey = String(body.coverKey ?? owned[0].media_key ?? '') || null;
-  await run(
-    env,
-    'INSERT INTO story_highlights (id, user_id, title, cover_key, created_at) VALUES (?,?,?,?,?)',
-    id,
-    user.id,
-    title,
-    coverKey,
-    now()
-  );
-  for (const story of owned) {
-    await run(
-      env,
-      'INSERT OR IGNORE INTO story_highlight_items (highlight_id, story_id, created_at) VALUES (?,?,?)',
-      id,
-      story.id,
-      now()
-    );
+  const owned = await all(env, `SELECT id, media_key, poster_key, media_type FROM stories
+    WHERE user_id = ? AND id IN (${placeholders}) AND (expires_at > ? OR save_to_archive = 1)
+      AND COALESCE(moderation_status, 'approved') = 'approved'`, user.id, ...storyIds, now());
+  if (owned.length !== storyIds.length) throw new HttpError(400, 'invalid_stories', 'Select your own available stories');
+  const coverKey = body.coverKey ?? null;
+  if (coverKey !== null && !owned.some((story) => story.poster_key === coverKey || story.media_key === coverKey)) {
+    throw new HttpError(400, 'invalid_cover', 'Choose a cover from the selected stories');
   }
-  await run(
-    env,
-    `UPDATE stories SET is_highlighted = 1, highlight_id = COALESCE(highlight_id, ?) WHERE user_id = ? AND id IN (${placeholders})`,
-    id,
-    user.id,
-    ...storyIds
-  );
-  return json({ id, title, story_ids: owned.map((story) => story.id) }, 201);
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO story_highlights (id, user_id, title, cover_key, created_at) VALUES (?,?,?,?,?)')
+      .bind(id, user.id, title, coverKey, createdAt),
+    ...storyIds.map((storyId) => env.DB.prepare(
+      'INSERT INTO story_highlight_items (highlight_id, story_id, created_at) VALUES (?,?,?)'
+    ).bind(id, storyId, createdAt)),
+    env.DB.prepare(`UPDATE stories SET is_highlighted = 1, highlight_id = COALESCE(highlight_id, ?)
+      WHERE user_id = ? AND id IN (${placeholders})`).bind(id, user.id, ...storyIds),
+  ]);
+  return json({ id, title, story_ids: storyIds }, 201);
+}
+
+async function visibleHighlightStories(env, highlight, viewer) {
+  return all(env, `SELECT s.*, u.username, u.avatar_key, u.is_verified
+    FROM story_highlight_items hi JOIN stories s ON s.id = hi.story_id
+    JOIN users u ON u.id = s.user_id
+    WHERE hi.highlight_id = ? AND s.user_id = ? AND COALESCE(s.moderation_status, 'approved') = 'approved'
+      AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL AND ${STORY_VISIBILITY}
+    ORDER BY s.created_at, s.id`, highlight.id, highlight.user_id, ...storyVisibilityParams(viewer));
 }
 
 async function listHighlights(request, env, params) {
   const user = await userByUsername(env, params.userId);
   if (!user) throw new HttpError(404, 'not_found', 'No such profile');
   const viewer = await currentUser(request, env);
-  const rows = await all(
-    env,
-    'SELECT * FROM story_highlights WHERE user_id = ? ORDER BY created_at DESC LIMIT 50',
-    user.id
-  );
+  const rows = await all(env,
+    'SELECT * FROM story_highlights WHERE user_id = ? ORDER BY created_at DESC LIMIT 50', user.id);
   const highlights = [];
   for (const row of rows) {
-    const items = await all(
-      env,
-      `SELECT s.id AS story_id, s.media_key FROM story_highlight_items hi
-         JOIN stories s ON s.id = hi.story_id JOIN users u ON u.id = s.user_id
-        WHERE hi.highlight_id = ? AND COALESCE(s.moderation_status, 'approved') = 'approved'
-          AND ${STORY_VISIBILITY}`,
-      row.id,
-      ...storyVisibilityParams(viewer)
-    );
+    const items = await visibleHighlightStories(env, row, viewer);
     if (!items.length && viewer?.id !== user.id) continue;
-    const coverVisible = viewer?.id === user.id || items.some((item) => item.media_key === row.cover_key);
-    highlights.push({
-      id: row.id,
-      title: row.title,
-      cover_url: coverVisible ? mediaUrl(request, row.cover_key) : null,
-      cover_key: coverVisible ? row.cover_key ?? null : null,
-      created_at: row.created_at,
-      story_ids: items.map((item) => item.story_id),
-    });
+    const coverKeys = items.map((item) => item.poster_key || (item.media_type === 'IMAGE' ? item.media_key : null));
+    const coverKey = coverKeys.includes(row.cover_key) ? row.cover_key : coverKeys.find(Boolean) ?? null;
+    highlights.push({ id: row.id, title: row.title, cover_url: mediaUrl(request, coverKey),
+      cover_key: coverKey, created_at: row.created_at, story_ids: items.map((item) => item.id) });
   }
   return json({ highlights });
+}
+
+async function getHighlight(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const row = await one(env, `SELECT h.*, u.username FROM story_highlights h JOIN users u ON u.id = h.user_id
+    WHERE h.id = ? AND u.username = ? AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL`,
+    params.id, params.userId);
+  if (!row) throw new HttpError(404, 'not_found', 'No such highlight');
+  const items = await visibleHighlightStories(env, row, viewer);
+  if (!items.length && viewer?.id !== row.user_id) throw new HttpError(404, 'not_found', 'No such highlight');
+  return json({ id: row.id, title: row.title, stories: items.map((item) => mapStoryRow(request, item, viewer?.id)) });
+}
+
+async function updateHighlight(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const title = String(body.title ?? '').trim().slice(0, 60);
+  if (!title) throw new HttpError(400, 'missing_title', 'Give the highlight a name');
+  const result = await run(env, 'UPDATE story_highlights SET title = ? WHERE id = ? AND user_id = ?', title, params.id, user.id);
+  if (!result.meta.changes) throw new HttpError(404, 'not_found', 'No such highlight');
+  return json({ id: params.id, title });
+}
+
+async function deleteHighlight(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT id FROM story_highlights WHERE id = ? AND user_id = ?', params.id, user.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such highlight');
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE stories SET highlight_id = (
+      SELECT hi.highlight_id FROM story_highlight_items hi JOIN story_highlights h ON h.id = hi.highlight_id
+      WHERE hi.story_id = stories.id AND hi.highlight_id != ? AND h.user_id = stories.user_id LIMIT 1)
+      WHERE user_id = ? AND highlight_id = ?`).bind(params.id, user.id, params.id),
+    env.DB.prepare('UPDATE stories SET is_highlighted = 0 WHERE user_id = ? AND highlight_id IS NULL AND is_highlighted = 1').bind(user.id),
+    env.DB.prepare('DELETE FROM story_highlight_items WHERE highlight_id = ?').bind(params.id),
+    env.DB.prepare('DELETE FROM story_highlights WHERE id = ? AND user_id = ?').bind(params.id, user.id),
+  ]);
+  return json({ deleted: true });
 }
 
 async function notifications(request, env) {
@@ -3417,9 +3444,13 @@ async function serveMedia(request, env, params) {
   } else if (kind === 'story') {
     const viewer = await currentUser(request, env);
     const story = await one(env, `SELECT s.user_id FROM stories s JOIN users u ON u.id = s.user_id
-      WHERE s.media_key = ? AND s.expires_at > ? AND COALESCE(s.moderation_status, 'approved') = 'approved'
+      WHERE (s.media_key = ? OR s.poster_key = ?) AND s.user_id = ?
+        AND (s.expires_at > ? OR (s.user_id = ? AND s.save_to_archive = 1) OR EXISTS (
+          SELECT 1 FROM story_highlight_items hi JOIN story_highlights h ON h.id = hi.highlight_id
+          WHERE hi.story_id = s.id AND h.user_id = s.user_id))
+        AND COALESCE(s.moderation_status, 'approved') = 'approved'
         AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL AND ${STORY_VISIBILITY}`,
-      key, now(), ...storyVisibilityParams(viewer));
+      key, key, ownerId, now(), viewer?.id ?? '', ...storyVisibilityParams(viewer));
     if (!story || story.user_id !== ownerId) {
       return new Response('Not found', { status: 404, headers: CORS });
     }
@@ -4395,6 +4426,8 @@ async function purgeAccount(env, userId) {
     ['DELETE FROM comments WHERE user_id = ?', userId],
     ['DELETE FROM saves WHERE user_id = ?', userId],
     ['DELETE FROM story_views WHERE viewer_id = ?', userId],
+    ['DELETE FROM story_highlight_items WHERE highlight_id IN (SELECT id FROM story_highlights WHERE user_id = ?)', userId],
+    ['DELETE FROM story_highlights WHERE user_id = ?', userId],
     ['DELETE FROM stories WHERE user_id = ?', userId],
     ['DELETE FROM posts WHERE user_id = ?', userId],
     ['DELETE FROM follows WHERE follower_id = ? OR following_id = ?', userId, userId],
@@ -9080,8 +9113,12 @@ const ROUTES = [
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/question\/answer$/, storyQuestionAnswer],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/slider$/, storySlider],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/sticker$/, (r, e) => json({ ok: true })],
+  ['GET', /^\/api\/me\/story-archive$/, listStoryArchive],
   ['POST', /^\/api\/highlights$/, createHighlight],
   ['GET', /^\/api\/highlights\/(?<userId>[^/]+)$/, listHighlights],
+  ['GET', /^\/api\/highlights\/(?<userId>[^/]+)\/(?<id>[^/]+)$/, getHighlight],
+  ['PATCH', /^\/api\/highlights\/(?<id>[^/]+)$/, updateHighlight],
+  ['DELETE', /^\/api\/highlights\/(?<id>[^/]+)$/, deleteHighlight],
   ['GET', /^\/api\/stories\/(?<username>[^/]+)$/, storiesByUser],
   ['GET', /^\/api\/notifications$/, notifications],
   ['GET', /^\/api\/reels$/, listReels],

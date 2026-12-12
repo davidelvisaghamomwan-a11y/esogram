@@ -24,8 +24,8 @@
  *   own close count  -> /settings/close-friends
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
-import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { formatMutualProof, mutualHandles } from '@/data/mockCloseFriends';
 import { canSeeCloseFriendsContent, isCloseFriendOf } from '@/store/closeFriendsStore';
@@ -33,11 +33,14 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { go } from '@/utils/navigation';
 import { useLayout } from '@/lib/layout';
 import { useResponsive } from '@/hooks/useResponsive';
-import type { Highlight, ProfileUser } from '@/lib/profileData';
+import type { ProfileUser } from '@/lib/profileData';
 import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { PrimaryButton } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { StoryThumbnail } from '@/components/story/StoryMedia';
+import { useHighlightData } from '@/hooks/useHighlightData';
+import { listHighlights, type HighlightSummary } from '@/lib/highlightApi';
 import { StoryRing } from '@/components/story/StoryRing';
 import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
@@ -93,7 +96,7 @@ export function ProfileHeader({
   onSuggestedPress: () => void;
   onLinksPress: () => void;
   onHighlightPress: (highlightId: string) => void;
-  onHighlightLongPress: (highlight: Highlight) => void;
+  onHighlightLongPress: (highlight: HighlightSummary, reload: () => void) => void;
   onNewHighlight: () => void;
 }) {
   const theme = useTheme();
@@ -103,7 +106,8 @@ export function ProfileHeader({
   const users = useProfileStore((state) => state.users);
   const posts = useProfileStore((state) => state.posts);
   const following = useProfileStore((state) => state.following);
-  const highlights = useProfileStore((state) => state.highlights);
+  const loadHighlights = useCallback(() => listHighlights(username), [username]);
+  const { data: myHighlights = [], reload } = useHighlightData(username, loadHighlights);
   const closeFriendCount = useSettingsStore((state) => state.closeFriends.length);
   // The tick on your own profile follows the subscription, not the seed data.
   const subscribed = useVerifiedStore((state) => state.isVerified);
@@ -126,7 +130,6 @@ export function ProfileHeader({
   const followingCount = (following[username] ?? []).length;
   const isFollowing = isMe ? false : (following[me] ?? []).includes(username);
   const visibleLinks = account.links.filter((link) => link.visible);
-  const myHighlights = highlights.filter((highlight) => highlight.ownerUsername === username);
   const mutual = isMe ? [] : mutualHandles(me, username, following);
   // The line names the shared accounts themselves: "Followed by lina_bakes".
   const closeFriendViewer = !isMe && isCloseFriendOf(username, me);
@@ -464,13 +467,14 @@ export function ProfileHeader({
           <Pressable
             key={highlight.id}
             onPress={() => onHighlightPress(highlight.id)}
-            onLongPress={() => onHighlightLongPress(highlight)}
+            onLongPress={isMe ? () => onHighlightLongPress(highlight, reload) : undefined}
             delayLongPress={400}
             style={styles.highlightItem}
             accessibilityRole="button"
             accessibilityLabel={`${highlight.title} highlight`}>
             <View style={[styles.highlightCircle, { borderColor: theme.border }]}>
-              <Image source={{ uri: highlight.stories[0]?.image }} style={styles.highlightImage} />
+              {highlight.cover_url ? <StoryThumbnail uri={highlight.cover_url} style={styles.highlightImage} /> :
+                <Ionicons name="albums-outline" size={24} color={theme.textMuted} />}
             </View>
             <Text style={[styles.highlightLabel, { color: theme.text }]} numberOfLines={1}>
               {highlight.title}

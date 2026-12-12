@@ -20,18 +20,14 @@ import { Empty, Notice, ScreenHeader, Sheet, useNotice } from '@/components/prof
 import { restorePostEverywhere } from '@/lib/postRemoval';
 import { go } from '@/utils/navigation';
 
-type TabKey = 'posts' | 'stories';
-
 export default function ArchiveScreen() {
   const { username: raw } = useLocalSearchParams<{ username?: string }>();
   const theme = useTheme();
   const { width, gutter } = useLayout();
   const me = useProfileStore((state) => state.me);
   const archivePosts = useProfileStore((state) => state.archivePosts);
-  const archiveStories = useProfileStore((state) => state.archiveStories);
   const deleteArchivePost = useProfileStore((state) => state.deleteArchivePost);
   const { notice, show } = useNotice();
-  const [tab, setTab] = useState<TabKey>('posts');
   const [selected, setSelected] = useState<ArchivePost | null>(null);
 
   const username = typeof raw === 'string' && raw ? raw : me;
@@ -39,10 +35,6 @@ export default function ArchiveScreen() {
   const myPosts = useMemo(
     () => archivePosts.filter((post) => post.username === username),
     [archivePosts, username]
-  );
-  const myStories = useMemo(
-    () => archiveStories.filter((story) => story.username === username),
-    [archiveStories, username]
   );
   const tile = Math.floor((width - 2) / 3);
 
@@ -87,33 +79,21 @@ export default function ArchiveScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <ScreenHeader title="Archive" subtitle={`@${username}`} />
 
-      <Pressable
+      {isMe && <Pressable
         onPress={() => go(`/profile/${username}/archive/stories`)}
         style={[styles.storyArchive, { borderColor: theme.border }]}
         accessibilityRole="button"
-        accessibilityLabel="Open the 24 hour story archive"
+        accessibilityLabel="Open story archive"
       >
-        <Text style={[styles.storyArchiveText, { color: theme.text }]}>Story archive (24 hours)</Text>
+        <Text style={[styles.storyArchiveText, { color: theme.text }]}>Story archive</Text>
         <Text style={[styles.storyArchiveLink, { color: theme.textMuted }]}>Open</Text>
-      </Pressable>
-
-      <View style={[styles.tabs, { borderBottomColor: theme.border }]}>
-        <Pressable onPress={() => setTab('posts')} style={styles.tab} accessibilityRole="tab">
-          <Text style={[styles.tabLabel, { color: tab === 'posts' ? theme.text : theme.textMuted }]}>Posts Archive</Text>
-          <View style={[styles.underline, { backgroundColor: tab === 'posts' ? theme.text : 'transparent' }]} />
-        </Pressable>
-        <Pressable onPress={() => setTab('stories')} style={styles.tab} accessibilityRole="tab">
-          <Text style={[styles.tabLabel, { color: tab === 'stories' ? theme.text : theme.textMuted }]}>Stories Archive</Text>
-          <View style={[styles.underline, { backgroundColor: tab === 'stories' ? theme.text : 'transparent' }]} />
-        </Pressable>
-      </View>
+      </Pressable>}
 
       {!isMe ? (
         <Empty text="The archive is private to this account." />
       ) : (
         <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
-          {tab === 'posts' ? (
-            myPosts.length === 0 ? (
+          {myPosts.length === 0 ? (
               <Empty text="No archived posts." />
             ) : (
               <View style={styles.grid}>
@@ -128,23 +108,7 @@ export default function ArchiveScreen() {
                   </Pressable>
                 ))}
               </View>
-            )
-          ) : myStories.length === 0 ? (
-            <Empty text="No archived stories." />
-          ) : (
-            <View style={styles.grid}>
-              {myStories.map((story) => (
-                <Pressable
-                  key={story.id}
-                  onPress={() => go(`/profile/${username}/highlight/archive`)}
-                  style={{ width: tile, height: tile, padding: 1 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open archived story">
-                  <Image source={toImageSource(story.image)} style={styles.tile} />
-                </Pressable>
-              ))}
-            </View>
-          )}
+            )}
         </ScrollView>
       )}
 

@@ -14,12 +14,12 @@ source = source.slice(0, start) + `async function currentUser(request, env) {
   const id = request.headers.get('x-test-user');
   return id ? one(env, 'SELECT * FROM users WHERE id = ?', id) : null;
 }\n` + source.slice(end);
-source += '\nexport { home, storyFeed, storiesByUser, serveMedia, markStorySeen, reactStory, storyReply, storyPollVote, storyQuestionAnswer, storySlider, setStoryAudienceMember, createStory, listHighlights };\n';
+source += '\nexport { home, storyFeed, storiesByUser, serveMedia, markStorySeen, reactStory, storyReply, storyPollVote, storyQuestionAnswer, storySlider, setStoryAudienceMember, createStory, listHighlights, listStoryArchive, createHighlight, getHighlight, updateHighlight, deleteHighlight };\n';
 const handlers = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER);
-  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, music_track_id TEXT, music_start_at REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT);
+  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, music_track_id TEXT, music_start_at REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT);
   CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT);
   CREATE TABLE story_highlight_items (highlight_id TEXT, story_id TEXT, created_at TEXT);
   CREATE TABLE follows (follower_id TEXT, following_id TEXT);
@@ -37,6 +37,7 @@ db.exec(`
   INSERT INTO user_settings VALUES ('owner', 'closeFriends', '["friend"]', '2026-01-01');
 `);
 const DB = {
+  batch(statements) { return Promise.all(statements.map((statement) => statement.run())); },
   prepare(sql) {
     let params = [];
     return {
@@ -94,4 +95,34 @@ const drawing = [{ color: '#fff', points: [{ x: 1, y: 2 }] }];
 const created = await data(await handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: drawing }), env));
 assert.deepEqual(JSON.parse(db.prepare('SELECT drawings FROM stories WHERE id = ?').get(created.id).drawings), drawing);
 await assert.rejects(() => handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: ['x'.repeat(500001)] }), env), (error) => error.status === 413);
-console.log('Story worker privacy checks passed');
+db.exec(`UPDATE stories SET expires_at = '2000-01-01', poster_key = 'story/owner/poster.jpg' WHERE id = 'close'`);
+const highlightParams = { userId: 'owner', id: 'highlight' };
+assert.ok(!(await data(await handlers.storyFeed(request('friend'), env))).stories.some((story) => story.id === 'close'));
+assert.deepEqual((await data(await handlers.getHighlight(request('friend'), env, highlightParams))).stories.map((story) => story.id), ['close']);
+await assert.rejects(() => handlers.getHighlight(request('other'), env, highlightParams), (error) => error.status === 404);
+for (const key of ['story/owner/one.jpg', 'story/owner/poster.jpg']) {
+  assert.equal((await handlers.serveMedia(request('friend'), env, { key })).status, 200);
+  assert.equal((await handlers.serveMedia(request('other'), env, { key })).status, 404);
+}
+const archive = await data(await handlers.listStoryArchive(request('owner'), env));
+assert.deepEqual(archive.stories.map((story) => story.id), ['close']);
+assert.deepEqual((await data(await handlers.listStoryArchive(request('friend'), env))).stories, []);
+await assert.rejects(() => handlers.listStoryArchive(request(null), env), (error) => error.status === 401);
+await assert.rejects(() => handlers.createHighlight(request('other', 'POST', { title: 'Oops', storyIds: ['close'] }), env), (error) => error.status === 400);
+await assert.rejects(() => handlers.createHighlight(request('owner', 'POST', { title: 'Oops', storyIds: ['close'], coverKey: 'post/other/cover.jpg' }), env), (error) => error.status === 400);
+const saved = await data(await handlers.createHighlight(request('owner', 'POST', { title: 'New', storyIds: [created.id, 'close'] }), env));
+await assert.rejects(() => handlers.updateHighlight(request('friend', 'PATCH', { title: 'Renamed' }), env, saved), (error) => error.status === 404);
+await handlers.updateHighlight(request('owner', 'PATCH', { title: 'Renamed' }), env, saved);
+const mixed = await data(await handlers.getHighlight(request('other'), env, { userId: 'owner', id: saved.id }));
+assert.equal(mixed.title, 'Renamed');
+assert.deepEqual(mixed.stories.map((story) => story.id), [created.id]);
+await assert.rejects(() => handlers.deleteHighlight(request('friend', 'DELETE'), env, saved), (error) => error.status === 404);
+await handlers.deleteHighlight(request('owner', 'DELETE'), env, highlightParams);
+assert.equal((await handlers.serveMedia(request('friend'), env, { key: 'story/owner/one.jpg' })).status, 200);
+await handlers.deleteHighlight(request('owner', 'DELETE'), env, saved);
+assert.equal((await handlers.serveMedia(request('friend'), env, { key: 'story/owner/one.jpg' })).status, 404);
+assert.equal((await handlers.serveMedia(request('owner'), env, { key: 'story/owner/one.jpg' })).status, 200);
+db.exec("UPDATE stories SET save_to_archive = 0 WHERE id = 'close'");
+assert.deepEqual((await data(await handlers.listStoryArchive(request('owner'), env))).stories, []);
+assert.equal((await handlers.serveMedia(request('owner'), env, { key: 'story/owner/one.jpg' })).status, 404);
+console.log('Story worker privacy and highlight lifecycle checks passed');

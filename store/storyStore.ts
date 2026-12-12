@@ -140,7 +140,7 @@ function storyAudience(audience: Story['audience'] | undefined): 'EVERYONE' | 'C
 }
 
 /** A Worker feed row as the viewer and the tray read it. */
-function storyFromRow(row: StoryFeedRow): Story {
+export function storyFromRow(row: StoryFeedRow): Story {
   const kind: Story['kind'] =
     row.media_type === 'VIDEO'
       ? 'video'
@@ -214,6 +214,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
   const created = await createStoryRemote({
     media_type: storyMediaType(story.kind),
     media_key: mediaKey,
+    save_to_archive: Boolean(story.archived),
     duration: Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
     filter_id: story.filter ?? null,
     filter_intensity: story.filterIntensity ?? 1,
