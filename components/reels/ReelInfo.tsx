@@ -26,6 +26,7 @@ import { StoryRing } from '@/components/story/StoryRing';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import type { Reel } from '@/lib/reels';
 import { useProfileStore } from '@/store/profileStore';
+import { usePrivateStore } from '@/store/privateStore';
 
 type Props = {
   reel: Reel;
@@ -51,6 +52,7 @@ export function ReelInfo({
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
+  const requested = usePrivateStore((state) => state.requested.includes(reel.username));
   const [expanded, setExpanded] = useState(false);
   const longCaption = reel.caption.length > 64;
   const isMine = reel.username === me;
@@ -91,9 +93,9 @@ export function ReelInfo({
             onPress={onFollow}
             style={styles.followPill}
             accessibilityRole="button"
-            accessibilityLabel={following ? `Unfollow ${reel.username}` : `Follow ${reel.username}`}
+            accessibilityLabel={following ? `Following ${reel.username}` : requested ? `Follow request sent to ${reel.username}` : `Follow ${reel.username}`}
             hitSlop={6}>
-            <Text style={styles.followText}>{following ? 'Following' : 'Follow'}</Text>
+            <Text style={styles.followText}>{following ? 'Following' : requested ? 'Requested' : 'Follow'}</Text>
           </Pressable>
         ) : null}
       </View>
