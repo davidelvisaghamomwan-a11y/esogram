@@ -44,6 +44,9 @@ import {
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountStore } from '@/store/accountStore';
 import { updateMyProfile } from '@/lib/api';
+import { saveAccountField } from '@/lib/settingsApi';
+import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
+import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { uploadAvatar, type PickedMedia } from '@/lib/uploads';
 import {
   Empty,
@@ -91,6 +94,7 @@ export default function EditProfileScreen() {
   const [bio, setBio] = useState(account.bio);
   const [pronouns, setPronouns] = useState(account.pronouns);
   const [gender, setGender] = useState(account.gender);
+  const [dob, setDob] = useState(partsFromISO(accountRecord?.birthday ?? ''));
   const [avatar, setAvatar] = useState(account.avatar);
   // The picked file, kept until Save uploads it (POST /api/me/avatar).
   const [avatarAsset, setAvatarAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
@@ -121,9 +125,10 @@ export default function EditProfileScreen() {
       bio !== account.bio ||
       pronouns !== account.pronouns ||
       gender !== account.gender ||
+      isoFromParts(dob) !== (accountRecord?.birthday ?? '') ||
       avatar !== account.avatar ||
       JSON.stringify(linksDraft) !== JSON.stringify(account.links),
-    [displayName, normalizedHandle, account, bio, pronouns, gender, avatar, linksDraft]
+    [displayName, normalizedHandle, account, bio, pronouns, gender, dob, accountRecord?.birthday, avatar, linksDraft]
   );
 
   const avatarSize = Math.round(Math.min(104, Math.max(84, width * 0.24)));
@@ -214,6 +219,16 @@ export default function EditProfileScreen() {
       return;
     }
     if (bio.length > 150) return;
+    // A date that was entered must be real; an empty one leaves the stored
+    // date alone, because older accounts may not have one.
+    const birthDate = isoFromParts(dob);
+    if (birthDate) {
+      const dateProblem = dobProblem(birthDate);
+      if (dateProblem) {
+        Alert.alert('Check your date of birth', dateProblem);
+        return;
+      }
+    }
     setSaving(true);
 
     // Other devices and the next launch read the Worker row, so the photo and
@@ -263,6 +278,11 @@ export default function EditProfileScreen() {
     // Account-level fields: the profile shows the category label and the
     // pronoun row only when the switch is on.
     updateActive({ category, showPronouns, pronouns });
+    // The date of birth is a private account field, not part of the profile row.
+    if (birthDate && birthDate !== accountRecord?.birthday) {
+      await saveAccountField('birthday', birthDate).catch(() => {});
+      updateActive({ birthday: birthDate });
+    }
     // The links were edited locally above; push them, then add/remove the difference.
     account.links.forEach((link) => {
       if (!linksDraft.some((item) => item.id === link.id)) removeLink(link.id);
@@ -452,6 +472,13 @@ export default function EditProfileScreen() {
             title={gender || 'Select gender'}
             onPress={() => setGenderSheet(true)}
             right={<Ionicons name="chevron-forward" size={18} color={theme.textMuted} />}
+          />
+
+          <SectionLabel>Date of birth</SectionLabel>
+          <DateOfBirthField
+            value={dob}
+            onChange={setDob}
+            hint="Only you can see this. You must be 13 or older."
           />
         </ScrollView>
 

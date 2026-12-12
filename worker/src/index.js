@@ -209,6 +209,21 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_stories_user ON stories (user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_id, created_at)`,
+  // Photo tags: a point on the photo, as a share of its width and height.
+  `CREATE TABLE IF NOT EXISTS post_tags (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, tagged_by TEXT NOT NULL, x REAL NOT NULL DEFAULT 0.5, y REAL NOT NULL DEFAULT 0.5, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, UNIQUE(post_id, user_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_post_tags_post ON post_tags (post_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_tags_user ON post_tags (user_id, created_at DESC)`,
+  // Blocks and mutes, one row per pair.
+  `CREATE TABLE IF NOT EXISTS user_blocks (blocker_id TEXT NOT NULL, blocked_id TEXT NOT NULL, reason TEXT, block_and_unfollow INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, PRIMARY KEY (blocker_id, blocked_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks (blocked_id)`,
+  `CREATE TABLE IF NOT EXISTS user_mutes (muter_id TEXT NOT NULL, muted_id TEXT NOT NULL, mute_story INTEGER NOT NULL DEFAULT 0, mute_posts INTEGER NOT NULL DEFAULT 0, mute_notes INTEGER NOT NULL DEFAULT 0, mute_messages INTEGER NOT NULL DEFAULT 0, mute_broadcast INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (muter_id, muted_id))`,
+  `CREATE INDEX IF NOT EXISTS idx_user_mutes_muted ON user_mutes (muted_id)`,
+  // Verified badge: one open request and one subscription per account.
+  `CREATE TABLE IF NOT EXISTS verified_requests (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, full_name TEXT NOT NULL, known_as TEXT, category TEXT, audience TEXT, links TEXT, status TEXT NOT NULL DEFAULT 'pending', note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_verified_requests_user ON verified_requests (user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS verified_subscriptions (user_id TEXT PRIMARY KEY, plan TEXT NOT NULL, payment_method TEXT, last4 TEXT, status TEXT NOT NULL DEFAULT 'active', started_at TEXT NOT NULL, cancelled_at TEXT)`,
+  // Discover People: who hid a suggestion.
+  `CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT NOT NULL, dismissed_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, dismissed_id))`,
 ];
 
 let schemaReady = false;
@@ -6533,6 +6548,547 @@ async function deleteFilterRoute(request, env, params) {
   return json({ deleted: true });
 }
 
+/* -------------------------------------------------------------------------- */
+/* Photo tags                                                                 */
+/* -------------------------------------------------------------------------- */
+
+async function listPostTags(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  const owner = viewer?.id === post.user_id;
+  const rows = await all(
+    env,
+    `SELECT t.id, t.user_id, t.x, t.y, t.status, u.username, u.avatar_key
+       FROM post_tags t JOIN users u ON u.id = t.user_id
+      WHERE t.post_id = ? AND (t.status = 'approved' OR t.user_id = ? OR ? = 1)
+      ORDER BY t.created_at ASC`,
+    params.id,
+    viewer?.id ?? '',
+    owner ? 1 : 0
+  );
+  return json(rows.map((row) => ({
+    id: row.id,
+    userId: row.user_id,
+    username: row.username,
+    avatarUrl: mediaUrl(request, row.avatar_key),
+    x: Number(row.x),
+    y: Number(row.y),
+    status: row.status,
+  })));
+}
+
+async function addPostTag(request, env, params) {
+  const user = await requireUser(request, env);
+  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  if (post.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can tag people');
+  const body = await request.json().catch(() => ({}));
+  const username = String(body.username ?? '').trim().toLowerCase().replace(/^@/, '');
+  const target = await one(env, 'SELECT id FROM users WHERE lower(username) = ?', username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  const existing = await one(
+    env,
+    'SELECT id, status FROM post_tags WHERE post_id = ? AND user_id = ?',
+    params.id,
+    target.id
+  );
+  if (existing) return json({ id: existing.id, status: existing.status });
+  const x = Math.min(0.92, Math.max(0.08, Number(body.x ?? 0.5) || 0.5));
+  const y = Math.min(0.92, Math.max(0.08, Number(body.y ?? 0.5) || 0.5));
+  // Your own tag is live at once; another person's tag waits for them.
+  const status = target.id === user.id ? 'approved' : 'pending';
+  const id = crypto.randomUUID();
+  await run(
+    env,
+    'INSERT INTO post_tags (id, post_id, user_id, tagged_by, x, y, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    id,
+    params.id,
+    target.id,
+    user.id,
+    x,
+    y,
+    status,
+    now()
+  );
+  return json({ id, status }, 201);
+}
+
+async function removePostTag(request, env, params) {
+  const user = await requireUser(request, env);
+  const tag = await one(
+    env,
+    'SELECT t.id, t.user_id, p.user_id AS owner_id FROM post_tags t JOIN posts p ON p.id = t.post_id WHERE t.id = ? AND t.post_id = ?',
+    params.tagId,
+    params.id
+  );
+  if (!tag) throw new HttpError(404, 'not_found', 'No such tag');
+  if (tag.user_id !== user.id && tag.owner_id !== user.id) {
+    throw new HttpError(403, 'not_allowed', 'You cannot remove this tag');
+  }
+  await run(env, 'DELETE FROM post_tags WHERE id = ?', tag.id);
+  return json({ deleted: true });
+}
+
+async function approvePostTag(request, env, params) {
+  const user = await requireUser(request, env);
+  const tag = await one(env, 'SELECT id, user_id FROM post_tags WHERE id = ?', params.id);
+  if (!tag) throw new HttpError(404, 'not_found', 'No such tag');
+  if (tag.user_id !== user.id) {
+    throw new HttpError(403, 'not_allowed', 'Only the tagged person can approve');
+  }
+  await run(env, "UPDATE post_tags SET status = 'approved' WHERE id = ?", tag.id);
+  return json({ approved: true });
+}
+
+async function removeMeFromTag(request, env, params) {
+  const user = await requireUser(request, env);
+  const tag = await one(env, 'SELECT id, user_id FROM post_tags WHERE id = ?', params.id);
+  if (!tag) throw new HttpError(404, 'not_found', 'No such tag');
+  if (tag.user_id !== user.id) {
+    throw new HttpError(403, 'not_allowed', 'Only the tagged person can do this');
+  }
+  await run(env, 'DELETE FROM post_tags WHERE id = ?', tag.id);
+  return json({ removed: true });
+}
+
+async function taggedPosts(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!row) throw new HttpError(404, 'not_found', 'No such profile');
+  const viewerId = viewer?.id ?? '';
+  const rows = await all(
+    env,
+    `${POST_SELECT} AND p.id IN (SELECT t.post_id FROM post_tags t WHERE t.user_id = ? AND t.status = 'approved')
+      ORDER BY p.created_at DESC LIMIT 60`,
+    viewerId,
+    viewerId,
+    viewerId,
+    viewerId,
+    row.id
+  );
+  return json(await mapPosts(request, env, rows, viewer?.id ?? null));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Blocks and mutes                                                           */
+/* -------------------------------------------------------------------------- */
+
+async function blockedList(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT b.blocked_id, b.reason, b.block_and_unfollow, b.created_at,
+            u.username, u.display_name, u.avatar_key
+       FROM user_blocks b JOIN users u ON u.id = b.blocked_id
+      WHERE b.blocker_id = ? ORDER BY b.created_at DESC`,
+    user.id
+  );
+  return json(rows.map((row) => ({
+    id: row.blocked_id,
+    username: row.username,
+    name: row.display_name ?? row.username,
+    avatarUrl: mediaUrl(request, row.avatar_key),
+    blockedAt: row.created_at,
+    reason: row.reason || 'Other',
+    blockAndUnfollow: Boolean(row.block_and_unfollow),
+  })));
+}
+
+async function blockUser(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  if (target.id === user.id) throw new HttpError(400, 'self_block', 'You cannot block yourself');
+  const body = await request.json().catch(() => ({}));
+  const reason = String(body.reason ?? 'Other').slice(0, 40);
+  const unfollow = body.block_and_unfollow === false ? 0 : 1;
+  await run(
+    env,
+    `INSERT INTO user_blocks (blocker_id, blocked_id, reason, block_and_unfollow, created_at)
+     VALUES (?,?,?,?,?)
+     ON CONFLICT(blocker_id, blocked_id) DO UPDATE SET reason = excluded.reason,
+       block_and_unfollow = excluded.block_and_unfollow`,
+    user.id,
+    target.id,
+    reason,
+    unfollow,
+    now()
+  );
+  // A block ends the follow in both directions and clears a pending request.
+  await run(
+    env,
+    'DELETE FROM follows WHERE (follower_id = ? AND following_id = ?) OR (follower_id = ? AND following_id = ?)',
+    user.id,
+    target.id,
+    target.id,
+    user.id
+  );
+  await run(
+    env,
+    'DELETE FROM follow_requests WHERE (requester_id = ? AND target_id = ?) OR (requester_id = ? AND target_id = ?)',
+    user.id,
+    target.id,
+    target.id,
+    user.id
+  );
+  return json({ blocked: true });
+}
+
+async function unblockUser(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  await run(env, 'DELETE FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?', user.id, target.id);
+  return json({ blocked: false });
+}
+
+async function blockFlags(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  const viewerId = viewer?.id ?? '';
+  const mine = await one(
+    env,
+    'SELECT 1 AS hit FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?',
+    viewerId,
+    target.id
+  );
+  const theirs = await one(
+    env,
+    'SELECT 1 AS hit FROM user_blocks WHERE blocker_id = ? AND blocked_id = ?',
+    target.id,
+    viewerId
+  );
+  return json({ isBlockedByMe: Boolean(mine), hasBlockedMe: Boolean(theirs) });
+}
+
+function muteRow(row) {
+  return {
+    id: row.muted_id,
+    username: row.username,
+    name: row.display_name ?? row.username,
+    avatarUrl: row.avatar_url ?? null,
+    mutedAt: row.created_at,
+    muteStory: Boolean(row.mute_story),
+    mutePosts: Boolean(row.mute_posts),
+    muteNotes: Boolean(row.mute_notes),
+    muteMessages: Boolean(row.mute_messages),
+    muteBroadcast: Boolean(row.mute_broadcast),
+  };
+}
+
+async function mutedList(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT m.*, u.username, u.display_name, u.avatar_key
+       FROM user_mutes m JOIN users u ON u.id = m.muted_id
+      WHERE m.muter_id = ? ORDER BY m.created_at DESC`,
+    user.id
+  );
+  return json(rows.map((row) => muteRow({ ...row, avatar_url: mediaUrl(request, row.avatar_key) })));
+}
+
+async function muteUser(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  if (target.id === user.id) throw new HttpError(400, 'self_mute', 'You cannot mute yourself');
+  const body = await request.json().catch(() => ({}));
+  const flag = (value, fallback) => (value === undefined ? fallback : value ? 1 : 0);
+  const timestamp = now();
+  await run(
+    env,
+    `INSERT INTO user_mutes (muter_id, muted_id, mute_story, mute_posts, mute_notes, mute_messages, mute_broadcast, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(muter_id, muted_id) DO UPDATE SET mute_story = excluded.mute_story,
+       mute_posts = excluded.mute_posts, mute_notes = excluded.mute_notes,
+       mute_messages = excluded.mute_messages, mute_broadcast = excluded.mute_broadcast,
+       updated_at = excluded.updated_at`,
+    user.id,
+    target.id,
+    flag(body.muteStory, 1),
+    flag(body.mutePosts, 1),
+    flag(body.muteNotes, 0),
+    flag(body.muteMessages, 0),
+    flag(body.muteBroadcast, 0),
+    timestamp,
+    timestamp
+  );
+  return json({ muted: true });
+}
+
+async function patchMute(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  const row = await one(
+    env,
+    'SELECT * FROM user_mutes WHERE muter_id = ? AND muted_id = ?',
+    user.id,
+    target.id
+  );
+  if (!row) throw new HttpError(404, 'not_found', 'That account is not muted');
+  const body = await request.json().catch(() => ({}));
+  const flag = (value, current) => (value === undefined ? current : value ? 1 : 0);
+  await run(
+    env,
+    `UPDATE user_mutes SET mute_story = ?, mute_posts = ?, mute_notes = ?, mute_messages = ?,
+       mute_broadcast = ?, updated_at = ? WHERE muter_id = ? AND muted_id = ?`,
+    flag(body.muteStory, row.mute_story),
+    flag(body.mutePosts, row.mute_posts),
+    flag(body.muteNotes, row.mute_notes),
+    flag(body.muteMessages, row.mute_messages),
+    flag(body.muteBroadcast, row.mute_broadcast),
+    now(),
+    user.id,
+    target.id
+  );
+  return json({ muted: true });
+}
+
+async function unmuteUser(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  await run(env, 'DELETE FROM user_mutes WHERE muter_id = ? AND muted_id = ?', user.id, target.id);
+  return json({ muted: false });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Verified badge                                                             */
+/* -------------------------------------------------------------------------- */
+
+async function verifiedStatus(request, env) {
+  const user = await requireUser(request, env);
+  const latest = await one(
+    env,
+    'SELECT * FROM verified_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
+    user.id
+  );
+  const subscription = await one(env, 'SELECT * FROM verified_subscriptions WHERE user_id = ?', user.id);
+  return json({
+    status: latest?.status ?? 'none',
+    request: latest
+      ? {
+          id: latest.id,
+          full_name: latest.full_name,
+          known_as: latest.known_as,
+          category: latest.category,
+          audience: latest.audience,
+          links: (latest.links ?? '').split(',').filter(Boolean),
+          status: latest.status,
+          note: latest.note,
+          created_at: latest.created_at,
+        }
+      : null,
+    subscription: subscription
+      ? {
+          plan: subscription.plan,
+          payment_method: subscription.payment_method,
+          last4: subscription.last4,
+          status: subscription.status,
+          started_at: subscription.started_at,
+          cancelled_at: subscription.cancelled_at,
+        }
+      : null,
+  });
+}
+
+async function verifiedRequest(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const fullName = String(body.full_name ?? '').trim();
+  if (!fullName) throw new HttpError(400, 'missing_name', 'Enter your full name');
+  const open = await one(
+    env,
+    "SELECT id FROM verified_requests WHERE user_id = ? AND status IN ('pending','approved')",
+    user.id
+  );
+  if (open) throw new HttpError(409, 'already_requested', 'You already have a request open');
+  const id = crypto.randomUUID();
+  const timestamp = now();
+  await run(
+    env,
+    `INSERT INTO verified_requests (id, user_id, full_name, known_as, category, audience, links, status, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+    id,
+    user.id,
+    fullName.slice(0, 120),
+    String(body.known_as ?? '').slice(0, 120),
+    String(body.category ?? '').slice(0, 60),
+    String(body.audience ?? '').slice(0, 60),
+    Array.isArray(body.links) ? body.links.map((item) => String(item).slice(0, 200)).join(',') : '',
+    'pending',
+    timestamp,
+    timestamp
+  );
+  return json({ id, status: 'pending' }, 201);
+}
+
+async function verifiedSubscribe(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const plan = String(body.plan ?? 'monthly');
+  const method = String(body.payment_method ?? '');
+  const last4 = String(body.last4 ?? '');
+  await run(
+    env,
+    `INSERT INTO verified_subscriptions (user_id, plan, payment_method, last4, status, started_at, cancelled_at)
+     VALUES (?,?,?,?,?,?,NULL)
+     ON CONFLICT(user_id) DO UPDATE SET plan = excluded.plan, payment_method = excluded.payment_method,
+       last4 = excluded.last4, status = 'active', cancelled_at = NULL`,
+    user.id,
+    plan,
+    method,
+    last4,
+    'active',
+    now()
+  );
+  return json({ subscribed: true, plan });
+}
+
+async function verifiedCancel(request, env) {
+  const user = await requireUser(request, env);
+  await run(
+    env,
+    "UPDATE verified_subscriptions SET status = 'cancelled', cancelled_at = ? WHERE user_id = ?",
+    now(),
+    user.id
+  );
+  return json({ cancelled: true });
+}
+
+async function verifiedPayment(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  await run(
+    env,
+    'UPDATE verified_subscriptions SET payment_method = ?, last4 = ? WHERE user_id = ?',
+    String(body.payment_method ?? ''),
+    String(body.last4 ?? ''),
+    user.id
+  );
+  return json({ updated: true });
+}
+
+async function verifiedAppeal(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim();
+  if (!text) throw new HttpError(400, 'missing_text', 'Write your appeal first');
+  const latest = await one(
+    env,
+    'SELECT id FROM verified_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
+    user.id
+  );
+  if (!latest) throw new HttpError(404, 'not_found', 'You have no request to appeal');
+  await run(
+    env,
+    "UPDATE verified_requests SET status = 'pending', note = ?, updated_at = ? WHERE id = ?",
+    text.slice(0, 1000),
+    now(),
+    latest.id
+  );
+  return json({ appealed: true, status: 'pending' });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Discover People                                                            */
+/* -------------------------------------------------------------------------- */
+
+function suggestedRow(request, row) {
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.display_name ?? row.username,
+    avatarUrl: mediaUrl(request, row.avatar_key),
+    isVerified: false,
+    reason: 'popular',
+    mutualNames: [],
+    mutualCount: 0,
+    followersCount: Number(row.follower_count ?? 0),
+    isFollowing: Boolean(row.is_following),
+    isRequested: false,
+    category: 'Creator',
+    bio: row.bio ?? '',
+    isPrivate: Boolean(row.is_private),
+    followsYou: Boolean(row.follows_you),
+    reasonOverride: row.follows_you ? 'Follows you' : undefined,
+  };
+}
+
+async function suggestedPeople(request, env) {
+  const viewer = await currentUser(request, env);
+  const url = new URL(request.url);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 20), 1), 50);
+  const page = Math.max(Number(url.searchParams.get('page') ?? 1), 1);
+  const viewerId = viewer?.id ?? '';
+  // People the viewer does not follow, is not blocked with, and has not hidden.
+  const rows = await all(
+    env,
+    `SELECT u.id, u.username, u.display_name, u.bio, u.avatar_key, u.is_private,
+            (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS follower_count,
+            EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.following_id = ?) AS follows_you
+       FROM users u
+      WHERE u.id <> ?
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                          WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+                             OR (b.blocker_id = u.id AND b.blocked_id = ?))
+        AND NOT EXISTS (SELECT 1 FROM suggested_dismissals d WHERE d.user_id = ? AND d.dismissed_id = u.id)
+      ORDER BY follows_you DESC, follower_count DESC, u.created_at DESC
+      LIMIT ? OFFSET ?`,
+    viewerId,
+    viewerId,
+    viewerId,
+    viewerId,
+    viewerId,
+    viewerId,
+    limit + 1,
+    (page - 1) * limit
+  );
+  return json({
+    users: rows.slice(0, limit).map((row) => suggestedRow(request, row)),
+    page,
+    hasMore: rows.length > limit,
+  });
+}
+
+async function suggestedFeed(request, env) {
+  const payload = await suggestedPeople(request, env).then((response) => response.json());
+  return json({ users: (payload.users ?? []).slice(0, 8) });
+}
+
+async function dismissSuggestion(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  await run(
+    env,
+    'INSERT OR IGNORE INTO suggested_dismissals (user_id, dismissed_id, created_at) VALUES (?,?,?)',
+    user.id,
+    target.id,
+    now()
+  );
+  return json({ dismissed: true });
+}
+
+async function undoDismissSuggestion(request, env, params) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  await run(
+    env,
+    'DELETE FROM suggested_dismissals WHERE user_id = ? AND dismissed_id = ?',
+    user.id,
+    target.id
+  );
+  return json({ dismissed: false });
+}
+
 const ROUTES = [
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
@@ -6718,6 +7274,30 @@ const ROUTES = [
   ['POST', /^\/api\/posts$/, createPost],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
 
+  ['GET', /^\/api\/posts\/(?<id>[^/]+)\/tags$/, listPostTags],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/tags$/, addPostTag],
+  ['DELETE', /^\/api\/posts\/(?<id>[^/]+)\/tags\/(?<tagId>[^/]+)$/, removePostTag],
+  ['GET', /^\/api\/profile\/(?<username>[^/]+)\/tagged$/, taggedPosts],
+  ['POST', /^\/api\/tags\/(?<id>[^/]+)\/approve$/, approvePostTag],
+  ['POST', /^\/api\/tags\/(?<id>[^/]+)\/remove-me$/, removeMeFromTag],
+  ['GET', /^\/api\/blocked$/, blockedList],
+  ['POST', /^\/api\/block\/(?<username>[^/]+)$/, blockUser],
+  ['DELETE', /^\/api\/block\/(?<username>[^/]+)$/, unblockUser],
+  ['GET', /^\/api\/users\/(?<username>[^/]+)\/block-flags$/, blockFlags],
+  ['GET', /^\/api\/muted$/, mutedList],
+  ['POST', /^\/api\/mute\/(?<username>[^/]+)$/, muteUser],
+  ['PATCH', /^\/api\/mute\/(?<username>[^/]+)$/, patchMute],
+  ['DELETE', /^\/api\/mute\/(?<username>[^/]+)$/, unmuteUser],
+  ['GET', /^\/api\/verified\/status$/, verifiedStatus],
+  ['POST', /^\/api\/verified\/request$/, verifiedRequest],
+  ['POST', /^\/api\/verified\/subscribe$/, verifiedSubscribe],
+  ['POST', /^\/api\/verified\/cancel$/, verifiedCancel],
+  ['POST', /^\/api\/verified\/payment$/, verifiedPayment],
+  ['POST', /^\/api\/verified\/appeal$/, verifiedAppeal],
+  ['GET', /^\/api\/suggested$/, suggestedPeople],
+  ['GET', /^\/api\/suggested\/feed$/, suggestedFeed],
+  ['POST', /^\/api\/suggested\/(?<username>[^/]+)\/dismiss$/, dismissSuggestion],
+  ['POST', /^\/api\/suggested\/(?<username>[^/]+)\/undo-dismiss$/, undoDismissSuggestion],
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],

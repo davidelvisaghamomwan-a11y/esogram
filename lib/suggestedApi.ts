@@ -1,17 +1,18 @@
 /**
- * Suggested / Discover People API mock.
+ * Suggested / Discover People.
  *
- * GET  /suggested?limit=20&page=1&reason=mutual&category=Travel
- * GET  /suggested/feed?limit=8
- * POST /suggested/:username/dismiss
- * POST /follow/:username                 (handled by store/followStore.ts)
+ * GET  /api/suggested?limit=20&page=1&reason=mutual&category=Travel
+ * GET  /api/suggested/feed?limit=8
+ * POST /api/suggested/:username/dismiss
+ * POST /api/suggested/:username/undo-dismiss
+ * POST /api/follow/:username                 (handled by store/followStore.ts)
  *
- * The functions below keep the same Promise shape as the Worker routes, so
- * replacing the bodies with `fetch(`${API_URL}/suggested`)` later does not
- * change the store or a card. They never fail the UI: a slow or missing route
- * leaves the optimistic local list in place.
+ * The Worker picks people the viewer does not follow, is not blocked with and
+ * has not hidden. When the route is missing or the network is down, the
+ * bundled list keeps Discover usable.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { apiRequest } from '@/lib/api';
 import {
   SUGGESTED_SEEDS,
   type SuggestedCategory,
@@ -22,10 +23,6 @@ import {
 const SEARCH_KEY = 'instaclone.suggested.searches.v1';
 const SEARCH_LIMIT = 6;
 
-function pause(ms = 220) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 export type SuggestedQuery = {
   limit?: number;
   page?: number;
@@ -34,13 +31,12 @@ export type SuggestedQuery = {
   tab?: string;
 };
 
-/** GET /suggested */
-export async function fetchSuggested(query: SuggestedQuery = {}): Promise<{
+/** The bundled list, used when the Worker is not reachable. */
+function localSuggested(query: SuggestedQuery): {
   users: SuggestedUser[];
   page: number;
   hasMore: boolean;
-}> {
-  await pause();
+} {
   const page = Math.max(query.page ?? 1, 1);
   const limit = Math.max(query.limit ?? 20, 1);
   let rows = [...SUGGESTED_SEEDS];
@@ -51,23 +47,54 @@ export async function fetchSuggested(query: SuggestedQuery = {}): Promise<{
   return { users, page, hasMore: start + users.length < rows.length };
 }
 
-/** GET /suggested/feed */
+/** GET /api/suggested */
+export async function fetchSuggested(query: SuggestedQuery = {}): Promise<{
+  users: SuggestedUser[];
+  page: number;
+  hasMore: boolean;
+}> {
+  const page = Math.max(query.page ?? 1, 1);
+  const limit = Math.max(query.limit ?? 20, 1);
+  const params = new URLSearchParams({ limit: String(limit), page: String(page) });
+  if (query.reason) params.set('reason', query.reason);
+  if (query.category) params.set('category', query.category);
+  try {
+    const data = await apiRequest<{
+      users?: SuggestedUser[];
+      page?: number;
+      hasMore?: boolean;
+    }>(`/api/suggested?${params.toString()}`);
+    return { users: data.users ?? [], page: data.page ?? page, hasMore: Boolean(data.hasMore) };
+  } catch {
+    return localSuggested(query);
+  }
+}
+
+/** GET /api/suggested/feed */
 export async function fetchFeedSuggested(limit = 8): Promise<SuggestedUser[]> {
-  const { users } = await fetchSuggested({ limit, page: 1 });
-  return users;
+  try {
+    const data = await apiRequest<{ users?: SuggestedUser[] }>(
+      `/api/suggested/feed?limit=${limit}`
+    );
+    if (Array.isArray(data.users)) return data.users.slice(0, limit);
+  } catch {
+    // Fall through to the bundled list.
+  }
+  return localSuggested({ limit, page: 1 }).users;
 }
 
-/** POST /suggested/:username/dismiss */
+/** POST /api/suggested/:username/dismiss */
 export async function dismissSuggestedRemote(username: string): Promise<void> {
-  await pause(80);
-  // Keep the username out of the UI if a logger is added later.
-  void username;
+  await apiRequest(`/api/suggested/${encodeURIComponent(username)}/dismiss`, {
+    method: 'POST',
+  }).catch(() => {});
 }
 
-/** POST /suggested/:username/undo-dismiss */
+/** POST /api/suggested/:username/undo-dismiss */
 export async function undoDismissSuggestedRemote(username: string): Promise<void> {
-  await pause(80);
-  void username;
+  await apiRequest(`/api/suggested/${encodeURIComponent(username)}/undo-dismiss`, {
+    method: 'POST',
+  }).catch(() => {});
 }
 
 /* -------------------------------------------------------------------------- */

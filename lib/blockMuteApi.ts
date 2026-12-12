@@ -9,8 +9,8 @@
  * PATCH  /mute/:username       change one or more switches
  * DELETE /mute/:username       unmute every switch
  *
- * The Worker may not have these routes yet. A 404/405 is offline mode: the
- * local store stays the source of truth and the request is not retried.
+ * A 404/405 is offline mode: the Worker has no mute route yet, so the local
+ * store stays the source of truth and the request is not retried.
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import type { MuteFlags, MutedUser } from '@/data/mockBlockedMuted';
@@ -37,12 +37,12 @@ async function send<T = undefined>(path: string, init?: RequestInit): Promise<Re
 
 /** GET /muted */
 export function fetchMuted(): Promise<RemoteResult<MutedUser[]>> {
-  return send<MutedUser[]>('/muted');
+  return send<MutedUser[]>('/api/muted');
 }
 
 /** POST /mute/:username */
 export function postMute(username: string, flags: MuteFlags): Promise<RemoteResult> {
-  return send(`/mute/${encodeURIComponent(username)}`, {
+  return send(`/api/mute/${encodeURIComponent(username)}`, {
     method: 'POST',
     body: JSON.stringify(flags),
   });
@@ -50,7 +50,7 @@ export function postMute(username: string, flags: MuteFlags): Promise<RemoteResu
 
 /** PATCH /mute/:username */
 export function patchMute(username: string, flags: Partial<MuteFlags>): Promise<RemoteResult> {
-  return send(`/mute/${encodeURIComponent(username)}`, {
+  return send(`/api/mute/${encodeURIComponent(username)}`, {
     method: 'PATCH',
     body: JSON.stringify(flags),
   });
@@ -58,5 +58,5 @@ export function patchMute(username: string, flags: Partial<MuteFlags>): Promise<
 
 /** DELETE /mute/:username */
 export function deleteMute(username: string): Promise<RemoteResult> {
-  return send(`/mute/${encodeURIComponent(username)}`, { method: 'DELETE' });
+  return send(`/api/mute/${encodeURIComponent(username)}`, { method: 'DELETE' });
 }

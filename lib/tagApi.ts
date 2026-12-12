@@ -1,6 +1,6 @@
 /**
- * Tag API calls. A 404/405 means the Worker does not have the route yet, so
- * the local store stays the source of truth and nothing retries in a loop.
+ * Tag API calls. A 404/405 means this Worker has no tag route yet, so the local
+ * store stays the source of truth and nothing retries in a loop.
  *
  *   POST   /posts/:id/tags
  *   DELETE /posts/:id/tags/:tagId
@@ -28,7 +28,7 @@ async function send<T = undefined>(path: string, init?: RequestInit): Promise<Ta
 }
 
 export function postTag(postId: string, tag: Omit<Tag, 'id'>): Promise<TagResult> {
-  return send(`/posts/${encodeURIComponent(postId)}/tags`, {
+  return send(`/api/posts/${encodeURIComponent(postId)}/tags`, {
     method: 'POST',
     body: JSON.stringify({
       username: tag.username,
@@ -40,23 +40,23 @@ export function postTag(postId: string, tag: Omit<Tag, 'id'>): Promise<TagResult
 }
 
 export function deleteTag(postId: string, tagId: string): Promise<TagResult> {
-  return send(`/posts/${encodeURIComponent(postId)}/tags/${encodeURIComponent(tagId)}`, {
+  return send(`/api/posts/${encodeURIComponent(postId)}/tags/${encodeURIComponent(tagId)}`, {
     method: 'DELETE',
   });
 }
 
 export function fetchPostTags(postId: string): Promise<TagResult<Tag[]>> {
-  return send<Tag[]>(`/posts/${encodeURIComponent(postId)}/tags`);
+  return send<Tag[]>(`/api/posts/${encodeURIComponent(postId)}/tags`);
 }
 
 export function fetchTaggedPosts(username: string): Promise<TagResult<unknown[]>> {
-  return send(`/profile/${encodeURIComponent(username)}/tagged`);
+  return send(`/api/profile/${encodeURIComponent(username)}/tagged`);
 }
 
 export function approveTag(tagId: string): Promise<TagResult> {
-  return send(`/tags/${encodeURIComponent(tagId)}/approve`, { method: 'POST' });
+  return send(`/api/tags/${encodeURIComponent(tagId)}/approve`, { method: 'POST' });
 }
 
 export function removeMeFromTag(tagId: string): Promise<TagResult> {
-  return send(`/tags/${encodeURIComponent(tagId)}/remove-me`, { method: 'POST' });
+  return send(`/api/tags/${encodeURIComponent(tagId)}/remove-me`, { method: 'POST' });
 }

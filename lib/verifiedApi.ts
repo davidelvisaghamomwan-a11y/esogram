@@ -8,8 +8,8 @@
  *   POST /verified/cancel
  *
  * The app also needs to change a payment method and to appeal a rejection, so
- * two more calls sit below. The Worker has no verified routes yet; every call
- * tolerates a 404/405 and the store keeps the change on the device.
+ * two more calls sit below. Every call still tolerates a 404/405, so a Worker
+ * without these routes keeps the change on the device.
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import type {
@@ -39,7 +39,7 @@ async function send(path: string, init?: RequestInit): Promise<VerifiedResult> {
 export function submitVerificationRequest(
   request: VerifiedRequest
 ): Promise<VerifiedResult> {
-  return send('/verified/request', {
+  return send('/api/verified/request', {
     method: 'POST',
     body: JSON.stringify({
       full_name: request.fullName,
@@ -53,7 +53,7 @@ export function submitVerificationRequest(
 
 /** GET /verified/status — pending, approved or rejected. */
 export function fetchVerificationStatus(): Promise<VerifiedResult> {
-  return send('/verified/status');
+  return send('/api/verified/status');
 }
 
 /** POST /verified/subscribe */
@@ -62,7 +62,7 @@ export function subscribeVerification(
   method: PaymentMethodId,
   last4?: string
 ): Promise<VerifiedResult> {
-  return send('/verified/subscribe', {
+  return send('/api/verified/subscribe', {
     method: 'POST',
     body: JSON.stringify({ plan, payment_method: method, last4 }),
   });
@@ -70,7 +70,7 @@ export function subscribeVerification(
 
 /** POST /verified/cancel */
 export function cancelVerification(): Promise<VerifiedResult> {
-  return send('/verified/cancel', { method: 'POST' });
+  return send('/api/verified/cancel', { method: 'POST' });
 }
 
 /** POST /verified/payment — Update payment, no new charge. */
@@ -78,7 +78,7 @@ export function updateVerifiedPayment(
   method: PaymentMethodId,
   last4?: string
 ): Promise<VerifiedResult> {
-  return send('/verified/payment', {
+  return send('/api/verified/payment', {
     method: 'POST',
     body: JSON.stringify({ payment_method: method, last4 }),
   });
@@ -86,7 +86,7 @@ export function updateVerifiedPayment(
 
 /** POST /verified/appeal — one text, sent after a rejection. */
 export function submitVerificationAppeal(text: string): Promise<VerifiedResult> {
-  return send('/verified/appeal', {
+  return send('/api/verified/appeal', {
     method: 'POST',
     body: JSON.stringify({ text }),
   });

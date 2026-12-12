@@ -23,6 +23,9 @@ import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
+import { saveAccountField } from '@/lib/settingsApi';
+import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
+import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 
 const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
@@ -45,6 +48,7 @@ const Createaccount = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [dob, setDob] = useState(partsFromISO(''));
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -87,10 +91,19 @@ const Createaccount = () => {
       setError(t.createAccount.weakPassword);
       return;
     }
+    // A social app needs a handle and an age check: both are required.
+    const birthDate = isoFromParts(dob);
+    const dateProblem = dobProblem(birthDate);
+    if (dateProblem) {
+      setError(dateProblem);
+      return;
+    }
 
     setBusy(true);
     try {
       await signUp(handle, password, displayName.trim(), address);
+      // The date of birth stays on the account row and is never public.
+      await saveAccountField('birthday', birthDate).catch(() => {});
       await useAccountDeleteStore.getState().reset();
       router.replace('/home');
     } catch (err) {
@@ -216,6 +229,15 @@ const Createaccount = () => {
           style={styles.field}
         />
         {checkingUsername ? <Text style={styles.usernameStatus}>Checking username…</Text> : usernameStatus ? <Text style={styles.usernameStatus}>{usernameStatus}</Text> : null}
+        <Text style={styles.fieldLabel}>Date of birth</Text>
+        <DateOfBirthField
+          value={dob}
+          onChange={(next) => {
+            setDob(next);
+            setError('');
+          }}
+          hint="Required. Only you can see this."
+        />
         <View style={styles.passwordRow}>
           <TextInput
             placeholder={t.createAccount.passwordPlaceholder}
@@ -362,6 +384,13 @@ const makeStyles = (theme) => ({
     fontFamily: 'Roboto_400Regular',
   },
   usernameStatus: { color: theme.textMuted, fontSize: 12, marginTop: 6 },
+  fieldLabel: {
+    color: theme.textMuted,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 20,
+    marginBottom: 6,
+  },
   passwordRow: {
     flexDirection: 'row',
     alignItems: 'center',

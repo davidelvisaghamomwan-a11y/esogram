@@ -33,11 +33,12 @@ export function StoryTray({
   const mineIsClose = yourCloseFriendsStory || mine?.audience === 'close_friends';
   const others = stories.filter((story) => !story.isMine);
 
-  // Tile and avatar follow the screen width: 5 fit on a phone, 6-7 on a tablet.
-  // Breakpoint size: 60 small, 65 normal, 70 large, 75 tablet, 80 large tablet.
-  // The width guard keeps five rings on a narrow screen.
-  const tile = Math.min(storySize, Math.max(54, Math.round(width / 5.4)));
-  const avatar = Math.round(tile * 0.76);
+  // Tile and avatar follow the screen width: about 4 rings fit on a phone,
+  // 6-7 on a tablet, as in the Instagram app.
+  // Breakpoint size: 88 small, 96 normal, 100 large, 104 tablet, 112 large tablet.
+  // The width guard keeps four rings on a narrow screen.
+  const tile = Math.min(storySize, Math.max(76, Math.round(width / 3.7)));
+  const avatar = Math.round(tile * 0.72);
 
   return (
     <ScrollView
@@ -58,9 +59,9 @@ export function StoryTray({
               style={[
                 styles.ring,
                 {
-                  width: avatar + 6,
-                  height: avatar + 6,
-                  borderRadius: (avatar + 6) / 2,
+                  width: avatar + 8,
+                  height: avatar + 8,
+                  borderRadius: (avatar + 8) / 2,
                   borderColor: theme.closeFriend,
                 },
               ]}
@@ -75,7 +76,7 @@ export function StoryTray({
             <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>
           </View>
         </View>
-        <Text style={[styles.username, { color: theme.text, fontSize: small ? 10 : 12 }]} numberOfLines={1}>
+        <Text style={[styles.username, { color: theme.text, fontSize: small ? 11 : 13 }]} numberOfLines={1}>
           {yourStoryLabel}
         </Text>
       </TouchableOpacity>
@@ -96,9 +97,9 @@ export function StoryTray({
               style={[
                 styles.ring,
                 {
-                  width: avatar + 6,
-                  height: avatar + 6,
-                  borderRadius: (avatar + 6) / 2,
+                  width: avatar + 8,
+                  height: avatar + 8,
+                  borderRadius: (avatar + 8) / 2,
                   // Close Friends stories keep a solid green ring. Other unseen
                   // stories get the four-colour gradient; seen stories grey.
                   borderTopColor: closeFriendsStory
@@ -152,27 +153,27 @@ const styles = StyleSheet.create({
   },
   ring: {
     position: 'absolute',
-    borderWidth: 2,
+    borderWidth: 3,
   },
   plusBadge: {
     position: 'absolute',
     right: 2,
     bottom: 2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
   },
   plusText: {
-    fontSize: 13,
+    fontSize: 17,
     fontWeight: '700',
-    lineHeight: 15,
+    lineHeight: 19,
   },
   username: {
-    marginTop: 6,
-    fontSize: 11,
+    marginTop: 8,
+    fontSize: 12,
     textAlign: 'center',
     width: '100%',
   },

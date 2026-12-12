@@ -6,9 +6,9 @@
  * DELETE /block/:username      unblock
  * GET    /users/:username      returns { isBlockedByMe, hasBlockedMe }
  *
- * The Worker may not have these routes yet. A 404/405 means "offline mode":
- * the local store stays the source of truth and the request is not retried in
- * a loop. Endpoints are listed in docs/api-contract.md.
+ * A 404/405 means "offline mode": the Worker has no block route yet, so the
+ * local store stays the source of truth and the request is not retried in a
+ * loop. Endpoints are listed in docs/api-contract.md.
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import type { BlockedUser } from '@/lib/mockBlocked';
@@ -32,7 +32,7 @@ async function send<T = undefined>(path: string, init?: RequestInit): Promise<Re
 
 /** GET /blocked */
 export function fetchBlocked(): Promise<RemoteResult<BlockedUser[]>> {
-  return send<BlockedUser[]>('/blocked');
+  return send<BlockedUser[]>('/api/blocked');
 }
 
 /** POST /block/:username */
@@ -40,7 +40,7 @@ export function postBlock(username: string, input: {
   reason: string;
   blockAndUnfollow: boolean;
 }): Promise<RemoteResult> {
-  return send(`/block/${encodeURIComponent(username)}`, {
+  return send(`/api/block/${encodeURIComponent(username)}`, {
     method: 'POST',
     body: JSON.stringify({ reason: input.reason, block_and_unfollow: input.blockAndUnfollow }),
   });
@@ -48,12 +48,12 @@ export function postBlock(username: string, input: {
 
 /** DELETE /block/:username */
 export function deleteBlock(username: string): Promise<RemoteResult> {
-  return send(`/block/${encodeURIComponent(username)}`, { method: 'DELETE' });
+  return send(`/api/block/${encodeURIComponent(username)}`, { method: 'DELETE' });
 }
 
-/** GET /users/:username — the two flags that decide the profile view. */
+/** GET /users/:username/block-flags — the two flags that decide the profile view. */
 export function fetchBlockFlags(
   username: string
 ): Promise<RemoteResult<{ isBlockedByMe: boolean; hasBlockedMe: boolean }>> {
-  return send(`/users/${encodeURIComponent(username)}`);
+  return send(`/api/users/${encodeURIComponent(username)}/block-flags`);
 }

@@ -208,10 +208,12 @@ export default function App() {
       if (signedIn.profile) {
         router.replace('/home');
       } else {
-        setProfileFullName(signedIn.displayName);
-        setVerified(true);
-        setLinking(true);
-        setNotice('Choose a username and confirm your full name, or link your existing account.');
+        // A new Google account has no username and no date of birth. Both are
+        // required, so the app opens the finish page instead of the feed.
+        router.replace({
+          pathname: '/finish-signup',
+          params: { name: signedIn.displayName },
+        });
       }
     } catch (err) {
       if (openDisabledPage(err, identifier.trim() || 'this account')) return;
@@ -242,10 +244,12 @@ export default function App() {
       if (signedIn.profile) {
         router.replace('/home');
       } else {
-        setProfileFullName(signedIn.displayName);
-        setVerified(true);
-        setLinking(true);
-        setNotice('Choose a username and confirm your full name, or link your existing account.');
+        // A new Facebook account has no username and no date of birth. Both are
+        // required, so the app opens the finish page instead of the feed.
+        router.replace({
+          pathname: '/finish-signup',
+          params: { name: signedIn.displayName },
+        });
       }
     } catch (err) {
       if (openDisabledPage(err, identifier.trim() || 'this account')) return;

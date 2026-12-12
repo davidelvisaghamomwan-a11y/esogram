@@ -33,7 +33,7 @@ export type Responsive = {
   isLandscape: boolean;
   /** 3 phone, 4 tablet, 5 large tablet or open fold. */
   columns: number;
-  /** Story ring: 60 / 65 / 70 / 75 / 80. */
+  /** Story ring: 88 / 96 / 100 / 104 / 112. */
   storySize: number;
   /** Base body size after the Text Size setting. */
   fontSize: number;
@@ -92,7 +92,7 @@ export function useResponsive(): Responsive {
       isFoldable,
       isLandscape,
       columns: getColumns(width),
-      storySize: isLargeTablet ? 80 : isTablet ? 75 : isSmall ? 60 : isNormal ? 65 : 70,
+      storySize: isLargeTablet ? 112 : isTablet ? 104 : isSmall ? 88 : isNormal ? 96 : 100,
       fontSize: RFValue(14, 390, textScale),
       maxWidth,
       dmMaxWidth: width > 900 ? 1000 : width,

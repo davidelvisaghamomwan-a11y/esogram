@@ -95,7 +95,9 @@ export function FeedPhoto({
 }
 
 const styles = StyleSheet.create({
-  wrap: { overflow: 'hidden', backgroundColor: '#EFEFEF' },
+  // Fill the box the card gives the photo. Without a height the wrap collapsed
+  // to 0 and the file loaded but never showed.
+  wrap: { flex: 1, alignSelf: 'stretch', overflow: 'hidden', backgroundColor: '#EFEFEF' },
   skeleton: { backgroundColor: '#DBDBDB' },
   error: {
     ...StyleSheet.absoluteFillObject,

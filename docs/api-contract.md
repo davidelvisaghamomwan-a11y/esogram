@@ -1054,3 +1054,56 @@ Tables: `filters`, `filter_favorites`, `filter_recents`, `story_filter_uses`.
 The Worker seeds the built-in presets (same ids as `config/filters.ts`) on the
 first read, so a deep link always resolves. Stories keep `filter_id` and
 `filter_intensity`; the viewer redraws the saved look.
+
+## Photo tags
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/posts/:id/tags` | tags on one post; a pending tag is visible only to its person and to the post owner |
+| POST | `/api/posts/:id/tags` | owner only; body `{ username, x, y }`; your own tag is approved at once, another person's waits for them |
+| DELETE | `/api/posts/:id/tags/:tagId` | the tagged person or the post owner |
+| GET | `/api/profile/:username/tagged` | approved posts that tag this person, newest first |
+| POST | `/api/tags/:id/approve` | the tagged person only |
+| POST | `/api/tags/:id/remove-me` | the tagged person only; deletes the tag |
+
+A tag point is a share of the photo (0–1), never a pixel. Table: `post_tags`.
+
+## Blocks and mutes
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/blocked` | `BlockedUser[]` with reason, time and the unfollow flag |
+| POST | `/api/block/:username` | body `{ reason, block_and_unfollow }`; ends the follow both ways and clears a pending request |
+| DELETE | `/api/block/:username` | the block only; the follow does not come back |
+| GET | `/api/users/:username/block-flags` | `{ isBlockedByMe, hasBlockedMe }` for the profile view |
+| GET | `/api/muted` | `MutedUser[]` with the five switches |
+| POST | `/api/mute/:username` | body `MuteFlags`; a missing switch keeps its default |
+| PATCH | `/api/mute/:username` | changes only the switches that are sent |
+| DELETE | `/api/mute/:username` | unmutes every switch |
+
+Tables: `user_blocks`, `user_mutes`.
+
+## Verified badge
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/verified/status` | `{ status, request, subscription }`; status is `none`, `pending`, `approved` or `rejected` |
+| POST | `/api/verified/request` | body `{ full_name, known_as, category, audience, links }`; one open request per account |
+| POST | `/api/verified/subscribe` | body `{ plan, payment_method, last4 }` |
+| POST | `/api/verified/cancel` | marks the subscription cancelled |
+| POST | `/api/verified/payment` | changes the payment method, no new charge |
+| POST | `/api/verified/appeal` | body `{ text }`; returns the request to `pending` |
+
+Tables: `verified_requests`, `verified_subscriptions`.
+
+## Discover People
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/suggested?limit=&page=&reason=&category=` | `{ users, page, hasMore }`; people the viewer does not follow, is not blocked with and has not hidden |
+| GET | `/api/suggested/feed?limit=8` | `{ users }` for the feed row |
+| POST | `/api/suggested/:username/dismiss` | hides one person |
+| POST | `/api/suggested/:username/undo-dismiss` | brings them back |
+
+Table: `suggested_dismissals`. The `reason` and `category` filters are not applied
+by the Worker yet; every row answers `popular`.
