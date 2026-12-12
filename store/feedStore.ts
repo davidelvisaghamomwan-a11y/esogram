@@ -370,7 +370,9 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   },
 
   toggleSave: (postId) => {
-    const saved = !get().savedIds.includes(postId);
+    const currentPost = get().posts.find((post) => post.id === postId);
+    const wasSaved = get().savedIds.includes(postId) || Boolean(currentPost?.savedByMe);
+    const saved = !wasSaved;
     const before = get().savedIds;
 
     set((state) => ({
