@@ -3138,9 +3138,10 @@ async function upload(request, env) {
     throw new HttpError(400, 'missing_file', 'No file in the request');
   }
   const kind = String(form.get('kind') ?? 'post');
-  if (!['post', 'story', 'avatar', 'message'].includes(kind)) {
+  if (!['post', 'story', 'avatar', 'message', 'ad'].includes(kind)) {
     throw new HttpError(400, 'invalid_kind', 'Unknown upload kind');
   }
+  if (kind === 'ad') await requireAdmin(request, env);
   const type = file.type || 'application/octet-stream';
   // HEIC arrives only when the device could not convert it to WebP.
   const isImage = /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type);
@@ -3218,7 +3219,7 @@ async function serveMedia(request, env, params) {
   const parts = key.split('/');
   const kind = parts[0];
   const ownerId = parts[1];
-  if (!['avatar', 'post', 'story', 'message', 'ai'].includes(kind) || !ownerId) {
+  if (!['avatar', 'post', 'story', 'message', 'ai', 'ad'].includes(kind) || !ownerId) {
     return new Response('Not found', { status: 404, headers: CORS });
   }
   if (kind === 'ai') {
@@ -3245,6 +3246,9 @@ async function serveMedia(request, env, params) {
     if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
       return new Response('Not found', { status: 404, headers: CORS });
     }
+  } else if (kind === 'ad') {
+    const ad = await one(env, 'SELECT id FROM ads WHERE media_url = ? AND advertiser_id = ? AND status IN (\'ACTIVE\',\'PAUSED\',\'ENDED\') LIMIT 1', `${originOf(request)}/media/${key}`, ownerId);
+    if (!ad) return new Response('Not found', { status: 404, headers: CORS });
   } else if (kind === 'message') {
     const viewer = await currentUser(request, env);
     if (!viewer) return new Response('Not found', { status: 404, headers: CORS });
@@ -5256,6 +5260,59 @@ async function growthAudit(env, actorId, action, entityType, entityId, metadata 
   await run(env, 'INSERT INTO growth_audit (id,actor_id,action,entity_type,entity_id,metadata_json,created_at) VALUES (?,?,?,?,?,?,?)',
     growthId('ga'), actorId, action, entityType, entityId, JSON.stringify(metadata), now());
 }
+async function listPlatformAds(request, env) {
+  const admin = await requireAdmin(request, env);
+  const ads = await all(env, `SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at
+    FROM ads WHERE advertiser_id=? ORDER BY created_at DESC LIMIT 100`, admin.id);
+  return json({ ads });
+}
+async function createPlatformAd(request, env) {
+  const admin = await requireAdmin(request, env);
+  const body = await request.json().catch(() => ({}));
+  const title = String(body.title ?? '').trim().slice(0, 100);
+  const description = String(body.description ?? '').trim().slice(0, 2000) || null;
+  const mediaUrl = String(body.mediaUrl ?? '').trim();
+  const ctaUrl = String(body.ctaUrl ?? '').trim();
+  const mediaType = String(body.mediaType ?? '').toUpperCase();
+  const ctaType = String(body.ctaType ?? 'LEARN_MORE').toUpperCase();
+  const placement = String(body.placement ?? 'REELS').toUpperCase();
+  const startAt = body.startAt ? new Date(body.startAt).toISOString() : now();
+  const endAt = body.endAt ? new Date(body.endAt).toISOString() : null;
+  if (!title || !safeHttpUrl(mediaUrl) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_ad', 'A title, uploaded media URL and HTTPS destination URL are required');
+  if (!['IMAGE','VIDEO'].includes(mediaType) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType) || !['REELS','FEED','EXPLORE'].includes(placement)) throw new HttpError(400, 'invalid_ad_options', 'Unsupported media, destination or placement');
+  if (endAt && new Date(endAt).getTime() <= new Date(startAt).getTime()) throw new HttpError(400, 'invalid_schedule', 'The end date must be after the start date');
+  const mediaKey = mediaUrl.split('/media/')[1] ?? '';
+  if (!mediaKey.startsWith(`ad/${admin.id}/`) || !await one(env, 'SELECT id FROM ads WHERE media_url=? LIMIT 1', mediaUrl).then(x => !x)) {
+    if (!mediaKey.startsWith(`ad/${admin.id}/`)) throw new HttpError(400, 'invalid_ad_media', 'Choose media uploaded through the Admin Ads Manager');
+  }
+  const id = growthId('ad');
+  await run(env, 'INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, '{}', 2147483647, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, now(), now());
+  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, { placement, mediaType });
+  return json({ ad: { id, title, status: 'ACTIVE', placement, media_url: mediaUrl } }, 201);
+}
+async function updatePlatformAd(request, env, params) {
+  const admin = await requireAdmin(request, env);
+  const body = await request.json().catch(() => ({}));
+  const status = String(body.status ?? '').toUpperCase();
+  if (!['ACTIVE','PAUSED','ENDED'].includes(status)) throw new HttpError(400, 'invalid_status', 'Choose Active, Paused or Ended');
+  const ad = await one(env, 'SELECT id FROM ads WHERE id=? AND advertiser_id=?', params.id, admin.id);
+  if (!ad) throw new HttpError(404, 'not_found', 'Platform advert not found');
+  await run(env, 'UPDATE ads SET status=?,updated_at=? WHERE id=? AND advertiser_id=?', status, now(), params.id, admin.id);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_STATUS_CHANGED', 'AD', params.id, { status });
+  return json({ success: true, status });
+}
+async function deletePlatformAd(request, env, params) {
+  const admin = await requireAdmin(request, env);
+  const ad = await one(env, 'SELECT id,media_url FROM ads WHERE id=? AND advertiser_id=?', params.id, admin.id);
+  if (!ad) throw new HttpError(404, 'not_found', 'Platform advert not found');
+  await run(env, 'DELETE FROM ads WHERE id=? AND advertiser_id=?', params.id, admin.id);
+  const marker = '/media/';
+  const key = String(ad.media_url ?? '').split(marker)[1];
+  if (key && key.startsWith(`ad/${admin.id}/`)) await env.FILES.delete(key).catch(() => {});
+  await growthAudit(env, admin.id, 'PLATFORM_AD_DELETED', 'AD', params.id);
+  return json({ success: true });
+}
 async function createAd(request, env) {
   const user = await requireUser(request, env);
   const b = await request.json().catch(() => ({}));
@@ -5545,11 +5602,13 @@ async function deliverAds(request,env) {
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
   const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents
-    FROM ads a JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
-    WHERE a.status='ACTIVE' AND a.placement=? AND a.advertiser_id<>?
+    FROM ads a
+    WHERE a.status='ACTIVE' AND a.placement=?
+      AND (a.advertiser_id=(SELECT id FROM users WHERE lower(email)=?) OR
+           (a.advertiser_id<>? AND EXISTS (SELECT 1 FROM advertiser_payments p WHERE p.ad_id=a.id AND p.status='paid')))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
-      AND a.spent_cents<a.budget_cents
-    ORDER BY a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
+      AND (a.advertiser_id=(SELECT id FROM users WHERE lower(email)=?) OR a.spent_cents<a.budget_cents)
+    ORDER BY a.created_at ASC LIMIT 20`,placement,ADMIN_EMAIL,viewer.id,now(),now(),ADMIN_EMAIL);
   return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:'Sponsored'}))});
 }
 /* -------------------------------------------------------------------------- */
@@ -8622,6 +8681,10 @@ const ROUTES = [
   ['GET', /^\/api\/giphy\/favorites$/, giphyFavoritesRoute],
   ['POST', /^\/api\/giphy\/recent$/, giphyRecentSaveRoute],
   ['GET', /^\/api\/giphy\/recent$/, giphyRecentRoute],
+  ['GET', /^\/api\/admin\/ads$/, listPlatformAds],
+  ['POST', /^\/api\/admin\/ads$/, createPlatformAd],
+  ['PATCH', /^\/api\/admin\/ads\/(?<id>[^/]+)$/, updatePlatformAd],
+  ['DELETE', /^\/api\/admin\/ads\/(?<id>[^/]+)$/, deletePlatformAd],
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],
