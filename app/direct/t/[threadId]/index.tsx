@@ -370,7 +370,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
           if (!saved) throw new Error('Voice message could not be saved on the server.');
           send(threadId, { ...payload, media: saved.media_url });
         } else {
-          const saved = await postThreadMessage(threadId, '', uploaded.key);
+          const saved = await postThreadMessage(threadId, '', uploaded.key, payload.kind === 'video' ? 'video' : 'photo', payload.durationMs ?? 0);
           if (!saved) throw new Error('Photo message could not be saved on the server.');
           send(threadId, { ...payload, media: uploaded.url });
         }
