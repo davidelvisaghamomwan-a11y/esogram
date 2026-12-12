@@ -125,14 +125,14 @@ const Home = () => {
   // Home only renders when someone is signed in, so the token reaches the
   // account that should receive the pushes. A repeat call replaces the row.
   useEffect(() => {
-    void registerForPushToken();
+    void registerForPushToken().catch(() => {});
   }, []);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');
   const localStories = useMemo(() => {
     const latestByUser = new Map();
-    for (const [username, list] of Object.entries(storyBuckets)) {
+    for (const [username, list] of Object.entries(storyBuckets ?? {})) {
       const visible = liveStories(list).filter(
         (story) => story.audience !== 'close_friends' || story.visibilityVerified || canSeeCloseFriendsContent(username, me)
       );
@@ -224,11 +224,12 @@ const Home = () => {
         // A story-sync outage must not prevent the post feed from rendering.
         useStoryStore.getState().syncFromServer().catch(() => {}),
       ]);
-      setSponsoredAds(adResult.ads ?? []);
-      setPosts(page.posts.filter((post) => !hiddenPostIds.includes(post.id)));
+      setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
+      const safePosts = Array.isArray(page?.posts) ? page.posts.filter((post) => post && typeof post.id === 'string' && post.author && typeof post.author.username === 'string' && Array.isArray(post.media)) : [];
+      setPosts(safePosts.filter((post) => !hiddenPostIds.includes(post.id)));
       // A failed request shows its reason, not a bare "No posts yet".
       setFeedError(page.error ?? null);
-      setStories(page.stories);
+      setStories(Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : []);
       setLiveSessions(liveNow);
       setCursor(page.cursor);
     } catch {
@@ -478,7 +479,7 @@ const Home = () => {
     <View style={{ height: 8 }} />
   );
 
-  const followingList = useMemo(() => following[me] ?? [], [following, me]);
+  const followingList = useMemo(() => following?.[me] ?? [], [following, me]);
   // Everyone who follows me: the Followers view shows only their posts.
   const followerList = useMemo(
     () => followersOf({ users, following }, me),
@@ -680,10 +681,10 @@ const Home = () => {
                   return false;
                 }
                 // Private ring rule: strangers do not see the ring at all.
-                const author = users[story.author.username];
+                const author = users?.[story.author.username];
                 if (!author?.isPrivate) return true;
                 if (story.author.username === me) return true;
-                return (following[me] ?? []).includes(story.author.username);
+                return (following?.[me] ?? []).includes(story.author.username);
               })}
               yourStoryLabel={t.home.yourStory}
               yourAvatar={users[me]?.avatar}
