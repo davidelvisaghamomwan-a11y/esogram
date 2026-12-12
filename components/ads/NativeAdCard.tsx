@@ -9,6 +9,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -22,6 +23,7 @@ import {
 import { AD_COLORS, AD_SIZES, AD_UNITS } from '@/config/ads';
 import type { DeliveredAd } from '@/lib/api';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
+import { recordAdEvent } from '@/lib/api';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
 import { AdBadge, SponsoredLabel } from './AdBadge';
@@ -53,8 +55,17 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
   const recorded = useRef(false);
   const fade = useRef(new Animated.Value(0)).current;
   const [closed, setClosed] = useState(false);
+  const videoPlayer = useVideoPlayer(ad?.media_type === 'VIDEO' ? ad.media_url : null, (player) => {
+    player.loop = true;
+    player.muted = true;
+  });
+  useEffect(() => {
+    if (ad?.media_type === 'VIDEO' && !closed) videoPlayer.play();
+    else videoPlayer.pause();
+    return () => videoPlayer.pause();
+  }, [ad?.id, ad?.media_type, closed, videoPlayer]);
 
-  const advertiser = ad ? String(ad.title).split(' ')[0] : 'Esogram';
+  const advertiser = ad?.advertiser_label || 'Esogram';
   const unit = ad ? ad.id : adUnitId;
 
   useEffect(() => {
@@ -81,6 +92,7 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
 
   const open = () => {
     void recordAdClick({ adUnitId: unit, placement, type: 'NATIVE' });
+    if (ad) void recordAdEvent(ad.id, 'click', placement.toUpperCase()).catch(() => {});
     if (ad?.cta_url) {
       Linking.openURL(ad.cta_url).catch(() => {});
     } else {
@@ -178,12 +190,19 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
             contentFit="cover"
             transition={160}
           />
+        ) : ad?.media_type === 'VIDEO' ? (
+          <VideoView
+            player={videoPlayer}
+            style={styles.media}
+            contentFit="cover"
+            nativeControls={false}
+            allowsFullscreen={false}
+            allowsPictureInPicture={false}
+          />
         ) : (
           <View style={[styles.media, styles.mediaFallback]}>
             <Ionicons name="sparkles" size={26} color={AD_COLORS.ctaBg} />
-            <Text style={styles.fallbackText}>
-              {ad ? 'Video advertisement' : 'Esogram Premium'}
-            </Text>
+            <Text style={styles.fallbackText}>Esogram Premium</Text>
           </View>
         )}
 
