@@ -70,9 +70,19 @@ export async function fetchFollowingRemote(
   }
 }
 
-/** POST /follow/:username */
-export function followRemote(username: string) {
-  return bestEffort(FOLLOW_ENDPOINTS.follow(username), { method: 'POST' });
+/** POST /follow/:username — the Worker decides whether this is a follow or request. */
+export async function followRemote(
+  username: string
+): Promise<{ requested: boolean; following: boolean } | null> {
+  if (!isApiConfigured) return null;
+  try {
+    return await apiRequest<{ requested: boolean; following: boolean }>(
+      FOLLOW_ENDPOINTS.follow(username),
+      { method: 'POST' }
+    );
+  } catch {
+    return null;
+  }
 }
 
 /** DELETE /follow/:username */
