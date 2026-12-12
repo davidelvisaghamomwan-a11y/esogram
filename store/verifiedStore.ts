@@ -65,7 +65,7 @@ type VerifiedState = VerifiedData & {
   requestVerification: (request: VerifiedRequest) => Promise<{ offline: boolean }>;
   /** Withdraw a request that is still under review. */
   cancelRequest: () => void;
-  /** POST /verified/subscribe. Sets the tick at once. */
+  /** POST /verified/subscribe. Server approval and an active subscription grant the tick. */
   subscribe: (
     plan: VerifiedPlanId,
     method: PaymentMethodId,
@@ -230,9 +230,11 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
       receipts: [receiptFor(plan, method, last4), ...get().receipts],
     });
     persist(get());
-    // The tick must be on the profile before the toast fades.
-    syncProfile(true);
+    // Never grant a public badge from a device-side payment selection. The
+    // Worker grants it only after review approval and an active subscription.
+    syncProfile(false);
     const result = await subscribeVerification(plan, method, last4);
+    if (result.ok) await get().refreshStatus();
     return { offline: !result.ok && result.offline };
   },
 
@@ -280,20 +282,29 @@ export const useVerifiedStore = create<VerifiedState>((set, get) => ({
     const data = result.ok ? result.data : undefined;
     const next = data?.status;
     if (next === 'pending' || next === 'approved' || next === 'rejected' || next === 'none') {
-      if (next === 'approved' && !get().subscription) {
+      const serverVerified = data?.is_verified === true || data?.staff === true;
+      if (next === 'approved' && serverVerified && !get().subscription) {
         const verifiedAt =
           typeof data?.verified_at === 'string' ? data.verified_at : new Date().toISOString();
         set({
           status: 'approved',
           isVerified: true,
-          verifiedType: 'legacy',
+          verifiedType: data?.staff === true ? 'legacy' : 'meta',
           verifiedAt,
           subscriptionEnd: null,
         });
         syncProfile(true);
-      } else if (next !== get().status) {
-        set({ status: next });
+      } else {
+        const subscription = get().subscription;
+        set({
+          status: next,
+          isVerified: serverVerified,
+          verifiedType: serverVerified ? (data?.staff === true ? 'legacy' : 'meta') : 'none',
+          verifiedAt: serverVerified ? get().verifiedAt ?? new Date().toISOString() : null,
+          ...(next === 'rejected' || next === 'pending' || next === 'none' ? { subscription: next === 'none' ? null : subscription } : {}),
+        });
       }
+      syncProfile(serverVerified);
       persist(get());
     }
     // No review worker yet: the stored status stays when the route is absent.
