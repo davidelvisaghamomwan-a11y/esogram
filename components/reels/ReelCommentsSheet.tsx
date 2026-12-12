@@ -135,7 +135,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
                     </Text>
                     <VerifiedInline
                       username={item.username}
-                      isVerified={Boolean(users[item.username]?.isVerified)}
+                      isVerified={Boolean(users[item.username]?.isVerified || item.isVerified)}
                       size={12}
                     />{' '}
                     {item.text}

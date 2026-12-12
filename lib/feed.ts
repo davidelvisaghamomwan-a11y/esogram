@@ -50,6 +50,7 @@ export type FeedComment = {
   username: string;
   text: string;
   createdAt: string;
+  isVerified?: boolean;
 };
 
 export type PostMediaKind = 'image' | 'video';
@@ -118,7 +119,7 @@ export type StoryContext = {
 
 export type FeedStory = {
   id: string;
-  author: FeedUser;
+  author: FeedAuthor;
   /** Full-bleed story photo; falls back to the author avatar when absent. */
   image?: MediaSource;
   context?: StoryContext;
@@ -162,6 +163,7 @@ export type PostRow = {
   user_id: string;
   username: string;
   avatar_key: string | null;
+  is_verified?: number | boolean | null;
   image_key: string;
   image_url?: string | null;
   poster_key?: string | null;
@@ -205,6 +207,7 @@ type CommentRow = {
   username: string;
   body: string;
   created_at: string;
+  is_verified?: number | boolean | null;
 };
 
 type StoryRow = {
@@ -212,6 +215,7 @@ type StoryRow = {
   user_id: string;
   username: string;
   avatar_key: string | null;
+  is_verified?: number | boolean | null;
   created_at: string;
   expires_at: string;
   seen: number;
@@ -248,6 +252,7 @@ function mapComment(row: CommentRow): FeedComment {
     username: row.username,
     text: row.body,
     createdAt: row.created_at,
+    isVerified: Boolean(row.is_verified),
   };
 }
 
@@ -272,6 +277,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       id: row.user_id,
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
+      isVerified: Boolean(row.is_verified),
     },
     // One photo is a single post; the stored slides make it a carousel.
     media: [
@@ -310,6 +316,7 @@ function mapStory(row: StoryRow): FeedStory {
       id: row.user_id,
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
+      isVerified: Boolean(row.is_verified),
     },
     createdAt: row.created_at,
     expiresAt: row.expires_at,
