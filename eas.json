@@ -11,6 +11,13 @@
       "environment": "development",
       "android": {
         "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://esogram-api.davidelvisaghamomwan.workers.dev",
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "esogram-fa6c6.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "esogram-fa6c6",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:70074875481:web:c8b91cdc21c90d86927b48"
       }
     },
     "preview": {
@@ -20,7 +27,11 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://esogram-api.davidelvisaghamomwan.workers.dev"
+        "EXPO_PUBLIC_API_URL": "https://esogram-api.davidelvisaghamomwan.workers.dev",
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "esogram-fa6c6.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "esogram-fa6c6",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:70074875481:web:c8b91cdc21c90d86927b48"
       }
     },
     "production": {
@@ -29,7 +40,11 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://esogram-api.davidelvisaghamomwan.workers.dev"
+        "EXPO_PUBLIC_API_URL": "https://esogram-api.davidelvisaghamomwan.workers.dev",
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "esogram-fa6c6.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "esogram-fa6c6",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:70074875481:web:c8b91cdc21c90d86927b48"
       }
     }
   },
