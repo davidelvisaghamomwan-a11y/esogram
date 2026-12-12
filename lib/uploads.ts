@@ -69,7 +69,7 @@ const EXTENSIONS: Record<string, string> = {
   'video/webm': 'webm',
 };
 
-function inferMimeType(kind: MediaKind, fileName: string, reported: string | null): string {
+export function inferMimeType(kind: MediaKind, fileName: string, reported?: string | null): string {
   if (reported && reported.includes('/')) return reported;
   const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
   if (ext === 'mov') return 'video/quicktime';
@@ -83,7 +83,7 @@ function inferMimeType(kind: MediaKind, fileName: string, reported: string | nul
   return kind === 'video' ? 'video/mp4' : 'image/jpeg';
 }
 
-function toPickedMedia(asset: ImagePicker.ImagePickerAsset, kind: MediaKind): PickedMedia {
+export function toPickedMedia(asset: ImagePicker.ImagePickerAsset, kind: MediaKind): PickedMedia {
   const fileName =
     asset.fileName ?? `${kind}-${Date.now()}.${EXTENSIONS[inferMimeType(kind, '', asset.mimeType ?? null)] ?? 'bin'}`;
   return {

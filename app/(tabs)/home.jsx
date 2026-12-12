@@ -588,7 +588,7 @@ const Home = () => {
           <Pressable
             onPress={() => {
               if (!guardRestrictedAction('post')) return;
-              router.push('/upload');
+              router.push('/create/post');
             }}
             style={styles.iconButton}
             accessibilityRole="button"

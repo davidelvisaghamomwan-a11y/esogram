@@ -31,6 +31,9 @@ type Props = {
   onLongPress?: (asset: PickerAsset) => void;
   onTooLong: (asset: PickerAsset) => void;
   onEmptyAction?: () => void;
+  emptyActionLabel?: string;
+  showUnselectedOrder?: boolean;
+  trimOnTooLong?: boolean;
   /** Called near the bottom, so the caller can fetch the next page. */
   onEndReached?: () => void;
   /** True while the next page of the library loads. */
@@ -52,6 +55,9 @@ function MediaGrid({
   onLongPress,
   onTooLong,
   onEmptyAction,
+  emptyActionLabel = 'Open Camera',
+  showUnselectedOrder = true,
+  trimOnTooLong = true,
   onEndReached,
   loadingMore,
   footer,
@@ -91,7 +97,7 @@ function MediaGrid({
           <Text style={[styles.emptyText, { color: tokens.muted }]}>{emptyLabel}</Text>
           {onEmptyAction ? (
             <Pressable onPress={onEmptyAction} style={styles.emptyButton} accessibilityRole="button">
-              <Text style={styles.emptyButtonText}>Open Camera</Text>
+              <Text style={styles.emptyButtonText}>{emptyActionLabel}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -107,7 +113,7 @@ function MediaGrid({
             accessibilityRole="button"
             accessibilityLabel={`${item.type === 'video' ? 'Video' : 'Photo'}${
               order >= 0 ? `, selected ${order + 1}` : ''
-            }${tooLong ? ', too long, tap to trim' : ''}`}>
+            }${tooLong ? (trimOnTooLong ? ', too long, tap to trim' : ', too long') : ''}`}>
             <View style={[styles.tile, { backgroundColor: tokens.surface }]}>
               <Thumb asset={item} />
 
@@ -132,11 +138,11 @@ function MediaGrid({
                   </View>
                   {/* Like Instagram, an unselected thumb shows a faint circle. */}
                 </>
-              ) : (
+              ) : showUnselectedOrder ? (
                 <View style={styles.hollowCheck} pointerEvents="none">
                   <Ionicons name="ellipse-outline" size={PICKER_LAYOUT.check} color="rgba(255,255,255,0.85)" />
                 </View>
-              )}
+              ) : null}
             </View>
           </Pressable>
         );

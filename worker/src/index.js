@@ -870,7 +870,7 @@ async function mapPosts(request, env, rows, viewerId) {
            FROM post_media WHERE post_id IN (${ids.map(() => '?').join(',')})
           ORDER BY position ASC`,
         ...ids
-      ).catch(() => [])
+      )
     : [];
   const slidesByPost = new Map();
   for (const slide of slideRows) {
@@ -2270,6 +2270,18 @@ async function createPost(request, env) {
       throw new HttpError(400, `invalid_${label}`, 'Upload the media variants before publishing');
     }
   }
+  const extraSlides = Array.isArray(body.media) ? body.media.slice(0, 9) : [];
+  const slides = await Promise.all(extraSlides.map(async (slide) => {
+    const [key, poster, thumb, preview] = ['image_key', 'poster_key', 'thumb_key', 'preview_key']
+      .map((field) => typeof slide?.[field] === 'string' ? slide[field].trim() : '');
+    const keys = [key, poster, thumb, preview].filter(Boolean);
+    if (!key || !(await Promise.all(keys.map(async (value) =>
+      value.startsWith(`post/${user.id}/`) && Boolean(await env.FILES.head(value))
+    ))).every(Boolean)) {
+      throw new HttpError(400, 'invalid_media', 'Upload every carousel slide before publishing');
+    }
+    return { key, poster, thumb, preview, type: slide.media_type === 'video' ? 'video' : 'image' };
+  }));
   const rawMedia = body.media_metadata && typeof body.media_metadata === 'object' ? body.media_metadata : null;
   const safeNumber = (value, max) => {
     const number = Number(value);
@@ -2297,6 +2309,10 @@ async function createPost(request, env) {
   const id = crypto.randomUUID();
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
   if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
+  for (const slide of slides) {
+    scans.push(await inspectR2Media(env, slide.key, slide.type === 'video' ? 'video/mp4' : 'image/jpeg'));
+    if (slide.type === 'video' && slide.poster) scans.push(await inspectR2Media(env, slide.poster, 'image/jpeg'));
+  }
   const moderation = combineModerationResults(scans);
   // Three outcomes: clean, sensitive (shown behind a tap-to-view cover) and
   // blocked (never published). Borderline scores are no longer held back, so a
@@ -2318,14 +2334,15 @@ async function createPost(request, env) {
   // is the original. Every other choice replaces it with the optimised file and
   // the original is not retained, which keeps R2 from doubling in size.
   const originalKey = quality === 'original' ? imageKey : null;
-  await run(
-    env,
+  const timestamp = now();
+  const cover = env.DB.prepare(
     `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         created_at, moderation_status)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).bind(
     id,
     user.id,
     imageKey,
@@ -2352,34 +2369,25 @@ async function createPost(request, env) {
     audioTitle,
     audioArtist,
     audioArtworkUrl,
-    now(),
+    timestamp,
     moderationStatus
   );
-  // Extra slides of a carousel: up to nine more files after the first, kept in
-  // the order the person picked them. A post with more than one becomes an
-  // album in the profile grid and a swipeable post in the feed.
-  const extraSlides = Array.isArray(body.media) ? body.media.slice(0, 9) : [];
-  const slideStamp = now();
-  let slidePosition = 1;
-  for (const slide of extraSlides) {
-    const slideKey = typeof slide?.image_key === 'string' ? slide.image_key.trim().slice(0, 512) : '';
-    if (!slideKey) continue;
-    await run(
-      env,
-      `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?)`,
-      crypto.randomUUID(),
-      id,
-      slidePosition,
-      slideKey,
-      slide?.media_type === 'video' ? 'video' : 'image',
-      typeof slide?.poster_key === 'string' ? slide.poster_key : null,
-      typeof slide?.thumb_key === 'string' ? slide.thumb_key : null,
-      typeof slide?.preview_key === 'string' ? slide.preview_key : null,
-      slideStamp
-    );
-    slidePosition += 1;
-  }
+  const inserts = slides.map((slide, index) => env.DB.prepare(
+    `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+  ).bind(
+    crypto.randomUUID(),
+    id,
+    index + 1,
+    slide.key,
+    slide.type,
+    slide.poster || null,
+    slide.thumb || null,
+    slide.preview || null,
+    timestamp
+  ));
+  // The grid must never see a cover without its slides, even if an insert fails.
+  await env.DB.batch([cover, ...inserts]);
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);

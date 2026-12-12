@@ -62,6 +62,8 @@ import {
 } from '@/lib/mediaPickerData';
 import { PICKER_BLUE, PICKER_LAYOUT, PICKER_TOKENS } from '@/lib/mediaPickerTheme';
 import { mockAssetsForAlbum, MOCK_ALBUMS } from '@/lib/mockMedia';
+import { useTheme } from '@/lib/theme';
+import { toPickedMedia, validateMedia } from '@/lib/uploads';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore } from '@/store/createStore';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
@@ -79,6 +81,7 @@ function toAsset(asset: MediaLibrary.Asset): PickerAsset {
   return {
     id: asset.id,
     uri: asset.uri,
+    fileName: asset.filename,
     type: asset.mediaType === 'video' ? 'video' : 'image',
     width: asset.width,
     height: asset.height,
@@ -90,8 +93,20 @@ function toAsset(asset: MediaLibrary.Asset): PickerAsset {
 
 export function MediaPickerScreen({ kind }: Props) {
   const config = PICKER_CONFIG[kind];
-  const tokens = PICKER_TOKENS[kind];
-  const { width, height, tablet } = useLayout();
+  const theme = useTheme();
+  const isPost = kind === 'post';
+  const tokens = isPost ? {
+    ...PICKER_TOKENS.post,
+    background: theme.background,
+    bar: theme.background,
+    text: theme.text,
+    muted: theme.textMuted,
+    tabInactive: theme.textMuted,
+    border: theme.border,
+    surface: theme.surface,
+    dark: theme.background === theme.palette.dark.background,
+  } : PICKER_TOKENS[kind];
+  const { mediaWidth: contentWidth, height, tablet } = useLayout();
   const insets = useSafeAreaInsets();
 
   /* ------------------------------ Store state ----------------------------- */
@@ -104,6 +119,8 @@ export function MediaPickerScreen({ kind }: Props) {
   const setAlbum = useMediaPickerStore((state) => state.setAlbum);
   const selected = useMediaPickerStore((state) => state.selected);
   const previewIndex = useMediaPickerStore((state) => state.previewIndex);
+  const setSelected = useMediaPickerStore((state) => state.setSelected);
+  const selectionError = useMediaPickerStore((state) => state.error);
   const setPreviewIndex = useMediaPickerStore((state) => state.setPreviewIndex);
   const multiSelect = useMediaPickerStore((state) => state.multiSelect);
   const setMultiSelect = useMediaPickerStore((state) => state.setMultiSelect);
@@ -163,9 +180,9 @@ export function MediaPickerScreen({ kind }: Props) {
 
   const loadLibrary = useCallback(async () => {
     if (Platform.OS === 'web') {
-      if (kind === 'story') {
-        setRawAssets([]);
-        setAlbums([{ id: 'recents', title: 'Selected files', count: 0 }]);
+      if (kind !== 'reel') {
+        if (kind === 'story') setRawAssets([]);
+        setAlbums([{ id: 'recents', title: kind === 'post' ? 'Recents' : 'Selected files', count: 0 }]);
         return;
       }
       const list = mockAssetsForAlbum(selectedAlbumId);
@@ -265,7 +282,7 @@ export function MediaPickerScreen({ kind }: Props) {
   );
 
   // A wide browser window keeps a phone-width column, like every other screen.
-  const contentWidth = Math.min(width, 600);
+
   /*
    * The preview takes the top of the screen and the grid keeps the rest.
    * Story and Reel: 55% of the window, so the 9:16 box is as tall as possible.
@@ -273,7 +290,7 @@ export function MediaPickerScreen({ kind }: Props) {
    */
   // Phone: preview 65%, grid 35%. Tablet: preview 70%, centred at 600.
   const previewHeight = Math.round(
-    Math.min(height * (tablet ? 0.7 : 0.65), contentWidth)
+    Math.min(height * (isPost ? 0.52 : tablet ? 0.7 : 0.65), contentWidth)
   );
 
   /* ------------------------------- Actions -------------------------------- */
@@ -302,6 +319,42 @@ export function MediaPickerScreen({ kind }: Props) {
     }
   };
 
+  const choosePostFiles = async () => {
+    // The browser has no Recents API. Its file chooser is the real library.
+    const multiple = Platform.OS === 'web' || multiSelect;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsMultipleSelection: multiple,
+        selectionLimit: multiple ? config.maxSelect : 1,
+        orderedSelection: multiple,
+        quality: 1,
+      });
+      if (result.canceled) return;
+      const files = result.assets.map((asset) => toPickedMedia(asset, asset.type === 'video' ? 'video' : 'image'));
+      const invalid = files.map(validateMedia).find(Boolean);
+      if (invalid) {
+        setError(invalid === 'tooLong' ? 'Choose videos that are 60 seconds or shorter.'
+          : invalid === 'tooLarge' ? 'Choose photos under 8 MB and videos under 60 MB.'
+          : 'One of these files is not a supported photo or video.');
+        return;
+      }
+      if (files.length > config.maxSelect) {
+        setError(`Choose up to ${config.maxSelect} photos or videos.`);
+        return;
+      }
+      const imported = files.map(({ uri, kind: type, width, height, durationMs, fileName, mimeType, fileSize }) => ({
+        id: uri, uri, type, width, height, duration: (durationMs ?? 0) / 1000, fileName, mimeType, fileSize,
+      }));
+      setRawAssets((previous) => [...imported, ...previous.filter((asset) => !imported.some((item) => item.id === asset.id))]);
+      setMultiSelect(multiple);
+      setSelected(imported);
+      setError(null);
+    } catch {
+      setError('Could not open your photos and videos. Try again.');
+    }
+  };
+
   const onSelect = (asset: PickerAsset) => {
     toggleSelect(asset);
     setError(null);
@@ -313,6 +366,10 @@ export function MediaPickerScreen({ kind }: Props) {
   };
 
   const onTooLong = (asset: PickerAsset) => {
+    if (isPost) {
+      setError(`Choose a video that is ${limit} seconds or shorter.`);
+      return;
+    }
     Alert.alert(
       'Video is too long',
       `A ${kind === 'reel' ? 'reel' : kind === 'story' ? 'story' : 'post'} video must be under ${limit}s.`,
@@ -341,21 +398,31 @@ export function MediaPickerScreen({ kind }: Props) {
       setError('Pick a photo or a video to continue.');
       return;
     }
-    const primary = selected[previewIndex] ?? selected[0];
+    const primary = isPost ? selected[0] : (selected[previewIndex] ?? selected[0]);
 
     // The editors read createStore; the picker also passes mediaId in the URL.
     const create = useCreateStore.getState();
-    create.setKind(kind);
-    create.setMedia(
-      selected.map((item) => ({
+    const nextMedia = selected.map((item) => ({
         uri: item.uri,
         type: item.type,
         width: item.width,
         height: item.height,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        fileSize: item.fileSize,
+        cropRatio: isPost && item.type === 'image' && item.edit.cropRatio !== 'original'
+          ? ({ '1:1': 1, '4:5': 4 / 5, '9:16': 9 / 16 }[item.edit.cropRatio]) : undefined,
         duration:
-          item.type === 'video' ? Math.max(1, Math.round(item.edit.trimEnd - item.edit.trimStart || item.duration)) : undefined,
-      }))
-    );
+          item.type === 'video'
+            ? isPost ? item.duration : Math.max(1, Math.round(item.edit.trimEnd - item.edit.trimStart || item.duration))
+            : undefined,
+      }));
+    if (kind !== 'post' || create.kind !== 'post'
+      || create.media.length !== nextMedia.length
+      || create.media.some((item, index) => item.uri !== nextMedia[index]?.uri)) {
+      create.setMedia(nextMedia);
+    }
+    create.setKind(kind);
 
     if (kind === 'story') {
       const storyKind = primary.type === 'video' ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo';
@@ -479,13 +546,13 @@ export function MediaPickerScreen({ kind }: Props) {
 
   /* ------------------------------ Albums row ------------------------------ */
   const albumsRow = (
-    <View style={[styles.albumsRow, { backgroundColor: tokens.bar, borderColor: tokens.border }]}>
+    <View style={[styles.albumsRow, isPost && { flex: 1, borderBottomWidth: 0 }, { backgroundColor: tokens.bar, borderColor: tokens.border }]}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.albumsScroll}>
         <Pressable
-          onPress={() => setAlbumSheet(true)}
+          onPress={() => isPost && Platform.OS === 'web' ? void choosePostFiles() : setAlbumSheet(true)}
           style={styles.albumButton}
           accessibilityRole="button"
-          accessibilityLabel={`Album: ${currentAlbum}. Change album`}>
+          accessibilityLabel={isPost && Platform.OS === 'web' ? 'Choose photos or videos' : `Album: ${currentAlbum}. Change album`}>
           <Text style={[styles.albumText, { color: tokens.text }]} numberOfLines={1}>
             {currentAlbum}
           </Text>
@@ -677,7 +744,7 @@ export function MediaPickerScreen({ kind }: Props) {
 
       {tab === 'camera' ? (
         <>
-          {tabs}
+          {isPost ? null : tabs}
           <PickerCamera
             tokens={tokens}
             maxSeconds={config.maxSeconds}
@@ -685,7 +752,8 @@ export function MediaPickerScreen({ kind }: Props) {
             onOpenGallery={() => setTab('gallery')}
             onClose={() => setTab('gallery')}
             onCaptured={(asset) => {
-              addCaptured(asset);
+              if (isPost && !multiSelect) setSelected([asset]);
+              else addCaptured(asset);
               setTab('gallery');
               setError(null);
             }}
@@ -730,6 +798,7 @@ export function MediaPickerScreen({ kind }: Props) {
             tokens={tokens}
             position={selected.length ? previewIndex + 1 : 0}
             total={selected.length}
+            onEmptyPress={isPost && Platform.OS === 'web' ? () => void choosePostFiles() : undefined}
             hint={kind === 'post' ? 'Pick a photo for your post' : 'Pick a photo or video'}
             onCrop={() => preview && setCropId(preview.id)}
             onFilter={() => preview && setFilterOpen(true)}
@@ -739,7 +808,7 @@ export function MediaPickerScreen({ kind }: Props) {
             onOpenPreview={() => preview && go(`/create/preview/${encodeURIComponent(preview.id)}`)}
           />
 
-          {tabs}
+          {isPost ? null : tabs}
 
           {Platform.OS === 'web' && kind === 'story' ? (
             <Pressable onPress={() => void chooseStoryFile()} accessibilityRole="button" accessibilityLabel="Choose story photo or video" style={[styles.multiButton, { minHeight: 48 }]}>
@@ -748,7 +817,17 @@ export function MediaPickerScreen({ kind }: Props) {
             </Pressable>
           ) : null}
 
-          {albumsRow}
+          {isPost ? (
+            <View style={[styles.postSources, { borderColor: tokens.border }]}>
+              {albumsRow}
+              <Pressable onPress={() => setTab('camera')} style={styles.sourceIcon} accessibilityRole="button" accessibilityLabel="Open camera">
+                <Ionicons name="camera-outline" size={24} color={tokens.text} />
+              </Pressable>
+              <Pressable onPress={() => go('/create/drafts')} style={styles.sourceIcon} accessibilityRole="button" accessibilityLabel="Drafts">
+                <Ionicons name="document-outline" size={22} color={tokens.text} />
+              </Pressable>
+            </View>
+          ) : albumsRow}
 
           {templateId ? (
             <View style={[styles.templateBanner, { borderColor: tokens.border }]}>
@@ -766,7 +845,7 @@ export function MediaPickerScreen({ kind }: Props) {
 
           <MediaGrid
             assets={assets}
-            columns={tablet ? (kind === 'post' ? 4 : 6) : config.columns}
+            columns={isPost ? 4 : tablet ? 6 : config.columns}
             width={contentWidth}
             selectedIds={selected.map((item) => item.id)}
             tokens={tokens}
@@ -776,7 +855,10 @@ export function MediaPickerScreen({ kind }: Props) {
             loadingMore={loadingMore}
             onSelect={onSelect}
             onTooLong={onTooLong}
-            onEmptyAction={() => setTab('camera')}
+            onEmptyAction={isPost ? () => void choosePostFiles() : () => setTab('camera')}
+            emptyActionLabel={isPost ? 'Choose photos or videos' : undefined}
+            showUnselectedOrder={!isPost || multiSelect}
+            trimOnTooLong={!isPost}
             header={timeline}
             footer={
               kind === 'reel' && selected.length ? (
@@ -793,15 +875,25 @@ export function MediaPickerScreen({ kind }: Props) {
             </View>
           ) : null}
 
-          {error ? (
-            <Pressable onPress={() => setError(null)} style={styles.errorBar} accessibilityRole="button" accessibilityLabel="Dismiss error">
+          {error || selectionError ? (
+            <Pressable onPress={() => { setError(null); useMediaPickerStore.getState().setError(null); }} style={styles.errorBar} accessibilityRole="button" accessibilityLabel="Dismiss error">
               <Text style={styles.errorText} numberOfLines={2}>
-                {error}
+                {error ?? selectionError}
               </Text>
             </Pressable>
           ) : null}
 
-          {bottomBar}
+          {isPost ? (
+            <View style={[styles.postModes, { borderColor: tokens.border, paddingBottom: insets.bottom }]}>
+              <Text accessibilityRole="tab" accessibilityState={{ selected: true }} style={[styles.modeText, { color: tokens.text }]}>POST</Text>
+              <Pressable style={styles.modeButton} onPress={() => go('/create/story')} accessibilityRole="button">
+                <Text style={[styles.modeText, { color: tokens.muted }]}>STORY</Text>
+              </Pressable>
+              <Pressable style={styles.modeButton} onPress={() => go('/create/reel/picker')} accessibilityRole="button">
+                <Text style={[styles.modeText, { color: tokens.muted }]}>REEL</Text>
+              </Pressable>
+            </View>
+          ) : bottomBar}
         </>
       )}
 
@@ -920,13 +1012,14 @@ export function MediaPickerScreen({ kind }: Props) {
       <CropEditor
         visible={!!cropTarget}
         asset={cropTarget}
+        exportCrop={!isPost}
         ratio={cropTarget?.edit.cropRatio ?? 'original'}
         tokens={tokens}
         onCancel={() => setCropId(null)}
         onDone={(ratio, uri) => {
           if (cropTarget) {
             updateEdit(cropTarget.id, { cropRatio: ratio });
-            if (uri) replaceUri(cropTarget.id, uri);
+            if (uri && !isPost) replaceUri(cropTarget.id, uri);
           }
           setCropId(null);
         }}
@@ -937,6 +1030,11 @@ export function MediaPickerScreen({ kind }: Props) {
 }
 
 const styles = StyleSheet.create({
+  postSources: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth },
+  sourceIcon: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  postModes: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, borderTopWidth: StyleSheet.hairlineWidth },
+  modeButton: { minHeight: 48, paddingHorizontal: 8, justifyContent: 'center' },
+  modeText: { fontWeight: '700', fontSize: 13, letterSpacing: 0.8 },
   screen: { flex: 1, alignItems: 'center' },
   column: { flex: 1 },
   header: {

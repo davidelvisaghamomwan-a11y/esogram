@@ -81,7 +81,7 @@ function sourceUri(source: unknown): string {
 }
 
 export function ProfileScreen() {
-  const params = useLocalSearchParams<{ username?: string; user?: string; tab?: string }>();
+  const params = useLocalSearchParams<{ username?: string; user?: string; tab?: string; publishedPostId?: string }>();
   const router = useRouter();
   const theme = useTheme();
   const scrollRef = useRef<ScrollView>(null);
@@ -124,6 +124,12 @@ export function ProfileScreen() {
   const username = (typeof requested === 'string' && requested) || me;
   const account: ProfileUser | undefined = users[username];
   const isMe = username === me;
+  const publishedPostId = isMe && typeof params.publishedPostId === 'string' ? params.publishedPostId : null;
+  const publishedPost = useFeedStore((state) =>
+    publishedPostId
+      ? state.posts.find((post) => post.id === publishedPostId && post.author.username === username)
+      : undefined
+  );
   const [hasModeratorAccess, setHasModeratorAccess] = useState(false);
   const gone = goneAccounts[username];
   const publicStanding = useSuspendedStore((state) => state.publicStatuses[username]);
@@ -433,13 +439,15 @@ export function ProfileScreen() {
     setBlockSheetOpen(true);
   };
 
+  const restrictedUsername = account?.username;
   const restrictAccount = () => {
-    toggleRestricted('restricted', account.username);
-    const nowRestricted = !restricted.includes(account.username);
+    if (!restrictedUsername) return;
+    toggleRestricted('restricted', restrictedUsername);
+    const nowRestricted = !restricted.includes(restrictedUsername);
     show(
       nowRestricted
-        ? `@${account.username} restricted. Their comments wait for your approval.`
-        : `@${account.username} unrestricted.`
+        ? `@${restrictedUsername} restricted. Their comments wait for your approval.`
+        : `@${restrictedUsername} unrestricted.`
     );
   };
 
@@ -514,13 +522,18 @@ export function ProfileScreen() {
   // made on this device on top until the next page includes it.
   const postTiles: GridItem[] = (() => {
     // An archived or deleted post leaves the grid at once, not on the next load.
-    const fromServer: GridItem[] = profileTiles
+    const tiles = publishedPost && !profileTiles.some((tile) => tile.id === publishedPost.id)
+      ? [{ id: publishedPost.id, image: publishedPost.image }, ...profileTiles]
+      : profileTiles;
+    const rowsById = new Map(profileFeed.map((post) => [post.id, post]));
+    if (publishedPost && !rowsById.has(publishedPost.id)) rowsById.set(publishedPost.id, publishedPost);
+    const fromServer: GridItem[] = tiles
       .filter((tile) => !hiddenFeedIds.includes(tile.id))
       .map((tile) => ({
       key: `post-${tile.id}`,
       id: tile.id,
       type: 'post' as const,
-      carousel: (profileFeed.find((row) => row.id === tile.id)?.media.length ?? 1) > 1,
+      carousel: (rowsById.get(tile.id)?.media.length ?? 1) > 1,
       image:
         typeof tile.image === 'string'
           ? tile.image
@@ -529,12 +542,14 @@ export function ProfileScreen() {
             : '',
     }));
     const known = new Set(fromServer.map((tile) => tile.id));
+    const serverCovers = new Set([...rowsById.values()].map((post) => post.media[0]?.url));
     const fromDevice: GridItem[] = myPosts
-      .filter((post) => !known.has(post.id))
+      .filter((post) => !known.has(post.id) && (post.media?.length || !serverCovers.has(post.image)))
       .map((post) => ({
         key: `post-${post.id}`,
         id: post.id,
         type: 'post' as const,
+        carousel: (post.media?.length ?? 1) > 1,
         image: post.image,
       }));
     return [...fromServer, ...fromDevice];
@@ -591,7 +606,7 @@ export function ProfileScreen() {
     return visibleGridItems
       .filter((item) => item.type === 'post' && !hidden.has(item.id))
       .map((item) => {
-        const server = fromServer.get(item.id);
+        const server = fromServer.get(item.id) ?? (publishedPost?.id === item.id ? publishedPost : undefined);
         if (server) return server;
         const stored = posts.find((post) => post.id === item.id);
         if (stored) {

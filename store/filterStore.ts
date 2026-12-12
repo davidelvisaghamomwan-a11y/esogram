@@ -167,7 +167,7 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     if (get().isLoading && !force) return;
     set({ isLoading: true, error: null });
     const [remote, favorites, mine] = await Promise.all([
-      fetchFilters(),
+      fetchFilters().catch(() => []),
       fetchFavorites(),
       fetchMyFilters(),
     ]);

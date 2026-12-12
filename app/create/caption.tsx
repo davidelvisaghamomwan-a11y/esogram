@@ -13,11 +13,11 @@
  *   Add Reminder      -> sheet with quick choices
  *   Advanced Settings -> /create/advanced-settings
  */
+import { usePreventRemove } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -34,11 +34,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateAudience } from '@/store/createStore';
+import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useTagStore } from '@/store/tagStore';
 import { createPost, updatePostCaption } from '@/lib/api';
 import { attachPostLocation } from '@/lib/locationApi';
 import { toImageSource } from '@/lib/feed';
-import { isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
+import { isUploadApiConfigured, uploadMedia, validateMedia } from '@/lib/uploads';
+import { preparePostMedia } from '@/lib/media/postPhoto';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { useFeedStore } from '@/store/feedStore';
 import { feedPostFromRow, type PostRow } from '@/lib/feed';
@@ -46,6 +48,7 @@ import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { CreateMediaView } from '@/components/create/CreateMediaView';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { generatePostLink } from '@/utils/deepLink';
@@ -74,7 +77,7 @@ export default function CreateCaptionScreen() {
   const audioId = typeof params.audioId === 'string' ? params.audioId : undefined;
   const audioName = typeof params.audioName === 'string' ? params.audioName : undefined;
   const theme = useTheme();
-  const { gutter } = useLayout();
+  const { gutter, mediaWidth } = useLayout();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const addPost = useProfileStore((state) => state.addPost);
@@ -111,6 +114,11 @@ export default function CreateCaptionScreen() {
   const [audienceSheet, setAudienceSheet] = useState(false);
   const [reminderSheet, setReminderSheet] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const publishInFlight = useRef(false);
+  const uploadController = useRef<AbortController | null>(null);
+  const [uploadLabel, setUploadLabel] = useState('');
+  const [canCancel, setCanCancel] = useState(false);
+  const [published, setPublished] = useState<{ id: string; serverId?: string; sensitive: boolean; shareLink: boolean } | null>(null);
   // The Smart Media Engine runs at its default quality; there is no picker.
   const [publishError, setPublishError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -119,6 +127,9 @@ export default function CreateCaptionScreen() {
   const flow = typeof params.kind === 'string' ? params.kind : kind;
   const isReel = kind === 'reel' || flow === 'reel';
   const isStory = kind === 'story' || flow === 'story';
+  const newPost = !editing && !isReel && !isStory;
+  const reviewWidth = (mediaWidth - 2 * gutter) * (media.length === 1 ? 0.52 : 0.36);
+  usePreventRemove(newPost && publishing, () => {});
 
   // "@alex" or "#travel" at the end of the caption drives the suggestion list.
   const token = useMemo(() => {
@@ -148,12 +159,6 @@ export default function CreateCaptionScreen() {
     inputRef.current?.focus();
   };
 
-  // A reminder is only text in this build; the sheet explains what it will do.
-  useEffect(() => {
-    const timer = setTimeout(() => setProgress(0), 600);
-    return () => clearTimeout(timer);
-  }, [setProgress]);
-
   // Edit mode opens with the words the post has now.
   useEffect(() => {
     if (!editing) return;
@@ -181,12 +186,13 @@ export default function CreateCaptionScreen() {
   };
 
   const publish = async () => {
-    if (publishing) return;
+    if (publishInFlight.current || published) return;
     if (!guardRestrictedAction('post')) return;
     if (!media.length) {
       show('Add a photo first.');
       return;
     }
+    publishInFlight.current = true;
     setPublishing(true);
     setPublishError(null);
     setProgress(3);
@@ -218,11 +224,26 @@ export default function CreateCaptionScreen() {
       // Every picked photo belongs to ONE post: the first file is the cover and
       // the rest become the carousel slides, so the profile grid shows one
       // album tile with the stacked-squares mark.
-      const assets = media;
+      const abort = new AbortController();
+      uploadController.current = abort;
+      setCanCancel(true);
+      setUploadLabel('Preparing media');
+      const assets = [];
+      for (const [index, asset] of media.entries()) {
+        if (abort.signal.aborted) throw new Error('cancelled');
+        const picked = await preparePostMedia(asset);
+        const invalid = validateMedia(picked);
+        if (invalid) throw new Error(invalid === 'tooLong' ? 'Videos must be 60 seconds or shorter.'
+          : invalid === 'tooLarge' ? 'Choose photos under 8 MB and videos under 60 MB.'
+          : 'One of these files is not a supported photo or video.');
+        assets.push(picked);
+        setProgress(3 + Math.round(((index + 1) / media.length) * 7));
+      }
+      if (abort.signal.aborted) throw new Error('cancelled');
       // Publish to the Worker first: the R2 object and the D1 row are what
       // GET /api/home returns. A device-only post never shows in the feed.
-      let imageUrl = assets[0].uri;
       let createdRow: PostRow | null = null;
+      let sensitive = false;
       if (isUploadApiConfigured) {
         type UploadedFile = {
           key: string;
@@ -237,43 +258,36 @@ export default function CreateCaptionScreen() {
         };
         const uploadedFiles: UploadedFile[] = [];
         for (let index = 0; index < assets.length; index += 1) {
-          const asset = assets[index];
-          const picked = {
-            uri: asset.uri,
-            kind: asset.type,
-            fileName: `post-${Date.now()}-${index}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
-            mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
-            width: asset.width,
-            height: asset.height,
-            fileSize: null,
-            durationMs: asset.duration ?? null,
-          };
-          // Smart Media Engine: compress, make the 320 px and 1080 px copies,
-          // then upload. The bar follows the real work on every file.
+          const picked = assets[index];
+          setUploadLabel(`Preparing ${index + 1} of ${assets.length}`);
+          const baseProgress = 10 + (index / assets.length) * 83;
+          const step = 83 / assets.length;
           const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
+            signal: abort.signal,
             onProgress: (stage, value) =>
-              setProgress(Math.round(4 + ((index + value) / assets.length) * 40)),
+              setProgress(Math.round(baseProgress + step * (stage === 'reading' ? 0 : stage === 'compressing' ? value * 0.25 : stage === 'thumbnails' ? 0.25 + value * 0.15 : 0.4))),
           });
+          setUploadLabel(`Uploading ${index + 1} of ${assets.length}`);
           const uploaded = await uploadMedia(result.media, {
-            onProgress: (fraction) =>
-              setProgress(Math.round(45 + ((index + fraction) / assets.length) * 45)),
+            signal: abort.signal,
+            onProgress: (fraction) => setProgress(Math.round(baseProgress + step * (0.4 + fraction * 0.55))),
           });
           const thumbUpload = result.thumbnail
-            ? await uploadMedia(result.thumbnail).catch(() => null)
+            ? await uploadMedia(result.thumbnail, { signal: abort.signal }).catch(() => null)
             : null;
           const previewUpload = result.preview
-            ? await uploadMedia(result.preview).catch(() => null)
+            ? await uploadMedia(result.preview, { signal: abort.signal }).catch(() => null)
             : null;
           // A poster frame is a nicety. When the browser cannot draw one, the
           // video still publishes and the player shows its own first frame.
           let posterKey: string | null = null;
-          if (asset.type === 'video' && result.poster) {
-            posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
+          if (picked.kind === 'video' && result.poster) {
+            posterKey = (await uploadMedia(result.poster, { signal: abort.signal }).catch(() => null))?.key ?? null;
           }
           uploadedFiles.push({
             key: uploaded.key,
             url: uploaded.url,
-            mediaType: asset.type,
+            mediaType: picked.kind,
             posterKey,
             thumbKey: thumbUpload?.key ?? null,
             thumbUrl: thumbUpload?.url ?? null,
@@ -282,9 +296,14 @@ export default function CreateCaptionScreen() {
             metadata: result.metadata,
           });
         }
+        if (abort.signal.aborted) throw new Error('cancelled');
+        // The request may already have committed once it starts; cancellation
+        // is offered while transferring files, before publishing the post.
+        setCanCancel(false);
+        setUploadLabel('Publishing post');
+        setProgress(95);
         const cover = uploadedFiles[0];
         const slides = uploadedFiles.slice(1);
-        imageUrl = cover.url;
         const { moderation, row } = await createPost({
           imageKey: cover.key,
           mediaUrl: cover.url,
@@ -319,11 +338,14 @@ export default function CreateCaptionScreen() {
         // Only a blocked photo stops the flow. A sensitive post is live, but
         // other people see a warning and must tap to view it.
         if (moderation?.status === 'blocked') {
-          show('This photo cannot be shared.');
+          setPublishError('This media can’t be shared. Go back to choose different files.');
           return;
         }
+        if (!createdRow?.id || (createdRow.carousel?.length ?? 0) !== slides.length) {
+          throw new Error('The server did not confirm the complete post.');
+        }
         if (moderation?.status === 'sensitive') {
-          show('Posted. The check marked it sensitive, so other people will tap to view it.');
+          sensitive = true;
         }
         setProgress(96);
       }
@@ -337,29 +359,21 @@ export default function CreateCaptionScreen() {
       // second device copy would draw a stray single tile next to the album.
       const id =
         createdRow?.id ??
-        addPost(imageUrl, caption, {
+        addPost(assets[0].uri, caption, {
+          media: assets.map(({ uri, kind: type, width, height }) => ({ url: uri, type, width, height })),
           locationId: location?.id,
           locationName: location?.name,
           tagged: tags.map((tag) => tag.username),
           // The audience sheet wrote “Close friends”; the post carries the rule.
           audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
         });
+      if (!id) throw new Error('Could not save the post.');
       // Keep x/y points for the feed chips and the Tagged tab.
       useTagStore.getState().savePostTags(id, tags);
-      // The home screen reads GET /api/home, so refresh it with the new row.
-      void useFeedStore.getState().refresh();
-      // Best effort: POST /posts/:id/location, so the place also lives on the row.
       if (location) void attachPostLocation(id, location.id).catch(() => {});
+      useMediaPickerStore.getState().clear();
       clearCreate();
-      show('Your post has been shared');
-      // The photo is on the profile now, so open it. The create screens leave
-      // the stack: Back from the profile shows Home, not an empty editor.
-      goProfileAfterCreate(me);
-
-      const targets = [shareTo.whatsapp && 'WhatsApp'].filter(Boolean);
-      if (targets.length) {
-        await Share.share({ message: `${caption}\n${generatePostLink(id)}` }).catch(() => {});
-      }
+      setPublished({ id, serverId: createdRow?.id, sensitive, shareLink: shareTo.whatsapp && Boolean(createdRow) });
     } catch (error) {
       setProgress(0);
       const message = error instanceof Error ? error.message : String(error);
@@ -368,20 +382,43 @@ export default function CreateCaptionScreen() {
           ? 'The upload was cancelled.'
           : `Could not share: ${message.slice(0, 120)}`
       );
-      saveDraft();
-      Alert.alert('Failed to share', 'Your changes were saved to Drafts.', [
-        { text: 'OK' },
-        { text: 'Open drafts', onPress: () => go('/create/drafts') },
-      ]);
+      if (message !== 'cancelled') saveDraft();
     } finally {
+      publishInFlight.current = false;
+      uploadController.current = null;
+      setCanCancel(false);
+      setProgress(0);
       setPublishing(false);
     }
   };
 
+  if (published) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
+        <View style={[styles.success, { width: mediaWidth, paddingHorizontal: gutter }]}>
+          <Ionicons name="checkmark-circle-outline" size={64} color={theme.accent} />
+          <Text accessibilityRole="header" style={[styles.successTitle, { color: theme.text }]}>
+            {published.serverId ? 'Post shared' : 'Post saved on this device'}
+          </Text>
+          {published.sensitive ? <Text style={{ color: theme.textMuted }}>People will see a sensitive media warning before viewing your post.</Text> : null}
+          {published.shareLink ? (
+            <PrimaryButton label="Share link" variant="secondary" onPress={() =>
+              void Share.share({ message: generatePostLink(published.id) }).catch(() => {})
+            } />
+          ) : null}
+          <PrimaryButton label="View profile" onPress={() => {
+            goProfileAfterCreate(me, published.serverId);
+            void useFeedStore.getState().refresh();
+          }} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
-        style={styles.screen}
+        style={[styles.screen, { width: mediaWidth, alignSelf: 'center' }]}
         enabled
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
@@ -389,8 +426,8 @@ export default function CreateCaptionScreen() {
         title={
           editing ? 'Edit post' : isReel ? 'New Reel' : isStory ? 'New Story' : 'New Post'
         }
-        onBack={() => (editing ? goBack(`/post/${editPostId}`) : goBack('/create/edit'))}
-        right={
+        onBack={() => !publishing && (editing ? goBack(`/post/${editPostId}`) : goBack('/create/edit'))}
+        right={newPost ? null : (
           <Pressable
             onPress={() => void (editing ? saveEdit() : publish())}
             disabled={editing ? saving : publishing}
@@ -405,12 +442,12 @@ export default function CreateCaptionScreen() {
               {editing ? (saving ? 'Saving…' : 'Save') : publishing ? 'Sharing…' : 'Share'}
             </Text>
           </Pressable>
-        }
+        )}
       />
-      {editing ? null : <ProgressBar value={progress} />}
+      {editing || newPost ? null : <ProgressBar value={progress} />}
 
       <ScrollView
-        contentContainerStyle={{ padding: gutter, paddingBottom: 280 }}
+        contentContainerStyle={{ padding: gutter, paddingBottom: gutter }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
         automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
@@ -423,8 +460,24 @@ export default function CreateCaptionScreen() {
           />
         ) : null}
 
+        {newPost && media.length ? (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.reviewStrip} accessibilityLabel="Media in post order">
+            {media.map((asset, index) => (
+              <View key={asset.uri + index} style={[styles.reviewTile, { width: reviewWidth, backgroundColor: theme.mediaBackground }]}>
+                <CreateMediaView asset={asset} frame={{ width: reviewWidth, height: reviewWidth * 1.25 }} />
+                {media.length > 1 ? (
+                  <Text accessibilityLabel={`Item ${index + 1} of ${media.length}`}
+                    style={[styles.reviewNumber, { color: theme.overlayText, backgroundColor: theme.overlaySurface }]}>
+                    {index + 1}/{media.length}
+                  </Text>
+                ) : null}
+              </View>
+            ))}
+          </ScrollView>
+        ) : null}
         <View style={styles.topRow}>
-          {editing ? null : media[0] ? (
+          {editing || newPost ? null : media[0] ? (
             <Image source={{ uri: media[0].uri }} style={styles.thumb} />
           ) : (
             <View style={[styles.thumb, { backgroundColor: theme.skeleton }]} />
@@ -433,7 +486,8 @@ export default function CreateCaptionScreen() {
             ref={inputRef}
             value={caption}
             onChangeText={setCaption}
-            placeholder="Write a caption… use #tags and @mentions"
+            placeholder="Write a caption…"
+            editable={!publishing}
             placeholderTextColor={theme.textMuted}
             multiline
             maxLength={2200}
@@ -442,7 +496,7 @@ export default function CreateCaptionScreen() {
         </View>
 
         {publishError ? (
-          <Text style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
+          <Text accessibilityRole="alert" style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
         ) : null}
 
         {mentionMatches.length ? (
@@ -472,7 +526,7 @@ export default function CreateCaptionScreen() {
         <View style={styles.rows}>
           <ListRow
             title="Tag people"
-            subtitle={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : 'Add people to this post'}
+            subtitle={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined}
             icon="person-add-outline"
             onPress={() => go('/create/tag-people')}
           />
@@ -483,14 +537,14 @@ export default function CreateCaptionScreen() {
                 ? location.name
                 : suggestedLocation
                   ? `Suggested: ${suggestedLocation.name}`
-                  : 'Where was this taken?'
+                  : undefined
             }
             icon="location-outline"
             onPress={() => go('/create/add-location')}
           />
           <ListRow
             title="Add music"
-            subtitle={music ? `${music.title} · ${music.artist}` : 'Pick a track'}
+            subtitle={music ? `${music.title} · ${music.artist}` : undefined}
             icon="musical-notes-outline"
             onPress={() => go('/create/add-music')}
           />
@@ -547,11 +601,11 @@ export default function CreateCaptionScreen() {
           />
         ) : (
           <>
-            <PrimaryButton
-              label={publishing ? 'Sharing…' : isReel ? 'Share reel' : isStory ? 'Share story' : 'Share post'}
+            {newPost ? null : <PrimaryButton
+              label={publishing ? 'Sharing…' : isReel ? 'Share reel' : 'Share story'}
               onPress={() => void publish()}
               disabled={publishing}
-            />
+            />}
             <View style={{ height: 8 }} />
             <PrimaryButton
               label="Save as draft"
@@ -565,6 +619,21 @@ export default function CreateCaptionScreen() {
           </>
         )}
       </ScrollView>
+      {newPost ? (
+        <View style={[styles.shareFooter, { paddingHorizontal: gutter, borderColor: theme.border }]}>
+          <PrimaryButton label={publishError ? 'Try sharing again' : 'Share'}
+            disabled={publishing || !media.length} onPress={() => void publish()} />
+        </View>
+      ) : null}
+
+      <Sheet visible={newPost && publishing} onClose={() => {}} title="Sharing post">
+        <View style={styles.uploadStatus}>
+          <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{uploadLabel || 'Preparing media'}</Text>
+          <ProgressBar value={progress} />
+          {canCancel ? <PrimaryButton label="Cancel upload" variant="secondary"
+            onPress={() => { uploadController.current?.abort(); setCanCancel(false); }} /> : null}
+        </View>
+      </Sheet>
 
       <Sheet visible={audienceSheet} onClose={() => setAudienceSheet(false)} title="Who can see this">
         {AUDIENCES.map((item) => (
@@ -612,6 +681,13 @@ export default function CreateCaptionScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  reviewStrip: { gap: 8 },
+  reviewTile: { aspectRatio: 4 / 5, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  reviewNumber: { position: 'absolute', right: 8, top: 8, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4, fontSize: 11, fontWeight: '700' },
+  shareFooter: { paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
+  uploadStatus: { gap: 8, paddingBottom: 8 },
+  success: { flex: 1, alignSelf: 'center', justifyContent: 'center', alignItems: 'stretch', gap: 16 },
+  successTitle: { fontSize: 25, fontWeight: '700' },
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   topRow: { flexDirection: 'row', gap: 12, marginTop: 8 },

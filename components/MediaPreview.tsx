@@ -45,6 +45,7 @@ type Props = {
   onBrowse: (direction: -1 | 1) => void;
   onOpenPreview: () => void;
   hint: string;
+  onEmptyPress?: () => void;
 };
 
 export function MediaPreview({
@@ -62,6 +63,7 @@ export function MediaPreview({
   onBrowse,
   onOpenPreview,
   hint,
+  onEmptyPress,
 }: Props) {
   // Fade + scale when the previewed media changes (tap, swipe, camera shot).
   const progress = useRef(new Animated.Value(0)).current;
@@ -186,9 +188,10 @@ export function MediaPreview({
 
           {/* Tool row: crop, filter, mute, trim / cover. */}
           <View style={styles.toolRow}>
-            <Tool icon="crop-outline" label="Crop" onPress={onCrop} />
-            <Tool icon="color-filter-outline" label="Filter" onPress={onFilter} />
-            {selection.type === 'video' ? (
+            {kind !== 'post' || selection.type === 'image'
+              ? <Tool icon="crop-outline" label="Crop" onPress={onCrop} /> : null}
+            {kind !== 'post' ? <Tool icon="color-filter-outline" label="Filter" onPress={onFilter} /> : null}
+            {kind !== 'post' && selection.type === 'video' ? (
               <>
                 <Tool
                   icon={selection.edit.muted ? 'volume-mute' : 'volume-high'}
@@ -201,7 +204,7 @@ export function MediaPreview({
           </View>
         </Animated.View>
       ) : (
-        <Pressable style={styles.empty} onPress={onCrop} accessibilityRole="button" accessibilityLabel={hint}>
+        <Pressable style={styles.empty} onPress={onEmptyPress} disabled={!onEmptyPress} accessibilityRole={onEmptyPress ? "button" : undefined} accessibilityLabel={hint}>
           <Ionicons name="images-outline" size={42} color={tokens.muted} />
           <Text style={[styles.emptyText, { color: tokens.muted }]}>{hint}</Text>
         </Pressable>
