@@ -50,6 +50,7 @@ export type FeedComment = {
   username: string;
   text: string;
   createdAt: string;
+  isVerified?: boolean;
 };
 
 export type PostMediaKind = 'image' | 'video';
@@ -150,6 +151,7 @@ export type PostRow = {
   user_id: string;
   username: string;
   avatar_key: string | null;
+  is_verified?: number | boolean | null;
   image_key: string;
   image_url?: string | null;
   poster_key?: string | null;
@@ -193,6 +195,7 @@ type CommentRow = {
   username: string;
   body: string;
   created_at: string;
+  is_verified?: number | boolean | null;
 };
 
 type StoryRow = {
@@ -200,6 +203,7 @@ type StoryRow = {
   user_id: string;
   username: string;
   avatar_key: string | null;
+  is_verified?: number | boolean | null;
   created_at: string;
   expires_at: string;
   seen: number;
@@ -236,6 +240,7 @@ function mapComment(row: CommentRow): FeedComment {
     username: row.username,
     text: row.body,
     createdAt: row.created_at,
+    isVerified: Boolean(row.is_verified),
   };
 }
 
@@ -260,6 +265,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       id: row.user_id,
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
+      isVerified: Boolean(row.is_verified),
     },
     media: [{ id: `${row.id}-media-0`, type, url, thumbnail, width, height }],
     image: url,
