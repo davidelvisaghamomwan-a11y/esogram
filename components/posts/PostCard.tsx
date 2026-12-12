@@ -32,6 +32,7 @@ import { PostHeader } from './PostHeader';
 import { PostLikes } from './PostLikes';
 import { PostMedia } from './PostMedia';
 import { PostOptionsModal } from './PostOptionsModal';
+import { PostShareSheet } from './PostShareSheet';
 import { PostTimestamp } from './PostTimestamp';
 import type { PostLabels } from './types';
 
@@ -112,6 +113,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
 
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [burst, setBurst] = useState(0);
   const isVideo = post.media.some((item) => item.type === 'video');
 
@@ -158,9 +160,10 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const openProfile = () => router.push(`/profile/${post.author.username}?tab=reels` as never);
   const openComments = () => router.push(`/post/${post.id}/comments` as never);
   const openLikes = () => router.push(`/post/${post.id}/likes` as never);
+  // Share opens over the feed: the post stays where it is.
   const openShare = () => {
     setOptionsOpen(false);
-    router.push(`/post/${post.id}/share` as never);
+    setShareOpen(true);
   };
   const openReport = () => {
     setOptionsOpen(false);
@@ -438,6 +441,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         onClose={() => setBlockOpen(false)}
         onBlocked={() => showToast(`Blocked @${post.author.username}`)}
       />
+
+      <PostShareSheet post={post} visible={shareOpen} onClose={() => setShareOpen(false)} />
     </View>
   );
 }

@@ -1106,23 +1106,13 @@ export function ProfileScreen() {
             name: users[username]?.displayName,
             avatar: users[username]?.avatar,
           }))}
-        onSend={(usernames) => {
+        onSendTo={(username) => {
           if (!account) return;
           const dm = useDmStore.getState();
           const message = `Follow @${account.username} on Esogram\n${generateProfileLink(account.username)}`;
-          let lastThread: string | null = null;
-          for (const username of usernames) {
-            const threadId = dm.ensureThreadWith(username);
-            if (!threadId) continue;
-            dm.send(threadId, { kind: 'text', text: message });
-            lastThread = threadId;
-          }
-          setShareSheet(false);
-          if (lastThread) go(`/direct/t/${lastThread}`);
-        }}
-        onCreateGroup={() => {
-          setShareSheet(false);
-          go('/direct/new');
+          const threadId = dm.ensureThreadWith(username);
+          if (!threadId) return;
+          dm.send(threadId, { kind: 'text', text: message });
         }}
         onAddToStory={() => {
           if (!account) return;
@@ -1131,7 +1121,6 @@ export function ProfileScreen() {
         }}
         onShare={() => void shareProfile()}
         onCopyLink={() => void copyProfileLink()}
-        subject={account ? generateProfileLink(account.username) : ''}
       />
 
       {/* Long press a highlight */}
