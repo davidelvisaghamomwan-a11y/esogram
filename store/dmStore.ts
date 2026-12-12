@@ -6,10 +6,9 @@
  * or a read state shows on every screen at once because they all read this
  * store.
  *
- * Text goes to the Worker, so the answer decides the bubble state: `sent` when
- * the Worker keeps it, `failed` when it rejects it. A failed bubble stays on
- * the device and offers Retry. Media still uses the local timers, because the
- * upload step does not exist yet.
+ * Text, photos, videos and voice notes are uploaded to R2 and committed to D1.
+ * The Worker response decides the bubble state; failed transfers remain local
+ * and can be retried from the message bubble.
  * When `EXPO_PUBLIC_DM_SOCKET_URL` is set, Socket.io events (`message:new`,
  * `message:read`, `typing`) do the same work through `lib/dm/realtime.ts`.
  */
@@ -226,8 +225,6 @@ function isUnknownSender(username: string): boolean {
 }
 
 /** Demo transport: delivered at once, seen a moment later, when no socket is set. */
-const HAS_SOCKET = Boolean(process.env.EXPO_PUBLIC_DM_SOCKET_URL);
-
 export const useDmStore = create<DmState>()((set, get) => ({
   ...initialState(),
 
