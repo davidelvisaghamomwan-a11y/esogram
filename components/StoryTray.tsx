@@ -54,7 +54,9 @@ export function StoryTray({
         accessibilityRole="button"
         accessibilityLabel={yourStoryLabel}>
         <View style={[styles.ringWrap, { width: tile, height: tile }]}>
-          {mineIsClose ? (
+          {/* Your own ring: green for a Close Friends story, otherwise the
+              red-yellow gradient, so a just-posted story shows straight away. */}
+          {mine || mineIsClose ? (
             <View
               style={[
                 styles.ring,
@@ -62,7 +64,10 @@ export function StoryTray({
                   width: avatar + 8,
                   height: avatar + 8,
                   borderRadius: (avatar + 8) / 2,
-                  borderColor: theme.closeFriend,
+                  borderTopColor: mineIsClose ? theme.closeFriend : '#F9CE34',
+                  borderRightColor: mineIsClose ? theme.closeFriend : '#EE2A7B',
+                  borderBottomColor: mineIsClose ? theme.closeFriend : '#6228D7',
+                  borderLeftColor: mineIsClose ? theme.closeFriend : '#EE2A7B',
                 },
               ]}
             />

@@ -66,6 +66,8 @@ const FONTS: { id: StoryTextLayer['font']; label: string; family?: string }[] = 
   { id: 'mono', label: 'Mono', family: 'Courier' },
 ];
 const BRUSHES = ['#FFFFFF', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954'];
+// The sticker sheet the screenshot shows: place, person, tag, poll, music.
+const STICKER_SHEET_TYPES = ['location', 'mention', 'hashtag', 'poll', 'music'] as const;
 
 type Tool = 'text' | 'draw' | 'sticker' | 'music' | 'filter' | 'effect' | null;
 type ConfigType = (typeof STICKER_TYPES)[number] | null;
@@ -192,13 +194,20 @@ export default function StoryEditorScreen() {
     () => scaleParams(activeFilter?.params ?? { brightness: 1, contrast: 1, saturation: 1, warmth: 0, vignette: 0, grain: 0, fade: 0, sepia: 0, grayscale: 0, tintColor: '#FFFFFF', tintIntensity: 0 }, filterIntensity),
     [activeFilter, filterIntensity]
   );
-  const [effectIndex, setEffectIndex] = useState(() =>
+  // The tint is chosen on the camera screen and arrives in `effect`; the
+  // editor only draws it.
+  const [effectIndex] = useState(() =>
     Math.max(0, STORY_EFFECTS.findIndex((effect) => effect === initialEffect))
   );
   const [music, setMusic] = useState<{ id: string; title: string; artist: string } | null>(initialMusic);
   const [audience, setAudience] = useState<'everyone' | 'close_friends'>('everyone');
   const [busy, setBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
+  // The "…" circle: draw, save, download, discard — the tools that do not fit
+  // in the screenshot's five icons.
+  const [moreOpen, setMoreOpen] = useState(false);
+  // Effects: the filter strip that slides along the bottom of the story.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
 
   // Text sheet.
@@ -456,18 +465,23 @@ export default function StoryEditorScreen() {
     }
   };
 
-  const publish = (mode: 'story' | 'send') => {
+  /**
+   * Posts the story. `target` is the pill that was tapped: the photo pill posts
+   * to everyone, the green star pill posts to Close Friends only.
+   */
+  const publish = (mode: 'story' | 'send', target: 'everyone' | 'close_friends' = audience) => {
     if (!uri || busy) {
       flash('Add a photo or a video first');
       return;
     }
     setBusy(true);
+    setAudience(target);
     const id = addStory({
       kind,
       image: isVideo ? undefined : uri,
       video: isVideo ? uri : undefined,
       durationMs,
-      audience,
+      audience: target,
       stickers,
       texts,
       drawings,
@@ -483,8 +497,9 @@ export default function StoryEditorScreen() {
       setSendOpen(true);
       return;
     }
-    goReplace(`/story/${me}`);
-    setTimeout(() => flash('Your story is live'), 400);
+    // Home first, then the toast, so the new red-yellow ring is on screen.
+    goReplace('/home');
+    setTimeout(() => flash('Your story posted'), 300);
     void id;
   };
 
@@ -697,19 +712,26 @@ export default function StoryEditorScreen() {
         </View>
       ) : null}
 
-      {/* Top: close + tools. */}
+      {/* Top bar: Back on the left; Sound, Aa, Sticker, Effects and … on the
+          right. Each is a 44 px black circle at 35 % with a white icon. */}
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
-        <Pressable onPress={() => goBack('/story/camera')} style={styles.circle} accessibilityLabel="Close editor">
-          <Ionicons name="close" size={22} color={STORY.text} />
-        </Pressable>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRow}>
-          <EditorTool icon="text" label="Text" onPress={openText} />
-          <EditorTool icon="brush-outline" label="Draw" active={tool === 'draw'} onPress={() => setTool(tool === 'draw' ? null : 'draw')} />
-          <EditorTool icon="happy-outline" label="Sticker" onPress={() => setTool('sticker')} />
-          <EditorTool icon="musical-notes-outline" label="Music" onPress={() => setTool('music')} />
-          <EditorTool icon="color-filter-outline" label="Filter" onPress={() => setTool('filter')} />
-          <EditorTool icon="color-wand-outline" label="Effect" onPress={() => setTool('effect')} />
-        </ScrollView>
+        <TopButton icon="arrow-back" label="Back" onPress={() => goBack('/story/camera')} />
+        <View style={styles.topSpacer} />
+        <TopButton
+          icon="volume-high"
+          label={music ? 'Sound on' : 'Sound'}
+          active={Boolean(music)}
+          onPress={() => setTool('music')}
+        />
+        <TopButton symbol="Aa" label="Text" onPress={openText} />
+        <TopButton icon="happy-outline" label="Sticker" onPress={() => setTool('sticker')} />
+        <TopButton
+          icon="color-filter-outline"
+          label="Effects"
+          active={filtersOpen}
+          onPress={() => setFiltersOpen((value) => !value)}
+        />
+        <TopButton icon="ellipsis-horizontal" label="More tools" onPress={() => setMoreOpen(true)} />
       </View>
 
       {/* Music chip. */}
@@ -722,46 +744,64 @@ export default function StoryEditorScreen() {
         </Pressable>
       ) : null}
 
-      {/* Bottom actions. */}
+      {/* Effects: the filters as a strip along the bottom, over the story. */}
+      {filtersOpen ? (
+        <View style={[styles.filtersBar, { bottom: Math.max(insets.bottom, 12) + 74 }]}>
+          <FilterTray
+            filters={filterList}
+            selectedId={activeFilter?.id ?? 'original'}
+            intensity={filterIntensity}
+            thumbUri={uri || FILTER_SAMPLE_MEDIA}
+            surface="story"
+            onSelect={(filter) => applyFilter(filter.id)}
+            onLongPress={(filter) => void useFilterStore.getState().toggleFavorite(filter.id)}
+            onCreate={() => {
+              setTool(null);
+              go(`/filters/create?uri=${encodeURIComponent(uri || FILTER_SAMPLE_MEDIA)}`);
+            }}
+          />
+        </View>
+      ) : null}
+
+      {/* Bottom bar: Your story, Close Friends, and the white Send circle. */}
       <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
-        <View style={styles.audienceRow}>
+        <View style={styles.bottomRow}>
           <Pressable
-            onPress={() => setAudience(audience === 'everyone' ? 'close_friends' : 'everyone')}
-            style={[styles.audience, audience === 'close_friends' && styles.audienceActive]}
+            onPress={() => publish('story', 'everyone')}
+            style={styles.storyPill}
             accessibilityRole="button"
-            accessibilityLabel="Close friends audience"
-          >
-            <Ionicons name="people" size={14} color={audience === 'close_friends' ? '#000000' : '#FFFFFF'} />
-            <Text style={[styles.audienceText, audience === 'close_friends' && styles.audienceTextActive]}>
-              {audience === 'close_friends' ? 'Close Friends' : 'Everyone'}
+            accessibilityLabel="Post to your story">
+            {/* The photo when there is one, else a neutral person icon. */}
+            <Avatar source={users[me]?.avatar} name={me || 'You'} size={26} />
+            <Text style={styles.pillText} numberOfLines={1}>
+              Your story
             </Text>
           </Pressable>
-          <Text style={styles.audienceHint}>{texts.length + stickers.length} overlay(s)</Text>
-        </View>
 
-        <View style={styles.quickRow}>
-          <QuickAction icon="people-outline" label="Close Friends" onPress={() => setAudience('close_friends')} />
-          <QuickAction icon="paper-plane-outline" label="Send to…" onPress={() => setSendOpen(true)} />
-          <QuickAction icon="save-outline" label="Save Draft" onPress={saveDraft} />
-          <QuickAction icon="download-outline" label="Download" onPress={() => void saveGallery()} />
-        </View>
+          <Pressable
+            onPress={() => publish('story', 'close_friends')}
+            style={styles.storyPill}
+            accessibilityRole="button"
+            accessibilityLabel="Post to Close Friends only">
+            <Ionicons name="star" size={16} color="#1DB954" />
+            <Text style={styles.pillText} numberOfLines={1}>
+              Close Friends
+            </Text>
+          </Pressable>
 
-        <Pressable
-          onPress={() => publish('story')}
-          style={[styles.publish, busy && styles.publishBusy]}
-          accessibilityRole="button"
-          accessibilityLabel="Add to your story"
-        >
-          <Ionicons name="add-circle" size={20} color="#000000" />
-          <Text style={styles.publishText}>{audience === 'close_friends' ? 'Close Friends story' : 'Your story'}</Text>
-          <Ionicons name="chevron-forward" size={17} color="#000000" />
-        </Pressable>
-        <Text style={styles.publishHint}>Posts with POST /stories and adds it to your ring.</Text>
+          <Pressable
+            onPress={() => setSendOpen(true)}
+            style={styles.sendCircle}
+            accessibilityRole="button"
+            accessibilityLabel="Send to">
+            <Ionicons name="chevron-forward" size={22} color="#000000" />
+          </Pressable>
+        </View>
       </View>
 
       {/* The one sheet, switched by `tool`. */}
       <Modal
-        visible={tool !== null && tool !== 'draw'}
+        visible={tool !== null && tool !== 'draw' && tool !== 'effect'}
         transparent
         animationType="slide"
         onRequestClose={() => {
@@ -830,7 +870,7 @@ export default function StoryEditorScreen() {
             <ScrollView contentContainerStyle={styles.sheetContent}>
               <Text style={styles.sheetTitle}>Stickers</Text>
               <View style={styles.stickerGrid}>
-                {STICKER_TYPES.filter((type) => type !== 'location' || showLocationSticker).map((type) => (
+                {STICKER_SHEET_TYPES.filter((type) => type !== 'location' || showLocationSticker).map((type) => (
                   <Pressable
                     key={type}
                     onPress={() => openSticker(type)}
@@ -924,26 +964,6 @@ export default function StoryEditorScreen() {
             </View>
           ) : null}
 
-          {tool === 'effect' ? (
-            <View style={styles.sheetContent}>
-              <Text style={styles.sheetTitle}>Effect</Text>
-              <View style={styles.stickerGrid}>
-                {STORY_EFFECTS.map((effect, index) => (
-                  <Pressable
-                    key={effect}
-                    onPress={() => {
-                      setEffectIndex(index);
-                      setTool(null);
-                    }}
-                    style={[styles.effectCell, effectIndex === index && styles.effectActive]}
-                  >
-                    <Text style={styles.effectText}>{effect}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          ) : null}
-
           {tool !== 'draw' ? (
             <Pressable
               onPress={() => {
@@ -984,7 +1004,96 @@ export default function StoryEditorScreen() {
           </Pressable>
         </View>
       </Modal>
+
+      {/* The "…" circle: draw, save, download, discard. */}
+      <Modal visible={moreOpen} transparent animationType="slide" onRequestClose={() => setMoreOpen(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setMoreOpen(false)} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.handle} />
+          <Text style={styles.sheetTitle}>More</Text>
+          <Pressable
+            onPress={() => {
+              setMoreOpen(false);
+              setTool('draw');
+            }}
+            style={styles.personRow}
+            accessibilityRole="button"
+            accessibilityLabel="Draw on the story">
+            <Ionicons name="brush-outline" size={18} color={STORY.text} />
+            <Text style={styles.personName}>Draw</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setMoreOpen(false);
+              saveDraft();
+            }}
+            style={styles.personRow}
+            accessibilityRole="button"
+            accessibilityLabel="Save this story as a draft">
+            <Ionicons name="save-outline" size={18} color={STORY.text} />
+            <Text style={styles.personName}>Save draft</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setMoreOpen(false);
+              void saveGallery();
+            }}
+            style={styles.personRow}
+            accessibilityRole="button"
+            accessibilityLabel="Download this story">
+            <Ionicons name="download-outline" size={18} color={STORY.text} />
+            <Text style={styles.personName}>Download</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setMoreOpen(false);
+              goBack('/story/camera');
+            }}
+            style={styles.personRow}
+            accessibilityRole="button"
+            accessibilityLabel="Discard this story">
+            <Ionicons name="trash-outline" size={18} color="#FF3040" />
+            <Text style={[styles.personName, { color: '#FF3040' }]}>Discard</Text>
+          </Pressable>
+          <Pressable onPress={() => setMoreOpen(false)} style={styles.cancel}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </Pressable>
+        </View>
+      </Modal>
     </View>
+  );
+}
+
+/**
+ * One circle in the top bar: 44 x 44, black at 35 %, white icon.
+ * `symbol` draws a short word (Aa) where an icon is not as clear.
+ */
+function TopButton({
+  icon,
+  symbol,
+  label,
+  active,
+  onPress,
+}: {
+  icon?: ComponentProps<typeof Ionicons>['name'];
+  symbol?: string;
+  label: string;
+  active?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.topButton, active && styles.topButtonActive]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected: Boolean(active) }}>
+      {symbol ? (
+        <Text style={styles.aaText}>{symbol}</Text>
+      ) : (
+        <Ionicons name={icon ?? 'ellipse'} size={20} color="#FFFFFF" />
+      )}
+    </Pressable>
   );
 }
 
@@ -1329,41 +1438,6 @@ function ConfigForm({
   );
 }
 
-function EditorTool({
-  icon,
-  label,
-  active,
-  onPress,
-}: {
-  icon: ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  active?: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable onPress={onPress} style={styles.editorTool} accessibilityRole="button" accessibilityLabel={label}>
-      <Ionicons name={icon} size={19} color={active ? '#000000' : '#FFFFFF'} />
-      <Text style={[styles.editorToolText, active && styles.editorToolTextActive]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function QuickAction({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: ComponentProps<typeof Ionicons>['name'];
-  label: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable onPress={onPress} style={styles.quickAction} accessibilityRole="button" accessibilityLabel={label}>
-      <Ionicons name={icon} size={18} color="#FFFFFF" />
-      <Text style={styles.quickText}>{label}</Text>
-    </Pressable>
-  );
-}
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: STORY.background },
@@ -1377,7 +1451,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    paddingHorizontal: 12,
+  },
+  topSpacer: { flex: 1 },
+  topButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topButtonActive: { backgroundColor: 'rgba(0,0,0,0.6)' },
+  aaText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
+  filtersBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    paddingVertical: 10,
     paddingHorizontal: 10,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+  },
+  bottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  storyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 44,
+    paddingLeft: 6,
+    paddingRight: 14,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    flexShrink: 1,
+  },
+  pillText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  sendCircle: {
+    marginLeft: 'auto',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   circle: {
     width: 40,
