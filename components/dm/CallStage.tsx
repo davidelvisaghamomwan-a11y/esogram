@@ -8,8 +8,8 @@
  * - red is only the End button (64) and a muted mic (56 circle).
  *
  * The stage starts or resumes one call in `store/callStore.ts`. Ending writes a
- * call bubble and a history row. There is no WebRTC media server yet, so the
- * remote video is the profile picture, and the local camera is real.
+ * call bubble and a history row. The UI must not claim that a call connected
+ * until real peer-to-peer media signalling is wired and the other user accepts.
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -72,7 +72,6 @@ export function CallStage({
   const me = useProfileStore((state) => state.me);
   const call = useCallStore((state) => state.currentCall);
   const startCall = useCallStore((state) => state.startCall);
-  const acceptCall = useCallStore((state) => state.acceptCall);
   const endCall = useCallStore((state) => state.endCall);
   const toggleMute = useCallStore((state) => state.toggleMute);
   const toggleCamera = useCallStore((state) => state.toggleCamera);
@@ -142,15 +141,8 @@ export function CallStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, mode]);
 
-  /* Demo connection: an outgoing call is answered after two rings. */
-  useEffect(() => {
-    if (!call || call.status !== 'calling') return;
-    const timer = setTimeout(() => {
-      const current = useCallStore.getState().currentCall;
-      if (current?.id === call.id && current.status === 'calling') acceptCall(call.id);
-    }, 2300);
-    return () => clearTimeout(timer);
-  }, [acceptCall, call]);
+  // A call must remain in the calling state until the remote account actually
+  // accepts it. Never manufacture a connected state on a timer.
 
   useEffect(() => {
     if (call?.status !== 'connected') return;
