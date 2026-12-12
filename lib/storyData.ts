@@ -85,6 +85,7 @@ export type Story = {
   /** The Worker row id, when this row also lives on the server. */
   remoteId?: string;
   username: string;
+  isVerified?: boolean;
   kind: StoryKind;
   /** Photo URL, or the poster for a video. */
   image?: string;
