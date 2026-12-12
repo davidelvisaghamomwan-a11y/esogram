@@ -19,6 +19,7 @@ import * as MediaLibrary from 'expo-media-library';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
+  Keyboard,
   Modal,
   PanResponder,
   Pressable,
@@ -27,6 +28,7 @@ import {
   Text,
   TextInput,
   View,
+  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -145,6 +147,22 @@ export default function StoryEditorScreen() {
       : null;
 
   const [tool, setTool] = useState<Tool>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // The story tools use a transparent Modal with its own Android window.
+  // Track the keyboard and resize the editor sheet independently.
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const onShow = Keyboard.addListener(showEvent, (event) =>
+      setKeyboardHeight(Math.max(0, event.endCoordinates?.height ?? 0))
+    );
+    const onHide = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    return () => {
+      onShow.remove();
+      onHide.remove();
+    };
+  }, []);
   const [texts, setTexts] = useState<StoryTextLayer[]>(() =>
     params.caption
       ? [
@@ -816,11 +834,19 @@ export default function StoryEditorScreen() {
             setConfigType(null);
           }}
         />
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16, maxHeight: height * 0.72 }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              paddingBottom: keyboardHeight > 0 ? 12 : insets.bottom + 16,
+              maxHeight: Math.max(220, Math.min(height * 0.72, height - keyboardHeight - insets.top - 16)),
+              marginBottom: keyboardHeight,
+            },
+          ]}>
           <View style={styles.handle} />
 
           {tool === 'text' ? (
-            <ScrollView contentContainerStyle={styles.sheetContent}>
+            <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} contentContainerStyle={styles.sheetContent}>
               <Text style={styles.sheetTitle}>Text</Text>
               <TextInput
                 value={textDraft}
