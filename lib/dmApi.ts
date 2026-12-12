@@ -49,16 +49,34 @@ export async function fetchThreadMessages(threadId: string): Promise<MessageRow[
   }
 }
 
-/** Text only for now; media needs the upload route first. */
-export async function postThreadMessage(threadId: string, body: string): Promise<boolean> {
+/** Persist text or a previously uploaded R2 attachment in D1. */
+export async function postThreadMessage(threadId: string, body: string, mediaKey?: string): Promise<boolean> {
   try {
     await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ body }),
+      body: JSON.stringify({ body, media_key: mediaKey }),
     });
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Persist a voice recording after its bytes have been uploaded to R2. */
+export async function postVoiceMessage(
+  threadId: string,
+  input: { mediaKey: string; durationMs: number }
+): Promise<{ id: string; media_url: string } | null> {
+  try {
+    return await apiRequest<{ id: string; media_url: string }>(
+      `/api/threads/${encodeURIComponent(threadId)}/voice`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ media_key: input.mediaKey, duration: input.durationMs }),
+      }
+    );
+  } catch {
+    return null;
   }
 }
 
