@@ -119,7 +119,7 @@ export type StoryContext = {
 
 export type FeedStory = {
   id: string;
-  author: FeedUser;
+  author: FeedAuthor;
   /** Full-bleed story photo; falls back to the author avatar when absent. */
   image?: MediaSource;
   context?: StoryContext;
@@ -288,6 +288,7 @@ function mapStory(row: StoryRow): FeedStory {
       id: row.user_id,
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
+      isVerified: Boolean(row.is_verified),
     },
     createdAt: row.created_at,
     expiresAt: row.expires_at,
