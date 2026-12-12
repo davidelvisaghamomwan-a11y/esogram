@@ -88,14 +88,14 @@ export function ReelInfo({
           size={14}
         />
 
-        {!isMine ? (
+        {!isMine && !following ? (
           <Pressable
             onPress={onFollow}
             style={styles.followPill}
             accessibilityRole="button"
             accessibilityLabel={following ? `Following ${reel.username}` : requested ? `Follow request sent to ${reel.username}` : `Follow ${reel.username}`}
             hitSlop={6}>
-            <Text style={styles.followText}>{following ? 'Following' : requested ? 'Requested' : 'Follow'}</Text>
+            <Text style={styles.followText}>{requested ? 'Requested' : 'Follow'}</Text>
           </Pressable>
         ) : null}
       </View>
