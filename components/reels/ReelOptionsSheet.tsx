@@ -30,6 +30,9 @@ type Props = {
   onFollow: () => void;
   onArchive: () => void;
   onDelete: () => void;
+  /** The sound state, so the mute tap that left the top bar still exists. */
+  muted?: boolean;
+  onToggleMute?: () => void;
 };
 
 export function ReelOptionsSheet({
@@ -51,6 +54,8 @@ export function ReelOptionsSheet({
   onFollow,
   onArchive,
   onDelete,
+  muted,
+  onToggleMute,
 }: Props) {
   if (!reel) return null;
 
@@ -148,6 +153,20 @@ export function ReelOptionsSheet({
           />
         </>
       )}
+
+      {onToggleMute ? (
+        <ReelSheetRow
+          icon={
+            <Ionicons
+              name={muted ? 'volume-mute-outline' : 'volume-high-outline'}
+              size={21}
+              color="#FFFFFF"
+            />
+          }
+          label={muted ? 'Turn sound on' : 'Turn sound off'}
+          onPress={onToggleMute}
+        />
+      ) : null}
     </ReelSheet>
   );
 }

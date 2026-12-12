@@ -1,10 +1,9 @@
 /**
- * The right action bar.
+ * The right action bar: like, comment, share, more, and the audio disc.
  *
- * It is a vertical stack on the right edge because the thumb reaches it with
- * one hand while the other holds the phone: avatar with a Follow badge, like,
- * comment, share, save, more, then the spinning audio disc. Counts are 12 px
- * bold white under each icon; the heart turns `#FF3040` when it is yours.
+ * It is a vertical stack on the right edge, as on Instagram: only the heart
+ * carries its count, so the rail stays quiet next to the video. The avatar and
+ * the Follow button live beside the username at the bottom left, not here.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
@@ -15,59 +14,18 @@ import { formatCount, type Reel } from '@/lib/reels';
 type Props = {
   reel: Reel;
   liked: boolean;
-  saved: boolean;
-  following: boolean;
   /** Bottom of the rail, above the tab bar. */
   bottom: number;
-  onOpenProfile: () => void;
-  onFollow: () => void;
   onLike: () => void;
   onComment: () => void;
   onShare: () => void;
-  onSave: () => void;
   onMore: () => void;
   onAudio: () => void;
 };
 
-export function ReelActions({
-  reel,
-  liked,
-  saved,
-  following,
-  bottom,
-  onOpenProfile,
-  onFollow,
-  onLike,
-  onComment,
-  onShare,
-  onSave,
-  onMore,
-  onAudio,
-}: Props) {
+export function ReelActions({ reel, liked, bottom, onLike, onComment, onShare, onMore, onAudio }: Props) {
   return (
     <View style={[styles.rail, { bottom }]}>
-      <View style={styles.avatarWrap}>
-        <Pressable
-          onPress={onOpenProfile}
-          accessibilityRole="button"
-          accessibilityLabel={`Open ${reel.username}`}
-          hitSlop={4}>
-          <Image source={{ uri: reel.avatar as string }} style={styles.avatar} />
-        </Pressable>
-        <Pressable
-          onPress={onFollow}
-          accessibilityRole="button"
-          accessibilityLabel={following ? `Unfollow ${reel.username}` : `Follow ${reel.username}`}
-          style={[styles.followBadge, following ? styles.followBadgeOn : null]}
-          hitSlop={6}>
-          <Ionicons
-            name={following ? 'checkmark' : 'add'}
-            size={13}
-            color="#FFFFFF"
-          />
-        </Pressable>
-      </View>
-
       <Pressable
         onPress={onLike}
         style={styles.item}
@@ -75,7 +33,7 @@ export function ReelActions({
         accessibilityLabel={liked ? 'Unlike reel' : 'Like reel'}>
         <Icon
           name={liked ? 'heart-filled' : 'heart'}
-          size={30}
+          size={32}
           color={liked ? '#FF3040' : '#FFFFFF'}
         />
         <Text style={styles.count}>{formatCount(reel.likes)}</Text>
@@ -86,8 +44,7 @@ export function ReelActions({
         style={styles.item}
         accessibilityRole="button"
         accessibilityLabel="Open comments">
-        <Icon name="comment" size={28} color="#FFFFFF" />
-        <Text style={styles.count}>{formatCount(reel.comments)}</Text>
+        <Icon name="comment" size={30} color="#FFFFFF" />
       </Pressable>
 
       <Pressable
@@ -96,15 +53,6 @@ export function ReelActions({
         accessibilityRole="button"
         accessibilityLabel="Share reel">
         <Icon name="share" size={28} color="#FFFFFF" />
-        <Text style={styles.count}>{formatCount(reel.shares)}</Text>
-      </Pressable>
-
-      <Pressable
-        onPress={onSave}
-        style={styles.item}
-        accessibilityRole="button"
-        accessibilityLabel={saved ? 'Remove from saved' : 'Save reel'}>
-        <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={26} color="#FFFFFF" />
       </Pressable>
 
       <Pressable
@@ -112,7 +60,7 @@ export function ReelActions({
         style={styles.item}
         accessibilityRole="button"
         accessibilityLabel="More options">
-        <Icon name="more" size={24} color="#FFFFFF" />
+        <Icon name="more" size={26} color="#FFFFFF" />
       </Pressable>
 
       <Pressable
@@ -156,49 +104,26 @@ function SpinningDisc({ avatar }: { avatar: string }) {
 const styles = StyleSheet.create({
   rail: {
     position: 'absolute',
-    right: 16,
+    right: 12,
     alignItems: 'center',
-    gap: 20,
+    gap: 18,
     // Sits above the scrim.
     zIndex: 3,
   },
-  avatarWrap: { marginBottom: 2 },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    backgroundColor: '#262626',
-  },
-  followBadge: {
-    position: 'absolute',
-    left: 14,
-    bottom: -8,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: '#FF3040',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#000000',
-  },
-  followBadgeOn: { backgroundColor: '#262626' },
-  item: { alignItems: 'center', gap: 5, minWidth: 48, minHeight: 48, justifyContent: 'center' },
+  item: { alignItems: 'center', gap: 4, minWidth: 48, minHeight: 44, justifyContent: 'center' },
   count: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   discPress: { marginTop: 2 },
   disc: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: 10,
     backgroundColor: '#1E1E1E',
-    borderWidth: 2,
+    borderWidth: 1.5,
     borderColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  discImage: { width: 34, height: 34, borderRadius: 17 },
+  discImage: { width: 34, height: 34, borderRadius: 7 },
   discNote: {
     position: 'absolute',
     width: 18,

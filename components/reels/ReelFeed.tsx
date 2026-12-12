@@ -20,6 +20,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -121,20 +122,31 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   );
 
   const [sheet, setSheet] = useState<Sheet>(null);
+  // The "For you" menu at the top left: everyone, or the people I follow.
+  const [mode, setMode] = useState<'forYou' | 'following'>('forYou');
+  const [feedMenu, setFeedMenu] = useState(false);
+  const listRef = useRef<FlatList<Reel>>(null);
   const [progress, setProgress] = useState(0);
   const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
   const recordedAdImpressions=useRef(new Set<string>());
   const opened = useRef(false);
 
+  // "Following" keeps only the accounts I follow (and my own reels).
+  const visibleReels = useMemo(() => {
+    if (mode === 'forYou') return reels;
+    const followed = followingMap[me] ?? [];
+    return reels.filter((reel) => reel.username === me || followed.includes(reel.username));
+  }, [mode, reels, followingMap, me]);
+
   // Explore hands over its wall order: those reels, in that order.
   const list = useMemo(() => {
-    if (!reelOrder?.length) return reels;
-    const byId = new Map(reels.map((reel) => [reel.id, reel]));
+    if (!reelOrder?.length) return visibleReels;
+    const byId = new Map(visibleReels.map((reel) => [reel.id, reel]));
     const ordered = reelOrder
       .map((id) => byId.get(id))
       .filter((reel): reel is Reel => Boolean(reel));
-    return ordered.length ? ordered : reels;
-  }, [reels, reelOrder]);
+    return ordered.length ? ordered : visibleReels;
+  }, [visibleReels, reelOrder]);
 
   const safeBottom = Math.max(insets.bottom, 8);
   const tabBarHeight = showTabBar ? safeBottom + 54 : 0;
@@ -340,6 +352,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   return (
     <View style={styles.root}>
       <FlatList
+        ref={listRef}
         data={list}
         keyExtractor={(item) => item.id}
         initialScrollIndex={startIndex}
@@ -360,7 +373,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         renderItem={({ item, index }) => {
           const active = index === currentIndex;
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
-          const saved = savedIds.includes(item.id) || item.savedByMe;
           return (
             <View style={{ height, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
               <ReelVideo
@@ -386,7 +398,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onFollow={() => followAuthor(item)}
                 onOpenProfile={() => openProfile(item)}
                 onAudio={() => openAudio(item)}
-                onEffect={() => openEffect(item)}
                 onLocation={() => {
                   // Resolve "Kyoto, Japan" to the place id instead of a name slug.
                   const known =
@@ -399,21 +410,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               <ReelActions
                 reel={item}
                 liked={liked}
-                saved={saved}
-                following={isFollowing(item)}
                 bottom={railBottom}
-                onOpenProfile={() => openProfile(item)}
-                onFollow={() => followAuthor(item)}
                 onLike={() => {
                   haptic();
                   toggleLike(item.id);
                 }}
                 onComment={() => setSheet('comments')}
                 onShare={share}
-                onSave={() => {
-                  haptic();
-                  toggleSave(item.id);
-                }}
                 onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
               />
@@ -441,38 +444,72 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         }}
       />
 
-      {/* The title and camera sit above the video, like the Reels tab. */}
+      {/* Top row: the feed name on the left, the camera on the right, as on
+          Instagram. A deep link keeps a back arrow; the tab does not need one. */}
       <View style={[styles.topBar, { paddingTop: insets.top + 4 }]} pointerEvents="box-none">
-        <Pressable
-          onPress={() => goBack('/home')}
-          style={[styles.topButton, canGoBack ? null : styles.hidden]}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
-          disabled={!canGoBack}>
-          <Ionicons name="chevron-back" size={28} color="#FFFFFF" />
-        </Pressable>
-        <Text style={styles.topTitle}>Reels</Text>
-        <View style={styles.topRight}>
+        {!showTabBar && canGoBack ? (
           <Pressable
-            onPress={toggleMuted}
+            onPress={() => goBack('/home')}
             style={styles.topButton}
             accessibilityRole="button"
-            accessibilityLabel={muted ? 'Unmute reels' : 'Mute reels'}>
-            <Ionicons
-              name={muted ? 'volume-mute-outline' : 'volume-high-outline'}
-              size={24}
-              color="#FFFFFF"
-            />
+            accessibilityLabel="Back">
+            <Ionicons name="chevron-back" size={28} color="#FFFFFF" />
           </Pressable>
+        ) : null}
+        <Pressable
+          onPress={() => setFeedMenu(true)}
+          style={styles.feedButton}
+          accessibilityRole="button"
+          accessibilityLabel={`Choose the reels feed. Now: ${mode === 'following' ? 'Following' : 'For you'}`}>
+          <Text style={styles.topTitle}>{mode === 'following' ? 'Following' : 'For you'}</Text>
+          <Ionicons name="chevron-down" size={18} color="#FFFFFF" />
+        </Pressable>
+        <View style={styles.topRight}>
           <Pressable
             onPress={() => go('/create/reel')}
             style={styles.topButton}
             accessibilityRole="button"
             accessibilityLabel="Create a reel">
-            <Ionicons name="camera-outline" size={26} color="#FFFFFF" />
+            <Ionicons name="camera-outline" size={28} color="#FFFFFF" />
           </Pressable>
         </View>
       </View>
+
+      {/* For you / Following. A tap starts again at the first reel. */}
+      <Modal
+        visible={feedMenu}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setFeedMenu(false)}>
+        <Pressable style={styles.menuBackdrop} onPress={() => setFeedMenu(false)} />
+        <View style={[styles.menu, { top: insets.top + 52 }]}>
+          {(
+            [
+              { key: 'forYou', label: 'For you' },
+              { key: 'following', label: 'Following' },
+            ] as const
+          ).map((option) => (
+            <Pressable
+              key={option.key}
+              onPress={() => {
+                setMode(option.key);
+                setFeedMenu(false);
+                setCurrentIndex(0);
+                listRef.current?.scrollToOffset({ offset: 0, animated: false });
+              }}
+              style={styles.menuRow}
+              accessibilityRole="button"
+              accessibilityState={{ selected: mode === option.key }}>
+              <Text style={[styles.menuLabel, mode === option.key && styles.menuLabelOn]}>
+                {option.label}
+              </Text>
+              {mode === option.key ? (
+                <Ionicons name="checkmark" size={18} color="#FFFFFF" />
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+      </Modal>
 
 
       {currentReel ? (
@@ -518,6 +555,11 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               showToast('Reel archived');
             }}
             onDelete={() => deleteCurrent(currentReel)}
+            muted={muted}
+            onToggleMute={() => {
+              toggleMuted();
+              setSheet(null);
+            }}
           />
         </>
       ) : null}
@@ -560,8 +602,36 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   hidden: { opacity: 0 },
-  topTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  feedButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 44,
+    paddingHorizontal: 8,
+  },
+  topTitle: { color: '#FFFFFF', fontSize: 19, fontWeight: '700' },
   topRight: { flexDirection: 'row', alignItems: 'center' },
+  menuBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
+  menu: {
+    position: 'absolute',
+    left: 12,
+    minWidth: 190,
+    backgroundColor: '#1C1C1E',
+    borderRadius: 12,
+    paddingVertical: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#333333',
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  menuLabel: { color: '#D3D3D3', fontSize: 15, fontWeight: '600' },
+  menuLabelOn: { color: '#FFFFFF', fontWeight: '700' },
   progress: { position: 'absolute', left: 0, right: 0, zIndex: 3 },
   tabBar: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 5 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 },

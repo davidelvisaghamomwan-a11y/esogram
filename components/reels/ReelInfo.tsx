@@ -1,14 +1,17 @@
 /**
- * The caption block at the bottom left.
+ * The block at the bottom left, as on Instagram:
  *
- * Username in 14 px bold, Follow next to it, the caption on two lines with
- * "more", then the music row. It sits on the left because the eye reads left to
- * right and the thumb owns the right edge. Every word here is a link: username
- * and @mentions open a profile, #tags open the tag page, the music note opens
- * the audio page and the effect chip opens the effect page.
+ *   [photo]  username  [Follow]
+ *   caption, two lines with "more"
+ *   Followed by someone_you_know
+ *   ♪ track · artist                 📍 place
+ *
+ * The photo wears the story ring so the author is recognised from the tray.
+ * The Follow button is a white outline pill next to the name, not a badge on
+ * the rail: the right edge belongs to the actions.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Pressable,
@@ -17,10 +20,12 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { Avatar } from '@/components/Avatar';
 import { CaptionText } from '@/components/profile/CaptionText';
-import { effectById, type Reel } from '@/lib/reels';
-import { useProfileStore } from '@/store/profileStore';
+import { StoryRing } from '@/components/story/StoryRing';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import type { Reel } from '@/lib/reels';
+import { useProfileStore } from '@/store/profileStore';
 
 type Props = {
   reel: Reel;
@@ -30,7 +35,6 @@ type Props = {
   onFollow: () => void;
   onOpenProfile: () => void;
   onAudio: () => void;
-  onEffect: () => void;
   onLocation: () => void;
 };
 
@@ -41,49 +45,62 @@ export function ReelInfo({
   onFollow,
   onOpenProfile,
   onAudio,
-  onEffect,
   onLocation,
 }: Props) {
   const { width } = useWindowDimensions();
   const users = useProfileStore((state) => state.users);
+  const me = useProfileStore((state) => state.me);
+  const followingMap = useProfileStore((state) => state.following);
   const [expanded, setExpanded] = useState(false);
-  const effect = effectById(reel.effects[0]);
   const longCaption = reel.caption.length > 64;
+  const isMine = reel.username === me;
+
+  // Someone I follow who also follows the author, the way Instagram labels it.
+  const followedBy = useMemo(() => {
+    if (isMine) return null;
+    return (followingMap[me] ?? []).find(
+      (name) => name !== reel.username && (followingMap[name] ?? []).includes(reel.username)
+    );
+  }, [followingMap, me, isMine, reel.username]);
 
   return (
-    <View style={[styles.wrap, { bottom, maxWidth: width - 96 }]}>
-      <View style={styles.nameRow}>
+    <View style={[styles.wrap, { bottom, maxWidth: width - 84 }]}>
+      <View style={styles.ownerRow}>
         <Pressable
           onPress={onOpenProfile}
           accessibilityRole="button"
-          accessibilityLabel={`Open ${reel.username}`}>
-          <Text style={styles.username}>{reel.username}</Text>
+          accessibilityLabel={`Open ${reel.username}`}
+          hitSlop={4}>
+          <StoryRing size={46} thickness={2.5} gap={1.5} backgroundColor="#000000">
+            <Avatar source={reel.avatar as string} name={reel.username} size={36} />
+          </StoryRing>
         </Pressable>
+
+        <Text style={styles.username} numberOfLines={1}>
+          {reel.username}
+        </Text>
         <VerifiedBadge
           username={reel.username}
           isVerified={Boolean(users[reel.username]?.isVerified)}
           showUsername={false}
           size={14}
         />
-        <View style={styles.dot} />
-        <Pressable
-          onPress={onFollow}
-          accessibilityRole="button"
-          accessibilityLabel={following ? `Unfollow ${reel.username}` : `Follow ${reel.username}`}
-          hitSlop={8}>
-          <Text style={[styles.follow, following ? styles.following : null]}>
-            {following ? 'Following' : 'Follow'}
-          </Text>
-        </Pressable>
+
+        {!isMine ? (
+          <Pressable
+            onPress={onFollow}
+            style={styles.followPill}
+            accessibilityRole="button"
+            accessibilityLabel={following ? `Unfollow ${reel.username}` : `Follow ${reel.username}`}
+            hitSlop={6}>
+            <Text style={styles.followText}>{following ? 'Following' : 'Follow'}</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {reel.caption ? (
         expanded ? (
-          <CaptionText
-            caption={reel.caption}
-            style={styles.caption}
-            tapColor="#FFFFFF"
-          />
+          <CaptionText caption={reel.caption} style={styles.caption} tapColor="#FFFFFF" />
         ) : (
           <Pressable
             onPress={() => longCaption && setExpanded(true)}
@@ -97,36 +114,35 @@ export function ReelInfo({
         )
       ) : null}
 
+      {followedBy ? (
+        <View style={styles.followedRow}>
+          <Avatar source={users[followedBy]?.avatar} name={followedBy} size={18} />
+          <Text style={styles.followedText} numberOfLines={1}>
+            Followed by {followedBy}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.metaRow}>
         <Pressable
           onPress={onAudio}
-          style={styles.audio}
+          style={styles.audioPill}
           accessibilityRole="button"
           accessibilityLabel={`Open audio ${reel.audio.name}`}>
           <Ionicons name="musical-note" size={13} color="#FFFFFF" />
           <Marquee text={`${reel.audio.name} · ${reel.audio.artist}`} />
         </Pressable>
-      </View>
 
-      <View style={styles.chips}>
-        {effect ? (
-          <Pressable
-            onPress={onEffect}
-            style={styles.chip}
-            accessibilityRole="button"
-            accessibilityLabel={`Open the ${effect.name} effect`}>
-            <Ionicons name="sparkles" size={11} color="#FFFFFF" />
-            <Text style={styles.chipText}>{effect.name}</Text>
-          </Pressable>
-        ) : null}
         {reel.location ? (
           <Pressable
             onPress={onLocation}
-            style={styles.chip}
+            style={styles.audioPill}
             accessibilityRole="button"
             accessibilityLabel={`Open ${reel.location}`}>
-            <Ionicons name="location-sharp" size={11} color="#FFFFFF" />
-            <Text style={styles.chipText}>{reel.location}</Text>
+            <Ionicons name="location-sharp" size={12} color="#FFFFFF" />
+            <Text style={styles.locationText} numberOfLines={1}>
+              {reel.location}
+            </Text>
           </Pressable>
         ) : null}
       </View>
@@ -179,30 +195,36 @@ function Marquee({ text }: { text: string }) {
 const styles = StyleSheet.create({
   wrap: {
     position: 'absolute',
-    left: 16,
-    gap: 8,
+    left: 12,
+    gap: 6,
     zIndex: 3,
   },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  username: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  dot: { width: 3, height: 3, borderRadius: 2, backgroundColor: '#D3D3D3' },
-  follow: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
-  following: { color: '#D3D3D3', fontWeight: '600' },
-  caption: { color: '#FFFFFF', fontSize: 14, lineHeight: 19 },
+  ownerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  username: { color: '#FFFFFF', fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  followPill: {
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+  },
+  followText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  caption: { color: '#FFFFFF', fontSize: 14, lineHeight: 19, paddingLeft: 2 },
   more: { color: '#D3D3D3', fontWeight: '600' },
-  metaRow: { flexDirection: 'row', alignItems: 'center' },
-  audio: { flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1 },
-  marquee: { overflow: 'hidden', maxWidth: 220 },
-  audioText: { color: '#FFFFFF', fontSize: 14 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: {
+  followedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2 },
+  followedText: { color: '#FFFFFF', fontSize: 12, flexShrink: 1 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2, flexWrap: 'wrap' },
+  audioPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255,255,255,0.18)',
-    borderRadius: 11,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    maxWidth: 250,
   },
-  chipText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', maxWidth: 170 },
+  marquee: { overflow: 'hidden', maxWidth: 200 },
+  audioText: { color: '#FFFFFF', fontSize: 12 },
+  locationText: { color: '#FFFFFF', fontSize: 12, maxWidth: 150 },
 });
