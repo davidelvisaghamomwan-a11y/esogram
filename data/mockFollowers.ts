@@ -29,6 +29,8 @@ export type FollowUser = {
   username: string;
   name: string;
   avatarUrl: string;
+  /** A short job or tag, shown after the name: "Luna Design • Designer". */
+  description?: string;
   isVerified: boolean;
   isFollowing: boolean;
   isFollower: boolean;
@@ -194,6 +196,7 @@ export function toFollowUser(input: {
     username: user.username,
     name: user.displayName,
     avatarUrl: user.avatar,
+    description: shortDescription(user.bio),
     isVerified: Boolean(user.isVerified),
     isFollowing: iFollow,
     isFollower: followsMe,
@@ -204,6 +207,16 @@ export function toFollowUser(input: {
     lastInteractionAt: meta.lastInteractionAt,
     feedWeight: meta.feedWeight,
   };
+}
+
+/**
+ * The first line of a bio, cut short: the row shows one grey line only.
+ * An empty bio gives no description at all.
+ */
+export function shortDescription(bio: string | null | undefined): string | undefined {
+  const line = String(bio ?? '').split(/[\n.]/)[0].trim();
+  if (!line) return undefined;
+  return line.length > 40 ? `${line.slice(0, 39).trimEnd()}…` : line;
 }
 
 export function daysBetween(iso: string, now = Date.now()): number {

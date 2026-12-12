@@ -31,6 +31,8 @@ import {
   FOLLOW_CATEGORIES,
   FOLLOWERS_PAGE_SIZE,
   compactFollowCount,
+  followMetaFor,
+  shortDescription,
   followTimeAgo,
   matchesFollowCategory,
   sortFollowRows,
@@ -40,6 +42,13 @@ import {
   type FollowSort,
   type FollowUser,
 } from '@/data/mockFollowers';
+import {
+  fetchFollowersRemote,
+  fetchFollowingRemote,
+  followRemote,
+  unfollowRemote,
+  type RemoteFollowUser,
+} from '@/lib/followApi';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { followersOf, useProfileStore } from '@/store/profileStore';
@@ -114,6 +123,13 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
   const [actionRow, setActionRow] = useState<FollowUser | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [visibleCount, setVisibleCount] = useState(FOLLOWERS_PAGE_SIZE);
+  // The Worker holds the real follow graph. Device rows stay as the fallback.
+  const [serverRows, setServerRows] = useState<FollowUser[]>([]);
+  const [serverTotal, setServerTotal] = useState<number | null>(null);
+  const [nextServerPage, setNextServerPage] = useState<number | null>(null);
+  const [loadingServer, setLoadingServer] = useState(false);
+  // A follow made here for an account the device does not know yet.
+  const [followOverrides, setFollowOverrides] = useState<Record<string, boolean>>({});
   const searchRef = useRef<TextInput>(null);
   const { notice, show } = useNotice();
 
@@ -158,9 +174,64 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
     username,
   ]);
 
+  // Server rows first, then every device row the page does not include.
+  const allRows = useMemo(() => {
+    const merged = serverRows.length
+      ? (() => {
+          const seen = new Set(serverRows.map((row) => row.username));
+          return [...serverRows, ...baseRows.filter((row) => !seen.has(row.username))];
+        })()
+      : baseRows;
+    return merged.map((row) =>
+      row.username in followOverrides ? { ...row, isFollowing: followOverrides[row.username] } : row
+    );
+  }, [baseRows, followOverrides, serverRows]);
+
+  const loadServerPage = useCallback(
+    async (page: number) => {
+      setLoadingServer(true);
+      const answer =
+        mode === 'followers'
+          ? await fetchFollowersRemote(username, page)
+          : await fetchFollowingRemote(username, page);
+      setLoadingServer(false);
+      if (!answer) return;
+      const profile = useProfileStore.getState();
+      const mapped = (answer.users ?? []).map((row) =>
+        rowFromServer(
+          row,
+          profile.me,
+          profile.following,
+          usePrivateStore.getState().requested,
+          useSettingsStore.getState().closeFriends
+        )
+      );
+      setServerRows((current) =>
+        page === 1
+          ? mapped
+          : [
+              ...current,
+              ...mapped.filter((row) => !current.some((item) => item.username === row.username)),
+            ]
+      );
+      if (typeof answer.total === 'number') setServerTotal(answer.total);
+      setNextServerPage(answer.next_page ?? answer.nextPage ?? null);
+    },
+    [mode, username]
+  );
+
+  // A new profile or a switch between Followers and Following starts again.
+  useEffect(() => {
+    setServerRows([]);
+    setServerTotal(null);
+    setNextServerPage(null);
+    setFollowOverrides({});
+    void loadServerPage(1);
+  }, [loadServerPage]);
+
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const filtered = baseRows.filter((row) => {
+    const filtered = allRows.filter((row) => {
       if (
         needle &&
         !row.username.toLowerCase().includes(needle) &&
@@ -173,10 +244,26 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
       }
       return true;
     });
-    return sortFollowRows(filtered, sort);
-  }, [baseRows, category, isMe, mode, query, sort]);
+    // Order: the people this viewer already follows first, then the newest
+    // follow. "Recent" drops the first group and keeps only the newest follow.
+    const sorted = sortFollowRows(filtered, sort === 'top' ? 'recent' : sort);
+    if (sort !== 'top') return sorted;
+    const priority = (row: FollowUser) =>
+      mode === 'following'
+        ? row.isFollowing
+          ? 0
+          : 1
+        : row.isFollower || row.isFollowing
+          ? 0
+          : 1;
+    return sorted
+      .map((row, index) => ({ row, index }))
+      .sort((a, b) => priority(a.row) - priority(b.row) || a.index - b.index)
+      .map((item) => item.row);
+  }, [allRows, category, isMe, mode, query, sort]);
 
-  const visibleRows = rows.slice(0, visibleCount);
+  // The server pages the list itself; the device fallback grows on scroll.
+  const visibleRows = serverRows.length ? rows : rows.slice(0, visibleCount);
 
   useEffect(() => {
     setVisibleCount(FOLLOWERS_PAGE_SIZE);
@@ -198,6 +285,8 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
   const removeWithAnimation = (row: FollowUser) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     removeFollower(row.username);
+    setServerRows((current) => current.filter((item) => item.username !== row.username));
+    setServerTotal((current) => (current === null ? current : Math.max(0, current - 1)));
     show(`Removed @${row.username}`);
   };
 
@@ -214,7 +303,13 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
 
   const doUnfollow = (row: FollowUser) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    unfollowUser(row.username);
+    // A row from the Worker may be unknown to the device graph: ask the server.
+    if ((following[me] ?? []).includes(row.username)) {
+      unfollowUser(row.username);
+    } else {
+      void unfollowRemote(row.username);
+    }
+    setFollowOverrides((current) => ({ ...current, [row.username]: false }));
     show(`Unfollowed @${row.username}`);
   };
 
@@ -251,8 +346,9 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
       confirmRemove(row);
       return;
     }
+    // Own Following list: one tap unfollows. The other person is not told.
     if (isMe && mode === 'following') {
-      confirmUnfollow(row);
+      doUnfollow(row);
       return;
     }
     if (row.isRequested) {
@@ -271,6 +367,22 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
     }
     if (row.isFollowing) {
       setActionRow(row);
+      return;
+    }
+    // Server-only accounts follow through the Worker, then the row updates.
+    if (!users[row.username]) {
+      void followRemote(row.username).then((outcome) => {
+        if (!outcome) {
+          show('Could not follow. Check your connection.');
+          return;
+        }
+        if (outcome.requested) {
+          show(`Follow request sent to @${row.username}`);
+          return;
+        }
+        setFollowOverrides((current) => ({ ...current, [row.username]: true }));
+        show(`Following @${row.username}`);
+      });
       return;
     }
     const result = followUser(row.username);
@@ -366,7 +478,15 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <ScreenHeader
         title={title}
-        subtitle={searchOnly ? undefined : `${compactFollowCount(baseRows.length)} ${label}`}
+        subtitle={
+          searchOnly
+            ? undefined
+            : (() => {
+                const total = serverTotal ?? allRows.length;
+                // "1 follower", not "1 followers".
+                return `${compactFollowCount(total)} ${label === 'followers' && total === 1 ? 'follower' : label}`;
+              })()
+        }
         onBack={() => goBack(`/profile/${encode(username)}`)}
         right={
           <Pressable
@@ -450,6 +570,10 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
           />
         }
         onEndReached={() => {
+          if (nextServerPage !== null) {
+            if (!loadingServer) void loadServerPage(nextServerPage);
+            return;
+          }
           if (visibleCount < rows.length) {
             setVisibleCount((count) => count + FOLLOWERS_PAGE_SIZE);
           }
@@ -607,13 +731,19 @@ function FollowRow({
 }) {
   const theme = useTheme();
   const preferences = useFollowStore((state) => state.preferences);
+  const followedAgo = followTimeAgo(row.followedAt);
   const subtitle = isMe
     ? 'You'
     : leastInteracted
       ? `Least interacted · ${followTimeAgo(row.lastInteractionAt)} ago`
       : row.isFollower && preferences.showFollowsYou
         ? 'Follows you'
-        : row.mutualFollowers || (row.isFollowing ? `Followed ${followTimeAgo(row.followedAt)} ago` : '');
+        : row.mutualFollowers ||
+          (row.isFollowing
+            ? followedAgo === 'now'
+              ? 'Followed just now'
+              : `Followed ${followedAgo} ago`
+            : '');
 
   const right = isMe ? (
     <Text style={[styles.you, { color: theme.textMuted }]}>You</Text>
@@ -624,7 +754,8 @@ function FollowRow({
       accessibilityLabel={`Remove ${row.username}`}
       style={({ pressed }) => [
         styles.secondaryButton,
-        { backgroundColor: theme.skeleton, borderColor: theme.border, opacity: pressed ? 0.7 : 1 },
+        // White with a grey edge, as the reference shows.
+        { backgroundColor: theme.background, borderColor: theme.border, opacity: pressed ? 0.7 : 1 },
       ]}>
       <Text style={[styles.secondaryText, { color: theme.text }]}>Remove</Text>
     </Pressable>
@@ -678,7 +809,7 @@ function FollowRow({
             {row.isCloseFriend ? <CloseFriendStar /> : null}
           </View>
           <Text style={[styles.name, { color: theme.textMuted }]} numberOfLines={1}>
-            {row.name}
+            {row.description ? `${row.name} • ${row.description}` : row.name}
           </Text>
           {subtitle ? (
             <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
@@ -734,6 +865,35 @@ function FollowRow({
 /* -------------------------------------------------------------------------- */
 /* Empty, gate and suggestions                                                */
 /* -------------------------------------------------------------------------- */
+
+/** One Worker row in the shape the list draws. */
+function rowFromServer(
+  row: RemoteFollowUser,
+  me: string,
+  following: Record<string, string[]>,
+  requested: string[],
+  closeFriends: string[]
+): FollowUser {
+  const meta = followMetaFor(row.username);
+  const iFollow = Boolean(row.is_following) || (following[me] ?? []).includes(row.username);
+  const followsMe = Boolean(row.is_follower) || (following[row.username] ?? []).includes(me);
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.name || row.username,
+    avatarUrl: row.avatar_url ?? '',
+    description: shortDescription(row.bio),
+    isVerified: Boolean(row.is_verified),
+    isFollowing: iFollow,
+    isFollower: followsMe,
+    isRequested: requested.includes(row.username),
+    isCloseFriend: closeFriends.includes(row.username) || meta.closeFriend,
+    followedAt: row.followed_at || meta.followedAt,
+    mutualFollowers: followsMe ? 'Follows you' : meta.mutualFollowers,
+    lastInteractionAt: meta.lastInteractionAt,
+    feedWeight: meta.feedWeight,
+  };
+}
 
 function FollowEmpty({
   query,

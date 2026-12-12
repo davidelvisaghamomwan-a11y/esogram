@@ -18,9 +18,27 @@
 import { ApiError, apiRequest, isApiConfigured } from '@/lib/api';
 import { FOLLOW_ENDPOINTS, type FollowMeta } from '@/data/mockFollowers';
 
+/** One row of GET /users/:username/followers (or /following). */
+export type RemoteFollowUser = {
+  id: string;
+  username: string;
+  name: string;
+  avatar_url: string | null;
+  bio?: string | null;
+  is_verified: number | boolean;
+  is_private?: number | boolean;
+  is_following: boolean;
+  is_follower: boolean;
+  followed_at: string;
+};
+
 export type FollowListPage = {
-  users: unknown[];
-  nextPage: number | null;
+  users: RemoteFollowUser[];
+  /** Every follower, not only this page. */
+  total?: number;
+  next_page?: number | null;
+  /** Older spelling of next_page. */
+  nextPage?: number | null;
 };
 
 function isOfflineFailure(error: unknown): boolean {

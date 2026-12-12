@@ -42,6 +42,7 @@ export type FeedUser = {
   id: string;
   username: string;
   avatar: MediaSource;
+  isVerified?: boolean;
 };
 
 export type FeedComment = {
