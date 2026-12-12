@@ -126,16 +126,22 @@ export function ListRow({
   onPress,
   right,
   icon,
+  iconColor,
   destructive,
   accessibilityLabel,
+  chevron = true,
 }: {
   title: string;
   subtitle?: string;
   onPress?: () => void;
   right?: ReactNode;
   icon?: keyof typeof Ionicons.glyphMap;
+  /** Overrides the icon colour, e.g. the gold Close Friend star. */
+  iconColor?: string;
   destructive?: boolean;
   accessibilityLabel?: string;
+  /** A short menu row keeps its text alone, with no "›" at the end. */
+  chevron?: boolean;
 }) {
   const theme = useTheme();
   const color = destructive ? theme.danger : theme.text;
@@ -149,7 +155,9 @@ export function ListRow({
         styles.row,
         { borderBottomColor: theme.border, backgroundColor: pressed ? theme.surface : 'transparent' },
       ]}>
-      {icon ? <Ionicons name={icon} size={22} color={color} style={styles.rowIcon} /> : null}
+      {icon ? (
+        <Ionicons name={icon} size={22} color={iconColor ?? color} style={styles.rowIcon} />
+      ) : null}
       <View style={styles.rowBody}>
         <Text style={[styles.rowTitle, { color }]} numberOfLines={1}>
           {title}
@@ -160,7 +168,10 @@ export function ListRow({
           </Text>
         ) : null}
       </View>
-      {right ?? (onPress ? <Ionicons name="chevron-forward" size={18} color={theme.textMuted} /> : null)}
+      {right ??
+        (onPress && chevron ? (
+          <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+        ) : null)}
     </Pressable>
   );
 }

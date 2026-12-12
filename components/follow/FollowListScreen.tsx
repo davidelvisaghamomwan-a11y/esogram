@@ -74,6 +74,8 @@ import {
   FollowStateButton,
   FollowTabs,
 } from './ui';
+import { useCloseFriendsStore } from '@/store/closeFriendsStore';
+import { FollowManageSheet } from './FollowManageSheet';
 import { go, goBack, goReplace } from '@/utils/navigation';
 
 type Props = {
@@ -121,6 +123,9 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
   });
   const [sort, setSort] = useState<FollowSort>('top');
   const [actionRow, setActionRow] = useState<FollowUser | null>(null);
+  // The small menu behind the Follow button: Following or Requested.
+  const [manageRow, setManageRow] = useState<FollowUser | null>(null);
+  const mutedRows = useBlockMuteStore((state) => state.muted);
   const [refreshing, setRefreshing] = useState(false);
   const [visibleCount, setVisibleCount] = useState(FOLLOWERS_PAGE_SIZE);
   // The Worker holds the real follow graph. Device rows stay as the fallback.
@@ -351,22 +356,9 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
       doUnfollow(row);
       return;
     }
-    if (row.isRequested) {
-      Alert.alert(`Cancel the request to @${row.username}?`, 'They will not be told.', [
-        { text: 'Keep', style: 'cancel' },
-        {
-          text: 'Cancel request',
-          style: 'destructive',
-          onPress: () => {
-            void cancelRequest(row.username);
-            show('Follow request cancelled');
-          },
-        },
-      ]);
-      return;
-    }
-    if (row.isFollowing) {
-      setActionRow(row);
+    // "Requested" opens Cancel Request; "Following" opens the small menu.
+    if (row.isRequested || row.isFollowing) {
+      setManageRow(row);
       return;
     }
     // Server-only accounts follow through the Worker, then the row updates.
@@ -388,6 +380,29 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
     const result = followUser(row.username);
     if (result === 'requested') show(`Follow request sent to @${row.username}`);
     if (result === 'following') show(`Following @${row.username}`);
+  };
+
+  const toggleMute = (row: FollowUser) => {
+    const mute = useBlockMuteStore.getState();
+    if (mute.isMuted(row.username)) {
+      mute.unmuteUser(row.username);
+      show(`Unmuted @${row.username}`);
+    } else {
+      mute.muteUser(row.username);
+      show(`Muted @${row.username}`);
+    }
+  };
+
+  const toggleCloseFriend = async (row: FollowUser) => {
+    const friends = useCloseFriendsStore.getState();
+    if (useSettingsStore.getState().closeFriends.includes(row.username)) {
+      const removed = await friends.removeCloseFriend(row.username);
+      if (removed) show(`Removed @${row.username} from Close Friends`);
+      return;
+    }
+    const result = await friends.addCloseFriend(row.username);
+    if (result === 'added') show(`Added @${row.username} to Close Friends`);
+    if (result === 'not_following') show('Follow this account first.');
   };
 
   const onSearch = () => {
@@ -613,6 +628,33 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
         )}
       />
 
+      <FollowManageSheet
+        row={manageRow}
+        visible={Boolean(manageRow)}
+        muted={Boolean(manageRow && mutedRows.some((item) => item.username === manageRow.username))}
+        closeFriend={Boolean(manageRow && closeFriends.includes(manageRow.username))}
+        onClose={() => setManageRow(null)}
+        onUnfollow={() => {
+          if (manageRow) doUnfollow(manageRow);
+          setManageRow(null);
+        }}
+        onToggleMute={() => {
+          if (manageRow) toggleMute(manageRow);
+          setManageRow(null);
+        }}
+        onToggleCloseFriend={() => {
+          if (manageRow) void toggleCloseFriend(manageRow);
+          setManageRow(null);
+        }}
+        onCancelRequest={() => {
+          if (manageRow) {
+            void cancelRequest(manageRow.username);
+            show('Follow request cancelled');
+          }
+          setManageRow(null);
+        }}
+      />
+
       <Sheet
         visible={Boolean(actionRow)}
         onClose={() => setActionRow(null)}
@@ -764,13 +806,17 @@ function FollowRow({
       state="following"
       onPress={onAction}
       label={leastInteracted ? 'Unfollow' : undefined}
-      accessibilityLabel={`Unfollow ${row.username}`}
+      chevron={!leastInteracted}
+      accessibilityLabel={
+        leastInteracted ? `Unfollow ${row.username}` : `Following ${row.username}, manage`
+      }
       compact
     />
   ) : (
     <FollowStateButton
       state={row.isRequested ? 'requested' : row.isFollowing ? 'following' : 'follow'}
       onPress={onAction}
+      chevron={row.isFollowing && !row.isRequested}
       accessibilityLabel={
         row.isRequested
           ? `Requested ${row.username}, manage request`
