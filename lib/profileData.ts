@@ -63,6 +63,7 @@ export type ProfileReel = {
   username: string;
   image: string;
   caption: string;
+  isVerified?: boolean;
   audioId: string;
   audioName: string;
   likes: number;
