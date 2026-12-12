@@ -114,7 +114,15 @@ export type ProfileState = {
   renameHighlight: (id: string, title: string) => void;
   deleteHighlight: (id: string) => void;
   /** POST /archive — the post leaves the profile and waits in the Archive. */
-  archivePost: (postId: string) => void;
+  /**
+   * Moves a post into the archive. A Worker post is not in `posts`, so the
+   * caller passes its picture and caption; without them the row would vanish
+   * and the archive would stay empty.
+   */
+  archivePost: (
+    postId: string,
+    details?: { image?: string; caption?: string; username?: string }
+  ) => void;
   restoreArchivePost: (id: string) => void;
   deleteArchivePost: (id: string) => void;
   /**
@@ -564,23 +572,27 @@ export const useProfileStore = create<ProfileState>()(
         set((state) => ({ highlights: state.highlights.filter((highlight) => highlight.id !== id) })),
 
       /** POST /archive */
-      archivePost: (postId) =>
+      archivePost: (postId, details) =>
         set((state) => {
           const post = state.posts.find((item) => item.id === postId);
-          if (!post) return {};
+          const image = post?.image ?? details?.image ?? '';
+          // No row on this device and no picture from the caller: there is
+          // nothing the archive grid could draw, so leave the state alone.
+          if (!post && !image) return {};
+          const entry = {
+            id: postId,
+            username: post?.username ?? details?.username ?? state.me,
+            image,
+            caption: post?.caption ?? details?.caption ?? '',
+            archivedAt: new Date().toISOString(),
+          };
           return {
             posts: state.posts.filter((item) => item.id !== postId),
             savedPostIds: state.savedPostIds.filter((id) => id !== postId),
-            archivePosts: [
-              {
-                id: post.id,
-                username: post.username,
-                image: post.image,
-                caption: post.caption,
-                archivedAt: new Date().toISOString(),
-              },
-              ...state.archivePosts,
-            ],
+            // One row per post: a second archive never makes a duplicate.
+            archivePosts: state.archivePosts.some((item) => item.id === postId)
+              ? state.archivePosts.map((item) => (item.id === postId ? entry : item))
+              : [entry, ...state.archivePosts],
           };
         }),
 

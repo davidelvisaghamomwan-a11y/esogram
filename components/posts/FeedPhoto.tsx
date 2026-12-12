@@ -3,6 +3,8 @@
  *
  * - expo-image keeps the file in the memory/disk cache, so a scroll back is
  *   instant.
+ * - A 320 px thumbnail (from the Smart Media Engine) draws first, so the box is
+ *   filled at once while the full picture downloads.
  * - A grey shimmer sits behind the photo until the first frame is ready, then
  *   the photo fades in (`transition`).
  * - A failed file shows a grey placeholder and Retry. Retry remounts the image,
@@ -24,12 +26,15 @@ function sourceOf(media: MediaSource) {
 
 export function FeedPhoto({
   source,
+  placeholder,
   altText,
   style,
   accessibilityLabel,
   onLoad,
 }: {
   source: MediaSource;
+  /** Small copy drawn while `source` loads. */
+  placeholder?: MediaSource;
   altText?: string;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
@@ -61,6 +66,8 @@ export function FeedPhoto({
       <Image
         key={`photo-${attempt}`}
         source={sourceOf(source)}
+        placeholder={placeholder ? sourceOf(placeholder) : undefined}
+        placeholderContentFit="cover"
         style={StyleSheet.absoluteFill}
         contentFit="cover"
         cachePolicy="memory-disk"

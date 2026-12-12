@@ -15,7 +15,9 @@ import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { ApiError, deletePost } from '@/lib/api';
 import type { ArchivePost } from '@/lib/profileData';
+import { toImageSource } from '@/lib/feed';
 import { Empty, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
+import { restorePostEverywhere } from '@/lib/postRemoval';
 import { go } from '@/utils/navigation';
 
 type TabKey = 'posts' | 'stories';
@@ -27,7 +29,6 @@ export default function ArchiveScreen() {
   const me = useProfileStore((state) => state.me);
   const archivePosts = useProfileStore((state) => state.archivePosts);
   const archiveStories = useProfileStore((state) => state.archiveStories);
-  const restoreArchivePost = useProfileStore((state) => state.restoreArchivePost);
   const deleteArchivePost = useProfileStore((state) => state.deleteArchivePost);
   const { notice, show } = useNotice();
   const [tab, setTab] = useState<TabKey>('posts');
@@ -46,7 +47,8 @@ export default function ArchiveScreen() {
   const tile = Math.floor((width - 2) / 3);
 
   const restore = (post: ArchivePost) => {
-    restoreArchivePost(post.id);
+    // Restore also clears the "keep out of the feed" mark that archiving set.
+    restorePostEverywhere(post.id);
     setSelected(null);
     show('Post restored to profile');
   };
@@ -122,7 +124,7 @@ export default function ArchiveScreen() {
                     style={{ width: tile, height: tile, padding: 1 }}
                     accessibilityRole="button"
                     accessibilityLabel="Archived post options">
-                    <Image source={{ uri: post.image }} style={styles.tile} />
+                    <Image source={toImageSource(post.image)} style={styles.tile} />
                   </Pressable>
                 ))}
               </View>
@@ -138,7 +140,7 @@ export default function ArchiveScreen() {
                   style={{ width: tile, height: tile, padding: 1 }}
                   accessibilityRole="button"
                   accessibilityLabel="Open archived story">
-                  <Image source={{ uri: story.image }} style={styles.tile} />
+                  <Image source={toImageSource(story.image)} style={styles.tile} />
                 </Pressable>
               ))}
             </View>
@@ -163,7 +165,7 @@ export default function ArchiveScreen() {
           onPress={() => {
             if (!selected) return;
             // View: restore, then open the post so the detail screen has a row.
-            restoreArchivePost(selected.id);
+            restorePostEverywhere(selected.id);
             const id = selected.id;
             setSelected(null);
             go(`/post/${id}`);

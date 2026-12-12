@@ -72,7 +72,7 @@ export function PostCarousel({
           onPageChange(safe);
         }}>
         {media.map((item, index) => {
-          const ratio = mediaAspectRatio(item.type, item.width, item.height);
+          const ratio = mediaAspectRatio(item.width, item.height);
           const slideHeight = Math.round(width / ratio);
           return (
             <View key={item.id} style={{ width, height }}>

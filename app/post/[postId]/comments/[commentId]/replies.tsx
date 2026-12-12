@@ -13,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { commentTimeAgo, formatCount } from '@/lib/mockComments';
 import { commentById, repliesFor, useCommentStore } from '@/store/commentStore';
@@ -42,9 +42,11 @@ export default function CommentRepliesScreen() {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const { notice, show } = useNotice();
-  // Android does not shrink the window for the keyboard, so the field needs
-  // this padding or the keys cover it.
+  // The app draws edge to edge: the window never shrinks for the keyboard, so
+  // the field pads itself with the keyboard height, or with the navigation bar
+  // height when the keys are closed.
   const keyboard = useKeyboardHeight();
+  const insets = useSafeAreaInsets();
 
   const [draft, setDraft] = useState('');
   const parent = commentById(comments, commentId);
@@ -178,7 +180,7 @@ export default function CommentRepliesScreen() {
         )}
       />
 
-      <View style={{ paddingBottom: keyboard }}>
+      <View style={{ paddingBottom: Math.max(keyboard, insets.bottom) }}>
         <CommentComposer
           draft={draft}
           onChange={setDraft}

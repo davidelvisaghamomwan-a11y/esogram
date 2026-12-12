@@ -4,8 +4,6 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -19,6 +17,7 @@ import { useLayout } from '@/lib/layout';
 import { createComment, fetchComments, fetchSessionUser } from '@/lib/api';
 import { Avatar } from '@/components/Avatar';
 import { daysSince } from '@/lib/feed';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 
 function ageLabel(comment) {
   const days = daysSince(comment.createdAt);
@@ -31,6 +30,9 @@ export default function CommentsScreen() {
   const { t } = useLanguage();
   const theme = useTheme();
   const { contentMax, safeBottom } = useLayout();
+  // Edge-to-edge: the keyboard does not shrink the window, so the composer
+  // makes room for it by itself.
+  const keyboard = useKeyboardHeight();
   const postId = typeof params.postId === 'string' ? params.postId : '';
 
   const [comments, setComments] = useState([]);
@@ -79,9 +81,7 @@ export default function CommentsScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.screen}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <View style={styles.screen}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <Pressable
             onPress={() => router.back()}
@@ -137,8 +137,8 @@ export default function CommentsScreen() {
             {
               borderTopColor: theme.border,
               backgroundColor: theme.background,
-              // Keep the input above the home indicator and the keyboard.
-              paddingBottom: Math.max(safeBottom, 10),
+              // Keep the input above the keyboard, or above the home bar.
+              paddingBottom: keyboard > 0 ? keyboard : Math.max(safeBottom, 10),
               maxWidth: contentMax,
               alignSelf: 'center',
               width: '100%',
@@ -168,7 +168,7 @@ export default function CommentsScreen() {
             </Text>
           </Pressable>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }

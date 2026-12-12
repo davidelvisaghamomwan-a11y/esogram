@@ -9,7 +9,8 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint",
-    "link-account": "node scripts/link-account.mjs"
+    "link-account": "node scripts/link-account.mjs",
+    "test:media": "node scripts/media-plan.test.mts"
   },
   "dependencies": {
     "@config-plugins/react-native-webrtc": "13.0.0",
@@ -30,6 +31,7 @@
     "expo-constants": "~18.0.14",
     "expo-crypto": "~15.0.8",
     "expo-device": "~8.0.10",
+    "expo-file-system": "~19.0.24",
     "expo-font": "~14.0.12",
     "expo-haptics": "~15.0.8",
     "expo-image": "~3.0.11",
@@ -55,6 +57,7 @@
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",
+    "react-native-compressor": "^2.0.6",
     "react-native-gesture-handler": "~2.28.0",
     "react-native-google-mobile-ads": "^16.3.3",
     "react-native-maps": "1.20.1",

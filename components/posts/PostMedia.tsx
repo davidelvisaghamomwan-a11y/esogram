@@ -13,8 +13,8 @@
 import { useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { useRouter } from 'expo-router';
 import { toImageSource, type FeedPost } from '@/lib/feed';
+import { openPostEditor } from '@/lib/postEdit';
 import { mediaAspectRatio, useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
@@ -40,7 +40,6 @@ type Props = {
 export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Props) {
   const { mediaWidth } = useLayout();
   const theme = useTheme();
-  const router = useRouter();
   // The AI scan can mark a post sensitive. It stays in the feed, but a cover
   // hides the photo or video until this viewer taps it.
   const [revealed, setRevealed] = useState(false);
@@ -54,7 +53,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
 
   const single = post.media[0];
   const isCarousel = post.media.length > 1;
-  const ratio = mediaAspectRatio(single.type, single.width, single.height);
+  const ratio = mediaAspectRatio(single.width, single.height);
   const height = Math.round(mediaWidth / ratio);
   const hasTags = savedTags.length > 0 || Boolean(post.taggedUsers?.length);
   const altText = (isCarousel ? post.media[page] : single)?.altText;
@@ -139,7 +138,8 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
               ? 'Photo. Tap to show tagged people, double tap to like, long press for alt text'
               : 'Photo. Double tap to like, long press for alt text'
           }>
-          <FeedPhoto source={single.url} altText={single.altText} />
+          {/* The thumbnail fills the box while the full picture downloads. */}
+          <FeedPhoto source={single.url} placeholder={single.thumbnail} altText={single.altText} />
         </Pressable>
       )}
 
@@ -172,7 +172,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
         onClose={() => setAltOpen(false)}
         onEdit={() => {
           setAltOpen(false);
-          router.push(`/create/edit?postId=${post.id}` as never);
+          openPostEditor(post);
         }}
       />
     </View>

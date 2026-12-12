@@ -56,8 +56,29 @@ CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   image_key TEXT NOT NULL,
+  -- The video poster frame, or nothing for a photo.
   poster_key TEXT,
+  -- Smart Media Engine: the 320 px thumbnail and the 1080 px feed preview, and
+  -- the original file when Original Quality was chosen (otherwise NULL, because
+  -- the original is not kept). Every key is unique to one upload.
+  thumb_key TEXT,
+  preview_key TEXT,
+  original_key TEXT,
   media_type TEXT NOT NULL DEFAULT 'image',
+  -- What the device measured and what it did to the file.
+  mime_type TEXT,
+  original_bytes INTEGER,
+  optimized_bytes INTEGER,
+  original_width INTEGER,
+  original_height INTEGER,
+  optimized_width INTEGER,
+  optimized_height INTEGER,
+  duration_ms INTEGER,
+  frame_rate REAL,
+  compression_format TEXT,
+  quality TEXT,
+  -- 'ready' once R2 holds the object; the row is only inserted after that check.
+  upload_status TEXT NOT NULL DEFAULT 'ready',
   caption TEXT,
   tags TEXT,
   audio_track_id TEXT,

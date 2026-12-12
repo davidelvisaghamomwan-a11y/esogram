@@ -255,7 +255,7 @@ export default function PostDetailScreen() {
       {
         text: 'Archive',
         onPress: () => {
-          archivePostEverywhere(post.id);
+          archivePostEverywhere(post);
           show('Post moved to your archive');
           goBack('/profile');
         },

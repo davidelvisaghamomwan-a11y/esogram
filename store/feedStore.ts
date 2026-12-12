@@ -51,6 +51,9 @@ export type FeedState = {
   savedIds: string[];
   /** postId -> its comments, oldest first. */
   comments: Record<string, FeedComment[]>;
+  /** postId -> caption edited on this device, so a screen that keeps its own
+   *  list of posts still shows the new words after an edit. */
+  captions: Record<string, string>;
   /** commentId -> true when the signed-in user likes that comment. */
   commentLikes: Record<string, boolean>;
   status: 'idle' | 'loading' | 'ready';
@@ -69,7 +72,11 @@ export type FeedState = {
   toggleSave: (postId: string) => void;
   addComment: (postId: string, text: string) => void;
   toggleCommentLike: (commentId: string) => void;
+  /** Write a new caption into the device copy of a post. */
+  updateCaption: (postId: string, caption: string) => void;
   hidePost: (postId: string) => void;
+  /** Clear the mark that kept a post out of the feed, after a restore. */
+  unhide: (postId: string) => void;
   removePost: (postId: string) => void;
   /** Show a post the user just made at the top of the feed at once. */
   prependPost: (post: FeedPost) => void;
@@ -193,6 +200,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   savedIds: [],
   comments: {},
   commentLikes: {},
+  captions: {},
   status: 'idle',
   refreshing: false,
   loadingMore: false,
@@ -369,6 +377,14 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     }));
   },
 
+  updateCaption: (postId, caption) =>
+    set((state) => ({
+      captions: { ...state.captions, [postId]: caption },
+      posts: state.posts.map((post) =>
+        post.id === postId ? { ...post, caption } : post
+      ),
+    })),
+
   hidePost: (postId) =>
     set((state) => ({
       hiddenIds: state.hiddenIds.includes(postId)
@@ -383,6 +399,11 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       posts: state.posts.filter((post) => post.id !== postId),
       hiddenIds: [...state.hiddenIds, postId],
       toast: { id: Date.now(), text: 'Post deleted.' },
+    })),
+
+  unhide: (postId) =>
+    set((state) => ({
+      hiddenIds: state.hiddenIds.filter((id) => id !== postId),
     })),
 
   showToast: (text, savedPostId) =>

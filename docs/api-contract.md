@@ -47,6 +47,12 @@ users        (id TEXT PK, firebase_uid TEXT UNIQUE, username TEXT UNIQUE, email 
               display_name TEXT, bio TEXT, website TEXT, avatar_key TEXT, created_at TEXT)
 follows      (follower_id TEXT, following_id TEXT, created_at TEXT, PRIMARY KEY (follower_id, following_id))
 posts        (id TEXT PK, user_id TEXT, image_key TEXT, poster_key TEXT, media_type TEXT,
+              thumb_key TEXT, preview_key TEXT, original_key TEXT,
+              mime_type TEXT, original_bytes INTEGER, optimized_bytes INTEGER,
+              original_width INTEGER, original_height INTEGER,
+              optimized_width INTEGER, optimized_height INTEGER,
+              duration_ms INTEGER, frame_rate REAL, compression_format TEXT,
+              quality TEXT, upload_status TEXT NOT NULL DEFAULT 'ready',
               caption TEXT, tags TEXT, created_at TEXT, deleted_at TEXT)
 likes        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
 saves        (post_id TEXT, user_id TEXT, created_at TEXT, PRIMARY KEY (post_id, user_id))
@@ -73,9 +79,19 @@ messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key T
 | POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
 
 `PostRow`: `id, user_id, username, avatar_key, image_key, poster_key, poster_url,
-media_type, caption, tags, created_at, like_count, liked_by_me, saved_by_me, comments[]`.
+thumb_key, thumb_url, preview_key, preview_url, media_type, caption, tags, created_at,
+like_count, liked_by_me, saved_by_me, media, comments[]`.
 For a video post `image_key` is the video and `poster_key` is its still frame; the
 feed shows `poster_url` until the player has its first frame.
+
+`thumb_key` / `thumb_url` is the 320 px copy and `preview_key` / `preview_url` the
+1080 px copy made by the Smart Media Engine (`lib/media/`). A photo draws its
+thumbnail while the full file downloads. Both are NULL on older rows.
+
+`media` carries what the device measured: `mime_type, original_bytes,
+optimized_bytes, original_width, original_height, optimized_width,
+optimized_height, duration_ms, frame_rate, compression_format, quality,
+upload_status`. All of it is NULL on rows made before the engine.
 `StoryRow`: `id, user_id, username, avatar_key, created_at, expires_at, seen, is_mine`.
 
 ### Profile (built — `lib/api.ts`)
@@ -211,9 +227,10 @@ lock is drawn from `GET /users/:username`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`) |
-| POST | `/api/posts` | body `{ image_key, poster_key, media_type, caption, tags }` → `PostRow`. A `video` post must also send `poster_key` (400 `missing_poster`). Limits: video 60 MB, image 8 MB. |
-| DELETE | `/api/posts/:id` | author only (403 `forbidden` for anyone else). Hides the post, deletes its photo/video and poster objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
+| POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`). Accepted types include `image/heic` and `image/heif`, which arrive only when a device cannot convert them to WebP. |
+| POST | `/api/posts` | body `{ image_key, poster_key, thumb_key, preview_key, media_metadata, media_type, caption, tags }` → `PostRow`. `thumb_key` and `preview_key` are optional; when sent they must live under `post/<user id>/` in R2 (400 `invalid_thumb` / `invalid_preview`). `media_metadata` is `{ quality, format, optimized_mime_type, original_bytes, optimized_bytes, original_width, original_height, optimized_width, optimized_height, duration_ms, frame_rate }`; every field is clamped, never trusted. A `video` post may send `poster_key`. Limits: video 60 MB, image 8 MB. |
+| PATCH | `/api/posts/:id` | body `{ caption }` → the post with its new words. Author only (403 `forbidden` for anyone else). The hashtag list is rebuilt from the caption, as on `POST /api/posts`. Media never changes. |
+| DELETE | `/api/posts/:id` | author only (403 `forbidden` for anyone else). Hides the post, deletes its photo/video, poster, 320 px thumbnail, 1080 px preview and retained original objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. A key that another live post still uses is left in place. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
 | DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.

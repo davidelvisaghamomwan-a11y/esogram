@@ -51,7 +51,9 @@ export const UPLOAD_LIMITS = {
   imageBytes: 8 * 1024 * 1024,
   videoBytes: 60 * 1024 * 1024,
   videoMs: 60_000,
-  imageTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+  // HEIC is the iPhone camera format. The Smart Media Engine converts it to
+  // WebP before upload; a device that cannot is allowed to send it as it is.
+  imageTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'],
   videoTypes: ['video/mp4', 'video/quicktime', 'video/webm'],
 } as const;
 
@@ -60,6 +62,8 @@ const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
   'image/webp': 'webp',
   'image/gif': 'gif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
   'video/mp4': 'mp4',
   'video/quicktime': 'mov',
   'video/webm': 'webm',
@@ -74,6 +78,8 @@ function inferMimeType(kind: MediaKind, fileName: string, reported: string | nul
   if (ext === 'png') return 'image/png';
   if (ext === 'webp') return 'image/webp';
   if (ext === 'gif') return 'image/gif';
+  if (ext === 'heic') return 'image/heic';
+  if (ext === 'heif') return 'image/heif';
   return kind === 'video' ? 'video/mp4' : 'image/jpeg';
 }
 
@@ -208,25 +214,87 @@ async function createWebPoster(media: PickedMedia): Promise<PickedMedia | null> 
   }
 }
 
+/** Progress and cancellation for a big upload. */
+export type UploadOptions = {
+  /** Called with 0–1 as the bytes leave the device. */
+  onProgress?: (fraction: number) => void;
+  /** Aborting stops the request; the error message is `cancelled`. */
+  signal?: AbortSignal;
+};
+
 /**
  * Sends the file to R2 through the Worker and returns its key.
  *
  * While no Worker is configured the file never leaves the device: the result
  * keeps the local URI and is flagged `mocked` so the UI can say so.
  */
-export async function uploadMedia(media: PickedMedia): Promise<UploadResult> {
-  return uploadMediaAs(media, 'post');
+export async function uploadMedia(
+  media: PickedMedia,
+  options: UploadOptions = {}
+): Promise<UploadResult> {
+  return uploadMediaAs(media, 'post', options);
 }
 
 /**
  * Sends a story photo or video to R2. The Worker stores story objects under
  * `story/<user id>/`, which `POST /api/stories` checks before publishing.
  */
-export async function uploadStoryMedia(media: PickedMedia): Promise<UploadResult> {
-  return uploadMediaAs(media, 'story');
+export async function uploadStoryMedia(
+  media: PickedMedia,
+  options: UploadOptions = {}
+): Promise<UploadResult> {
+  return uploadMediaAs(media, 'story', options);
 }
 
-async function uploadMediaAs(media: PickedMedia, kind: 'post' | 'story'): Promise<UploadResult> {
+/**
+ * POSTs one file with XMLHttpRequest rather than fetch, because only XHR
+ * reports how much of a 40 MB video has left the device. Abort works the same
+ * way, so a cancelled upload stops at once.
+ */
+async function postFile(
+  url: string,
+  form: FormData,
+  token: string | null,
+  options: UploadOptions
+): Promise<{ status: number; body: string }> {
+  if (options.signal?.aborted) throw new Error('cancelled');
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', url);
+    if (token) request.setRequestHeader('Authorization', `Bearer ${token}`);
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        options.onProgress?.(Math.min(1, event.loaded / event.total));
+      }
+    };
+    const abort = () => request.abort();
+    const cleanup = () => options.signal?.removeEventListener('abort', abort);
+    request.onload = () => {
+      cleanup();
+      resolve({ status: request.status, body: request.responseText });
+    };
+    request.onerror = () => {
+      cleanup();
+      reject(new Error('network error'));
+    };
+    request.ontimeout = () => {
+      cleanup();
+      reject(new Error('the upload timed out'));
+    };
+    request.onabort = () => {
+      cleanup();
+      reject(new Error('cancelled'));
+    };
+    options.signal?.addEventListener('abort', abort);
+    request.send(form);
+  });
+}
+
+async function uploadMediaAs(
+  media: PickedMedia,
+  kind: 'post' | 'story',
+  options: UploadOptions = {}
+): Promise<UploadResult> {
   if (!isUploadApiConfigured) {
     return { key: `local/${media.fileName}`, url: media.uri, mocked: true };
   }
@@ -246,15 +314,11 @@ async function uploadMediaAs(media: PickedMedia, kind: 'post' | 'story'): Promis
   form.append('kind', kind);
 
   const token = await loadSession();
-  const response = await fetch(`${API_BASE}/api/uploads`, {
-    method: 'POST',
-    body: form,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
-  if (!response.ok) {
+  const response = await postFile(`${API_BASE}/api/uploads`, form, token, options);
+  if (response.status < 200 || response.status >= 300) {
     throw new Error(`upload failed with ${response.status}`);
   }
-  const data = (await response.json()) as { key: string; url?: string };
+  const data = JSON.parse(response.body) as { key: string; url?: string };
   return {
     key: data.key,
     url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\/+/, '')}`,

@@ -154,6 +154,27 @@ export type PostRow = {
   image_url?: string | null;
   poster_key?: string | null;
   poster_url?: string | null;
+  /** 320 px copy of a photo; absent on posts made before the media engine. */
+  thumb_key?: string | null;
+  thumb_url?: string | null;
+  /** 1080 px copy of a photo. */
+  preview_key?: string | null;
+  preview_url?: string | null;
+  /** What the device measured and did to the file. */
+  media?: {
+    mime_type?: string | null;
+    original_bytes?: number | null;
+    optimized_bytes?: number | null;
+    original_width?: number | null;
+    original_height?: number | null;
+    optimized_width?: number | null;
+    optimized_height?: number | null;
+    duration_ms?: number | null;
+    frame_rate?: number | null;
+    compression_format?: string | null;
+    quality?: string | null;
+    upload_status?: string | null;
+  } | null;
   media_type?: string;
   caption: string | null;
   tags: string | null;
@@ -225,6 +246,14 @@ export function feedPostFromRow(row: PostRow): FeedPost {
   const url = row.image_url || mediaUrl(row.image_key);
   const type: PostMediaKind = row.media_type === 'video' ? 'video' : 'image';
   const poster = row.poster_url || mediaUrl(row.poster_key) || undefined;
+  // A photo shows its 320 px copy while the full one loads. A video keeps the
+  // poster frame it already had.
+  const thumb = row.thumb_url || mediaUrl(row.thumb_key) || undefined;
+  const thumbnail = type === 'video' ? poster : (thumb ?? undefined);
+  // The stored width and height keep the feed box at the true ratio, so a photo
+  // does not resize a card after it loads.
+  const width = row.media?.optimized_width ?? undefined;
+  const height = row.media?.optimized_height ?? undefined;
   return {
     id: row.id,
     author: {
@@ -232,7 +261,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
     },
-    media: [{ id: `${row.id}-media-0`, type, url, thumbnail: poster }],
+    media: [{ id: `${row.id}-media-0`, type, url, thumbnail, width, height }],
     image: url,
     sensitive: Boolean(row.sensitive),
     caption: row.caption ?? '',

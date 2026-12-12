@@ -16,16 +16,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useMemo, useState } from 'react';
-import {
-  FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
@@ -88,11 +79,13 @@ export function CommentSheet({
     filterReported: true,
   };
 
-  // Android draws edge to edge, so the window does not move for the keyboard
-  // and the keys cover the field. Lift the sheet by the keyboard height.
-  // iOS already gets padding from KeyboardAvoidingView.
+  /*
+   * The app draws edge to edge: the window never moves for the keyboard, so the
+   * sheet pads itself. Open keys: the keyboard height. Closed keys: the home or
+   * navigation bar, so the comment field is never cut off.
+   */
   const keyboard = useKeyboardHeight();
-  const lift = Platform.OS === 'ios' ? 0 : keyboard;
+  const bottomPad = keyboard > 0 ? keyboard : Math.max(insets.bottom, 8);
 
   const { notice, show } = useNotice();
   const [sort, setSort] = useState<CommentSort>('top');
@@ -216,15 +209,17 @@ export function CommentSheet({
   );
 
   const content = (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View
       style={[
         styles.sheet,
         inline ? styles.sheetInline : styles.sheetModal,
         {
           backgroundColor: theme.background,
           borderColor: theme.border,
-          paddingBottom: (inline ? 0 : Math.max(insets.bottom, 8)) + lift,
+          paddingBottom: bottomPad,
+          // With the keys open the sheet may use the whole window, because the
+          // padding already keeps the field above them.
+          maxHeight: keyboard > 0 ? '100%' : undefined,
         },
       ]}>
       <View style={styles.handleWrap}>
@@ -382,7 +377,7 @@ export function CommentSheet({
           if (blockTarget) show(`@${blockTarget} blocked`);
         }}
       />
-    </KeyboardAvoidingView>
+    </View>
   );
 
   if (inline) return content;

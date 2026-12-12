@@ -9,7 +9,7 @@
  * so the preview updates on every change without re-encoding the file.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
@@ -84,7 +84,24 @@ const CROPS: { label: string; ratio: number }[] = [
   { label: 'Original', ratio: 0 },
 ];
 
+/**
+ * An edit of a post that already exists starts at the caption page: the photo
+ * is on the server, so there is nothing to pick. Old /create/edit?postId links
+ * come here too, so they never land on the empty picker.
+ */
 export default function CreateEditScreen() {
+  const params = useLocalSearchParams<{ postId?: string }>();
+  if (params.postId) {
+    return (
+      <Redirect
+        href={`/create/caption?postId=${encodeURIComponent(String(params.postId))}` as never}
+      />
+    );
+  }
+  return <CreateEditBody />;
+}
+
+function CreateEditBody() {
   const theme = useTheme();
   const { width, gutter } = useLayout();
   const router = useRouter();

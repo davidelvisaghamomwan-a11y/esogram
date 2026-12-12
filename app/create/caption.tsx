@@ -33,9 +33,21 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateAudience } from '@/store/createStore';
 import { useTagStore } from '@/store/tagStore';
-import { createPost } from '@/lib/api';
+import { createPost, updatePostCaption } from '@/lib/api';
 import { attachPostLocation } from '@/lib/locationApi';
-import { createPosterFrame, isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
+import { toImageSource } from '@/lib/feed';
+import { isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
+import {
+  QUALITY_LABELS,
+  QUALITY_ORDER,
+  describeBytes,
+  describeSavings,
+  loadQualityChoice,
+  optimizeMedia,
+  saveQualityChoice,
+  type OptimizedMedia,
+  type QualityChoice,
+} from '@/lib/media';
 import { useFeedStore } from '@/store/feedStore';
 import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
@@ -57,7 +69,16 @@ export default function CreateCaptionScreen() {
     effectId?: string;
     audioId?: string;
     audioName?: string;
+    /** Present when the page edits a post that already exists. */
+    postId?: string;
+    /** The current words of that post, so the page opens with them. */
+    caption?: string;
+    /** The post's first picture, so the editor shows what it edits. */
+    thumb?: string;
   }>();
+  const editPostId = typeof params.postId === 'string' ? params.postId : '';
+  // Edit mode: no picker, no draft, no new post. Only the caption changes.
+  const editing = Boolean(editPostId);
   const effectId = typeof params.effectId === 'string' ? params.effectId : undefined;
   const audioId = typeof params.audioId === 'string' ? params.audioId : undefined;
   const audioName = typeof params.audioName === 'string' ? params.audioName : undefined;
@@ -100,6 +121,11 @@ export default function CreateCaptionScreen() {
   const [audienceSheet, setAudienceSheet] = useState(false);
   const [reminderSheet, setReminderSheet] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  // Smart Media Engine: the remembered quality, and what it did to this file.
+  const [quality, setQuality] = useState<QualityChoice>('recommended');
+  const [prepared, setPrepared] = useState<OptimizedMedia | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const inputRef = useRef<TextInput>(null);
 
   const flow = typeof params.kind === 'string' ? params.kind : kind;
@@ -140,6 +166,43 @@ export default function CreateCaptionScreen() {
     return () => clearTimeout(timer);
   }, [setProgress]);
 
+  // The quality a user picked last time is the one this upload starts with.
+  useEffect(() => {
+    let alive = true;
+    void loadQualityChoice().then((choice) => {
+      if (alive) setQuality(choice);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Edit mode opens with the words the post has now.
+  useEffect(() => {
+    if (!editing) return;
+    setCaption(typeof params.caption === 'string' ? params.caption : '');
+    // The link carries the text; it does not change while the page is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, editPostId]);
+
+  /** PATCH /api/posts/:id with the new caption, then open the post. */
+  const saveEdit = async () => {
+    if (!editPostId || saving) return;
+    setSaving(true);
+    const text = caption.trim();
+    try {
+      await updatePostCaption(editPostId, text);
+      // Keep the device copy in step, so the feed shows the new words.
+      useFeedStore.getState().updateCaption(editPostId, text);
+      show('Your caption was saved');
+      goReplace(`/post/${editPostId}`);
+    } catch {
+      show('Could not save the caption. Try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const publish = async () => {
     if (publishing) return;
     if (!guardRestrictedAction('post')) return;
@@ -148,18 +211,10 @@ export default function CreateCaptionScreen() {
       return;
     }
     setPublishing(true);
+    setPublishError(null);
     setProgress(3);
-    // POST /posts would report upload progress here.
-    const ticker = setInterval(() => {
-      const current = useCreateStore.getState().progress;
-      setProgress(Math.min(92, current + 8));
-    }, 130);
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 1200));
-      clearInterval(ticker);
-      setProgress(100);
-
       if (isReel) {
         // The cover chosen in the reel editor becomes the still the grid shows.
         const reelId = addReel(reelCover ?? media[0].uri, caption, {
@@ -169,6 +224,7 @@ export default function CreateCaptionScreen() {
           audioId,
           audioName: audioName ?? (audioId ? `Track · ${audioId}` : undefined),
         });
+        setProgress(100);
         clearCreate();
         show('Your reel has been shared');
         // The Reels player reads its own store: load it with the new reel.
@@ -179,6 +235,7 @@ export default function CreateCaptionScreen() {
       }
       if (isStory) {
         addHighlight('Your story', media[0].uri);
+        setProgress(100);
         clearCreate();
         show('Your story is live');
         goReplace(`/profile/${me}`);
@@ -201,14 +258,27 @@ export default function CreateCaptionScreen() {
           fileSize: null,
           durationMs: asset.duration ?? null,
         };
-        const uploaded = await uploadMedia(picked);
+        // Smart Media Engine: compress for the chosen quality, make the 320 px
+        // and 1080 px copies, then upload. The bar follows the real work.
+        const result = await optimizeMedia(picked, quality, {
+          onProgress: (stage, value) => setProgress(Math.round(4 + value * 40)),
+        });
+        setPrepared(result);
+        const uploaded = await uploadMedia(result.media, {
+          onProgress: (fraction) => setProgress(Math.round(45 + fraction * 45)),
+        });
         imageUrl = uploaded.url;
+        const thumbUpload = result.thumbnail
+          ? await uploadMedia(result.thumbnail).catch(() => null)
+          : null;
+        const previewUpload = result.preview
+          ? await uploadMedia(result.preview).catch(() => null)
+          : null;
         // A poster frame is a nicety. When the browser cannot draw one, the
         // video still publishes and the player shows its own first frame.
         let posterKey: string | null = null;
-        if (asset.type === 'video') {
-          const frame = await createPosterFrame(picked).catch(() => null);
-          if (frame) posterKey = (await uploadMedia(frame).catch(() => null))?.key ?? null;
+        if (asset.type === 'video' && result.poster) {
+          posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
         }
         const { moderation, row } = await createPost({
           imageKey: uploaded.key,
@@ -216,6 +286,11 @@ export default function CreateCaptionScreen() {
           mediaType: asset.type,
           posterKey,
           posterUrl: null,
+          thumbKey: thumbUpload?.key ?? null,
+          thumbUrl: thumbUpload?.url ?? null,
+          previewKey: previewUpload?.key ?? null,
+          previewUrl: previewUpload?.url ?? null,
+          mediaMetadata: result.metadata,
           caption: caption.trim(),
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
           // The Add Music screen stores the selected track in createStore.
@@ -237,6 +312,7 @@ export default function CreateCaptionScreen() {
         if (moderation?.status === 'sensitive') {
           show('Posted. The check marked it sensitive, so other people will tap to view it.');
         }
+        setProgress(96);
       }
       // Show the stored post at the top of the feed at once, with the same id
       // and media URL the Worker returned, so a photo or video is not missing
@@ -266,9 +342,14 @@ export default function CreateCaptionScreen() {
       if (targets.length) {
         await Share.share({ message: `${caption}\n${generatePostLink(id)}` }).catch(() => {});
       }
-    } catch {
-      clearInterval(ticker);
+    } catch (error) {
       setProgress(0);
+      const message = error instanceof Error ? error.message : String(error);
+      setPublishError(
+        message === 'cancelled'
+          ? 'The upload was cancelled.'
+          : `Could not share: ${message.slice(0, 120)}`
+      );
       saveDraft();
       Alert.alert('Failed to share', 'Your changes were saved to Drafts.', [
         { text: 'OK' },
@@ -282,26 +363,41 @@ export default function CreateCaptionScreen() {
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <CreateHeader
-        title={isReel ? 'New Reel' : isStory ? 'New Story' : 'New Post'}
-        onBack={() => goBack('/create/edit')}
+        title={
+          editing ? 'Edit post' : isReel ? 'New Reel' : isStory ? 'New Story' : 'New Post'
+        }
+        onBack={() => (editing ? goBack(`/post/${editPostId}`) : goBack('/create/edit'))}
         right={
           <Pressable
-            onPress={() => void publish()}
-            disabled={publishing}
+            onPress={() => void (editing ? saveEdit() : publish())}
+            disabled={editing ? saving : publishing}
             style={styles.headerAction}
             accessibilityRole="button"
-            accessibilityLabel="Share">
-            <Text style={[styles.headerActionText, { color: publishing ? theme.textMuted : theme.accent }]}>
-              {publishing ? 'Sharing…' : 'Share'}
+            accessibilityLabel={editing ? 'Save caption' : 'Share'}>
+            <Text
+              style={[
+                styles.headerActionText,
+                { color: (editing ? saving : publishing) ? theme.textMuted : theme.accent },
+              ]}>
+              {editing ? (saving ? 'Saving…' : 'Save') : publishing ? 'Sharing…' : 'Share'}
             </Text>
           </Pressable>
         }
       />
-      <ProgressBar value={progress} />
+      {editing ? null : <ProgressBar value={progress} />}
 
       <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+        {editing && typeof params.thumb === 'string' && params.thumb ? (
+          <Image
+            source={toImageSource(params.thumb)}
+            style={styles.editImage}
+            resizeMode="cover"
+            accessibilityLabel="Post photo"
+          />
+        ) : null}
+
         <View style={styles.topRow}>
-          {media[0] ? (
+          {editing ? null : media[0] ? (
             <Image source={{ uri: media[0].uri }} style={styles.thumb} />
           ) : (
             <View style={[styles.thumb, { backgroundColor: theme.skeleton }]} />
@@ -346,7 +442,64 @@ export default function CreateCaptionScreen() {
           </View>
         ) : null}
 
-        {/* Sub-links */}
+        {/* Media quality: changeable until Share is pressed. */}
+        {editing || !media.length ? null : (
+          <View style={styles.qualityBlock}>
+            <Text style={[styles.section, { color: theme.textMuted }]}>Media quality</Text>
+            <View style={styles.qualityChips}>
+              {QUALITY_ORDER.map((choice) => {
+                const active = choice === quality;
+                return (
+                  <Pressable
+                    key={choice}
+                    onPress={() => {
+                      setQuality(choice);
+                      setPrepared(null);
+                      void saveQualityChoice(choice);
+                    }}
+                    disabled={publishing}
+                    style={[
+                      styles.chip,
+                      {
+                        borderColor: active ? theme.accent : theme.border,
+                        backgroundColor: active ? theme.surface : 'transparent',
+                      },
+                    ]}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={QUALITY_LABELS[choice].title}>
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: active ? theme.text : theme.textMuted },
+                      ]}>
+                      {QUALITY_LABELS[choice].title}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={[styles.qualityNote, { color: theme.textMuted }]}>
+              {QUALITY_LABELS[quality].body}
+            </Text>
+            {prepared ? (
+              <Text style={[styles.qualityNote, { color: theme.textMuted }]}>
+                {describeBytes(prepared.metadata.original_bytes)} →{' '}
+                {describeBytes(prepared.metadata.optimized_bytes)} ·{' '}
+                {prepared.report.compressed
+                  ? describeSavings(prepared.report.savedBytes, prepared.report.savedPercent)
+                  : 'no compression'}
+              </Text>
+            ) : null}
+            {publishError ? (
+              <Text style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
+            ) : null}
+          </View>
+        )}
+
+        {/* Sub-links belong to a new post, not to a caption edit. */}
+        {editing ? null : (
+        <>
         <View style={styles.rows}>
           <ListRow
             title="Tag people"
@@ -413,23 +566,35 @@ export default function CreateCaptionScreen() {
             />
           </View>
         ))}
+        </>
+        )}
 
         <View style={{ height: 16 }} />
-        <PrimaryButton
-          label={publishing ? 'Sharing…' : isReel ? 'Share reel' : isStory ? 'Share story' : 'Share post'}
-          onPress={() => void publish()}
-          disabled={publishing}
-        />
-        <View style={{ height: 8 }} />
-        <PrimaryButton
-          label="Save as draft"
-          variant="secondary"
-          onPress={() => {
-            saveDraft();
-            show('Saved to Drafts');
-            setTimeout(() => goReplace(`/profile/${me}`), 700);
-          }}
-        />
+        {editing ? (
+          <PrimaryButton
+            label={saving ? 'Saving…' : 'Save changes'}
+            onPress={() => void saveEdit()}
+            disabled={saving}
+          />
+        ) : (
+          <>
+            <PrimaryButton
+              label={publishing ? 'Sharing…' : isReel ? 'Share reel' : isStory ? 'Share story' : 'Share post'}
+              onPress={() => void publish()}
+              disabled={publishing}
+            />
+            <View style={{ height: 8 }} />
+            <PrimaryButton
+              label="Save as draft"
+              variant="secondary"
+              onPress={() => {
+                saveDraft();
+                show('Saved to Drafts');
+                setTimeout(() => goReplace(`/profile/${me}`), 700);
+              }}
+            />
+          </>
+        )}
       </ScrollView>
 
       <Sheet visible={audienceSheet} onClose={() => setAudienceSheet(false)} title="Who can see this">
@@ -480,6 +645,24 @@ const styles = StyleSheet.create({
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   topRow: { flexDirection: 'row', gap: 12, marginTop: 8 },
+  qualityBlock: { marginTop: 16, gap: 8 },
+  qualityChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    minHeight: 40,
+    justifyContent: 'center',
+  },
+  chipText: { fontSize: 13, fontWeight: '700' },
+  qualityNote: { fontSize: 12, lineHeight: 17 },
+  editImage: {
+    width: '100%',
+    aspectRatio: 4 / 5,
+    borderRadius: 10,
+    marginTop: 8,
+    backgroundColor: '#EFEFEF',
+  },
   thumb: { width: 84, height: 84, borderRadius: 6 },
   captionInput: { flex: 1, minHeight: 84, fontSize: 15, textAlignVertical: 'top' },
   previewBox: { paddingVertical: 10 },

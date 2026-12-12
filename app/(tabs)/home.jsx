@@ -79,6 +79,7 @@ const Home = () => {
   // A post deleted on another screen (its own page, the profile grid) adds its
   // id to this list, and the feed drops it without a reload.
   const hiddenPostIds = useFeedStore((state) => state.hiddenIds);
+  const captionEdits = useFeedStore((state) => state.captions);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   // Blocked accounts never appear in the feed. The list is live, so a block
@@ -133,7 +134,9 @@ const Home = () => {
     const latestByUser = new Map();
     for (const [username, list] of Object.entries(storyBuckets)) {
       const latest = [...list]
-        .filter((story) => !story.archived)
+        // A live story stays in the ring for 24 hours. "Save to archive" (ON by
+        // default) keeps a copy for later; it must not hide the live ring.
+        .filter((story) => Date.now() - new Date(story.createdAt).getTime() < 86_400_000)
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
       if (!latest) continue;
       if (
@@ -389,7 +392,8 @@ const Home = () => {
           text: 'Archive',
           onPress: () => {
             setPosts((current) => current.filter((item) => item.id !== post.id));
-            archivePostEverywhere(post.id);
+            // The post travels with the call, so the archive can draw it.
+            archivePostEverywhere(post);
             showNote('Post moved to your archive');
           },
         },
@@ -422,7 +426,8 @@ const Home = () => {
   );
   const handleAddStory = useCallback(() => {
     if (!guardRestrictedAction('post')) return;
-    router.push('/upload');
+    // The "Your story" plus starts the Story flow, not the post uploader.
+    router.push('/create/story');
   }, [router]);
   const handleOpenComments = useCallback(
     (post) => router.push(`/comments?postId=${encodeURIComponent(post.id)}`),
@@ -485,7 +490,11 @@ const Home = () => {
   // The dropdown decides which posts reach the list; blocked, muted and gone
   // accounts are filtered out first, as before.
   const feedPosts = useMemo(() => {
-    const shown = posts.filter((post) => {
+    // A caption edited from this screen is newer than the page that loaded it.
+    const withEdits = posts.map((post) =>
+      captionEdits[post.id] ? { ...post, caption: captionEdits[post.id] } : post
+    );
+    const shown = withEdits.filter((post) => {
       // A feed post carries its author under `author`, not at the top level.
       const author = post.author?.username ?? '';
       if (hiddenPostIds.includes(post.id)) return false;
@@ -505,6 +514,7 @@ const Home = () => {
     return shown;
   }, [
     posts,
+    captionEdits,
     hiddenPostIds,
     blockedUsers,
     mutedPosts,
@@ -675,7 +685,9 @@ const Home = () => {
               yourStoryLabel={t.home.yourStory}
               yourCloseFriendsStory={Boolean(
                 storyBuckets[me]?.some(
-                  (story) => story.audience === 'close_friends' && !story.archived
+                  (story) =>
+                    story.audience === 'close_friends' &&
+                    Date.now() - new Date(story.createdAt).getTime() < 86_400_000
                 )
               )}
               onPressStory={handleOpenStory}

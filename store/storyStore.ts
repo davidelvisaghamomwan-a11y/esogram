@@ -26,6 +26,7 @@ import {
 } from '@/lib/storyData';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import { uploadStoryMedia } from '@/lib/uploads';
+import { useProfileStore } from '@/store/profileStore';
 import {
   answerQuestion,
   answerQuiz,
@@ -381,7 +382,10 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   },
 
   addStory: (input) => {
-    const username = input.username ?? 'alex_travels';
+    // The story belongs to the signed-in account, so it becomes its own ring
+    // and opens at /story/:me. The fallback covers a store used before the
+    // session resolves.
+    const username = input.username || useProfileStore.getState().me || 'alex_travels';
     const id = `story-user-${Date.now()}`;
     const story: Story = {
       id,

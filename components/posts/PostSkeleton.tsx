@@ -76,7 +76,8 @@ const styles = StyleSheet.create({
   },
   media: {
     width: '100%',
-    aspectRatio: 1,
+    // The same 4:5 frame the post uses, so the feed does not jump on load.
+    aspectRatio: 4 / 5,
   },
   actions: {
     flexDirection: 'row',

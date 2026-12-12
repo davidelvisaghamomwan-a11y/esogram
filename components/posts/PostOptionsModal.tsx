@@ -20,9 +20,6 @@ type Props = {
   onCopyLink: () => void;
   onShare: () => void;
   onNotInterested: () => void;
-  onGoToPost: () => void;
-  /** Turns this photo into a reel: /create/reel?postId=… */
-  onCreateReel: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onArchive: () => void;
@@ -34,9 +31,10 @@ type Props = {
 /**
  * The sheet behind the three dots.
  *
- * A post by another account offers Report, Unfollow, Copy link, Share, Not
- * interested and Go to post. Your own post offers Edit, Archive and Delete
- * instead of Unfollow and Report.
+ * A post by another account offers Report, Unfollow, Copy link, Share and Not
+ * interested. Your own post offers Edit, Archive and Delete instead of Unfollow
+ * and Report. "Go to post" and "Create reel from post" are not here: the card
+ * is already the post, and the reel flow starts from the Create sheet.
  */
 export function PostOptionsModal({
   visible,
@@ -52,8 +50,6 @@ export function PostOptionsModal({
   onCopyLink,
   onShare,
   onNotInterested,
-  onGoToPost,
-  onCreateReel,
   onEdit,
   onDelete,
   onArchive,
@@ -84,9 +80,7 @@ export function PostOptionsModal({
               <Row label="Edit post" onPress={onEdit} />
               <Row label="Archive" onPress={onArchive} />
               <Row label={labels.deletePost} onPress={onDelete} destructive />
-              <Row label="Go to post" onPress={onGoToPost} />
               <Row label="Share to…" onPress={onShare} />
-              <Row label="Create reel from post" onPress={onCreateReel} />
               <Row label="Copy link" onPress={onCopyLink} />
             </>
           ) : (
@@ -101,9 +95,7 @@ export function PostOptionsModal({
               <Row label="Block author" onPress={onBlock} destructive />
               <Row label="Copy link" onPress={onCopyLink} />
               <Row label="Share to…" onPress={onShare} />
-              <Row label="Create reel from post" onPress={onCreateReel} />
               <Row label="Not interested" onPress={onNotInterested} />
-              <Row label="Go to post" onPress={onGoToPost} />
             </>
           )}
 

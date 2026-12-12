@@ -283,6 +283,29 @@ async function ensureSchema(env) {
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
   await env.DB.prepare("ALTER TABLE stories ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
+  // Smart Media Engine: the extra copies the app uploads beside the main file
+  // (a 320 px thumbnail and a 1080 px feed preview), plus the sizes, dimensions,
+  // duration, frame rate and format measured on the device. Old rows keep NULL
+  // and the feed falls back to image_key, so nothing breaks.
+  await env.DB.prepare("ALTER TABLE posts ADD COLUMN upload_status TEXT NOT NULL DEFAULT 'ready'").run().catch(() => {});
+  for (const sql of [
+    'ALTER TABLE posts ADD COLUMN thumb_key TEXT',
+    'ALTER TABLE posts ADD COLUMN preview_key TEXT',
+    'ALTER TABLE posts ADD COLUMN original_key TEXT',
+    'ALTER TABLE posts ADD COLUMN mime_type TEXT',
+    'ALTER TABLE posts ADD COLUMN original_bytes INTEGER',
+    'ALTER TABLE posts ADD COLUMN optimized_bytes INTEGER',
+    'ALTER TABLE posts ADD COLUMN original_width INTEGER',
+    'ALTER TABLE posts ADD COLUMN original_height INTEGER',
+    'ALTER TABLE posts ADD COLUMN optimized_width INTEGER',
+    'ALTER TABLE posts ADD COLUMN optimized_height INTEGER',
+    'ALTER TABLE posts ADD COLUMN duration_ms INTEGER',
+    'ALTER TABLE posts ADD COLUMN frame_rate REAL',
+    'ALTER TABLE posts ADD COLUMN compression_format TEXT',
+    'ALTER TABLE posts ADD COLUMN quality TEXT',
+  ]) {
+    await env.DB.prepare(sql).run().catch(() => {});
+  }
   // Full story canvas: media type, filters, music, stickers, text and audience.
   for (const sql of [
     "ALTER TABLE stories ADD COLUMN media_type TEXT NOT NULL DEFAULT 'IMAGE'",
@@ -646,6 +669,9 @@ async function profilePayload(request, env, userId, viewerId) {
 // a sensitive post stays in the feed behind a "tap to view" cover.
 const POST_SELECT = `
   SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.poster_key, p.media_type,
+         p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
+         p.original_width, p.original_height, p.optimized_width, p.optimized_height,
+         p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
          p.caption, p.tags, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
@@ -712,7 +738,28 @@ async function mapPosts(request, env, rows, viewerId) {
     image_url: mediaUrl(request, row.image_key),
     poster_key: row.poster_key ?? null,
     poster_url: mediaUrl(request, row.poster_key),
+    // The 320 px and 1080 px copies. Null on rows made before the engine, so
+    // the app keeps using image_url for those.
+    thumb_key: row.thumb_key ?? null,
+    thumb_url: mediaUrl(request, row.thumb_key),
+    preview_key: row.preview_key ?? null,
+    preview_url: mediaUrl(request, row.preview_key),
     media_type: row.media_type ?? 'image',
+    // What the device measured and what it did to the file.
+    media: {
+      mime_type: row.mime_type ?? null,
+      original_bytes: row.original_bytes === null || row.original_bytes === undefined ? null : Number(row.original_bytes),
+      optimized_bytes: row.optimized_bytes === null || row.optimized_bytes === undefined ? null : Number(row.optimized_bytes),
+      original_width: row.original_width ?? null,
+      original_height: row.original_height ?? null,
+      optimized_width: row.optimized_width ?? null,
+      optimized_height: row.optimized_height ?? null,
+      duration_ms: row.duration_ms ?? null,
+      frame_rate: row.frame_rate === null || row.frame_rate === undefined ? null : Number(row.frame_rate),
+      compression_format: row.compression_format ?? null,
+      quality: row.quality ?? null,
+      upload_status: row.upload_status ?? 'ready',
+    },
     caption: row.caption ?? '',
     tags: row.tags ?? '',
     audio: row.audio_track_id ? { id: row.audio_track_id, name: row.audio_title ?? '', artist: row.audio_artist ?? '', artwork_url: row.audio_artwork_url ?? null } : null,
@@ -2039,6 +2086,41 @@ async function createPost(request, env) {
     }
   }
   // A video with no poster is fine: the player shows its own first frame.
+  // The Smart Media Engine also sends a 320 px thumbnail and a 1080 px preview,
+  // and the numbers it measured. Both copies live in the same per-user folder
+  // and must exist in R2 before the post is published.
+  const thumbKey = String(body.thumb_key ?? '');
+  const previewKey = String(body.preview_key ?? '');
+  for (const [label, key] of [['thumb', thumbKey], ['preview', previewKey]]) {
+    if (!key) continue;
+    if (!key.startsWith(`post/${user.id}/`) || !(await env.FILES.head(key))) {
+      throw new HttpError(400, `invalid_${label}`, 'Upload the media variants before publishing');
+    }
+  }
+  const rawMedia = body.media_metadata && typeof body.media_metadata === 'object' ? body.media_metadata : null;
+  const safeNumber = (value, max) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= 0 ? Math.min(Math.round(number), max) : null;
+  };
+  const safeText = (value, max) => {
+    const text = String(value ?? '').trim();
+    return text ? text.slice(0, max) : null;
+  };
+  const quality = rawMedia ? safeText(rawMedia.quality, 20) : null;
+  const mediaMetadata = rawMedia
+    ? {
+        mimeType: safeText(rawMedia.optimized_mime_type, 80),
+        originalBytes: safeNumber(rawMedia.original_bytes, 4 * 1024 * 1024 * 1024),
+        optimizedBytes: safeNumber(rawMedia.optimized_bytes, 4 * 1024 * 1024 * 1024),
+        originalWidth: safeNumber(rawMedia.original_width, 100000),
+        originalHeight: safeNumber(rawMedia.original_height, 100000),
+        optimizedWidth: safeNumber(rawMedia.optimized_width, 100000),
+        optimizedHeight: safeNumber(rawMedia.optimized_height, 100000),
+        durationMs: safeNumber(rawMedia.duration_ms, 86_400_000),
+        frameRate: safeNumber(rawMedia.frame_rate, 1000),
+        compressionFormat: safeText(rawMedia.format, 40),
+      }
+    : null;
   const id = crypto.randomUUID();
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
   if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
@@ -2058,14 +2140,38 @@ async function createPost(request, env) {
       if (artwork.protocol === 'https:') audioArtworkUrl = artwork.toString().slice(0, 2048);
     } catch { /* Ignore malformed artwork URLs; the soundtrack itself remains usable. */ }
   }
+  // Original Quality keeps the picked file itself as `image_key`, so that copy
+  // is the original. Every other choice replaces it with the optimised file and
+  // the original is not retained, which keeps R2 from doubling in size.
+  const originalKey = quality === 'original' ? imageKey : null;
   await run(
     env,
-    'INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url, created_at, moderation_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
+                        mime_type, original_bytes, optimized_bytes, original_width, original_height,
+                        optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
+                        upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
+                        created_at, moderation_status)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id,
     user.id,
     imageKey,
     posterKey || null,
+    thumbKey || null,
+    previewKey || null,
+    originalKey,
     mediaType,
+    mediaMetadata?.mimeType ?? null,
+    mediaMetadata?.originalBytes ?? null,
+    mediaMetadata?.optimizedBytes ?? null,
+    mediaMetadata?.originalWidth ?? null,
+    mediaMetadata?.originalHeight ?? null,
+    mediaMetadata?.optimizedWidth ?? null,
+    mediaMetadata?.optimizedHeight ?? null,
+    mediaMetadata?.durationMs ?? null,
+    mediaMetadata?.frameRate ?? null,
+    mediaMetadata?.compressionFormat ?? null,
+    quality,
+    'ready',
     String(body.caption ?? '').slice(0, 2200),
     Array.isArray(body.tags) ? body.tags.join(',') : String(body.tags ?? ''),
     audioTrackId,
@@ -2090,9 +2196,28 @@ async function permanentlyDeletePostMedia(env, post) {
   // while an R2 retry is pending. Keep the tombstone until every object is gone.
   await run(env, 'UPDATE posts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?', now(), post.id);
 
-  const keys = [...new Set([post.image_key, post.poster_key].filter(
+  // Every object the post owns: the file the feed plays, the video poster, the
+  // 320 px thumbnail, the 1080 px preview and (Original Quality) the original
+  // itself. A shared key is still deleted once, because the set removes repeats;
+  // a key another live post still points at is left in place below.
+  const owned = [post.image_key, post.poster_key, post.thumb_key, post.preview_key, post.original_key].filter(
     (key) => typeof key === 'string' && key.length > 0
-  ))];
+  );
+  const keys = [...new Set(owned)].filter(Boolean);
+  if (keys.length) {
+    const placeholders = keys.map(() => '?').join(',');
+    const shared = await all(
+      env,
+      `SELECT image_key FROM posts WHERE id <> ? AND deleted_at IS NULL AND image_key IN (${placeholders})`,
+      post.id,
+      ...keys
+    ).catch(() => []);
+    const sharedKeys = new Set(shared.map((row) => row.image_key));
+    for (const key of sharedKeys) {
+      const index = keys.indexOf(key);
+      if (index >= 0) keys.splice(index, 1);
+    }
+  }
 
   // R2 delete is idempotent. If it fails, leave the tombstone so a retry can
   // finish cleanup; do not report a successful permanent deletion.
@@ -2113,7 +2238,7 @@ async function deletePost(request, env, params) {
   // Include tombstones so a previous R2 failure can be safely retried.
   const post = await one(
     env,
-    'SELECT id, user_id, image_key, poster_key FROM posts WHERE id = ?',
+    'SELECT id, user_id, image_key, poster_key, thumb_key, preview_key, original_key FROM posts WHERE id = ?',
     params.id
   );
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
@@ -2128,6 +2253,26 @@ async function deletePost(request, env, params) {
     throw new HttpError(503, 'media_delete_failed', 'The post is hidden, but its media cleanup is pending. Please retry deletion.');
   }
   return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
+}
+
+/** PATCH /api/posts/:id — the caption of your own post. Media never changes. */
+async function updatePost(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const post = await one(
+    env,
+    'SELECT id, user_id FROM posts WHERE id = ? AND deleted_at IS NULL',
+    params.id
+  );
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
+  const caption = String(body.caption ?? '').slice(0, 2200);
+  // The hashtag list follows the words, as it does on POST /api/posts.
+  const tags = Array.isArray(body.tags)
+    ? body.tags.join(',')
+    : (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)).join(',');
+  await run(env, 'UPDATE posts SET caption = ?, tags = ? WHERE id = ?', caption, tags, post.id);
+  return json(await postPayload(request, env, post.id, user.id));
 }
 
 
@@ -2939,7 +3084,8 @@ async function upload(request, env) {
     throw new HttpError(400, 'invalid_kind', 'Unknown upload kind');
   }
   const type = file.type || 'application/octet-stream';
-  const isImage = /^image\/(jpeg|png|webp|gif)$/.test(type);
+  // HEIC arrives only when the device could not convert it to WebP.
+  const isImage = /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type);
   const isVideo = /^video\/(mp4|quicktime|webm)$/.test(type);
   if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_type', 'Images and videos only');
   const bytes = await file.arrayBuffer();
@@ -2987,7 +3133,9 @@ async function serveMedia(request, env, params) {
   } else if (kind === 'post') {
     const post = await one(
       env,
-      "SELECT user_id, moderation_status FROM posts WHERE (image_key = ? OR poster_key = ?) AND deleted_at IS NULL AND COALESCE(moderation_status, 'approved') IN ('approved', 'sensitive')",
+      "SELECT user_id, moderation_status FROM posts WHERE (image_key = ? OR poster_key = ? OR thumb_key = ? OR preview_key = ?) AND deleted_at IS NULL AND COALESCE(moderation_status, 'approved') IN ('approved', 'sensitive')",
+      key,
+      key,
       key,
       key
     );
@@ -3956,7 +4104,7 @@ async function purgeAccount(env, userId) {
       }
     }
   };
-  await collect('SELECT image_key, poster_key FROM posts WHERE user_id = ?');
+  await collect('SELECT image_key, poster_key, thumb_key, preview_key, original_key FROM posts WHERE user_id = ?');
   await collect('SELECT media_key FROM stories WHERE user_id = ?');
   await collect('SELECT media_key FROM messages WHERE sender_id = ?');
   await collect('SELECT avatar_key FROM users WHERE id = ?');
@@ -8536,6 +8684,7 @@ const ROUTES = [
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, addComment],
   ['POST', /^\/api\/posts$/, createPost],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
+  ['PATCH', /^\/api\/posts\/(?<id>[^/]+)$/, updatePost],
 
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/tags$/, listPostTags],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/tags$/, addPostTag],

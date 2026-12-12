@@ -92,7 +92,8 @@
           "iosAppId": "ca-app-pub-3940256099942544~1458002511"
         }
       ],
-      "@react-native-google-signin/google-signin"
+      "@react-native-google-signin/google-signin",
+      "react-native-compressor"
     ],
     "extra": {
       "facebookAppId": "1898082017853289"

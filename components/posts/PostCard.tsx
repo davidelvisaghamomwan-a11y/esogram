@@ -17,6 +17,7 @@ import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useFeedViewStore } from '@/store/feedViewStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { generatePostLink } from '@/utils/deepLink';
+import { openPostEditor } from '@/lib/postEdit';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { PostActionBar } from './PostActionBar';
 import { PostCaption } from './PostCaption';
@@ -153,13 +154,6 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   };
   const openOptions = () => setOptionsOpen(true);
 
-  // "Create reel from post": the post photo becomes the first frame of a reel.
-  const createReel = () => {
-    if (!guardRestrictedAction('post')) return;
-    setOptionsOpen(false);
-    router.push(`/create/reel?postId=${post.id}` as never);
-  };
-
   const copyLink = async () => {
     setOptionsOpen(false);
     await Clipboard.setStringAsync(generatePostLink(post.id));
@@ -206,7 +200,9 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
 
   const archive = () => {
     setOptionsOpen(false);
-    archivePostEverywhere(post.id);
+    // The post travels with the call, so the archive can draw it even when the
+    // row came from the Worker and not from the device store.
+    archivePostEverywhere(post);
     showToast('Post moved to your archive');
   };
 
@@ -222,7 +218,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
       {
         text: 'Archive',
         onPress: () => {
-          archivePostEverywhere(post.id);
+          archivePostEverywhere(post);
           showToast('Post moved to your archive');
         },
       },
@@ -345,14 +341,10 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         onCopyLink={() => void copyLink()}
         onShare={openShare}
         onNotInterested={notInterested}
-        onCreateReel={createReel}
-        onGoToPost={() => {
-          setOptionsOpen(false);
-          router.push(`/post/${post.id}${isVideo ? '/video' : ''}` as never);
-        }}
         onEdit={() => {
           setOptionsOpen(false);
-          router.push(`/create/edit?postId=${post.id}` as never);
+          // Edit starts at the caption, never at the photo picker.
+          openPostEditor(post);
         }}
         onDelete={confirmDelete}
         onArchive={archive}

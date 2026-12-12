@@ -5,7 +5,8 @@
  * either hit the Worker (`EXPO_PUBLIC_API_URL`) or return the fixtures in
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
-import type { FeedComment, FeedPost, FeedUser, MediaSource } from './feed';
+import type { FeedComment, FeedPost, FeedUser, MediaSource, PostRow } from './feed';
+import { feedPostFromRow } from './feed';
 import type { LiveGift } from '../store/liveUpgradeStore';
 import {
   createUserWithEmailAndPassword,
@@ -652,15 +653,18 @@ export async function fetchProfilePostsPage(
   username: string,
   cursor: string | null,
   limit = 15
-): Promise<{ tiles: UserPostTile[]; cursor: string | null }> {
-  if (!isApiConfigured) return { tiles: [], cursor: null };
+): Promise<{ tiles: UserPostTile[]; posts: FeedPost[]; cursor: string | null }> {
+  if (!isApiConfigured) return { tiles: [], posts: [], cursor: null };
   const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+  // The answer carries the whole row, so the viewer can draw the same card the
+  // home feed draws: caption, likes, poster frame and any extra media.
   const data = await apiRequest<
-    { posts?: PostTileRow[]; next_cursor?: string | null } | PostTileRow[]
+    { posts?: PostRow[]; next_cursor?: string | null } | PostRow[]
   >(`/api/users/${encodeURIComponent(username)}/posts?${query}`);
   const rows = Array.isArray(data) ? data : (data.posts ?? []);
   return {
     tiles: rows.map((row) => ({ id: row.id, image: mediaUrl(row.image_url ?? row.image_key) })),
+    posts: rows.map(feedPostFromRow),
     cursor: Array.isArray(data) ? null : (data.next_cursor ?? null),
   };
 }
@@ -824,6 +828,14 @@ export type NewPostInput = {
   posterKey?: string | null;
   /** URL of the poster frame, for the offline feed. */
   posterUrl?: string | null;
+  /** 320 px thumbnail key from the Smart Media Engine. */
+  thumbKey?: string | null;
+  thumbUrl?: string | null;
+  /** 1080 px feed preview key. */
+  previewKey?: string | null;
+  previewUrl?: string | null;
+  /** Sizes, dimensions, duration and format the device measured. */
+  mediaMetadata?: import('./media/optimize').MediaMetadata | null;
   caption: string;
   tags: string[];
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
@@ -856,7 +868,7 @@ export async function createPost(
             id: `local-${Date.now()}-m0`,
             type: input.mediaType === 'video' ? 'video' : 'image',
             url: input.mediaUrl,
-            thumbnail: input.posterUrl ?? undefined,
+            thumbnail: input.posterUrl ?? input.thumbUrl ?? undefined,
           },
         ],
         image: input.mediaUrl,
@@ -880,6 +892,9 @@ export async function createPost(
           body: JSON.stringify({
       image_key: input.imageKey,
       poster_key: input.posterKey ?? null,
+      thumb_key: input.thumbKey ?? null,
+      preview_key: input.previewKey ?? null,
+      media_metadata: input.mediaMetadata ?? null,
       media_type: input.mediaType,
       caption: input.caption,
       tags: input.tags,
@@ -925,6 +940,15 @@ export async function fetchComments(postId: string): Promise<FeedComment[]> {
 export async function deletePost(postId: string): Promise<void> {
   if (!isApiConfigured) return;
   await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
+}
+
+/** PATCH /api/posts/:id — the caption of your own post. */
+export async function updatePostCaption(postId: string, caption: string): Promise<void> {
+  if (!isApiConfigured) return;
+  await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ caption }),
+  });
 }
 
 /** Permanently delete every post and its R2 media owned by the authenticated account. */

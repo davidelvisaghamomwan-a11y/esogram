@@ -74,19 +74,15 @@ export function useLayout(): Layout {
 }
 
 /**
- * The size a media card should use: its own ratio when the uploader recorded
- * one, otherwise a square photo or a 9:16 video. The result is clamped so a
- * very tall or very wide file still fits the column.
+ * The size a feed media card should use: its own ratio when the uploader
+ * recorded one, otherwise 4:5 for both a photo and a video. The result is
+ * clamped so a very tall file stops at 4:5 and a very wide one at 1.91:1.
  */
-export function mediaAspectRatio(
-  kind: 'image' | 'video',
-  width?: number,
-  height?: number
-): number {
+export function mediaAspectRatio(width?: number, height?: number): number {
   if (width && height) {
     const ratio = width / height;
     return Math.min(1.91, Math.max(0.8, ratio));
   }
-  // A feed video without file dimensions keeps the 4:5 portrait default.
-  return kind === 'video' ? 4 / 5 : 1;
+  // A photo or a video without file dimensions uses the 4:5 portrait frame.
+  return 4 / 5;
 }

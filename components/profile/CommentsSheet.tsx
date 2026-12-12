@@ -8,9 +8,7 @@
 import { useState } from 'react';
 import {
   Image,
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -19,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -40,6 +39,9 @@ export function CommentsSheet({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // Edge-to-edge: the window never moves, so the sheet makes room itself.
+  const keyboard = useKeyboardHeight();
+  const bottomPad = keyboard > 0 ? keyboard : Math.max(insets.bottom, 8);
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const comments = useProfileStore((state) => state.comments[postId] ?? NO_COMMENTS);
@@ -69,9 +71,15 @@ export function CommentsSheet({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.root}>
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close comments" />
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={[styles.sheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.background,
+              borderColor: theme.border,
+              paddingBottom: bottomPad,
+            },
+          ]}>
           <View style={styles.header}>
             <Text style={[styles.title, { color: theme.text }]}>Comments</Text>
             <Pressable onPress={onClose} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
@@ -113,7 +121,7 @@ export function CommentsSheet({
             )}
           </ScrollView>
 
-          <View style={[styles.inputRow, { borderTopColor: theme.border, paddingBottom: insets.bottom + 8 }]}>
+          <View style={[styles.inputRow, { borderTopColor: theme.border }]}>
             <Image source={{ uri: users[me]?.avatar }} style={styles.avatar} />
             <TextInput
               value={text}
@@ -128,7 +136,7 @@ export function CommentsSheet({
               <Text style={[styles.send, { color: text.trim() ? theme.accent : theme.textMuted }]}>Post</Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </View>
     </Modal>
   );
