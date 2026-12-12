@@ -33,6 +33,7 @@ import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { PrimaryButton } from '@/components/profile/ui';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 function compactCount(value: number): string {
@@ -166,14 +167,10 @@ export function ProfileHeader({
       {/* Avatar and counters */}
       <View style={styles.identityRow}>
         <Pressable onPress={onAvatarPress} accessibilityRole="button" accessibilityLabel="Profile photo">
-          <Image
-            source={{ uri: account.avatar }}
-            style={{
-              width: avatarSize,
-              height: avatarSize,
-              borderRadius: avatarSize / 2,
-              backgroundColor: theme.skeleton,
-            }}
+          <EsogramAvatar
+            imageUrl={account.avatar}
+            username={account.username}
+            size={avatarSize}
           />
           {isMe ? (
             <View style={[styles.addBadge, { backgroundColor: theme.accent, borderColor: theme.background }]}>

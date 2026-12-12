@@ -21,6 +21,7 @@ import {
   View,
 } from 'react-native';
 import { toImageSource } from '@/lib/feed';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import {
   actorAvatar,
   shortTimeAgo,
@@ -258,9 +259,10 @@ export function NotificationRow({
             notification.actor ? `${notification.actor} ${notification.text}` : notification.text
           }>
           {actor ? (
-            <Image
-              source={{ uri: actorAvatar(notification) }}
-              style={[styles.avatar, { backgroundColor: palette.skeleton }]}
+            <EsogramAvatar
+              imageUrl={actorAvatar(notification)}
+              username={actor.username}
+              size={44}
             />
           ) : (
             <View style={[styles.avatar, styles.avatarFallback, { backgroundColor: palette.greyButton }]}>

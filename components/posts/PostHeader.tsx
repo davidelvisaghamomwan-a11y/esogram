@@ -32,7 +32,8 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
         onPress={onOpenProfile}
         accessibilityRole="button"
         accessibilityLabel={post.author.username}>
-        <Avatar source={post.author.avatar} name={post.author.username} size={32} />
+        {/* 40 px, as the brief asks. A photo first, then the letter circle. */}
+        <Avatar source={post.author.avatar} name={post.author.username} size={40} />
         <View style={styles.authorText}>
           <View style={styles.nameRow}>
             <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>

@@ -23,17 +23,11 @@
  * a push event and a screen tap always agree.
  */
 import { useEffect, useState } from 'react';
-import {
-  Image,
-  Pressable,
-  StyleSheet,
-  Switch,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { CreateSheet } from '@/components/CreateSheet';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import { hasUnseenStories } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
@@ -160,25 +154,15 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
                 accessibilityLabel="Profile"
                 accessibilityHint="Long press for accounts and settings"
                 style={styles.slot}>
-                {myAvatar ? (
-                  <Image
-                    source={{ uri: myAvatar }}
-                    style={[
-                      styles.avatar,
-                      { borderColor: active ? theme.text : theme.border },
-                      ring && styles.avatarRing,
-                    ]}
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.avatar,
-                      styles.avatarFallback,
-                      { backgroundColor: theme.surface, borderColor: active ? theme.text : theme.border },
-                    ]}>
-                    <Ionicons name="person" size={16} color={color} />
-                  </View>
-                )}
+                {/* 28 px: the photo, or the person icon when there is none. */}
+                <EsogramAvatar
+                  imageUrl={myAvatar}
+                  username={me}
+                  size={28}
+                  fallbackIcon="person"
+                  ringColor={ring ? theme.accent : undefined}
+                  ringWidth={1}
+                />
               </Pressable>
             );
           }

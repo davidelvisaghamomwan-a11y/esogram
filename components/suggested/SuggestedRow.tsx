@@ -3,10 +3,11 @@
  * Follow and a small dismiss X. A long press opens the action sheet.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { categoryLabel, reasonLabel, type SuggestedUser } from '@/data/mockSuggested';
 import { useSuggestedPalette } from '@/lib/suggestedTheme';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { SuggestedFollowButton } from './SuggestedFollowButton';
 
 export function SuggestedRow({
@@ -36,7 +37,7 @@ export function SuggestedRow({
         accessibilityRole="button"
         accessibilityLabel={`Open ${user.username}`}
         style={styles.person}>
-        <Image source={{ uri: user.avatarUrl }} style={[styles.avatar, { backgroundColor: palette.skeleton }]} />
+        <EsogramAvatar imageUrl={user.avatarUrl} username={user.username} size={44} />
         <View style={styles.body}>
           <View style={styles.handleRow}>
             <Text style={[styles.username, { color: palette.text }]} numberOfLines={1}>

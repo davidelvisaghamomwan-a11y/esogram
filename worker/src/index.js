@@ -600,6 +600,57 @@ async function requireProfileUser(request, env) {
 const originOf = (request) => new URL(request.url).origin;
 const mediaUrl = (request, key) => (key ? `${originOf(request)}/media/${key}` : null);
 
+/**
+ * Where a provider picture may come from.
+ *
+ * The app sends the `photoURL` that Firebase already holds for a Google or a
+ * Facebook account. The Worker downloads it once and stores it as the avatar,
+ * so every screen (feed, comments, stories, profile, search) shows the same
+ * picture without any client change. Only these hosts are fetched: anything
+ * else is refused, which keeps the Worker from being used as a proxy.
+ */
+const PROVIDER_PHOTO_HOSTS = [
+  /\.googleusercontent\.com$/i,
+  /(^|\.)google\.com$/i,
+  /\.ggpht\.com$/i,
+  /\.fbsbx\.com$/i,
+  /\.fbcdn\.net$/i,
+];
+const PROVIDER_PHOTO_MAX_BYTES = 4 * 1024 * 1024;
+
+async function saveProviderPhoto(env, user, photoUrl) {
+  if (!user?.id || !photoUrl) return null;
+  // A picture the account already chose is never replaced by the provider's.
+  if (user.avatar_key) return null;
+  let url;
+  try {
+    url = new URL(String(photoUrl));
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (!PROVIDER_PHOTO_HOSTS.some((pattern) => pattern.test(url.hostname))) return null;
+  try {
+    const response = await fetch(url.toString(), { headers: { Accept: 'image/*' } });
+    if (!response.ok) return null;
+    const type = String(response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (!/^image\/(jpeg|png|webp)$/.test(type)) return null;
+    const declared = Number(response.headers.get('content-length') ?? 0);
+    if (declared > PROVIDER_PHOTO_MAX_BYTES) return null;
+    const bytes = await response.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > PROVIDER_PHOTO_MAX_BYTES) return null;
+    const extension = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' : 'jpg';
+    // A unique key, so two accounts can never write over one photo.
+    const key = `avatar/${user.id}/${crypto.randomUUID()}.${extension}`;
+    await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
+    await run(env, 'UPDATE users SET avatar_key = ? WHERE id = ?', key, user.id);
+    return key;
+  } catch (error) {
+    console.error('provider photo not saved', String(error?.message ?? error));
+    return null;
+  }
+}
+
 function mapUser(request, row) {
   if (!row) return null;
   return {
@@ -1345,6 +1396,9 @@ async function register(request, env) {
     }
     throw err;
   }
+  // A Google or Facebook account arrives with a picture. Take it now, so the
+  // new profile shows a photo from the first screen.
+  if (body.photo_url) await saveProviderPhoto(env, { id: uid }, body.photo_url);
   const user = await one(env, 'SELECT * FROM users WHERE id = ?', uid);
   return json({ user: mapUser(request, user) }, 201);
 }
@@ -1506,6 +1560,9 @@ async function updateMe(request, env) {
     }
     throw error;
   }
+  // The provider picture (Firebase photoURL) is copied into R2 once, when the
+  // account has no avatar of its own.
+  if (body.photo_url) await saveProviderPhoto(env, user, body.photo_url);
   const profile = await profilePayload(request, env, user.id, user.id);
   const fresh = await one(env, 'SELECT email, location FROM users WHERE id = ?', user.id);
   return json({ user: { ...profile, email: fresh?.email ?? null, location: fresh?.location ?? null } });

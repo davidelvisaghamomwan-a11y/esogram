@@ -8,8 +8,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { toImageSource } from '@/lib/feed';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import {
   formatCount,
   postCountLabel,
@@ -197,10 +197,7 @@ export function SearchResults({
         style={styles.row}
         accessibilityRole="button"
         accessibilityLabel={user.username}>
-        <Image
-          source={toImageSource(user.avatar)}
-          style={[styles.avatar, { backgroundColor: palette.skeleton }]}
-        />
+        <EsogramAvatar imageUrl={user.avatar} username={user.username} size={46} />
         <View style={styles.rowText}>
           <View style={styles.nameLine}>
             <Text style={[styles.rowTitle, { color: palette.text }]} numberOfLines={1}>

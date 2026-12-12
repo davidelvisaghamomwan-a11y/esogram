@@ -162,6 +162,32 @@ export function mediaUrl(key: string | null | undefined): string {
   return `${API_BASE}/media/${key.replace(/^\/+/, '')}`;
 }
 
+/**
+ * Copies the Google or Facebook picture into the account.
+ *
+ * Firebase keeps `photoURL` for those providers. The Worker downloads it once
+ * and stores it in R2 as the avatar, so the feed header, the comment box, the
+ * stories row, the search rows and the profile page all show the same photo.
+ * A picture the user uploaded in the app is never replaced.
+ *
+ * Returns true when the account has an avatar after the call.
+ */
+export async function syncProviderPhoto(): Promise<boolean> {
+  if (!isApiConfigured || !auth?.currentUser) return false;
+  const photoUrl = auth.currentUser.photoURL;
+  if (!photoUrl) return false;
+  try {
+    const data = await apiRequest<{ user: UserRow }>('/api/me', {
+      method: 'PATCH',
+      body: JSON.stringify({ photo_url: photoUrl }),
+    });
+    return Boolean(mapProfile(data.user).avatar);
+  } catch {
+    // A missing picture must never block sign-in; the letter circle stays.
+    return false;
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Auth — Firebase Authentication; the Worker verifies the Firebase ID token  */
 /* -------------------------------------------------------------------------- */
@@ -222,7 +248,15 @@ export async function signInWithGoogleIdToken(
     const result = await signInWithCredential(instance, credential);
     try {
       const data = await apiRequest<AuthResponse>('/api/me');
-      return { profile: mapProfile(data.user), displayName: result.user.displayName ?? '' };
+      const profile = mapProfile(data.user);
+      // The Google account already has a picture: keep it on the profile.
+      if (!profile.avatar && result.user.photoURL) {
+        if (await syncProviderPhoto()) {
+          const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
+          if (fresh) return { profile: mapProfile(fresh.user), displayName: result.user.displayName ?? '' };
+        }
+      }
+      return { profile, displayName: result.user.displayName ?? '' };
     } catch (err) {
       if (err instanceof ApiError && err.code === 'profile_missing') {
         return { profile: null, displayName: result.user.displayName ?? '' };
@@ -245,7 +279,15 @@ export async function signInWithFacebookAccessToken(
     const result = await signInWithCredential(instance, credential);
     try {
       const data = await apiRequest<AuthResponse>('/api/me');
-      return { profile: mapProfile(data.user), displayName: result.user.displayName ?? '' };
+      const profile = mapProfile(data.user);
+      // The Facebook account already has a picture: keep it on the profile.
+      if (!profile.avatar && result.user.photoURL) {
+        if (await syncProviderPhoto()) {
+          const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
+          if (fresh) return { profile: mapProfile(fresh.user), displayName: result.user.displayName ?? '' };
+        }
+      }
+      return { profile, displayName: result.user.displayName ?? '' };
     } catch (err) {
       if (err instanceof ApiError && err.code === 'profile_missing') {
         return { profile: null, displayName: result.user.displayName ?? '' };
@@ -338,7 +380,12 @@ export async function createProfileForSignedInAccount(
   }
   const data = await apiRequest<AuthResponse>('/api/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ username, display_name: displayName.trim() }),
+    body: JSON.stringify({
+      username,
+      display_name: displayName.trim(),
+      // A Google sign-up carries its picture, so the first profile has a photo.
+      photo_url: instance.currentUser.photoURL ?? null,
+    }),
   });
   return mapProfile(data.user);
 }
@@ -487,7 +534,15 @@ export async function fetchSessionUser(): Promise<UserProfile | null> {
   if (!auth.currentUser) return null;
   try {
     const data = await apiRequest<{ user: UserRow }>('/api/me');
-    return mapProfile(data.user);
+    const profile = mapProfile(data.user);
+    // A Google account signed in on an older build has no stored picture yet.
+    if (!profile.avatar && auth.currentUser.photoURL) {
+      if (await syncProviderPhoto()) {
+        const fresh = await apiRequest<{ user: UserRow }>('/api/me').catch(() => null);
+        if (fresh) return mapProfile(fresh.user);
+      }
+    }
+    return profile;
   } catch (err) {
     // Only "nobody usable is signed in" means null: no accepted token (401) or
     // no profile row (404 profile_missing). Network and server faults are real

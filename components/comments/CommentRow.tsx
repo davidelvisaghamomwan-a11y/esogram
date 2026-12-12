@@ -12,7 +12,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useTheme } from '@/lib/theme';
 import type { Comment } from '@/lib/mockComments';
 import { commentTimeAgo, formatCount } from '@/lib/mockComments';
@@ -60,9 +61,10 @@ export function CommentRow({
         onPress={() => go(`/profile/${comment.username}`)}
         accessibilityRole="button"
         accessibilityLabel={`Open ${comment.username}`}>
-        <Image
-          source={{ uri: avatar ?? `https://picsum.photos/seed/${comment.username}/80/80` }}
-          style={[styles.avatar, dense ? styles.avatarSmall : null]}
+        <EsogramAvatar
+          imageUrl={avatar}
+          username={comment.username}
+          size={dense ? 28 : 34}
         />
       </Pressable>
 
@@ -102,12 +104,10 @@ export function CommentRow({
                 style={styles.previewRow}
                 accessibilityRole="button"
                 accessibilityLabel={`See reply from ${preview.username}`}>
-                <Image
-                  source={{
-                    uri: replyAvatars[preview.username] ??
-                      `https://picsum.photos/seed/${preview.username}/60/60`,
-                  }}
-                  style={styles.previewAvatar}
+                <EsogramAvatar
+                  imageUrl={replyAvatars[preview.username]}
+                  username={preview.username}
+                  size={22}
                 />
                 <View style={styles.previewText}>
                   <CommentText text={preview.text} author={preview.username} numberOfLines={2} />

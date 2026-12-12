@@ -8,7 +8,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   FlatList,
-  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -28,6 +27,7 @@ import { formatCount, reelTimeAgo } from '@/lib/reels';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 
 type Props = {
   visible: boolean;
@@ -113,9 +113,10 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${item.username}`}>
-                  <Image
-                    source={{ uri: users[item.username]?.avatar ?? users[me]?.avatar }}
-                    style={styles.avatar}
+                  <EsogramAvatar
+                    imageUrl={users[item.username]?.avatar}
+                    username={item.username}
+                    size={32}
                   />
                 </Pressable>
                 <View style={styles.body}>
@@ -186,7 +187,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
           ) : null}
 
           <View style={styles.composer}>
-            <Image source={{ uri: users[me]?.avatar }} style={styles.avatar} />
+            <EsogramAvatar imageUrl={users[me]?.avatar} username={me} size={32} />
             <TextInput
               value={text}
               onChangeText={setText}

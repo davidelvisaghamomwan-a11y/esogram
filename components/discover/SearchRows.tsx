@@ -15,11 +15,11 @@ import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { useRef } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { toImageSource } from '@/lib/feed';
 import { useExplorePalette } from '@/lib/exploreTheme';
 import { shortCount } from '@/lib/mockSearch';
 import type { RecentSearch, SearchAudio, SearchPerson, SearchPlace, SearchTag } from '@/lib/searchData';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { FollowPill, HashTile } from './ui';
 
 /**
@@ -85,10 +85,7 @@ export function AccountRow({
         accessibilityRole="button"
         accessibilityLabel={`Open ${person.username}`}
         style={styles.rowMain}>
-        <Image
-          source={toImageSource(person.avatar)}
-          style={[styles.avatar, { backgroundColor: palette.skeleton }]}
-        />
+        <EsogramAvatar imageUrl={person.avatar} username={person.username} size={44} />
         <View style={styles.body}>
           <View style={styles.handleRow}>
             <Text style={[styles.username, { color: palette.text }]} numberOfLines={1}>
@@ -145,10 +142,7 @@ export function PersonCard({
         accessibilityRole="button"
         accessibilityLabel={`Open ${person.username}`}
         style={styles.cardMain}>
-        <Image
-          source={toImageSource(person.avatar)}
-          style={[styles.cardAvatar, { backgroundColor: palette.skeleton }]}
-        />
+        <EsogramAvatar imageUrl={person.avatar} username={person.username} size={76} />
         <View style={styles.cardNameLine}>
           <Text style={[styles.cardUsername, { color: palette.text }]} numberOfLines={1}>
             {person.username}

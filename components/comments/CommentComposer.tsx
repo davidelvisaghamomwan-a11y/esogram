@@ -15,6 +15,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { Sheet } from '@/components/profile/ui';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 import {
   COMMENT_EMOJIS,
   COMMENT_STICKERS,
@@ -96,7 +97,7 @@ export function CommentComposer({
               style={styles.mentionRow}
               accessibilityRole="button"
               accessibilityLabel={`Mention ${username}`}>
-              <Image source={{ uri: users[username]?.avatar }} style={styles.mentionAvatar} />
+              <EsogramAvatar imageUrl={users[username]?.avatar} username={username} size={26} />
               <Text style={[styles.mentionName, { color: theme.text }]}>@{username}</Text>
             </Pressable>
           ))}
@@ -104,7 +105,12 @@ export function CommentComposer({
       ) : null}
 
       <View style={styles.row}>
-        <Image source={{ uri: users[me]?.avatar }} style={styles.avatar} />
+        <EsogramAvatar
+          imageUrl={users[me]?.avatar}
+          username={me}
+          size={32}
+          style={{ marginBottom: 4 }}
+        />
         <TextInput
           value={draft}
           onChangeText={onChange}

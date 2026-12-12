@@ -10,7 +10,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
   Animated,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,11 +19,12 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { toImageSource, type MediaSource } from '@/lib/feed';
+import type { MediaSource } from '@/lib/feed';
 import { useExplorePalette } from '@/lib/exploreTheme';
 import { EXPLORE_CATEGORIES, type ExploreCategory } from '@/lib/exploreData';
 import { goBack } from '@/utils/navigation';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 
 /* -------------------------------------------------------------------------- */
 /* Header                                                                     */
@@ -323,7 +323,7 @@ export function PersonRow({
       style={styles.personRow}
       accessibilityRole="button"
       accessibilityLabel={username}>
-      <Image source={toImageSource(avatar)} style={[styles.avatar, { backgroundColor: palette.skeleton }]} />
+      <EsogramAvatar imageUrl={avatar} username={username} size={46} />
       <View style={styles.personText}>
         <View style={styles.nameLine}>
           <Text style={[styles.username, { color: palette.text }]} numberOfLines={1}>

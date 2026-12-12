@@ -1,6 +1,12 @@
-import { Image, StyleSheet, Text, View } from 'react-native';
-import { toImageSource, type MediaSource } from '@/lib/feed';
-import { useTheme } from '@/lib/theme';
+/**
+ * The older name for the shared avatar.
+ *
+ * Every screen now uses `EsogramAvatar` (a cached photo, then a readable letter
+ * circle on red). This wrapper keeps the many existing `<Avatar />` call sites
+ * on the same behaviour, so a photo shows up in all of them at once.
+ */
+import { EsogramAvatar } from './EsogramAvatar';
+import type { MediaSource } from '@/lib/feed';
 
 type Props = {
   /** Avatar URL or bundled asset. Empty shows the initial instead. */
@@ -13,40 +19,6 @@ type Props = {
   style?: object;
 };
 
-/**
- * One avatar for the whole app: a real photo when the account has one, and a
- * neutral initial circle when it does not. No bundled photo of another person
- * is ever used in its place.
- */
 export function Avatar({ source, name, size = 32, style }: Props) {
-  const theme = useTheme();
-  const image = toImageSource(source);
-  const frame = {
-    width: size,
-    height: size,
-    borderRadius: size / 2,
-    backgroundColor: theme.skeleton,
-  };
-
-  if (image) {
-    return <Image source={image} style={[frame, style]} />;
-  }
-
-  return (
-    <View style={[frame, styles.initialWrap, style]}>
-      <Text style={[styles.initial, { color: theme.textMuted, fontSize: Math.round(size * 0.42) }]}>
-        {(name ?? '?').slice(0, 1).toUpperCase()}
-      </Text>
-    </View>
-  );
+  return <EsogramAvatar imageUrl={source} username={name} size={size} style={style} />;
 }
-
-const styles = StyleSheet.create({
-  initialWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  initial: {
-    fontWeight: '700',
-  },
-});

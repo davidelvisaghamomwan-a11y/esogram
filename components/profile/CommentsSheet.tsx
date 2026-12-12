@@ -7,7 +7,6 @@
  */
 import { useState } from 'react';
 import {
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -24,6 +23,7 @@ import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
 
 /** Shared empty list: a selector must return the same reference for a stable store. */
 const NO_COMMENTS: never[] = [];
@@ -93,9 +93,10 @@ export function CommentsSheet({
             ) : (
               visibleComments.map((comment) => (
                 <View key={comment.id} style={styles.comment}>
-                  <Image
-                    source={{ uri: users[comment.username]?.avatar ?? users[me]?.avatar }}
-                    style={styles.avatar}
+                  <EsogramAvatar
+                    imageUrl={users[comment.username]?.avatar}
+                    username={comment.username}
+                    size={32}
                   />
                   <View style={styles.commentBody}>
                     <Text style={[styles.commentText, { color: theme.text }]}>
@@ -122,7 +123,7 @@ export function CommentsSheet({
           </ScrollView>
 
           <View style={[styles.inputRow, { borderTopColor: theme.border }]}>
-            <Image source={{ uri: users[me]?.avatar }} style={styles.avatar} />
+            <EsogramAvatar imageUrl={users[me]?.avatar} username={me} size={32} />
             <TextInput
               value={text}
               onChangeText={setText}
