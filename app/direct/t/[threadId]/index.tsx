@@ -42,6 +42,7 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { goneAccountLabel } from '@/data/mockDeleted';
 import { ChatHeader } from '@/components/dm/ChatHeader';
+import { SendGiftSheet } from '@/components/dm/SendGiftSheet';
 import { ActiveCallBar } from '@/components/dm/ActiveCallBar';
 import { DmSidebar } from '@/components/dm/DmSidebar';
 import { Composer } from '@/components/dm/Composer';
@@ -150,6 +151,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const [viewerFor, setViewerFor] = useState<DmMessage | null>(null);
   const [replyFromLink, setReplyFromLink] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
+  const [giftOpen, setGiftOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<PickerTab | null>(null);
   const [postPicker, setPostPicker] = useState<'post' | 'reel' | null>(null);
   const [profilePicker, setProfilePicker] = useState(false);
@@ -447,6 +449,9 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
           go(`/direct/t/${thread.id}/call/${thread.kind === 'group' ? 'group' : 'video'}`)
         }
         onOpenInfo={() => go(`/direct/t/${thread.id}/info`)}
+        onGift={
+          other && !otherGone && !thread.request ? () => setGiftOpen(true) : undefined
+        }
         callsEnabled={!thread.request && !otherGone}
       />
       <ActiveCallBar threadId={thread.id} />
@@ -776,7 +781,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         <ListRow title="Photos" icon="images-outline" onPress={() => { setAttachOpen(false); void pickPhoto(false); }} />
         <ListRow title="Stickers, GIFs and emojis" icon="happy-outline" onPress={() => { setAttachOpen(false); setPickerTab('stickers'); }} />
         <ListRow title="Camera" icon="camera-outline" onPress={() => { setAttachOpen(false); void pickPhoto(true); }} />
-        <ListRow title="Gift" icon="gift-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/gift/send`); }} />
+        <ListRow title="Gift" icon="gift-outline" onPress={() => { setAttachOpen(false); setGiftOpen(true); }} />
         <ListRow title="Poll" icon="stats-chart-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/poll/create`); }} />
         <ListRow title="Question" icon="help-circle-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/question/create`); }} />
         <ListRow title="Quiz" icon="game-controller-outline" onPress={() => { setAttachOpen(false); go(`/direct/t/${thread.id}/quiz/create`); }} />
@@ -785,6 +790,18 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         <ListRow title="Location" icon="location-outline" onPress={() => { setAttachOpen(false); setLocationPicker(true); }} />
         <ListRow title="Profile" icon="person-circle-outline" onPress={() => { setAttachOpen(false); setProfilePicker(true); }} />
       </Sheet>
+
+      {/* Send Gift: a sheet over the chat, one person per gift */}
+      {other ? (
+        <SendGiftSheet
+          visible={giftOpen}
+          threadId={thread.id}
+          receiver={other}
+          receiverName={name}
+          onClose={() => setGiftOpen(false)}
+          onNotice={show}
+        />
+      ) : null}
 
       {/* Share a post or reel */}
       <Sheet

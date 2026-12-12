@@ -15,6 +15,7 @@ import { create } from 'zustand';
 import {
   GIFT_EXPIRY_MS,
   HOST_SHARE,
+  RECEIVER_SHARE,
   itemById,
   type Gift,
   type GiftItem,
@@ -25,6 +26,7 @@ import {
   fetchGiftWallet,
   sendGiftToWorker,
 } from '@/lib/giftApi';
+import { isApiConfigured } from '@/lib/config';
 
 export type GiftSettings = {
   allow: 'everyone' | 'followers' | 'nobody';
@@ -128,6 +130,8 @@ export const useGiftStore = create<GiftState>((set, get) => ({
   // real one. A refused purchase takes the device count back.
   buyCoins: async (coins) => {
     set((state) => ({ balance: state.balance + coins }));
+    // No Worker: the device keeps the pack, so the mock shop still works.
+    if (!isApiConfigured) return true;
     const result = await buyCoinsFromWorker(coins);
     if (result) {
       set({ balance: result.balance });
@@ -171,6 +175,8 @@ export const useGiftStore = create<GiftState>((set, get) => ({
 
     // The Worker holds the coins and the row. Its balance replaces the count
     // here; a refused gift leaves the list and the device numbers go back.
+    // No Worker: the device row and the device balance are the truth.
+    if (!isApiConfigured) return gift;
     void sendGiftToWorker({
       giftId: item.id,
       threadId,
@@ -194,11 +200,17 @@ export const useGiftStore = create<GiftState>((set, get) => ({
     return gift;
   },
 
+  // The receiver earns 70% of the coins; the other 30% is the app fee.
   acceptGift: (giftId) =>
-    set((state) => ({
-      gifts: state.gifts.map((gift) => (gift.id === giftId ? { ...gift, status: 'accepted' } : gift)),
-      earned: state.earned + (state.gifts.find((gift) => gift.id === giftId)?.priceCoins ?? 0),
-    })),
+    set((state) => {
+      const price = state.gifts.find((gift) => gift.id === giftId)?.priceCoins ?? 0;
+      return {
+        gifts: state.gifts.map((gift) =>
+          gift.id === giftId ? { ...gift, status: 'accepted' } : gift
+        ),
+        earned: state.earned + Math.floor(price * RECEIVER_SHARE),
+      };
+    }),
 
   thankGift: (giftId) =>
     set((state) => ({

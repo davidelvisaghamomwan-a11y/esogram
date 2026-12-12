@@ -20,6 +20,8 @@ type StoryTrayProps = {
   yourUsername?: string;
   /** True when any live story of yours uses the Close Friends audience. */
   yourCloseFriendsStory?: boolean;
+  /** Accounts muted for stories: their ring stays at the end, grey. */
+  mutedUsernames?: Set<string>;
 };
 
 export function StoryTray({
@@ -32,6 +34,7 @@ export function StoryTray({
   yourAvatar,
   yourUsername,
   yourCloseFriendsStory = false,
+  mutedUsernames,
 }: StoryTrayProps) {
   const theme = useTheme();
   const { width, gutter, small } = useLayout();
@@ -106,6 +109,8 @@ export function StoryTray({
 
       {others.map((story) => {
         const closeFriendsStory = story.audience === 'close_friends';
+        // A muted story is not hidden: it waits at the end with a grey ring.
+        const dimmed = Boolean(mutedUsernames?.has(story.author.username));
         return (
         <TouchableOpacity
           key={story.id}
@@ -124,13 +129,21 @@ export function StoryTray({
               gap={2}
               backgroundColor={theme.background}
               color={
-                closeFriendsStory ? theme.closeFriend : story.seen ? theme.border : undefined
+                closeFriendsStory
+                  ? (dimmed ? theme.border : theme.closeFriend)
+                  : story.seen || dimmed
+                    ? theme.border
+                    : undefined
               }>
-              <Avatar source={story.author.avatar} name={story.author.username} size={avatar} />
+              <View style={dimmed ? styles.dimmed : undefined}>
+                <Avatar source={story.author.avatar} name={story.author.username} size={avatar} />
+              </View>
             </StoryRing>
           </View>
           <View style={styles.usernameRow}>
-            <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
+            <Text
+              style={[styles.username, { color: dimmed ? theme.textMuted : theme.text }]}
+              numberOfLines={1}>
               {story.author.username}
             </Text>
             {story.author.isVerified ? <VerifiedBadge username={story.author.username} isVerified showUsername={false} size={12} /> : null}
@@ -181,6 +194,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 19,
   },
+  dimmed: { opacity: 0.45 },
   usernameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, marginTop: 8, maxWidth: '100%' },
   username: {
     marginTop: 0,

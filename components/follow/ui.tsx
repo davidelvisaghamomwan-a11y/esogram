@@ -15,6 +15,7 @@ import {
   View,
 } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { Ionicons } from '@expo/vector-icons';
 import type {
   FollowCategory,
   FollowCategoryMeta,
@@ -32,6 +33,7 @@ export function FollowStateButton({
   onPress,
   accessibilityLabel,
   label,
+  chevron = false,
   compact = false,
 }: {
   state: FollowButtonState;
@@ -39,6 +41,8 @@ export function FollowStateButton({
   accessibilityLabel?: string;
   /** Overrides the visible text, e.g. "Unfollow" in Least Interacted. */
   label?: string;
+  /** A "∨" after "Following": the button opens a small menu. */
+  chevron?: boolean;
   compact?: boolean;
 }) {
   const theme = useTheme();
@@ -80,6 +84,14 @@ export function FollowStateButton({
           numberOfLines={1}>
           {text}
         </Text>
+        {chevron && state === 'following' ? (
+          <Ionicons
+            name="chevron-down"
+            size={compact ? 13 : 15}
+            color={theme.text}
+            style={styles.followChevron}
+          />
+        ) : null}
       </Pressable>
     </Animated.View>
   );
@@ -250,12 +262,15 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 3,
     paddingHorizontal: 14,
   },
   followCompact: { minWidth: 78, height: 30, paddingHorizontal: 10 },
   followText: { fontSize: 14, fontWeight: '700' },
+  followChevron: { marginTop: 1 },
 
   tabs: {
     flexDirection: 'row',

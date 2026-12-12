@@ -44,6 +44,7 @@ import { VerifiedInfoSheet } from "@/components/verified/VerifiedInfoSheet";
 import { useAdStore } from "@/store/adStore";
 import { InterstitialHost } from "@/components/ads/InterstitialHost";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
+import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -756,7 +757,10 @@ export default function RootLayout() {
       <ThemeProvider>
         <SafeAreaProvider>
           <LanguageProvider>
-            <RootNavigator />
+            {/* A screen that throws shows a message instead of closing the app. */}
+            <AppErrorBoundary>
+              <RootNavigator />
+            </AppErrorBoundary>
             {/* One host for every interstitial, so no screen draws its own. */}
             <InterstitialHost />
           </LanguageProvider>

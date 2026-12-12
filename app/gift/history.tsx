@@ -22,7 +22,6 @@ import {
   usdFromCoins,
 } from '@/data/mockGifts';
 import { Notice, useNotice } from '@/components/profile/ui';
-import { confirm } from '@/utils/confirm';
 import { go, goBack } from '@/utils/navigation';
 
 type Tab = 'sent' | 'received' | 'claimed';
@@ -35,7 +34,6 @@ export default function GiftHistoryRoute() {
   const balance = useGiftStore((state) => state.balance);
   const earned = useGiftStore((state) => state.earned);
   const spent = useGiftStore((state) => state.spent);
-  const withdraw = useGiftStore((state) => state.withdraw);
   const { notice, show } = useNotice();
   const [tab, setTab] = useState<Tab>('sent');
 
@@ -80,21 +78,12 @@ export default function GiftHistoryRoute() {
               <Text style={styles.smallButtonText}>Buy coins</Text>
             </Pressable>
             <Pressable
-              onPress={() =>
-                void confirm({
-                  title: 'Withdraw earnings?',
-                  message: `${coinsLabel(earned)} becomes ${usdFromCoins(earned)}. A creator payout is mock in this build.`,
-                  confirmLabel: 'Withdraw',
-                }).then((ok) => {
-                  if (!ok) return;
-                  withdraw(earned);
-                  show('Withdrawal requested');
-                })
-              }
+              onPress={() => go('/gift/earnings')}
               style={[styles.smallButton, { backgroundColor: theme.dmInput }]}
-              accessibilityRole="button">
+              accessibilityRole="button"
+              accessibilityLabel="Open earnings and withdraw">
               <Text style={[styles.smallButtonText, { color: theme.text }]}>
-                Withdraw {usdFromCoins(earned)}
+                Earnings {usdFromCoins(earned)}
               </Text>
             </Pressable>
           </View>

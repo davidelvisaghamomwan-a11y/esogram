@@ -72,16 +72,61 @@ export const GIFT_ITEMS: GiftItem[] = [
   { id: 'gift-coffee', name: 'Coffee', emoji: '☕', priceCoins: 12, priceUSD: 0.99, category: 'food', isPremium: false },
 ];
 
-export const COIN_PACKS = [
-  { id: 'coins-100', coins: 100, priceUSD: 0.99, popular: false },
-  { id: 'coins-500', coins: 500, priceUSD: 4.99, popular: true },
-  { id: 'coins-1000', coins: 1000, priceUSD: 9.99, popular: false },
+/**
+ * The four gifts the chat sheet offers, in the order the reference shows.
+ * Prices are fixed in coins and their dollar value.
+ */
+export const SEND_GIFT_ITEMS: GiftItem[] = [
+  { id: 'gift-card', name: 'Gift Card', emoji: '🎁', priceCoins: 500, priceUSD: 5, category: 'luxury', isPremium: false },
+  { id: 'gift-roses', name: 'Roses', emoji: '🌹', priceCoins: 50, priceUSD: 0.5, category: 'flowers', isPremium: false },
+  { id: 'gift-hearts', name: 'Hearts', emoji: '💕', priceCoins: 100, priceUSD: 1, category: 'hearts', isPremium: false },
+  { id: 'gift-cake', name: 'Cake', emoji: '🧁', priceCoins: 200, priceUSD: 2, category: 'food', isPremium: false },
+];
+
+/** The four coin packs, in the order the shop shows them. */
+export const COIN_PACKS: {
+  id: string;
+  coins: number;
+  priceUSD: number;
+  description: string;
+  popular: boolean;
+}[] = [
+  {
+    id: 'coins-100',
+    coins: 100,
+    priceUSD: 0.99,
+    description: 'Best for trying out gifts',
+    popular: false,
+  },
+  {
+    id: 'coins-500',
+    coins: 500,
+    priceUSD: 4.99,
+    description: 'Most value for creators',
+    popular: true,
+  },
+  {
+    id: 'coins-1000',
+    coins: 1000,
+    priceUSD: 9.99,
+    description: 'Great for regular supporters',
+    popular: false,
+  },
+  {
+    id: 'coins-5000',
+    coins: 5000,
+    priceUSD: 49.99,
+    description: 'Best value · 20% bonus savings',
+    popular: false,
+  },
 ];
 
 /** 1000 coins = $10 when a creator withdraws. */
 export const COIN_VALUE_USD = 0.01;
 /** A live host keeps 80% of the coins a viewer sends. */
 export const HOST_SHARE = 0.8;
+/** The person who receives a gift keeps 70%; the app fee is the other 30%. */
+export const RECEIVER_SHARE = 0.7;
 /** A gift that is not accepted in seven days expires and is refunded. */
 export const GIFT_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
 

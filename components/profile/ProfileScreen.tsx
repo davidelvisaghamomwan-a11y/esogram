@@ -33,6 +33,7 @@ import { useReelsStore } from '@/store/reelsStore';
 import { mapProfilePost, useFeedStore } from '@/store/feedStore';
 import type { ProfileUser } from '@/lib/profileData';
 import { ShareSheet } from '@/components/share/ShareSheet';
+import { ProfileQrSheet } from '@/components/profile/ProfileQrSheet';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useLiveStore } from '@/store/liveStore';
@@ -349,6 +350,7 @@ export function ProfileScreen() {
 
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
   const [createSheet, setCreateSheet] = useState(false);
   const [shareSheet, setShareSheet] = useState(false);
   const [highlightSheet, setHighlightSheet] = useState<(HighlightSummary & { reload: () => void }) | null>(null);
@@ -809,53 +811,26 @@ export function ProfileScreen() {
         onClose={() => setSafetySheet(false)}
         title={`@${account.username}`}>
         <ListRow
-          title="Report account"
-          subtitle="Tell the safety team what is wrong"
-          icon="flag-outline"
+          title="Report"
+          icon="alert-circle-outline"
           onPress={() => {
             setSafetySheet(false);
             go(`/report/user/${account.username}`);
           }}
         />
         <ListRow
-          title={restricted.includes(account.username) ? 'Unrestrict' : 'Restrict'}
-          subtitle={
-            restricted.includes(account.username)
-              ? 'Their comments show again'
-              : 'Their comments wait for your approval'
-          }
-          icon="alert-circle-outline"
-          onPress={restrictAccount}
-        />
-        <ListRow
-          title={mutedFor(account.username) ? 'Mute settings' : 'Mute'}
-          subtitle={
-            mutedFor(account.username)
-              ? 'Change stories, posts, notes, messages or broadcast'
-              : 'Hide their stories, posts or notes without unfollowing'
-          }
-          icon="notifications-off-outline"
-          onPress={() => {
-            setSafetySheet(false);
-            setMuteSheetOpen(true);
-          }}
-        />
-        <View style={styles.sheetGap} />
-        <ListRow
-          title={`Block @${account.username}`}
-          subtitle="They lose your follow and cannot message you"
+          title="Block"
           icon="ban-outline"
           destructive
           onPress={() => void blockAccount()}
         />
-        <View style={styles.sheetGap} />
         <ListRow
-          title="Copy profile URL"
+          title="Copy Profile URL"
           icon="link-outline"
           onPress={() => void copyProfileLink()}
         />
         <ListRow
-          title="Share profile"
+          title="Share Profile"
           icon="share-outline"
           onPress={() => {
             setSafetySheet(false);
@@ -871,12 +846,31 @@ export function ProfileScreen() {
           }}
         />
         <ListRow
-          title="Safety Center"
-          icon="shield-checkmark-outline"
+          title="Send message"
+          icon="chatbubble-ellipses-outline"
           onPress={() => {
             setSafetySheet(false);
-            go('/settings/safety');
+            go(`/direct/${account.username}`);
           }}
+        />
+        <ListRow
+          title="QR code"
+          icon="qr-code-outline"
+          onPress={() => {
+            setSafetySheet(false);
+            setQrOpen(true);
+          }}
+        />
+        <View style={styles.sheetGap} />
+        <ListRow
+          title={restricted.includes(account.username) ? 'Unrestrict' : 'Restrict'}
+          subtitle={
+            restricted.includes(account.username)
+              ? 'Their comments show again'
+              : 'Their comments wait for your approval'
+          }
+          icon="alert-circle-outline"
+          onPress={restrictAccount}
         />
         <ListRow title="Cancel" onPress={() => setSafetySheet(false)} />
       </Sheet>
@@ -943,6 +937,18 @@ export function ProfileScreen() {
           <Text style={[styles.aboutValue, { color: theme.text }]}>
             {account.isPrivate ? 'Private' : 'Public'}{account.isVerified ? ' · Verified' : ''}
           </Text>
+        </View>
+        <View style={styles.aboutRow}>
+          <Text style={[styles.aboutLabel, { color: theme.textMuted }]}>Date joined</Text>
+          <Text style={[styles.aboutValue, { color: theme.text }]}>Not shared</Text>
+        </View>
+        <View style={styles.aboutRow}>
+          <Text style={[styles.aboutLabel, { color: theme.textMuted }]}>Country</Text>
+          <Text style={[styles.aboutValue, { color: theme.text }]}>Not shared</Text>
+        </View>
+        <View style={styles.aboutRow}>
+          <Text style={[styles.aboutLabel, { color: theme.textMuted }]}>Former usernames</Text>
+          <Text style={[styles.aboutValue, { color: theme.text }]}>None</Text>
         </View>
         <ListRow title="Close" onPress={() => setAboutSheet(false)} />
       </Sheet>
@@ -1031,6 +1037,15 @@ export function ProfileScreen() {
       {/* Account menu: switch, add, log out */}
       <Sheet visible={accountSheet} onClose={() => setAccountSheet(false)} title={account.username}>
         <ListRow
+          title="Monetization"
+          subtitle="Earnings, gifts and coins"
+          icon="wallet-outline"
+          onPress={() => {
+            setAccountSheet(false);
+            go('/monetization');
+          }}
+        />
+        <ListRow
           title="Switch account"
           subtitle="Open another profile"
           icon="swap-horizontal-outline"
@@ -1075,6 +1090,20 @@ export function ProfileScreen() {
         <ListRow title="Live" icon="radio-outline" onPress={() => { if (!guardRestrictedAction('live')) return; setCreateSheet(false); go('/create/live'); }} />
       </Sheet>
 
+      {/* QR code: a real code that opens this profile. */}
+      {account ? (
+        <ProfileQrSheet
+          visible={qrOpen}
+          username={account.username}
+          displayName={account.displayName}
+          avatar={account.avatar}
+          bio={account.bio}
+          link={generateProfileLink(account.username)}
+          onClose={() => setQrOpen(false)}
+          onNotice={show}
+        />
+      ) : null}
+
       {/* Share profile: the same dark sheet a post uses. */}
       <ShareSheet
         visible={shareSheet && Boolean(account)}
@@ -1086,23 +1115,13 @@ export function ProfileScreen() {
             name: users[username]?.displayName,
             avatar: users[username]?.avatar,
           }))}
-        onSend={(usernames) => {
+        onSendTo={(username) => {
           if (!account) return;
           const dm = useDmStore.getState();
           const message = `Follow @${account.username} on Esogram\n${generateProfileLink(account.username)}`;
-          let lastThread: string | null = null;
-          for (const username of usernames) {
-            const threadId = dm.ensureThreadWith(username);
-            if (!threadId) continue;
-            dm.send(threadId, { kind: 'text', text: message });
-            lastThread = threadId;
-          }
-          setShareSheet(false);
-          if (lastThread) go(`/direct/t/${lastThread}`);
-        }}
-        onCreateGroup={() => {
-          setShareSheet(false);
-          go('/direct/new');
+          const threadId = dm.ensureThreadWith(username);
+          if (!threadId) return;
+          dm.send(threadId, { kind: 'text', text: message });
         }}
         onAddToStory={() => {
           if (!account) return;
@@ -1111,7 +1130,6 @@ export function ProfileScreen() {
         }}
         onShare={() => void shareProfile()}
         onCopyLink={() => void copyProfileLink()}
-        subject={account ? generateProfileLink(account.username) : ''}
       />
 
       {/* Long press a highlight */}

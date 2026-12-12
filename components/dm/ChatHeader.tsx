@@ -26,6 +26,7 @@ export function ChatHeader({
   onAudioCall,
   onVideoCall,
   onOpenInfo,
+  onGift,
   callsEnabled = true,
   closeFriend = false,
   muted = false,
@@ -41,6 +42,8 @@ export function ChatHeader({
   onAudioCall: () => void;
   onVideoCall: () => void;
   onOpenInfo: () => void;
+  /** Opens the Send Gift sheet. A group chat has no single person to gift. */
+  onGift?: () => void;
   /** A message request has no calls until it is accepted. */
   callsEnabled?: boolean;
   /** Green star and label when this person is on your Close Friends list. */
@@ -134,6 +137,15 @@ export function ChatHeader({
             <Ionicons name="videocam-outline" size={25} color={theme.text} />
           </Pressable>
         </>
+      ) : null}
+      {onGift ? (
+        <Pressable
+          onPress={onGift}
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel="Send gift">
+          <Ionicons name="gift-outline" size={23} color={theme.text} />
+        </Pressable>
       ) : null}
       <Pressable
         onPress={onOpenInfo}

@@ -1,15 +1,16 @@
 /**
- * The dark share sheet: search, Create group, a person per row with a circle to
- * pick, and the round action buttons along the bottom.
+ * Share sheet for a post, a reel or a profile.
  *
- * It is dark in both app themes, like the reference sheet, because it opens
- * over a photo and the photo should stay the brightest thing on screen.
+ * The shape follows the reference: a light sheet 70% high with a handle,
+ * "Share" and an X, a "To: Search" pill, "Send to friends" with one Send
+ * button per row, and four quick actions along the bottom.
  *
- * Why a Modal: every caller (a feed post, a reel, a profile) opens it over its
- * own screen, and the backdrop lets that screen stay visible behind the sheet.
+ * A row sends to one person and becomes "Sent" with a check mark; the sheet
+ * stays open so the same post can go to several friends in a row. Every colour
+ * comes from `useTheme()`, so light and dark mode both read well.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -21,55 +22,61 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { useTheme } from '@/lib/theme';
 
 export type SharePerson = {
   username: string;
-  /** Display name, shown above the handle when there is one. */
+  /** Display name, shown under the handle when there is one. */
   name?: string;
   avatar?: string;
+  /** "Active now" / "Active 1h ago"; leave out to hide the line. */
+  status?: string;
 };
 
 type Props = {
   visible: boolean;
   onClose: () => void;
   people: SharePerson[];
-  /** Send the item to the people the user picked. */
-  onSend: (usernames: string[]) => void;
-  onCreateGroup?: () => void;
-  onAddToStory?: () => void;
-  /** Third-party or system share. The label matches the app that opens. */
-  onShare?: () => void;
+  /** Send the item to one person. The row shows "Sent" after this resolves. */
+  onSendTo: (username: string) => void | Promise<void>;
   onCopyLink?: () => void;
-  /** Optional legacy context string; intentionally not rendered as a URL. */
-  subject?: string;
-  /** Extra action, for example WhatsApp. */
+  onAddToStory?: () => void;
   onWhatsApp?: () => void;
+  /** The system share sheet, behind the "More" button. */
+  onShare?: () => void;
 };
-
-const C = {
-  sheet: '#262626',
-  row: '#262626',
-  input: '#3A3A3C',
-  border: '#3A3A3C',
-  text: '#FFFFFF',
-  muted: '#A8A8A8',
-  accent: '#0095F6',
-} as const;
 
 export function ShareSheet({
   visible,
   onClose,
   people,
-  onSend,
-  onCreateGroup,
-  onAddToStory,
-  onShare,
+  onSendTo,
   onCopyLink,
+  onAddToStory,
   onWhatsApp,
+  onShare,
 }: Props) {
+  const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
-  const [picked, setPicked] = useState<string[]>([]);
+  const [sent, setSent] = useState<string[]>([]);
+  const [notice, setNotice] = useState('');
+
+  // Every open starts clean, even after the sheet was closed with the backdrop.
+  useEffect(() => {
+    if (!visible) {
+      setQuery('');
+      setSent([]);
+      setNotice('');
+    }
+  }, [visible]);
+
+  const copyLink = async () => {
+    if (!onCopyLink) return;
+    await onCopyLink();
+    setNotice('Link copied');
+    setTimeout(() => setNotice(''), 1800);
+  };
 
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -81,124 +88,168 @@ export function ShareSheet({
     );
   }, [people, query]);
 
-  const toggle = (username: string) =>
-    setPicked((current) =>
-      current.includes(username)
-        ? current.filter((item) => item !== username)
-        : [...current, username]
-    );
-
-  const close = () => {
-    setQuery('');
-    setPicked([]);
-    onClose();
+  const send = async (username: string) => {
+    if (sent.includes(username)) return;
+    setSent((current) => [...current, username]);
+    try {
+      await onSendTo(username);
+    } catch {
+      setSent((current) => current.filter((item) => item !== username));
+    }
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={close}>
-      <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="Close share sheet" />
-      <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-        <View style={styles.handle} />
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.root}>
+        <Pressable
+          style={styles.backdrop}
+          onPress={onClose}
+          accessibilityLabel="Close share sheet"
+        />
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: theme.background,
+              borderColor: theme.border,
+              paddingBottom: Math.max(insets.bottom, 12),
+            },
+          ]}>
+          <View style={[styles.handle, { backgroundColor: theme.border }]} />
 
-        <View style={styles.searchRow}>
-          <Ionicons name="search" size={20} color={C.muted} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search"
-            placeholderTextColor={C.muted}
-            style={styles.searchInput}
-            accessibilityLabel="Search people"
-          />
-          {picked.length > 0 ? (
+          <View style={styles.titleRow}>
+            <View style={styles.titleSide} />
+            <Text style={[styles.title, { color: theme.text }]}>Share</Text>
             <Pressable
-              onPress={() => {
-                onSend(picked);
-                close();
-              }}
+              onPress={onClose}
+              style={styles.titleSide}
+              hitSlop={8}
               accessibilityRole="button"
-              accessibilityLabel={`Send to ${picked.length} people`}>
-              <Text style={styles.sendText}>
-                Send{picked.length > 1 ? ` (${picked.length})` : ''}
-              </Text>
+              accessibilityLabel="Close">
+              <Ionicons name="close" size={24} color={theme.text} />
             </Pressable>
-          ) : (
-            <Ionicons name="person-add-outline" size={22} color={C.muted} />
-          )}
-        </View>
+          </View>
 
-        <ScrollView
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}>
-          {onCreateGroup ? (
-            <Pressable
-              onPress={onCreateGroup}
-              style={styles.row}
-              accessibilityRole="button"
-              accessibilityLabel="Create group">
-              <View style={styles.groupCircle}>
-                <Ionicons name="person-add-outline" size={22} color={C.text} />
-              </View>
-              <Text style={styles.groupLabel}>Create group</Text>
-            </Pressable>
-          ) : null}
+          <View
+            style={[
+              styles.search,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}>
+            <Ionicons name="search" size={18} color={theme.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="To: Search"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.searchInput, { color: theme.text }]}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Search friends"
+            />
+          </View>
 
-          {shown.map((person) => {
-            const on = picked.includes(person.username);
-            return (
-              <Pressable
-                key={person.username}
-                onPress={() => toggle(person.username)}
-                style={styles.row}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={`Send to ${person.username}`}>
-                <EsogramAvatar
-                  imageUrl={person.avatar}
-                  username={person.username}
-                  size={48}
-                />
-                <View style={styles.personText}>
-                  {person.name ? (
-                    <>
-                      <Text style={styles.personName} numberOfLines={1}>
-                        {person.name}
-                      </Text>
-                      <Text style={styles.personHandle} numberOfLines={1}>
-                        {person.username}
-                      </Text>
-                    </>
-                  ) : (
-                    <Text style={styles.personName} numberOfLines={1}>
+          <Text style={[styles.heading, { color: theme.text }]}>Send to friends</Text>
+
+          <ScrollView
+            style={styles.list}
+            contentContainerStyle={styles.listContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
+            {shown.map((person) => {
+              const isSent = sent.includes(person.username);
+              return (
+                <View key={person.username} style={styles.row}>
+                  <EsogramAvatar
+                    imageUrl={person.avatar}
+                    username={person.username}
+                    size={44}
+                  />
+                  <View style={styles.personText}>
+                    <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
                       {person.username}
                     </Text>
-                  )}
+                    {person.status ? (
+                      <Text
+                        style={[styles.status, { color: theme.textMuted }]}
+                        numberOfLines={1}>
+                        {person.status}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Pressable
+                    onPress={() => void send(person.username)}
+                    disabled={isSent}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isSent ? `Sent to ${person.username}` : `Send to ${person.username}`
+                    }
+                    style={({ pressed }) => [
+                      styles.sendButton,
+                      {
+                        backgroundColor: isSent ? theme.surface : theme.accent,
+                        opacity: pressed ? 0.8 : 1,
+                      },
+                    ]}>
+                    {isSent ? (
+                      <>
+                        <Text style={[styles.sendText, { color: theme.text }]}>Sent</Text>
+                        <Ionicons name="checkmark" size={15} color={theme.text} />
+                      </>
+                    ) : (
+                      <Text style={[styles.sendText, { color: theme.onAccent }]}>Send</Text>
+                    )}
+                  </Pressable>
                 </View>
-                <View style={[styles.circle, on ? styles.circleOn : null]}>
-                  {on ? <Ionicons name="checkmark" size={16} color="#FFFFFF" /> : null}
-                </View>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+              );
+            })}
+            {shown.length === 0 ? (
+              <Text style={[styles.empty, { color: theme.textMuted }]}>
+                No friends match that name.
+              </Text>
+            ) : null}
+          </ScrollView>
 
-        <View style={styles.actionsRow}>
-          {onAddToStory ? (
-            <Action label="Add to story" icon="add-circle-outline" onPress={onAddToStory} />
+          {notice ? (
+            <Text style={[styles.notice, { color: theme.textMuted }]}>{notice}</Text>
           ) : null}
-          {onWhatsApp ? <Action label="WhatsApp" icon="logo-whatsapp" onPress={onWhatsApp} /> : null}
-          {onShare ? <Action label="Share" icon="share-outline" onPress={onShare} /> : null}
-          {onCopyLink ? <Action label="Copy link" icon="link-outline" onPress={onCopyLink} /> : null}
-        </View>
 
+          <View style={[styles.actions, { borderTopColor: theme.border }]}>
+            {onCopyLink ? (
+              <QuickAction
+                label="Copy Link"
+                icon="link-outline"
+                onPress={() => void copyLink()}
+              />
+            ) : null}
+            {onAddToStory ? (
+              <QuickAction
+                label="Share to Story"
+                icon="logo-instagram"
+                onPress={onAddToStory}
+              />
+            ) : null}
+            {onWhatsApp ? (
+              <QuickAction
+                label="WhatsApp"
+                icon="logo-whatsapp"
+                onPress={onWhatsApp}
+              />
+            ) : null}
+            {onShare ? (
+              <QuickAction
+                label="More"
+                icon="ellipsis-horizontal-circle-outline"
+                onPress={onShare}
+              />
+            ) : null}
+          </View>
+        </View>
       </View>
     </Modal>
   );
 }
 
-function Action({
+function QuickAction({
   label,
   icon,
   onPress,
@@ -207,16 +258,17 @@ function Action({
   icon: keyof typeof Ionicons.glyphMap;
   onPress: () => void;
 }) {
+  const theme = useTheme();
   return (
     <Pressable
       onPress={onPress}
       style={styles.action}
       accessibilityRole="button"
       accessibilityLabel={label}>
-      <View style={styles.actionCircle}>
-        <Ionicons name={icon} size={24} color={C.text} />
+      <View style={[styles.actionCircle, { backgroundColor: theme.surface }]}>
+        <Ionicons name={icon} size={22} color={theme.text} />
       </View>
-      <Text style={styles.actionLabel} numberOfLines={1}>
+      <Text style={[styles.actionLabel, { color: theme.textMuted }]} numberOfLines={2}>
         {label}
       </Text>
     </Pressable>
@@ -224,84 +276,95 @@ function Action({
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'transparent' },
+  root: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject },
   sheet: {
-    backgroundColor: C.sheet,
-    borderTopLeftRadius: 18,
-    borderTopRightRadius: 18,
+    height: '70%',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 8,
-    maxHeight: '66%',
   },
   handle: {
     alignSelf: 'center',
     width: 42,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#6B6B6B',
-    marginBottom: 14,
+    marginBottom: 8,
   },
-  searchRow: {
+  titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginHorizontal: 16,
-    paddingHorizontal: 12,
-    height: 46,
-    borderRadius: 10,
-    backgroundColor: C.input,
+    paddingHorizontal: 8,
+    minHeight: 40,
   },
-  searchInput: { flex: 1, color: C.text, fontSize: 15, paddingVertical: 0 },
-  sendText: { color: C.accent, fontSize: 15, fontWeight: '700' },
-  list: { flexGrow: 0 },
-  listContent: { paddingTop: 8 },
+  titleSide: {
+    width: 44,
+    height: 40,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    paddingRight: 8,
+  },
+  title: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '700' },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 12,
+    marginTop: 6,
+    paddingHorizontal: 12,
+    minHeight: 42,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  searchInput: { flex: 1, fontSize: 15, paddingVertical: 8 },
+  heading: {
+    fontSize: 15,
+    fontWeight: '700',
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  list: { flex: 1 },
+  listContent: { paddingBottom: 8 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 16,
-    minHeight: 64,
+    paddingVertical: 9,
   },
-  groupCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    borderWidth: 1.5,
-    borderColor: '#B0B0B0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  groupLabel: { color: C.text, fontSize: 15, fontWeight: '700' },
   personText: { flex: 1, minWidth: 0 },
-  personName: { color: C.text, fontSize: 15, fontWeight: '700' },
-  personHandle: { color: C.muted, fontSize: 13, marginTop: 1 },
-  circle: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 2,
-    borderColor: '#B0B0B0',
+  username: { fontSize: 15, fontWeight: '700' },
+  status: { fontSize: 13, marginTop: 2 },
+  sendButton: {
+    minWidth: 74,
+    height: 34,
+    borderRadius: 8,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
   },
-  circleOn: { backgroundColor: C.accent, borderColor: C.accent },
-  actionsRow: {
+  sendText: { fontSize: 14, fontWeight: '700' },
+  empty: { fontSize: 14, textAlign: 'center', paddingTop: 24 },
+  notice: { fontSize: 12, textAlign: 'center', paddingBottom: 4 },
+  actions: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: C.border,
-    marginTop: 6,
   },
   action: { flex: 1, alignItems: 'center', gap: 6 },
   actionCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: C.input,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionLabel: { color: C.text, fontSize: 12, fontWeight: '600' },
+  actionLabel: { fontSize: 12, fontWeight: '600', textAlign: 'center' },
 });

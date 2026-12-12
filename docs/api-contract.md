@@ -110,6 +110,7 @@ Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
 | --- | --- | --- |
 | GET | `/api/users/:username/followers?page=1` | `{ users, total, next_page }`, 25 per page, newest follow first; private accounts answer only their owner and their followers; blocked pairs left out |
 | GET | `/api/users/:username/following?page=1` | same shape and privacy rule |
+| GET | `/api/users/:username/following/categories` | owner only; `{ [username]: { followedAt, lastInteractionAt, feedWeight, mutualFollowers, closeFriend } }` from D1 relationship, engagement, publishing and Close Friends data |
 | DELETE | `/api/followers/:username/remove` | owner only; removes that account's follow edge with no notification row |
 | POST | `/follow/:username` | follows a public account, or creates a request for a private one |
 | DELETE | `/follow/:username` | unfollows; removes only the caller's edge |
