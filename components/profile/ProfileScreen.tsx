@@ -18,7 +18,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
@@ -26,6 +26,8 @@ import { apiRequest, fetchProfilePostsPage, type UserPostTile } from '@/lib/api'
 import type { FeedPost } from '@/lib/feed';
 import { mapProfilePost, useFeedStore } from '@/store/feedStore';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
+import { ShareSheet } from '@/components/share/ShareSheet';
+import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useLiveStore } from '@/store/liveStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -793,30 +795,44 @@ export function ProfileScreen() {
         <ListRow title="Live" icon="radio-outline" onPress={() => { if (!guardRestrictedAction('live')) return; setCreateSheet(false); go('/create/live'); }} />
       </Sheet>
 
-      {/* Share profile */}
-      <Sheet visible={shareSheet} onClose={() => setShareSheet(false)} title="Share profile">
-        <View style={styles.sharePreview}>
-          <Image source={{ uri: account.avatar }} style={styles.shareAvatar} />
-          <View style={styles.sharePreviewText}>
-            <Text style={[styles.shareName, { color: theme.text }]}>{account.displayName}</Text>
-            <Text style={[styles.shareHandle, { color: theme.textMuted }]} numberOfLines={1}>
-              {generateProfileLink(account.username).replace(/^https?:\/\//, '')}
-            </Text>
-          </View>
-        </View>
-        <PrimaryButton label="Share profile" onPress={() => void shareProfile()} />
-        <View style={styles.sheetGap} />
-        <PrimaryButton label="Copy link" variant="secondary" onPress={() => void copyProfileLink()} />
-        <View style={styles.sheetGap} />
-        <PrimaryButton
-          label="Manage links"
-          variant="ghost"
-          onPress={() => {
-            setShareSheet(false);
-            go(`/profile/${account.username}/links`);
-          }}
-        />
-      </Sheet>
+      {/* Share profile: the same dark sheet a post uses. */}
+      <ShareSheet
+        visible={shareSheet && Boolean(account)}
+        onClose={() => setShareSheet(false)}
+        people={Object.keys(users)
+          .filter((username) => username !== me)
+          .map((username) => ({
+            username,
+            name: users[username]?.displayName,
+            avatar: users[username]?.avatar,
+          }))}
+        onSend={(usernames) => {
+          if (!account) return;
+          const dm = useDmStore.getState();
+          const message = `Follow @${account.username} on Esogram\n${generateProfileLink(account.username)}`;
+          let lastThread: string | null = null;
+          for (const username of usernames) {
+            const threadId = dm.ensureThreadWith(username);
+            if (!threadId) continue;
+            dm.send(threadId, { kind: 'text', text: message });
+            lastThread = threadId;
+          }
+          setShareSheet(false);
+          if (lastThread) go(`/direct/t/${lastThread}`);
+        }}
+        onCreateGroup={() => {
+          setShareSheet(false);
+          go('/direct/new');
+        }}
+        onAddToStory={() => {
+          if (!account) return;
+          setShareSheet(false);
+          go(`/create/story?username=${account.username}`);
+        }}
+        onShare={() => void shareProfile()}
+        onCopyLink={() => void copyProfileLink()}
+        subject={account ? generateProfileLink(account.username) : ''}
+      />
 
       {/* Long press a highlight */}
       <Sheet
