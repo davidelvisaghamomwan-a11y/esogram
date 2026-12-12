@@ -1,14 +1,8 @@
 /**
  * Share a post — /post/:postId/share
  *
- * Deep link: esogram://post/123/share
- *
- * The post stays visible at the top and the dark share sheet slides over it:
- * search, Create group, one row per person with a circle to pick, then the
- * round buttons for Add to story, WhatsApp, Share and Copy link.
- *
- * Every option uses the public link https://esogram.app/post/:postId, so the
- * receiver opens the same post on the web or in the app.
+ * Keep the original post visible behind the share sheet so the user can see
+ * exactly what they are sharing. The image fills the available preview area.
  */
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
@@ -96,10 +90,9 @@ export default function SharePostScreen() {
 
   return (
     <View style={styles.screen}>
-      {/* The post behind the sheet, so the sharer knows what they send. */}
       {post ? (
         <View style={styles.preview}>
-          <Image source={toImageSource(post.image)} style={styles.previewImage} resizeMode="cover" />
+          <Image source={toImageSource(post.image)} style={styles.previewImage} resizeMode="contain" />
           <View style={[styles.topRow, { paddingTop: insets.top + 4 }]}>
             <Pressable
               onPress={() => goBack(`/post/${postId}`)}
@@ -138,15 +131,14 @@ export default function SharePostScreen() {
         onWhatsApp={() => void whatsapp()}
         onShare={() => void systemShare()}
         onCopyLink={() => void copy()}
-        subject={link}
       />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#000000' },
-  preview: { height: '34%', minHeight: 220, backgroundColor: '#000000' },
+  screen: { flex: 1, backgroundColor: '#FFFFFF' },
+  preview: { flex: 1, minHeight: 260, backgroundColor: '#FFFFFF' },
   previewImage: { width: '100%', height: '100%' },
   topRow: {
     position: 'absolute',
@@ -160,7 +152,7 @@ const styles = StyleSheet.create({
   },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  author: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  author: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', textShadowColor: '#000000', textShadowRadius: 4 },
   captionWrap: {
     position: 'absolute',
     left: 0,
