@@ -8,7 +8,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   FlatList,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -18,6 +17,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { useState } from 'react';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -38,6 +38,7 @@ type Props = {
 
 export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: Props) {
   const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardHeight();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const comments = useReelComments(reelId);
@@ -74,9 +75,11 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
           accessibilityRole="button"
           accessibilityLabel="Close comments"
         />
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+        <View
+          style={[styles.sheet, {
+            paddingBottom: keyboard > 0 ? keyboard : Math.max(insets.bottom, 8),
+            maxHeight: keyboard > 0 ? '100%' : '56%',
+          }]}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.title}>
@@ -208,7 +211,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
               </Text>
             </Pressable>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </View>
     </Modal>
   );
@@ -218,7 +221,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.5)' },
   sheet: {
-    maxHeight: '82%',
+    maxHeight: '56%',
     backgroundColor: '#121212',
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
@@ -244,7 +247,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   // Content-sized: a short thread keeps a short sheet.
-  list: { flexGrow: 0, maxHeight: 380 },
+  list: { flex: 1, minHeight: 120, maxHeight: 380 },
   comment: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 9 },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#262626' },
   body: { flex: 1 },
