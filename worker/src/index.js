@@ -1853,7 +1853,7 @@ async function listComments(request, env, params) {
   await assertCanViewPost(env, params.id, viewer?.id ?? null);
   const rows = await all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, c.body, c.created_at
+    `SELECT c.id, c.post_id, c.user_id, u.username, u.is_verified, c.body, c.created_at
        FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.post_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at ASC LIMIT 200`,
     params.id
@@ -1864,6 +1864,7 @@ async function listComments(request, env, params) {
       post_id: row.post_id,
       user_id: row.user_id,
       username: row.username,
+      is_verified: Number(row.is_verified ?? 0),
       body: row.body,
       created_at: row.created_at,
     }))
@@ -1893,6 +1894,7 @@ async function addComment(request, env, params) {
       post_id: params.id,
       user_id: user.id,
       username: user.username,
+      is_verified: Number(user.is_verified ?? 0),
       body: text,
       created_at: now(),
     },
