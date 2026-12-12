@@ -9,7 +9,6 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   FlatList,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
