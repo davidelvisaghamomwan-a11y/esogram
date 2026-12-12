@@ -152,6 +152,7 @@ export type PostRow = {
   avatar_key: string | null;
   image_key: string;
   image_url?: string | null;
+  media_items?: { id: string; type: string; url: string; thumbnail?: string | null; width?: number | null; height?: number | null }[];
   poster_key?: string | null;
   poster_url?: string | null;
   /** 320 px copy of a photo; absent on posts made before the media engine. */
@@ -261,7 +262,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
     },
-    media: [{ id: `${row.id}-media-0`, type, url, thumbnail, width, height }],
+    media: row.media_items?.length ? row.media_items.map((item, index) => ({ id: item.id || `${row.id}-media-${index}`, type: item.type === 'video' ? 'video' : 'image', url: item.url, thumbnail: item.thumbnail || undefined, width: item.width ?? undefined, height: item.height ?? undefined })) : [{ id: `${row.id}-media-0`, type, url, thumbnail, width, height }],
     image: url,
     sensitive: Boolean(row.sensitive),
     caption: row.caption ?? '',
