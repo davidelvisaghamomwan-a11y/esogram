@@ -66,6 +66,7 @@ export type ReelComment = {
   username: string;
   text: string;
   createdAt: string;
+  isVerified?: boolean;
   likes: number;
 };
 
