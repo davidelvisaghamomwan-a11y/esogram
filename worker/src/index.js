@@ -3316,16 +3316,20 @@ async function sendMessage(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.body ?? '').trim();
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  const kind = ['text', 'photo', 'video'].includes(body.kind) ? String(body.kind) : 'text';
+  const duration = Math.max(0, Math.min(60 * 60 * 1000, Math.round(Number(body.duration_ms ?? 0) || 0)));
   if (!text && !mediaKey) throw new HttpError(400, 'empty_message', 'Write something or attach media first');
   if (mediaKey && (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey)))) {
     throw new HttpError(400, 'invalid_media', 'Message attachments must be uploaded by the sender');
   }
+  if (kind === 'text' && !text) throw new HttpError(400, 'missing_text', 'Text message is empty');
+  if (kind !== 'text' && !mediaKey) throw new HttpError(400, 'missing_media', 'Upload the attachment first');
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(
     env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at) VALUES (?,?,?,?,?,?)',
-    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt
+    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
+    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt, kind, duration
   );
   const recipient = await one(
     env,
@@ -3334,7 +3338,7 @@ async function sendMessage(request, env, params) {
     user.id
   );
   if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
-  return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, created_at: createdAt }, 201);
+  return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, kind, duration_ms: duration, created_at: createdAt }, 201);
 }
 
 async function createThread(request, env) {
@@ -3392,12 +3396,17 @@ async function upload(request, env) {
   // HEIC arrives only when the device could not convert it to WebP.
   const isImage = /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type);
   const isVideo = /^video\/(mp4|quicktime|webm)$/.test(type);
-  if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_type', 'Images and videos only');
+  const isAudio = kind === 'message' && /^audio\/(mpeg|mp4|m4a|aac|wav|webm|ogg|3gpp)$/.test(type);
+  if (!isImage && !isVideo && !isAudio) {
+    throw new HttpError(415, 'unsupported_type', 'Unsupported message attachment type');
+  }
   const bytes = await file.arrayBuffer();
-  const max = isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = isAudio ? 25 * 1024 * 1024 : isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
   if (bytes.byteLength > max) throw new HttpError(413, 'too_large', 'File is too big');
 
-  const ext = (type.split('/')[1] ?? 'bin').replace('jpeg', 'jpg').replace('quicktime', 'mov');
+  const ext = (type.split('/')[1] ?? 'bin')
+    .replace('jpeg', 'jpg').replace('quicktime', 'mov')
+    .replace('mpeg', 'mp3').replace('mp4', 'm4a').replace('3gpp', '3gp');
   const key = `${kind}/${user.id}/${crypto.randomUUID()}.${ext}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
   return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
@@ -9030,7 +9039,7 @@ async function sendVoiceMessage(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
   if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload the recording first');
-  if (!mediaKey.startsWith(`message/${user.id}/`)) {
+  if (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey))) {
     throw new HttpError(400, 'invalid_media', 'Voice notes must be uploaded by the sender');
   }
   const duration = Math.max(0, Math.round(Number(body.duration ?? body.duration_ms ?? 0)));
