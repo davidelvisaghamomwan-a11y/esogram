@@ -7054,7 +7054,6 @@ async function followingCategories(request, env, params) {
         ? `Followed by ${Number(row.mutual_count)} accounts you follow`
         : '',
       closeFriend: Boolean(row.close_friend),
-      isVerified: Boolean(row.is_verified),
     };
   }
   return json(categories);
