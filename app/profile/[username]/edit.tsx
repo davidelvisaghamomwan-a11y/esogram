@@ -392,10 +392,10 @@ export default function EditProfileScreen() {
           </View>
           {handleChanged && !handleOk ? (
             <Text style={[styles.helper, { color: theme.danger }]}>
-              {handleTaken ? 'That username is taken.' : 'Use 3–30 letters, numbers, dots or underscores.'}
+              {handleTaken ? USERNAME_TAKEN : usernameError(normalizedHandle) ?? USERNAME_TAKEN}
             </Text>
           ) : handleChanged ? (
-            <Text style={[styles.helper, { color: '#2E7D32' }]}>@{normalizedHandle} is available</Text>
+            <Text style={[styles.helper, { color: '#2E7D32' }]}>✓ Available</Text>
           ) : null}
 
           <SectionLabel>Bio</SectionLabel>

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
@@ -56,6 +56,17 @@ const Createaccount = () => {
   const [facebookNote, setFacebookNote] = useState('');
   const [usernameStatus, setUsernameStatus] = useState('');
   const [checkingUsername, setCheckingUsername] = useState(false);
+  // The rule answers as you type, before any request goes out.
+  const handleProblem = username.length ? usernameError(normalizeUsername(username)) : null;
+
+  // A good name is checked shortly after typing stops, so the field can answer
+  // "Available" without a submit.
+  useEffect(() => {
+    if (handleProblem || !username.trim() || !isApiConfigured) return;
+    const timer = setTimeout(() => checkUsername(username), 500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [username, handleProblem]);
 
   const handleCreate = async () => {
     if (busy) return;
@@ -237,7 +248,9 @@ const Createaccount = () => {
           autoCorrect={false}
           style={styles.field}
         />
-        {checkingUsername ? (
+        {handleProblem ? (
+          <Text style={[styles.usernameStatus, styles.usernameBad]}>{handleProblem}</Text>
+        ) : checkingUsername ? (
           <Text style={styles.usernameStatus}>Checking username…</Text>
         ) : usernameStatus ? (
           <Text
@@ -405,6 +418,7 @@ const makeStyles = (theme) => ({
   },
   usernameStatus: { color: theme.textMuted, fontSize: 12, marginTop: 6 },
   usernameOk: { color: '#2E7D32', fontWeight: '600' },
+  usernameBad: { color: theme.danger },
   fieldLabel: {
     color: theme.textMuted,
     fontSize: 12,

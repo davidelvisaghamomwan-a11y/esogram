@@ -14,7 +14,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -56,8 +56,26 @@ export default function FinishSignupScreen() {
   const [busy, setBusy] = useState(false);
   // Free handles offered when the typed one is taken.
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  // The answer from the Worker for the name in the field.
+  const [availability, setAvailability] = useState<'' | 'checking' | 'available' | 'taken'>('');
 
   const handle = normalizeUsername(username);
+
+  // The rule answers at once; a good name is checked after typing stops.
+  useEffect(() => {
+    setAvailability('');
+    if (!handle || usernameError(handle) || !isApiConfigured) return;
+    setAvailability('checking');
+    const timer = setTimeout(async () => {
+      try {
+        const result = await checkUsernameAvailability(handle);
+        setAvailability(result.available ? 'available' : 'taken');
+      } catch {
+        setAvailability('');
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [handle]);
   const birthDate = isoFromParts(dob);
 
   const leave = async () => {
@@ -185,9 +203,25 @@ export default function FinishSignupScreen() {
         <Text
           style={[
             styles.helper,
-            { color: handle.length > 0 && usernameError(handle) ? theme.danger : theme.textMuted },
+            {
+              color:
+                availability === 'available'
+                  ? '#2E7D32'
+                  : usernameError(handle) || availability === 'taken'
+                    ? theme.danger
+                    : theme.textMuted,
+              fontWeight: availability === 'available' ? '600' : '400',
+            },
           ]}>
-          {handle.length > 0 && usernameError(handle) ? usernameError(handle) : USERNAME_HELPER}
+          {usernameError(handle)
+            ? usernameError(handle)
+            : availability === 'available'
+              ? '✓ Available'
+              : availability === 'taken'
+                ? USERNAME_TAKEN
+                : availability === 'checking'
+                  ? 'Checking username…'
+                  : USERNAME_HELPER}
         </Text>
 
         {/* One username per account: a taken name offers free ones instead. */}
