@@ -15,6 +15,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
+import { Alert } from 'react-native';
 import { create } from 'zustand';
 import {
   DEFAULT_FOLLOW_PREFERENCES,
@@ -142,7 +143,16 @@ export const useFollowStore = create<FollowState>((set, get) => ({
 
     profile.toggleFollow(username);
     // POST /follow/:username. A missing route keeps the optimistic result.
-    void followRemote(username);
+    void followRemote(username).then((result) => {
+      if (!result.ok) {
+        Alert.alert(
+          result.offline ? 'Connection lost' : 'Could not follow',
+          result.offline
+            ? 'Your internet connection was lost or the request timed out. Reconnect and try again.'
+            : 'Esogram could not complete this follow request. Please try again.'
+        );
+      }
+    });
     haptic(Haptics.ImpactFeedbackStyle.Medium);
     return 'following';
   },
