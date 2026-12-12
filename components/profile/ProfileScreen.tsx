@@ -20,6 +20,7 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { deleteHighlight, type HighlightSummary } from '@/lib/highlightApi';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
@@ -30,7 +31,7 @@ import { useTagStore } from '@/store/tagStore';
 import { useTagHideStore } from '@/store/tagHideStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { mapProfilePost, useFeedStore } from '@/store/feedStore';
-import type { Highlight, ProfileUser } from '@/lib/profileData';
+import type { ProfileUser } from '@/lib/profileData';
 import { ShareSheet } from '@/components/share/ShareSheet';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -107,7 +108,6 @@ export function ProfileScreen() {
       .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0]
   );
   const updateAvatar = useProfileStore((state) => state.updateAvatar);
-  const deleteHighlight = useProfileStore((state) => state.deleteHighlight);
   const blockedList = useProfileStore((state) => state.blocked);
   const hasBlockedMe = useBlockedStore((state) => state.hasBlockedMe);
   const verified = useVerifiedStore((state) => state.isVerified);
@@ -345,7 +345,7 @@ export function ProfileScreen() {
   const [safetySheet, setSafetySheet] = useState(false);
   const [createSheet, setCreateSheet] = useState(false);
   const [shareSheet, setShareSheet] = useState(false);
-  const [highlightSheet, setHighlightSheet] = useState<Highlight | null>(null);
+  const [highlightSheet, setHighlightSheet] = useState<(HighlightSummary & { reload: () => void }) | null>(null);
   const [switchSheet, setSwitchSheet] = useState(false);
   const [blockSheetOpen, setBlockSheetOpen] = useState(false);
   const [muteSheetOpen, setMuteSheetOpen] = useState(false);
@@ -416,7 +416,7 @@ export function ProfileScreen() {
     show('Link copied');
   };
 
-  const shareHighlight = async (highlight: Highlight) => {
+  const shareHighlight = async (highlight: HighlightSummary) => {
     if (!account) return;
     setHighlightSheet(null);
     await Share.share({
@@ -712,7 +712,7 @@ export function ProfileScreen() {
           onMessagePress={() => go(`/direct/${account.username}`)}
           onLinksPress={() => go(`/profile/${account.username}/links`)}
           onHighlightPress={(highlightId) => go(`/profile/${account.username}/highlight/${highlightId}`)}
-          onHighlightLongPress={(highlight) => setHighlightSheet(highlight)}
+          onHighlightLongPress={(highlight, reload) => setHighlightSheet({ ...highlight, reload })}
           onNewHighlight={() => go(`/profile/${account.username}/highlight/create`)}
         />
         {isMe && hasModeratorAccess ? (
@@ -892,17 +892,18 @@ export function ProfileScreen() {
           title={closeFriendList.includes(account.username) ? 'Remove from Close Friends' : 'Add to Close Friends'}
           subtitle="Their stories show the green ring"
           icon="star-outline"
-          onPress={() => {
+          onPress={async () => {
             setFollowSheet(false);
             const friends = useCloseFriendsStore.getState();
             if (closeFriendList.includes(account.username)) {
-              friends.removeCloseFriend(account.username);
-              show(`Removed @${account.username} from Close Friends`);
+              const removed = await friends.removeCloseFriend(account.username);
+              show(removed ? `Removed @${account.username} from Close Friends` : 'Could not update Close Friends. Try again.');
               return;
             }
-            const result = friends.addCloseFriend(account.username);
+            const result = await friends.addCloseFriend(account.username);
             if (result === 'added') show(`@${account.username} is a Close Friend`);
             if (result === 'not_following') show('Follow this account first');
+            if (result === 'failed') show('Could not update Close Friends. Try again.');
           }}
         />
         <ListRow title="Cancel" onPress={() => setFollowSheet(false)} />
@@ -1119,16 +1120,21 @@ export function ProfileScreen() {
               destructive
               icon="trash-outline"
               onPress={() => {
-                const target = highlightSheet.id;
+                const { id: target, reload } = highlightSheet;
                 setHighlightSheet(null);
                 Alert.alert('Delete highlight?', 'The stories inside it stay in your archive.', [
                   { text: 'Cancel', style: 'cancel' },
                   {
                     text: 'Delete',
                     style: 'destructive',
-                    onPress: () => {
-                      deleteHighlight(target);
-                      show('Highlight deleted');
+                    onPress: async () => {
+                      try {
+                        await deleteHighlight(target);
+                        reload();
+                        show('Highlight deleted');
+                      } catch {
+                        show('Could not delete highlight.');
+                      }
                     },
                   },
                 ]);

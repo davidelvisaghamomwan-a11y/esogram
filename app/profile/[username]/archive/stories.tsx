@@ -7,13 +7,16 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
-import { FlatList, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useCallback, useMemo } from 'react';
+import { FlatList, ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo } from '@/lib/storyData';
 import { useProfileStore } from '@/store/profileStore';
-import { useStoryStore } from '@/store/storyStore';
+import { StoryThumbnail } from '@/components/story/StoryMedia';
+import { fetchStoryArchive } from '@/lib/highlightApi';
+import { useHighlightData } from '@/hooks/useHighlightData';
+import { storyFromRow } from '@/store/storyStore';
 import { go, goBack } from '@/utils/navigation';
 
 export default function StoryArchiveScreen() {
@@ -24,14 +27,9 @@ export default function StoryArchiveScreen() {
   const username = typeof raw === 'string' && raw ? raw : me;
   const isMine = username === me;
 
-  const all = useStoryStore((state) => state.archived);
-  const stories = useMemo(
-    () =>
-      all
-        .filter((story) => story.username === username)
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
-    [all, username]
-  );
+  const load = useCallback(() => fetchStoryArchive(), []);
+  const { data, loading, error, reload } = useHighlightData(isMine && me ? 'story-archive' : null, load);
+  const stories = useMemo(() => data?.map(storyFromRow) ?? [], [data]);
 
   const tile = (width - 4) / 3;
 
@@ -47,7 +45,9 @@ export default function StoryArchiveScreen() {
         </Pressable>
       </View>
 
-      <FlatList
+      {loading ? <ActivityIndicator color={STORY.text} /> : error ? (
+        <Pressable onPress={reload} style={styles.primary}><Text style={styles.primaryText}>Retry loading archive</Text></Pressable>
+      ) : <FlatList
         data={stories}
         keyExtractor={(item) => item.id}
         numColumns={3}
@@ -64,8 +64,8 @@ export default function StoryArchiveScreen() {
             <Text style={styles.emptyTitle}>No archived stories</Text>
             <Text style={styles.emptyText}>
               {isMine
-                ? 'Stories are saved here for 24 hours when Save to archive is on.'
-                : `@${username} has no archived stories.`}
+                ? 'After 24 hours, stories saved with Save to archive appear here.'
+                : 'Only the owner can see this archive.'}
             </Text>
             {isMine ? (
               <Pressable onPress={() => go('/story/settings')} style={styles.primary}>
@@ -76,7 +76,7 @@ export default function StoryArchiveScreen() {
         }
         renderItem={({ item }) => (
           <Pressable
-            onPress={() => go(`/story/${item.id}`)}
+            onPress={() => go(`/profile/${username}/highlight/archive?storyId=${encodeURIComponent(item.id)}`)}
             style={[styles.tile, { width: tile, height: tile * 1.6 }]}
             accessibilityRole="button"
             accessibilityLabel={`Open archived story from ${storyTimeAgo(item.createdAt)} ago`}
@@ -88,7 +88,7 @@ export default function StoryArchiveScreen() {
                 </Text>
               </View>
             ) : (
-              <Image source={{ uri: item.image }} style={styles.image} />
+              <StoryThumbnail uri={item.image} style={styles.image} />
             )}
             <View style={styles.badge}>
               <Ionicons
@@ -100,7 +100,7 @@ export default function StoryArchiveScreen() {
             </View>
           </Pressable>
         )}
-      />
+      />}
     </View>
   );
 }

@@ -79,7 +79,6 @@ export default function CreateCaptionScreen() {
   const users = useProfileStore((state) => state.users);
   const addPost = useProfileStore((state) => state.addPost);
   const addReel = useProfileStore((state) => state.addReel);
-  const addHighlight = useProfileStore((state) => state.addHighlight);
 
   const kind = useCreateStore((state) => state.kind);
   const media = useCreateStore((state) => state.media);
@@ -212,11 +211,7 @@ export default function CreateCaptionScreen() {
         return;
       }
       if (isStory) {
-        addHighlight('Your story', media[0].uri);
-        setProgress(100);
-        clearCreate();
-        show('Your story is live');
-        goReplace(`/profile/${me}`);
+        goReplace(`/story/editor?uri=${encodeURIComponent(media[0].uri)}&kind=${media[0].type === 'video' ? 'video' : 'photo'}`);
         return;
       }
 

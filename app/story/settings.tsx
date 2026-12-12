@@ -22,6 +22,8 @@ import { STORY } from '@/lib/storyTheme';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useCloseFriendsStore } from '@/store/closeFriendsStore';
+import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
 
 export default function StorySettingsScreen() {
@@ -33,7 +35,9 @@ export default function StorySettingsScreen() {
   const settings = useStoryStore((state) => state.settings);
   const updateSettings = useStoryStore((state) => state.updateSettings);
   const closeFriends = useSettingsStore((state) => state.closeFriends);
-  const toggleInList = useSettingsStore((state) => state.toggleInList);
+  const hiddenAccounts = useSettingsStore((state) => state.hideStoryFrom);
+  const setAudienceMember = useSettingsStore((state) => state.setStoryAudienceMember);
+  const { notice, show } = useNotice();
   const [openList, setOpenList] = useState<'hide' | 'close' | null>(null);
 
   const people = following.length
@@ -109,24 +113,20 @@ export default function StorySettingsScreen() {
             <View style={styles.rowText}>
               <Text style={styles.rowTitle}>Hide story from</Text>
               <Text style={styles.rowHint}>
-                {settings.hideFrom.length ? `${settings.hideFrom.length} account(s)` : 'Nobody yet'}
+                {hiddenAccounts.length ? `${hiddenAccounts.length} account(s)` : 'Nobody yet'}
               </Text>
             </View>
             <Ionicons name={openList === 'hide' ? 'chevron-up' : 'chevron-down'} size={19} color={STORY.muted} />
           </Pressable>
           {openList === 'hide'
             ? people.map((username) => {
-                const hidden = settings.hideFrom.includes(username);
+                const hidden = hiddenAccounts.includes(username);
                 return (
                   <Pressable
                     key={username}
-                    onPress={() =>
-                      updateSettings({
-                        hideFrom: hidden
-                          ? settings.hideFrom.filter((item) => item !== username)
-                          : [...settings.hideFrom, username],
-                      })
-                    }
+                    onPress={() => void setAudienceMember('hideStoryFrom', username, !hidden).then((ok) => {
+                      if (!ok) show('Could not update story privacy. Try again.');
+                    })}
                     style={styles.personRow}
                     accessibilityRole="button"
                     accessibilityLabel={`${hidden ? 'Unhide' : 'Hide'} from ${username}`}
@@ -161,7 +161,12 @@ export default function StorySettingsScreen() {
                 return (
                   <Pressable
                     key={username}
-                    onPress={() => toggleInList('closeFriends', username)}
+                    onPress={() => void (async () => {
+                      const friends = useCloseFriendsStore.getState();
+                      const result = included ? await friends.removeCloseFriend(username) : await friends.addCloseFriend(username);
+                      if (result === false || result === 'failed') show('Could not update Close Friends. Try again.');
+                      else if (result === 'not_following') show('Follow this account first.');
+                    })()}
                     style={styles.personRow}
                     accessibilityRole="button"
                     accessibilityLabel={`${included ? 'Remove' : 'Add'} ${username} ${included ? 'from' : 'to'} close friends`}
@@ -188,10 +193,11 @@ export default function StorySettingsScreen() {
         </Section>
 
         <Text style={styles.footnote}>
-          Hidden accounts keep seeing older stories. Close Friends stories only reach
+          Privacy changes apply to your active stories. Close Friends stories only reach
           the people on that list.
         </Text>
       </ScrollView>
+      <Notice message={notice} />
     </View>
   );
 }

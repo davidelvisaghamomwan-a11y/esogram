@@ -4,13 +4,16 @@
  * Rename it, open it, or delete it. Delete also closes this screen.
  */
 import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { Empty, Notice, PrimaryButton, ScreenHeader, useNotice } from '@/components/profile/ui';
+import { confirm } from '@/utils/confirm';
+import { deleteHighlight, fetchHighlight, renameHighlight } from '@/lib/highlightApi';
+import { useHighlightData } from '@/hooks/useHighlightData';
 import { go, goBack } from '@/utils/navigation';
 
 export default function EditHighlightScreen() {
@@ -18,43 +21,47 @@ export default function EditHighlightScreen() {
   const theme = useTheme();
   const { gutter } = useLayout();
   const me = useProfileStore((state) => state.me);
-  const highlights = useProfileStore((state) => state.highlights);
-  const renameHighlight = useProfileStore((state) => state.renameHighlight);
-  const deleteHighlight = useProfileStore((state) => state.deleteHighlight);
   const { notice, show } = useNotice();
-
   const username = typeof rawUsername === 'string' && rawUsername ? rawUsername : me;
   const highlightId = typeof id === 'string' ? id : '';
-  const highlight = highlights.find((item) => item.id === highlightId && item.ownerUsername === username);
-  const [title, setTitle] = useState(highlight?.title ?? '');
+  const load = useCallback(() => fetchHighlight(username, highlightId), [username, highlightId]);
+  const { data: highlight, loading, error, reload } = useHighlightData(me && username === me && highlightId ? highlightId : null, load);
+  const [draft, setTitle] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const title = draft ?? highlight?.title ?? '';
 
   if (!highlight) {
     return (
       <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
         <ScreenHeader title="Edit highlight" />
-        <Empty text="This highlight is not available." />
+        {loading ? <ActivityIndicator /> : error ? <PrimaryButton label="Retry loading highlight" onPress={reload} /> : <Empty text="This highlight is not available." />}
       </SafeAreaView>
     );
   }
 
-  const save = () => {
-    renameHighlight(highlight.id, title);
-    show('Highlight updated');
-    goBack(`/profile/${username}`);
+  const save = async () => {
+    if (busy || !title.trim()) return;
+    setBusy(true);
+    try {
+      await renameHighlight(highlight.id, title.trim());
+      goBack(`/profile/${username}`);
+    } catch {
+      show('Could not update highlight.');
+      setBusy(false);
+    }
   };
 
-  const remove = () => {
-    Alert.alert('Delete highlight?', 'The stories inside it stay in your archive.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          deleteHighlight(highlight.id);
-          goBack(`/profile/${username}`);
-        },
-      },
-    ]);
+  const remove = async () => {
+    if (busy || !(await confirm({ title: 'Delete highlight?', message: 'Saved stories stay in your archive.',
+      confirmLabel: 'Delete', destructive: true }))) return;
+    setBusy(true);
+    try {
+      await deleteHighlight(highlight.id);
+      goBack(`/profile/${username}`);
+    } catch {
+      show('Could not delete highlight.');
+      setBusy(false);
+    }
   };
 
   return (
@@ -65,12 +72,12 @@ export default function EditHighlightScreen() {
         <TextInput
           value={title}
           onChangeText={setTitle}
-          maxLength={24}
+          maxLength={60}
           style={[styles.input, { color: theme.text, borderColor: theme.border }]}
           placeholderTextColor={theme.textMuted}
         />
         <View style={styles.actions}>
-          <PrimaryButton label="Save" onPress={save} />
+          <PrimaryButton label="Save" onPress={() => void save()} disabled={busy || !title.trim()} />
           <View style={{ height: 8 }} />
           <PrimaryButton
             label="Open highlight"
@@ -78,7 +85,7 @@ export default function EditHighlightScreen() {
             onPress={() => go(`/profile/${username}/highlight/${highlight.id}`)}
           />
           <View style={{ height: 8 }} />
-          <PrimaryButton label="Delete highlight" variant="danger" onPress={remove} />
+          <PrimaryButton label="Delete highlight" variant="danger" onPress={() => void remove()} disabled={busy} />
         </View>
       </ScrollView>
       <Notice message={notice} />

@@ -42,6 +42,8 @@ import { StoryViewersSheet } from '@/components/story/StoryViewersSheet';
 import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
+import { isApiConfigured } from '@/lib/config';
+import { firstUnseenStory, liveStories } from '@/lib/storyNavigation';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { findBuiltIn } from '@/config/filters';
@@ -75,12 +77,14 @@ export default function StoryViewerScreen() {
   const keyboardHeight = useKeyboardHeight();
   const blockedEntries = useBlockedStore((state) => state.entries);
   const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
+  const mutedAccounts = useBlockMuteStore((state) => state.muted);
   const { width, height } = useWindowDimensions();
   // Tablet: a 9:16 frame with black bars, not a full-width story.
   const storyFrameWidth = Math.min(width, Math.round((height * 9) / 16));
 
   const storiesByUser = useStoryStore((state) => state.stories);
   const liked = useStoryStore((state) => state.liked);
+  const seen = useStoryStore((state) => state.seen);
   const settings = useStoryStore((state) => state.settings);
   const markSeen = useStoryStore((state) => state.markSeen);
   const toggleLike = useStoryStore((state) => state.toggleLike);
@@ -96,7 +100,7 @@ export default function StoryViewerScreen() {
 
   const direct = useMemo(() => {
     for (const list of Object.values(storiesByUser)) {
-      const row = list.find((story) => story.id === raw);
+      const row = liveStories(list).find((story) => story.id === raw || story.remoteId === raw);
       if (row) return row;
     }
     return null;
@@ -106,7 +110,7 @@ export default function StoryViewerScreen() {
   // one this screen opened with, or the one we swiped to.
   const [viewing, setViewing] = useState<string | null>(null);
   const owner = viewing ?? direct?.username ?? raw;
-  const stories = storiesByUser[owner] ?? [];
+  const stories = useMemo(() => liveStories(storiesByUser[owner] ?? []), [storiesByUser, owner]);
   const isMine = owner === me;
   const user = owner === me ? users[me] : users[owner];
   // Poppins Bold for the handle; the system bold is the fallback.
@@ -121,35 +125,45 @@ export default function StoryViewerScreen() {
       (storiesByUser[name] ?? []).some(
         (item) => Date.now() - new Date(item.createdAt).getTime() < 86_400_000
       );
-    const names = Object.keys(storiesByUser).filter(live);
+    const names = Object.keys(storiesByUser).filter((name) =>
+      live(name) &&
+      !blocked.includes(name) &&
+      !blockedEntries.some((entry) => entry.username === name) &&
+      !blockedByOthers.includes(name) &&
+      !mutedAccounts.some((entry) => entry.username === name && entry.muteStory) &&
+      liveStories(storiesByUser[name] ?? []).some(
+        (item) => item.audience !== 'close_friends' || item.visibilityVerified || canSeeCloseFriendsContent(name, me)
+      )
+    );
     const followed = followingList ?? [];
     return [
       ...names.filter((name) => name === me),
       ...names.filter((name) => name !== me && followed.includes(name)),
-      ...names.filter((name) => name !== me && !followed.includes(name)),
     ];
-  }, [storiesByUser, me, followingList]);
+  }, [storiesByUser, me, followingList, blocked, blockedEntries, blockedByOthers, mutedAccounts]);
 
   /** Move to the next (1) or previous (-1) person's stories. False when alone. */
   const switchOwner = (step: 1 | -1): boolean => {
-    if (ringOwners.length < 2) return false;
     const at = ringOwners.indexOf(owner);
-    const nextAt = ((at < 0 ? 0 : at) + step + ringOwners.length) % ringOwners.length;
+    if (at < 0) return false;
+    const nextAt = at + step;
+    if (nextAt < 0 || nextAt >= ringOwners.length) return false;
     const name = ringOwners[nextAt];
     if (!name || name === owner) return false;
-    const count = storiesByUser[name]?.length ?? 1;
+    const nextStories = liveStories(storiesByUser[name] ?? []);
+    initializedOwner.current = name;
     setViewing(name);
-    // Swiping back lands on that person's latest story, as on Instagram.
-    setIndex(step === -1 ? Math.max(0, count - 1) : 0);
+    setIndex(step === -1 ? Math.max(0, nextStories.length - 1) : firstUnseenStory(nextStories, seen));
     return true;
   };
 
   const [index, setIndex] = useState(() => {
-    if (!direct) return 0;
+    if (!direct) return firstUnseenStory(stories, seen);
     return Math.max(0, stories.findIndex((story) => story.id === direct.id));
   });
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(Platform.OS === 'web');
   const [reply, setReply] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
   const [viewersOpen, setViewersOpen] = useState(false);
@@ -157,12 +171,20 @@ export default function StoryViewerScreen() {
   const [shareOpen, setShareOpen] = useState(false);
 
   const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
+  const canViewStory = Boolean(story) && (isMine || (
+    !blocked.includes(owner) &&
+    !blockedEntries.some((entry) => entry.username === owner) &&
+    !blockedByOthers.includes(owner) &&
+    (!user?.isPrivate || following.includes(owner)) &&
+    (story?.audience !== 'close_friends' || story.visibilityVerified || canSeeCloseFriendsContent(owner, me))
+  ));
   // The rows load when the sheet opens; the count is already in the feed.
   const viewCount = Math.max(story?.viewers.length ?? 0, story?.viewCount ?? 0);
   const fade = useRef(new Animated.Value(1)).current;
   const elapsed = useRef(0);
   const held = useRef(false);
   const closed = useRef(false);
+  const sendingReply = useRef(false);
 
   // A deep link can land before the home sync: pull the feed once when this
   // story is not in the store yet.
@@ -176,14 +198,18 @@ export default function StoryViewerScreen() {
   // A new link on an already mounted screen starts at that story, not at 0.
   // Keyed by the id, so a like or a viewer row does not jump the slide back.
   const lastDirectId = useRef<string | null>(null);
+  const initializedOwner = useRef<string | null>(stories.length ? owner : null);
   useEffect(() => {
-    if (!direct || lastDirectId.current === direct.id) return;
-    lastDirectId.current = direct.id;
-    const position = storiesByUser[direct.username]?.findIndex((item) => item.id === direct.id) ?? 0;
-    setIndex(Math.max(0, position));
-    // Only a change of resolved id moves the slider.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [direct?.id]);
+    if (!stories.length) return;
+    if (direct && !viewing && lastDirectId.current !== direct.id) {
+      lastDirectId.current = direct.id;
+      setIndex(Math.max(0, stories.findIndex((item) => item.id === direct.id)));
+      initializedOwner.current = owner;
+    } else if (initializedOwner.current !== owner) {
+      initializedOwner.current = owner;
+      setIndex(firstUnseenStory(stories, seen));
+    }
+  }, [direct, owner, seen, stories, viewing]);
 
   const close = () => {
     if (closed.current) return;
@@ -224,7 +250,7 @@ export default function StoryViewerScreen() {
         : 5_000;
 
   useEffect(() => {
-    if (!story || paused) return;
+    if (!story || !canViewStory || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
@@ -238,11 +264,11 @@ export default function StoryViewerScreen() {
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, barMs, paused, index]);
+  }, [story?.id, barMs, paused, index, canViewStory, moreOpen, viewersOpen, blockOpen, shareOpen]);
 
   // Seen after one second: the ring loses its colour and the owner gets a row.
   useEffect(() => {
-    if (!story) return;
+    if (!story || !canViewStory || isMine) return;
     const timer = setTimeout(() => {
       markSeen(story.id);
       /*
@@ -255,7 +281,7 @@ export default function StoryViewerScreen() {
     }, story.kind === 'video' ? 3000 : 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, story?.kind, markSeen, me]);
+  }, [story?.id, story?.kind, markSeen, me, canViewStory, isMine]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
@@ -315,23 +341,28 @@ export default function StoryViewerScreen() {
     });
   };
 
-  const submitReply = () => {
-    if (!story || !reply.trim() || settings.replies === 'off') return;
-    sendViaDm({ text: reply.trim(), kind: 'story' });
-    // POST /stories/:id/reply, in addition to the local DM row.
-    void sendStoryReply(story.id, reply.trim());
-    setReply('');
-    flash('Reply sent');
+  const submitReply = async () => {
+    if (!story || !reply.trim() || settings.replies === 'off' || sendingReply.current) return;
+    const text = reply.trim();
+    sendingReply.current = true;
+    try {
+      if (isApiConfigured) {
+        const sent = await sendStoryReply(story.id, text);
+        if (!sent) { flash('Could not send reply. Try again.'); return; }
+        void useDmStore.getState().syncThreads();
+      } else {
+        sendViaDm({ text, kind: 'story' });
+      }
+      setReply('');
+      flash('Reply sent');
+    } finally {
+      sendingReply.current = false;
+    }
   };
 
   const like = () => {
     if (!story) return;
-    const nextLiked = !liked[story.id];
     toggleLike(story.id);
-    if (nextLiked) {
-      sendViaDm({ text: '❤️', kind: 'story' });
-      flash('Liked');
-    }
   };
 
   const share = async () => {
@@ -382,6 +413,7 @@ export default function StoryViewerScreen() {
   if (
     story.audience === 'close_friends' &&
     !isMine &&
+    !story.visibilityVerified &&
     // The owner's list decides, not the viewer's own list.
     !canSeeCloseFriendsContent(owner, me)
   ) {
@@ -479,7 +511,7 @@ export default function StoryViewerScreen() {
       ]}
       {...swipe.panHandlers}>
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
-        <StoryMedia story={story} paused={paused} />
+        <StoryMedia story={story} muted={muted} paused={paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
@@ -604,6 +636,11 @@ export default function StoryViewerScreen() {
             <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
           </Pressable>
           <View style={styles.headerRight}>
+            {story.kind === 'video' || story.kind === 'boomerang' ? (
+              <Pressable onPress={() => setMuted((value) => !value)} style={styles.circleButton} accessibilityRole="button" accessibilityLabel={muted ? 'Turn story sound on' : 'Mute story sound'}>
+                <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={STORY.text} />
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={() => setMoreOpen(true)}
               style={styles.circleButton}
@@ -681,6 +718,8 @@ export default function StoryViewerScreen() {
               <TextInput
                 value={reply}
                 onChangeText={setReply}
+                onFocus={() => setPaused(true)}
+                onBlur={() => setPaused(false)}
                 onSubmitEditing={submitReply}
                 placeholder={
                   settings.replies === 'off'
@@ -760,7 +799,7 @@ export default function StoryViewerScreen() {
                 label="Add to highlight"
                 onPress={() => {
                   setMoreOpen(false);
-                  go(`/profile/${me}/highlight/create`);
+                  go(`/profile/${me}/highlight/create?storyId=${encodeURIComponent(story.remoteId ?? story.id)}`);
                 }}
               />
               <SheetRow
@@ -775,11 +814,11 @@ export default function StoryViewerScreen() {
               <SheetRow
                 icon="trash-outline"
                 label="Delete story"
-                onPress={() => {
+                onPress={async () => {
                   setMoreOpen(false);
-                  deleteStory(story.id);
-                  flash('Story deleted');
-                  close();
+                  const deleted = await deleteStory(story.id);
+                  flash(deleted ? 'Story deleted' : 'Could not delete story. Try again.');
+                  if (deleted) close();
                 }}
               />
             </>

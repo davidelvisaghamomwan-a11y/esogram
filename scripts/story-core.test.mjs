@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { firstUnseenStory, liveStories } from '../lib/storyNavigation.ts';
+
+const source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
+const visibility = source.match(/const STORY_VISIBILITY = `([\s\S]*?)`;/)?.[1];
+assert.ok(visibility, 'story visibility predicate exists');
+const db = new DatabaseSync(':memory:');
+db.exec(`
+  CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER);
+  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT);
+  CREATE TABLE follows (follower_id TEXT, following_id TEXT);
+  CREATE TABLE user_settings (user_id TEXT, key TEXT, value TEXT);
+  CREATE TABLE user_blocks (blocker_id TEXT, blocked_id TEXT);
+  INSERT INTO users VALUES ('owner', 'owner', 0), ('friend', 'Friend', 0), ('other', 'other', 0);
+  INSERT INTO stories VALUES ('public', 'owner', 'EVERYONE'), ('close', 'owner', 'CLOSE_FRIENDS'), ('hidden', 'owner', 'HIDE');
+  INSERT INTO user_settings VALUES ('owner', 'closeFriends', '["friend"]');
+`);
+const query = db.prepare(`SELECT s.id FROM stories s JOIN users u ON u.id = s.user_id WHERE ${visibility} ORDER BY s.id`);
+const visible = (id = '', username = '') => query.all(id, id, username, username, id, id, username).map((row) => row.id);
+assert.deepEqual(visible('owner', 'owner'), ['close', 'hidden', 'public']);
+assert.deepEqual(visible('friend', 'Friend'), ['close', 'public']);
+assert.deepEqual(visible('other', 'other'), ['public']);
+assert.deepEqual(visible(), ['public']);
+db.exec("INSERT INTO user_settings VALUES ('owner', 'hideStoryFrom', '[\"friend\"]')");
+assert.deepEqual(visible('friend', 'Friend'), []);
+db.exec("DELETE FROM user_settings WHERE key = 'hideStoryFrom'; INSERT INTO user_blocks VALUES ('owner', 'friend')");
+assert.deepEqual(visible('friend', 'Friend'), []);
+db.exec("DELETE FROM user_blocks; INSERT INTO user_blocks VALUES ('friend', 'owner')");
+assert.deepEqual(visible('friend', 'Friend'), []);
+db.exec("DELETE FROM user_blocks; UPDATE users SET is_private=1 WHERE id='owner'");
+assert.deepEqual(visible('friend', 'Friend'), []);
+db.exec("INSERT INTO follows VALUES ('friend', 'owner')");
+assert.deepEqual(visible('friend', 'Friend'), ['close', 'public']);
+db.exec("UPDATE user_settings SET value='not-json' WHERE key='closeFriends'");
+assert.deepEqual(visible('friend', 'Friend'), ['public']);
+
+const now = Date.parse('2026-12-12T12:00:00Z');
+const story = (id, ageHours, remoteId) => ({ id, remoteId, createdAt: new Date(now - ageHours * 3600000).toISOString() });
+const stories = liveStories([story('new', 1), story('expired', 24), story('old', 4), story('middle', 2, 'remote')], now);
+assert.deepEqual(stories.map((item) => item.id), ['old', 'middle', 'new']);
+assert.equal(firstUnseenStory(stories, { old: true, remote: true }), 2);
+assert.equal(firstUnseenStory(stories, { old: true, middle: true, new: true }), 0);
+console.log('Story visibility and navigation checks passed');

@@ -27,8 +27,8 @@ export default function HideStoryScreen() {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const hidden = useSettingsStore((state) => state.hideStoryFrom);
-  const toggleInList = useSettingsStore((state) => state.toggleInList);
-  const { notice } = useNotice();
+  const setAudienceMember = useSettingsStore((state) => state.setStoryAudienceMember);
+  const { notice, show } = useNotice();
   const [query, setQuery] = useState('');
 
   const people = useMemo(() => {
@@ -65,7 +65,9 @@ export default function HideStoryScreen() {
                   avatar={users[username]?.avatar}
                   username={username}
                   subtitle={isHidden ? 'Hidden from your stories' : 'Can see your stories'}
-                  onPress={() => toggleInList('hideStoryFrom', username)}
+                  onPress={() => void setAudienceMember('hideStoryFrom', username, !isHidden).then((ok) => {
+                    if (!ok) show('Could not update story privacy. Try again.');
+                  })}
                   right={
                     <Ionicons
                       name={isHidden ? 'checkmark-circle' : 'ellipse-outline'}

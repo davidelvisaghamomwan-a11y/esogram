@@ -119,7 +119,8 @@ CREATE TABLE IF NOT EXISTS stories (
   media_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  moderation_status TEXT NOT NULL DEFAULT 'approved'
+  moderation_status TEXT NOT NULL DEFAULT 'approved',
+  save_to_archive INTEGER NOT NULL DEFAULT 1
 );
 
 CREATE TABLE IF NOT EXISTS verification_codes (

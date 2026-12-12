@@ -130,6 +130,7 @@ export type FeedStory = {
   isMine: boolean;
   /** A Close Friends story keeps a green ring for the people on the list. */
   audience?: 'everyone' | 'close_friends';
+  visibilityVerified?: boolean;
 };
 
 export type FeedPage = {
@@ -220,6 +221,8 @@ type StoryRow = {
   expires_at: string;
   seen: number;
   is_mine: number;
+  audience?: string;
+  visibility_verified?: boolean;
 };
 
 type HomeResponse = {
@@ -322,6 +325,8 @@ function mapStory(row: StoryRow): FeedStory {
     expiresAt: row.expires_at,
     seen: Boolean(row.seen),
     isMine: Boolean(row.is_mine),
+    audience: row.audience === 'CLOSE_FRIENDS' ? 'close_friends' : 'everyone',
+    visibilityVerified: row.visibility_verified === true,
   };
 }
 

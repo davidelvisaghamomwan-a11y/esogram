@@ -27,6 +27,7 @@ import { useTheme } from '@/lib/theme';
 import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useStoryStore } from '@/store/storyStore';
+import { liveStories } from '@/lib/storyNavigation';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -132,18 +133,11 @@ const Home = () => {
   const localStories = useMemo(() => {
     const latestByUser = new Map();
     for (const [username, list] of Object.entries(storyBuckets)) {
-      const latest = [...list]
-        // A live story stays in the ring for 24 hours. "Save to archive" (ON by
-        // default) keeps a copy for later; it must not hide the live ring.
-        .filter((story) => Date.now() - new Date(story.createdAt).getTime() < 86_400_000)
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+      const visible = liveStories(list).filter(
+        (story) => story.audience !== 'close_friends' || story.visibilityVerified || canSeeCloseFriendsContent(username, me)
+      );
+      const latest = visible[visible.length - 1];
       if (!latest) continue;
-      if (
-        latest.audience === 'close_friends' &&
-        !canSeeCloseFriendsContent(username, me)
-      ) {
-        continue;
-      }
       latestByUser.set(username, {
         id: latest.id,
         author: {
@@ -154,9 +148,10 @@ const Home = () => {
         image: latest.image,
         createdAt: latest.createdAt,
         expiresAt: new Date(new Date(latest.createdAt).getTime() + 86_400_000).toISOString(),
-        seen: Boolean(seenStories[latest.id]),
+        seen: visible.every((story) => Boolean(seenStories[story.id] || (story.remoteId && seenStories[story.remoteId]))),
         isMine: username === me,
         audience: latest.audience,
+        visibilityVerified: latest.visibilityVerified,
       });
     }
     return [...latestByUser.values()];
@@ -672,6 +667,7 @@ const Home = () => {
                 if (mutedStories.has(story.author.username)) return false;
                 if (
                   story.audience === 'close_friends' &&
+                  !story.visibilityVerified &&
                   !canSeeCloseFriendsContent(story.author.username, me)
                 ) {
                   return false;

@@ -44,6 +44,7 @@ import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { filterStyle, scaleParams } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
 import { STORY } from '@/lib/storyTheme';
+import { isApiConfigured } from '@/lib/config';
 import {
   STICKER_LABELS,
   STICKER_TYPES,
@@ -487,14 +488,14 @@ export default function StoryEditorScreen() {
    * Posts the story. `target` is the pill that was tapped: the photo pill posts
    * to everyone, the green star pill posts to Close Friends only.
    */
-  const publish = (mode: 'story' | 'send', target: 'everyone' | 'close_friends' = audience) => {
+  const publish = async (mode: 'story' | 'send', target: 'everyone' | 'close_friends' = audience) => {
     if (!uri || busy) {
       flash('Add a photo or a video first');
       return;
     }
     setBusy(true);
     setAudience(target);
-    const id = addStory({
+    const result = await addStory({
       kind,
       image: isVideo ? undefined : uri,
       video: isVideo ? uri : undefined,
@@ -508,6 +509,11 @@ export default function StoryEditorScreen() {
       effect: STORY_EFFECTS[effectIndex],
       music: music ?? undefined,
     });
+    if (result.status === 'failed') {
+      setBusy(false);
+      flash(result.message);
+      return;
+    }
     if (settings.saveToGallery) void saveGallery();
     setBusy(false);
 
@@ -517,14 +523,24 @@ export default function StoryEditorScreen() {
     }
     // Home first, then the toast, so the new red-yellow ring is on screen.
     goReplace('/home');
-    setTimeout(() => flash('Your story posted'), 300);
-    void id;
+    setTimeout(() => flash(result.status === 'review' ? 'Your story is under review' : result.status === 'local' ? 'Story saved on this device' : 'Your story posted'), 300);
   };
 
-  const sendTo = (username: string) => {
+  const sendTo = async (username: string) => {
+    if (busy) return;
+    if (isApiConfigured) {
+      flash('Sending stories in messages is not available yet');
+      return;
+    }
     const dm = useDmStore.getState();
     const threadId = dm.ensureThreadWith(username);
-    const storyId = addStory({
+    if (!threadId) {
+      setSendOpen(false);
+      flash('Could not open that chat');
+      return;
+    }
+    setBusy(true);
+    const result = await addStory({
       kind,
       image: isVideo ? undefined : uri,
       video: isVideo ? uri : undefined,
@@ -537,8 +553,17 @@ export default function StoryEditorScreen() {
       filterIntensity,
       music: music ?? undefined,
     });
+    setBusy(false);
+    if (result.status === 'failed') {
+      flash(result.message);
+      return;
+    }
+    if (result.status === 'review') {
+      flash('Your story is under review');
+      return;
+    }
     if (threadId) {
-      dm.send(threadId, { kind: 'story', storyId, username: me, media: isVideo ? undefined : uri });
+      dm.send(threadId, { kind: 'story', storyId: result.id, username: me, media: isVideo ? undefined : uri });
       setSendOpen(false);
       goReplace(`/direct/t/${threadId}`);
     } else {

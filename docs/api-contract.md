@@ -966,20 +966,48 @@ with `story/<user id>/`.
 | POST | `/api/stories/:id/slider` | `{ value: 0-100 }` | `{ ok: true }` |
 | POST | `/api/stories/:id/sticker` | — | `{ ok: true }` |
 | POST | `/api/highlights` | `{ title, storyIds }` | `{ id, story_ids }`, `201` |
-| GET | `/api/highlights/:username` | — | `{ highlights: [...] }` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:401e77f8249899e4fe0b185911b88588ce89decea49ff16ac4b578a8a59bff31 -->
+
+| GET | `/api/highlights/:username` | — | `{ highlights: [...] }` with audience-filtered story IDs and cover |
+| GET | `/api/highlights/:username/:id` | — | `{ id, title, stories: StoryFeedRow[] }` with the playable stories this viewer can see |
+| PATCH | `/api/highlights/:id` | `{ title }` | Renames the owner's highlight |
+| DELETE | `/api/highlights/:id` | — | Removes the highlight while retaining archived stories |
+| GET | `/api/me/story-archive` | Optional `include_active=1` query | Owner only: expired saved stories, plus active stories for the Highlight picker when requested |
+
+Story publishing accepts `save_to_archive` (default true, including existing rows whose historical preference was not stored). Expired highlights still follow the original story's moderation, account privacy, blocks and audience. Removing the last highlight stops other viewers from reading expired media; the archive remains private.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
 for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,
 startAt, title, artist, coverUrl), `background_color`, `audience`
-(EVERYONE/CLOSE_FRIENDS/HIDE), `stickers`, `text_layers`, `link_url`, `caption`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e91c3a65c66d45b10a18dbd4e15a95ba23f9f72ac1a546541ce8d2102eb2415b -->
+
+(EVERYONE/CLOSE_FRIENDS/HIDE), `stickers`, `text_layers`, `drawings`, `link_url`, `caption`. Drawing JSON is limited to 500,000 characters; larger drawings are rejected.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Rows also live in `story_reactions`, `story_poll_votes`,
 `story_question_answers`, `story_highlights` and `story_highlight_items`.
 
-Known gaps: the feed is not loaded into the tray yet (the tray reads the device
-copy), the viewer list screen still reads the device store, `CLOSE_FRIENDS` is
-stored but not enforced (there is no server-side close-friends table), and the
-`socket` events are not present — the Worker is HTTP only.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:2d991970590726ee6c4f24ddc8987d702fc5727e4d87451d59003fa35819962b -->
+
+The Worker enforces account privacy, blocks, the owner's Close Friends list and hidden-account list on story feeds, individual reads, media and interactions. Privacy changes apply to active stories immediately. Lists are stored in the owner's `user_settings` rows; older device-only lists must be updated to synchronize them. The viewer uses `visibility_verified` on story rows to recognize server-authorized Close Friends stories.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/stories/privacy-capabilities` | Returns `{ visibility_enforced: true }` when the server enforces story visibility. |
+| POST / DELETE | `/api/stories/privacy/:list/:username` | Atomically adds or removes one member and returns `{ users }`; `:list` is `close-friends` or `hidden`. Adding a Close Friend requires following that account. |
+
+Story publishing and privacy-list changes require the capability response when an API is configured. Socket events remain unavailable; the Worker uses HTTP.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Ads (AdMob) — built
 

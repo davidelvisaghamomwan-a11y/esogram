@@ -36,7 +36,6 @@ import {
 } from '@/lib/mockStoryViewers';
 import {
   fetchStoryViewersRemote,
-  postStoryHide,
   postStoryLike,
   postStorySeen,
 } from '@/lib/storyViewersApi';
@@ -76,8 +75,8 @@ type StoryViewersState = {
   likeReply: (storyId: string, replyId: string) => void;
   /** I opened the story: record the view after the dwell time. */
   markSeen: (storyId: string) => void;
-  hideFrom: (username: string) => void;
-  unhideFrom: (username: string) => void;
+  hideFrom: (username: string) => Promise<boolean>;
+  unhideFrom: (username: string) => Promise<boolean>;
   insights: (storyId: string) => StoryInsights | null;
   reset: () => void;
 };
@@ -193,7 +192,9 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
 
   syncViewers: async (storyId) => {
     if (!get().canView(storyId)) return false;
-    const rows = await fetchStoryViewersRemote(storyId);
+    const remoteId = useStoryStore.getState().storyById(storyId)?.remoteId;
+    if (!remoteId) return false;
+    const rows = await fetchStoryViewersRemote(remoteId);
     if (!rows) return false;
     const profile = useProfileStore.getState();
     const me = profile.me;
@@ -315,19 +316,9 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
     save(get());
   },
 
-  hideFrom: (username) => {
-    const settings = useStoryStore.getState().settings;
-    if (settings.hideFrom.includes(username)) return;
-    useStoryStore.getState().updateSettings({ hideFrom: [...settings.hideFrom, username] });
-    void postStoryHide(username).catch(() => {});
-  },
+  hideFrom: (username) => useSettingsStore.getState().setStoryAudienceMember('hideStoryFrom', username, true),
 
-  unhideFrom: (username) => {
-    const settings = useStoryStore.getState().settings;
-    useStoryStore.getState().updateSettings({
-      hideFrom: settings.hideFrom.filter((item) => item !== username),
-    });
-  },
+  unhideFrom: (username) => useSettingsStore.getState().setStoryAudienceMember('hideStoryFrom', username, false),
 
   insights: (storyId) => {
     if (!get().canView(storyId)) return null;
