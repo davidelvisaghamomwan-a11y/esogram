@@ -42,11 +42,13 @@ import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
 import { showDeleteError } from '@/utils/deleteError';
+import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
 import type { Reel } from '@/lib/reels';
 import { ReelActions } from './ReelActions';
 import { ReelCommentsSheet } from './ReelCommentsSheet';
+import { ReelGiftSheet } from './ReelGiftSheet';
 import { ReelInfo } from './ReelInfo';
 import { ReelOptionsSheet } from './ReelOptionsSheet';
 import { ReelProgress } from './ReelProgress';
@@ -125,6 +127,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   );
 
   const [sheet, setSheet] = useState<Sheet>(null);
+  // The gift sheet is separate: the reel keeps playing under it.
+  const [giftOpen, setGiftOpen] = useState(false);
   // The "For you" menu at the top left: everyone, or the people I follow.
   const [mode, setMode] = useState<'forYou' | 'following'>('forYou');
   const [feedMenu, setFeedMenu] = useState(false);
@@ -172,6 +176,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   useEffect(() => {
     setProgress(0);
+    // A new reel is on screen: the gift sheet belongs to the old one.
+    setGiftOpen(false);
     const reel = list[currentIndex];
     if (reel) markViewed(reel.id);
   }, [currentIndex, list, markViewed]);
@@ -181,6 +187,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       setCurrentIndex(list.length - 1);
     }
   }, [currentIndex, list.length, setCurrentIndex]);
+  // Gifts already on this reel: the seeded count plus every gift sent here.
+  const sentGifts = useGiftStore((state) => state.gifts);
+  const giftsOnReel = useCallback(
+    (reel: { id: string; gifts?: number }) =>
+      (reel.gifts ?? 0) + sentGifts.filter((gift) => gift.postId === reel.id).length,
+    [sentGifts]
+  );
 
   /*
    * The settled offset is the active reel. Full-height paging makes this exact,
@@ -391,6 +404,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 reel={item}
                 active={active && sheet === null && focused}
                 muted={muted}
+                ducked={active && giftOpen}
                 labels={LABELS}
                 onLongPress={() => {
                   if (active) setSheet('options');
@@ -431,6 +445,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onShare={share}
                 onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
+                gifts={giftsOnReel(item)}
+                onGift={() => setGiftOpen(true)}
                 muted={muted}
                 onToggleMute={toggleMuted}
               />
@@ -579,6 +595,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       ) : null}
 
       <ReelToast />
+
+      {/* Gifts: the sheet covers the bottom half and leaves the reel playing. */}
+      {currentReel && giftOpen ? (
+        <ReelGiftSheet
+          reelId={currentReel.id}
+          creator={currentReel.username}
+          onClose={() => setGiftOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }

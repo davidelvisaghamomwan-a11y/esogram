@@ -31,6 +31,10 @@ export type Gift = {
   receiverId: string;
   /** The DM thread a gift was sent in, when it came from a chat. */
   threadId?: string;
+  /** What the gift was for: one post, the person, or a live. */
+  postType?: 'video' | 'photo' | 'profile' | 'live';
+  /** Thumbnail of the post the gift was for, shown in Earnings. */
+  postThumbnail?: string;
   /** Live room or post the gift belongs to. */
   liveId?: string;
   postId?: string;
@@ -81,6 +85,20 @@ export const SEND_GIFT_ITEMS: GiftItem[] = [
   { id: 'gift-roses', name: 'Roses', emoji: '🌹', priceCoins: 50, priceUSD: 0.5, category: 'flowers', isPremium: false },
   { id: 'gift-hearts', name: 'Hearts', emoji: '💕', priceCoins: 100, priceUSD: 1, category: 'hearts', isPremium: false },
   { id: 'gift-cake', name: 'Cake', emoji: '🧁', priceCoins: 200, priceUSD: 2, category: 'food', isPremium: false },
+];
+
+/**
+ * The six gifts the gift sheet offers: Reels, a feed post and a profile all use
+ * this one list, in the order the reference shows it. The gift is public: the
+ * creator is paid at once and the count under the gift icon goes up.
+ */
+export const GIFT_SHEET_ITEMS: GiftItem[] = [
+  { id: 'gift-reel-rose', name: 'Rose', emoji: '🌹', priceCoins: 50, priceUSD: 0.5, category: 'flowers', isPremium: false },
+  { id: 'gift-reel-heart', name: 'Heart', emoji: '❤️', priceCoins: 100, priceUSD: 1, category: 'hearts', isPremium: false },
+  { id: 'gift-reel-sparkle', name: 'Sparkle', emoji: '✨', priceCoins: 200, priceUSD: 2, category: 'hearts', isPremium: false },
+  { id: 'gift-reel-cake', name: 'Cake', emoji: '🎂', priceCoins: 500, priceUSD: 5, category: 'food', isPremium: false },
+  { id: 'gift-reel-coffee', name: 'Coffee', emoji: '☕', priceCoins: 100, priceUSD: 1, category: 'food', isPremium: false },
+  { id: 'gift-reel-hot', name: 'Hot', emoji: '🔥', priceCoins: 300, priceUSD: 3, category: 'luxury', isPremium: false },
 ];
 
 /** The four coin packs, in the order the shop shows them. */

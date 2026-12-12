@@ -46,6 +46,7 @@ import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
+import { GiftButton } from '@/components/gift/GiftButton';
 
 /** 1 000 -> 1K, 10 600 -> 10.6K, 7 304 -> 7.3K. Below 1 000 the plain number. */
 function compactCount(value: number): string {
@@ -445,6 +446,14 @@ export function ProfileHeader({
                 </Text>
               </Pressable>
             </View>
+            {/* A general gift to the person, not to one post. */}
+            <GiftButton
+              receiverId={account.username}
+              postId={null}
+              postType="profile"
+              thumbnail={account.avatar}
+              variant="profile"
+            />
             <Pressable
               onPress={onSuggestedPress}
               style={[styles.squareButton, { borderColor: theme.border, backgroundColor: theme.surface }]}

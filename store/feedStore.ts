@@ -147,6 +147,7 @@ export function mapProfilePost(
     location: post.locationName,
     locationId: post.locationId,
     audience: post.audience,
+    gifts: Number(post.gifts ?? 0),
   };
   return base;
 }

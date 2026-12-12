@@ -47,6 +47,7 @@ import { FloatingHearts, useFloatingHearts } from '@/components/live/FloatingHea
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { gifPreview, isGifUrl } from '@/lib/giphy';
 import { GiftPicker } from '@/components/live/GiftPicker';
+import { LiveGiftSheet } from '@/components/live/LiveGiftSheet';
 import { TranslatedText } from '@/components/live/TranslatedText';
 import { Notice, Sheet, useNotice } from '@/components/profile/ui';
 import {
@@ -58,6 +59,9 @@ import {
   type LiveComment,
 } from '@/lib/mockLive';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { useTheme } from '@/lib/theme';
+import { COIN_VALUE_USD } from '@/data/mockGifts';
+import { useGiftStore } from '@/store/giftStore';
 import { useLiveStore } from '@/store/liveStore';
 import { useProfileStore } from '@/store/profileStore';
 import { go, goBack, goReplace } from '@/utils/navigation';
@@ -93,9 +97,14 @@ export default function LiveRoomScreen() {
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const addReel = useProfileStore((state) => state.addReel);
 
+  const theme = useTheme();
   const { notice, show } = useNotice();
   const { hearts, push, remove } = useFloatingHearts();
   const [gifOpen, setGifOpen] = useState(false);
+  // The gold gift icon and the small one in the bar open this one sheet.
+  const [liveGiftOpen, setLiveGiftOpen] = useState(false);
+  const [heartsSent, setHeartsSent] = useState(0);
+  const liveGifts = useGiftStore((state) => state.gifts);
   const [cameraPermission, requestCamera] = useCameraPermissions();
 
   const [draft, setDraft] = useState('');
@@ -210,6 +219,7 @@ export default function LiveRoomScreen() {
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;
+      setHeartsSent((count) => count + 1);
       push('❤️', true);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       return;
@@ -227,6 +237,7 @@ export default function LiveRoomScreen() {
   const sendHeart = () => {
     if (!guardRestrictedAction('like')) return;
     void Haptics.selectionAsync().catch(() => {});
+    setHeartsSent((count) => count + 1);
     push(Math.random() > 0.7 ? '💖' : '❤️');
   };
 
@@ -240,13 +251,63 @@ export default function LiveRoomScreen() {
     }
   };
 
-  const pickGift = (gift: Gift) => {
+  /**
+   * A Live gift is instant: the coins leave the wallet, the chat gets the gift
+   * row and the animation plays. With too few coins Buy Coins opens over the
+   * live, and the sheet is still there on the way back.
+   */
+  const sendLiveGift = (gift: Gift) => {
+    if (!session || isHost) return;
+    if (useGiftStore.getState().balance < gift.price) {
+      go('/gift/shop');
+      return;
+    }
+    const paid = useGiftStore.getState().sendGift({
+      item: {
+        id: `live-${gift.id}`,
+        name: gift.name,
+        emoji: gift.emoji,
+        priceCoins: gift.price,
+        priceUSD: gift.price * COIN_VALUE_USD,
+        category: 'hearts',
+        isPremium: false,
+      },
+      senderId: me,
+      receiverId: session.hostUsername,
+      message: '',
+      liveId: session.id,
+      postType: 'live',
+    });
+    if (!paid) {
+      show('Could not send this gift');
+      return;
+    }
     const item = sendGift(gift.id);
-    setGiftsOpen(false);
-    // The full-screen burst already names the gift, so no second toast.
     if (item) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
+  };
+
+  /* The top three gifters of this live, by coins sent. */
+  const topGifters = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const gift of liveGifts) {
+      if (gift.liveId !== session?.id) continue;
+      const name = gift.senderUsername || gift.senderId;
+      totals.set(name, (totals.get(name) ?? 0) + gift.priceCoins);
+    }
+    return [...totals.entries()]
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, 3)
+      .map(([name]) => name);
+  }, [liveGifts, session?.id]);
+
+  const rankColor = (username: string) => {
+    const index = topGifters.indexOf(username);
+    if (index === 0) return theme.rankGold;
+    if (index === 1) return theme.rankSilver;
+    if (index === 2) return theme.rankBronze;
+    return null;
   };
 
   const finish = () => {
@@ -341,7 +402,7 @@ export default function LiveRoomScreen() {
               <Stat label="Views" value={formatViewers(ended.views)} />
               <Stat label="Peak" value={formatViewers(ended.peakViewers)} />
               <Stat label="Comments" value={`${ended.comments}`} />
-              <Stat label="Gifts" value={`$${ended.giftsEarned}`} />
+              <Stat label="Gifts" value={`${ended.giftsEarned} coins`} />
             </View>
 
             <View style={styles.endedActions}>
@@ -542,6 +603,45 @@ export default function LiveRoomScreen() {
           </Pressable>
         </View>
 
+        {/* Right rail: the gold gift at the very top, then heart, comment and
+            share, as the reference shows. */}
+        {!isHost ? (
+          <View style={styles.rail}>
+            <Pressable
+              onPress={() => setLiveGiftOpen(true)}
+              style={styles.railItem}
+              accessibilityRole="button"
+              accessibilityLabel="Gifts">
+              <Ionicons name="gift" size={30} color={theme.giftAccent} />
+              <Text style={styles.railGoldLabel}>Gifts</Text>
+            </Pressable>
+            <Pressable
+              onPress={sendHeart}
+              style={styles.railItem}
+              accessibilityRole="button"
+              accessibilityLabel="Send a heart">
+              <Ionicons name="heart" size={28} color={LIVE.text} />
+              <Text style={styles.railCount}>{formatViewers((session.hearts ?? 0) + heartsSent)}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => go(`/live/${session.id}/comments`)}
+              style={styles.railItem}
+              accessibilityRole="button"
+              accessibilityLabel="Open the comments">
+              <Ionicons name="chatbubble-outline" size={27} color={LIVE.text} />
+              <Text style={styles.railCount}>{comments.length}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void share()}
+              style={styles.railItem}
+              accessibilityRole="button"
+              accessibilityLabel="Share this live">
+              <Ionicons name="paper-plane-outline" size={26} color={LIVE.text} />
+              <Text style={styles.railCount}>Share</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         <View style={styles.spacer} />
 
         {/* Host tools */}
@@ -595,23 +695,65 @@ export default function LiveRoomScreen() {
               style={styles.commentRow}
               accessibilityRole="button"
               accessibilityLabel={`Open ${comment.username}`}>
-              <Image source={{ uri: comment.avatar }} style={styles.commentAvatar} />
+              {comment.kind === 'gift' ? (
+                <View style={[styles.giftCommentIcon, { backgroundColor: theme.giftAccent }]}>
+                  <Ionicons name="gift" size={11} color={LIVE.text} />
+                </View>
+              ) : (
+                <Image source={{ uri: comment.avatar }} style={styles.commentAvatar} />
+              )}
               <View style={styles.commentBody}>
-                <Text style={styles.commentUser}>
-                  {comment.username}
-                  {comment.fromHost ? <Text style={styles.hostTag}> HOST</Text> : null}
-                </Text>
-                {isGifUrl(comment.text) ? (
-                  <LiveCommentGif url={comment.text} />
+                {comment.kind === 'gift' ? (
+                  <View style={styles.userRow}>
+                    {rankColor(comment.username) ? (
+                      <View
+                        style={[
+                          styles.rankBadge,
+                          { backgroundColor: rankColor(comment.username) ?? theme.rankGold },
+                        ]}>
+                        <Text style={styles.rankBadgeText}>
+                          {topGifters.indexOf(comment.username) + 1}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <Text
+                      style={[styles.giftCommentText, { color: theme.giftAccent }]}
+                      numberOfLines={2}>
+                      {comment.text}
+                    </Text>
+                  </View>
                 ) : (
-                  <TranslatedText
-                    liveId={session.id}
-                    commentId={comment.id}
-                    text={comment.text}
-                    style={styles.commentText}
-                    numberOfLines={2}
-                    translate={index >= recentComments.length - 3}
-                  />
+                  <>
+                    <View style={styles.userRow}>
+                      <Text style={styles.commentUser}>
+                        {comment.username}
+                        {comment.fromHost ? <Text style={styles.hostTag}> HOST</Text> : null}
+                      </Text>
+                      {rankColor(comment.username) ? (
+                        <View
+                          style={[
+                            styles.rankBadge,
+                            { backgroundColor: rankColor(comment.username) ?? theme.rankGold },
+                          ]}>
+                          <Text style={styles.rankBadgeText}>
+                            {topGifters.indexOf(comment.username) + 1}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    {isGifUrl(comment.text) ? (
+                      <LiveCommentGif url={comment.text} />
+                    ) : (
+                      <TranslatedText
+                        liveId={session.id}
+                        commentId={comment.id}
+                        text={comment.text}
+                        style={styles.commentText}
+                        numberOfLines={2}
+                        translate={index >= recentComments.length - 3}
+                      />
+                    )}
+                  </>
                 )}
               </View>
             </Pressable>
@@ -648,49 +790,46 @@ export default function LiveRoomScreen() {
               style={styles.roundButton}
               accessibilityRole="button"
               accessibilityLabel="Send a GIF">
-              <Ionicons name="images-outline" size={22} color="#FFFFFF" />
+              <Ionicons name="happy-outline" size={24} color={LIVE.text} />
             </Pressable>
-            <Pressable
-              onPress={sendHeart}
-              style={styles.roundButton}
-              accessibilityRole="button"
-              accessibilityLabel="Send a heart">
-              <Ionicons name="heart" size={22} color={LIVE.red} />
-            </Pressable>
+            {/* The second way to send a gift: the gold gift in the bar. */}
             {isHost ? (
               <Pressable
                 onPress={() => setGiftsOpen(true)}
                 style={styles.roundButton}
                 accessibilityRole="button"
                 accessibilityLabel="Gifts received">
-                <Ionicons name="gift" size={21} color={LIVE.text} />
+                <Ionicons name="gift" size={22} color={theme.giftAccent} />
               </Pressable>
             ) : (
               <Pressable
-                onPress={() => go(`/live/${session.id}/gift`)}
+                onPress={() => setLiveGiftOpen(true)}
                 style={styles.roundButton}
                 accessibilityRole="button"
                 accessibilityLabel="Send a gift">
-                <Ionicons name="gift-outline" size={21} color={LIVE.text} />
+                <Ionicons name="gift" size={22} color={theme.giftAccent} />
               </Pressable>
             )}
-            <Pressable
-              onPress={() => void share()}
-              style={styles.roundButton}
-              accessibilityRole="button"
-              accessibilityLabel="Share this live">
-              <Ionicons name="paper-plane-outline" size={21} color={LIVE.text} />
-            </Pressable>
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
 
-      {/* Gifts */}
-      <Sheet visible={giftsOpen} onClose={() => setGiftsOpen(false)} title="Send a gift">
+      {/* The gold Gifts: one sheet, reached from the rail and from the bar. */}
+      <LiveGiftSheet
+        visible={liveGiftOpen}
+        onClose={() => setLiveGiftOpen(false)}
+        onSend={sendLiveGift}
+        disabled={isHost}
+      />
+
+      {/* Gifts received by the host */}
+      <Sheet visible={giftsOpen} onClose={() => setGiftsOpen(false)} title="Gifts received">
         <GiftPicker
-          balance={120}
-          onSelect={pickGift}
-          disabled={isHost}
+          balance={liveGifts
+            .filter((gift) => gift.liveId === session.id)
+            .reduce((sum, gift) => sum + gift.priceCoins, 0)}
+          onSelect={() => setGiftsOpen(false)}
+          disabled
         />
         {isHost ? (
           <Text style={styles.sheetNote}>You are the host. Gifts from viewers arrive here.</Text>
@@ -861,6 +1000,35 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  rail: {
+    position: 'absolute',
+    right: 8,
+    top: 104,
+    alignItems: 'center',
+    gap: 20,
+    zIndex: 3,
+  },
+  railItem: { alignItems: 'center', gap: 3, minWidth: 48, minHeight: 44, justifyContent: 'center' },
+  railGoldLabel: { color: LIVE.text, fontSize: 17, fontWeight: '700' },
+  railCount: { color: LIVE.text, fontSize: 14, fontWeight: '700' },
+  userRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  rankBadge: {
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rankBadgeText: { color: '#000000', fontSize: 10, fontWeight: '800' },
+  giftCommentIcon: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  giftCommentText: { fontSize: 14, fontWeight: '700', lineHeight: 19 },
   endButton: {
     minHeight: 34,
     paddingHorizontal: 14,

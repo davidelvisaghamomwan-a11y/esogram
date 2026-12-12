@@ -67,6 +67,10 @@ type GiftState = {
     threadId?: string;
     liveId?: string;
     postId?: string;
+    /** A post gift says which kind of post; no postId means the person. */
+    postType?: 'video' | 'photo' | 'profile' | 'live';
+    /** Post thumbnail, kept so Earnings shows which post earned the gift. */
+    postThumbnail?: string;
   }) => Gift | null;
   /** POST /gift/:id/accept */
   acceptGift: (giftId: string) => void;
@@ -142,7 +146,17 @@ export const useGiftStore = create<GiftState>((set, get) => ({
     return false;
   },
 
-  sendGift: ({ item, senderId, receiverId, message, threadId, liveId, postId }) => {
+  sendGift: ({
+    item,
+    senderId,
+    receiverId,
+    message,
+    threadId,
+    liveId,
+    postId,
+    postType,
+    postThumbnail,
+  }) => {
     // A gift always goes to someone else. Your own post, live or chat has no
     // receiver, so the send stops here.
     if (!receiverId || senderId === receiverId) return null;
@@ -159,6 +173,8 @@ export const useGiftStore = create<GiftState>((set, get) => ({
       threadId,
       liveId,
       postId,
+      postType: postType ?? (postId ? 'photo' : undefined),
+      postThumbnail,
       message: message.trim(),
       createdAt: new Date().toISOString(),
       status: liveId || postId ? 'accepted' : 'sent',

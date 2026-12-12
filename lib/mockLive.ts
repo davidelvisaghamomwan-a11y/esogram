@@ -42,6 +42,10 @@ export type LiveComment = {
   createdAt: string;
   /** The host's own comments carry a HOST tag. */
   fromHost?: boolean;
+  /** A gift row: "@alex sent a Rose gift", drawn with a small gift icon. */
+  kind?: 'gift';
+  /** Emoji of the gift, for the gift row. */
+  giftEmoji?: string;
 };
 
 export type LiveGiftItem = {
@@ -73,6 +77,8 @@ export type LiveSession = {
   totalViews: number;
   giftsEarned: number;
   commentsCount: number;
+  /** Hearts sent in the stream, under the heart on the right rail. */
+  hearts?: number;
 };
 
 export type ScheduledLive = {
@@ -118,12 +124,17 @@ export type Gift = {
   big: boolean;
 };
 
-/** Four gifts, as the brief lists them. Prices are US dollars. */
+/**
+ * The six Live gifts, in the order the reference shows them. The price is in
+ * coins, the same wallet the Reels, post and profile gifts use.
+ */
 export const GIFTS: Gift[] = [
   { id: 'rose', name: 'Rose', emoji: '🌹', price: 1, big: false },
-  { id: 'heart', name: 'Heart', emoji: '❤️', price: 5, big: false },
-  { id: 'diamond', name: 'Diamond', emoji: '💎', price: 10, big: true },
-  { id: 'car', name: 'Car', emoji: '🚗', price: 50, big: true },
+  { id: 'heart', name: 'Heart', emoji: '💗', price: 5, big: false },
+  { id: 'fire', name: 'Fire', emoji: '🔥', price: 50, big: true },
+  { id: 'coffee', name: 'Coffee', emoji: '☕', price: 20, big: false },
+  { id: 'panda', name: 'Panda', emoji: '🐼', price: 99, big: true },
+  { id: 'star', name: 'Star', emoji: '⭐', price: 100, big: true },
 ];
 
 export function giftById(id: string): Gift | undefined {
@@ -174,6 +185,7 @@ export const SEED_LIVE: LiveSession = {
   totalViews: 5210,
   giftsEarned: 96,
   commentsCount: 342,
+  hearts: 84200,
 };
 
 export const SEED_COMMENTS: LiveComment[] = [

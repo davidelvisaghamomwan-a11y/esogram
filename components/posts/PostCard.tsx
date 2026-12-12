@@ -21,6 +21,7 @@ import { fetchPostTags, removeMeFromTag } from '@/lib/tagApi';
 import type { Tag } from '@/lib/mockTags';
 import { useFeedViewStore } from '@/store/feedViewStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
+import { GiftButton } from '@/components/gift/GiftButton';
 import { generatePostLink } from '@/utils/deepLink';
 import { openPostEditor } from '@/lib/postEdit';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -341,6 +342,16 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
           haptic();
           toggleSave(post.id);
         }}
+        gift={
+          <GiftButton
+            receiverId={post.author.username}
+            postId={post.id}
+            postType={isVideo ? 'video' : 'photo'}
+            thumbnail={post.image ?? post.media[0]?.thumbnail ?? post.media[0]?.url ?? null}
+            caption={post.caption}
+            postGifts={post.gifts ?? 0}
+          />
+        }
       />
 
       <PostLikes

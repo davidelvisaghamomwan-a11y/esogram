@@ -57,6 +57,8 @@ export type Reel = {
   comments: number;
   shares: number;
   views: number;
+  /** Gifts already sent on this reel, shown under the gold gift icon. */
+  gifts?: number;
   duration: number;
   likedByMe: boolean;
   savedByMe: boolean;
@@ -209,6 +211,7 @@ export function mapProfileReel(
     comments: Number(reel.comments ?? 0),
     shares: Number(reel.shares ?? 0),
     views: Number(reel.views ?? 0),
+    gifts: Number(reel.gifts ?? 0),
     duration: DEFAULT_REEL_DURATION,
     likedByMe: context.liked,
     savedByMe: context.saved,
@@ -242,6 +245,7 @@ type ReelRow = {
   comments?: number;
   shares?: number;
   views?: number;
+  gifts_count?: number;
   effects?: string | string[] | null;
   created_at?: string;
   liked_by_me?: number;
@@ -279,6 +283,7 @@ function mapRow(row: ReelRow): Reel {
     comments: Number(row.comments ?? 0),
     shares: Number(row.shares ?? 0),
     views: Number(row.views ?? 0),
+    gifts: Number(row.gifts_count ?? 0),
     duration: DEFAULT_REEL_DURATION,
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
