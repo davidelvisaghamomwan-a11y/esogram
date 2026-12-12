@@ -22,6 +22,9 @@ export type CropRatio = '9:16' | '4:5' | '1:1' | 'original';
 
 /** A device asset, normalised from expo-media-library or the web demo set. */
 export type PickerAsset = {
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number | null;
   id: string;
   uri: string;
   type: PickerMediaType;

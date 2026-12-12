@@ -913,8 +913,7 @@ export type NewPostInput = {
 /**
  * Creates a post from an uploaded media key.
  *
- * Returns the post for the offline feed to show; with a Worker configured the
- * row comes back from D1 on the next feed load instead, so `post` is null.
+ * Returns a local post in mock mode or the stored PostRow from the Worker.
  */
 export async function createPost(
   input: NewPostInput
@@ -953,12 +952,13 @@ export async function createPost(
     };
   }
 
-  const result = await apiRequest<{
-    post?: import('./feed').PostRow | null;
-    moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
-  }>('/api/posts', {
+  const result = await apiRequest<
+    (PostRow | { post?: PostRow | null }) & {
+      moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
+    }
+  >('/api/posts', {
     method: 'POST',
-          body: JSON.stringify({
+    body: JSON.stringify({
       image_key: input.imageKey,
       poster_key: input.posterKey ?? null,
       thumb_key: input.thumbKey ?? null,
@@ -981,7 +981,7 @@ export async function createPost(
   return {
     post: null,
     /** The row the Worker stored, so the caller can show it at once. */
-    row: result.post ?? null,
+    row: 'id' in result ? result : (result.post ?? null),
     mocked: false,
     moderation: result.moderation,
   };

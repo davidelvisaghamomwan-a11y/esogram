@@ -11,6 +11,8 @@
  * rows to open.
  */
 
+import type { PostMediaItem } from './feed';
+
 export type ProfileLink = {
   id: string;
   title: string;
@@ -55,6 +57,8 @@ export type ProfilePost = {
   tagged: string[];
   likes: number;
   createdAt: string;
+  /** Ordered media for device posts; older posts keep their single cover. */
+  media?: Omit<PostMediaItem, 'id'>[];
   /** Missing means everyone, which keeps older rows valid. */
   audience?: PostAudience;
 };

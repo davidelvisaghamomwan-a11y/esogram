@@ -871,7 +871,7 @@ async function mapPosts(request, env, rows, viewerId) {
            FROM post_media WHERE post_id IN (${ids.map(() => '?').join(',')})
           ORDER BY position ASC`,
         ...ids
-      ).catch(() => [])
+      )
     : [];
   const slidesByPost = new Map();
   for (const slide of slideRows) {
@@ -2271,6 +2271,18 @@ async function createPost(request, env) {
       throw new HttpError(400, `invalid_${label}`, 'Upload the media variants before publishing');
     }
   }
+  const extraSlides = Array.isArray(body.media) ? body.media.slice(0, 9) : [];
+  const slides = await Promise.all(extraSlides.map(async (slide) => {
+    const [key, poster, thumb, preview] = ['image_key', 'poster_key', 'thumb_key', 'preview_key']
+      .map((field) => typeof slide?.[field] === 'string' ? slide[field].trim() : '');
+    const keys = [key, poster, thumb, preview].filter(Boolean);
+    if (!key || !(await Promise.all(keys.map(async (value) =>
+      value.startsWith(`post/${user.id}/`) && Boolean(await env.FILES.head(value))
+    ))).every(Boolean)) {
+      throw new HttpError(400, 'invalid_media', 'Upload every carousel slide before publishing');
+    }
+    return { key, poster, thumb, preview, type: slide.media_type === 'video' ? 'video' : 'image' };
+  }));
   const rawMedia = body.media_metadata && typeof body.media_metadata === 'object' ? body.media_metadata : null;
   const safeNumber = (value, max) => {
     const number = Number(value);
@@ -2298,6 +2310,10 @@ async function createPost(request, env) {
   const id = crypto.randomUUID();
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
   if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
+  for (const slide of slides) {
+    scans.push(await inspectR2Media(env, slide.key, slide.type === 'video' ? 'video/mp4' : 'image/jpeg'));
+    if (slide.type === 'video' && slide.poster) scans.push(await inspectR2Media(env, slide.poster, 'image/jpeg'));
+  }
   const moderation = combineModerationResults(scans);
   // Three outcomes: clean, sensitive (shown behind a tap-to-view cover) and
   // blocked (never published). Borderline scores are no longer held back, so a
@@ -2319,14 +2335,15 @@ async function createPost(request, env) {
   // is the original. Every other choice replaces it with the optimised file and
   // the original is not retained, which keeps R2 from doubling in size.
   const originalKey = quality === 'original' ? imageKey : null;
-  await run(
-    env,
+  const timestamp = now();
+  const cover = env.DB.prepare(
     `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         created_at, moderation_status)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).bind(
     id,
     user.id,
     imageKey,
@@ -2353,34 +2370,25 @@ async function createPost(request, env) {
     audioTitle,
     audioArtist,
     audioArtworkUrl,
-    now(),
+    timestamp,
     moderationStatus
   );
-  // Extra slides of a carousel: up to nine more files after the first, kept in
-  // the order the person picked them. A post with more than one becomes an
-  // album in the profile grid and a swipeable post in the feed.
-  const extraSlides = Array.isArray(body.media) ? body.media.slice(0, 9) : [];
-  const slideStamp = now();
-  let slidePosition = 1;
-  for (const slide of extraSlides) {
-    const slideKey = typeof slide?.image_key === 'string' ? slide.image_key.trim().slice(0, 512) : '';
-    if (!slideKey) continue;
-    await run(
-      env,
-      `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?)`,
-      crypto.randomUUID(),
-      id,
-      slidePosition,
-      slideKey,
-      slide?.media_type === 'video' ? 'video' : 'image',
-      typeof slide?.poster_key === 'string' ? slide.poster_key : null,
-      typeof slide?.thumb_key === 'string' ? slide.thumb_key : null,
-      typeof slide?.preview_key === 'string' ? slide.preview_key : null,
-      slideStamp
-    );
-    slidePosition += 1;
-  }
+  const inserts = slides.map((slide, index) => env.DB.prepare(
+    `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
+     VALUES (?,?,?,?,?,?,?,?,?)`,
+  ).bind(
+    crypto.randomUUID(),
+    id,
+    index + 1,
+    slide.key,
+    slide.type,
+    slide.poster || null,
+    slide.thumb || null,
+    slide.preview || null,
+    timestamp
+  ));
+  // The grid must never see a cover without its slides, even if an insert fails.
+  await env.DB.batch([cover, ...inserts]);
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
@@ -6978,6 +6986,80 @@ async function followListRows(request, env, params, mode) {
 }
 
 /**
+ * GET /api/users/:username/following/categories
+ *
+ * Private, account-owned relationship metadata for the Following categories
+ * screen. All values come from D1: follow timestamps, the owner's actual
+ * likes/comments on each followed account's posts, recent publishing volume
+ * as a stable feed-frequency signal, verification and the saved Close Friends
+ * list. No demo usernames or device seed data are used.
+ */
+async function followingCategories(request, env, params) {
+  const viewer = await requireUser(request, env);
+  const owner = await userByUsername(env, params.username);
+  if (!owner) throw new HttpError(404, 'not_found', 'No such profile');
+  if (viewer.id !== owner.id) {
+    throw new HttpError(403, 'forbidden', 'Only the account owner can see following categories');
+  }
+
+  const rows = await all(env, `
+    SELECT u.username, f.created_at AS followed_at, u.is_verified,
+      (SELECT MAX(activity.created_at) FROM (
+        SELECT l.created_at FROM likes l JOIN posts p ON p.id = l.post_id
+          WHERE l.user_id = ? AND p.user_id = u.id AND p.deleted_at IS NULL
+        UNION ALL
+        SELECT c.created_at FROM comments c JOIN posts p ON p.id = c.post_id
+          WHERE c.user_id = ? AND p.user_id = u.id AND c.deleted_at IS NULL AND p.deleted_at IS NULL
+      ) activity) AS last_interaction_at,
+      (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id
+        AND p.deleted_at IS NULL AND p.created_at >= ?) AS recent_post_count,
+      EXISTS(
+        SELECT 1 FROM user_settings setting, json_each(
+          CASE WHEN json_valid(setting.value) AND json_type(setting.value) = 'array'
+            THEN setting.value ELSE '[]' END
+        ) member
+        WHERE setting.user_id = ? AND setting.key = 'closeFriends'
+          AND lower(CAST(member.value AS TEXT)) = lower(u.username)
+      ) AS close_friend,
+      (SELECT COUNT(*) FROM follows mutual
+        WHERE mutual.follower_id = u.id
+          AND mutual.following_id IN (
+            SELECT followed.following_id FROM follows followed WHERE followed.follower_id = ?
+          )
+      ) AS mutual_count
+    FROM follows f JOIN users u ON u.id = f.following_id
+    WHERE f.follower_id = ?
+      AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+           OR (b.blocker_id = u.id AND b.blocked_id = ?))
+    ORDER BY f.created_at DESC, u.username ASC
+  `,
+    owner.id, owner.id,
+    new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    owner.id, owner.id, owner.id, owner.id, owner.id
+  );
+
+  const maxRecentPosts = Math.max(1, ...rows.map((row) => Number(row.recent_post_count ?? 0)));
+  const categories = {};
+  for (const row of rows) {
+    categories[row.username] = {
+      followedAt: row.followed_at,
+      // No recorded like/comment means no interaction, not a fabricated date.
+      lastInteractionAt: row.last_interaction_at ?? '1970-01-01T00:00:00.000Z',
+      // Relative recent publishing volume is used as the available D1 signal
+      // for how frequently an account can appear in the feed.
+      feedWeight: Math.round((Number(row.recent_post_count ?? 0) / maxRecentPosts) * 100),
+      mutualFollowers: Number(row.mutual_count ?? 0) > 0
+        ? `Followed by ${Number(row.mutual_count)} accounts you follow`
+        : '',
+      closeFriend: Boolean(row.close_friend),
+    };
+  }
+  return json(categories);
+}
+
+/**
  * DELETE /api/followers/:username/remove
  * The owner takes one account off their followers. No notification row is
  * written, and a pending request from that account is dropped too.
@@ -9155,6 +9237,7 @@ const ROUTES = [
   ['GET', /^\/api\/users\/(?<username>[^/]+)\/posts$/, getUserPosts],
   ['POST', /^\/api\/users\/(?<id>[^/]+)\/follow$/, setFollow],
   ['GET', /^\/api\/users\/(?<username>[^/]+)\/followers$/, (r, e, p) => followListRows(r, e, p, 'followers')],
+  ['GET', /^\/api\/users\/(?<username>[^/]+)\/following\/categories$/, followingCategories],
   ['GET', /^\/api\/users\/(?<username>[^/]+)\/following$/, (r, e, p) => followListRows(r, e, p, 'following')],
   ['DELETE', /^\/api\/followers\/(?<username>[^/]+)\/remove$/, removeFollowerByUsername],
   ['POST', /^\/api\/follow\/(?<username>[^/]+)\/request$/, requestFollowByUsername],

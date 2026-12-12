@@ -13,7 +13,6 @@ import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,6 +30,7 @@ import { IntensitySlider } from '@/components/filters/IntensitySlider';
 import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { filterStyle, scaleParams } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
+import { CreateMediaView } from '@/components/create/CreateMediaView';
 import { CreateHeader, Slider } from '@/components/create/ui';
 import { PhotoOverlay, type PhotoOverlayItem } from '@/components/create/PhotoOverlay';
 import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
@@ -78,7 +78,7 @@ function nextOverlayId(kind: 'text' | 'sticker'): string {
 }
 
 const CROPS: { label: string; ratio: number }[] = [
-  // A post shows at 4:5, so the editor starts there. 0 keeps the file's ratio.
+  // Zero keeps the original aspect ratio.
   { label: 'Portrait 4:5', ratio: 4 / 5 },
   { label: 'Square 1:1', ratio: 1 },
   { label: 'Landscape 16:9', ratio: 16 / 9 },
@@ -104,7 +104,7 @@ export default function CreateEditScreen() {
 
 function CreateEditBody() {
   const theme = useTheme();
-  const { width, gutter } = useLayout();
+  const { height, mediaWidth, gutter } = useLayout();
   const router = useRouter();
   const params = useLocalSearchParams<{ filter?: string; intensity?: string; uri?: string }>();
   const me = useProfileStore((state) => state.me);
@@ -150,8 +150,7 @@ function CreateEditBody() {
   const { notice, show } = useNotice();
 
   const [toolsTab, setToolsTab] = useState<'filter' | 'edit'>('filter');
-  const [crop, setCrop] = useState(0);
-  const [rotation, setRotation] = useState(0);
+  const setPhotoGeometry = useCreateStore((state) => state.setPhotoGeometry);
   const [texts, setTexts] = useState<PhotoOverlayItem[]>([]);
   const [stickers, setStickers] = useState<PhotoOverlayItem[]>([]);
   const [textSheet, setTextSheet] = useState(false);
@@ -163,10 +162,13 @@ function CreateEditBody() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const current = media[activeIndex];
-  const previewWidth = width - gutter * 2;
-  const cropRatio = CROPS[crop]?.ratio || 0;
-  const fileRatio = current && current.width > 0 ? current.height / current.width : 1.25;
-  const previewHeight = Math.round(cropRatio ? previewWidth / cropRatio : previewWidth * fileRatio);
+  const cropRatio = current?.cropRatio ?? 0;
+  const rotation = current?.rotation ?? 0;
+  const turned = rotation % 180 !== 0;
+  const fileRatio = current?.width && current.height ? current.width / current.height : 4 / 5;
+  const frameRatio = cropRatio || (turned ? 1 / fileRatio : fileRatio);
+  const previewHeight = Math.min(height * 0.48, mediaWidth / frameRatio);
+  const previewWidth = Math.min(mediaWidth, previewHeight * frameRatio);
 
   const brightnessOverlay = useMemo(() => {
     const value = adjustments.brightness;
@@ -188,7 +190,7 @@ function CreateEditBody() {
         <CreateHeader title="Edit" onBack={() => goBack('/create/select')} />
         <View style={styles.empty}>
           <Text style={{ color: theme.textMuted }}>Pick a photo first.</Text>
-          <PrimaryButton label="Choose photo" onPress={() => go('/profile')} />
+          <PrimaryButton label="Choose photo" onPress={() => go('/create/post/picker')} />
         </View>
       </SafeAreaView>
     );
@@ -254,7 +256,8 @@ function CreateEditBody() {
   };
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
+      <View style={{ width: mediaWidth, alignSelf: 'center', flex: 1 }}>
       <CreateHeader
         title="Edit"
         onBack={() => goBack('/create/select')}
@@ -271,15 +274,17 @@ function CreateEditBody() {
 
       <ScrollView contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
         {/* Preview with filter tint, slider overlays, text and stickers */}
-        <View style={[styles.previewWrap, { width: previewWidth, height: previewHeight, marginHorizontal: gutter }]}>
-          <View style={[StyleSheet.absoluteFill, filterStyle(postParams)]}>
-            <Image
-              source={{ uri: current.uri }}
-              style={[StyleSheet.absoluteFill, { transform: [{ rotate: `${rotation}deg` }] }]}
-              resizeMode="cover"
-            />
-          </View>
-          <FilterOverlay params={postParams} />
+        <View style={[styles.previewWrap, { width: previewWidth, height: previewHeight, backgroundColor: theme.mediaBackground }]}>
+          {current.type === 'video' ? <CreateMediaView asset={current} playVideo /> : (
+            <View style={[styles.imageLayer, filterStyle(postParams), {
+              width: turned ? previewHeight : previewWidth,
+              height: turned ? previewWidth : previewHeight,
+              transform: [{ rotate: `${rotation}deg` }],
+            }]}>
+              <CreateMediaView asset={current} />
+            </View>
+          )}
+          {current.type === 'image' ? <FilterOverlay params={postParams} /> : null}
           {brightnessOverlay ? (
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: brightnessOverlay }]} />
           ) : null}
@@ -294,11 +299,11 @@ function CreateEditBody() {
           ) : null}
 
           {/* A tap on the photo clears the selection. */}
-          <Pressable
+          {current.type === 'image' ? <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setSelectedId(null)}
             accessibilityLabel="Photo"
-          />
+          /> : null}
           {texts.map((item) => (
             <PhotoOverlay
               key={item.id}
@@ -358,14 +363,15 @@ function CreateEditBody() {
                 onPress={() => setActiveIndex(index)}
                 style={[styles.thumb, { borderColor: index === activeIndex ? theme.accent : theme.border }]}
                 accessibilityRole="button"
-                accessibilityLabel={`Edit photo ${index + 1}`}>
-                <Image source={{ uri: item.uri }} style={styles.thumbImage} />
+                accessibilityLabel={`Edit ${item.type === 'video' ? 'video' : 'photo'} ${index + 1}`}>
+                <CreateMediaView asset={item} />
               </Pressable>
             )}
           />
         ) : null}
 
-        {/* Tools tabs */}
+        {/* Video playback uses the native controls above. Photo tools are per slide. */}
+        {current.type === 'image' ? <>
         <View style={styles.toolTabs}>
           {(['filter', 'edit'] as const).map((item) => (
             <Pressable
@@ -429,10 +435,16 @@ function CreateEditBody() {
           </View>
         )}
 
+        {(activeFilter?.id !== 'original' || Object.values(adjustments).some(Boolean) || texts.length > 0 || stickers.length > 0) ? (
+          <Text style={{ color: theme.textMuted, paddingHorizontal: gutter, marginTop: 8 }}>
+            Filters, adjustments, text and stickers are preview only.
+          </Text>
+        ) : null}
+
         {/* Bottom tools */}
         <View style={styles.toolsRow}>
           <Tool icon="crop-outline" label="Crop" onPress={() => setCropSheet(true)} />
-          <Tool icon="refresh-outline" label="Rotate" onPress={() => setRotation((value) => (value + 90) % 360)} />
+          <Tool icon="refresh-outline" label="Rotate" onPress={() => setPhotoGeometry({ rotation: (rotation + 90) % 360 })} />
           <Tool icon="options-outline" label="Adjust" onPress={() => setToolsTab('edit')} />
           <Tool
             icon="text-outline"
@@ -446,8 +458,9 @@ function CreateEditBody() {
           <Tool icon="happy-outline" label="Sticker" onPress={() => setStickerSheet(true)} />
         </View>
 
+        </> : null}
         <View style={{ paddingHorizontal: gutter }}>
-          {selectedText || selectedSticker ? (
+          {current.type === 'image' && (selectedText || selectedSticker) ? (
             <PrimaryButton
               label={selectedText ? 'Delete text' : 'Delete sticker'}
               variant="secondary"
@@ -455,7 +468,7 @@ function CreateEditBody() {
             />
           ) : null}
 
-          {media.length > 1 ? (
+          {current.type === 'image' && media.filter((item) => item.type === 'image').length > 1 ? (
             <>
               <PrimaryButton
                 label="Apply to all photos"
@@ -534,22 +547,23 @@ function CreateEditBody() {
       </Sheet>
 
       <Sheet visible={cropSheet} onClose={() => setCropSheet(false)} title="Crop">
-        {CROPS.map((item, index) => (
+        {CROPS.map((item) => (
           <Pressable
             key={item.label}
             onPress={() => {
-              setCrop(index);
+              setPhotoGeometry({ cropRatio: item.ratio });
               setCropSheet(false);
             }}
             style={[styles.cropRow, { borderBottomColor: theme.border }]}
             accessibilityRole="button">
             <Text style={{ color: theme.text, fontSize: 15 }}>{item.label}</Text>
-            {crop === index ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : null}
+            {cropRatio === item.ratio ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : null}
           </Pressable>
         ))}
       </Sheet>
 
       <Notice message={notice} />
+      </View>
     </SafeAreaView>
   );
 }
@@ -577,7 +591,8 @@ const styles = StyleSheet.create({
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  previewWrap: { overflow: 'hidden', backgroundColor: '#000000', borderRadius: 6, marginTop: 12 },
+  previewWrap: { overflow: 'hidden', alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginTop: 8 },
+  imageLayer: { position: 'absolute' },
   counter: {
     position: 'absolute',
     top: 10,
@@ -589,7 +604,6 @@ const styles = StyleSheet.create({
   },
   counterText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   thumb: { width: 56, height: 56, borderRadius: 6, borderWidth: 2, overflow: 'hidden' },
-  thumbImage: { width: '100%', height: '100%' },
   toolTabs: { flexDirection: 'row', marginTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDDDDD' },
   toolTab: { flex: 1, alignItems: 'center', paddingTop: 12 },
   toolTabText: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },

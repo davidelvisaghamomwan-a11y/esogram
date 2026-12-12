@@ -25,9 +25,10 @@ type Props = {
   onCancel: () => void;
   /** The chosen ratio and, when it worked, the cropped file uri. */
   onDone: (ratio: CropRatio, uri?: string) => void;
+  exportCrop?: boolean;
 };
 
-export function CropEditor({ visible, asset, ratio, tokens, onCancel, onDone }: Props) {
+export function CropEditor({ visible, asset, ratio, tokens, onCancel, onDone, exportCrop = true }: Props) {
   const insets = useSafeAreaInsets();
   const [chosen, setChosen] = useState<CropRatio>(ratio);
   const [busy, setBusy] = useState(false);
@@ -78,7 +79,7 @@ export function CropEditor({ visible, asset, ratio, tokens, onCancel, onDone }: 
 
   const finish = async () => {
     setBusy(true);
-    const uri = await crop();
+    const uri = exportCrop ? await crop() : undefined;
     setBusy(false);
     onDone(chosen, uri);
   };

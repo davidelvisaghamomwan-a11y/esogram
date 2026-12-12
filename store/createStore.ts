@@ -14,6 +14,11 @@ export type CreateKind = 'post' | 'reel' | 'story';
 export type MediaKind = 'image' | 'video';
 
 export type CreateMedia = {
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number | null;
+  cropRatio?: number;
+  rotation?: number;
   uri: string;
   type: MediaKind;
   width: number;
@@ -127,6 +132,7 @@ type CreateState = {
   setMedia: (media: CreateMedia[]) => void;
   addMedia: (media: CreateMedia) => void;
   setActiveIndex: (index: number) => void;
+  setPhotoGeometry: (geometry: Pick<CreateMedia, 'cropRatio' | 'rotation'>) => void;
   setFilter: (name: string) => void;
   setAdjustment: (key: keyof Adjustments, value: number) => void;
   resetAdjustments: () => void;
@@ -208,6 +214,13 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
         adjustments: edit?.adjustments ?? { ...DEFAULT_ADJUSTMENTS },
       };
     }),
+
+  setPhotoGeometry: (geometry) =>
+    set((state) => ({
+      media: state.media.map((item, index) =>
+        index === state.activeIndex && item.type === 'image' ? { ...item, ...geometry } : item
+      ),
+    })),
 
   setFilter: (name) =>
     set((state) => {

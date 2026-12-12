@@ -88,6 +88,7 @@ export type ProfileState = {
       locationName?: string;
       tagged?: string[];
       audience?: 'everyone' | 'close_friends';
+      media?: ProfilePost['media'];
     }
   ) => string;
   /** POST /reels — used by the create flow. */
@@ -434,6 +435,7 @@ export const useProfileStore = create<ProfileState>()(
               likes: 0,
               createdAt: new Date().toISOString(),
               audience: meta?.audience ?? 'everyone',
+              media: meta?.media,
             },
             ...state.posts,
           ],

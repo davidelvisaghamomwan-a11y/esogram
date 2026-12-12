@@ -22,9 +22,10 @@ export function goReplace(path: string) {
  * profile. Back from the profile then shows the tabs, not an editor that has no
  * photo left to show.
  */
-export function goProfileAfterCreate(username: string) {
+export function goProfileAfterCreate(username: string, publishedPostId?: string) {
   if (router.canDismiss()) router.dismissAll();
-  router.push(`/profile/${username}` as Href);
+  const query = publishedPostId ? `?publishedPostId=${encodeURIComponent(publishedPostId)}` : '';
+  router.push(`/profile/${encodeURIComponent(username)}${query}` as Href);
 }
 
 /** Go back when there is a screen behind; otherwise open a safe fallback. */

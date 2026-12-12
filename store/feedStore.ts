@@ -121,8 +121,9 @@ export function mapProfilePost(
       avatar: options.author?.avatar ?? post.image,
       isVerified: options.author?.isVerified,
     },
-    media: [
-      {
+    media: post.media?.length
+      ? post.media.map((media, index) => ({ ...media, id: `${post.id}-media-${index}` }))
+      : [{
         id: `${post.id}-media-0`,
         type: 'image',
         url: post.image,
@@ -130,8 +131,7 @@ export function mapProfilePost(
         // A post photo is shown at 4:5, not a square.
         height: 1350,
         altText: `${post.username}: ${post.caption}`,
-      },
-    ],
+      }],
     image: post.image,
     caption: post.caption,
     tags: post.hashtags,
