@@ -4,6 +4,31 @@ Every key the app and the Worker can use, what it turns on, and what happens
 without it. Nothing here is required for the basic app: sign-in, photos,
 stories, the feed, messages and profiles run on Firebase, D1 and R2 alone.
 
+## Providers
+
+One provider for each job. Four of these need no key of their own: the Firebase
+app values already in `eas.json` cover them.
+
+| Job | Provider | Where the code is |
+| --- | --- | --- |
+| Authentication emails | Firebase Authentication | `lib/api.ts` — `signUp` |
+| Password reset emails | Firebase Authentication | `lib/api.ts` — `sendPasswordResetEmail` |
+| Email verification | Firebase Authentication | `lib/api.ts` — `sendEmailVerification`, `reloadEmailVerified` |
+| Login OTP by SMS | Firebase Phone Authentication | Not built. Skipped for now; see the note below. |
+| Push notifications | Firebase Cloud Messaging | `lib/notificationApi.ts` sends the device token; the Worker sends with `FCM_SERVICE_ACCOUNT_JSON` |
+| In-app notifications | Cloudflare D1 | `notifications` table, `GET /api/notifications` |
+
+With this set, the mail and SMS secrets below are optional. Leave `RESEND_API_KEY`,
+`BREVO_API_KEY`, `MAIL_FROM` and the `TWILIO_*` values unset and nothing in the
+list above stops working. They only turn on the extra contact-email and 2FA
+codes in the Worker.
+
+**Phone sign-in needs a native module.** The app uses the Firebase JavaScript
+SDK. That SDK does its phone sign-in with a browser check (reCAPTCHA), so it
+works on the web build only. On Android it needs `@react-native-firebase/auth`
+and a new development build. Until that is added, the phone code path in the
+Worker (`TWILIO_*`) is the only way to send a code to a phone.
+
 ## The smallest set that works
 
 Six values run the whole social app: Firebase Authentication for accounts, D1
