@@ -33,7 +33,7 @@ export default function GiftHistoryRoute() {
   const balance = useGiftStore((state) => state.balance);
   const earned = useGiftStore((state) => state.earned);
   const spent = useGiftStore((state) => state.spent);
-  const { notice, show } = useNotice();
+  const { notice } = useNotice();
   const [tab, setTab] = useState<Tab>('sent');
 
   // GET /api/gifts/balance + /api/gifts/history fill the wallet on open.
@@ -98,11 +98,7 @@ export default function GiftHistoryRoute() {
         {rows.map((gift) => (
           <Pressable
             key={gift.id}
-            onPress={() =>
-              gift.threadId
-                ? go(`/direct/t/${gift.threadId}/gift/${gift.id}`)
-                : show(`${gift.name} · ${giftStatusLabel(gift.status)}`)
-            }
+            onPress={() => go(`/gift/${gift.id}`)}
             style={[styles.row, { borderBottomColor: theme.border }]}
             accessibilityRole="button"
             accessibilityLabel={`${gift.name} gift`}>

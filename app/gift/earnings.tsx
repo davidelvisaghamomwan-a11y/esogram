@@ -5,7 +5,8 @@
  * sent. Only the account that owns it can open it from the profile menu
  * (Monetization → Earnings).
  *
- * The balance shows gift earnings. Payouts are not available yet.
+ * The balance shows gift earnings. Gift rows open their details.
+ * Payouts are not available yet.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState } from 'react';
@@ -23,7 +24,7 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
-import { COIN_VALUE_USD, RECEIVER_SHARE, type Gift } from '@/data/mockGifts';
+import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
 import { go, goBack } from '@/utils/navigation';
 
 const money = (usd: number) => `$${usd.toFixed(2)}`;
@@ -43,7 +44,6 @@ export default function EarningsScreen() {
   const gifts = useGiftStore((state) => state.gifts);
   const earned = useGiftStore((state) => state.earned);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [detail, setDetail] = useState<Gift | null>(null);
 
   // GET /api/gifts/balance fills the balance on open.
   useEffect(() => {
@@ -131,7 +131,7 @@ export default function EarningsScreen() {
             return (
               <Pressable
                 key={gift.id}
-                onPress={() => setDetail(gift)}
+                onPress={() => go(`/gift/${gift.id}`)}
                 accessibilityRole="button"
                 accessibilityLabel={`${gift.name} from ${gift.senderUsername}`}
                 style={[
@@ -185,57 +185,6 @@ export default function EarningsScreen() {
             style={[styles.confirmButton, { backgroundColor: theme.surface }]}>
             <Text style={[styles.confirmText, { color: theme.text }]}>Got it</Text>
           </Pressable>
-        </View>
-      </Modal>
-
-      {/* Gift detail */}
-      <Modal
-        visible={Boolean(detail)}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setDetail(null)}>
-        <Pressable style={styles.backdrop} onPress={() => setDetail(null)} />
-        <View style={[styles.sheet, { backgroundColor: theme.background, paddingBottom: safeBottom + 18 }]}>
-          {detail ? (
-            <>
-              <Text style={styles.detailEmoji}>{detail.emoji}</Text>
-              <Text style={[styles.detailName, { color: theme.text }]}>{detail.name}</Text>
-              <Text style={[styles.detailLine, { color: theme.textMuted }]}>
-                from @{detail.senderUsername || detail.senderId}
-              </Text>
-              <Text style={[styles.detailLine, { color: theme.textMuted }]}>
-                {detail.liveId
-                  ? 'Sent in a Live'
-                  : detail.postId
-                    ? 'Sent on a Reel'
-                    : 'Sent in a chat'}
-              </Text>
-              <Text style={[styles.detailLine, { color: theme.textMuted }]}>
-                {new Date(detail.createdAt).toLocaleString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })}
-              </Text>
-              <Text style={[styles.detailAmount, { color: theme.closeFriend }]}>
-                You earned{' '}
-                {money(detail.priceCoins * RECEIVER_SHARE * COIN_VALUE_USD)}
-              </Text>
-              <Text style={[styles.detailFine, { color: theme.textMuted }]}>
-                70% of {money(detail.priceCoins * COIN_VALUE_USD)} · app fee{' '}
-                {money(detail.priceCoins * (1 - RECEIVER_SHARE) * COIN_VALUE_USD)}
-              </Text>
-              <Pressable
-                onPress={() => setDetail(null)}
-                accessibilityRole="button"
-                accessibilityLabel="Close gift"
-                style={[styles.confirmButton, { backgroundColor: theme.surface }]}>
-                <Text style={[styles.confirmText, { color: theme.text }]}>Close</Text>
-              </Pressable>
-            </>
-          ) : null}
         </View>
       </Modal>
     </SafeAreaView>
@@ -329,9 +278,4 @@ const styles = StyleSheet.create({
   dot: { width: 6, height: 6, borderRadius: 3, marginTop: 7 },
   helpText: { flex: 1, fontSize: 13, lineHeight: 19 },
 
-  detailEmoji: { fontSize: 56, textAlign: 'center' },
-  detailName: { fontSize: 20, fontWeight: '700', textAlign: 'center' },
-  detailLine: { fontSize: 13, textAlign: 'center' },
-  detailAmount: { fontSize: 18, fontWeight: '700', textAlign: 'center', marginTop: 4 },
-  detailFine: { fontSize: 12, textAlign: 'center' },
 });

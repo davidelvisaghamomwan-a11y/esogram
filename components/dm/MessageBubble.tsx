@@ -322,6 +322,7 @@ export function MessageBubble({
                   {message.editedAt ? 'Edited · ' : ''}
                   {timeLabel}
                   {mine && message.status === 'sending' ? ' · Sending' : ''}
+                  {mine && message.status !== 'sending' && !seenBy ? ' · Sent' : ''}
                 </Text>
               )
             ) : null}
@@ -331,8 +332,7 @@ export function MessageBubble({
                 style={styles.seen}
                 accessibilityRole="button"
                 accessibilityLabel={`Seen by ${seenBy}. Show who saw this`}>
-                <PersonAvatar username={seenBy} size={16} />
-                <Text style={[styles.seenText, { color: theme.textMuted }]}>Seen</Text>
+                <Text style={[styles.seenText, { color: theme.textMuted }]}>· Seen</Text>
               </Pressable>
             ) : null}
           </View>

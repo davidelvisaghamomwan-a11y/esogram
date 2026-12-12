@@ -195,6 +195,9 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  * Gifts (every path below is a deep link, e.g. esogram://gift/shop):
  *   /gift/shop                   app/gift/shop.tsx     balance, grid, coin packs
  *   /gift/history                app/gift/history.tsx  sent, received, claimed
+ *   /gift/earnings               app/gift/earnings.tsx balance, withdraw, gift rows
+ *   /gift/payout                 app/gift/payout.tsx   payout method
+ *   /gift/:giftId                app/gift/[giftId].tsx one gift: amount, sender, date
  *   /direct/t/:id/gift/send      app/direct/t/[threadId]/gift/send.tsx
  *   /direct/t/:id/gift/:giftId    app/direct/t/[threadId]/gift/[giftId].tsx
  *   /live/:liveId/gift           app/live/[liveId]/gift/index.tsx
