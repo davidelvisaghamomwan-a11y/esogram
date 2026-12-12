@@ -5596,8 +5596,9 @@ async function deletePlatformAd(request, env, params) {
   const admin = await requirePlatformAdsAdmin(request, env);
   const ad = await one(env, "SELECT id,media_key FROM ads WHERE id=? AND source='PLATFORM'", params.id);
   if (!ad) throw new HttpError(404, 'ad_not_found', 'Platform advert not found');
-  await env.DB.batch([env.DB.prepare('DELETE FROM ad_events WHERE ad_id=?').bind(params.id), env.DB.prepare('DELETE FROM ad_reports WHERE ad_id=?').bind(params.id), env.DB.prepare("DELETE FROM ads WHERE id=? AND source='PLATFORM'").bind(params.id)]);
+  await run(env, "UPDATE ads SET status='PAUSED',updated_at=? WHERE id=? AND source='PLATFORM'", now(), params.id);
   if (ad.media_key && ad.media_key.startsWith('post/'+admin.id+'/')) await env.FILES.delete(ad.media_key);
+  await env.DB.batch([env.DB.prepare('DELETE FROM ad_events WHERE ad_id=?').bind(params.id), env.DB.prepare('DELETE FROM ad_reports WHERE ad_id=?').bind(params.id), env.DB.prepare("DELETE FROM ads WHERE id=? AND source='PLATFORM'").bind(params.id)]);
   await growthAudit(env, admin.id, 'PLATFORM_AD_DELETED', 'AD', params.id);
   return json({deleted:true,id:params.id});
 }
