@@ -24,7 +24,10 @@ import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
 import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
-import { fetchTaggedPosts } from '@/lib/tagApi';
+import { fetchPostTags, fetchTaggedPosts } from '@/lib/tagApi';
+import type { Tag } from '@/lib/mockTags';
+import { useTagStore } from '@/store/tagStore';
+import { useTagHideStore } from '@/store/tagHideStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { mapProfilePost, useFeedStore } from '@/store/feedStore';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
@@ -94,6 +97,8 @@ export function ProfileScreen() {
   const reels = useProfileStore((state) => state.reels);
   // Reels that came from the Worker live in their own store.
   const storeReels = useReelsStore((state) => state.reels);
+  // A tag the person removed (or hid) stays off their Tagged tab.
+  const hiddenTagged = useTagHideStore((state) => state.hidden);
   const loadReels = useReelsStore((state) => state.load);
   // Upcoming Live: the soonest reminder kept by the live store.
   const nextLive = useLiveStore((state) =>
@@ -296,6 +301,31 @@ export function ProfileScreen() {
             image: sourceUri(post.image),
           }))
         );
+        // The tag chips: real names at their real points on the first tiles.
+        void Promise.all(
+          feed.slice(0, 12).map((post) =>
+            fetchPostTags(post.id)
+              .then((answer) => ({
+                postId: post.id,
+                tags: answer.ok && Array.isArray(answer.data) ? (answer.data as Tag[]) : [],
+              }))
+              .catch(() => ({ postId: post.id, tags: [] as Tag[] }))
+          )
+        ).then((answers) => {
+          if (!alive) return;
+          const byPost = new Map(answers.map((entry) => [entry.postId, entry.tags]));
+          for (const [postId, tags] of byPost) {
+            if (tags.length) useTagStore.getState().setTags(postId, tags);
+          }
+          setTaggedFeed((current) =>
+            current.map((post) => {
+              const tags = byPost.get(post.id) ?? [];
+              return tags.length
+                ? { ...post, taggedUsers: tags.map((tag) => tag.username) }
+                : post;
+            })
+          );
+        });
       })
       .catch(() => {
         // Offline: the device posts that carry this tag still show below.
@@ -529,10 +559,10 @@ export function ProfileScreen() {
         }))
       : tab === 'tagged'
         ? taggedLoaded && taggedTiles.length
-          ? taggedTiles
+          ? taggedTiles.filter((tile) => !hiddenTagged.includes(tile.id))
           : taggedLoaded
             ? []
-            : deviceTaggedTiles
+            : deviceTaggedTiles.filter((tile) => !hiddenTagged.includes(tile.id))
         : postTiles;
 
   const gridEmptyText =
@@ -552,6 +582,7 @@ export function ProfileScreen() {
     // Tagged: each tile opens the original poster's post, never a copy.
     if (tab === 'tagged' && taggedFeed.length) {
       const taggedById = new Map(taggedFeed.map((post) => [post.id, post]));
+      for (const hiddenId of hiddenTagged) hidden.add(hiddenId);
       return visibleGridItems
         .map((item) => taggedById.get(item.id))
         .filter((post): post is FeedPost => Boolean(post) && !hidden.has(post!.id));

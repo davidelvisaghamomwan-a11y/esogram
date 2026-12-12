@@ -25,6 +25,9 @@ type Props = {
   onArchive: () => void;
   /** Administrator or platform moderator: may remove anyone's post. */
   canModerate?: boolean;
+  /** The signed-in account is tagged in this post and may take the tag off. */
+  canRemoveMe?: boolean;
+  onRemoveMe?: () => void;
   /** The author is in the Home > Favorites feed. */
   isFavorite: boolean;
   onToggleFavorite: () => void;
@@ -58,6 +61,8 @@ export function PostOptionsModal({
   isFavorite,
   onToggleFavorite,
   canModerate = false,
+  canRemoveMe = false,
+  onRemoveMe,
 }: Props) {
   const theme = useTheme();
   const { safeBottom, contentMax } = useLayout();
@@ -92,6 +97,10 @@ export function PostOptionsModal({
               {/* Staff can take the post down for everyone. */}
               {canModerate ? (
                 <Row label="Delete post as moderator" onPress={onDelete} destructive />
+              ) : null}
+              {/* The tagged person can leave the photo. The post stays. */}
+              {canRemoveMe && onRemoveMe ? (
+                <Row label="Remove me from post" onPress={onRemoveMe} destructive />
               ) : null}
               {following ? <Row label="Unfollow" onPress={onUnfollow} destructive /> : null}
               <Row

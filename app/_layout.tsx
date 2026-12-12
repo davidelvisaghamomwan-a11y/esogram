@@ -29,6 +29,7 @@ import { useSuggestedStore } from "@/store/suggestedStore";
 import { useSearchStore } from "@/store/searchStore";
 import { useFeedVideoStore } from "@/store/feedVideoStore";
 import { useFeedPhotoStore } from "@/store/feedPhotoStore";
+import { hydrateTagHides } from "@/store/tagHideStore";
 import { useNotesStore } from "@/store/notesStore";
 import { useCallStore } from "@/store/callStore";
 import { startCallRealtime } from "@/lib/calls/realtime";
@@ -592,6 +593,8 @@ function RootNavigator() {
     void useSearchStore.getState().hydrate();
     void useFeedVideoStore.getState().hydrate();
     void useFeedPhotoStore.getState().hydrate();
+    // Tags this account removed or hid stay off its Tagged tab after a restart.
+    void hydrateTagHides();
     void useNotesStore.getState().hydrate();
     void useCallStore.getState().hydrate();
     // Restore a persisted suspension or restriction before the server check,
