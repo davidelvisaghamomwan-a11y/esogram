@@ -320,7 +320,13 @@ until Stripe Connect onboarding and payout configuration are completed.
 | POST | `/api/threads/:id/mute` | body `{ duration: '8h' \| '1w' \| '1y' \| 'forever' }` |
 | GET | `/api/gifts/shop` | the catalogue: 18 gifts with `category`, `priceCoins`, `isPremium` |
 | GET | `/api/gifts/balance` | `{ balance, earned, spent }` for the viewer |
-| POST | `/api/gifts/buy-coins` | **live.** body `{ coins }` or `{ package_id }` (100, 500, 1,000); mock payment adds the pack to `user_coins`, returns `{ coins, balance, mock: true }`. Replace with a verified store receipt or Stripe webhook before the packs go on sale. |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:be1ccd4cafa0af47af4838861d292afa234b080802199856e852fc604e3b15c9 -->
+
+| POST | `/api/gifts/buy-coins` | Legacy mock purchase endpoint. Authenticated requests receive HTTP 410 and no coins are credited; web purchases use Stripe Checkout. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | POST | `/api/gifts/send` | **live.** body `{ gift_id, thread_id?, live_id?, post_id?, message? }`; the Worker holds the price, takes the coins from `user_coins` in one update, writes `gift_sends`, and pays a Live host 80%; returns `{ gift, balance }`, `402 insufficient_coins` when the wallet is short |
 | POST | `/api/threads/:id/gift` | body `{ giftId, message, receiverId }`; takes the coins, returns the gift (not built; use `/api/gifts/send`) |
 | POST | `/api/gift/:id/accept` | receiver only; status `accepted`, writes "Thank you! ❤️" in the chat |
@@ -725,7 +731,13 @@ No payout or transfer is initiated by onboarding.
 **Important store-policy boundary:** these Stripe endpoints are for purchases made on the web.
 Digital coins consumed inside the native Android/iOS app must use Google Play Billing / Apple
 In-App Purchase respectively, unless the app qualifies for a specific store-approved alternative.
-The Expo app does not yet include a web coin-purchase screen or native store billing integration.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:760cfb3f386c23b36f48952e2c32cf8e9fc6ed93c8252f4cbc91a752ae21f157 -->
+
+The web gift shop starts Stripe Checkout for coin purchases and refreshes its balance from the Worker; only a verified webhook credits coins. The Expo app does not yet include native store billing integration.
+
+<!-- /coderabbit-ai-generated:v1 -->
 Stripe Connect creator account onboarding is implemented in test mode; membership checkout, earnings settlement, and creator payouts are not yet enabled. Gift sends continue to require a funded
 D1 wallet. Tax collection has not been configured; confirm the business's VAT/tax obligations
 before enabling customer payments.

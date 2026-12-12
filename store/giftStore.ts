@@ -1,7 +1,7 @@
 /**
  * Gifts and coins (Zustand + AsyncStorage).
  *
- * Coins: bought with the mock payment, spent when a gift is sent, and paid to a
+ * Coins: credited after checkout, spent when a gift is sent, and paid to a
  * live host at 80%. Sending a gift in a chat writes a DM message with
  * `kind: 'gift'` and `interactionId` = the gift id, so the bubble, the detail
  * screen and the history read one record.
@@ -21,12 +21,10 @@ import {
   type GiftItem,
 } from '@/data/mockGifts';
 import {
-  buyCoinsFromWorker,
   fetchGiftHistory,
   fetchGiftWallet,
   sendGiftToWorker,
 } from '@/lib/giftApi';
-import { isApiConfigured } from '@/lib/config';
 
 export type GiftSettings = {
   allow: 'everyone' | 'followers' | 'nobody';
@@ -56,8 +54,6 @@ type GiftState = {
 
   /** GET /api/gifts/balance + GET /api/gifts/history */
   syncFromServer: () => Promise<void>;
-  /** POST /gifts/buy-coins. True when the Worker added the pack. */
-  buyCoins: (coins: number) => Promise<boolean>;
   /** POST /threads/:id/gift or /live/:id/gift or /post/:id/gift */
   sendGift: (input: {
     item: GiftItem;
@@ -76,8 +72,6 @@ type GiftState = {
   claimGift: (giftId: string) => void;
   /** Expire old gifts and refund the sender. */
   expireGifts: () => void;
-  /** Withdraw creator earnings as USD. */
-  withdraw: (coins: number) => void;
   setSetting: <K extends keyof GiftSettings>(key: K, value: GiftSettings[K]) => void;
   reset: () => void;
 };
@@ -126,22 +120,6 @@ export const useGiftStore = create<GiftState>((set, get) => ({
     });
   },
 
-  // The Worker adds the pack to the wallet, so the balance it returns is the
-  // real one. A refused purchase takes the device count back.
-  buyCoins: async (coins) => {
-    set((state) => ({ balance: state.balance + coins }));
-    // No Worker: the device keeps the pack, so the mock shop still works.
-    if (!isApiConfigured) return true;
-    const result = await buyCoinsFromWorker(coins);
-    if (result) {
-      set({ balance: result.balance });
-      return true;
-    }
-    set((state) => ({ balance: Math.max(0, state.balance - coins) }));
-    void get().syncFromServer();
-    return false;
-  },
-
   sendGift: ({ item, senderId, receiverId, message, threadId, liveId, postId }) => {
     // A gift always goes to someone else. Your own post, live or chat has no
     // receiver, so the send stops here.
@@ -175,8 +153,6 @@ export const useGiftStore = create<GiftState>((set, get) => ({
 
     // The Worker holds the coins and the row. Its balance replaces the count
     // here; a refused gift leaves the list and the device numbers go back.
-    // No Worker: the device row and the device balance are the truth.
-    if (!isApiConfigured) return gift;
     void sendGiftToWorker({
       giftId: item.id,
       threadId,
@@ -237,12 +213,6 @@ export const useGiftStore = create<GiftState>((set, get) => ({
       });
       return { gifts, balance: state.balance + refund };
     }),
-
-  withdraw: (coins) =>
-    set((state) => ({
-      balance: state.balance - coins,
-      earned: Math.max(0, state.earned - coins),
-    })),
 
   setSetting: (key, value) => set((state) => ({ settings: { ...state.settings, [key]: value } })),
 

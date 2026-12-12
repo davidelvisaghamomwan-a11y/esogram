@@ -19,7 +19,6 @@ import {
   coinsLabel,
   giftStatusColor,
   giftStatusLabel,
-  usdFromCoins,
 } from '@/data/mockGifts';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
@@ -77,15 +76,7 @@ export default function GiftHistoryRoute() {
             <Pressable onPress={() => go('/gift/shop')} style={[styles.smallButton, { backgroundColor: '#FF5C8A' }]} accessibilityRole="button">
               <Text style={styles.smallButtonText}>Buy coins</Text>
             </Pressable>
-            <Pressable
-              onPress={() => go('/gift/earnings')}
-              style={[styles.smallButton, { backgroundColor: theme.dmInput }]}
-              accessibilityRole="button"
-              accessibilityLabel="Open earnings and withdraw">
-              <Text style={[styles.smallButtonText, { color: theme.text }]}>
-                Earnings {usdFromCoins(earned)}
-              </Text>
-            </Pressable>
+            <Text style={{ color: theme.textMuted }}>Creator payouts are not available yet.</Text>
           </View>
         </View>
 
@@ -143,7 +134,6 @@ export default function GiftHistoryRoute() {
           </View>
         ) : null}
       </ScrollView>
-
       <Notice message={notice} />
     </SafeAreaView>
   );

@@ -5,27 +5,24 @@
  * gifts screen and reels use the same store, so a sent Rose shows here at once.
  */
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { useEffect } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
-import { COIN_PACKS, GIFTS } from '@/lib/mockAll';
-import { useSubscriptionStore } from '@/store/subscriptionStore';
+import { COIN_PACKS, GIFT_ITEMS } from '@/data/mockGifts';
+import { useGiftStore } from '@/store/giftStore';
 import { go, goBack } from '@/utils/navigation';
 
 export default function GiftsScreen() {
   const theme = useTheme();
-  const coins = useSubscriptionStore((state) => state.coins);
-  const earnings = useSubscriptionStore((state) => state.earnings);
-  const history = useSubscriptionStore((state) => state.history);
-  const buyCoins = useSubscriptionStore((state) => state.buyCoins);
-  const withdraw = useSubscriptionStore((state) => state.withdraw);
-  const hydrate = useSubscriptionStore((state) => state.hydrate);
+  const coins = useGiftStore((state) => state.balance);
+  const earnings = useGiftStore((state) => state.earned);
+  const history = useGiftStore((state) => state.gifts);
+  const sync = useGiftStore((state) => state.syncFromServer);
 
   useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
+    void sync();
+  }, [sync]);
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -51,27 +48,24 @@ export default function GiftsScreen() {
           {COIN_PACKS.map((pack) => (
             <Pressable
               key={pack.coins}
-              onPress={() => {
-                buyCoins(pack.coins);
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-              }}
+              onPress={() => go('/gift/shop')}
               style={[styles.pack, { borderColor: theme.border }]}
               accessibilityRole="button"
-              accessibilityLabel={`Buy ${pack.coins} coins for ${pack.price}`}>
+              accessibilityLabel={`Buy ${pack.coins} coins for $${pack.priceUSD.toFixed(2)}`}>
               <Text style={[styles.packCoins, { color: theme.text }]}>{pack.coins}</Text>
               <Text style={[styles.packLabel, { color: theme.textMuted }]}>coins</Text>
-              <Text style={[styles.packPrice, { color: theme.accent }]}>{pack.price}</Text>
+              <Text style={[styles.packPrice, { color: theme.accent }]}>${pack.priceUSD.toFixed(2)}</Text>
             </Pressable>
           ))}
         </View>
 
         <Text style={[styles.section, { color: theme.text }]}>Gifts</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {GIFTS.map((gift) => (
+          {GIFT_ITEMS.map((gift) => (
             <View key={gift.id} style={[styles.gift, { borderColor: theme.border }]}>
               <Text style={styles.giftEmoji}>{gift.emoji}</Text>
               <Text style={[styles.giftName, { color: theme.text }]}>{gift.name}</Text>
-              <Text style={[styles.giftPrice, { color: theme.textMuted }]}>{gift.coins} coins</Text>
+              <Text style={[styles.giftPrice, { color: theme.textMuted }]}>{gift.priceCoins} coins</Text>
             </View>
           ))}
         </ScrollView>
@@ -79,21 +73,9 @@ export default function GiftsScreen() {
         <Text style={[styles.section, { color: theme.text }]}>Creator earnings</Text>
         <View style={[styles.earnings, { borderColor: theme.border }]}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.earningsValue, { color: theme.text }]}>${earnings.toFixed(2)}</Text>
-            <Text style={[styles.earningsLabel, { color: theme.textMuted }]}>Available to withdraw</Text>
+            <Text style={[styles.earningsValue, { color: theme.text }]}>{earnings} coins</Text>
+            <Text style={[styles.earningsLabel, { color: theme.textMuted }]}>Creator payouts are not available yet.</Text>
           </View>
-          <Pressable
-            onPress={() =>
-              Alert.alert('Withdraw earnings?', 'Choose where to send the money.', [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Bank', onPress: () => withdraw('bank') },
-                { text: 'PayPal', onPress: () => withdraw('paypal') },
-              ])
-            }
-            style={styles.withdraw}
-            accessibilityRole="button">
-            <Text style={styles.withdrawText}>Withdraw</Text>
-          </Pressable>
         </View>
 
         <Text style={[styles.section, { color: theme.text }]}>Gift history</Text>
@@ -101,19 +83,18 @@ export default function GiftsScreen() {
           <Text style={[styles.empty, { color: theme.textMuted }]}>No gifts yet. Send one from a live or a reel.</Text>
         ) : (
           history.map((item) => {
-            const gift = GIFTS.find((row) => row.id === item.giftId);
             return (
               <View key={item.id} style={[styles.historyRow, { borderBottomColor: theme.border }]}>
-                <Text style={styles.historyEmoji}>{gift?.emoji ?? '🎁'}</Text>
+                <Text style={styles.historyEmoji}>{item.emoji || '🎁'}</Text>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.historyTitle, { color: theme.text }]}>
-                    {gift?.name ?? 'Gift'} to @{item.to}
+                    {item.name} to @{item.receiverId}
                   </Text>
                   <Text style={[styles.historyMeta, { color: theme.textMuted }]}>
-                    {new Date(item.at).toLocaleString()} · {item.context}
+                    {new Date(item.createdAt).toLocaleString()}
                   </Text>
                 </View>
-                <Text style={[styles.historyCoins, { color: theme.textMuted }]}>−{gift?.coins ?? 0}</Text>
+                <Text style={[styles.historyCoins, { color: theme.textMuted }]}>{item.priceCoins} coins</Text>
               </View>
             );
           })

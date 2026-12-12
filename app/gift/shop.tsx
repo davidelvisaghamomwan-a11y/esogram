@@ -3,66 +3,59 @@
  *
  * Deep links: esogram://gift/shop, https://esogram.app/gift/shop
  *
- * Balance at the top, then four coin packs and two payment methods. A pack is
- * chosen by tapping the card; the blue price button pays for the chosen pack.
- *
- * Billing is not connected in this build: `buyCoins` adds the coins to the
- * device wallet, which is the mock purchase the other gift screens use. A real
- * store purchase (product ids coins_100 … coins_5000) plugs in at the same call.
+ * Web purchases open Stripe Checkout in test mode. The Worker credits coins
+ * only after confirming payment. Native store billing is not available yet.
  */
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { COIN_PACKS } from '@/data/mockGifts';
 import { useGiftStore } from '@/store/giftStore';
+import { createCoinCheckout } from '@/lib/giftApi';
 import { goBack } from '@/utils/navigation';
-
-type PaymentMethod = 'apple' | 'google';
 
 export default function BuyCoinsScreen() {
   const theme = useTheme();
   const { safeBottom, contentMax } = useLayout();
   const balance = useGiftStore((state) => state.balance);
-  const buyCoins = useGiftStore((state) => state.buyCoins);
 
   const packs = COIN_PACKS;
   const [selected, setSelected] = useState(packs[1].id);
-  const [method, setMethod] = useState<PaymentMethod>(
-    Platform.OS === 'android' ? 'google' : 'apple'
-  );
   const [busy, setBusy] = useState(false);
+  const checkoutLock = useRef(false);
   const [error, setError] = useState('');
-  const [added, setAdded] = useState<number | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
 
-  // GET /api/gifts/balance fills the wallet on open.
   useEffect(() => {
     void useGiftStore.getState().syncFromServer();
+    if (Platform.OS !== 'web') return;
+    const refresh = () => { void useGiftStore.getState().syncFromServer(); };
+    window.addEventListener('pageshow', refresh);
+    return () => window.removeEventListener('pageshow', refresh);
   }, []);
 
-  const selectedPack = useMemo(
-    () => packs.find((pack) => pack.id === selected) ?? packs[1],
-    [packs, selected]
-  );
-
-  const pay = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError('');
-    // The store sheet would open here (Apple Pay or Google Pay); the mock
-    // payment settles at once and adds the pack to the wallet.
-    const done = await buyCoins(selectedPack.coins);
-    setBusy(false);
-    if (!done) {
-      setError('Payment failed, please try again.');
+  const pay = async (coins: number) => {
+    if (Platform.OS !== 'web') {
+      setError('Coin purchases are not available on this device yet.');
       return;
     }
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setAdded(selectedPack.coins);
+    if (checkoutLock.current) return;
+    checkoutLock.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const url = await createCoinCheckout(coins);
+      if (!url) { setError('Could not start checkout. Try again.'); return; }
+      window.location.assign(url);
+    } catch {
+      setError('Could not start checkout. Try again.');
+    } finally {
+      checkoutLock.current = false;
+      setBusy(false);
+    }
   };
 
   return (
@@ -107,8 +100,7 @@ export default function BuyCoinsScreen() {
         {infoOpen ? (
           <Text style={[styles.infoText, { color: theme.textMuted }]}>
             Coins are used to support creators with gifts on Reels, Live, posts and chats. They
-            never expire, and a coin pack is added to your balance as soon as the payment
-            finishes.
+            never expire. Your balance updates after payment is confirmed.
           </Text>
         ) : null}
 
@@ -155,8 +147,7 @@ export default function BuyCoinsScreen() {
               <Pressable
                 onPress={() => {
                   setSelected(pack.id);
-                  if (pack.id === selected) void pay();
-                  else void buyPicked(pack.id);
+                  void pay(pack.coins);
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={`Buy ${pack.coins} coins for $${pack.priceUSD.toFixed(2)}`}
@@ -177,106 +168,13 @@ export default function BuyCoinsScreen() {
 
         {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
 
-        <Text style={[styles.section, { color: theme.text }]}>Payment methods</Text>
-
-        <PaymentRow
-          label="Apple Pay"
-          icon="logo-apple"
-          selected={method === 'apple'}
-          onPress={() => setMethod('apple')}
-        />
-        <PaymentRow
-          label="Google Pay"
-          icon="logo-google"
-          selected={method === 'google'}
-          onPress={() => setMethod('google')}
-        />
-
         <Text style={[styles.fineprint, { color: theme.textMuted }]}>
-          Purchases are billed to your Apple or Google account. Coins are non-refundable. Terms &
-          Privacy.
+          {Platform.OS === 'web' ? 'Checkout opens in Stripe test mode.' : 'Coin purchases are not available on this device yet.'}
         </Text>
       </ScrollView>
-
-      {/* Success: the coins landed and the balance above already moved. */}
-      {added !== null ? (
-        <View style={styles.successRoot}>
-          <View style={[styles.successCard, { backgroundColor: theme.background }]}>
-            <Text style={styles.confetti}>🎉✨🎊</Text>
-            <View style={[styles.successCircle, { backgroundColor: theme.accent }]}>
-              <Ionicons name="checkmark" size={34} color={theme.onAccent} />
-            </View>
-            <Text style={[styles.successTitle, { color: theme.text }]}>
-              {added.toLocaleString('en-US')} coins added to your balance
-            </Text>
-            <Pressable
-              onPress={() => {
-                setAdded(null);
-                goBack('/direct/inbox');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Done"
-              style={[styles.doneButton, { backgroundColor: theme.accent }]}>
-              <Text style={[styles.priceText, { color: theme.onAccent }]}>Done</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
     </SafeAreaView>
   );
 
-  /** A price button on a pack that is not chosen yet picks it, then pays. */
-  async function buyPicked(id: string) {
-    setSelected(id);
-    const pack = COIN_PACKS.find((item) => item.id === id);
-    if (!pack) return;
-    setBusy(true);
-    setError('');
-    const done = await buyCoins(pack.coins);
-    setBusy(false);
-    if (!done) {
-      setError('Payment failed, please try again.');
-      return;
-    }
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setAdded(pack.coins);
-  }
-}
-
-function PaymentRow({
-  label,
-  icon,
-  selected,
-  onPress,
-}: {
-  label: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="radio"
-      accessibilityState={{ selected }}
-      accessibilityLabel={label}
-      style={[
-        styles.method,
-        {
-          backgroundColor: theme.surface,
-          borderColor: selected ? theme.accent : theme.surface,
-        },
-      ]}>
-      <Ionicons name={icon} size={22} color={theme.text} />
-      <Text style={[styles.methodText, { color: theme.text }]}>{label}</Text>
-      {selected ? (
-        <Ionicons name="checkmark-circle" size={20} color={theme.accent} />
-      ) : (
-        <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-      )}
-    </Pressable>
-  );
 }
 
 const styles = StyleSheet.create({
