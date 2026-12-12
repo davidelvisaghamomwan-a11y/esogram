@@ -35,8 +35,13 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
   const isOwn = post.author.username === me;
   const isFollowing = following.includes(post.author.username);
   const isRequested = requested.includes(post.author.username);
-  // The signed-in profile store is the canonical, freshly synced avatar; the feed row is fallback only.\n  const avatar = author?.avatar || post.author.avatar;
+  // The signed-in profile store is the canonical, freshly synced avatar; the feed row is fallback only.
+  const avatar = author?.avatar || post.author.avatar;
   const follow = () => {
+    if (offline || !checked) {
+      Alert.alert('You are offline', 'Connect to the internet to follow this account.');
+      return;
+    }
     if (!guardRestrictedAction('follow')) return;
     followUser(post.author.username);
   };
@@ -94,7 +99,8 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
       {!isOwn && !isFollowing ? (
         <Pressable
           onPress={follow}
-          disabled={!checked || offline}\n          style={[styles.followButton, offline && styles.followButtonOffline, (isFollowing || isRequested) && styles.followButtonQuiet]}
+          disabled={!checked || offline}
+          style={[styles.followButton, offline && styles.followButtonOffline, (isFollowing || isRequested) && styles.followButtonQuiet]}
           accessibilityRole="button"
           accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
           hitSlop={6}>
@@ -149,7 +155,8 @@ const styles = StyleSheet.create({
     height: 13,
   },
   followButton: { borderRadius: 6, backgroundColor: '#1877F2', paddingHorizontal: 9, paddingVertical: 4, marginLeft: 2 },
-  followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },\n  followButtonOffline: { backgroundColor: '#9CA3AF', borderColor: '#9CA3AF' },
+  followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },
+  followButtonOffline: { backgroundColor: '#9CA3AF', borderColor: '#9CA3AF' },
   followText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   followTextQuiet: { color: '#8E8E93' },
   closePill: {
