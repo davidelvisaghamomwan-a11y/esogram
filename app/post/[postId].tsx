@@ -73,7 +73,7 @@ export default function PostDetailScreen() {
   const post = useMemo(() => posts.find((item) => item.id === postId), [posts, postId]);
   const author = post ? users[post.username] : undefined;
   const liked = Boolean(likedPosts[postId]);
-  const saved = savedPostIds.includes(postId);
+  const saved = savedPostIds.includes(postId) || Boolean(post?.savedByMe);
   const commentCount = (comments[postId] ?? []).length;
 
   const [commentsOpen, setCommentsOpen] = useState(false);
