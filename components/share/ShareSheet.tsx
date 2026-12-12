@@ -40,6 +40,8 @@ type Props = {
   /** Third-party or system share. The label matches the app that opens. */
   onShare?: () => void;
   onCopyLink?: () => void;
+  /** Optional legacy context string; intentionally not rendered as a URL. */
+  subject?: string;
   /** Extra action, for example WhatsApp. */
   onWhatsApp?: () => void;
 };
