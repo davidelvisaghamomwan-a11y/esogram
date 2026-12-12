@@ -398,6 +398,12 @@ export async function setPostLiked(postId: string, liked: boolean): Promise<void
   });
 }
 
+export async function loadSavedPosts(): Promise<FeedPost[]> {
+  if (!isFeedApiConfigured) return [];
+  const response = await request<{ posts: PostRow[] }>('/api/saved?limit=100');
+  return (Array.isArray(response.posts) ? response.posts : []).map(feedPostFromRow);
+}
+
 export async function setPostSaved(postId: string, saved: boolean): Promise<void> {
   if (!isFeedApiConfigured) {
     updateLocalPost(postId, { savedByMe: saved });

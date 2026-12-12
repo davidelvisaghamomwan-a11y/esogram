@@ -72,15 +72,16 @@ export async function fetchFollowingRemote(
 /** POST /follow/:username — the Worker decides whether this is a follow or request. */
 export async function followRemote(
   username: string
-): Promise<{ requested: boolean; following: boolean } | null> {
-  if (!isApiConfigured) return null;
+): Promise<{ requested: boolean; following: boolean; ok: boolean; offline: boolean }> {
+  if (!isApiConfigured) return { requested: false, following: false, ok: false, offline: true };
   try {
-    return await apiRequest<{ requested: boolean; following: boolean }>(
+    const result = await apiRequest<{ requested: boolean; following: boolean }>(
       FOLLOW_ENDPOINTS.follow(username),
       { method: 'POST' }
     );
-  } catch {
-    return null;
+    return { ...result, ok: true, offline: false };
+  } catch (error) {
+    return { requested: false, following: false, ok: false, offline: isOfflineFailure(error) };
   }
 }
 
