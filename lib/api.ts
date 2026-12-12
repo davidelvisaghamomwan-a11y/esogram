@@ -894,6 +894,17 @@ export type NewPostInput = {
   previewUrl?: string | null;
   /** Sizes, dimensions, duration and format the device measured. */
   mediaMetadata?: import('./media/optimize').MediaMetadata | null;
+  /**
+   * The other photos of a multi-photo post, in order. The Worker keeps them in
+   * `post_media`, so one upload becomes one album post and not many posts.
+   */
+  carousel?: Array<{
+    imageKey: string;
+    mediaType: 'image' | 'video';
+    posterKey?: string | null;
+    thumbKey?: string | null;
+    previewKey?: string | null;
+  }>;
   caption: string;
   tags: string[];
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
@@ -957,6 +968,14 @@ export async function createPost(
       caption: input.caption,
       tags: input.tags,
       audio: input.audio ?? null,
+      // Extra slides of a carousel post, in the order they were picked.
+      media: (input.carousel ?? []).map((slide) => ({
+        image_key: slide.imageKey,
+        media_type: slide.mediaType,
+        poster_key: slide.posterKey ?? null,
+        thumb_key: slide.thumbKey ?? null,
+        preview_key: slide.previewKey ?? null,
+      })),
     }),
   }, 90000);
   return {

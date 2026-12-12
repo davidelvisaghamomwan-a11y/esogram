@@ -220,54 +220,95 @@ export default function CreateCaptionScreen() {
         return;
       }
 
-      const asset = media[0];
+      // Every picked photo belongs to ONE post: the first file is the cover and
+      // the rest become the carousel slides, so the profile grid shows one
+      // album tile with the stacked-squares mark.
+      const assets = media;
       // Publish to the Worker first: the R2 object and the D1 row are what
       // GET /api/home returns. A device-only post never shows in the feed.
-      let imageUrl = asset.uri;
+      let imageUrl = assets[0].uri;
       let createdRow: PostRow | null = null;
       if (isUploadApiConfigured) {
-        const picked = {
-          uri: asset.uri,
-          kind: asset.type,
-          fileName: `post-${Date.now()}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
-          mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
-          width: asset.width,
-          height: asset.height,
-          fileSize: null,
-          durationMs: asset.duration ?? null,
+        type UploadedFile = {
+          key: string;
+          url: string;
+          mediaType: 'image' | 'video';
+          posterKey: string | null;
+          thumbKey: string | null;
+          thumbUrl: string | null;
+          previewKey: string | null;
+          previewUrl: string | null;
+          metadata: Awaited<ReturnType<typeof optimizeMedia>>['metadata'];
         };
-        // Smart Media Engine: compress for the chosen quality, make the 320 px
-        // and 1080 px copies, then upload. The bar follows the real work.
-        const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
-          onProgress: (stage, value) => setProgress(Math.round(4 + value * 40)),
-        });
-        const uploaded = await uploadMedia(result.media, {
-          onProgress: (fraction) => setProgress(Math.round(45 + fraction * 45)),
-        });
-        imageUrl = uploaded.url;
-        const thumbUpload = result.thumbnail
-          ? await uploadMedia(result.thumbnail).catch(() => null)
-          : null;
-        const previewUpload = result.preview
-          ? await uploadMedia(result.preview).catch(() => null)
-          : null;
-        // A poster frame is a nicety. When the browser cannot draw one, the
-        // video still publishes and the player shows its own first frame.
-        let posterKey: string | null = null;
-        if (asset.type === 'video' && result.poster) {
-          posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
+        const uploadedFiles: UploadedFile[] = [];
+        for (let index = 0; index < assets.length; index += 1) {
+          const asset = assets[index];
+          const picked = {
+            uri: asset.uri,
+            kind: asset.type,
+            fileName: `post-${Date.now()}-${index}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
+            mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
+            width: asset.width,
+            height: asset.height,
+            fileSize: null,
+            durationMs: asset.duration ?? null,
+          };
+          // Smart Media Engine: compress, make the 320 px and 1080 px copies,
+          // then upload. The bar follows the real work on every file.
+          const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
+            onProgress: (stage, value) =>
+              setProgress(Math.round(4 + ((index + value) / assets.length) * 40)),
+          });
+          const uploaded = await uploadMedia(result.media, {
+            onProgress: (fraction) =>
+              setProgress(Math.round(45 + ((index + fraction) / assets.length) * 45)),
+          });
+          const thumbUpload = result.thumbnail
+            ? await uploadMedia(result.thumbnail).catch(() => null)
+            : null;
+          const previewUpload = result.preview
+            ? await uploadMedia(result.preview).catch(() => null)
+            : null;
+          // A poster frame is a nicety. When the browser cannot draw one, the
+          // video still publishes and the player shows its own first frame.
+          let posterKey: string | null = null;
+          if (asset.type === 'video' && result.poster) {
+            posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
+          }
+          uploadedFiles.push({
+            key: uploaded.key,
+            url: uploaded.url,
+            mediaType: asset.type,
+            posterKey,
+            thumbKey: thumbUpload?.key ?? null,
+            thumbUrl: thumbUpload?.url ?? null,
+            previewKey: previewUpload?.key ?? null,
+            previewUrl: previewUpload?.url ?? null,
+            metadata: result.metadata,
+          });
         }
+        const cover = uploadedFiles[0];
+        const slides = uploadedFiles.slice(1);
+        imageUrl = cover.url;
         const { moderation, row } = await createPost({
-          imageKey: uploaded.key,
-          mediaUrl: uploaded.url,
-          mediaType: asset.type,
-          posterKey,
+          imageKey: cover.key,
+          mediaUrl: cover.url,
+          mediaType: cover.mediaType,
+          posterKey: cover.posterKey,
           posterUrl: null,
-          thumbKey: thumbUpload?.key ?? null,
-          thumbUrl: thumbUpload?.url ?? null,
-          previewKey: previewUpload?.key ?? null,
-          previewUrl: previewUpload?.url ?? null,
-          mediaMetadata: result.metadata,
+          thumbKey: cover.thumbKey,
+          thumbUrl: cover.thumbUrl,
+          previewKey: cover.previewKey,
+          previewUrl: cover.previewUrl,
+          mediaMetadata: cover.metadata,
+          // One Carousel post: every other photo rides on the same row.
+          carousel: slides.map((slide) => ({
+            imageKey: slide.key,
+            mediaType: slide.mediaType,
+            posterKey: slide.posterKey,
+            thumbKey: slide.thumbKey,
+            previewKey: slide.previewKey,
+          })),
           caption: caption.trim(),
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
           // The Add Music screen stores the selected track in createStore.
@@ -297,13 +338,17 @@ export default function CreateCaptionScreen() {
       if (createdRow) {
         useFeedStore.getState().prependPost(feedPostFromRow(createdRow));
       }
-      const id = addPost(imageUrl, caption, {
-        locationId: location?.id,
-        locationName: location?.name,
-        tagged: tags.map((tag) => tag.username),
-        // The audience sheet wrote “Close friends”; the post carries the rule.
-        audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
-      });
+      // With a Worker row, the feed and the profile already hold this post. A
+      // second device copy would draw a stray single tile next to the album.
+      const id =
+        createdRow?.id ??
+        addPost(imageUrl, caption, {
+          locationId: location?.id,
+          locationName: location?.name,
+          tagged: tags.map((tag) => tag.username),
+          // The audience sheet wrote “Close friends”; the post carries the rule.
+          audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
+        });
       // Keep x/y points for the feed chips and the Tagged tab.
       useTagStore.getState().savePostTags(id, tags);
       // The home screen reads GET /api/home, so refresh it with the new row.

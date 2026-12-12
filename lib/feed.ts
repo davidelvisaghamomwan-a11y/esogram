@@ -146,6 +146,18 @@ export type FeedPage = {
 
 export type PostRow = {
   audio?: { id: string; name: string; artist: string; artwork_url?: string | null } | null;
+  /** The extra slides of a carousel post, in order. Empty for one photo. */
+  carousel?: Array<{
+    image_key: string;
+    image_url?: string | null;
+    media_type?: string | null;
+    poster_key?: string | null;
+    poster_url?: string | null;
+    thumb_key?: string | null;
+    thumb_url?: string | null;
+    preview_key?: string | null;
+    preview_url?: string | null;
+  }> | null;
   id: string;
   user_id: string;
   username: string;
@@ -261,7 +273,23 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
     },
-    media: [{ id: `${row.id}-media-0`, type, url, thumbnail, width, height }],
+    // One photo is a single post; the stored slides make it a carousel.
+    media: [
+      { id: `${row.id}-media-0`, type, url, thumbnail, width, height },
+      ...(row.carousel ?? []).map((slide, index) => {
+        const slideType: PostMediaKind = slide.media_type === 'video' ? 'video' : 'image';
+        const slidePoster = slide.poster_url || mediaUrl(slide.poster_key) || undefined;
+        return {
+          id: `${row.id}-media-${index + 1}`,
+          type: slideType,
+          url: slide.image_url || mediaUrl(slide.image_key),
+          thumbnail:
+            slideType === 'video'
+              ? slidePoster
+              : slide.thumb_url || mediaUrl(slide.thumb_key) || undefined,
+        };
+      }),
+    ],
     image: url,
     sensitive: Boolean(row.sensitive),
     caption: row.caption ?? '',

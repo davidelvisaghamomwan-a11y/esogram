@@ -250,6 +250,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sticker_installs (user_id TEXT NOT NULL, pack_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, pack_id))`,
   // Voice messages.
   `CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  // Extra photos and videos of one post: a carousel (album) keeps them here in
+  // order, so a multi-photo upload stays one post and not many.
+  `CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, position INTEGER NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media (post_id, position)`,
 ];
 
 let schemaReady = false;
@@ -781,7 +785,34 @@ async function commentsFor(env, postIds) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
-  const comments = await commentsFor(env, rows.map((row) => row.id));
+  const ids = rows.map((row) => row.id);
+  const comments = await commentsFor(env, ids);
+  // The extra slides of a carousel, in the order they were picked.
+  const slideRows = ids.length
+    ? await all(
+        env,
+        `SELECT post_id, image_key, media_type, poster_key, thumb_key, preview_key
+           FROM post_media WHERE post_id IN (${ids.map(() => '?').join(',')})
+          ORDER BY position ASC`,
+        ...ids
+      ).catch(() => [])
+    : [];
+  const slidesByPost = new Map();
+  for (const slide of slideRows) {
+    const list = slidesByPost.get(slide.post_id) ?? [];
+    list.push({
+      image_key: slide.image_key,
+      image_url: mediaUrl(request, slide.image_key),
+      media_type: slide.media_type ?? 'image',
+      poster_key: slide.poster_key ?? null,
+      poster_url: mediaUrl(request, slide.poster_key),
+      thumb_key: slide.thumb_key ?? null,
+      thumb_url: mediaUrl(request, slide.thumb_key),
+      preview_key: slide.preview_key ?? null,
+      preview_url: mediaUrl(request, slide.preview_key),
+    });
+    slidesByPost.set(slide.post_id, list);
+  }
   return rows.map((row) => ({
     id: row.id,
     user_id: row.user_id,
@@ -824,6 +855,8 @@ async function mapPosts(request, env, rows, viewerId) {
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
     comments: comments.get(row.id) ?? [],
+    // Empty for a single photo; one row per extra slide for a carousel.
+    carousel: slidesByPost.get(row.id) ?? [],
   }));
 }
 
@@ -2242,6 +2275,31 @@ async function createPost(request, env) {
     now(),
     moderationStatus
   );
+  // Extra slides of a carousel: up to nine more files after the first, kept in
+  // the order the person picked them. A post with more than one becomes an
+  // album in the profile grid and a swipeable post in the feed.
+  const extraSlides = Array.isArray(body.media) ? body.media.slice(0, 9) : [];
+  const slideStamp = now();
+  let slidePosition = 1;
+  for (const slide of extraSlides) {
+    const slideKey = typeof slide?.image_key === 'string' ? slide.image_key.trim().slice(0, 512) : '';
+    if (!slideKey) continue;
+    await run(
+      env,
+      `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      crypto.randomUUID(),
+      id,
+      slidePosition,
+      slideKey,
+      slide?.media_type === 'video' ? 'video' : 'image',
+      typeof slide?.poster_key === 'string' ? slide.poster_key : null,
+      typeof slide?.thumb_key === 'string' ? slide.thumb_key : null,
+      typeof slide?.preview_key === 'string' ? slide.preview_key : null,
+      slideStamp
+    );
+    slidePosition += 1;
+  }
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
@@ -2261,9 +2319,19 @@ async function permanentlyDeletePostMedia(env, post) {
   // 320 px thumbnail, the 1080 px preview and (Original Quality) the original
   // itself. A shared key is still deleted once, because the set removes repeats;
   // a key another live post still points at is left in place below.
-  const owned = [post.image_key, post.poster_key, post.thumb_key, post.preview_key, post.original_key].filter(
-    (key) => typeof key === 'string' && key.length > 0
-  );
+  const slides = await all(
+    env,
+    'SELECT image_key, poster_key, thumb_key, preview_key FROM post_media WHERE post_id = ?',
+    post.id
+  ).catch(() => []);
+  const owned = [
+    post.image_key,
+    post.poster_key,
+    post.thumb_key,
+    post.preview_key,
+    post.original_key,
+    ...slides.flatMap((slide) => [slide.image_key, slide.poster_key, slide.thumb_key, slide.preview_key]),
+  ].filter((key) => typeof key === 'string' && key.length > 0);
   const keys = [...new Set(owned)].filter(Boolean);
   if (keys.length) {
     const placeholders = keys.map(() => '?').join(',');
@@ -2291,6 +2359,7 @@ async function permanentlyDeletePostMedia(env, post) {
   await run(env, 'DELETE FROM notifications WHERE post_id = ?', post.id);
   await run(env, "DELETE FROM ai_moderation_items WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
   await run(env, "DELETE FROM platform_reports WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
+  await run(env, 'DELETE FROM post_media WHERE post_id = ?', post.id);
   await run(env, 'DELETE FROM posts WHERE id = ?', post.id);
 }
 
