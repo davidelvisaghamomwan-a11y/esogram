@@ -19,6 +19,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -363,6 +365,11 @@ export default function CreateCaptionScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
+      <KeyboardAvoidingView
+        style={styles.screen}
+        enabled
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
       <CreateHeader
         title={
           editing ? 'Edit post' : isReel ? 'New Reel' : isStory ? 'New Story' : 'New Post'
@@ -387,7 +394,11 @@ export default function CreateCaptionScreen() {
       />
       {editing ? null : <ProgressBar value={progress} />}
 
-      <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={{ padding: gutter, paddingBottom: 280 }}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
         {editing && typeof params.thumb === 'string' && params.thumb ? (
           <Image
             source={toImageSource(params.thumb)}
@@ -637,6 +648,7 @@ export default function CreateCaptionScreen() {
       </Sheet>
 
       <Notice message={notice} />
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
