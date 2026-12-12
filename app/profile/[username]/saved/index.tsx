@@ -10,12 +10,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useSavedStore } from '@/store/savedStore';
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
+import { useFeedStore } from '@/store/feedStore';
+import { toImageSource } from '@/lib/feed';
 import { Empty, ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
@@ -26,11 +28,15 @@ export default function SavedScreen() {
   const theme = useTheme();
   const { width, gutter } = useLayout();
   const me = useProfileStore((state) => state.me);
-  const posts = useProfileStore((state) => state.posts);
-  const savedPostIds = useProfileStore((state) => state.savedPostIds);
+  const profilePosts = useProfileStore((state) => state.posts);
+  const feedPosts = useFeedStore((state) => state.posts);
+  const savedPostIds = useFeedStore((state) => state.savedIds);
+  const loadSaved = useFeedStore((state) => state.loadSaved);
+  const savedError = useFeedStore((state) => state.lastError);
+  const toggleSaved = useFeedStore((state) => state.toggleSave);
   const collections = useProfileStore((state) => state.collections);
-  const toggleSaved = useProfileStore((state) => state.toggleSave);
   const [tab, setTab] = useState<TabKey>('all');
+  const [savedLoading, setSavedLoading] = useState(true);
   const [menuPost, setMenuPost] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -40,13 +46,28 @@ export default function SavedScreen() {
 
   const username = typeof raw === 'string' && raw ? raw : me;
   const isMe = username === me;
+
+  useEffect(() => {
+    let active = true;
+    setSavedLoading(true);
+    void loadSaved()
+      .catch(() => {})
+      .finally(() => {
+        if (active) setSavedLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadSaved]);
   const myCollections = useMemo(
     () => collections.filter((collection) => collection.ownerUsername === username),
     [collections, username]
   );
   const savedPosts = useMemo(
-    () => savedPostIds.map((id) => posts.find((post) => post.id === id)).filter((post) => post !== undefined),
-    [savedPostIds, posts]
+    () => savedPostIds
+      .map((id) => feedPosts.find((post) => post.id === id) ?? profilePosts.find((post) => post.id === id))
+      .filter((post) => post !== undefined),
+    [savedPostIds, feedPosts, profilePosts]
   );
   const tile = Math.floor((width - 2) / 3);
 
@@ -70,7 +91,11 @@ export default function SavedScreen() {
       {!isMe ? (
         <Empty text="Saved posts are private to this account." />
       ) : tab === 'all' ? (
-        savedPosts.length === 0 ? (
+        savedLoading ? (
+          <Empty text="Loading saved posts…" />
+        ) : savedError ? (
+          <Empty text="Could not load your saved posts. Check your connection and try again." />
+        ) : savedPosts.length === 0 ? (
           <Empty text="No saved posts yet. Tap the bookmark on a post to save it." />
         ) : (
           <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
@@ -83,7 +108,7 @@ export default function SavedScreen() {
                   style={{ width: tile, height: tile, padding: 1 }}
                   accessibilityRole="button"
                   accessibilityLabel="Open saved post">
-                  <Image source={{ uri: post.image }} style={styles.tile} />
+                  <Image source={toImageSource(post.image) as never} style={styles.tile} />
                 </Pressable>
               ))}
             </View>

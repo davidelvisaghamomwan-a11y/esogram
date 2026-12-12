@@ -29,6 +29,7 @@ import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { useFeedStore } from '@/store/feedStore';
 import { loadHomeFeed } from '@/lib/feed';
 import { deletePost } from '@/lib/api';
 import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
@@ -55,9 +56,9 @@ export default function PostDetailScreen() {
   const users = useProfileStore((state) => state.users);
   const comments = useProfileStore((state) => state.comments);
   const likedPosts = useProfileStore((state) => state.likedPosts);
-  const savedPostIds = useProfileStore((state) => state.savedPostIds);
+  const savedPostIds = useFeedStore((state) => state.savedIds);
+  const toggleSave = useFeedStore((state) => state.toggleSave);
   const toggleLikePost = useProfileStore((state) => state.toggleLikePost);
-  const toggleSave = useProfileStore((state) => state.toggleSave);
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
   const requestedAccounts = usePrivateStore((state) => state.requested);
@@ -72,7 +73,7 @@ export default function PostDetailScreen() {
   const post = useMemo(() => posts.find((item) => item.id === postId), [posts, postId]);
   const author = post ? users[post.username] : undefined;
   const liked = Boolean(likedPosts[postId]);
-  const saved = savedPostIds.includes(postId);
+  const saved = savedPostIds.includes(postId) || Boolean(post?.savedByMe);
   const commentCount = (comments[postId] ?? []).length;
 
   const [commentsOpen, setCommentsOpen] = useState(false);

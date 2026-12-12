@@ -21,6 +21,7 @@ import {
   loadHomeFeed,
   setPostLiked,
   setPostSaved,
+  loadSavedPosts,
   type FeedComment,
   type FeedPost,
 } from '@/lib/feed';
@@ -66,6 +67,7 @@ export type FeedState = {
   lastError: string | null;
 
   load: () => Promise<void>;
+  loadSaved: () => Promise<void>;
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   toggleLike: (postId: string) => void;
@@ -268,6 +270,41 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     });
   },
 
+  loadSaved: async () => {
+    set({ lastError: null });
+    if (isFeedApiConfigured) {
+      try {
+        const savedPosts = await loadSavedPosts(100);
+        const ids = savedPosts.map((post) => post.id);
+        set((state) => ({
+          posts: [
+            ...savedPosts,
+            ...state.posts.filter((post) => !ids.includes(post.id)),
+          ],
+          savedIds: ids,
+          lastError: null,
+        }));
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not load saved posts';
+        set({ lastError: message });
+        throw error;
+      }
+    }
+
+    const profile = useProfileStore.getState();
+    const demo = demoFeedPosts();
+    const ids = [...profile.savedPostIds];
+    set((state) => ({
+      posts: [
+        ...demo.filter((post) => ids.includes(post.id)),
+        ...state.posts.filter((post) => ids.includes(post.id) && !demo.some((item) => item.id === post.id)),
+      ],
+      savedIds: ids,
+      lastError: null,
+    }));
+  },
+
   prependPost: (post) =>
     set((state) => ({
       posts: [post, ...state.posts.filter((item) => item.id !== post.id)],
@@ -333,7 +370,9 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   },
 
   toggleSave: (postId) => {
-    const saved = !get().savedIds.includes(postId);
+    const currentPost = get().posts.find((post) => post.id === postId);
+    const wasSaved = get().savedIds.includes(postId) || Boolean(currentPost?.savedByMe);
+    const saved = !wasSaved;
     const before = get().savedIds;
 
     set((state) => ({
@@ -349,11 +388,22 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     }));
 
     const profile = useProfileStore.getState();
-    if (profile.savedPostIds.includes(postId) !== saved) profile.toggleSave(postId);
+    const profileWasSaved = profile.savedPostIds.includes(postId);
+    if (profileWasSaved !== saved) profile.toggleSave(postId);
 
     if (!isFeedApiConfigured) return;
     setPostSaved(postId, saved).catch(() => {
-      set({ savedIds: before });
+      set((state) => ({
+        savedIds: before,
+        posts: state.posts.map((post) =>
+          post.id === postId ? { ...post, savedByMe: wasSaved } : post
+        ),
+        toast: { id: Date.now(), text: 'Could not update saved posts. Please try again.' },
+      }));
+      const currentProfileSaved = useProfileStore.getState().savedPostIds.includes(postId);
+      if (currentProfileSaved !== profileWasSaved) {
+        useProfileStore.getState().toggleSave(postId);
+      }
     });
   },
 
