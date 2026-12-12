@@ -104,22 +104,23 @@ upload_status`. All of it is NULL on rows made before the engine.
 
 Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
 
-### Followers and following lists (viewer client built — `lib/followApi.ts`, `store/followStore.ts`)
+### Followers and following lists (built — `lib/followApi.ts`, `components/follow/FollowListScreen.tsx`)
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/users/:username/followers?page=1` | paged `FollowUser[]`; private owner-only for non-followers |
-| GET | `/users/:username/following?page=1` | paged `FollowUser[]`; same privacy rule |
+| GET | `/api/users/:username/followers?page=1` | `{ users, total, next_page }`, 25 per page, newest follow first; private accounts answer only their owner and their followers; blocked pairs left out |
+| GET | `/api/users/:username/following?page=1` | same shape and privacy rule |
+| DELETE | `/api/followers/:username/remove` | owner only; removes that account's follow edge with no notification row |
 | POST | `/follow/:username` | follows a public account, or creates a request for a private one |
 | DELETE | `/follow/:username` | unfollows; removes only the caller's edge |
 | DELETE | `/followers/:username/remove` | owner only; removes their edge silently |
 | GET | `/users/:username/following/categories` | least interacted, most shown, close friends, verified |
 
-`FollowUser`: `id, username, name, avatarUrl, isVerified, isFollowing, isFollower,
-isRequested, isCloseFriend, followedAt, mutualFollowers, lastInteractionAt, feedWeight`.
-The app is local-first while these routes are absent. It keeps the optimistic
-graph in `profileStore`, the request queue in `privateStore` and writes through
-with a best-effort call.
+The list row from the Worker: `id, username, name, avatar_url, is_verified,
+is_private, is_following, is_follower, followed_at`. `is_following` drives
+Follow or Following. `is_follower` adds "Follows you". The screen merges these
+rows with the device graph, so `profileStore` still owns the optimistic state,
+`privateStore` owns the request queue and each tap writes through.
 
 ### Search: People, Hashtags, Places, Audio (viewer client built — `lib/searchApi.ts`, `lib/searchData.ts`, `store/searchStore.ts`)
 

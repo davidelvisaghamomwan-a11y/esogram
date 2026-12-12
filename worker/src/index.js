@@ -6777,6 +6777,101 @@ async function unfollowByUsername(request, env, params) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Followers and following lists                                              */
+/* -------------------------------------------------------------------------- */
+
+const FOLLOW_LIST_PAGE = 25;
+
+/**
+ * GET /api/users/:username/followers?page=1
+ * GET /api/users/:username/following?page=1
+ *
+ * One row per account, with the two flags the list needs for its button:
+ *   is_following  the viewer follows this row
+ *   is_follower   this row follows the viewer ("Follows you")
+ * A private owner answers only its own account and its followers, the same
+ * rule the profile uses. Blocked pairs are left out on both sides.
+ */
+async function followListRows(request, env, params, mode) {
+  const viewer = await currentUser(request, env);
+  const url = new URL(request.url);
+  const asked = Math.floor(Number(url.searchParams.get('page') ?? 1));
+  const page = Number.isFinite(asked) && asked > 0 ? asked : 1;
+  const owner = await userByUsername(env, params.username);
+  if (!owner) throw new HttpError(404, 'not_found', 'No such profile');
+  if (!(await canViewPrivateAccount(env, owner.id, viewer?.id ?? null))) {
+    throw new HttpError(403, 'private_account', 'Follow this account to see the list');
+  }
+  const viewerId = viewer?.id ?? '';
+  // followers: the follow rows point at the owner. following: they start at it.
+  const accountColumn = mode === 'followers' ? 'f.follower_id' : 'f.following_id';
+  const ownerColumn = mode === 'followers' ? 'f.following_id' : 'f.follower_id';
+  const visible = `u.id != ?
+     AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+     AND NOT EXISTS (SELECT 1 FROM user_blocks b
+                      WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+                         OR (b.blocker_id = u.id AND b.blocked_id = ?))`;
+  const rows = await all(
+    env,
+    `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
+            f.created_at AS followed_at,
+            EXISTS(SELECT 1 FROM follows x WHERE x.follower_id = ? AND x.following_id = u.id) AS is_following,
+            EXISTS(SELECT 1 FROM follows x WHERE x.follower_id = u.id AND x.following_id = ?) AS is_follower
+       FROM follows f JOIN users u ON u.id = ${accountColumn}
+      WHERE ${ownerColumn} = ? AND ${visible}
+      ORDER BY f.created_at DESC, u.username ASC
+      LIMIT ? OFFSET ?`,
+    viewerId,
+    viewerId,
+    owner.id,
+    owner.id,
+    viewerId,
+    viewerId,
+    FOLLOW_LIST_PAGE + 1,
+    (page - 1) * FOLLOW_LIST_PAGE
+  );
+  const total = await one(
+    env,
+    `SELECT COUNT(*) AS count FROM follows f JOIN users u ON u.id = ${accountColumn}
+      WHERE ${ownerColumn} = ? AND ${visible}`,
+    owner.id,
+    owner.id,
+    viewerId,
+    viewerId
+  ).catch(() => null);
+  const pageRows = rows.slice(0, FOLLOW_LIST_PAGE);
+  return json({
+    users: pageRows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      name: row.display_name ?? row.username,
+      avatar_url: mediaUrl(request, row.avatar_key),
+      is_verified: Number(row.is_verified ?? 0),
+      is_private: Number(row.is_private ?? 0),
+      is_following: Boolean(row.is_following),
+      is_follower: Boolean(row.is_follower),
+      followed_at: row.followed_at,
+    })),
+    total: Number(total?.count ?? 0),
+    next_page: rows.length > FOLLOW_LIST_PAGE ? page + 1 : null,
+  });
+}
+
+/**
+ * DELETE /api/followers/:username/remove
+ * The owner takes one account off their followers. No notification row is
+ * written, and a pending request from that account is dropped too.
+ */
+async function removeFollowerByUsername(request, env, params) {
+  const owner = await requireUser(request, env);
+  const target = await userByUsername(env, params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such profile');
+  await run(env, 'DELETE FROM follows WHERE follower_id = ? AND following_id = ?', target.id, owner.id);
+  await run(env, 'DELETE FROM follow_requests WHERE requester_id = ? AND target_id = ?', target.id, owner.id);
+  return json({ removed: true, username: target.username });
+}
+
+/* -------------------------------------------------------------------------- */
 /* GIPHY — cached trending/search + favorites and recents per account         */
 /* -------------------------------------------------------------------------- */
 
@@ -8928,6 +9023,9 @@ const ROUTES = [
   ['GET', /^\/api\/users\/(?<username>[^/]+)$/, getUser],
   ['GET', /^\/api\/users\/(?<username>[^/]+)\/posts$/, getUserPosts],
   ['POST', /^\/api\/users\/(?<id>[^/]+)\/follow$/, setFollow],
+  ['GET', /^\/api\/users\/(?<username>[^/]+)\/followers$/, (r, e, p) => followListRows(r, e, p, 'followers')],
+  ['GET', /^\/api\/users\/(?<username>[^/]+)\/following$/, (r, e, p) => followListRows(r, e, p, 'following')],
+  ['DELETE', /^\/api\/followers\/(?<username>[^/]+)\/remove$/, removeFollowerByUsername],
   ['POST', /^\/api\/follow\/(?<username>[^/]+)\/request$/, requestFollowByUsername],
   ['POST', /^\/api\/follow\/accept$/, acceptFollowByBody],
   ['POST', /^\/api\/follow\/(?<username>[^/]+)$/, followByUsername],
