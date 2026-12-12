@@ -225,7 +225,9 @@ const SCHEMA = [
   // Discover People: who hid a suggestion.
   `CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT NOT NULL, dismissed_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, dismissed_id))`,
   // Calls: one row per call. The history reads the same row.
-  `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, recipient_id TEXT, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS call_signals (id TEXT PRIMARY KEY, call_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, signal_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, consumed_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_call_signals_recipient ON call_signals (recipient_id, call_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_calls_user ON calls (user_id, created_at DESC)`,
   // Places: a post may point at one row here.
   `CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, city TEXT, country TEXT, lat REAL, lng REAL, created_by TEXT, custom INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
@@ -276,6 +278,7 @@ async function ensureSchema(env) {
   // Staff accounts (the administrator and every platform moderator) carry the
   // badge: this flag gives it to them and is revoked when access is removed.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE calls ADD COLUMN recipient_id TEXT').run().catch(() => {});
   // A post can name one place; chat rows can say what kind of message they are.
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN location_id TEXT').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'").run().catch(() => {});
@@ -8229,6 +8232,11 @@ function callPayload(row) {
 async function startCall(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+  const threadId = String(body.threadId ?? body.thread_id ?? '').trim();
+  if (!threadId) throw new HttpError(400, 'missing_thread', 'A call must belong to a conversation');
+  await ensureThreadMember(env, threadId, user.id);
+  const peer = await one(env, 'SELECT tm.user_id, u.username, u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id WHERE tm.thread_id = ? AND tm.user_id != ? LIMIT 1', threadId, user.id);
+  if (!peer) throw new HttpError(400, 'missing_recipient', 'No other call participant was found');
   const id = String(body.id ?? '').trim() || crypto.randomUUID();
   const type = ['audio', 'video', 'group'].includes(body.type) ? body.type : 'audio';
   const status = ['calling', 'ringing', 'connected'].includes(body.status) ? body.status : 'calling';
@@ -8237,14 +8245,15 @@ async function startCall(request, env) {
   const ts = now();
   await run(
     env,
-    `INSERT INTO calls (id, thread_id, user_id, peer_username, peer_avatar, type, status, started_at, ended_at, duration, direction, participants, created_by_me, thumbnail, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO calls (id, thread_id, user_id, recipient_id, peer_username, peer_avatar, type, status, started_at, ended_at, duration, direction, participants, created_by_me, thumbnail, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
     id,
-    String(body.threadId ?? body.thread_id ?? '') || null,
+    threadId,
     user.id,
-    String(body.username ?? '') || null,
-    String(body.avatarUrl ?? body.avatar_url ?? '') || null,
+    peer.user_id,
+    peer.username,
+    peer.avatar_key ?? null,
     type,
     status,
     body.startedAt ?? body.started_at ?? null,
@@ -8261,12 +8270,61 @@ async function startCall(request, env) {
   return json(callPayload(row), 201);
 }
 
+/** Pending incoming call invitations for the signed-in user. */
+async function incomingCalls(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env,
+    `SELECT c.*, u.username AS peer_username, u.avatar_key AS peer_avatar
+       FROM calls c JOIN users u ON u.id = c.user_id
+      WHERE c.recipient_id = ? AND c.status IN ('calling','ringing')
+      ORDER BY c.created_at DESC LIMIT 10`, user.id);
+  return json(rows.map((row) => ({ ...callPayload(row), direction: 'incoming', status: 'ringing', createdByMe: false })));
+}
+
+/** WebRTC offer/answer/ICE messages are private to the two call participants. */
+async function postCallSignal(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  if (!['calling','ringing','connected'].includes(call.status)) throw new HttpError(409, 'call_ended', 'This call has ended');
+  const body = await request.json().catch(() => ({}));
+  const signalType = String(body.type ?? '');
+  if (!['offer','answer','ice','hangup'].includes(signalType)) throw new HttpError(400, 'invalid_signal', 'Unsupported call signal');
+  const payload = JSON.stringify(body.payload ?? {});
+  if (payload.length > 64 * 1024) throw new HttpError(413, 'signal_too_large', 'Call signal is too large');
+  const recipientId = call.user_id === user.id ? call.recipient_id : call.user_id;
+  const id = crypto.randomUUID();
+  await run(env, 'INSERT INTO call_signals (id, call_id, sender_id, recipient_id, signal_type, payload_json, created_at) VALUES (?,?,?,?,?,?,?)',
+    id, call.id, user.id, recipientId, signalType, payload, now());
+  return json({ id, accepted: true }, 201);
+}
+
+async function getCallSignals(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  const url = new URL(request.url);
+  const after = String(url.searchParams.get('after') ?? '');
+  const rows = await all(env,
+    `SELECT id, sender_id, signal_type, payload_json, created_at FROM call_signals
+      WHERE call_id = ? AND recipient_id = ? AND (? = '' OR created_at > ?)
+      ORDER BY created_at ASC LIMIT 100`, call.id, user.id, after, after);
+  if (rows.length) await run(env,
+    `UPDATE call_signals SET consumed_at = ? WHERE id IN (${rows.map(() => '?').join(',')}) AND recipient_id = ?`,
+    now(), ...rows.map((row) => row.id), user.id);
+  return json(rows.map((row) => {
+    let payload = {};
+    try { payload = JSON.parse(row.payload_json); } catch { payload = {}; }
+    return { id: row.id, senderId: row.sender_id, type: row.signal_type, payload, createdAt: row.created_at };
+  }));
+}
+
 /** Accept, decline, miss and end all change one call row. */
 async function patchCall(request, env, params, nextStatus) {
   const user = await requireUser(request, env);
   const row = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No such call');
-  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'This call is not yours');
+  if (row.user_id !== user.id && row.recipient_id !== user.id) throw new HttpError(403, 'not_participant', 'You are not part of this call');
   const body = await request.json().catch(() => ({}));
   const ts = now();
   const duration = nextStatus === 'ended' ? Math.max(0, Math.round(Number(body.duration ?? row.duration ?? 0))) : Number(row.duration ?? 0);
@@ -9402,6 +9460,9 @@ const ROUTES = [
   ['GET', /^\/api\/voice\/history$/, voiceHistory],
   ['DELETE', /^\/api\/voice\/(?<id>[^/]+)$/, deleteVoiceMessage],
   ['GET', /^\/api\/calls\/history$/, callHistory],
+  ['GET', /^\/api\/calls\/incoming$/, incomingCalls],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, postCallSignal],
+  ['GET', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, getCallSignals],
   ['POST', /^\/api\/calls\/start$/, startCall],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/accept$/, (r, e, p) => patchCall(r, e, p, 'connected')],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/decline$/, (r, e, p) => patchCall(r, e, p, 'declined')],
