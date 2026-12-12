@@ -83,7 +83,7 @@ export function VerifiedBadge({
   }
 
   const tick = (
-    <Animated.View style={{ transform: [{ scale }] }}>
+    <Animated.View style={{ transform: [{ scale }], marginLeft: username ? 18 : 0 }}>
       <Pressable
         onPress={(event: GestureResponderEvent) => {
           event.stopPropagation?.();
@@ -159,7 +159,7 @@ export function VerifiedInline({
       style={{ fontSize: size, lineHeight: size + 1 }}>
       <Image
         source={require('@/assets/images/icons/verified.png')}
-        style={{ width: size, height: size, marginLeft: 4, resizeMode: 'contain' }}
+        style={{ width: size, height: size, marginLeft: 22, resizeMode: 'contain' }}
       />
     </Text>
   );
