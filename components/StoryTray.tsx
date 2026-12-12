@@ -5,6 +5,7 @@ import type { FeedStory, MediaSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useResponsive } from '@/hooks/useResponsive';
+import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 type StoryTrayProps = {
   stories: FeedStory[];
@@ -95,9 +96,12 @@ export function StoryTray({
             <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>
           </TouchableOpacity>
         </View>
-        <Text style={[styles.username, { color: theme.text, fontSize: small ? 11 : 13 }]} numberOfLines={1}>
-          {mine ? yourUsername || yourStoryLabel : yourStoryLabel}
-        </Text>
+        <View style={styles.usernameRow}>
+          <Text style={[styles.username, { color: theme.text, fontSize: small ? 11 : 13 }]} numberOfLines={1}>
+            {mine ? yourUsername || yourStoryLabel : yourStoryLabel}
+          </Text>
+          {mine?.author.isVerified ? <VerifiedBadge username={mine.author.username} isVerified showUsername={false} size={12} /> : null}
+        </View>
       </TouchableOpacity>
 
       {others.map((story) => {
@@ -125,9 +129,12 @@ export function StoryTray({
               <Avatar source={story.author.avatar} name={story.author.username} size={avatar} />
             </StoryRing>
           </View>
-          <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
-            {story.author.username}
-          </Text>
+          <View style={styles.usernameRow}>
+            <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
+              {story.author.username}
+            </Text>
+            {story.author.isVerified ? <VerifiedBadge username={story.author.username} isVerified showUsername={false} size={12} /> : null}
+          </View>
         </TouchableOpacity>
         );
       })}
@@ -169,8 +176,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 19,
   },
+  usernameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, marginTop: 8, maxWidth: '100%' },
   username: {
-    marginTop: 8,
+    marginTop: 0,
     fontSize: 12,
     textAlign: 'center',
     width: '100%',
