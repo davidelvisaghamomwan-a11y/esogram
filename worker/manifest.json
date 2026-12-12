@@ -1,5 +1,10 @@
 {
   "entrypoint": "src/index.js",
   "compatibilityDate": "2026-12-01",
-  "modules": [{ "name": "src/index.js", "type": "esm", "path": "./src/index.js" }]
+  "modules": [
+    { "name": "src/index.js", "type": "esm", "path": "./src/index.js" },
+    { "name": "src/stripe.js", "type": "esm", "path": "./src/stripe.js" },
+    { "name": "src/creator-payouts.js", "type": "esm", "path": "./src/creator-payouts.js" },
+    { "name": "src/ai-moderation.js", "type": "esm", "path": "./src/ai-moderation.js" }
+  ]
 }
