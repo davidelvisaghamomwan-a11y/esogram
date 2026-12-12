@@ -35,7 +35,6 @@ import { useFeedViewStore } from '@/store/feedViewStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
 import { Icon } from '@/components/Icon';
-import { EsogramLogo } from '@/components/EsogramLogo';
 import { PostCard } from '@/components/PostCard';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -564,12 +563,10 @@ const Home = () => {
           style={styles.brandRow}
           accessibilityRole="button"
           accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
-          <EsogramLogo
-            tone={theme.isDark ? 'light' : 'dark'}
-            markWidth={48}
-            fontSize={22}
-            showWordmark={false}
-          />
+          {/* The feed name, not the brand mark: "For You" is the default. */}
+          <Text style={[styles.feedTitle, { color: theme.text }]} numberOfLines={1}>
+            {viewName}
+          </Text>
           <Image
             source={require('@/assets/images/down-arrow.png')}
             style={[styles.caret, { tintColor: theme.text }]}
@@ -683,6 +680,8 @@ const Home = () => {
                 return (following[me] ?? []).includes(story.author.username);
               })}
               yourStoryLabel={t.home.yourStory}
+              yourAvatar={users[me]?.avatar}
+              yourUsername={me}
               yourCloseFriendsStory={Boolean(
                 storyBuckets[me]?.some(
                   (story) =>
@@ -831,6 +830,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     flexShrink: 1,
+  },
+  feedTitle: {
+    fontSize: 22,
+    fontWeight: '800',
   },
   caret: {
     width: 14,

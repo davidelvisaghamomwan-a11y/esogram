@@ -1,5 +1,6 @@
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
+import { StoryRing } from '@/components/story/StoryRing';
 import type { FeedStory, MediaSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
@@ -13,6 +14,8 @@ type StoryTrayProps = {
   onAddStory: () => void;
   /** The signed-in avatar, shown in the "Your story" ring. */
   yourAvatar?: MediaSource;
+  /** The signed-in handle, shown under the ring once a story is live. */
+  yourUsername?: string;
   /** True when any live story of yours uses the Close Friends audience. */
   yourCloseFriendsStory?: boolean;
 };
@@ -24,6 +27,7 @@ export function StoryTray({
   onLongPressStory,
   onAddStory,
   yourAvatar,
+  yourUsername,
   yourCloseFriendsStory = false,
 }: StoryTrayProps) {
   const theme = useTheme();
@@ -39,6 +43,14 @@ export function StoryTray({
   // The width guard keeps four rings on a narrow screen.
   const tile = Math.min(storySize, Math.max(76, Math.round(width / 3.7)));
   const avatar = Math.round(tile * 0.72);
+  // The signed-in photo. A letter is only the last resort when there is none.
+  const ownAvatar = (
+    <Avatar
+      source={mine?.author.avatar ?? yourAvatar}
+      name={yourUsername || yourStoryLabel}
+      size={avatar}
+    />
+  );
 
   return (
     <ScrollView
@@ -57,22 +69,18 @@ export function StoryTray({
           {/* Your own ring: green for a Close Friends story, otherwise the
               red-yellow gradient, so a just-posted story shows straight away. */}
           {mine || mineIsClose ? (
-            <View
-              style={[
-                styles.ring,
-                {
-                  width: avatar + 8,
-                  height: avatar + 8,
-                  borderRadius: (avatar + 8) / 2,
-                  borderTopColor: mineIsClose ? theme.closeFriend : '#F9CE34',
-                  borderRightColor: mineIsClose ? theme.closeFriend : '#EE2A7B',
-                  borderBottomColor: mineIsClose ? theme.closeFriend : '#6228D7',
-                  borderLeftColor: mineIsClose ? theme.closeFriend : '#EE2A7B',
-                },
-              ]}
-            />
-          ) : null}
-          <Avatar source={mine?.author.avatar ?? yourAvatar} name={yourStoryLabel} size={avatar} />
+            // Your own ring: green for Close Friends, else the full gradient.
+            <StoryRing
+              size={avatar + 10}
+              thickness={3}
+              gap={2}
+              backgroundColor={theme.background}
+              color={mineIsClose ? theme.closeFriend : undefined}>
+              {ownAvatar}
+            </StoryRing>
+          ) : (
+            ownAvatar
+          )}
           <View
             style={[
               styles.plusBadge,
@@ -82,7 +90,7 @@ export function StoryTray({
           </View>
         </View>
         <Text style={[styles.username, { color: theme.text, fontSize: small ? 11 : 13 }]} numberOfLines={1}>
-          {yourStoryLabel}
+          {mine ? yourUsername || yourStoryLabel : yourStoryLabel}
         </Text>
       </TouchableOpacity>
 
@@ -98,39 +106,18 @@ export function StoryTray({
           accessibilityRole="button"
           accessibilityLabel={story.author.username}>
           <View style={[styles.ringWrap, { width: tile, height: tile }]}>
-            <View
-              style={[
-                styles.ring,
-                {
-                  width: avatar + 8,
-                  height: avatar + 8,
-                  borderRadius: (avatar + 8) / 2,
-                  // Close Friends stories keep a solid green ring. Other unseen
-                  // stories get the four-colour gradient; seen stories grey.
-                  borderTopColor: closeFriendsStory
-                    ? theme.closeFriend
-                    : story.seen
-                      ? theme.border
-                      : '#F9CE34',
-                  borderRightColor: closeFriendsStory
-                    ? theme.closeFriend
-                    : story.seen
-                      ? theme.border
-                      : '#EE2A7B',
-                  borderBottomColor: closeFriendsStory
-                    ? theme.closeFriend
-                    : story.seen
-                      ? theme.border
-                      : '#6228D7',
-                  borderLeftColor: closeFriendsStory
-                    ? theme.closeFriend
-                    : story.seen
-                      ? theme.border
-                      : '#EE2A7B',
-                },
-              ]}
-            />
-            <Avatar source={story.author.avatar} name={story.author.username} size={avatar} />
+            {/* Close Friends stories keep a solid green ring. Other unseen
+                stories get the full gradient ring; seen stories grey. */}
+            <StoryRing
+              size={avatar + 10}
+              thickness={3}
+              gap={2}
+              backgroundColor={theme.background}
+              color={
+                closeFriendsStory ? theme.closeFriend : story.seen ? theme.border : undefined
+              }>
+              <Avatar source={story.author.avatar} name={story.author.username} size={avatar} />
+            </StoryRing>
           </View>
           <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
             {story.author.username}
