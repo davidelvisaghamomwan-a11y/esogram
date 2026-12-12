@@ -7656,6 +7656,37 @@ async function verifiedStatus(request, env) {
   });
 }
 
+async function moderateVerifiedRequest(request, env, params) {
+  const moderator = await requireModerator(request, env);
+  const body = await request.json().catch(() => ({}));
+  const status = String(body.status ?? '').toLowerCase();
+  if (!['approved', 'rejected'].includes(status)) {
+    throw new HttpError(400, 'invalid_status', 'Choose approved or rejected');
+  }
+  const verification = await one(env, 'SELECT id, user_id FROM verified_requests WHERE id = ?', params.id);
+  if (!verification) throw new HttpError(404, 'not_found', 'Verification request not found');
+  const timestamp = now();
+  const note = String(body.note ?? '').trim().slice(0, 1000);
+  await run(
+    env,
+    'UPDATE verified_requests SET status = ?, note = ?, updated_at = ? WHERE id = ?',
+    status, note, timestamp, params.id
+  );
+  const subscription = await one(
+    env, "SELECT status FROM verified_subscriptions WHERE user_id = ?", verification.user_id
+  );
+  const isVerified = status === 'approved' && subscription?.status === 'active';
+  await run(env, 'UPDATE users SET is_verified = ? WHERE id = ?', isVerified ? 1 : 0, verification.user_id);
+  await run(
+    env,
+    'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
+    crypto.randomUUID(), moderator.id, verification.user_id,
+    status === 'approved' ? 'verified_request_approved' : 'verified_request_rejected',
+    note || null, timestamp
+  );
+  return json({ success: true, status, is_verified: isVerified });
+}
+
 async function verifiedRequest(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -8966,6 +8997,7 @@ const ROUTES = [
   ['POST', /^\/api\/mute\/(?<username>[^/]+)$/, muteUser],
   ['PATCH', /^\/api\/mute\/(?<username>[^/]+)$/, patchMute],
   ['DELETE', /^\/api\/mute\/(?<username>[^/]+)$/, unmuteUser],
+  ['PATCH', /^\/api\/moderation\/verified\/(?<id>[^/]+)$/, moderateVerifiedRequest],
   ['GET', /^\/api\/verified\/status$/, verifiedStatus],
   ['POST', /^\/api\/verified\/request$/, verifiedRequest],
   ['POST', /^\/api\/verified\/subscribe$/, verifiedSubscribe],
