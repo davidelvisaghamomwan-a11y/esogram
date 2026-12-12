@@ -21,6 +21,7 @@ import {
   loadHomeFeed,
   setPostLiked,
   setPostSaved,
+  loadSavedPosts,
   type FeedComment,
   type FeedPost,
 } from '@/lib/feed';
@@ -66,6 +67,7 @@ export type FeedState = {
   lastError: string | null;
 
   load: () => Promise<void>;
+  loadSaved: () => Promise<void>;
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   toggleLike: (postId: string) => void;
@@ -266,6 +268,41 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       cursor: null,
       page: 1,
     });
+  },
+
+  loadSaved: async () => {
+    set({ lastError: null });
+    if (isFeedApiConfigured) {
+      try {
+        const savedPosts = await loadSavedPosts(100);
+        const ids = savedPosts.map((post) => post.id);
+        set((state) => ({
+          posts: [
+            ...savedPosts,
+            ...state.posts.filter((post) => !ids.includes(post.id)),
+          ],
+          savedIds: ids,
+          lastError: null,
+        }));
+        return;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not load saved posts';
+        set({ lastError: message });
+        throw error;
+      }
+    }
+
+    const profile = useProfileStore.getState();
+    const demo = demoFeedPosts();
+    const ids = [...profile.savedPostIds];
+    set((state) => ({
+      posts: [
+        ...demo.filter((post) => ids.includes(post.id)),
+        ...state.posts.filter((post) => ids.includes(post.id) && !demo.some((item) => item.id === post.id)),
+      ],
+      savedIds: ids,
+      lastError: null,
+    }));
   },
 
   prependPost: (post) =>
