@@ -43,7 +43,6 @@ import type { DmMessage } from '@/lib/dmData';
 import { previewOf } from '@/lib/dm/format';
 import { MAX_VOICE_MS, MIN_VOICE_MS, voiceClock } from '@/data/mockVoice';
 
-const QUICK_EMOJIS = ['❤️', '😂', '😍', '🙌', '🔥', '👏', '🥐', '✈️'];
 const BAR_COUNT = 22;
 
 export function Composer({
@@ -58,7 +57,6 @@ export function Composer({
   onCancelReply,
   onNotice,
   onTyping,
-  onOpenStickers,
   autoRecord = false,
 }: {
   value: string;
@@ -74,13 +72,10 @@ export function Composer({
   onCancelReply: () => void;
   onNotice: (message: string) => void;
   onTyping?: () => void;
-  /** Opens the sticker / GIF / emoji picker sheet. */
-  onOpenStickers: () => void;
   /** Opened from /direct/t/:id/voice/record: start recording on mount. */
   autoRecord?: boolean;
 }) {
   const theme = useTheme();
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [locked, setLocked] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -349,41 +344,17 @@ export function Composer({
         </View>
       ) : null}
 
-      {emojiOpen ? (
-        <View style={styles.emojiRow}>
-          {QUICK_EMOJIS.map((emoji) => (
-            <Pressable
-              key={emoji}
-              onPress={() => onChangeText(value + emoji)}
-              style={styles.emojiButton}
-              accessibilityRole="button"
-              accessibilityLabel={`Add ${emoji}`}>
-              <Text style={styles.emojiText}>{emoji}</Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
-
       <View style={styles.row}>
         <Pressable
-          onPress={onPickCamera}
-          onLongPress={onAttach}
-          delayLongPress={400}
-          style={[styles.sideButton, { backgroundColor: theme.dmInput }]}
+          onPress={onAttach}
+          style={[styles.sideButton, { borderColor: theme.text }]}
           accessibilityRole="button"
-          accessibilityHint="Hold for gallery, GIF, sticker and location"
-          accessibilityLabel="Open camera">
-          <Ionicons name="camera-outline" size={24} color={theme.text} />
+          accessibilityHint="Gallery, camera, GIF, sticker and gift"
+          accessibilityLabel="Add to the message">
+          <Ionicons name="add" size={26} color={theme.text} />
         </Pressable>
 
         <View style={[styles.pill, { backgroundColor: theme.dmInput }]}>
-          <Pressable
-            onPress={() => setEmojiOpen((open) => !open)}
-            style={styles.pillIcon}
-            accessibilityRole="button"
-            accessibilityLabel="Emoji">
-            <Ionicons name={emojiOpen ? 'happy' : 'happy-outline'} size={23} color={theme.text} />
-          </Pressable>
           <TextInput
             ref={inputRef}
             value={value}
@@ -396,7 +367,6 @@ export function Composer({
             style={[styles.input, { color: theme.text }]}
             multiline
             maxLength={1000}
-            onFocus={() => setEmojiOpen(false)}
             returnKeyType="default"
           />
           {canSend ? (
@@ -413,14 +383,13 @@ export function Composer({
           ) : (
             <>
               <Pressable
-                onPress={onOpenStickers}
+                onPress={onPickCamera}
                 onLongPress={onAttach}
                 delayLongPress={400}
                 style={styles.pillIcon}
                 accessibilityRole="button"
-                accessibilityHint="Hold for gallery, GIF, sticker and location"
-                accessibilityLabel="Open stickers and GIFs">
-                <Ionicons name="happy-outline" size={22} color={theme.text} />
+                accessibilityLabel="Open the camera">
+                <Ionicons name="camera-outline" size={23} color={theme.text} />
               </Pressable>
               {/* Hold to record, release to send. */}
               <Pressable
@@ -464,22 +433,15 @@ const styles = StyleSheet.create({
   replyName: { fontSize: 12, fontWeight: '700' },
   replyText: { fontSize: 12, marginTop: 1 },
   replyClose: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
-  emojiRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingBottom: 8,
-  },
-  emojiButton: { padding: 4 },
-  emojiText: { fontSize: 24 },
   row: { flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 8, gap: 6 },
   sideButton: {
-    width: 40,
-    height: 44,
-    borderRadius: 22,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 2,
+    marginBottom: 3,
   },
   pill: {
     flex: 1,

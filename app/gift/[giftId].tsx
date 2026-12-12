@@ -108,7 +108,6 @@ export default function GiftDetailScreen() {
   const profileReels = useProfileStore((state) => state.reels);
   const feedReels = useReelsStore((state) => state.reels);
   const gift = useGiftStore((state) => state.gifts.find((item) => item.id === giftId));
-  const thankGift = useGiftStore((state) => state.thankGift);
 
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -235,9 +234,9 @@ export default function GiftDetailScreen() {
       return;
     }
     useDmStore.getState().setDraft(threadId, thankMessage);
-    thankGift(gift.id);
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    go(`/direct/t/${threadId}`);
+    // The gift turns "Thanked" when the message is sent, not when it is typed.
+    go(`/direct/t/${threadId}?thankGift=${encodeURIComponent(gift.id)}`);
   };
 
   const viewContent = () => {
