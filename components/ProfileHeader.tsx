@@ -35,7 +35,6 @@ import { useLayout } from '@/lib/layout';
 import { useResponsive } from '@/hooks/useResponsive';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { followersOf, useProfileStore } from '@/store/profileStore';
-import { useVerifiedStore } from '@/store/verifiedStore';
 import { PrimaryButton } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { StoryRing } from '@/components/story/StoryRing';
@@ -105,8 +104,6 @@ export function ProfileHeader({
   const following = useProfileStore((state) => state.following);
   const highlights = useProfileStore((state) => state.highlights);
   const closeFriendCount = useSettingsStore((state) => state.closeFriends.length);
-  // The tick on your own profile follows the subscription, not the seed data.
-  const subscribed = useVerifiedStore((state) => state.isVerified);
   // Hooks run before the early return, so the order is the same every render.
   const brandFont = useBrandFont();
   const [bioExpanded, setBioExpanded] = useState(false);
@@ -132,7 +129,7 @@ export function ProfileHeader({
   const closeFriendViewer = !isMe && isCloseFriendOf(username, me);
   // 90 on a phone, 100 on a tablet (the centred column).
   const avatarSize = isTablet ? 100 : isSmall ? 80 : 90;
-  const showVerified = Boolean(account.isVerified || (isMe && subscribed));
+  const showVerified = Boolean(account.isVerified);
   // A ring is drawn only for a story this device has not watched yet.
   const showRing = storyCount > 0 && (isMe || unseen);
 
