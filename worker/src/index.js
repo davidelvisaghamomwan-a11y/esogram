@@ -5605,13 +5605,13 @@ async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
-  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source
     FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
     WHERE a.status='ACTIVE' AND a.placement=? AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
       AND a.spent_cents<a.budget_cents
     ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
-  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:'Esogram',identity_label:'Sponsored'}))});
+  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:a.source==='PLATFORM'?'Esogram':'Advertiser',identity_label:'Sponsored'}))});
 }
 /* -------------------------------------------------------------------------- */
 /* AdMob client events, coins, rewards and settings                            */
