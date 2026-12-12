@@ -388,11 +388,22 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     }));
 
     const profile = useProfileStore.getState();
-    if (profile.savedPostIds.includes(postId) !== saved) profile.toggleSave(postId);
+    const profileWasSaved = profile.savedPostIds.includes(postId);
+    if (profileWasSaved !== saved) profile.toggleSave(postId);
 
     if (!isFeedApiConfigured) return;
     setPostSaved(postId, saved).catch(() => {
-      set({ savedIds: before });
+      set((state) => ({
+        savedIds: before,
+        posts: state.posts.map((post) =>
+          post.id === postId ? { ...post, savedByMe: wasSaved } : post
+        ),
+        toast: { id: Date.now(), text: 'Could not update saved posts. Please try again.' },
+      }));
+      const currentProfileSaved = useProfileStore.getState().savedPostIds.includes(postId);
+      if (currentProfileSaved !== profileWasSaved) {
+        useProfileStore.getState().toggleSave(postId);
+      }
     });
   },
 
