@@ -30,7 +30,6 @@ export default function SavedScreen() {
   const theme = useTheme();
   const { gutter, contentMax, safeBottom } = useLayout();
   const me = useProfileStore((state) => state.me);
-  const profilePosts = useProfileStore((state) => state.posts);
   const profileSavedIds = useProfileStore((state) => state.savedPostIds);
   const feedPosts = useFeedStore((state) => state.posts);
   const feedSavedIds = useFeedStore((state) => state.savedIds);
