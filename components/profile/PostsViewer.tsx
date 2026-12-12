@@ -13,9 +13,9 @@ import {
   StyleSheet,
   Text,
   View,
-  ViewToken,
   useWindowDimensions,
 } from 'react-native';
+import type { ViewToken } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
