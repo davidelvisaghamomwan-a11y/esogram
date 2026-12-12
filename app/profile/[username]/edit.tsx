@@ -43,6 +43,8 @@ import {
 } from '@/lib/mockAccount';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountStore } from '@/store/accountStore';
+import { updateMyProfile } from '@/lib/api';
+import { uploadAvatar, type PickedMedia } from '@/lib/uploads';
 import {
   Empty,
   ListRow,
@@ -90,6 +92,8 @@ export default function EditProfileScreen() {
   const [pronouns, setPronouns] = useState(account.pronouns);
   const [gender, setGender] = useState(account.gender);
   const [avatar, setAvatar] = useState(account.avatar);
+  // The picked file, kept until Save uploads it (POST /api/me/avatar).
+  const [avatarAsset, setAvatarAsset] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [linksDraft, setLinksDraft] = useState<ProfileLink[]>(account.links);
   const [linkSheet, setLinkSheet] = useState<{ mode: 'add' } | { mode: 'edit'; link: ProfileLink } | null>(null);
   const [linkTitle, setLinkTitle] = useState('');
@@ -149,6 +153,7 @@ export default function EditProfileScreen() {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return;
+    setAvatarAsset(result.assets[0]);
     setAvatar(result.assets[0].uri);
   };
 
@@ -202,7 +207,7 @@ export default function EditProfileScreen() {
     ]);
   };
 
-  const save = () => {
+  const save = async () => {
     if (!isMe || saving) return;
     if (!handleOk) {
       Alert.alert('Check your username', handleTaken ? 'That username is taken.' : 'Use 3–30 letters, numbers, dots or underscores.');
@@ -210,7 +215,36 @@ export default function EditProfileScreen() {
     }
     if (bio.length > 150) return;
     setSaving(true);
-    // PUT /users/me and PUT /users/me/avatar.
+
+    // Other devices and the next launch read the Worker row, so the photo and
+    // the text are saved there first. The store changes only when both succeed.
+    let nextAvatar = avatar;
+    try {
+      if (avatarAsset) {
+        const picked: PickedMedia = {
+          uri: avatarAsset.uri,
+          kind: 'image',
+          fileName: avatarAsset.fileName ?? 'avatar.jpg',
+          mimeType: avatarAsset.mimeType ?? 'image/jpeg',
+          width: avatarAsset.width,
+          height: avatarAsset.height,
+          fileSize: avatarAsset.fileSize ?? null,
+          durationMs: null,
+        };
+        nextAvatar = (await uploadAvatar(picked)).url;
+      }
+      await updateMyProfile({
+        displayName: displayName.trim() || normalizedHandle,
+        bio,
+      });
+    } catch {
+      setSaving(false);
+      show('Could not save your profile. Check your connection and try again.');
+      return;
+    }
+    setAvatar(nextAvatar);
+    setAvatarAsset(null);
+
     if (handleChanged) {
       const renamed = renameMe(normalizedHandle);
       if (!renamed) {
@@ -219,7 +253,13 @@ export default function EditProfileScreen() {
         return;
       }
     }
-    updateUser({ displayName: displayName.trim() || normalizedHandle, bio, pronouns, gender, avatar });
+    updateUser({
+      displayName: displayName.trim() || normalizedHandle,
+      bio,
+      pronouns,
+      gender,
+      avatar: nextAvatar,
+    });
     // Account-level fields: the profile shows the category label and the
     // pronoun row only when the switch is on.
     updateActive({ category, showPronouns, pronouns });

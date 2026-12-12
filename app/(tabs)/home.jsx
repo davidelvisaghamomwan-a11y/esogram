@@ -470,16 +470,18 @@ const Home = () => {
   // accounts are filtered out first, as before.
   const feedPosts = useMemo(() => {
     const shown = posts.filter((post) => {
+      // A feed post carries its author under `author`, not at the top level.
+      const author = post.author?.username ?? '';
       if (hiddenPostIds.includes(post.id)) return false;
-      if (blockedUsers.includes(post.username)) return false;
-      if (mutedPosts.has(post.username)) return false;
-      if (goneAccounts[post.username]) return false;
-      if (publicStatuses[post.username]?.status === 'suspended') return false;
+      if (blockedUsers.includes(author)) return false;
+      if (mutedPosts.has(author)) return false;
+      if (goneAccounts[author]) return false;
+      if (publicStatuses[author]?.status === 'suspended') return false;
       if (feedView === 'following') {
-        return post.username === me || followingList.includes(post.username);
+        return author === me || followingList.includes(author);
       }
-      if (feedView === 'followers') return followerList.includes(post.username);
-      if (feedView === 'favorites') return favoriteAccounts.includes(post.username);
+      if (feedView === 'followers') return followerList.includes(author);
+      if (feedView === 'favorites') return favoriteAccounts.includes(author);
       return true;
     });
     // Keep the server's newest-first order stable. Randomizing here made

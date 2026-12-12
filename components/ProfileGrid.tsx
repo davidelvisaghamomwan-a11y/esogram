@@ -14,7 +14,16 @@
  * the outer ScrollView does the scrolling, so there is no second scroll area.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { FlatList, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { useTheme } from '@/lib/theme';
 
 export type GridItem = {
@@ -38,11 +47,14 @@ function compact(value: number): string {
 export function ProfileGrid({
   items,
   emptyText,
+  loading = false,
   onPressPost,
   onPressReel,
 }: {
   items: GridItem[];
   emptyText: string;
+  /** True while the next 15-tile page is on its way. */
+  loading?: boolean;
   onPressPost: (postId: string) => void;
   onPressReel?: (reelId: string) => void;
 }) {
@@ -78,6 +90,13 @@ export function ProfileGrid({
       style={{ width: gridWidth, alignSelf: 'center' }}
       contentContainerStyle={styles.grid}
       columnWrapperStyle={styles.row}
+      ListFooterComponent={
+        loading ? (
+          <View style={styles.footer}>
+            <ActivityIndicator color={theme.textMuted} />
+          </View>
+        ) : null
+      }
       renderItem={({ item }) => (
         <Pressable
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
@@ -113,5 +132,6 @@ const styles = StyleSheet.create({
   },
   badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
+  footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
   emptyText: { fontSize: 14, textAlign: 'center' },
 });

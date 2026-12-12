@@ -18,11 +18,11 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { useProfileStore } from '@/store/profileStore';
 import { useLiveStore } from '@/store/liveStore';
@@ -54,6 +54,9 @@ import { ProfileTabs, type ProfileTabKey } from '@/components/ProfileTabs';
 import { ProfileGrid, type GridItem } from '@/components/ProfileGrid';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
+
+// The profile grid loads 15 posts at a time, as in the Instagram app.
+const GRID_PAGE_SIZE = 15;
 
 export function ProfileScreen() {
   const params = useLocalSearchParams<{ username?: string; user?: string; tab?: string }>();
@@ -101,11 +104,16 @@ export function ProfileScreen() {
   const initialTab: ProfileTabKey =
     params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts';
   const [tab, setTab] = useState<ProfileTabKey>(initialTab);
-  const [visibleGridCount, setVisibleGridCount] = useState(15);
+  const [visibleGridCount, setVisibleGridCount] = useState(GRID_PAGE_SIZE);
+  // Posts tab: the Worker sends GRID_PAGE_SIZE tiles per page, newest first.
+  const [profileTiles, setProfileTiles] = useState<UserPostTile[]>([]);
+  const [profileCursor, setProfileCursor] = useState<string | null>(null);
+  const [gridLoading, setGridLoading] = useState(false);
+  const [gridLoaded, setGridLoaded] = useState(false);
 
   // Each profile/tab starts with 15 tiles; scrolling reveals the next batch.
   useEffect(() => {
-    setVisibleGridCount(15);
+    setVisibleGridCount(GRID_PAGE_SIZE);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [username, tab]);
 
@@ -162,6 +170,38 @@ export function ProfileScreen() {
     [account, me, posts]
   );
 
+  // Posts tab: first page from the Worker. When the call fails the device
+  // posts stay on screen, so an offline launch still shows something.
+  const accountName = account?.username;
+  useEffect(() => {
+    let alive = true;
+    setProfileTiles([]);
+    setProfileCursor(null);
+    setGridLoaded(false);
+    if (!accountName) {
+      return () => {
+        alive = false;
+      };
+    }
+    setGridLoading(true);
+    fetchProfilePostsPage(accountName, null, GRID_PAGE_SIZE)
+      .then((page) => {
+        if (!alive) return;
+        setProfileTiles(page.tiles);
+        setProfileCursor(page.cursor);
+        setGridLoaded(true);
+      })
+      .catch(() => {
+        if (alive) setGridLoaded(true);
+      })
+      .finally(() => {
+        if (alive) setGridLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [accountName]);
+
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);
   const [createSheet, setCreateSheet] = useState(false);
@@ -170,6 +210,8 @@ export function ProfileScreen() {
   const [switchSheet, setSwitchSheet] = useState(false);
   const [blockSheetOpen, setBlockSheetOpen] = useState(false);
   const [muteSheetOpen, setMuteSheetOpen] = useState(false);
+  // A grid photo opens here, on the profile, instead of on the post page.
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
 
   /** Avatar on your own profile opens the photo picker (PUT /users/me/avatar). */
   const pickAvatar = useCallback(async () => {
@@ -329,6 +371,32 @@ export function ProfileScreen() {
     return <LockedProfile account={account} />;
   }
 
+  // The Posts tab shows the account's real posts from the Worker, with a post
+  // made on this device on top until the next page includes it.
+  const postTiles: GridItem[] = (() => {
+    const fromServer: GridItem[] = profileTiles.map((tile) => ({
+      key: `post-${tile.id}`,
+      id: tile.id,
+      type: 'post' as const,
+      image:
+        typeof tile.image === 'string'
+          ? tile.image
+          : typeof tile.image === 'object'
+            ? (tile.image.uri ?? '')
+            : '',
+    }));
+    const known = new Set(fromServer.map((tile) => tile.id));
+    const fromDevice: GridItem[] = myPosts
+      .filter((post) => !known.has(post.id))
+      .map((post) => ({
+        key: `post-${post.id}`,
+        id: post.id,
+        type: 'post' as const,
+        image: post.image,
+      }));
+    return [...fromServer, ...fromDevice];
+  })();
+
   const gridItems: GridItem[] =
     tab === 'reels'
       ? myReels.map((reel) => ({
@@ -338,18 +406,39 @@ export function ProfileScreen() {
           image: reel.image,
           views: reel.views,
         }))
-      : (tab === 'tagged' ? taggedPosts : myPosts).map((post) => ({
-          key: `post-${post.id}`,
-          id: post.id,
-          type: 'post' as const,
-          image: post.image,
-        }));
+      : tab === 'tagged'
+        ? taggedPosts.map((post) => ({
+            key: `post-${post.id}`,
+            id: post.id,
+            type: 'post' as const,
+            image: post.image,
+          }))
+        : postTiles;
 
   const gridEmptyText =
     tab === 'reels' ? 'No reels yet.' : tab === 'tagged' ? 'No tagged posts yet.' : 'No posts yet.';
-  const visibleGridItems = gridItems.slice(0, visibleGridCount);
+  // Posts page on the server; Reels and Tagged have no route yet, so those two
+  // lists are cut into the same 15-tile steps on the device.
+  const visibleGridItems = tab === 'posts' ? gridItems : gridItems.slice(0, visibleGridCount);
   const loadNextGridPage = () => {
-    setVisibleGridCount((current) => Math.min(current + 15, gridItems.length));
+    if (tab !== 'posts') {
+      setVisibleGridCount((current) => Math.min(current + GRID_PAGE_SIZE, gridItems.length));
+      return;
+    }
+    if (!accountName || gridLoading || !gridLoaded || profileCursor === null) return;
+    setGridLoading(true);
+    fetchProfilePostsPage(accountName, profileCursor, GRID_PAGE_SIZE)
+      .then((page) => {
+        setProfileTiles((current) => {
+          const known = new Set(current.map((tile) => tile.id));
+          return [...current, ...page.tiles.filter((tile) => !known.has(tile.id))];
+        });
+        setProfileCursor(page.cursor);
+      })
+      .catch(() => {
+        // Keep the cursor so the next scroll tries again.
+      })
+      .finally(() => setGridLoading(false));
   };
 
   return (
@@ -473,7 +562,11 @@ export function ProfileScreen() {
         <ProfileGrid
           items={visibleGridItems}
           emptyText={gridEmptyText}
-          onPressPost={(postId) => go(`/post/${postId}`)}
+          loading={tab === 'posts' && gridLoading}
+          onPressPost={(postId) => {
+            const index = visibleGridItems.findIndex((item) => item.id === postId);
+            if (index >= 0) setViewerIndex(index);
+          }}
           onPressReel={(reelId) => go(`/reel/${reelId}`)}
         />
       </ScrollView>
@@ -726,6 +819,60 @@ export function ProfileScreen() {
         ) : null}
       </Sheet>
 
+      {/* The photo stays on the profile: a tap opens it here, full screen,
+          with the other grid photos one swipe away. No page change. */}
+      <Modal
+        visible={viewerIndex !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setViewerIndex(null)}>
+        <View style={styles.viewer}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setViewerIndex(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Close photo"
+          />
+          {viewerIndex !== null && visibleGridItems[viewerIndex] ? (
+            <Image
+              source={{ uri: visibleGridItems[viewerIndex].image }}
+              style={styles.viewerImage}
+              resizeMode="contain"
+              accessibilityLabel="Photo"
+            />
+          ) : null}
+          <Pressable
+            onPress={() => setViewerIndex(null)}
+            style={styles.viewerClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close">
+            <Ionicons name="close" size={28} color="#FFFFFF" />
+          </Pressable>
+          {viewerIndex !== null && viewerIndex > 0 ? (
+            <Pressable
+              onPress={() => setViewerIndex((current) => Math.max(0, (current ?? 0) - 1))}
+              style={[styles.viewerArrow, styles.viewerArrowLeft]}
+              accessibilityRole="button"
+              accessibilityLabel="Previous photo">
+              <Ionicons name="chevron-back" size={30} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+          {viewerIndex !== null && viewerIndex < visibleGridItems.length - 1 ? (
+            <Pressable
+              onPress={() =>
+                setViewerIndex((current) =>
+                  Math.min(visibleGridItems.length - 1, (current ?? 0) + 1)
+                )
+              }
+              style={[styles.viewerArrow, styles.viewerArrowRight]}
+              accessibilityRole="button"
+              accessibilityLabel="Next photo">
+              <Ionicons name="chevron-forward" size={30} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+        </View>
+      </Modal>
+
       <Notice message={notice} />
 
       {/* One confirmation for every Block entry point on a profile. */}
@@ -817,6 +964,27 @@ const styles = StyleSheet.create({
   shareName: { fontSize: 15, fontWeight: '700' },
   shareHandle: { fontSize: 12, marginTop: 2 },
   sheetGap: { height: 8 },
+  viewer: { flex: 1, backgroundColor: 'rgba(0,0,0,0.94)', justifyContent: 'center' },
+  viewerImage: { width: '100%', height: '78%' },
+  viewerClose: {
+    position: 'absolute',
+    top: 44,
+    right: 12,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerArrow: {
+    position: 'absolute',
+    top: '46%',
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerArrowLeft: { left: 4 },
+  viewerArrowRight: { right: 4 },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 32 },
   missingTitle: { fontSize: 20, fontWeight: '700' },
   missingText: { fontSize: 14, marginBottom: 12 },

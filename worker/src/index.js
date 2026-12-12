@@ -1306,18 +1306,32 @@ async function getUserPosts(request, env, params) {
   const viewer = await currentUser(request, env);
   const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
-  const limit = Math.min(Number(new URL(request.url).searchParams.get('limit') ?? 30), 60);
-  const rows = await all(
-    env,
-    `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC LIMIT ?`,
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    row.id,
-    limit
-  );
-  return json(await mapPosts(request, env, rows, viewer?.id ?? null));
+  const url = new URL(request.url);
+  const requestedLimit = Number(url.searchParams.get('limit') ?? 15);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+    ? Math.min(Math.floor(requestedLimit), 60)
+    : 15;
+  const cursor = decodeCursor(url.searchParams.get('cursor'));
+  const viewerId = viewer?.id ?? '';
+  // The profile grid pages the same way the home feed does: (created_at, id)
+  // keeps two posts with one timestamp from being skipped between pages.
+  const rows = cursor?.createdAt && cursor?.id
+    ? await all(
+        env,
+        `${POST_SELECT} AND p.user_id = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        viewerId, viewerId, viewerId, viewerId, row.id,
+        cursor.createdAt, cursor.createdAt, cursor.id, limit
+      )
+    : await all(
+        env,
+        `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        viewerId, viewerId, viewerId, viewerId, row.id, limit
+      );
+  const last = rows[rows.length - 1];
+  return json({
+    posts: await mapPosts(request, env, rows, viewer?.id ?? null),
+    next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+  });
 }
 
 async function setFollow(request, env, params) {

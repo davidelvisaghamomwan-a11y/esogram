@@ -80,7 +80,7 @@ feed shows `poster_url` until the player has its first frame.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/users/:username` | `UserRow` + `posts, followers, following, is_following` counts/flags; omit username for the session user |
-| GET | `/api/users/:username/posts?limit=&cursor=` | grid items (`PostRow[]`) |
+| GET | `/api/users/:username/posts?limit=15&cursor=` | `{ posts: PostRow[], next_cursor }`; posts sorted `created_at DESC`, 15 per page by default, `next_cursor` is `null` on the last page. An older deployment answers with a plain `PostRow[]` and no cursor. |
 | POST | `/api/users/:id/follow` | body `{ following: boolean }` |
 
 Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.

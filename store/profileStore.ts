@@ -214,19 +214,27 @@ export const useProfileStore = create<ProfileState>()(
         const username = profile.username.trim().toLowerCase();
         if (!username) return;
         const current = get();
-        const switched = Boolean(current.me && current.me !== username);
+        const previous = current.users[current.me];
+        // A local rename keeps the same account id, so it is not a switch:
+        // the Worker still owns the handle and its data has to stay.
+        const sameAccount = Boolean(previous?.id && previous.id === profile.id);
+        const switched = Boolean(current.me && current.me !== username) && !sameAccount;
+        const local = switched ? undefined : (current.users[username] ?? previous);
         const user: ProfileUser = {
           id: profile.id,
           username,
           displayName: profile.displayName || username,
-          avatar: profile.avatar || '',
+          avatar: profile.avatar || local?.avatar || '',
           bio: profile.bio || '',
           website: profile.website ?? null,
-          pronouns: '',
-          gender: '',
-          isPrivate: false,
+          // The Worker stores no pronouns, gender, links or private flag, so a
+          // refresh keeps the values already on the device instead of
+          // blanking them.
+          pronouns: local?.pronouns ?? '',
+          gender: local?.gender ?? '',
+          isPrivate: local?.isPrivate ?? false,
           isVerified: Boolean(profile.isVerified),
-          links: switched ? [] : (current.users[username]?.links ?? []),
+          links: local?.links ?? [],
         };
         set({
           me: username,

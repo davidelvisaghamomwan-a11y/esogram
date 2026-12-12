@@ -569,6 +569,8 @@ type UserRow = {
 type PostTileRow = {
   id: string;
   image_key: string;
+  /** Present on newer Worker answers; preferred over the stored key. */
+  image_url?: string | null;
 };
 
 type CommentRow = {
@@ -610,11 +612,32 @@ export async function fetchProfile(username?: string): Promise<UserProfile> {
 }
 
 /** Grid tiles for a profile. */
-export async function fetchUserPosts(username?: string): Promise<UserPostTile[]> {
-  if (!isApiConfigured) return MOCK_USER_POSTS;
-  const base = username ? `/api/users/${encodeURIComponent(username)}` : '/api/me';
-  const rows = await apiRequest<PostTileRow[]>(`${base}/posts?limit=60`);
-  return (rows ?? []).map((row) => ({ id: row.id, image: mediaUrl(row.image_key) }));
+export async function fetchUserPosts(username: string): Promise<UserPostTile[]> {
+  const page = await fetchProfilePostsPage(username, null, 60);
+  return page.tiles;
+}
+
+/**
+ * One page of a profile's posts, newest first (15 tiles by default).
+ *
+ * `cursor` comes from the page before it; `null` means "already the last page".
+ * An older Worker answers with a plain array, which is read as one full page.
+ */
+export async function fetchProfilePostsPage(
+  username: string,
+  cursor: string | null,
+  limit = 15
+): Promise<{ tiles: UserPostTile[]; cursor: string | null }> {
+  if (!isApiConfigured) return { tiles: [], cursor: null };
+  const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+  const data = await apiRequest<
+    { posts?: PostTileRow[]; next_cursor?: string | null } | PostTileRow[]
+  >(`/api/users/${encodeURIComponent(username)}/posts?${query}`);
+  const rows = Array.isArray(data) ? data : (data.posts ?? []);
+  return {
+    tiles: rows.map((row) => ({ id: row.id, image: mediaUrl(row.image_url ?? row.image_key) })),
+    cursor: Array.isArray(data) ? null : (data.next_cursor ?? null),
+  };
 }
 
 /* -------------------------------------------------------------------------- */
