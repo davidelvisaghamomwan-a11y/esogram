@@ -1,161 +1,400 @@
 /**
- * The gift shop.
+ * Buy Coins — /gift/shop
  *
- * Route: /gift/shop
  * Deep links: esogram://gift/shop, https://esogram.app/gift/shop
  *
- * Balance at the top, a 3-column grid of gifts (gold border on premium), a
- * preview sheet with Send Gift, and the coin packs.
+ * Balance at the top, then four coin packs and two payment methods. A pack is
+ * chosen by tapping the card; the blue price button pays for the chosen pack.
+ *
+ * Billing is not connected in this build: `buyCoins` adds the coins to the
+ * device wallet, which is the mock purchase the other gift screens use. A real
+ * store purchase (product ids coins_100 … coins_5000) plugs in at the same call.
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
-import { AdBanner } from '@/components/ads/AdBanner';
 import { useLayout } from '@/lib/layout';
+import { COIN_PACKS } from '@/data/mockGifts';
 import { useGiftStore } from '@/store/giftStore';
-import { useDmStore } from '@/store/dmStore';
-import { coinsLabel, type GiftItem } from '@/data/mockGifts';
-import { CoinPacks, GiftGrid } from '@/components/gift/GiftPicker';
-import { GiftGradient } from '@/components/dm/GiftBubble';
-import { Notice, useNotice } from '@/components/profile/ui';
-import { go, goBack } from '@/utils/navigation';
+import { goBack } from '@/utils/navigation';
 
-export default function GiftShopRoute() {
+type PaymentMethod = 'apple' | 'google';
+
+export default function BuyCoinsScreen() {
   const theme = useTheme();
-  const { safeBottom } = useLayout();
+  const { safeBottom, contentMax } = useLayout();
   const balance = useGiftStore((state) => state.balance);
   const buyCoins = useGiftStore((state) => state.buyCoins);
-  const threads = useDmStore((state) => state.threads);
-  const { notice, show } = useNotice();
-  const [preview, setPreview] = useState<GiftItem | null>(null);
-  const [coinsOpen, setCoinsOpen] = useState(false);
 
-  // GET /api/gifts/balance + /api/gifts/history fill the wallet on open.
+  const packs = COIN_PACKS;
+  const [selected, setSelected] = useState(packs[1].id);
+  const [method, setMethod] = useState<PaymentMethod>(
+    Platform.OS === 'android' ? 'google' : 'apple'
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [added, setAdded] = useState<number | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
+
+  // GET /api/gifts/balance fills the wallet on open.
   useEffect(() => {
     void useGiftStore.getState().syncFromServer();
   }, []);
 
+  const selectedPack = useMemo(
+    () => packs.find((pack) => pack.id === selected) ?? packs[1],
+    [packs, selected]
+  );
+
+  const pay = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    // The store sheet would open here (Apple Pay or Google Pay); the mock
+    // payment settles at once and adds the pack to the wallet.
+    const done = await buyCoins(selectedPack.coins);
+    setBusy(false);
+    if (!done) {
+      setError('Payment failed, please try again.');
+      return;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setAdded(selectedPack.coins);
+  };
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
-        <Pressable onPress={() => goBack('/direct/inbox')} style={styles.iconButton} accessibilityRole="button" accessibilityLabel="Back">
+        <Pressable
+          onPress={() => goBack('/direct/inbox')}
+          style={styles.iconButton}
+          accessibilityRole="button"
+          accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color={theme.text} />
         </Pressable>
-        <Text style={[styles.title, { color: theme.text }]}>Gift Shop</Text>
-        <Pressable
-          onPress={() => setCoinsOpen(true)}
-          style={[styles.balance, { backgroundColor: '#FFF0F5' }]}
-          accessibilityRole="button"
-          accessibilityLabel={`Balance ${balance} coins. Buy coins`}>
-          <Text style={styles.balanceText}>{coinsLabel(balance)}</Text>
-          <Ionicons name="add-circle" size={16} color="#FF5C8A" />
-        </Pressable>
+        <Text style={[styles.title, { color: theme.text }]}>Buy Coins</Text>
+        <View style={styles.iconButton} />
       </View>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: safeBottom + 30 }}>
-        <View style={styles.hero}>
-          <GiftGradient />
-          <Text style={styles.heroTitle}>Send a little joy</Text>
-          <Text style={styles.heroText}>Gifts are private in chats, public under posts and live on stream.</Text>
+      <ScrollView
+        contentContainerStyle={[
+          styles.body,
+          { paddingBottom: safeBottom + 28, maxWidth: contentMax, alignSelf: 'center' },
+        ]}
+        showsVerticalScrollIndicator={false}>
+        {/* Balance */}
+        <View style={[styles.balanceCard, { backgroundColor: theme.surface }]}>
+          <Text style={styles.coinsIcon}>🪙🪙</Text>
+          <View style={styles.balanceText}>
+            <Text style={[styles.balanceLabel, { color: theme.textMuted }]}>Balance</Text>
+            <Text style={[styles.balanceValue, { color: theme.text }]}>
+              {balance.toLocaleString('en-US')}{' '}
+              <Text style={[styles.balanceUnit, { color: theme.textMuted }]}>coins</Text>
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => setInfoOpen((open) => !open)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="What coins are for">
+            <Ionicons name="information-circle-outline" size={24} color={theme.textMuted} />
+          </Pressable>
         </View>
 
-        <GiftGrid onPick={setPreview} />
+        {infoOpen ? (
+          <Text style={[styles.infoText, { color: theme.textMuted }]}>
+            Coins are used to support creators with gifts on Reels, Live, posts and chats. They
+            never expire, and a coin pack is added to your balance as soon as the payment
+            finishes.
+          </Text>
+        ) : null}
 
-        <Pressable
-          onPress={() => go('/gift/history')}
-          style={[styles.linkRow, { borderColor: theme.border }]}
-          accessibilityRole="button">
-          <Ionicons name="gift-outline" size={18} color={theme.text} />
-          <Text style={[styles.linkText, { color: theme.text }]}>Gift history</Text>
-          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
-        </Pressable>
-      </ScrollView>
+        <Text style={[styles.section, { color: theme.text }]}>Buy coins</Text>
+        <Text style={[styles.sectionText, { color: theme.textMuted }]}>
+          Coins are used to support creators with gifts on Reels, Live, and more.
+        </Text>
 
-      {/* Preview */}
-      <Modal visible={Boolean(preview)} transparent animationType="slide" onRequestClose={() => setPreview(null)}>
-        <Pressable style={styles.backdrop} onPress={() => setPreview(null)} />
-        <View style={[styles.sheet, { backgroundColor: theme.background, paddingBottom: safeBottom + 16 }]}>
-          {preview ? (
-            <>
-              <View style={styles.previewGift}>
-                <GiftGradient />
-                <Text style={{ fontSize: 64 }}>{preview.emoji}</Text>
+        {packs.map((pack) => {
+          const on = selected === pack.id;
+          return (
+            <Pressable
+              key={pack.id}
+              onPress={() => setSelected(pack.id)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${pack.coins} coins, ${pack.description}`}
+              style={[
+                styles.pack,
+                {
+                  backgroundColor: theme.background,
+                  borderColor: on ? theme.accent : theme.border,
+                },
+                on && styles.packOn,
+              ]}>
+              <Text style={styles.packIcon}>🪙</Text>
+              <View style={styles.packBody}>
+                <View style={styles.packTitleRow}>
+                  <Text style={[styles.packCoins, { color: theme.text }]}>
+                    {pack.coins.toLocaleString('en-US')} coins
+                  </Text>
+                  {pack.popular ? (
+                    <View style={[styles.badge, { backgroundColor: theme.heartAccent }]}>
+                      <Text style={[styles.badgeText, { color: theme.onAccent }]}>
+                        Most popular
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[styles.packText, { color: theme.textMuted }]}>
+                  {pack.description}
+                </Text>
               </View>
-              <Text style={[styles.previewName, { color: theme.text }]}>{preview.name}</Text>
-              <Text style={styles.previewPrice}>{preview.priceCoins} 🪙 · ${preview.priceUSD.toFixed(2)}</Text>
-              {preview.isPremium ? <Text style={styles.premiumLine}>Premium gift</Text> : null}
               <Pressable
                 onPress={() => {
-                  const thread = threads[0];
-                  setPreview(null);
-                  if (!thread) {
-                    show('Open a chat first');
-                    return;
-                  }
-                  go(`/direct/t/${thread.id}/gift/send?item=${preview.id}`);
+                  setSelected(pack.id);
+                  if (pack.id === selected) void pay();
+                  else void buyPicked(pack.id);
                 }}
-                style={styles.sendButton}
                 accessibilityRole="button"
-                accessibilityLabel={`Send ${preview.name}`}>
-                <Text style={styles.sendText}>Send gift</Text>
+                accessibilityLabel={`Buy ${pack.coins} coins for $${pack.priceUSD.toFixed(2)}`}
+                style={({ pressed }) => [
+                  styles.priceButton,
+                  {
+                    backgroundColor: on ? theme.ai : theme.accent,
+                    opacity: pressed || busy ? 0.8 : 1,
+                  },
+                ]}>
+                <Text style={[styles.priceText, { color: theme.onAccent }]}>
+                  ${pack.priceUSD.toFixed(2)}
+                </Text>
               </Pressable>
-            </>
-          ) : null}
-        </View>
-      </Modal>
+            </Pressable>
+          );
+        })}
 
-      {/* Buy coins */}
-      <Modal visible={coinsOpen} transparent animationType="slide" onRequestClose={() => setCoinsOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setCoinsOpen(false)} />
-        <View style={[styles.sheet, { backgroundColor: theme.background, paddingBottom: safeBottom + 16 }]}>
-          <Text style={[styles.sheetTitle, { color: theme.text }]}>Buy coins</Text>
-          <Text style={{ color: theme.textMuted, fontSize: 12, marginBottom: 12 }}>
-            Balance: {coinsLabel(balance)} · mock payment, no money moves
-          </Text>
-          <CoinPacks
-            onBuy={(coins) => {
-              void buyCoins(coins).then((ok) => {
-                if (!ok) {
-                  show('Could not add coins. Try again.');
-                  return;
-                }
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                setCoinsOpen(false);
-                show('Coins added');
-              });
-            }}
-          />
-        </View>
-      </Modal>
+        {error ? <Text style={[styles.error, { color: theme.danger }]}>{error}</Text> : null}
 
-      <Notice message={notice} />
-      <AdBanner placement="shop" />
+        <Text style={[styles.section, { color: theme.text }]}>Payment methods</Text>
+
+        <PaymentRow
+          label="Apple Pay"
+          icon="logo-apple"
+          selected={method === 'apple'}
+          onPress={() => setMethod('apple')}
+        />
+        <PaymentRow
+          label="Google Pay"
+          icon="logo-google"
+          selected={method === 'google'}
+          onPress={() => setMethod('google')}
+        />
+
+        <Text style={[styles.fineprint, { color: theme.textMuted }]}>
+          Purchases are billed to your Apple or Google account. Coins are non-refundable. Terms &
+          Privacy.
+        </Text>
+      </ScrollView>
+
+      {/* Success: the coins landed and the balance above already moved. */}
+      {added !== null ? (
+        <View style={styles.successRoot}>
+          <View style={[styles.successCard, { backgroundColor: theme.background }]}>
+            <Text style={styles.confetti}>🎉✨🎊</Text>
+            <View style={[styles.successCircle, { backgroundColor: theme.accent }]}>
+              <Ionicons name="checkmark" size={34} color={theme.onAccent} />
+            </View>
+            <Text style={[styles.successTitle, { color: theme.text }]}>
+              {added.toLocaleString('en-US')} coins added to your balance
+            </Text>
+            <Pressable
+              onPress={() => {
+                setAdded(null);
+                goBack('/direct/inbox');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+              style={[styles.doneButton, { backgroundColor: theme.accent }]}>
+              <Text style={[styles.priceText, { color: theme.onAccent }]}>Done</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </SafeAreaView>
+  );
+
+  /** A price button on a pack that is not chosen yet picks it, then pays. */
+  async function buyPicked(id: string) {
+    setSelected(id);
+    const pack = COIN_PACKS.find((item) => item.id === id);
+    if (!pack) return;
+    setBusy(true);
+    setError('');
+    const done = await buyCoins(pack.coins);
+    setBusy(false);
+    if (!done) {
+      setError('Payment failed, please try again.');
+      return;
+    }
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setAdded(pack.coins);
+  }
+}
+
+function PaymentRow({
+  label,
+  icon,
+  selected,
+  onPress,
+}: {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      accessibilityLabel={label}
+      style={[
+        styles.method,
+        {
+          backgroundColor: theme.surface,
+          borderColor: selected ? theme.accent : theme.surface,
+        },
+      ]}>
+      <Ionicons name={icon} size={22} color={theme.text} />
+      <Text style={[styles.methodText, { color: theme.text }]}>{label}</Text>
+      {selected ? (
+        <Ionicons name="checkmark-circle" size={20} color={theme.accent} />
+      ) : (
+        <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+      )}
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 52,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, fontSize: 16, fontWeight: '700' },
-  balance: { flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6, marginRight: 10 },
-  balanceText: { fontSize: 13, fontWeight: '700', color: '#FF5C8A' },
-  hero: { margin: 16, borderRadius: 16, padding: 16, overflow: 'hidden' },
-  heroTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
-  heroText: { color: 'rgba(255,255,255,0.9)', fontSize: 12, marginTop: 4, lineHeight: 17 },
-  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, margin: 16, borderWidth: 1, borderRadius: 12, minHeight: 48, paddingHorizontal: 12 },
-  linkText: { flex: 1, fontSize: 14, fontWeight: '600' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
-  sheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16 },
-  previewGift: { alignSelf: 'center', width: 120, height: 120, borderRadius: 60, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  previewName: { fontSize: 18, fontWeight: '700', textAlign: 'center', marginTop: 10 },
-  previewPrice: { fontSize: 14, fontWeight: '700', color: '#FF5C8A', textAlign: 'center', marginTop: 2 },
-  premiumLine: { fontSize: 11, fontWeight: '700', color: '#FFC107', textAlign: 'center', marginTop: 4 },
-  sendButton: { height: 48, borderRadius: 10, backgroundColor: '#FF5C8A', alignItems: 'center', justifyContent: 'center', marginTop: 16 },
-  sendText: { color: '#FFFFFF', fontWeight: '700', fontSize: 15 },
-  sheetTitle: { fontSize: 17, fontWeight: '700' },
+  title: { flex: 1, textAlign: 'center', fontSize: 22, fontWeight: '700' },
+  body: { paddingHorizontal: 16, paddingTop: 14, width: '100%' },
+
+  balanceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+  },
+  coinsIcon: { fontSize: 26 },
+  balanceText: { flex: 1, minWidth: 0 },
+  balanceLabel: { fontSize: 13 },
+  balanceValue: { fontSize: 24, fontWeight: '700', marginTop: 2 },
+  balanceUnit: { fontSize: 18, fontWeight: '600' },
+  infoText: { fontSize: 13, lineHeight: 18, paddingTop: 10 },
+
+  section: { fontSize: 20, fontWeight: '700', marginTop: 22 },
+  sectionText: { fontSize: 13, lineHeight: 18, marginTop: 4 },
+
+  pack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    marginTop: 12,
+  },
+  packOn: {
+    shadowColor: '#7C3AED',
+    shadowOpacity: 0.35,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
+  },
+  packIcon: { fontSize: 28 },
+  packBody: { flex: 1, minWidth: 0 },
+  packTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  packCoins: { fontSize: 18, fontWeight: '700' },
+  badge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  badgeText: { fontSize: 10, fontWeight: '700' },
+  packText: { fontSize: 13, marginTop: 2 },
+  priceButton: {
+    minWidth: 74,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  priceText: { fontSize: 16, fontWeight: '700' },
+  error: { fontSize: 13, marginTop: 10, textAlign: 'center' },
+
+  method: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    minHeight: 52,
+    paddingHorizontal: 16,
+    marginTop: 10,
+  },
+  methodText: { flex: 1, fontSize: 15, fontWeight: '500' },
+
+  fineprint: {
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
+    marginTop: 16,
+    paddingHorizontal: 10,
+  },
+
+  successRoot: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    padding: 24,
+  },
+  successCard: {
+    width: '100%',
+    maxWidth: 320,
+    borderRadius: 18,
+    alignItems: 'center',
+    paddingVertical: 24,
+    paddingHorizontal: 20,
+    gap: 12,
+  },
+  confetti: { fontSize: 22 },
+  successCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  successTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  doneButton: {
+    minWidth: 140,
+    height: 42,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
+  },
 });

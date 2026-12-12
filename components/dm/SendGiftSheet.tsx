@@ -30,6 +30,7 @@ import {
 import { useGiftStore } from '@/store/giftStore';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
+import { go } from '@/utils/navigation';
 
 export function SendGiftSheet({
   visible,
@@ -216,9 +217,20 @@ export function SendGiftSheet({
                 </Text>
               </Pressable>
 
-              <Text style={[styles.fineprint, { color: theme.textMuted }]}>
-                Gifts are purchased with coins. Learn more
-              </Text>
+              <View style={styles.fineRow}>
+                <Text style={[styles.fineprint, { color: theme.textMuted }]}>
+                  Gifts are purchased with coins.
+                </Text>
+                <Pressable
+                  onPress={() => {
+                    onClose();
+                    go('/gift/shop');
+                  }}
+                  accessibilityRole="link"
+                  accessibilityLabel="Learn more about coins">
+                  <Text style={[styles.fineprint, { color: theme.accent }]}>Learn more</Text>
+                </Pressable>
+              </View>
             </>
           ) : (
             <>
@@ -384,7 +396,15 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   sendText: { fontSize: 16, fontWeight: '700' },
-  fineprint: { fontSize: 12, textAlign: 'center', marginTop: 10 },
+  fineRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 10,
+    flexWrap: 'wrap',
+  },
+  fineprint: { fontSize: 12 },
   packs: { gap: 10, paddingTop: 14 },
   pack: {
     flexDirection: 'row',
