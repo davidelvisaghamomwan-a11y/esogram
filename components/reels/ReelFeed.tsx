@@ -161,7 +161,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   useEffect(() => {
     const ad=sponsoredAds[0];
-    if(!ad || currentIndex%5!==4 || recordedAdImpressions.current.has(ad.id)) return;
+    if(!ad || currentIndex % PLACEMENTS.reelsEvery !== PLACEMENTS.reelsEvery - 1 || recordedAdImpressions.current.has(ad.id)) return;
     recordedAdImpressions.current.add(ad.id);
     void recordAdEvent(ad.id,'impression','REELS').catch(()=>{});
   },[currentIndex,sponsoredAds]);

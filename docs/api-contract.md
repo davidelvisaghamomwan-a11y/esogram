@@ -1390,3 +1390,18 @@ published: the Worker answers `503 moderation_unavailable`.
 
 Table: `suggested_dismissals`. The `reason` and `category` filters are not applied
 by the Worker yet; every row answers `popular`.
+
+
+
+### Platform advertising (admin-only)
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/uploads` with `kind=ad` | Administrator-only media upload to the private `ad/<admin id>/` R2 namespace. |
+| GET | `/api/admin/ads` | Administrator-only platform campaign list and delivery analytics. |
+| POST | `/api/admin/ads` | Administrator-only creation of an active platform campaign; media must already exist in the admin's R2 namespace. |
+| PATCH | `/api/admin/ads/:id` | Administrator-only activation, pause or end action. |
+| DELETE | `/api/admin/ads/:id` | Administrator-only campaign and R2 media deletion. |
+| GET | `/api/ads/delivery?placement=REELS` | Includes eligible paid advertiser campaigns and official platform campaigns; public advertiser identity is always the neutral `Sponsored` label. |
+
+Platform campaigns use the existing `ads` and `ad_events` tables. They do not require an advertiser checkout or a user profile, and their owner identity is never returned by the delivery endpoint. Firebase Authentication verifies the administrator; the Worker enforces the administrator email on every management and ad-upload request.
