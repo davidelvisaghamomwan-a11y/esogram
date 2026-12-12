@@ -33,7 +33,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
   const isOwn = post.author.username === me;
   const isFollowing = following.includes(post.author.username);
   const isRequested = requested.includes(post.author.username);
-  const avatar = author?.avatar || post.author.avatar;
+  // The signed-in profile store is the canonical, freshly synced avatar; the feed row is fallback only.\n  const avatar = author?.avatar || post.author.avatar;
   const follow = () => {
     if (!guardRestrictedAction('follow')) return;
     followUser(post.author.username);
@@ -89,7 +89,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
           ) : null}
         </View>
       </Pressable>
-      {!isOwn ? (
+      {!isOwn && !isFollowing ? (
         <Pressable
           onPress={follow}
           style={[styles.followButton, (isFollowing || isRequested) && styles.followButtonQuiet]}
@@ -97,7 +97,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
           accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
           hitSlop={6}>
           <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
-            {isFollowing ? 'Following' : isRequested ? 'Requested' : 'Follow'}
+            {isRequested ? 'Requested' : 'Follow'}
           </Text>
         </Pressable>
       ) : null}
