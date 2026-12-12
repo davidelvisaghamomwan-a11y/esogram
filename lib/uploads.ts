@@ -328,6 +328,41 @@ async function uploadMediaAs(
 }
 
 /**
+ * Upload a DM attachment (photo, video or recorded audio) to the Worker's
+ * message namespace in R2. Never returns a local URI as a successful upload.
+ */
+export async function uploadMessageFile(input: {
+  uri: string;
+  fileName: string;
+  mimeType: string;
+}): Promise<UploadResult> {
+  if (!isUploadApiConfigured) throw new Error('Esogram server is not configured; attachment was not sent.');
+  const form = new FormData();
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(input.uri)).blob();
+    form.append('file', blob, input.fileName);
+  } else {
+    form.append('file', {
+      uri: input.uri,
+      name: input.fileName,
+      type: input.mimeType,
+    } as unknown as Blob);
+  }
+  form.append('kind', 'message');
+  const token = await loadSession();
+  const response = await postFile(`${API_BASE}/api/uploads`, form, token, {});
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`Message upload failed (${response.status}).`);
+  }
+  const data = JSON.parse(response.body) as { key: string; url?: string };
+  return {
+    key: data.key,
+    url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\\/+/, '')}`,
+    mocked: false,
+  };
+}
+
+/**
  * Sends a new profile photo to the Worker (`POST /api/me/avatar`), which stores
  * it in R2 and updates `avatar_key` on the signed-in user.
  */
