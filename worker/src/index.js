@@ -2186,7 +2186,8 @@ async function createPost(request, env) {
   // blocked (never published). Borderline scores are no longer held back, so a
   // real photo is not lost, but other people see a warning first.
   const moderationStatus = moderation.decision === 'review' ? 'sensitive' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
-  const audio = mediaType === 'video' && body.audio && typeof body.audio === 'object' ? body.audio : null;
+  // A photo can carry a soundtrack too: the feed plays it under the picture.
+  const audio = body.audio && typeof body.audio === 'object' ? body.audio : null;
   const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
   const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
   const audioArtist = audioTrackId ? String(audio?.artist ?? '').trim().slice(0, 160) : null;

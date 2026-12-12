@@ -37,17 +37,7 @@ import { createPost, updatePostCaption } from '@/lib/api';
 import { attachPostLocation } from '@/lib/locationApi';
 import { toImageSource } from '@/lib/feed';
 import { isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
-import {
-  QUALITY_LABELS,
-  QUALITY_ORDER,
-  describeBytes,
-  describeSavings,
-  loadQualityChoice,
-  optimizeMedia,
-  saveQualityChoice,
-  type OptimizedMedia,
-  type QualityChoice,
-} from '@/lib/media';
+import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { useFeedStore } from '@/store/feedStore';
 import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
@@ -55,7 +45,6 @@ import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
-import { CaptionText } from '@/components/profile/CaptionText';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { generatePostLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
@@ -121,9 +110,7 @@ export default function CreateCaptionScreen() {
   const [audienceSheet, setAudienceSheet] = useState(false);
   const [reminderSheet, setReminderSheet] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  // Smart Media Engine: the remembered quality, and what it did to this file.
-  const [quality, setQuality] = useState<QualityChoice>('recommended');
-  const [prepared, setPrepared] = useState<OptimizedMedia | null>(null);
+  // The Smart Media Engine runs at its default quality; there is no picker.
   const [publishError, setPublishError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<TextInput>(null);
@@ -165,17 +152,6 @@ export default function CreateCaptionScreen() {
     const timer = setTimeout(() => setProgress(0), 600);
     return () => clearTimeout(timer);
   }, [setProgress]);
-
-  // The quality a user picked last time is the one this upload starts with.
-  useEffect(() => {
-    let alive = true;
-    void loadQualityChoice().then((choice) => {
-      if (alive) setQuality(choice);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // Edit mode opens with the words the post has now.
   useEffect(() => {
@@ -260,10 +236,9 @@ export default function CreateCaptionScreen() {
         };
         // Smart Media Engine: compress for the chosen quality, make the 320 px
         // and 1080 px copies, then upload. The bar follows the real work.
-        const result = await optimizeMedia(picked, quality, {
+        const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
           onProgress: (stage, value) => setProgress(Math.round(4 + value * 40)),
         });
-        setPrepared(result);
         const uploaded = await uploadMedia(result.media, {
           onProgress: (fraction) => setProgress(Math.round(45 + fraction * 45)),
         });
@@ -415,11 +390,8 @@ export default function CreateCaptionScreen() {
           />
         </View>
 
-        {/* Live caption preview: #tags and @mentions are blue and tappable */}
-        {caption ? (
-          <View style={styles.previewBox}>
-            <CaptionText caption={caption} style={[styles.previewText, { color: theme.text }]} />
-          </View>
+        {publishError ? (
+          <Text style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
         ) : null}
 
         {mentionMatches.length ? (
@@ -442,61 +414,6 @@ export default function CreateCaptionScreen() {
             ))}
           </View>
         ) : null}
-
-        {/* Media quality: changeable until Share is pressed. */}
-        {editing || !media.length ? null : (
-          <View style={styles.qualityBlock}>
-            <Text style={[styles.section, { color: theme.textMuted }]}>Media quality</Text>
-            <View style={styles.qualityChips}>
-              {QUALITY_ORDER.map((choice) => {
-                const active = choice === quality;
-                return (
-                  <Pressable
-                    key={choice}
-                    onPress={() => {
-                      setQuality(choice);
-                      setPrepared(null);
-                      void saveQualityChoice(choice);
-                    }}
-                    disabled={publishing}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: active ? theme.accent : theme.border,
-                        backgroundColor: active ? theme.surface : 'transparent',
-                      },
-                    ]}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={QUALITY_LABELS[choice].title}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: active ? theme.text : theme.textMuted },
-                      ]}>
-                      {QUALITY_LABELS[choice].title}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <Text style={[styles.qualityNote, { color: theme.textMuted }]}>
-              {QUALITY_LABELS[quality].body}
-            </Text>
-            {prepared ? (
-              <Text style={[styles.qualityNote, { color: theme.textMuted }]}>
-                {describeBytes(prepared.metadata.original_bytes)} →{' '}
-                {describeBytes(prepared.metadata.optimized_bytes)} ·{' '}
-                {prepared.report.compressed
-                  ? describeSavings(prepared.report.savedBytes, prepared.report.savedPercent)
-                  : 'no compression'}
-              </Text>
-            ) : null}
-            {publishError ? (
-              <Text style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
-            ) : null}
-          </View>
-        )}
 
         {/* Sub-links belong to a new post, not to a caption edit. */}
         {editing ? null : (
@@ -646,17 +563,7 @@ const styles = StyleSheet.create({
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   topRow: { flexDirection: 'row', gap: 12, marginTop: 8 },
-  qualityBlock: { marginTop: 16, gap: 8 },
-  qualityChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    minHeight: 40,
-    justifyContent: 'center',
-  },
-  chipText: { fontSize: 13, fontWeight: '700' },
-  qualityNote: { fontSize: 12, lineHeight: 17 },
+  qualityNote: { fontSize: 12, lineHeight: 17, marginTop: 8 },
   editImage: {
     width: '100%',
     aspectRatio: 4 / 5,
@@ -666,8 +573,6 @@ const styles = StyleSheet.create({
   },
   thumb: { width: 84, height: 84, borderRadius: 6 },
   captionInput: { flex: 1, minHeight: 84, fontSize: 15, textAlignVertical: 'top' },
-  previewBox: { paddingVertical: 10 },
-  previewText: { fontSize: 14, lineHeight: 20 },
   suggest: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 10 },
   rows: { marginTop: 12 },
   section: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginTop: 18, marginBottom: 4 },
