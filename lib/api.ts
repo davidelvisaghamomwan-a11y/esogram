@@ -935,6 +935,11 @@ export async function createPost(
 
   const result = await apiRequest<{
     post?: import('./feed').PostRow | null;
+    id?: string;
+    user_id?: string;
+    username?: string;
+    image_key?: string;
+    created_at?: string;
     moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
   }>('/api/posts', {
     method: 'POST',
@@ -954,7 +959,7 @@ export async function createPost(
   return {
     post: null,
     /** The row the Worker stored, so the caller can show it at once. */
-    row: result.post ?? null,
+    row: result.post ?? (result.id && result.user_id && result.image_key ? result as import('./feed').PostRow : null),
     mocked: false,
     moderation: result.moderation,
   };
