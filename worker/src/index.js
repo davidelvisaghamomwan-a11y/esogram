@@ -3316,6 +3316,8 @@ async function sendMessage(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.body ?? '').trim();
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  const kind = ['photo', 'video'].includes(body.kind) ? body.kind : 'text';
+  const durationMs = Math.max(0, Math.round(Number(body.duration_ms ?? body.durationMs ?? 0)));
   if (!text && !mediaKey) throw new HttpError(400, 'empty_message', 'Write something or attach media first');
   if (mediaKey && (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey)))) {
     throw new HttpError(400, 'invalid_media', 'Message attachments must be uploaded by the sender');
@@ -3324,8 +3326,8 @@ async function sendMessage(request, env, params) {
   const createdAt = now();
   await run(
     env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at) VALUES (?,?,?,?,?,?)',
-    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt
+    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
+    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt, kind, durationMs
   );
   const recipient = await one(
     env,
