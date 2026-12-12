@@ -8,6 +8,7 @@
  * A failed call returns null, so the device numbers stay on screen.
  */
 import { apiRequest } from '@/lib/api';
+import { isApiConfigured } from '@/lib/config';
 
 export type GiftWalletRow = {
   balance: number;
@@ -58,6 +59,8 @@ export async function fetchGiftHistory(): Promise<GiftHistoryRow[] | null> {
  * purchase: no money moves until store billing is connected.
  */
 export async function buyCoinsFromWorker(coins: number): Promise<{ balance: number } | null> {
+  // Without a Worker the purchase stays on the device: mock coins, no money.
+  if (!isApiConfigured) return null;
   try {
     const data = await apiRequest<{ balance?: number }>('/api/gifts/buy-coins', {
       method: 'POST',
@@ -84,6 +87,7 @@ export type GiftSendInput = {
 export async function sendGiftToWorker(
   input: GiftSendInput
 ): Promise<{ balance: number } | null> {
+  if (!isApiConfigured) return null;
   try {
     const data = await apiRequest<{ balance?: number }>('/api/gifts/send', {
       method: 'POST',
