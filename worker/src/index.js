@@ -1842,6 +1842,28 @@ async function savePost(request, env, params) {
   return json({ saved: Boolean(body.saved) });
 }
 
+async function listSavedPosts(request, env) {
+  const user = await requireUser(request, env);
+  const url = new URL(request.url);
+  const requestedLimit = Number(url.searchParams.get('limit') ?? 100);
+  const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
+    ? Math.min(Math.floor(requestedLimit), 100)
+    : 100;
+  const rows = await all(
+    env,
+    `${POST_SELECT} AND EXISTS (
+       SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?
+     )
+     ORDER BY (
+       SELECT s.created_at FROM saves s
+        WHERE s.post_id = p.id AND s.user_id = ?
+     ) DESC, p.id DESC
+     LIMIT ?`,
+    user.id, user.id, user.id, user.id, user.id, user.id, limit
+  );
+  return json({ posts: await mapPosts(request, env, rows, user.id), next_cursor: null });
+}
+
 async function listComments(request, env, params) {
   const viewer = await currentUser(request, env);
   await assertCanViewPost(env, params.id, viewer?.id ?? null);
@@ -8780,6 +8802,7 @@ const ROUTES = [
   ['GET', /^\/api\/follow\/requests$/, listFollowRequests],
   ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
+  ['GET', /^\/api\/saved$/, listSavedPosts],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
