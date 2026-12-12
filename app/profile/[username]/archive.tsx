@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
+import { ApiError, deletePost } from '@/lib/api';
 import type { ArchivePost } from '@/lib/profileData';
 import { Empty, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
@@ -51,18 +52,33 @@ export default function ArchiveScreen() {
   };
 
   const remove = (post: ArchivePost) => {
-    Alert.alert('Delete post?', 'This cannot be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          deleteArchivePost(post.id);
-          setSelected(null);
-          show('Post deleted');
+    Alert.alert(
+      'Delete post?',
+      'The photo or video is removed from storage too, so the space comes back. This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            // The Worker deletes the row and its R2 file. The device copy goes
+            // only after that succeeds, so the two never disagree.
+            try {
+              await deletePost(post.id);
+            } catch (error) {
+              // A post that exists only on this device still goes.
+              if (!(error instanceof ApiError && error.status === 404)) {
+                show('Could not delete. Check your connection and try again.');
+                return;
+              }
+            }
+            deleteArchivePost(post.id);
+            setSelected(null);
+            show('Post deleted from your profile and from storage');
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   return (

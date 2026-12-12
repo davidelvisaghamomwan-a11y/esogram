@@ -1107,6 +1107,21 @@ Tables: `verified_requests`, `verified_subscriptions`.
 - Adding a moderator sets the flag at once; removing the moderator clears it.
 - Every profile row carries `is_verified` (`0` or `1`).
 
+## Storage cleanup
+
+A permanent delete removes the file from R2 as well as the row, so the space
+comes back. The app deletes the device copy only after the Worker confirms it.
+
+| Delete | What is removed |
+| --- | --- |
+| `DELETE /api/posts/:id` | The photo or video, the poster, and every D1 row that points at the post |
+| `DELETE /api/stories/:id` | The story media and its views |
+| `POST /api/me/avatar` | The replaced avatar, once the new one is stored |
+| Account after 30 days | Every post, poster, story, message attachment, avatar and appeal file |
+
+If R2 refuses a delete, the Worker answers `503 media_delete_failed` and keeps
+a tombstone, so the file cannot be served and the same delete can be retried.
+
 ## Sensitive content
 
 The AI scan gives every new post one of three verdicts, kept in

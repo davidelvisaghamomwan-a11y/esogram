@@ -2390,11 +2390,15 @@ async function createStory(request, env) {
 
 async function deleteStory(request, env, params) {
   const user = await requireUser(request, env);
-  const story = await one(env, 'SELECT user_id FROM stories WHERE id = ?', params.id);
+  const story = await one(env, 'SELECT user_id, media_key FROM stories WHERE id = ?', params.id);
   if (!story) throw new HttpError(404, 'not_found', 'No such story');
   if (story.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That story is not yours');
+  // Delete the stored photo or video first. When R2 fails the row stays, so the
+  // user can press delete again and nothing is left behind.
+  if (story.media_key) await env.FILES.delete(story.media_key);
   await run(env, 'DELETE FROM stories WHERE id = ?', params.id);
-  return json({ deleted: true, id: params.id });
+  await run(env, 'DELETE FROM story_views WHERE story_id = ?', params.id).catch(() => {});
+  return json({ deleted: true, media_deleted: true, id: params.id });
 }
 
 async function markStorySeen(request, env, params) {
@@ -2908,6 +2912,10 @@ async function setAvatar(request, env) {
   const key = `avatar/${user.id}/${crypto.randomUUID()}.${type.split('/')[1] ?? 'jpg'}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
   await run(env, 'UPDATE users SET avatar_key = ? WHERE id = ?', key, user.id);
+  // The replaced photo is not kept: an old avatar would hold space for ever.
+  if (user.avatar_key && user.avatar_key !== key) {
+    await env.FILES.delete(user.avatar_key).catch((error) => console.error('old avatar not deleted', error));
+  }
   return json({ avatar_key: key, avatar_url: `${originOf(request)}/media/${key}` });
 }
 
@@ -3883,6 +3891,27 @@ async function latestDataRequest(env, userId) {
 
 /** Deletes every row that belongs to an account whose 30 days have passed. */
 async function purgeAccount(env, userId) {
+  // Free the files as well as the rows: photos, videos, posters, stories,
+  // message attachments and the avatar. A deleted account keeps no media.
+  const mediaKeys = [];
+  const collect = async (sql) => {
+    const rows = await all(env, sql, userId).catch(() => []);
+    for (const row of rows) {
+      for (const key of Object.values(row)) {
+        if (typeof key === 'string' && key.length > 0) mediaKeys.push(key);
+      }
+    }
+  };
+  await collect('SELECT image_key, poster_key FROM posts WHERE user_id = ?');
+  await collect('SELECT media_key FROM stories WHERE user_id = ?');
+  await collect('SELECT media_key FROM messages WHERE sender_id = ?');
+  await collect('SELECT avatar_key FROM users WHERE id = ?');
+  await collect("SELECT front_key, back_key, evidence_key FROM account_appeals WHERE user_id = ?");
+  const keys = [...new Set(mediaKeys)];
+  if (keys.length) {
+    await env.FILES.delete(keys).catch((error) => console.error('account media delete failed', error));
+  }
+
   const ownedPosts = 'SELECT id FROM posts WHERE user_id = ?';
   await run(env, `DELETE FROM likes WHERE post_id IN (${ownedPosts})`, userId).catch(() => {});
   await run(env, `DELETE FROM comments WHERE post_id IN (${ownedPosts})`, userId).catch(() => {});
