@@ -78,13 +78,14 @@ export type ReelsState = {
 /* -------------------------------------------------------------------------- */
 
 function toReelComments(
-  list: { id: string; username: string; text: string; createdAt: string }[] | undefined
+  list: { id: string; username: string; text: string; createdAt: string; isVerified?: boolean }[] | undefined
 ): ReelComment[] {
   return (list ?? []).map((comment) => ({
     id: comment.id,
     username: comment.username,
     text: comment.text,
     createdAt: comment.createdAt,
+    isVerified: comment.isVerified,
     likes: 0,
   }));
 }
