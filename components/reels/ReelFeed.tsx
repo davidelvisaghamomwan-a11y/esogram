@@ -419,6 +419,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onShare={share}
                 onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
+                muted={muted}
+                onToggleMute={toggleMuted}
               />
 
               {active && currentIndex % PLACEMENTS.reelsEvery === PLACEMENTS.reelsEvery - 1 ? (
