@@ -21,9 +21,11 @@ type Props = {
   onShare: () => void;
   onMore: () => void;
   onAudio: () => void;
+  muted: boolean;
+  onToggleMute: () => void;
 };
 
-export function ReelActions({ reel, liked, bottom, onLike, onComment, onShare, onMore, onAudio }: Props) {
+export function ReelActions({ reel, liked, bottom, onLike, onComment, onShare, onMore, onAudio, muted, onToggleMute }: Props) {
   return (
     <View style={[styles.rail, { bottom }]}>
       <Pressable
@@ -61,6 +63,14 @@ export function ReelActions({ reel, liked, bottom, onLike, onComment, onShare, o
         accessibilityRole="button"
         accessibilityLabel="More options">
         <Icon name="more" size={26} color="#FFFFFF" />
+      </Pressable>
+
+      <Pressable
+        onPress={onToggleMute}
+        style={styles.item}
+        accessibilityRole="button"
+        accessibilityLabel={muted ? 'Turn sound on' : 'Turn sound off'}>
+        <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={27} color="#FFFFFF" />
       </Pressable>
 
       <Pressable
