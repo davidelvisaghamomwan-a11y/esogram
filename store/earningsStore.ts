@@ -18,10 +18,20 @@ const STORAGE_KEY = 'esogram.earnings.v1';
 /** The smallest payout the shop accepts, in dollars. */
 export const MIN_WITHDRAWAL = 10;
 
+/**
+ * Where a payout goes. A bank keeps only the last four digits: the full account
+ * number goes to the payout provider and is never written to the device.
+ */
 export type PayoutMethod = {
-  /** "Bank account" or "Debit card". */
+  kind: 'bank' | 'paypal';
+  /** "Bank account" or "PayPal". */
   label: string;
-  last4: string;
+  /** Bank only. */
+  last4?: string;
+  /** Bank only: the country the account is in. */
+  country?: string;
+  /** PayPal only. */
+  paypalEmail?: string;
 };
 
 export type Withdrawal = {
@@ -47,7 +57,7 @@ function persist(state: Pick<EarningsState, 'payoutMethod' | 'withdrawals'>) {
 }
 
 export const useEarningsStore = create<EarningsState>((set, get) => ({
-  payoutMethod: { label: 'Bank account', last4: '4242' },
+  payoutMethod: { kind: 'bank', label: 'Bank account', last4: '4242', country: 'United States' },
   withdrawals: [],
 
   hydrate: async () => {
@@ -80,7 +90,11 @@ export const useEarningsStore = create<EarningsState>((set, get) => ({
     const row: Withdrawal = {
       id: `wd-${Date.now()}`,
       amountUSD: amount,
-      method: method ? `${method.label} ending in ${method.last4}` : 'Payout account',
+      method: method
+        ? method.kind === 'paypal'
+          ? `PayPal ${method.paypalEmail ?? ''}`.trim()
+          : `${method.label} ending in ${method.last4 ?? '----'}`
+        : 'Payout account',
       status: 'pending',
       createdAt: new Date().toISOString(),
     };
@@ -90,7 +104,10 @@ export const useEarningsStore = create<EarningsState>((set, get) => ({
   },
 
   reset: () => {
-    set({ payoutMethod: { label: 'Bank account', last4: '4242' }, withdrawals: [] });
+    set({
+      payoutMethod: { kind: 'bank', label: 'Bank account', last4: '4242', country: 'United States' },
+      withdrawals: [],
+    });
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
   },
 }));
