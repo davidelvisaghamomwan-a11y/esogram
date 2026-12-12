@@ -722,7 +722,7 @@ async function profilePayload(request, env, userId, viewerId) {
 // A post is shown when it is approved, or when the AI scan found it sensitive:
 // a sensitive post stays in the feed behind a "tap to view" cover.
 const POST_SELECT = `
-  SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.poster_key, p.media_type,
+  SELECT p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
@@ -759,7 +759,7 @@ async function commentsFor(env, postIds) {
   const placeholders = postIds.map(() => '?').join(',');
   const rows = await all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, c.body, c.created_at
+    `SELECT c.id, c.post_id, c.user_id, u.username, u.is_verified, c.body, c.created_at
        FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
       ORDER BY c.created_at ASC`,
@@ -772,6 +772,7 @@ async function commentsFor(env, postIds) {
       id: row.id,
       user_id: row.user_id,
       username: row.username,
+      is_verified: Number(row.is_verified ?? 0),
       body: row.body,
       created_at: row.created_at,
     });
@@ -788,6 +789,7 @@ async function mapPosts(request, env, rows, viewerId) {
     username: row.username,
     avatar_key: row.avatar_key ?? null,
     avatar_url: mediaUrl(request, row.avatar_key),
+    is_verified: Number(row.is_verified ?? 0),
     image_key: row.image_key,
     image_url: mediaUrl(request, row.image_key),
     poster_key: row.poster_key ?? null,
@@ -1771,7 +1773,7 @@ async function home(request, env) {
 
   const stories = await all(
     env,
-    `SELECT s.id, s.user_id, u.username, u.avatar_key, s.created_at, s.expires_at,
+    `SELECT s.id, s.user_id, u.username, u.avatar_key, u.is_verified, s.created_at, s.expires_at,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen
        FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.expires_at > ?
@@ -1794,6 +1796,7 @@ async function home(request, env) {
       username: story.username,
       avatar_key: story.avatar_key,
       avatar_url: mediaUrl(request, story.avatar_key),
+      is_verified: Number(story.is_verified ?? 0),
       created_at: story.created_at,
       expires_at: story.expires_at,
       seen: Boolean(story.seen),
@@ -2472,6 +2475,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     user_id: row.user_id,
     username: row.username,
     avatar_url: mediaUrl(request, row.avatar_key),
+    is_verified: Number(row.is_verified ?? 0),
     media_type: row.media_type ?? 'IMAGE',
     media_url: row.media_key ? mediaUrl(request, row.media_key) : null,
     thumbnail_url: row.poster_key ? mediaUrl(request, row.poster_key) : null,
@@ -2513,7 +2517,7 @@ async function storyFeedRows(request, env) {
   const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
-    `SELECT s.*, u.username, u.avatar_key,
+    `SELECT s.*, u.username, u.avatar_key, u.is_verified,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
             (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id = s.id) AS reaction_count,
             (SELECT r.emoji FROM story_reactions r WHERE r.story_id = s.id AND r.user_id = ? LIMIT 1) AS my_reaction,
@@ -6457,7 +6461,7 @@ async function aiHostChat(request, env) {
 /* -------------------------------------------------------------------------- */
 
 const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audio_track_id,
-         p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key,
+         p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key, u.is_verified,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
@@ -6476,6 +6480,7 @@ function mapReel(request, row) {
     id: row.id,
     username: row.username,
     avatar_url: mediaUrl(request, row.avatar_key),
+    is_verified: Number(row.is_verified ?? 0),
     video_url: mediaUrl(request, row.image_key),
     poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
     caption: row.caption ?? '',
@@ -7683,7 +7688,7 @@ function suggestedRow(request, row) {
     username: row.username,
     name: row.display_name ?? row.username,
     avatarUrl: mediaUrl(request, row.avatar_key),
-    isVerified: false,
+    isVerified: Boolean(Number(row.is_verified ?? 0)),
     reason: 'popular',
     mutualNames: [],
     mutualCount: 0,
@@ -7707,7 +7712,7 @@ async function suggestedPeople(request, env) {
   // People the viewer does not follow, is not blocked with, and has not hidden.
   const rows = await all(
     env,
-    `SELECT u.id, u.username, u.display_name, u.bio, u.avatar_key, u.is_private,
+    `SELECT u.id, u.username, u.display_name, u.bio, u.avatar_key, u.is_private, u.is_verified,
             (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS follower_count,
             EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.following_id = ?) AS follows_you
        FROM users u
