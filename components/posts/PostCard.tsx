@@ -9,6 +9,7 @@ import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
+import { useFollowStore } from '@/store/followStore';
 import { useFeedStore, usePostComments } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
@@ -80,7 +81,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
 
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
-  const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const unfollowUser = useFollowStore((state) => state.unfollowUser);
 
   const liked = useFeedStore(
     (state) => Boolean(state.likedIds[post.id] ?? post.likedByMe)
@@ -168,7 +169,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
 
   const unfollow = () => {
     setOptionsOpen(false);
-    toggleFollow(post.author.username);
+    unfollowUser(post.author.username);
     showToast(`Unfollowed ${post.author.username}`);
   };
 

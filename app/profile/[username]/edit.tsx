@@ -252,6 +252,9 @@ export default function EditProfileScreen() {
         try {
           nextAvatar = (await uploadAvatar(picked)).url;
         } catch {
+          // Keep the currently saved photo visible if upload or old-file cleanup
+          // fails. Never persist the temporary picker URI as the profile avatar.
+          nextAvatar = account.avatar;
           photoFailed = true;
         }
       }
@@ -328,7 +331,11 @@ export default function EditProfileScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
-      <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView
+        style={styles.screen}
+        enabled
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
         <ScreenHeader
           title="Edit profile"
           onBack={leave}
@@ -343,7 +350,9 @@ export default function EditProfileScreen() {
 
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 48 }}>
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+          contentContainerStyle={{ paddingHorizontal: gutter, paddingBottom: 280 }}>
           <View style={styles.photoWrap}>
             <Image
               source={{ uri: avatar }}

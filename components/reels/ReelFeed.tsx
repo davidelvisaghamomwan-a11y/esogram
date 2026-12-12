@@ -32,6 +32,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfileStore } from '@/store/profileStore';
+import { useFollowStore } from '@/store/followStore';
 import { fetchDeliveredAds, recordAdEvent, type DeliveredAd } from '@/lib/api';
 import { NativeAdCard } from '@/components/ads/NativeAdCard';
 import { PLACEMENTS } from '@/config/ads';
@@ -102,7 +103,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
-  const toggleFollow = useProfileStore((state) => state.toggleFollow);
+  const followUser = useFollowStore((state) => state.followUser);
 
   const allReels = useReelsStore((state) => state.reels);
   const profileUsers = useProfileStore((state) => state.users);
@@ -243,8 +244,14 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const followAuthor = (reel: Reel) => {
     if (!guardRestrictedAction('follow')) return;
-    toggleFollow(reel.username);
-    showToast(isFollowing(reel) ? `Unfollowed ${reel.username}` : `Following ${reel.username}`);
+    const result = followUser(reel.username);
+    showToast(
+      result === 'requested'
+        ? `Follow request sent to ${reel.username}`
+        : result === 'following'
+          ? `Following ${reel.username}`
+          : `Could not follow ${reel.username}`
+    );
   };
 
   const deleteCurrent = (reel: Reel) => {
@@ -419,6 +426,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onShare={share}
                 onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
+                muted={muted}
+                onToggleMute={toggleMuted}
               />
 
               {active && currentIndex % PLACEMENTS.reelsEvery === PLACEMENTS.reelsEvery - 1 ? (

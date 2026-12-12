@@ -40,9 +40,10 @@ type Props = {
   /** Third-party or system share. The label matches the app that opens. */
   onShare?: () => void;
   onCopyLink?: () => void;
+  /** Optional legacy context string; intentionally not rendered as a URL. */
+  subject?: string;
   /** Extra action, for example WhatsApp. */
   onWhatsApp?: () => void;
-  subject?: string;
 };
 
 const C = {
@@ -65,7 +66,6 @@ export function ShareSheet({
   onShare,
   onCopyLink,
   onWhatsApp,
-  subject = 'Send',
 }: Props) {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
@@ -193,9 +193,6 @@ export function ShareSheet({
           {onCopyLink ? <Action label="Copy link" icon="link-outline" onPress={onCopyLink} /> : null}
         </View>
 
-        <Text style={styles.footnote} numberOfLines={1}>
-          {subject}
-        </Text>
       </View>
     </Modal>
   );
@@ -227,13 +224,13 @@ function Action({
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  backdrop: { flex: 1, backgroundColor: 'transparent' },
   sheet: {
     backgroundColor: C.sheet,
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
     paddingTop: 8,
-    maxHeight: '82%',
+    maxHeight: '66%',
   },
   handle: {
     alignSelf: 'center',
@@ -307,5 +304,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   actionLabel: { color: C.text, fontSize: 12, fontWeight: '600' },
-  footnote: { color: C.muted, fontSize: 11, textAlign: 'center', paddingTop: 8 },
 });

@@ -13,6 +13,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Animated,
   Pressable,
   StyleSheet,
@@ -26,6 +27,8 @@ import { StoryRing } from '@/components/story/StoryRing';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import type { Reel } from '@/lib/reels';
 import { useProfileStore } from '@/store/profileStore';
+import { usePrivateStore } from '@/store/privateStore';
+import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 
 type Props = {
   reel: Reel;
@@ -48,12 +51,22 @@ export function ReelInfo({
   onLocation,
 }: Props) {
   const { width } = useWindowDimensions();
+  const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
+  const requested = usePrivateStore((state) => state.requested.includes(reel.username));
   const [expanded, setExpanded] = useState(false);
   const longCaption = reel.caption.length > 64;
   const isMine = reel.username === me;
+
+  const handleFollow = () => {
+    if (offline || !checked) {
+      Alert.alert('You are offline', 'Connect to the internet to follow this account.');
+      return;
+    }
+    onFollow();
+  };
 
   // Someone I follow who also follows the author, the way Instagram labels it.
   const followedBy = useMemo(() => {
@@ -72,7 +85,7 @@ export function ReelInfo({
           accessibilityLabel={`Open ${reel.username}`}
           hitSlop={4}>
           <StoryRing size={46} thickness={2.5} gap={1.5} backgroundColor="#000000">
-            <Avatar source={reel.avatar as string} name={reel.username} size={36} />
+            <Avatar source={(users[reel.username]?.avatar || reel.avatar) as string} name={reel.username} size={36} />
           </StoryRing>
         </Pressable>
 
@@ -86,14 +99,15 @@ export function ReelInfo({
           size={14}
         />
 
-        {!isMine ? (
+        {!isMine && !following ? (
           <Pressable
-            onPress={onFollow}
-            style={styles.followPill}
+            onPress={handleFollow}
+            disabled={!checked || offline}
+            style={[styles.followPill, offline && styles.followPillOffline]}
             accessibilityRole="button"
-            accessibilityLabel={following ? `Unfollow ${reel.username}` : `Follow ${reel.username}`}
+            accessibilityLabel={following ? `Following ${reel.username}` : requested ? `Follow request sent to ${reel.username}` : `Follow ${reel.username}`}
             hitSlop={6}>
-            <Text style={styles.followText}>{following ? 'Following' : 'Follow'}</Text>
+            <Text style={styles.followText}>{offline ? 'Offline' : requested ? 'Requested' : 'Follow'}</Text>
           </Pressable>
         ) : null}
       </View>
@@ -209,6 +223,7 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   followText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  followPillOffline: { backgroundColor: '#777777', borderColor: '#777777' },
   caption: { color: '#FFFFFF', fontSize: 14, lineHeight: 19, paddingLeft: 2 },
   more: { color: '#D3D3D3', fontWeight: '600' },
   followedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2 },

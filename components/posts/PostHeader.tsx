@@ -1,11 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
+import { useFollowStore } from '@/store/followStore';
+import { usePrivateStore } from '@/store/privateStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 
 type Props = {
   post: FeedPost;
@@ -21,7 +25,26 @@ type Props = {
  */
 export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions }: Props) {
   const theme = useTheme();
+  const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
+  const me = useProfileStore((state) => state.me);
+  const following = useProfileStore((state) => state.following[me] ?? []);
+  const requested = usePrivateStore((state) => state.requested);
+  const followUser = useFollowStore((state) => state.followUser);
+  const author = users[post.author.username];
+  const isOwn = post.author.username === me;
+  const isFollowing = following.includes(post.author.username);
+  const isRequested = requested.includes(post.author.username);
+  // The signed-in profile store is the canonical, freshly synced avatar; the feed row is fallback only.
+  const avatar = author?.avatar || post.author.avatar;
+  const follow = () => {
+    if (offline || !checked) {
+      Alert.alert('You are offline', 'Connect to the internet to follow this account.');
+      return;
+    }
+    if (!guardRestrictedAction('follow')) return;
+    followUser(post.author.username);
+  };
   const authorVerified =
     users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
 
@@ -33,7 +56,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
         accessibilityRole="button"
         accessibilityLabel={post.author.username}>
         {/* 40 px, as the brief asks. A photo first, then the letter circle. */}
-        <Avatar source={post.author.avatar} name={post.author.username} size={40} />
+        <Avatar source={avatar} name={post.author.username} size={40} />
         <View style={styles.authorText}>
           <View style={styles.nameRow}>
             <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
@@ -73,6 +96,19 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
           ) : null}
         </View>
       </Pressable>
+      {!isOwn && !isFollowing ? (
+        <Pressable
+          onPress={follow}
+          disabled={!checked || offline}
+          style={[styles.followButton, offline && styles.followButtonOffline, (isFollowing || isRequested) && styles.followButtonQuiet]}
+          accessibilityRole="button"
+          accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
+          hitSlop={6}>
+          <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
+            {offline ? 'Offline' : isRequested ? 'Requested' : 'Follow'}
+          </Text>
+        </Pressable>
+      ) : null}
       <Pressable
         onPress={onOpenOptions}
         accessibilityRole="button"
@@ -118,6 +154,11 @@ const styles = StyleSheet.create({
     width: 13,
     height: 13,
   },
+  followButton: { borderRadius: 6, backgroundColor: '#1877F2', paddingHorizontal: 9, paddingVertical: 4, marginLeft: 2 },
+  followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },
+  followButtonOffline: { backgroundColor: '#9CA3AF', borderColor: '#9CA3AF' },
+  followText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  followTextQuiet: { color: '#8E8E93' },
   closePill: {
     flexDirection: 'row',
     alignItems: 'center',

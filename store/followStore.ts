@@ -15,6 +15,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
+import { Alert } from 'react-native';
 import { create } from 'zustand';
 import {
   DEFAULT_FOLLOW_PREFERENCES,
@@ -102,8 +103,31 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     const profile = useProfileStore.getState();
     const me = profile.me;
     const user = profile.users[username];
-    if (!user || username === me) return 'none';
+    if (username === me) return 'none';
     if (useBlockedStore.getState().isBlocked(username)) return 'none';
+    // Feed authors may not have been opened as profiles yet. Let the Worker
+    // decide public-vs-private, then hydrate the matching local follow state.
+    if (!user) {
+      void followRemote(username).then((result) => {
+        if (!result) return;
+        if (result.requested) {
+          usePrivateStore.setState((state) => ({
+            requested: state.requested.includes(username)
+              ? state.requested
+              : [...state.requested, username],
+          }));
+        }
+        if (result.following) {
+          useProfileStore.setState((state) => {
+            const current = state.following[state.me] ?? [];
+            return current.includes(username)
+              ? {}
+              : { following: { ...state.following, [state.me]: [...current, username] } };
+          });
+        }
+      });
+      return 'none';
+    }
     if ((profile.following[me] ?? []).includes(username)) return 'following';
     if (usePrivateStore.getState().requested.includes(username)) return 'requested';
 
@@ -119,7 +143,24 @@ export const useFollowStore = create<FollowState>((set, get) => ({
 
     profile.toggleFollow(username);
     // POST /follow/:username. A missing route keeps the optimistic result.
-    void followRemote(username);
+    void followRemote(username).then((result) => {
+      if (!result.ok) {
+        const currentProfile = useProfileStore.getState();
+        if ((currentProfile.following[currentProfile.me] ?? []).includes(username)) {
+          currentProfile.toggleFollow(username);
+        }
+        const nextFollowedAt = { ...get().followedAt };
+        delete nextFollowedAt[username];
+        set({ followedAt: nextFollowedAt });
+        save(get());
+        Alert.alert(
+          result.offline ? 'Connection lost' : 'Could not follow',
+          result.offline
+            ? 'Your internet connection was lost or the request timed out. Reconnect and try again.'
+            : 'Esogram could not complete this follow request. Please try again.'
+        );
+      }
+    });
     haptic(Haptics.ImpactFeedbackStyle.Medium);
     return 'following';
   },

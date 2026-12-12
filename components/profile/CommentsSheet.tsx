@@ -78,6 +78,8 @@ export function CommentsSheet({
               backgroundColor: theme.background,
               borderColor: theme.border,
               paddingBottom: bottomPad,
+              height: keyboard > 0 ? '100%' : '56%',
+              maxHeight: keyboard > 0 ? '100%' : '56%',
             },
           ]}>
           <View style={styles.header}>
@@ -147,7 +149,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
   sheet: {
-    maxHeight: '78%',
+    maxHeight: '56%',
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -162,7 +164,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 15, fontWeight: '700' },
   close: { position: 'absolute', right: 8, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   closeText: { fontSize: 17 },
-  list: { paddingHorizontal: 14, paddingBottom: 8 },
+  list: { paddingHorizontal: 14, paddingBottom: 8, flexGrow: 1 },
   empty: { fontSize: 14, textAlign: 'center', paddingVertical: 24 },
   comment: { flexDirection: 'row', gap: 10, paddingVertical: 8 },
   avatar: { width: 32, height: 32, borderRadius: 16 },

@@ -423,6 +423,9 @@ const Home = () => {
     (story) => router.push(`/story/${encodeURIComponent(story.author.username)}`),
     [router]
   );
+  const handleOpenOwnStory = useCallback(() => {
+    router.push(`/story/${encodeURIComponent(me)}`);
+  }, [me, router]);
   const handleAddStory = useCallback(() => {
     if (!guardRestrictedAction('post')) return;
     // The "Your story" plus starts the Story flow, not the post uploader.
@@ -690,6 +693,7 @@ const Home = () => {
                 )
               )}
               onPressStory={handleOpenStory}
+              onPressOwnStory={handleOpenOwnStory}
               onAddStory={handleAddStory}
             />
           </View>
