@@ -40,6 +40,7 @@ export type Reel = {
   id: string;
   username: string;
   avatar: MediaSource;
+  isVerified?: boolean;
   /** Bundled asset or a URL. Absent means a photo reel: the poster still shows. */
   video?: number | string;
   poster: MediaSource;
@@ -191,6 +192,7 @@ export function mapProfileReel(
     id: reel.id,
     username: reel.username,
     avatar: context.avatar,
+    isVerified: Boolean(reel.isVerified),
     video: reel.video,
     poster: reel.image,
     caption,
@@ -227,6 +229,7 @@ type ReelRow = {
   id: string;
   username: string;
   avatar_url?: string | null;
+  is_verified?: number | boolean | null;
   video_url?: string | null;
   poster_url?: string | null;
   caption?: string | null;
@@ -253,6 +256,7 @@ function mapRow(row: ReelRow): Reel {
     id: row.id,
     username: row.username,
     avatar: row.avatar_url ?? '',
+    isVerified: Boolean(row.is_verified),
     video: row.video_url ?? undefined,
     poster: row.poster_url ?? row.video_url ?? '',
     caption,
