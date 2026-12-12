@@ -184,7 +184,9 @@ export default function SavedScreen() {
         <Pressable
           onPress={() => {
             if (!newName.trim()) return;
-            createCollection(newName, savedPosts[0]?.image ?? '', []);
+            const cover = savedPosts[0]?.image;
+            const coverUri = typeof cover === 'string' ? cover : typeof cover === 'object' && cover && 'uri' in cover ? cover.uri : '';
+            createCollection(newName, coverUri, []);
             setNewName('');
             setNewOpen(false);
             show('Collection created');
