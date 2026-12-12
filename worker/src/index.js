@@ -579,7 +579,8 @@ async function userForClaims(claims, env) {
 async function currentUser(request, env) {
   const claims = await requestClaims(request, env);
   if (!claims) return null;
-  return userForClaims(claims, env);
+  const user = await userForClaims(claims, env);
+  return applyStaffVerification(env, user);
 }
 
 async function requireUser(request, env) {
@@ -7689,50 +7690,61 @@ async function unmuteUser(request, env, params) {
 
 async function verifiedStatus(request, env) {
   const user = await requireUser(request, env);
-  // Staff are verified by role, not by a review or a payment. The app turns the
-  // tick on when this route answers "approved", so this is their badge wire.
-  if (Number(user.is_verified ?? 0) === 1) {
-    return json({
-      status: 'approved',
-      staff: true,
-      is_verified: true,
-      verified_at: user.created_at ?? null,
-      request: null,
-      subscription: null,
-    });
+  if (await isStaffAccount(env, user.email)) {
+    if (Number(user.is_verified ?? 0) !== 1) {
+      await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', user.id);
+    }
+    return json({ status: 'approved', staff: true, is_verified: true, verified_at: user.created_at ?? null, request: null, subscription: null });
   }
-  const latest = await one(
-    env,
-    'SELECT * FROM verified_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
-    user.id
-  );
+  const latest = await one(env, 'SELECT * FROM verified_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1', user.id);
   const subscription = await one(env, 'SELECT * FROM verified_subscriptions WHERE user_id = ?', user.id);
+  const isVerified = latest?.status === 'approved' && subscription?.status === 'active';
+  await run(env, 'UPDATE users SET is_verified = ? WHERE id = ?', isVerified ? 1 : 0, user.id);
   return json({
     status: latest?.status ?? 'none',
-    request: latest
-      ? {
-          id: latest.id,
-          full_name: latest.full_name,
-          known_as: latest.known_as,
-          category: latest.category,
-          audience: latest.audience,
-          links: (latest.links ?? '').split(',').filter(Boolean),
-          status: latest.status,
-          note: latest.note,
-          created_at: latest.created_at,
-        }
-      : null,
-    subscription: subscription
-      ? {
-          plan: subscription.plan,
-          payment_method: subscription.payment_method,
-          last4: subscription.last4,
-          status: subscription.status,
-          started_at: subscription.started_at,
-          cancelled_at: subscription.cancelled_at,
-        }
-      : null,
+    is_verified: isVerified,
+    request: latest ? {
+      id: latest.id, full_name: latest.full_name, known_as: latest.known_as,
+      category: latest.category, audience: latest.audience,
+      links: (latest.links ?? '').split(',').filter(Boolean),
+      status: latest.status, note: latest.note, created_at: latest.created_at,
+    } : null,
+    subscription: subscription ? {
+      plan: subscription.plan, payment_method: subscription.payment_method,
+      last4: subscription.last4, status: subscription.status,
+      started_at: subscription.started_at, cancelled_at: subscription.cancelled_at,
+    } : null,
   });
+}
+
+async function listVerifiedRequests(request, env) {
+  await requireModerator(request, env);
+  const rows = await all(env, `SELECT vr.id, vr.user_id, vr.full_name, vr.known_as, vr.category, vr.audience,
+      vr.links, vr.status, vr.note, vr.created_at, u.username, u.display_name, u.email,
+      vs.status AS subscription_status, vs.plan AS subscription_plan
+    FROM verified_requests vr JOIN users u ON u.id = vr.user_id
+    LEFT JOIN verified_subscriptions vs ON vs.user_id = vr.user_id
+    WHERE vr.status = 'pending' ORDER BY vr.created_at ASC LIMIT 100`);
+  return json({ requests: rows });
+}
+
+async function moderateVerifiedRequest(request, env, params) {
+  const moderator = await requireModerator(request, env);
+  const body = await request.json().catch(() => ({}));
+  const status = String(body.status ?? '').toLowerCase();
+  if (!['approved', 'rejected'].includes(status)) throw new HttpError(400, 'invalid_status', 'Choose approved or rejected');
+  const verification = await one(env, 'SELECT id, user_id FROM verified_requests WHERE id = ?', params.id);
+  if (!verification) throw new HttpError(404, 'not_found', 'Verification request not found');
+  const timestamp = now();
+  const note = String(body.note ?? '').trim().slice(0, 1000);
+  await run(env, 'UPDATE verified_requests SET status = ?, note = ?, updated_at = ? WHERE id = ?', status, note, timestamp, params.id);
+  const subscription = await one(env, 'SELECT status FROM verified_subscriptions WHERE user_id = ?', verification.user_id);
+  const isVerified = status === 'approved' && subscription?.status === 'active';
+  await run(env, 'UPDATE users SET is_verified = ? WHERE id = ?', isVerified ? 1 : 0, verification.user_id);
+  await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
+    crypto.randomUUID(), moderator.id, verification.user_id,
+    status === 'approved' ? 'verified_request_approved' : 'verified_request_rejected', note || null, timestamp);
+  return json({ success: true, status, is_verified: isVerified });
 }
 
 async function verifiedRequest(request, env) {
@@ -9045,6 +9057,8 @@ const ROUTES = [
   ['POST', /^\/api\/mute\/(?<username>[^/]+)$/, muteUser],
   ['PATCH', /^\/api\/mute\/(?<username>[^/]+)$/, patchMute],
   ['DELETE', /^\/api\/mute\/(?<username>[^/]+)$/, unmuteUser],
+  ['GET', /^\/api\/moderation\/verified$/, listVerifiedRequests],
+  ['PATCH', /^\/api\/moderation\/verified\/(?<id>[^/]+)$/, moderateVerifiedRequest],
   ['GET', /^\/api\/verified\/status$/, verifiedStatus],
   ['POST', /^\/api\/verified\/request$/, verifiedRequest],
   ['POST', /^\/api\/verified\/subscribe$/, verifiedSubscribe],
