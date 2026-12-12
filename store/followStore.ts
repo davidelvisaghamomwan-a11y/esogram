@@ -145,6 +145,14 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     // POST /follow/:username. A missing route keeps the optimistic result.
     void followRemote(username).then((result) => {
       if (!result.ok) {
+        const currentProfile = useProfileStore.getState();
+        if ((currentProfile.following[currentProfile.me] ?? []).includes(username)) {
+          currentProfile.toggleFollow(username);
+        }
+        const nextFollowedAt = { ...get().followedAt };
+        delete nextFollowedAt[username];
+        set({ followedAt: nextFollowedAt });
+        save(get());
         Alert.alert(
           result.offline ? 'Connection lost' : 'Could not follow',
           result.offline
