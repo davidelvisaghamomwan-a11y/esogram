@@ -1,7 +1,7 @@
 /**
  * Safety state (Zustand + AsyncStorage).
  *
- * This store owns the safety record: reports, violations, appeals and the
+ * This store owns the safety record: reports and the
  * Safety Center choices that have no other home.
  *
  * The existing social lists stay where they already live, so nothing is
@@ -23,19 +23,14 @@ import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import {
   SEED_REPORTS,
-  SEED_VIOLATIONS,
-  type Appeal,
-  type AppealStatus,
   type ReportReasonId,
   type ReportType,
   type SafetyAudience,
   type SafetyReport,
   type SensitiveLevel,
-  type Violation,
 } from '@/lib/mockSafety';
 import {
   saveSafetySetting,
-  submitAppeal,
   submitReport,
   unblockUser as unblockRemote,
 } from '@/lib/safetyApi';
@@ -44,8 +39,6 @@ export type MuteKind = 'posts' | 'stories' | 'notes';
 
 type SafetyState = {
   reports: SafetyReport[];
-  appeals: Appeal[];
-  violations: Violation[];
   sensitiveContent: SensitiveLevel;
   messagesFrom: SafetyAudience;
   mutedPosts: string[];
@@ -66,9 +59,6 @@ type SafetyState = {
     blockNow: boolean;
     muteNow: boolean;
   }) => SafetyReport;
-  /** POST /appeal. The mock review approves it after a few seconds. */
-  appeal: (violationId: string, message: string, hasAttachment: boolean) => Appeal;
-  decideAppeal: (appealId: string, status: AppealStatus) => void;
   hasReported: (type: ReportType, targetId: string) => boolean;
 
   block: (username: string) => void;
@@ -94,8 +84,6 @@ function newId(prefix: string): string {
 function defaults() {
   return {
     reports: SEED_REPORTS,
-    appeals: [] as Appeal[],
-    violations: SEED_VIOLATIONS,
     sensitiveContent: 'limit' as SensitiveLevel,
     messagesFrom: 'everyone' as SafetyAudience,
     mutedPosts: [] as string[],
@@ -107,8 +95,6 @@ function defaults() {
 function persisted(state: SafetyState) {
   return {
     reports: state.reports,
-    appeals: state.appeals,
-    violations: state.violations,
     sensitiveContent: state.sensitiveContent,
     messagesFrom: state.messagesFrom,
     mutedPosts: state.mutedPosts,
@@ -133,8 +119,6 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
         const saved = JSON.parse(raw) as Partial<ReturnType<typeof defaults>>;
         set({
           reports: Array.isArray(saved.reports) ? saved.reports : SEED_REPORTS,
-          appeals: Array.isArray(saved.appeals) ? saved.appeals : [],
-          violations: Array.isArray(saved.violations) ? saved.violations : SEED_VIOLATIONS,
           sensitiveContent: saved.sensitiveContent === 'limit_more' ? 'limit_more' : 'limit',
           messagesFrom:
             saved.messagesFrom === 'followers' || saved.messagesFrom === 'off'
@@ -179,54 +163,6 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
       muted: input.muteNow,
     }).catch(() => {});
     return record;
-  },
-
-  appeal: (violationId, message, hasAttachment) => {
-    const record: Appeal = {
-      id: newId('appeal'),
-      violationId,
-      message: message.trim(),
-      hasAttachment,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-    set((state) => ({ appeals: [record, ...state.appeals.filter((item) => item.violationId !== violationId)] }));
-    save(get());
-    void submitAppeal({ violationId, message, hasAttachment }).catch(() => {});
-    // Mock review: the Worker route is not live, so a local review approves the
-    // appeal after a few seconds. This makes the restored state reachable in
-    // the demo. Delete this timer when POST /appeal returns a real status.
-    setTimeout(() => get().decideAppeal(record.id, 'approved'), 9000);
-    return record;
-  },
-
-  decideAppeal: (appealId, status) => {
-    const appeal = get().appeals.find((item) => item.id === appealId);
-    if (!appeal) return;
-    set((state) => ({
-      appeals: state.appeals.map((item) => (item.id === appealId ? { ...item, status } : item)),
-      violations:
-        status === 'approved'
-          ? state.violations.map((item) =>
-              item.id === appeal.violationId ? { ...item, status: 'restored' } : item
-            )
-          : state.violations,
-    }));
-    save(get());
-    if (status === 'approved') {
-      const violation = get().violations.find((item) => item.id === appeal.violationId);
-      useNotificationStore.getState().receive({
-        id: `appeal-${appealId}`,
-        kind: 'system',
-        text: 'Your appeal was approved',
-        detail: violation
-          ? `Your ${violation.kind} was restored.`
-          : 'The removed content was restored.',
-        at: new Date().toISOString(),
-        read: false,
-        systemTarget: '/settings/appeal',
-      });
-    }
   },
 
   hasReported: (type, targetId) =>

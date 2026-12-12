@@ -368,6 +368,10 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | GET | `/api/notifications?cursor=` | actor, type, post, `read_at` |
 | POST | `/api/notifications/read` | body `{ ids?: string[] }` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e208e6acde0dac0c498e7221e43cd67b78f24aab3c697ff1a5661d8cf2203278 -->
+
 ### Safety (not built yet)
 
 | Method | Path | Notes |
@@ -375,7 +379,6 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | POST | `/api/report` | body `{ type, target_id, reason, sub_reason, details, has_screenshot, blocked, muted }`; types `post, comment, user, reel, story`; stored anonymously |
 | POST | `/api/block/:username` | adds the pair to `blocks`; removes the follow and the pending request |
 | DELETE | `/api/block/:username` | removes the block |
-| POST | `/api/appeal` | body `{ violation_id, message, has_attachment }`; one open appeal per violation; status `pending` |
 | PATCH | `/api/settings/safety` | body `{ key, value }` for `sensitiveContent`, `tagsFrom`, `mentionsFrom`, `messagesFrom`, `hideOffensiveComments` |
 | POST | `/api/report/problem` | body `{ type, description, has_screenshot, include_logs }`; types `broken, abuse, suggestion` |
 
@@ -393,9 +396,9 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 
 A 404/405 on any of these routes means offline mode. The device store stays the source of truth, and the UI never blocks on the request.
 
-An approved appeal restores the content and sends an `appeal_approved` notification. Until these
-routes exist, the client keeps reports and appeals on the device (`instaclone.safety.v1`) and
-the UI says the copy was saved locally.
+Content appeals use the production AI media moderation routes below. Device records do not determine appeal status.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Settings / privacy (not built yet)
 
@@ -771,6 +774,10 @@ Live feature delivery notes:
   intentionally no client-side balance credit or simulated payment path.
 
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:803b82bedda932ae0c899247d9374d7c774a5d0afa6e4bebc7147e432adfc598 -->
+
 ### AI media moderation (added — Worker + Moderator Center)
 
 | Method | Path | Notes |
@@ -779,9 +786,14 @@ Live feature delivery notes:
 | GET | `/api/moderation/ai` | Moderator-only queue of AI-flagged media; supports `?status=all` or a specific status. |
 | GET | `/api/moderation/ai/:id/media` | Moderator-only protected preview of held media. |
 | PATCH | `/api/moderation/ai/:id` | Moderator-only `{ action: approve\|reject, note? }` decision. |
-| POST | `/api/moderation/ai/:id/appeal` | Owner-only appeal for blocked media. |
+| POST | `/api/moderation/ai/:id/appeal` | Owner-only; one written appeal per blocked or rejected item. Accepts a reason of 10–2000 characters; retries return the same appeal. |
+| GET | /api/moderation/ai/my-appeals | Owner-only list of blocked or rejected items and submitted appeals, with the server status. |
 | GET | `/api/moderation/ai/appeals` | Moderator-only appeal list. |
 | POST | `/api/moderation/sightengine/live-callback?token=...` | Provider callback authenticated by a per-stream random token; not a client route. |
+
+Only moderators can decide content appeals. Approval restores held posts and stories, and Activity shows the outcome.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Post images, post videos and poster frames, and story media are scanned before publication when
 `AI_MODERATION_ENABLED=true` and Sightengine secrets are configured. Cloudflare Stream live broadcasts

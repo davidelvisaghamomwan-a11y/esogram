@@ -62,22 +62,6 @@ export function unblockUser(username: string): Promise<RemoteResult> {
   return send(`/block/${encodeURIComponent(username)}`, { method: 'DELETE' });
 }
 
-/** POST /appeal — ask the safety team to restore removed content. */
-export function submitAppeal(input: {
-  violationId: string;
-  message: string;
-  hasAttachment: boolean;
-}): Promise<RemoteResult> {
-  return send('/appeal', {
-    method: 'POST',
-    body: JSON.stringify({
-      violation_id: input.violationId,
-      message: input.message,
-      has_attachment: input.hasAttachment,
-    }),
-  });
-}
-
 /** POST /report/problem — the Report a Problem form. */
 export function submitProblemReport(input: {
   type: string;

@@ -2081,10 +2081,10 @@ async function moderationAiStatus(request, env) {
 async function moderationAiQueue(request, env) {
   await requireModerator(request, env);
   const status = new URL(request.url).searchParams.get('status') || 'pending';
-  const where = status === 'all' ? '' : status === 'pending' ? "WHERE i.status IN ('review','blocked')" : 'WHERE i.status = ?';
+  const where = status === 'all' ? '' : status === 'pending' ? "WHERE i.status IN ('review','blocked') OR a.status='open'" : 'WHERE i.status = ?';
   const sql = 'SELECT i.*,u.username,u.email,a.id AS appeal_id,a.reason AS appeal_reason,a.status AS appeal_status ' +
     'FROM ai_moderation_items i JOIN users u ON u.id=i.user_id LEFT JOIN ai_moderation_appeals a ON a.item_id=i.id ' +
-    where + ' ORDER BY i.score DESC, i.created_at DESC LIMIT 200';
+    where + " ORDER BY CASE WHEN a.status='open' THEN 0 ELSE 1 END, i.score DESC, i.created_at DESC LIMIT 200";
   return json({ items: await all(env, sql, ...(status === 'all' || status === 'pending' ? [] : [status])) });
 }
 
@@ -2109,12 +2109,32 @@ async function reviewAiModerationItem(request, env, params) {
   if (!['approve', 'reject'].includes(action)) throw new HttpError(400, 'invalid_action', 'Choose approve or reject');
   const item = await one(env, 'SELECT * FROM ai_moderation_items WHERE id=?', params.id);
   if (!item) throw new HttpError(404, 'not_found', 'Moderation item not found');
-  if (!['review', 'blocked'].includes(item.status)) throw new HttpError(409, 'already_reviewed', 'This item has already been reviewed');
   const status = action === 'approve' ? 'approved' : 'rejected', ts = now();
-  await run(env, 'UPDATE ai_moderation_items SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=?', status, moderator.id, ts, note || null, item.id);
-  await run(env, 'UPDATE ai_moderation_appeals SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE item_id=? AND status=?', action === 'approve' ? 'accepted' : 'denied', moderator.id, ts, note || null, item.id, 'open');
-  if (item.content_type === 'post') await run(env, 'UPDATE posts SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
-  if (item.content_type === 'story') await run(env, 'UPDATE stories SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
+  const auditId = crypto.randomUUID();
+  const claimed = 'EXISTS (SELECT 1 FROM moderation_audit WHERE id=?)';
+  const statements = [
+    env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
+      SELECT ?,?,i.user_id,?,?,? FROM ai_moderation_items i WHERE i.id=?
+      AND (i.status IN ('review','blocked') OR EXISTS (
+        SELECT 1 FROM ai_moderation_appeals a WHERE a.item_id=i.id AND a.status='open'
+      ))`).bind(auditId, moderator.id, action === 'approve' ? 'ai_content_approved' : 'ai_content_rejected', note || item.category, ts, item.id),
+    env.DB.prepare(`UPDATE ai_moderation_items SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=? AND ${claimed}`)
+      .bind(status, moderator.id, ts, note || null, item.id, auditId),
+  ];
+  const contentTable = { post: 'posts', story: 'stories', reel: 'posts' }[item.content_type];
+  if (contentTable) {
+    statements.push(env.DB.prepare(`UPDATE ${contentTable} SET moderation_status=? WHERE id=? AND user_id=? AND ${claimed}`)
+      .bind(action === 'approve' ? 'approved' : 'blocked', item.content_id, item.user_id, auditId));
+  }
+  statements.push(
+    env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at,read_at)
+      SELECT ?,user_id,?,?,NULL,?,NULL FROM ai_moderation_appeals WHERE item_id=? AND status='open' AND ${claimed}`)
+      .bind(crypto.randomUUID(), moderator.id, action === 'approve' ? 'appeal_approved' : 'appeal_rejected', ts, item.id, auditId),
+    env.DB.prepare(`UPDATE ai_moderation_appeals SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE item_id=? AND status='open' AND ${claimed}`)
+      .bind(action === 'approve' ? 'accepted' : 'denied', moderator.id, ts, note || null, item.id, auditId),
+  );
+  const [review] = await env.DB.batch(statements);
+  if (!review.meta?.changes) throw new HttpError(409, 'already_reviewed', 'This item has already been reviewed');
   if (item.content_type === 'live' && action === 'reject') {
     const live = await one(env, 'SELECT stream_uid,status FROM live_sessions WHERE id=?', item.content_id);
     if (live && live.status !== 'ended') {
@@ -2122,8 +2142,6 @@ async function reviewAiModerationItem(request, env, params) {
       await run(env, "UPDATE live_sessions SET status='ended',ended_at=COALESCE(ended_at,?) WHERE id=?", ts, item.content_id);
     }
   }
-  await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
-    crypto.randomUUID(), moderator.id, item.user_id, action === 'approve' ? 'ai_content_approved' : 'ai_content_rejected', note || item.category, ts);
   if (item.content_type === 'post' && action === 'approve') await run(env, 'UPDATE notifications SET read_at=? WHERE type=? AND post_id=? AND read_at IS NULL', ts, 'ai_moderation', item.content_id);
   return json({ success: true, status });
 }
@@ -2134,12 +2152,23 @@ async function createAiModerationAppeal(request, env, params) {
   if (reason.length < 10) throw new HttpError(400, 'appeal_too_short', 'Please explain why this decision should be reviewed (at least 10 characters).');
   const item = await one(env, 'SELECT id,status,user_id FROM ai_moderation_items WHERE id=? AND user_id=?', params.id, user.id);
   if (!item) throw new HttpError(404, 'not_found', 'Moderation decision not found');
-  if (!['blocked','rejected'].includes(item.status)) throw new HttpError(409, 'not_appealable', 'Only blocked or rejected content can be appealed');
-  const existing = await one(env, 'SELECT id,status FROM ai_moderation_appeals WHERE item_id=?', item.id);
-  if (existing) return json({ appeal: existing });
   const id = crypto.randomUUID(), ts = now();
-  await run(env, 'INSERT INTO ai_moderation_appeals (id,item_id,user_id,reason,status,created_at) VALUES (?,?,?,?,?,?)', id, item.id, user.id, reason, 'open', ts);
-  return json({ appeal: { id, status: 'open', created_at: ts } }, 201);
+  const result = await run(env, `INSERT INTO ai_moderation_appeals (id,item_id,user_id,reason,status,created_at)
+    SELECT ?,id,user_id,?,'open',? FROM ai_moderation_items WHERE id=? AND user_id=? AND status IN ('blocked','rejected')
+    ON CONFLICT(item_id) DO NOTHING`, id, reason, ts, item.id, user.id);
+  const appeal = await one(env, 'SELECT id,status,created_at FROM ai_moderation_appeals WHERE item_id=? AND user_id=?', item.id, user.id);
+  if (!appeal) throw new HttpError(409, 'not_appealable', 'Only blocked or rejected content can be appealed');
+  return json({ appeal }, result.meta?.changes ? 201 : 200);
+}
+
+async function listMyContentAppeals(request, env) {
+  const user = await requireUser(request, env);
+  const items = await all(env, `SELECT i.id, i.content_type, i.category, i.created_at,
+    a.id AS appeal_id, a.status AS appeal_status, a.created_at AS appeal_created_at
+    FROM ai_moderation_items i LEFT JOIN ai_moderation_appeals a ON a.item_id=i.id AND a.user_id=i.user_id
+    WHERE i.user_id=? AND (i.status IN ('blocked','rejected') OR a.id IS NOT NULL)
+    ORDER BY i.created_at DESC, i.id DESC`, user.id);
+  return json({ items });
 }
 
 async function moderationAiAppeals(request, env) {
@@ -9158,6 +9187,7 @@ const ROUTES = [
   ['POST', /^\/api\/moderation\/sightengine\/live-callback$/, sightengineLiveCallback],
   ['GET', /^\/api\/moderation\/ai\/status$/, moderationAiStatus],
   ['GET', /^\/api\/moderation\/ai\/appeals$/, moderationAiAppeals],
+  ['GET', /^\/api\/moderation\/ai\/my-appeals$/, listMyContentAppeals],
   ['GET', /^\/api\/moderation\/ai$/, moderationAiQueue],
   ['GET', /^\/api\/moderation\/ai\/(?<id>[^/]+)\/media$/, moderationAiMedia],
   ['PATCH', /^\/api\/moderation\/ai\/(?<id>[^/]+)$/, reviewAiModerationItem],
