@@ -321,6 +321,10 @@ async function ensureSchema(env) {
   // Optional contact details from Settings → Personal details.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN phone TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN birthday TEXT').run().catch(() => {});
+  // Profile details from the Edit profile screen. The app used to keep these on
+  // the device only, so a reinstall or a second phone lost them.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN gender TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN pronouns TEXT').run().catch(() => {});
   // Set only after the user enters the code we sent by SMS.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
@@ -578,6 +582,8 @@ function mapUser(request, row) {
     display_name: row.display_name ?? row.username,
     bio: row.bio ?? '',
     website: row.website ?? null,
+    gender: row.gender ?? null,
+    pronouns: row.pronouns ?? null,
     avatar_key: row.avatar_key ?? null,
     avatar_url: mediaUrl(request, row.avatar_key),
     is_private: Number(row.is_private ?? 0),
@@ -1354,16 +1360,46 @@ async function updateMe(request, env) {
     throw new HttpError(400, 'email_managed', 'The email address is managed by Firebase');
   }
 
-  await run(
-    env,
-    'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), location = ?, is_private = COALESCE(?, is_private) WHERE id = ?',
-    body.display_name ?? null,
-    body.bio ?? null,
-    body.website ?? null,
-    body.location === undefined ? (user.location ?? null) : String(body.location ?? '').trim().slice(0, 120) || null,
-    body.is_private === undefined ? null : body.is_private ? 1 : 0,
-    user.id
-  );
+  // The handle can change here, and it stays unique in any letter case.
+  let nextUsername;
+  if (body.username !== undefined) {
+    const wanted = String(body.username ?? '').trim().toLowerCase();
+    if (!USERNAME_PATTERN.test(wanted)) {
+      throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+    }
+    if (wanted !== String(user.username ?? '').toLowerCase()) {
+      const taken = await one(
+        env,
+        'SELECT id FROM users WHERE lower(username) = ? AND id <> ? LIMIT 1',
+        wanted,
+        user.id
+      );
+      if (taken) return usernameTakenResponse(env, wanted);
+    }
+    nextUsername = wanted;
+  }
+
+  try {
+    await run(
+      env,
+      'UPDATE users SET display_name = COALESCE(?, display_name), bio = COALESCE(?, bio), website = COALESCE(?, website), location = ?, is_private = COALESCE(?, is_private), username = COALESCE(?, username), gender = COALESCE(?, gender), pronouns = COALESCE(?, pronouns) WHERE id = ?',
+      body.display_name ?? null,
+      body.bio ?? null,
+      body.website ?? null,
+      body.location === undefined ? (user.location ?? null) : String(body.location ?? '').trim().slice(0, 120) || null,
+      body.is_private === undefined ? null : body.is_private ? 1 : 0,
+      nextUsername ?? null,
+      body.gender === undefined ? null : String(body.gender ?? '').trim().slice(0, 32) || null,
+      body.pronouns === undefined ? null : String(body.pronouns ?? '').trim().slice(0, 32) || null,
+      user.id
+    );
+  } catch (error) {
+    // Two saves at the same moment can still reach the unique index.
+    if (/UNIQUE/i.test(String(error?.message ?? ''))) {
+      return usernameTakenResponse(env, nextUsername ?? String(user.username ?? ''));
+    }
+    throw error;
+  }
   const profile = await profilePayload(request, env, user.id, user.id);
   const fresh = await one(env, 'SELECT email, location FROM users WHERE id = ?', user.id);
   return json({ user: { ...profile, email: fresh?.email ?? null, location: fresh?.location ?? null } });

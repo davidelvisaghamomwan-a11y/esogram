@@ -1120,8 +1120,18 @@ route checks it before the insert.
 When a name is taken, `suggestions` holds up to 3 free handles built from it
 (for example `tester217`, `tester.41`, `tester_26`). `POST /api/auth/register`
 with a taken name answers `409 { error: { code: "username_taken" }, suggestions }`.
-A username cannot be changed after sign-up, so this is the only place the rule
-needs to hold.
+
+### Edit profile
+
+| Method | Path | Body |
+| --- | --- | --- |
+| PATCH | `/api/me` | `display_name`, `bio`, `website`, `location`, `gender`, `pronouns`, `username` |
+
+Every field is optional, and a field that is left out keeps its value. The
+route answers the fresh profile. A `username` that another account holds, in
+any letter case, answers `409 username_taken` with free names, and the handle
+stays as it was. The photo goes to `POST /api/me/avatar` and is served from
+`/media/avatar/...`.
 
 ## Calls
 

@@ -61,7 +61,7 @@ export type ProfileState = {
   /** PUT /users/me/avatar — photo chosen in the picker. */
   updateAvatar: (uri: string) => void;
   replaceMe: (username: string) => void;
-  setAuthenticatedProfile: (profile: { id: string; username: string; displayName: string; avatar: string; bio: string; website: string | null; isVerified?: boolean }) => void;
+  setAuthenticatedProfile: (profile: { id: string; username: string; displayName: string; avatar: string; bio: string; website: string | null; gender?: string | null; pronouns?: string | null; isVerified?: boolean }) => void;
   /** PUT /users/me { username }: moves every row that carries the handle. */
   renameMe: (nextUsername: string) => boolean;
   toggleFollow: (username: string) => void;
@@ -227,11 +227,10 @@ export const useProfileStore = create<ProfileState>()(
           avatar: profile.avatar || local?.avatar || '',
           bio: profile.bio || '',
           website: profile.website ?? null,
-          // The Worker stores no pronouns, gender, links or private flag, so a
-          // refresh keeps the values already on the device instead of
-          // blanking them.
-          pronouns: local?.pronouns ?? '',
-          gender: local?.gender ?? '',
+          // Gender and pronouns come from the Worker. An older account that
+          // never saved them keeps the values already on the device.
+          pronouns: profile.pronouns ?? local?.pronouns ?? '',
+          gender: profile.gender ?? local?.gender ?? '',
           isPrivate: local?.isPrivate ?? false,
           isVerified: Boolean(profile.isVerified),
           links: local?.links ?? [],

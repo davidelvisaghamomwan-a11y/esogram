@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS users (
   phone_verified INTEGER NOT NULL DEFAULT 0,
   email_verified INTEGER NOT NULL DEFAULT 0,
   birthday TEXT,
+  -- From Edit profile, so a second phone shows the same details.
+  gender TEXT,
+  pronouns TEXT,
   -- Self-service lifecycle. A account with either timestamp is hidden.
   deactivated_at TEXT,
   deletion_requested_at TEXT,

@@ -43,7 +43,7 @@ import {
 } from '@/lib/mockAccount';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountStore } from '@/store/accountStore';
-import { updateMyProfile } from '@/lib/api';
+import { ApiError, checkUsernameAvailability, updateMyProfile } from '@/lib/api';
 import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
@@ -234,6 +234,7 @@ export default function EditProfileScreen() {
     // Other devices and the next launch read the Worker row, so the photo and
     // the text are saved there first. The store changes only when both succeed.
     let nextAvatar = avatar;
+    let photoFailed = false;
     try {
       if (avatarAsset) {
         const picked: PickedMedia = {
@@ -246,28 +247,41 @@ export default function EditProfileScreen() {
           fileSize: avatarAsset.fileSize ?? null,
           durationMs: null,
         };
-        nextAvatar = (await uploadAvatar(picked)).url;
+        // A photo that will not upload must not throw away the text.
+        try {
+          nextAvatar = (await uploadAvatar(picked)).url;
+        } catch {
+          photoFailed = true;
+        }
       }
+      // Every field here is saved on the Worker, so another phone and the
+      // next launch read the same profile.
       await updateMyProfile({
         displayName: displayName.trim() || normalizedHandle,
         bio,
+        username: handleChanged ? normalizedHandle : undefined,
+        gender,
+        pronouns,
       });
-    } catch {
+    } catch (error) {
       setSaving(false);
+      if (error instanceof ApiError && error.code === 'username_taken') {
+        const check = await checkUsernameAvailability(normalizedHandle).catch(() => null);
+        const free = check?.suggestions ?? [];
+        Alert.alert(
+          'Username taken',
+          free.length ? `Try ${free.map((name) => `@${name}`).join(', ')}.` : 'Choose another username.'
+        );
+        return;
+      }
       show('Could not save your profile. Check your connection and try again.');
       return;
     }
     setAvatar(nextAvatar);
     setAvatarAsset(null);
 
-    if (handleChanged) {
-      const renamed = renameMe(normalizedHandle);
-      if (!renamed) {
-        setSaving(false);
-        Alert.alert('Username taken', 'Choose another username.');
-        return;
-      }
-    }
+    // The Worker accepted the new handle, so the device rows follow it.
+    if (handleChanged) renameMe(normalizedHandle);
     updateUser({
       displayName: displayName.trim() || normalizedHandle,
       bio,
@@ -295,7 +309,7 @@ export default function EditProfileScreen() {
       }
     });
     savedRef.current = true;
-    show('Profile Updated');
+    show(photoFailed ? 'Profile saved, but the photo did not upload. Try the photo again.' : 'Profile Updated');
     setTimeout(() => goBack(`/profile/${normalizedHandle}`), 600);
   };
 

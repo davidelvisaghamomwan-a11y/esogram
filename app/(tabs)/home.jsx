@@ -268,6 +268,8 @@ const Home = () => {
             avatar: typeof user.avatar === 'string' ? user.avatar : '',
             bio: user.bio,
             website: user.website,
+            gender: user.gender ?? null,
+            pronouns: user.pronouns ?? null,
             // Staff accounts arrive verified, so their tick shows at once.
             isVerified: Boolean(user.isVerified),
           });

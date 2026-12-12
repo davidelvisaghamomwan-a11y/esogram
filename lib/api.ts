@@ -552,6 +552,9 @@ export type UserProfile = FeedUser & {
   isFollowing: boolean;
   isMe: boolean;
   email?: string | null;
+  /** Chosen in Edit profile; null when the account never set one. */
+  gender?: string | null;
+  pronouns?: string | null;
   /** Blue tick. The Worker sets it for the administrator and for moderators. */
   isVerified?: boolean;
 };
@@ -577,6 +580,8 @@ type UserRow = {
   is_verified?: number | boolean | null;
   email?: string | null;
   location?: string | null;
+  gender?: string | null;
+  pronouns?: string | null;
 };
 
 type PostTileRow = {
@@ -614,6 +619,8 @@ function mapProfile(row: UserRow): UserProfile {
     isVerified: Boolean(row.is_verified),
     email: row.email ?? null,
     location: row.location ?? null,
+    gender: row.gender ?? null,
+    pronouns: row.pronouns ?? null,
   };
 }
 
@@ -768,6 +775,10 @@ export type ProfileChanges = {
   bio?: string;
   website?: string;
   location?: string;
+  /** A new handle. The Worker checks that no other account holds it. */
+  username?: string;
+  gender?: string;
+  pronouns?: string;
 };
 
 /** Saves the signed-in user's name, bio, website and optional declared location (PATCH /api/me). */
@@ -787,6 +798,9 @@ export async function updateMyProfile(changes: ProfileChanges): Promise<UserProf
       bio: changes.bio,
       website: changes.website,
       location: changes.location,
+      username: changes.username,
+      gender: changes.gender,
+      pronouns: changes.pronouns,
     }),
   });
   return mapProfile(data.user);
