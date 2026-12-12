@@ -30,7 +30,8 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
-import { fetchThreadMessages, fetchThreads, postThreadMessage } from '@/lib/dmApi';
+import { fetchThreadMessages, fetchThreads, postThreadMessage, postThreadMedia, postThreadVoice } from '@/lib/dmApi';
+import { uploadMessageFile } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
@@ -279,9 +280,10 @@ export const useDmStore = create<DmState>()((set, get) => ({
         id: row.id,
         threadId,
         senderId: row.username,
-        kind: row.media_url ? 'photo' : 'text',
+        kind: (row.kind as DmMessageKind | undefined) ?? (row.media_url ? 'photo' : 'text'),
         text: row.body ?? undefined,
         media: row.media_url ?? undefined,
+        durationMs: row.duration_ms ? Number(row.duration_ms) : undefined,
         reactions: {},
         status: 'sent',
         createdAt: row.created_at,
@@ -326,44 +328,48 @@ export const useDmStore = create<DmState>()((set, get) => ({
       drafts: { ...state.drafts, [threadId]: '' },
     }));
 
-    // The socket ack replaces these timers when a server is configured.
-    const timer = (ms: number, status: DmMessage['status']) =>
-      setTimeout(() => {
-        set((state) => ({
-          messages: {
-            ...state.messages,
-            [threadId]: (state.messages[threadId] ?? []).map((item) =>
-              item.id === id && item.status !== 'failed' ? { ...item, status } : item
-            ),
-          },
-        }));
-      }, ms);
-    const settle = (status: DmMessage['status']) =>
+    const settle = (status: DmMessage['status'], patch: Partial<DmMessage> = {}) =>
       set((state) => ({
         messages: {
           ...state.messages,
           [threadId]: (state.messages[threadId] ?? []).map((item) =>
-            item.id === id ? { ...item, status } : item
+            item.id === id ? { ...item, ...patch, status } : item
           ),
         },
       }));
 
-    // Text goes to the Worker. A rejected message says so and stays on the
-    // device, so the screen can offer Retry. Without a Worker the device is the
-    // only copy, so the message counts as sent.
-    if (message.text) {
-      if (isApiConfigured) {
-        void postThreadMessage(threadId, message.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+    // Every user-authored text/photo/video/voice message is committed to D1.
+    // Local file bytes are uploaded to the private message/ R2 namespace first.
+    if (!isApiConfigured) {
+      settle('failed');
+    } else if (message.text) {
+      void postThreadMessage(threadId, message.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+    } else if (message.media && ['photo', 'video', 'voice'].includes(message.kind)) {
+      const uri = message.media;
+      const isLocal = uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('blob:');
+      if (!isLocal) {
+        settle('failed');
       } else {
-        settle('sent');
+        const voice = message.kind === 'voice';
+        const extension = voice ? 'm4a' : message.kind === 'video' ? 'mp4' : 'jpg';
+        const mime = voice ? 'audio/mp4' : message.kind === 'video' ? 'video/mp4' : 'image/jpeg';
+        const fileName = `dm-${id}.${extension}`;
+        void uploadMessageFile(uri, fileName, mime)
+          .then(async (uploaded) => {
+            const saved = voice
+              ? await postThreadVoice(threadId, uploaded.key, message.durationMs ?? 0)
+              : await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs);
+            if (!saved) {
+              settle('failed');
+              return;
+            }
+            settle('sent', { id: saved.id, media: saved.media_url ?? uploaded.url, createdAt: saved.created_at });
+          })
+          .catch(() => settle('failed'));
       }
     } else {
-      timer(400, 'sent');
-      timer(1000, 'delivered');
-    }
-    if (!HAS_SOCKET && thread.kind === 'direct') {
-      // Demo only: the other person "reads" the message a moment later.
-      timer(2800, 'seen');
+      // Non-file cards (GIFs, stickers, shared posts) are not media uploads.
+      settle('sent');
     }
     return id;
   },
@@ -458,14 +464,37 @@ export const useDmStore = create<DmState>()((set, get) => ({
           ),
         },
       }));
-    // A retry sends the same text again; the answer decides the bubble state.
     if (target.text) {
       void postThreadMessage(threadId, target.text).then((ok) => settle(ok ? 'sent' : 'failed'));
       return;
     }
-    const timer = (ms: number, status: DmMessage['status']) => setTimeout(() => settle(status), ms);
-    timer(400, 'sent');
-    timer(1000, 'delivered');
+    if (target.media && ['photo', 'video', 'voice'].includes(target.kind)) {
+      const uri = target.media;
+      const isLocal = uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('blob:');
+      if (!isLocal) { settle('failed'); return; }
+      const voice = target.kind === 'voice';
+      const extension = voice ? 'm4a' : target.kind === 'video' ? 'mp4' : 'jpg';
+      const mime = voice ? 'audio/mp4' : target.kind === 'video' ? 'video/mp4' : 'image/jpeg';
+      void uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime)
+        .then(async (uploaded) => {
+          const saved = voice
+            ? await postThreadVoice(threadId, uploaded.key, target.durationMs ?? 0)
+            : await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs);
+          if (!saved) { settle('failed'); return; }
+          settle('sent');
+          set((state) => ({
+            messages: {
+              ...state.messages,
+              [threadId]: (state.messages[threadId] ?? []).map((item) =>
+                item.id === messageId ? { ...item, id: saved.id, media: saved.media_url ?? uploaded.url, createdAt: saved.created_at } : item
+              ),
+            },
+          }));
+        })
+        .catch(() => settle('failed'));
+      return;
+    }
+    settle('failed');
   },
 
   markRead: (threadId) =>
