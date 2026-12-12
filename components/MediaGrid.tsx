@@ -14,7 +14,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useEffect, useState } from 'react';
-import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatDuration, withinLimit, type PickerAsset } from '@/lib/mediaPickerData';
 import { PICKER_LAYOUT, type PickerTokens } from '@/lib/mediaPickerTheme';
 
@@ -31,6 +31,10 @@ type Props = {
   onLongPress?: (asset: PickerAsset) => void;
   onTooLong: (asset: PickerAsset) => void;
   onEmptyAction?: () => void;
+  /** Called near the bottom, so the caller can fetch the next page. */
+  onEndReached?: () => void;
+  /** True while the next page of the library loads. */
+  loadingMore?: boolean;
   /** Shown under the last row (e.g. "Total: 45s / 90s"). */
   footer?: React.ReactNode;
   header?: React.ReactNode;
@@ -48,6 +52,8 @@ function MediaGrid({
   onLongPress,
   onTooLong,
   onEmptyAction,
+  onEndReached,
+  loadingMore,
   footer,
   header,
 }: Props) {
@@ -65,7 +71,20 @@ function MediaGrid({
       showsVerticalScrollIndicator={false}
       contentContainerStyle={styles.content}
       ListHeaderComponent={header ? <>{header}</> : null}
-      ListFooterComponent={footer ? <>{footer}</> : null}
+      ListFooterComponent={
+        footer || loadingMore ? (
+          <>
+            {footer}
+            {loadingMore ? (
+              <View style={styles.more}>
+                <ActivityIndicator color={tokens.muted} />
+              </View>
+            ) : null}
+          </>
+        ) : null
+      }
+      onEndReached={onEndReached}
+      onEndReachedThreshold={0.6}
       ListEmptyComponent={
         <View style={styles.empty}>
           <Ionicons name="images-outline" size={40} color={tokens.muted} />
@@ -218,6 +237,7 @@ const styles = StyleSheet.create({
   },
   orderText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   hollowCheck: { position: 'absolute', top: 2, right: 2 },
+  more: { paddingVertical: 16, alignItems: 'center' },
   empty: { paddingVertical: 36, alignItems: 'center', gap: 10 },
   emptyText: { fontSize: 13 },
   emptyButton: {
