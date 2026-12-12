@@ -42,12 +42,14 @@ export type FeedUser = {
   id: string;
   username: string;
   avatar: MediaSource;
+  isVerified?: boolean;
 };
 
 export type FeedComment = {
   id: string;
   userId: string;
   username: string;
+  isVerified?: boolean;
   text: string;
   createdAt: string;
 };
@@ -150,6 +152,7 @@ export type PostRow = {
   user_id: string;
   username: string;
   avatar_key: string | null;
+  is_verified?: number | boolean | null;
   image_key: string;
   image_url?: string | null;
   poster_key?: string | null;
@@ -191,6 +194,7 @@ type CommentRow = {
   id: string;
   user_id: string;
   username: string;
+  is_verified?: number | boolean | null;
   body: string;
   created_at: string;
 };
@@ -200,6 +204,7 @@ type StoryRow = {
   user_id: string;
   username: string;
   avatar_key: string | null;
+  is_verified?: number | boolean | null;
   created_at: string;
   expires_at: string;
   seen: number;
@@ -234,6 +239,7 @@ function mapComment(row: CommentRow): FeedComment {
     id: row.id,
     userId: row.user_id,
     username: row.username,
+    isVerified: Boolean(row.is_verified),
     text: row.body,
     createdAt: row.created_at,
   };
@@ -260,6 +266,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       id: row.user_id,
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
+      isVerified: Boolean(row.is_verified),
     },
     media: [{ id: `${row.id}-media-0`, type, url, thumbnail, width, height }],
     image: url,
@@ -282,6 +289,7 @@ function mapStory(row: StoryRow): FeedStory {
       id: row.user_id,
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
+      isVerified: Boolean(row.is_verified),
     },
     createdAt: row.created_at,
     expiresAt: row.expires_at,
