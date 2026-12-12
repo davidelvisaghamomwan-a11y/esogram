@@ -14,6 +14,7 @@ export type Comment = {
   parentId: string | null;
   username: string;
   text: string;
+  isVerified?: boolean;
   /** ISO time. */
   createdAt: string;
   /** Usernames that liked it. The signed-in user can be one of them. */
