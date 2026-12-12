@@ -413,7 +413,8 @@ const Home = () => {
   );
 
   const handleOpenStory = useCallback(
-    (story) => router.push(`/story?user=${encodeURIComponent(story.author.username)}`),
+    // The viewer route takes the name as a path segment, not a query.
+    (story) => router.push(`/story/${encodeURIComponent(story.author.username)}`),
     [router]
   );
   const handleAddStory = useCallback(() => {

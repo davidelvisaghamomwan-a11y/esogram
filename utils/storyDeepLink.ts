@@ -29,7 +29,8 @@ export function storyViewerParam(
 ): string {
   const pick = (value: string | string[] | undefined) =>
     Array.isArray(value) ? value[0] : value;
-  return pick(params.id) || pick(params.storyId) || pick(params.username) || '';
+  // `user` is the older query name; /story?user=NAME still lands in the viewer.
+  return pick(params.id) || pick(params.storyId) || pick(params.username) || pick(params.user) || '';
 }
 
 /** `esogram://story/camera`, for the notification and the profile "". */

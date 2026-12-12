@@ -54,14 +54,15 @@ export function routeForNotification(notification: AppNotification): string {
         : '/notifications';
 
     case 'mention_story':
-      return `/story?user=${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
+      // The viewer takes the name as a path segment.
+      return `/story/${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
 
     case 'story_like':
       // "Alex liked your story" opens the Likes tab of that story.
       if (notification.storyId) {
         return `/story/${encodeURIComponent(notification.storyId)}/likes`;
       }
-      return `/story?user=${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
+      return `/story/${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
 
     case 'dm':
       return notification.threadId ? `/direct/t/${notification.threadId}` : '/direct/inbox';
