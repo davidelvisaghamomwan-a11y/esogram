@@ -65,3 +65,4 @@ screenshots/
 
 # Screenshots taken while checking the UI
 .checks/
+.expo-web.log

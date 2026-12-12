@@ -164,6 +164,7 @@ function storyFromRow(row: StoryFeedRow): Story {
     likes: Number(row.reaction_count ?? 0),
     replies: Number(row.answers_count ?? 0),
     viewers: [],
+    viewCount: Number(row.viewer_count ?? 0),
     highlightId: row.highlight_id ?? undefined,
     filter: row.filter_id ?? undefined,
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,

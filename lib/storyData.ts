@@ -101,6 +101,8 @@ export type Story = {
   likes: number;
   replies: number;
   viewers: StoryViewer[];
+  /** Server view count of your own story; the viewer rows load in the sheet. */
+  viewCount?: number;
   /** Set when the story belongs to a highlight. */
   highlightId?: string;
   /** Saved to the archive (Settings → Save to archive). */

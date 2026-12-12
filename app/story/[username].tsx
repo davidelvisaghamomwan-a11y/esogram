@@ -38,6 +38,8 @@ import { Avatar } from '@/components/Avatar';
 import { StoryMedia } from '@/components/story/StoryMedia';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
+import { StoryViewersSheet } from '@/components/story/StoryViewersSheet';
+import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
@@ -100,10 +102,47 @@ export default function StoryViewerScreen() {
     return null;
   }, [raw, storiesByUser]);
 
-  const owner = direct?.username ?? raw;
+  // A swipe left or right moves to another person's ring, so the owner is the
+  // one this screen opened with, or the one we swiped to.
+  const [viewing, setViewing] = useState<string | null>(null);
+  const owner = viewing ?? direct?.username ?? raw;
   const stories = storiesByUser[owner] ?? [];
   const isMine = owner === me;
   const user = owner === me ? users[me] : users[owner];
+  // Poppins Bold for the handle; the system bold is the fallback.
+  const brandFontReady = useBrandFont();
+
+  /*
+   * The ring order on Home: your own story first, then the people you follow,
+   * then everyone else with a live story. A swipe follows this order and wraps.
+   */
+  const ringOwners = useMemo(() => {
+    const live = (name: string) =>
+      (storiesByUser[name] ?? []).some(
+        (item) => Date.now() - new Date(item.createdAt).getTime() < 86_400_000
+      );
+    const names = Object.keys(storiesByUser).filter(live);
+    const followed = followingList ?? [];
+    return [
+      ...names.filter((name) => name === me),
+      ...names.filter((name) => name !== me && followed.includes(name)),
+      ...names.filter((name) => name !== me && !followed.includes(name)),
+    ];
+  }, [storiesByUser, me, followingList]);
+
+  /** Move to the next (1) or previous (-1) person's stories. False when alone. */
+  const switchOwner = (step: 1 | -1): boolean => {
+    if (ringOwners.length < 2) return false;
+    const at = ringOwners.indexOf(owner);
+    const nextAt = ((at < 0 ? 0 : at) + step + ringOwners.length) % ringOwners.length;
+    const name = ringOwners[nextAt];
+    if (!name || name === owner) return false;
+    const count = storiesByUser[name]?.length ?? 1;
+    setViewing(name);
+    // Swiping back lands on that person's latest story, as on Instagram.
+    setIndex(step === -1 ? Math.max(0, count - 1) : 0);
+    return true;
+  };
 
   const [index, setIndex] = useState(() => {
     if (!direct) return 0;
@@ -113,10 +152,13 @@ export default function StoryViewerScreen() {
   const [paused, setPaused] = useState(false);
   const [reply, setReply] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
+  const [viewersOpen, setViewersOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
 
   const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
+  // The rows load when the sheet opens; the count is already in the feed.
+  const viewCount = Math.max(story?.viewers.length ?? 0, story?.viewCount ?? 0);
   const fade = useRef(new Animated.Value(1)).current;
   const elapsed = useRef(0);
   const held = useRef(false);
@@ -154,11 +196,16 @@ export default function StoryViewerScreen() {
       setIndex((value) => value + 1);
       return;
     }
-    close();
+    // Past the last story: the next person's stories, then close.
+    if (!switchOwner(1)) close();
   };
 
   const previous = () => {
-    if (index > 0) setIndex((value) => value - 1);
+    if (index > 0) {
+      setIndex((value) => value - 1);
+      return;
+    }
+    switchOwner(-1);
   };
 
   // Reset the bar when the slide changes.
@@ -167,13 +214,21 @@ export default function StoryViewerScreen() {
     setProgress(0);
   }, [story?.id]);
 
-  // 5s photo/text, the video's duration, 3s boomerang. Pausing freezes the bar.
+  // A photo holds 5 s, a video 15 s at most (a longer clip moves on, as on
+  // Instagram), a boomerang 3 s. Pausing freezes the bar.
+  const barMs =
+    story?.kind === 'video'
+      ? Math.min(15_000, Math.max(1_000, story.durationMs || 15_000))
+      : story?.kind === 'boomerang'
+        ? 3_000
+        : 5_000;
+
   useEffect(() => {
     if (!story || paused) return;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
-      const value = Math.min(1, elapsed.current / Math.max(1000, story.durationMs));
+      const value = Math.min(1, elapsed.current / Math.max(1000, barMs));
       setProgress(value);
       if (value >= 1) {
         clearInterval(timer);
@@ -183,7 +238,7 @@ export default function StoryViewerScreen() {
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, story?.durationMs, paused, index]);
+  }, [story?.id, barMs, paused, index]);
 
   // Seen after one second: the ring loses its colour and the owner gets a row.
   useEffect(() => {
@@ -204,23 +259,37 @@ export default function StoryViewerScreen() {
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
+  // The gesture handlers are created once; the ref keeps the current people.
+  const switchRef = useRef(switchOwner);
+  switchRef.current = switchOwner;
+
   const swipe = useMemo(
     () =>
       PanResponder.create({
         onMoveShouldSetPanResponder: (_event, gesture) =>
-          Math.abs(gesture.dy) > 12 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+          Math.abs(gesture.dy) > 12 || Math.abs(gesture.dx) > 14,
         onPanResponderMove: (_event, gesture) => {
           if (gesture.dy > 0) {
             fade.setValue(Math.max(0.35, 1 - gesture.dy / 320));
           }
         },
         onPanResponderRelease: (_event, gesture) => {
+          // Swipe down: close with the slide away.
           if (gesture.dy > 110) {
             Animated.timing(fade, { toValue: 0, duration: 150, useNativeDriver: true }).start(close);
             return;
           }
           if (gesture.dy < -90 && linkSticker?.type === 'link') {
             Linking.openURL(linkSticker.url).catch(() => flash('Could not open the link'));
+          }
+          // Swipe left: the next person. Swipe right: the one before.
+          if (Math.abs(gesture.dx) > 70 && Math.abs(gesture.dx) > Math.abs(gesture.dy)) {
+            const step = gesture.dx < 0 ? 1 : -1;
+            Animated.timing(fade, { toValue: 0, duration: 110, useNativeDriver: true }).start(() => {
+              switchRef.current(step);
+              Animated.timing(fade, { toValue: 1, duration: 170, useNativeDriver: true }).start();
+            });
+            return;
           }
           Animated.spring(fade, { toValue: 1, useNativeDriver: true }).start();
         },
@@ -527,28 +596,29 @@ export default function StoryViewerScreen() {
             accessibilityRole="button"
             accessibilityLabel={`Open ${owner}'s profile`}
           >
-            <Avatar source={user?.avatar} name={owner} size={width < 380 ? 28 : 32} />
-            <Text style={styles.username}>{owner}</Text>
+            <Avatar source={user?.avatar} name={owner} size={36} />
+            <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>
+              @{owner}
+            </Text>
             <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified)} size={13} />
             <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
           </Pressable>
           <View style={styles.headerRight}>
             <Pressable
-              onPress={() => setPaused((value) => !value)}
-              hitSlop={8}
-              accessibilityLabel={paused ? 'Play story' : 'Pause story'}
-            >
-              <Ionicons name={paused ? 'play' : 'pause'} size={20} color={STORY.text} />
-            </Pressable>
-            <Pressable onPress={close} hitSlop={8} accessibilityLabel="Close story">
-              <Ionicons name="close" size={26} color={STORY.text} />
-            </Pressable>
-            <Pressable
               onPress={() => setMoreOpen(true)}
-              hitSlop={8}
+              style={styles.circleButton}
+              accessibilityRole="button"
               accessibilityLabel="More story options"
             >
-              <Ionicons name="ellipsis-horizontal" size={22} color={STORY.text} />
+              <Ionicons name="ellipsis-horizontal" size={20} color={STORY.text} />
+            </Pressable>
+            <Pressable
+              onPress={close}
+              style={styles.circleButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close story"
+            >
+              <Ionicons name="close" size={22} color={STORY.text} />
             </Pressable>
           </View>
         </View>
@@ -590,49 +660,19 @@ export default function StoryViewerScreen() {
         ]}
       >
         {isMine ? (
+          // Your own story: the eye, the count and the arrow up to the list.
           <View style={styles.ownRow}>
             <Pressable
-              onPress={() => go(`/story/${story.id}/viewers`)}
-              style={styles.ownStat}
+              onPress={() => setViewersOpen(true)}
+              style={styles.viewPill}
               accessibilityRole="button"
-              accessibilityLabel={`${story.viewers.length} viewers`}
+              accessibilityLabel={`${viewCount} views. Tap to see who watched`}
             >
-              <Ionicons name="eye" size={20} color={STORY.text} />
-              <Text style={styles.ownValue}>{story.viewers.length}</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => go(`/story/${story.id}/likes`)}
-              style={styles.ownStat}
-              accessibilityRole="button"
-              accessibilityLabel={`${story.likes} likes`}
-            >
-              <Ionicons name="heart" size={20} color={STORY.text} />
-              <Text style={styles.ownValue}>{story.likes}</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => go(`/story/${story.id}/replies`)}
-              style={styles.ownStat}
-              accessibilityRole="button"
-              accessibilityLabel={`${story.replies} replies`}
-            >
-              <Ionicons name="chatbubble" size={19} color={STORY.text} />
-              <Text style={styles.ownValue}>{story.replies}</Text>
-            </Pressable>
-            <View style={styles.spacer} />
-            <Pressable
-              onPress={() => {
-                setMoreOpen(false);
-                deleteStory(story.id);
-                flash('Story deleted');
-                close();
-              }}
-              hitSlop={8}
-              accessibilityLabel="Delete story"
-            >
-              <Ionicons name="trash-outline" size={21} color={STORY.text} />
-            </Pressable>
-            <Pressable onPress={() => setMoreOpen(true)} hitSlop={8} accessibilityLabel="Story options">
-              <Ionicons name="ellipsis-horizontal" size={21} color={STORY.text} />
+              <Ionicons name="eye" size={19} color={STORY.text} />
+              <Text style={styles.viewPillText}>{`${viewCount} ${
+                viewCount === 1 ? 'View' : 'Views'
+              }`}</Text>
+              <Ionicons name="chevron-up" size={18} color={STORY.text} />
             </Pressable>
           </View>
         ) : (
@@ -700,6 +740,22 @@ export default function StoryViewerScreen() {
           {isMine ? (
             <>
               <SheetRow
+                icon="heart-outline"
+                label={`Likes (${story.likes})`}
+                onPress={() => {
+                  setMoreOpen(false);
+                  go(`/story/${story.id}/likes`);
+                }}
+              />
+              <SheetRow
+                icon="chatbubble-outline"
+                label={`Replies (${story.replies})`}
+                onPress={() => {
+                  setMoreOpen(false);
+                  go(`/story/${story.id}/replies`);
+                }}
+              />
+              <SheetRow
                 icon="add-circle-outline"
                 label="Add to highlight"
                 onPress={() => {
@@ -714,6 +770,16 @@ export default function StoryViewerScreen() {
                   archiveStory(story.id);
                   setMoreOpen(false);
                   flash('Saved to archive');
+                }}
+              />
+              <SheetRow
+                icon="trash-outline"
+                label="Delete story"
+                onPress={() => {
+                  setMoreOpen(false);
+                  deleteStory(story.id);
+                  flash('Story deleted');
+                  close();
                 }}
               />
             </>
@@ -819,6 +885,12 @@ export default function StoryViewerScreen() {
         </View>
       </Modal>
 
+      {/* Who watched: the sheet slides up from the view pill. */}
+      <StoryViewersSheet
+        story={story}
+        visible={viewersOpen}
+        onClose={() => setViewersOpen(false)}
+      />
     </Animated.View>
   );
 }
@@ -886,13 +958,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   time: {
-    color: STORY.muted,
-    fontSize: 14,
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 12,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 10,
+  },
+  // Same 44 px circle as the top icons of the story editor.
+  circleButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tapRow: {
     ...StyleSheet.absoluteFillObject,
@@ -941,15 +1022,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 14,
   },
+  // The reply pill: black at 70 %, fully rounded, as the editor's pills are.
   replyBox: {
     flex: 1,
     height: 46,
-    borderRadius: 23,
-    borderWidth: 1,
-    borderColor: STORY.inputBorder,
+    borderRadius: 25,
     justifyContent: 'center',
-    paddingHorizontal: 16,
-    backgroundColor: 'rgba(0,0,0,0.25)',
+    paddingHorizontal: 18,
+    backgroundColor: 'rgba(0,0,0,0.7)',
   },
   replyInput: {
     color: STORY.text,
@@ -978,21 +1058,22 @@ const styles = StyleSheet.create({
   ownRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
     height: 44,
   },
-  ownStat: {
+  // Your own story: eye, the count and the arrow up to the viewers sheet.
+  viewPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 8,
+    height: 44,
+    borderRadius: 25,
+    paddingHorizontal: 18,
+    backgroundColor: 'rgba(0,0,0,0.7)',
   },
-  ownValue: {
+  viewPillText: {
     color: STORY.text,
     fontSize: 14,
-    fontWeight: '700',
-  },
-  spacer: {
-    flex: 1,
+    fontWeight: '600',
   },
   empty: {
     flex: 1,
