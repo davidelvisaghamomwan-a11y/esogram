@@ -218,7 +218,8 @@ export function CommentSheet({
           paddingBottom: bottomPad,
           // With the keys open the sheet may use the whole window, because the
           // padding already keeps the field above them.
-          maxHeight: keyboard > 0 ? '100%' : '56%',
+          height: keyboard > 0 ? '100%' : '56%',
+        maxHeight: keyboard > 0 ? '100%' : '56%',
         },
       ]}>
       <View style={styles.handleWrap}>
