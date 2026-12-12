@@ -1173,6 +1173,20 @@ One account per username, in any letter case. A unique index
 (`idx_users_username_ci` on `lower(username)`) backs the rule, and the register
 route checks it before the insert.
 
+### The rule
+
+- 6 to 30 characters.
+- `a-z`, `0-9`, `_` and `.` only. The Worker lower-cases and trims the input.
+- No dot at the start or the end, and no two dots in a row.
+- The same rule runs at registration, on the choose-username screen and in Edit
+  profile. `lib/username.ts` holds it for the app and `usernameProblem` for the
+  Worker.
+- The administrator and every platform moderator are exempt, so a short staff
+  handle still works.
+- `GET /api/me` answers `username_needs_change: true` when an older handle
+  breaks the rule. The app then sends the account to `/username/fix`, which
+  saves the new handle through `PATCH /api/me`.
+
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/auth/username-available?username=` | `{ username, available, suggestions }` |

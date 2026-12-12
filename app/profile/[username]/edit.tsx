@@ -48,6 +48,7 @@ import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { uploadAvatar, type PickedMedia } from '@/lib/uploads';
+import { USERNAME_TAKEN, normalizeUsername, usernameError } from '@/lib/username';
 import {
   Empty,
   ListRow,
@@ -60,7 +61,7 @@ import {
 } from '@/components/profile/ui';
 import { goBack } from '@/utils/navigation';
 
-const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
+
 const URL_PATTERN = /^https?:\/\/\S+\.\S+/i;
 
 const PRONOUNS = ['he/him', 'she/her', 'they/them', 'he/they', 'she/they', 'Prefer not to say'];
@@ -111,9 +112,9 @@ export default function EditProfileScreen() {
   const [saving, setSaving] = useState(false);
   const savedRef = useRef(false);
 
-  const normalizedHandle = handle.trim().toLowerCase();
+  const normalizedHandle = normalizeUsername(handle);
   const handleChanged = normalizedHandle !== account.username;
-  const handleValid = USERNAME_PATTERN.test(normalizedHandle);
+  const handleValid = !usernameError(normalizedHandle);
   const handleTaken = Boolean(users[normalizedHandle]) && normalizedHandle !== account.username;
   const handleOk = handleValid && !handleTaken;
   const bioLeft = BIO_LIMIT - bio.length;
@@ -215,7 +216,7 @@ export default function EditProfileScreen() {
   const save = async () => {
     if (!isMe || saving) return;
     if (!handleOk) {
-      Alert.alert('Check your username', handleTaken ? 'That username is taken.' : 'Use 3–30 letters, numbers, dots or underscores.');
+      Alert.alert('Check your username', handleTaken ? USERNAME_TAKEN : usernameError(normalizedHandle) ?? USERNAME_TAKEN);
       return;
     }
     if (bio.length > 150) return;
@@ -270,7 +271,7 @@ export default function EditProfileScreen() {
         const free = check?.suggestions ?? [];
         Alert.alert(
           'Username taken',
-          free.length ? `Try ${free.map((name) => `@${name}`).join(', ')}.` : 'Choose another username.'
+          free.length ? `${USERNAME_TAKEN}. Try ${free.map((name) => `@${name}`).join(', ')}.` : USERNAME_TAKEN
         );
         return;
       }

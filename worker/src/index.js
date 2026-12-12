@@ -1116,7 +1116,40 @@ async function musicTrackStream(request, env, params) {
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
+const USERNAME_MIN = 6;
+const USERNAME_MAX = 30;
+const USERNAME_PATTERN = /^[a-z0-9._]{6,30}$/;
+
+/**
+ * Why a handle breaks the rule, or null when it is fine.
+ * Length is checked first, so the message names the real problem.
+ */
+function usernameProblem(value) {
+  const name = String(value ?? '').trim().toLowerCase();
+  if (!name) return 'empty';
+  if (name.length < USERNAME_MIN) return 'short';
+  if (name.length > USERNAME_MAX) return 'long';
+  if (!/^[a-z0-9._]+$/.test(name)) return 'chars';
+  if (name.startsWith('.') || name.endsWith('.') || name.includes('..')) return 'dots';
+  return null;
+}
+
+const USERNAME_MESSAGES = {
+  empty: 'Choose a username',
+  short: 'Username must be at least 6 characters',
+  long: 'Username must be max 30 characters',
+  chars: 'Only letters, numbers, _ and . allowed',
+  dots: 'A username cannot start or end with a dot, or contain two dots',
+};
+
+function usernameError(problem) {
+  return USERNAME_MESSAGES[problem] ?? USERNAME_MESSAGES.chars;
+}
+
+/** The administrator and platform moderators keep their handle as it is. */
+async function usernameRuleApplies(env, email) {
+  return !(await isStaffAccount(env, email));
+}
 
 /** Lower-cased address, or null when the input is not a usable email. */
 function normaliseEmail(value) {
@@ -1175,6 +1208,9 @@ async function suggestUsernames(env, base, count = 3) {
     `${stem}${Math.floor(Math.random() * 900 + 100)}`,
     `${stem}.${Math.floor(Math.random() * 90 + 10)}`,
     `${stem}_${Math.floor(Math.random() * 90 + 10)}`,
+    // A short stem needs a longer tail to reach the 6-character minimum.
+    `${stem}${Math.floor(Math.random() * 900000 + 100000)}`,
+    `${stem}_${Math.floor(Math.random() * 9000 + 1000)}`,
     `${stem}${year}`,
     `the.${stem}`,
     `${stem}.official`,
@@ -1205,9 +1241,8 @@ function usernameTakenResponse(env, username) {
 async function usernameAvailability(request, env) {
   const url = new URL(request.url);
   const username = String(url.searchParams.get('username') ?? '').trim().toLowerCase();
-  if (!USERNAME_PATTERN.test(username)) {
-    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
-  }
+  const problem = usernameProblem(username);
+  if (problem) throw new HttpError(400, 'invalid_username', usernameError(problem));
   const existing = await one(env, 'SELECT id FROM users WHERE lower(username) = ? LIMIT 1', username);
   return json({
     username,
@@ -1222,8 +1257,10 @@ async function register(request, env) {
 
   const body = await request.json().catch(() => ({}));
   const username = String(body.username ?? '').trim().toLowerCase();
-  if (!USERNAME_PATTERN.test(username)) {
-    throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+  // Staff keep any handle they already chose; everyone else follows the rule.
+  const problem = usernameProblem(username);
+  if (problem && (await usernameRuleApplies(env, claims.email))) {
+    throw new HttpError(400, 'invalid_username', usernameError(problem));
   }
   const displayName = String(body.display_name ?? '').trim();
   if (!displayName || displayName.length > 80) {
@@ -1356,8 +1393,19 @@ async function linkAccount(request, env) {
 async function me(request, env) {
   const user = await requireProfileUser(request, env);
   const profile = await profilePayload(request, env, user.id, user.id);
+  // An account made before the rule changed must choose a new handle. Staff are
+  // left alone, so the administrator never loses a short name.
+  const problem = usernameProblem(user.username);
+  const staff = problem ? !(await usernameRuleApplies(env, user.email)) : false;
   // The email address is private: it is only attached to the viewer's own account.
-  return json({ user: { ...profile, email: user.email ?? null, location: user.location ?? null } });
+  return json({
+    user: {
+      ...profile,
+      email: user.email ?? null,
+      location: user.location ?? null,
+      username_needs_change: Boolean(problem) && !staff,
+    },
+  });
 }
 
 async function updateMe(request, env) {
@@ -1374,8 +1422,9 @@ async function updateMe(request, env) {
   let nextUsername;
   if (body.username !== undefined) {
     const wanted = String(body.username ?? '').trim().toLowerCase();
-    if (!USERNAME_PATTERN.test(wanted)) {
-      throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
+    const problem = usernameProblem(wanted);
+    if (problem && (await usernameRuleApplies(env, user.email))) {
+      throw new HttpError(400, 'invalid_username', usernameError(problem));
     }
     if (wanted !== String(user.username ?? '').toLowerCase()) {
       const taken = await one(

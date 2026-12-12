@@ -273,6 +273,9 @@ const Home = () => {
             // Staff accounts arrive verified, so their tick shows at once.
             isVerified: Boolean(user.isVerified),
           });
+          // An account made before the username rule changed must choose a new
+          // handle before it can use the app. Staff never get this flag.
+          if (user.usernameNeedsChange) router.replace('/username/fix');
           // Ask the Worker too: a moderator or the administrator is verified by
           // role, and this keeps the tick after a stored state says otherwise.
           if (user.isVerified) useVerifiedStore.getState().refreshStatus().catch(() => {});

@@ -27,8 +27,9 @@ import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
+// The rule lives in one place, so every username field agrees.
+import { USERNAME_AVAILABLE, USERNAME_TAKEN, normalizeUsername, usernameError } from '@/lib/username';
 
-const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const Createaccount = () => {
@@ -60,7 +61,7 @@ const Createaccount = () => {
     if (busy) return;
     setError('');
 
-    const handle = username.trim().toLowerCase();
+    const handle = normalizeUsername(username);
 
     // Offline preview: no Worker, so there is nothing to register against.
     if (!isApiConfigured) {
@@ -74,8 +75,9 @@ const Createaccount = () => {
       setError(t.login.notConfigured);
       return;
     }
-    if (!USERNAME_PATTERN.test(handle)) {
-      setError(t.createAccount.invalidUsername);
+    const problem = usernameError(handle);
+    if (problem) {
+      setError(problem);
       return;
     }
     const address = email.trim().toLowerCase();
@@ -135,18 +137,19 @@ const Createaccount = () => {
   };
 
   const checkUsername = async (value) => {
-    const handle = value.trim().toLowerCase();
+    const handle = normalizeUsername(value);
     setUsernameStatus('');
-    if (!USERNAME_PATTERN.test(handle) || !isApiConfigured) return;
+    // A name that breaks the rule is answered here, without a request.
+    if (usernameError(handle) || !isApiConfigured) return;
     setCheckingUsername(true);
     try {
       const check = await checkUsernameAvailability(handle);
       setUsernameStatus(
         check.available
-          ? 'Username is available'
+          ? USERNAME_AVAILABLE
           : check.suggestions.length
-            ? `That username is already taken. Try ${check.suggestions.map((name) => `@${name}`).join(', ')}.`
-            : 'That username is already taken'
+            ? `${USERNAME_TAKEN}. Try ${check.suggestions.map((name) => `@${name}`).join(', ')}.`
+            : USERNAME_TAKEN
       );
     } catch {
       setUsernameStatus('Could not check username. It will be checked when you register.');
@@ -234,7 +237,18 @@ const Createaccount = () => {
           autoCorrect={false}
           style={styles.field}
         />
-        {checkingUsername ? <Text style={styles.usernameStatus}>Checking username…</Text> : usernameStatus ? <Text style={styles.usernameStatus}>{usernameStatus}</Text> : null}
+        {checkingUsername ? (
+          <Text style={styles.usernameStatus}>Checking username…</Text>
+        ) : usernameStatus ? (
+          <Text
+            style={[
+              styles.usernameStatus,
+              usernameStatus === USERNAME_AVAILABLE ? styles.usernameOk : null,
+            ]}>
+            {usernameStatus === USERNAME_AVAILABLE ? '✓ ' : ''}
+            {usernameStatus}
+          </Text>
+        ) : null}
         <Text style={styles.fieldLabel}>Date of birth</Text>
         <DateOfBirthField
           value={dob}
@@ -390,6 +404,7 @@ const makeStyles = (theme) => ({
     fontFamily: 'Roboto_400Regular',
   },
   usernameStatus: { color: theme.textMuted, fontSize: 12, marginTop: 6 },
+  usernameOk: { color: '#2E7D32', fontWeight: '600' },
   fieldLabel: {
     color: theme.textMuted,
     fontSize: 12,

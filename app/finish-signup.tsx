@@ -39,8 +39,9 @@ import { saveAccountField } from '@/lib/settingsApi';
 import { dobProblem, isoFromParts, partsFromISO, type DobParts } from '@/lib/dob';
 import { DateOfBirthField } from '@/components/profile/DateOfBirthField';
 import { PrimaryButton, ScreenHeader, SectionLabel, useNotice, Notice } from '@/components/profile/ui';
+import { USERNAME_HELPER, USERNAME_TAKEN, normalizeUsername, usernameError } from '@/lib/username';
 
-const USERNAME_PATTERN = /^[a-z0-9._]{3,30}$/;
+
 
 export default function FinishSignupScreen() {
   const params = useLocalSearchParams<{ name?: string }>();
@@ -56,7 +57,7 @@ export default function FinishSignupScreen() {
   // Free handles offered when the typed one is taken.
   const [suggestions, setSuggestions] = useState<string[]>([]);
 
-  const handle = username.trim().toLowerCase();
+  const handle = normalizeUsername(username);
   const birthDate = isoFromParts(dob);
 
   const leave = async () => {
@@ -78,8 +79,9 @@ export default function FinishSignupScreen() {
       setError('Choose a username.');
       return;
     }
-    if (!USERNAME_PATTERN.test(handle)) {
-      setError('Use 3 to 30 letters, numbers, dots or underscores.');
+    const problem = usernameError(handle);
+    if (problem) {
+      setError(problem);
       return;
     }
     const dateError = dobProblem(birthDate);
@@ -97,7 +99,7 @@ export default function FinishSignupScreen() {
         }));
         if (!check.available) {
           setSuggestions(check.suggestions);
-          setError('That username is taken. Pick one of these, or type another.');
+          setError(USERNAME_TAKEN);
           return;
         }
         setSuggestions([]);
@@ -117,9 +119,9 @@ export default function FinishSignupScreen() {
       if (err instanceof ApiError && err.code === 'username_taken') {
         const check = await checkUsernameAvailability(handle).catch(() => null);
         setSuggestions(check?.suggestions ?? []);
-        setError('That username is taken. Pick one of these, or type another.');
+        setError(USERNAME_TAKEN);
       } else if (err instanceof ApiError && err.code === 'invalid_username') {
-        setError('Use 3 to 30 letters, numbers, dots or underscores.');
+        setError(usernameError(handle) ?? err.message);
       } else if (err instanceof ApiError && err.code === 'email_taken') {
         setError('This email already has an account. Go back and sign in with the password.');
       } else if (err instanceof ApiError && err.code === 'sign_in_required') {
@@ -176,12 +178,16 @@ export default function FinishSignupScreen() {
             accessibilityLabel="Username"
             style={[styles.inputInline, { color: theme.text }]}
           />
-          {handle.length > 0 && USERNAME_PATTERN.test(handle) ? (
+          {handle.length > 0 && !usernameError(handle) ? (
             <Ionicons name="checkmark-circle" size={20} color="#2E7D32" />
           ) : null}
         </View>
-        <Text style={[styles.helper, { color: theme.textMuted }]}>
-          Use 3 to 30 letters, numbers, dots or underscores.
+        <Text
+          style={[
+            styles.helper,
+            { color: handle.length > 0 && usernameError(handle) ? theme.danger : theme.textMuted },
+          ]}>
+          {handle.length > 0 && usernameError(handle) ? usernameError(handle) : USERNAME_HELPER}
         </Text>
 
         {/* One username per account: a taken name offers free ones instead. */}
