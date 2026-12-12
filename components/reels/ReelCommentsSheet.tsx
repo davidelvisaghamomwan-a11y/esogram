@@ -77,6 +77,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
         <View
           style={[styles.sheet, {
             paddingBottom: keyboard > 0 ? keyboard : Math.max(insets.bottom, 8),
+            height: keyboard > 0 ? '100%' : '56%',
             maxHeight: keyboard > 0 ? '100%' : '56%',
           }]}>
           <View style={styles.handle} />
