@@ -66,7 +66,7 @@ export function PostCommentsPreview({
             </Text>
             <VerifiedInline
               username={comment.username}
-              isVerified={Boolean(users[comment.username]?.isVerified)}
+              isVerified={Boolean(comment.isVerified || users[comment.username]?.isVerified)}
               size={12}
             />{' '}
             {comment.text}
