@@ -7601,9 +7601,12 @@ async function unmuteUser(request, env, params) {
 
 async function verifiedStatus(request, env) {
   const user = await requireUser(request, env);
-  // Staff are verified by role, not by a review or a payment. The app turns the
-  // tick on when this route answers "approved", so this is their badge wire.
-  if (Number(user.is_verified ?? 0) === 1) {
+  // Staff receive verification automatically by role. Do not infer staff from
+  // users.is_verified: ordinary members can earn the same flag after approval.
+  if (await isStaffAccount(env, user.email)) {
+    if (Number(user.is_verified ?? 0) !== 1) {
+      await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', user.id);
+    }
     return json({
       status: 'approved',
       staff: true,
@@ -7619,8 +7622,14 @@ async function verifiedStatus(request, env) {
     user.id
   );
   const subscription = await one(env, 'SELECT * FROM verified_subscriptions WHERE user_id = ?', user.id);
+  // Ordinary accounts earn the tick only after moderator approval AND an
+  // active verification subscription. This is the single server-side truth
+  // used by profiles, feed posts, comments, stories and other public surfaces.
+  const isVerified = latest?.status === 'approved' && subscription?.status === 'active';
+  await run(env, 'UPDATE users SET is_verified = ? WHERE id = ?', isVerified ? 1 : 0, user.id);
   return json({
     status: latest?.status ?? 'none',
+    is_verified: isVerified,
     request: latest
       ? {
           id: latest.id,
