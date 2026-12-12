@@ -3392,9 +3392,12 @@ async function upload(request, env) {
   // HEIC arrives only when the device could not convert it to WebP.
   const isImage = /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type);
   const isVideo = /^video\/(mp4|quicktime|webm)$/.test(type);
-  if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_type', 'Images and videos only');
+  const isAudio = kind === 'message' && /^audio\/(mpeg|mp4|m4a|aac|wav|ogg|webm|3gpp)$/.test(type);
+  if (!isImage && !isVideo && !isAudio) {
+    throw new HttpError(415, 'unsupported_type', 'Supported message attachments are images, videos and audio recordings');
+  }
   const bytes = await file.arrayBuffer();
-  const max = isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = isVideo ? 60 * 1024 * 1024 : isAudio ? 20 * 1024 * 1024 : 8 * 1024 * 1024;
   if (bytes.byteLength > max) throw new HttpError(413, 'too_large', 'File is too big');
 
   const ext = (type.split('/')[1] ?? 'bin').replace('jpeg', 'jpg').replace('quicktime', 'mov');
@@ -9030,7 +9033,7 @@ async function sendVoiceMessage(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
   if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload the recording first');
-  if (!mediaKey.startsWith(`message/${user.id}/`)) {
+  if (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey))) {
     throw new HttpError(400, 'invalid_media', 'Voice notes must be uploaded by the sender');
   }
   const duration = Math.max(0, Math.round(Number(body.duration ?? body.duration_ms ?? 0)));
