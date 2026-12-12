@@ -633,10 +633,12 @@ export const useDmStore = create<DmState>()((set, get) => ({
   ensureThreadWith: (username) => {
     const handle = me();
     if (!username || username === handle) return null;
-    const profile = useProfileStore.getState();
-    if (!profile.users[username] || profile.blocked.includes(username)) return null;
+    // A chat that already exists always opens, even before the other person's
+    // profile is cached on this device (a gift receipt opens it this way).
     const existing = findDirect(get().threads, handle, username);
     if (existing) return existing.id;
+    const profile = useProfileStore.getState();
+    if (!profile.users[username] || profile.blocked.includes(username)) return null;
     const id = `dm-${username}-${Date.now()}`;
     const thread: DmThread = {
       id,
