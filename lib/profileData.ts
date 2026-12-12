@@ -39,6 +39,7 @@ export type PostComment = {
   username: string;
   text: string;
   createdAt: string;
+  isVerified?: boolean;
 };
 
 export type PostAudience = 'everyone' | 'close_friends';
