@@ -8,6 +8,7 @@ import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 
 type Props = {
   username: string;
+  isVerified?: boolean;
   caption: string;
   tags: string[];
   moreLabel?: string;
@@ -24,6 +25,7 @@ type Props = {
  */
 export function PostCaption({
   username,
+  isVerified = false,
   caption,
   tags,
   moreLabel = 'more',
@@ -32,7 +34,7 @@ export function PostCaption({
   const theme = useTheme();
   const router = useRouter();
   const users = useProfileStore((state) => state.users);
-  const authorVerified = Boolean(users[username]?.isVerified);
+  const authorVerified = Boolean(isVerified || users[username]?.isVerified);
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
 
