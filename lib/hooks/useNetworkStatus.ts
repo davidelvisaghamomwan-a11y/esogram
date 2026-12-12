@@ -1,33 +1,38 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 import NetInfo, { type NetInfoState } from '@react-native-community/netinfo';
 
-/**
- * Starts with an initial reachability check, then follows live connectivity
- * changes. Unknown reachability is not treated as offline until NetInfo says
- * the device is disconnected or the internet is unreachable.
- */
-export function useNetworkStatus() {
-  const [offline, setOffline] = useState(false);
-  const [checked, setChecked] = useState(false);
+type NetworkSnapshot = { offline: boolean; checked: boolean };
+const listeners = new Set<() => void>();
+let snapshot: NetworkSnapshot = { offline: false, checked: false };
+let started = false;
 
-  useEffect(() => {
-    let active = true;
-    const apply = (state: NetInfoState) => {
-      if (!active) return;
-      setOffline(state.isConnected === false || state.isInternetReachable === false);
-      setChecked(true);
-    };
+function publish(state: NetInfoState) {
+  snapshot = {
+    offline: state.isConnected === false || state.isInternetReachable === false,
+    checked: true,
+  };
+  listeners.forEach((listener) => listener());
+}
 
-    NetInfo.fetch().then(apply).catch(() => {
-      if (active) setChecked(true);
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  if (!started) {
+    started = true;
+    // Initial status check plus one shared live listener for the whole app.
+    NetInfo.fetch().then(publish).catch(() => {
+      snapshot = { ...snapshot, checked: true };
+      listeners.forEach((notify) => notify());
     });
-    const unsubscribe = NetInfo.addEventListener(apply);
+    NetInfo.addEventListener(publish);
+  }
+  return () => listeners.delete(listener);
+}
 
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
+function getSnapshot() {
+  return snapshot;
+}
 
-  return { offline, checked };
+/** One shared NetInfo listener keeps feed and Reels status in sync. */
+export function useNetworkStatus() {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
