@@ -78,6 +78,7 @@ export function CommentsSheet({
               backgroundColor: theme.background,
               borderColor: theme.border,
               paddingBottom: bottomPad,
+              height: keyboard > 0 ? '100%' : '56%',
               maxHeight: keyboard > 0 ? '100%' : '56%',
             },
           ]}>
