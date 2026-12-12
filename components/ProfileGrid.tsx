@@ -49,12 +49,15 @@ function compact(value: number): string {
 export function ProfileGrid({
   items,
   emptyText,
+  emptyIcon = 'images-outline',
   loading = false,
   onPressPost,
   onPressReel,
 }: {
   items: GridItem[];
   emptyText: string;
+  /** Icon under the empty text: the grid, a Reels camera or a tag. */
+  emptyIcon?: keyof typeof Ionicons.glyphMap;
   /** True while the next 15-tile page is on its way. */
   loading?: boolean;
   onPressPost: (postId: string) => void;
@@ -72,7 +75,7 @@ export function ProfileGrid({
   if (items.length === 0) {
     return (
       <View style={[styles.empty, { maxWidth: MAX_WIDTH, alignSelf: 'center' }]}>
-        <Ionicons name="images-outline" size={38} color={theme.textMuted} />
+        <Ionicons name={emptyIcon} size={38} color={theme.textMuted} />
         <Text style={[styles.emptyText, { color: theme.textMuted }]}>{emptyText}</Text>
       </View>
     );
