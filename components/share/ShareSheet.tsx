@@ -42,7 +42,6 @@ type Props = {
   onCopyLink?: () => void;
   /** Extra action, for example WhatsApp. */
   onWhatsApp?: () => void;
-  subject?: string;
 };
 
 const C = {
@@ -65,7 +64,6 @@ export function ShareSheet({
   onShare,
   onCopyLink,
   onWhatsApp,
-  subject = 'Send',
 }: Props) {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState('');
@@ -193,9 +191,6 @@ export function ShareSheet({
           {onCopyLink ? <Action label="Copy link" icon="link-outline" onPress={onCopyLink} /> : null}
         </View>
 
-        <Text style={styles.footnote} numberOfLines={1}>
-          {subject}
-        </Text>
       </View>
     </Modal>
   );
@@ -233,7 +228,7 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
     paddingTop: 8,
-    maxHeight: '82%',
+    maxHeight: '66%',
   },
   handle: {
     alignSelf: 'center',
@@ -307,5 +302,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   actionLabel: { color: C.text, fontSize: 12, fontWeight: '600' },
-  footnote: { color: C.muted, fontSize: 11, textAlign: 'center', paddingTop: 8 },
 });
