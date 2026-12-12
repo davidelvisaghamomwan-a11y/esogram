@@ -759,8 +759,11 @@ async function hydrate() {
   }
 }
 
+// Consumers applying authenticated server data must wait for the saved
+// snapshot, or a slow storage read can overwrite the fresh profile.
+export const profileStoreReady = canPersist ? hydrate() : Promise.resolve();
+
 if (canPersist) {
-  void hydrate();
   useProfileStore.subscribe((state) => {
     if (!hydrated) return;
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(state))).catch(() => {});

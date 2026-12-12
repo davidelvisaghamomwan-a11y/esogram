@@ -4,6 +4,7 @@ import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
+import { POST_AUTHOR_FONT_SIZE } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
 import { usePrivateStore } from '@/store/privateStore';
@@ -137,6 +138,7 @@ const styles = StyleSheet.create({
   },
   authorText: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 10,
     marginRight: 4,
   },
@@ -144,10 +146,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
   },
   username: {
-    fontSize: 14,
+    fontSize: POST_AUTHOR_FONT_SIZE,
     fontWeight: '700',
     flexShrink: 1,
   },

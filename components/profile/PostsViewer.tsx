@@ -1,7 +1,7 @@
 /**
  * Posts viewer — what a tap on a profile grid tile opens.
  *
- * One post per page. Each page is the same card the home feed draws, so a post
+ * Scroll vertically through the same cards the home feed draws. A post
  * with several photos or videos swipes sideways exactly as it does at home,
  * and the three-dot menu on the card carries Edit, Archive and Delete for your
  * own post.
@@ -13,11 +13,10 @@ import { useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
+  type ViewToken,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
@@ -31,29 +30,23 @@ type Props = {
   /** The post the tap came from. */
   startIndex: number;
   onClose: () => void;
+  onEndReached?: () => void;
 };
 
-export function PostsViewer({ posts, startIndex, onClose }: Props) {
+export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
-  const [index, setIndex] = useState(() =>
-    Math.max(0, Math.min(startIndex, Math.max(0, posts.length - 1)))
-  );
-  // A wide window keeps the card at phone width and centres it.
-  const cardWidth = Math.min(width, contentMax);
-
-  // A deleted post shortens the list; the page index must stay inside it.
-  useEffect(() => {
-    if (index > posts.length - 1) setIndex(Math.max(0, posts.length - 1));
-  }, [index, posts.length]);
-
-  const goTo = (next: number) => {
-    const safe = Math.max(0, Math.min(posts.length - 1, next));
-    setIndex(safe);
-    listRef.current?.scrollToOffset({ offset: safe * width, animated: true });
-  };
+  const initialIndex = Math.max(0, Math.min(startIndex, posts.length - 1));
+  const [visibleId, setVisibleId] = useState<string | null>(null);
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50 }).current;
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<FeedPost>[] }) => {
+    setVisibleId(viewableItems[0]?.item.id ?? null);
+  }).current;
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const attempts = useRef(0);
+  const didPosition = useRef(false);
+  useEffect(() => () => clearTimeout(retry.current), [posts.length]);
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -78,65 +71,37 @@ export function PostsViewer({ posts, startIndex, onClose }: Props) {
         <FlatList
           ref={listRef}
           data={posts}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
+          nestedScrollEnabled
+          style={styles.list}
+          contentContainerStyle={{ width: '100%', maxWidth: contentMax, alignSelf: 'center', paddingBottom: 24 }}
           keyExtractor={(item) => item.id}
-          initialScrollIndex={Math.min(startIndex, posts.length - 1)}
-          getItemLayout={(_, itemIndex) => ({
-            length: width,
-            offset: width * itemIndex,
-            index: itemIndex,
-          })}
-          onMomentumScrollEnd={(event) => {
-            const page = Math.round(event.nativeEvent.contentOffset.x / Math.max(1, width));
-            setIndex(Math.max(0, Math.min(posts.length - 1, page)));
+          onContentSizeChange={() => {
+            if (didPosition.current) return;
+            didPosition.current = true;
+            if (initialIndex > 0) {
+              listRef.current?.scrollToIndex({ index: initialIndex, animated: false });
+            }
           }}
-          renderItem={({ item, index: itemIndex }) => (
-            <ScrollView
-              style={{ width }}
-              contentContainerStyle={{ alignItems: 'center', paddingBottom: 24 }}
-              showsVerticalScrollIndicator={false}>
-              <View style={{ width: cardWidth }}>
-                <PostCard post={item} isVisible={itemIndex === index} />
-              </View>
-            </ScrollView>
-          )}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            // Cards have different heights. Let the list measure the rows
+            // around the target, then align the tapped post using its real offset.
+            if (attempts.current++ >= 4) return;
+            if (averageItemLength > 0) {
+              listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+            }
+            clearTimeout(retry.current);
+            retry.current = setTimeout(() => {
+              listRef.current?.scrollToIndex({ index, animated: false });
+            }, 100);
+          }}
+          onScrollBeginDrag={() => clearTimeout(retry.current)}
+          viewabilityConfig={viewabilityConfig}
+          onViewableItemsChanged={onViewableItemsChanged}
+          onEndReached={onEndReached}
+          onEndReachedThreshold={0.5}
+          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} />}
         />
       )}
-
-      {/* A small counter, so a long grid says where the swipe is. */}
-      {posts.length > 1 ? (
-        <View style={[styles.footer, { borderTopColor: theme.border }]} pointerEvents="box-none">
-          <Pressable
-            onPress={() => goTo(index - 1)}
-            disabled={index === 0}
-            style={styles.arrow}
-            accessibilityRole="button"
-            accessibilityLabel="Previous post">
-            <Ionicons
-              name="chevron-back"
-              size={22}
-              color={index === 0 ? theme.textMuted : theme.text}
-            />
-          </Pressable>
-          <Text style={[styles.counter, { color: theme.textMuted }]}>
-            {index + 1} / {posts.length}
-          </Text>
-          <Pressable
-            onPress={() => goTo(index + 1)}
-            disabled={index === posts.length - 1}
-            style={styles.arrow}
-            accessibilityRole="button"
-            accessibilityLabel="Next post">
-            <Ionicons
-              name="chevron-forward"
-              size={22}
-              color={index === posts.length - 1 ? theme.textMuted : theme.text}
-            />
-          </Pressable>
-        </View>
-      ) : null}
     </SafeAreaView>
   );
 }
@@ -153,13 +118,5 @@ const styles = StyleSheet.create({
   headerTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '700' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   emptyText: { fontSize: 14 },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-  },
-  arrow: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  counter: { fontSize: 13, fontWeight: '600' },
+  list: { flex: 1 },
 });

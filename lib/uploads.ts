@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { API_BASE_URL as API_BASE, isApiConfigured as isUploadApiConfigured } from './config';
 import { loadSession } from './session';
+import { apiRequest } from './api';
 
 export { isUploadApiConfigured };
 
@@ -347,16 +348,10 @@ export async function uploadAvatar(media: PickedMedia): Promise<UploadResult> {
     } as unknown as Blob);
   }
 
-  const token = await loadSession();
-  const response = await fetch(`${API_BASE}/api/me/avatar`, {
+  const data = await apiRequest<{ avatar_key: string; avatar_url?: string }>('/api/me/avatar', {
     method: 'POST',
     body: form,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
-  if (!response.ok) {
-    throw new Error(`avatar upload failed with ${response.status}`);
-  }
-  const data = (await response.json()) as { avatar_key: string; avatar_url?: string };
+  }, 60000);
   return {
     key: data.avatar_key,
     url: data.avatar_url ?? `${API_BASE}/media/${data.avatar_key.replace(/^\/+/, '')}`,

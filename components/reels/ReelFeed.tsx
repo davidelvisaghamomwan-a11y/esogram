@@ -41,6 +41,7 @@ import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
+import { showDeleteError } from '@/utils/deleteError';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
 import type { Reel } from '@/lib/reels';
@@ -84,6 +85,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const frameWidth = Math.min(width, Math.round((height * 9) / 16));
 
   const status = useReelsStore((state) => state.status);
+  const lastError = useReelsStore((state) => state.lastError);
   const currentIndex = useReelsStore((state) => state.currentIndex);
   const likedIds = useReelsStore((state) => state.likedIds);
   const savedIds = useReelsStore((state) => state.savedIds);
@@ -174,6 +176,12 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     if (reel) markViewed(reel.id);
   }, [currentIndex, list, markViewed]);
 
+  useEffect(() => {
+    if (list.length > 0 && currentIndex >= list.length) {
+      setCurrentIndex(list.length - 1);
+    }
+  }, [currentIndex, list.length, setCurrentIndex]);
+
   /*
    * The settled offset is the active reel. Full-height paging makes this exact,
    * and unlike `onViewableItemsChanged` it cannot report row 1 after a deep
@@ -211,6 +219,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     status === 'ready' &&
     Boolean(initialReelId) &&
     !reels.some((reel) => reel.id === initialReelId);
+  const emptyFollowing = status === 'ready' && mode === 'following' && list.length === 0 && reels.length > 0;
+  const showError = missing && Boolean(lastError);
 
   const isFollowing = useCallback(
     (reel: Reel | undefined) =>
@@ -253,7 +263,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: () => removeReel(reel.id),
+        onPress: () => { void removeReel(reel.id).then((deleted) => {
+          if (!deleted) showDeleteError('reel');
+        }); },
       },
     ]);
   };
@@ -310,7 +322,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     );
   }
 
-  if (missing || notFound) {
+  if (missing || notFound || emptyFollowing) {
     return (
       <View style={styles.root}>
         <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
@@ -327,20 +339,21 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         <View style={styles.empty}>
           <Ionicons name="film-outline" size={48} color="#D3D3D3" />
           <Text style={styles.emptyTitle}>
-            {notFound ? 'This reel is not available' : 'No reels yet'}
+            {showError ? 'Could not load reels' : notFound ? 'This reel is not available' : emptyFollowing ? 'No reels from accounts you follow' : 'No reels yet'}
           </Text>
           <Text style={styles.emptyBody}>
-            {notFound
+            {showError ? lastError : notFound
               ? 'The link may have expired, or the reel was removed.'
+              : emptyFollowing ? 'See reels from everyone instead.'
               : 'Record a reel and it will play here.'}
           </Text>
           <Pressable
-            onPress={() => (notFound ? go('/reels') : go('/create/reel'))}
+            onPress={() => (showError ? void load() : notFound ? go('/reels') : emptyFollowing ? setMode('forYou') : go('/create/reel'))}
             style={styles.emptyButton}
             accessibilityRole="button"
-            accessibilityLabel={notFound ? 'Open Reels' : 'Create a reel'}>
+            accessibilityLabel={showError ? 'Retry loading reels' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}>
             <Text style={styles.emptyButtonText}>
-              {notFound ? 'Open Reels' : 'Create a reel'}
+              {showError ? 'Try again' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}
             </Text>
           </Pressable>
         </View>

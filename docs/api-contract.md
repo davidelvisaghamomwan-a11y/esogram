@@ -102,7 +102,15 @@ upload_status`. All of it is NULL on rows made before the engine.
 | GET | `/api/users/:username/posts?limit=15&cursor=` | `{ posts: PostRow[], next_cursor }`; posts sorted `created_at DESC`, 15 per page by default, `next_cursor` is `null` on the last page. An older deployment answers with a plain `PostRow[]` and no cursor. |
 | POST | `/api/users/:id/follow` | body `{ following: boolean }` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c13392c6556f6693a007eb939d25782ceeb7a43faf30bbbf0f1c0b92ad1b9adb -->
+
+The first page of `GET /api/users/:username/posts` also returns `total`, the number of posts visible to the viewer before pagination. Older responses without a total are still supported.
+
 Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Followers and following lists (built — `lib/followApi.ts`, `components/follow/FollowListScreen.tsx`)
 
@@ -983,12 +991,40 @@ Story publishing accepts `save_to_archive` (default true, including existing row
 
 POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
 for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:94eb23e9aaba0389b8251ea03ebfff11370890287e33793a020a88d4e0910262 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:115078d97f1c54f4fdb4f99e8dd71ddb277e3d1ef4fda9af8585e5564e72dc08 -->
+
 startAt, title, artist, coverUrl), `background_color`, `audience`
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:e91c3a65c66d45b10a18dbd4e15a95ba23f9f72ac1a546541ce8d2102eb2415b -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9ff71ff7361c1da3aa2d9d16b9c368701e75652550dd9dd7de3d3b19a9f7db1d -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b8a7a22c2a71bb94776925275105c5189b510504e8509cd0c5a9a63764f7ba36 -->
+
 (EVERYONE/CLOSE_FRIENDS/HIDE), `stickers`, `text_layers`, `drawings`, `link_url`, `caption`. Drawing JSON is limited to 500,000 characters; larger drawings are rejected.
+
+Each text layer can also include `alignment` (`left`, `center`, or `right`) and `animated` (boolean). Older layers default to centered, still text; font, color, size, and background remain part of the layer.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Photo stories optionally accept `photo_scale` (0.5–4), a centered zoom multiplier returned in story responses. Omitted values preserve the default framing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -1419,7 +1455,13 @@ published: the Worker answers `503 moderation_unavailable`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/suggested?limit=&page=&reason=&category=` | `{ users, page, hasMore }`; people the viewer does not follow, is not blocked with and has not hidden |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:faa57c2f42e042fbdac3a9ef234467346b1266cbcabc19e6fbcb350bd0c768de -->
+
+| GET | `/api/suggested?limit=&page=&reason=&category=` | `{ users, page, hasMore }`; excludes the viewer, followed and requested accounts, blocked accounts, and dismissed accounts |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/suggested/feed?limit=8` | `{ users }` for the feed row |
 | POST | `/api/suggested/:username/dismiss` | hides one person |
 | POST | `/api/suggested/:username/undo-dismiss` | brings them back |

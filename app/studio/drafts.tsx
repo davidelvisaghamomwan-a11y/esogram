@@ -10,6 +10,7 @@ import { useRouter } from 'expo-router';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useAiStudioStore } from '@/store/aiStudioStore';
+import { showDeleteError } from '@/utils/deleteError';
 
 const LABEL: Record<string, string> = {
   CAPTION: 'Caption',
@@ -35,7 +36,7 @@ function DraftRow({ draftId, type, snippet, date, theme }: { draftId: string; ty
       onLongPress={() =>
         Alert.alert('Delete draft?', 'This cannot be undone.', [
           { text: 'Keep' },
-          { text: 'Delete', style: 'destructive', onPress: () => removeDraft(draftId) },
+          { text: 'Delete', style: 'destructive', onPress: () => { void removeDraft(draftId).then((ok) => { if (!ok) showDeleteError('draft'); }); } },
         ])
       }
       accessibilityRole="button"

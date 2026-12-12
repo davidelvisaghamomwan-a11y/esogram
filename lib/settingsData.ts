@@ -223,11 +223,11 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     rows: [
       {
         key: 'verified',
-        title: 'Meta Verified',
+        title: 'Esogram Verified',
         subtitle: 'Blue tick, account protection and support',
         icon: 'checkmark-circle-outline',
         path: '/settings/verified',
-        keywords: 'verified blue tick badge meta subscription paid',
+        keywords: 'verified blue tick badge esogram subscription paid',
       },
       {
         key: 'account-type',

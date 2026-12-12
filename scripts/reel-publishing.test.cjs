@@ -1,0 +1,58 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+
+const transpile = (path, mocks) => {
+  const output = ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function('require', 'module', 'exports', output)((id) => {
+    if (!(id in mocks)) throw new Error(`Unexpected import: ${id}`);
+    return mocks[id];
+  }, mod, mod.exports);
+  return mod.exports;
+};
+let calls = [];
+let failUpload = false;
+let generatedPoster = null;
+const picked = { uri: 'local-video', kind: 'video', fileName: 'video.mp4', mimeType: 'video/mp4', width: 720, height: 1280, fileSize: 1024, durationMs: 5000 };
+const mocks = {
+  '@/lib/api': { createPost: async (input) => { calls.push(['create', input]); return { row: { id: 'server-id' }, mocked: false }; } },
+  '@/lib/media': { DEFAULT_QUALITY: 'balanced', optimizeMedia: async (media) => { calls.push(['optimize', media.uri]); return { media, poster: generatedPoster, metadata: { kind: 'video' } }; } },
+  '@/lib/media/postPhoto': { preparePostMedia: async () => picked },
+  '@/lib/uploads': {
+    validateMedia: (media) => media.durationMs > 60000 ? 'tooLong' : null,
+    uploadMedia: async (media) => { calls.push(['upload', media.uri]); if (failUpload === true || failUpload === media.uri) throw new Error('network error'); return { key: `post/user/${media.fileName}`, url: `https://local.test/${media.fileName}`, mocked: false }; },
+  },
+};
+const { publishVideoReel } = transpile('lib/media/publishReel.ts', mocks);
+const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1280 }, cover: 'chosen-cover', caption: 'Hello #world', music: { id: 'track', title: 'Song', artist: 'Artist' }, signal: new AbortController().signal, onProgress: () => {}, onPublish: () => calls.push(['publishing']) };
+(async () => {
+  const response = await publishVideoReel(base);
+  assert.equal(response.row.id, 'server-id');
+  assert.deepEqual(calls.map((c) => c[0]), ['optimize', 'upload', 'upload', 'publishing', 'create']);
+  const payload = calls.at(-1)[1];
+  assert.equal(payload.mediaType, 'video');
+  assert.equal(payload.imageKey, 'post/user/video.mp4');
+  assert.equal(payload.posterKey, 'post/user/reel-cover.jpg');
+  assert.deepEqual(payload.tags, ['world']);
+  assert.equal(payload.audio.id, 'track');
+  calls = []; failUpload = true;
+  await assert.rejects(() => publishVideoReel(base), /network error/);
+  assert.ok(!calls.some((c) => c[0] === 'create'), 'failed upload must not publish a row');
+  calls = []; failUpload = 'generated-poster';
+  generatedPoster = { ...picked, uri: 'generated-poster', kind: 'image', fileName: 'poster.jpg', mimeType: 'image/jpeg' };
+  await publishVideoReel({ ...base, cover: null });
+  assert.equal(calls.at(-1)[1].posterKey, null, 'a failed generated poster does not block publishing');
+  calls = []; failUpload = 'chosen-cover';
+  await assert.rejects(() => publishVideoReel(base), /network error/);
+  assert.ok(!calls.some((c) => c[0] === 'create'), 'a failed selected cover must not be silently discarded');
+  calls = []; failUpload = false;
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(() => publishVideoReel({ ...base, signal: controller.signal }), /cancelled/);
+  assert.ok(!calls.some((c) => c[0] === 'upload' || c[0] === 'create'));
+  picked.durationMs = 61000;
+  await assert.rejects(() => publishVideoReel(base), /60 seconds/);
+  console.log('Reel video publication checks passed');
+})().catch((error) => { console.error(error); process.exitCode = 1; });

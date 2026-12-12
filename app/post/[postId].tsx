@@ -30,8 +30,8 @@ import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { loadHomeFeed } from '@/lib/feed';
-import { deletePost } from '@/lib/api';
-import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
+import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { showDeleteError } from '@/utils/deleteError';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
@@ -263,15 +263,8 @@ export default function PostDetailScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await deletePost(post.id);
-            } catch {
-              show('Could not delete the post. Try again.');
-              return;
-            }
-            removePostEverywhere(post.id);
-            show('Post deleted by moderator');
+          onPress: () => {
+            void deletePostOptimistically(post.id).then((deleted) => { if (!deleted) showDeleteError('post'); });
             goBack('/home');
           },
         },
@@ -294,15 +287,8 @@ export default function PostDetailScreen() {
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: async () => {
-          try {
-            await deletePost(post.id);
-          } catch {
-            show('Could not delete the post. Try again.');
-            return;
-          }
-          removePostEverywhere(post.id);
-          show('Post deleted');
+        onPress: () => {
+          void deletePostOptimistically(post.id).then((deleted) => { if (!deleted) showDeleteError('post'); });
           goBack('/profile');
         },
       },

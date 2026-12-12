@@ -28,8 +28,11 @@ export type StoryTextLayer = {
   y: number;
   color: string;
   size: number;
-  font: 'system' | 'serif' | 'mono';
+  font: 'system' | 'serif' | 'mono' | 'italic' | 'strong' | 'light';
   background: boolean;
+  /** Optional on older stories; defaults to centered, still text. */
+  alignment?: 'left' | 'center' | 'right';
+  animated?: boolean;
 };
 
 /** One finger stroke from the editor's brush. */
@@ -111,6 +114,7 @@ export type Story = {
   /** Saved to the archive (Settings → Save to archive). */
   archived?: boolean;
   /** Editor layers. */
+  photoScale?: number;
   texts?: StoryTextLayer[];
   drawings?: StoryDrawing[];
   /** Filter name (config/filters.ts); the viewer redraws the same numbers. */
@@ -132,6 +136,7 @@ export type StoryDraft = {
   createdAt: string;
   /** How many overlays the draft holds, for the row subtitle. */
   itemCount: number;
+  photoScale?: number;
 };
 
 export type StorySettings = {

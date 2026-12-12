@@ -45,6 +45,8 @@ export type FeedState = {
   posts: FeedPost[];
   /** Posts dismissed with "Not interested"; never shown again. */
   hiddenIds: string[];
+  /** Temporarily hidden while the server confirms deletion. */
+  pendingDeleteIds: string[];
   /** postId -> true when the signed-in user likes it. */
   likedIds: Record<string, boolean>;
   /** postId list, newest first. */
@@ -197,6 +199,7 @@ function mergeRemote(posts: FeedPost[], hiddenIds: string[]): FeedPost[] {
 export const useFeedStore = create<FeedState>()((set, get) => ({
   posts: [],
   hiddenIds: [],
+  pendingDeleteIds: [],
   likedIds: {},
   savedIds: [],
   comments: {},

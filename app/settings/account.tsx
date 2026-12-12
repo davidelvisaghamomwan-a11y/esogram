@@ -48,6 +48,7 @@ import { Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goReplace } from '@/utils/navigation';
 import { shareProfileLink } from '@/utils/accountDeepLink';
 import { confirm } from '@/utils/confirm';
+import { savePickedAvatar } from '@/lib/profileAvatar';
 
 export default function AccountCenterScreen() {
   const palette = useSettingsPalette();
@@ -61,7 +62,6 @@ export default function AccountCenterScreen() {
   // record from another account, or an old demo account, must never stand in
   // for the real one.
   const account = storedAccount && storedAccount.username === me ? storedAccount : undefined;
-  const updateActive = useAccountStore((state) => state.updateActive);
   const logout = useAccountStore((state) => state.logout);
 
   const language = useSettingsStore((state) => state.language);
@@ -148,6 +148,9 @@ export default function AccountCenterScreen() {
   /** Gallery choice. The camera choice opens /create/camera. */
   const pickPhoto = async () => {
     setPhotoOpen(false);
+    const owner = useProfileStore.getState();
+    const ownerId = owner.users[owner.me]?.id;
+    if (!owner.me || !ownerId) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       show('Photo access is needed to change your photo.');
@@ -160,10 +163,13 @@ export default function AccountCenterScreen() {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return;
-    const uri = result.assets[0].uri;
-    updateActive({ avatar: uri });
-    useProfileStore.getState().updateAvatar(uri);
-    show('Profile photo updated');
+    try {
+      const status = await savePickedAvatar(result.assets[0], owner.me, ownerId);
+      if (status === 'saved') show('Profile photo updated');
+      if (status === 'local') show('Photo saved on this device only.');
+    } catch {
+      show('Could not upload photo. Check the photo format, size and connection.');
+    }
   };
 
   return (

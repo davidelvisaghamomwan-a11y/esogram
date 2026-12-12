@@ -312,8 +312,7 @@ export function MediaPickerScreen({ kind }: Props) {
         duration: picked.duration ? picked.duration / 1000 : 0,
       };
       setRawAssets((previous) => [asset, ...previous]);
-      toggleSelect(asset);
-      setError(null);
+      onSelect(asset);
     } catch {
       setError('Could not open your files. Try again.');
     }
@@ -356,6 +355,14 @@ export function MediaPickerScreen({ kind }: Props) {
   };
 
   const onSelect = (asset: PickerAsset) => {
+    if (kind === 'story' && !multiSelect) {
+      go(editorHrefFor('story', asset.id, {
+        uri: asset.uri,
+        kind: asset.type === 'video' ? 'video' : 'photo',
+        duration: Math.round((asset.type === 'video' ? asset.duration || 15 : 5) * 1000),
+      }));
+      return;
+    }
     toggleSelect(asset);
     setError(null);
     if (templateId) {
@@ -503,8 +510,14 @@ export function MediaPickerScreen({ kind }: Props) {
         <Ionicons name="close" size={26} color={tokens.text} />
       </Pressable>
       <Text style={[styles.headerTitle, { color: tokens.text }]} numberOfLines={1}>
-        {config.title}
+        {kind === 'story' ? 'Add to story' : config.title}
       </Text>
+      {kind === 'story' && !selected.length ? (
+        <Pressable onPress={() => go('/story/settings')} style={[styles.headerSide, styles.headerRight]}
+          accessibilityRole="button" accessibilityLabel="Story settings">
+          <Ionicons name="settings-outline" size={23} color={tokens.text} />
+        </Pressable>
+      ) : (
       <Pressable
         onPress={next}
         disabled={!selected.length}
@@ -515,6 +528,7 @@ export function MediaPickerScreen({ kind }: Props) {
           {selected.length > 1 ? `Next (${selected.length})` : 'Next'}
         </Text>
       </Pressable>
+      )}
     </View>
   );
 
@@ -744,7 +758,7 @@ export function MediaPickerScreen({ kind }: Props) {
 
       {tab === 'camera' ? (
         <>
-          {isPost ? null : tabs}
+          {isPost || kind === 'story' ? null : tabs}
           <PickerCamera
             tokens={tokens}
             maxSeconds={config.maxSeconds}
@@ -752,6 +766,11 @@ export function MediaPickerScreen({ kind }: Props) {
             onOpenGallery={() => setTab('gallery')}
             onClose={() => setTab('gallery')}
             onCaptured={(asset) => {
+              if (kind === 'story' && !multiSelect) {
+                setTab('gallery');
+                onSelect(asset);
+                return;
+              }
               if (isPost && !multiSelect) setSelected([asset]);
               else addCaptured(asset);
               setTab('gallery');
@@ -790,7 +809,7 @@ export function MediaPickerScreen({ kind }: Props) {
         </>
       ) : (
         <>
-          <MediaPreview
+          {kind !== 'story' ? <MediaPreview
             kind={kind}
             selection={preview}
             width={contentWidth}
@@ -806,9 +825,9 @@ export function MediaPickerScreen({ kind }: Props) {
             onMute={() => preview && updateEdit(preview.id, { muted: !preview.edit.muted })}
             onBrowse={(direction) => setPreviewIndex(previewIndex + direction)}
             onOpenPreview={() => preview && go(`/create/preview/${encodeURIComponent(preview.id)}`)}
-          />
+          /> : null}
 
-          {isPost ? null : tabs}
+          {isPost || kind === 'story' ? null : tabs}
 
           {Platform.OS === 'web' && kind === 'story' ? (
             <Pressable onPress={() => void chooseStoryFile()} accessibilityRole="button" accessibilityLabel="Choose story photo or video" style={[styles.multiButton, { minHeight: 48 }]}>
@@ -845,7 +864,9 @@ export function MediaPickerScreen({ kind }: Props) {
 
           <MediaGrid
             assets={assets}
-            columns={isPost ? 4 : tablet ? 6 : config.columns}
+            columns={kind === 'story' ? 3 : isPost ? 4 : tablet ? 6 : config.columns}
+            tileRatio={kind === 'story' ? 9 / 16 : 1}
+            cameraAction={kind === 'story' ? () => setTab('camera') : undefined}
             width={contentWidth}
             selectedIds={selected.map((item) => item.id)}
             tokens={tokens}
@@ -857,7 +878,7 @@ export function MediaPickerScreen({ kind }: Props) {
             onTooLong={onTooLong}
             onEmptyAction={isPost ? () => void choosePostFiles() : () => setTab('camera')}
             emptyActionLabel={isPost ? 'Choose photos or videos' : undefined}
-            showUnselectedOrder={!isPost || multiSelect}
+            showUnselectedOrder={kind === 'reel' || multiSelect}
             trimOnTooLong={!isPost}
             header={timeline}
             footer={
@@ -893,7 +914,7 @@ export function MediaPickerScreen({ kind }: Props) {
                 <Text style={[styles.modeText, { color: tokens.muted }]}>REEL</Text>
               </Pressable>
             </View>
-          ) : bottomBar}
+          ) : kind !== 'story' || selected.length ? bottomBar : null}
         </>
       )}
 

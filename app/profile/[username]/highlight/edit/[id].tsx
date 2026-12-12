@@ -12,7 +12,9 @@ import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { Empty, Notice, PrimaryButton, ScreenHeader, useNotice } from '@/components/profile/ui';
 import { confirm } from '@/utils/confirm';
-import { deleteHighlight, fetchHighlight, renameHighlight } from '@/lib/highlightApi';
+import { fetchHighlight, renameHighlight } from '@/lib/highlightApi';
+import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
+import { showDeleteError } from '@/utils/deleteError';
 import { useHighlightData } from '@/hooks/useHighlightData';
 import { go, goBack } from '@/utils/navigation';
 
@@ -54,14 +56,10 @@ export default function EditHighlightScreen() {
   const remove = async () => {
     if (busy || !(await confirm({ title: 'Delete highlight?', message: 'Saved stories stay in your archive.',
       confirmLabel: 'Delete', destructive: true }))) return;
-    setBusy(true);
-    try {
-      await deleteHighlight(highlight.id);
-      goBack(`/profile/${username}`);
-    } catch {
-      show('Could not delete highlight.');
-      setBusy(false);
-    }
+    void useHighlightDeletionStore.getState().remove(highlight.id).then((deleted) => {
+      if (!deleted) showDeleteError('highlight');
+    });
+    goBack(`/profile/${username}`);
   };
 
   return (

@@ -11,6 +11,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useAiStudioStore } from '@/store/aiStudioStore';
+import { showDeleteError } from '@/utils/deleteError';
 import { useNotificationStore } from '@/store/notificationStore';
 
 export default function StudioDraftScreen() {
@@ -73,9 +74,8 @@ export default function StudioDraftScreen() {
             ))}
 
             <Pressable
-              onPress={async () => {
-                await removeDraft(draft.id);
-                useNotificationStore.getState().flash('Draft deleted');
+              onPress={() => {
+                void removeDraft(draft.id).then((ok) => { if (!ok) showDeleteError('draft'); });
                 router.back();
               }}
               accessibilityRole="button"

@@ -77,6 +77,8 @@ export type LiveSession = {
 
 export type ScheduledLive = {
   id: string;
+  /** Missing on older device reminders that predate account scoping. */
+  ownerId?: string;
   title: string;
   topic: LiveTopic | null;
   /** ISO time of the planned start. */
@@ -210,18 +212,6 @@ export const LIVE_CHATTER = [
   'Send my love to Lina',
   'What camera is that?',
   'Best live today',
-];
-
-export const SEED_SCHEDULED: ScheduledLive[] = [
-  {
-    id: 'sched-1',
-    title: 'Sunday sourdough, start to finish',
-    topic: 'Cooking',
-    startsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-    audience: 'followers',
-    createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    notified: true,
-  },
 ];
 
 export const SEED_ARCHIVE: LiveArchiveItem[] = [

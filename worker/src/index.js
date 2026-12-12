@@ -320,6 +320,7 @@ async function ensureSchema(env) {
     'ALTER TABLE stories ADD COLUMN duration INTEGER NOT NULL DEFAULT 5',
     'ALTER TABLE stories ADD COLUMN filter_id TEXT',
     'ALTER TABLE stories ADD COLUMN filter_intensity REAL NOT NULL DEFAULT 1',
+    'ALTER TABLE stories ADD COLUMN photo_scale REAL',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
     'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN music_title TEXT',
@@ -728,8 +729,7 @@ async function profilePayload(request, env, userId, viewerId) {
 
 // A post is shown when it is approved, or when the AI scan found it sensitive:
 // a sensitive post stays in the feed behind a "tap to view" cover.
-const POST_SELECT = `
-  SELECT p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
+const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
@@ -737,12 +737,14 @@ const POST_SELECT = `
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
-         EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
+         EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me`;
+const VISIBLE_POSTS = `
     FROM posts p JOIN users u ON u.id = p.user_id
    WHERE p.deleted_at IS NULL
      AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
      AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
        OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
+const POST_SELECT = `SELECT ${POST_COLUMNS} ${VISIBLE_POSTS}`;
 
 async function canViewPrivateAccount(env, ownerId, viewerId) {
   if (!ownerId) return false;
@@ -1754,13 +1756,14 @@ async function getUserPosts(request, env, params) {
       )
     : await all(
         env,
-        `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `SELECT COUNT(*) OVER () AS profile_total, ${POST_COLUMNS} ${VISIBLE_POSTS} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         viewerId, viewerId, viewerId, viewerId, row.id, limit
       );
   const last = rows[rows.length - 1];
   return json({
     posts: await mapPosts(request, env, rows, viewer?.id ?? null),
     next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    ...(!cursor ? { total: Number(rows[0]?.profile_total ?? 0) } : {}),
   });
 }
 
@@ -2637,6 +2640,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     duration: Number(row.duration ?? 5),
     filter_id: row.filter_id ?? null,
     filter_intensity: Number(row.filter_intensity ?? 1),
+    photo_scale: row.photo_scale ?? null,
     music: row.music_track_id
       ? {
           trackId: row.music_track_id,
@@ -2776,8 +2780,8 @@ async function createStory(request, env) {
     env,
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
-       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id,
     user.id,
     mediaKey,
@@ -2801,7 +2805,9 @@ async function createStory(request, env) {
     createdAt,
     new Date(Date.now() + 86_400_000).toISOString(),
     moderationStatus,
-    body.save_to_archive === false ? 0 : 1
+    body.save_to_archive === false ? 0 : 1,
+    mediaType === 'IMAGE' && typeof body.photo_scale === 'number' && Number.isFinite(body.photo_scale)
+      ? Math.max(0.5, Math.min(4, body.photo_scale)) : null
   );
   let moderationId = null;
   if (moderation) {
@@ -8098,12 +8104,14 @@ async function suggestedPeople(request, env) {
       WHERE u.id <> ?
         AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM follow_requests r WHERE r.requester_id = ? AND r.target_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM user_blocks b
                           WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
                              OR (b.blocker_id = u.id AND b.blocked_id = ?))
         AND NOT EXISTS (SELECT 1 FROM suggested_dismissals d WHERE d.user_id = ? AND d.dismissed_id = u.id)
       ORDER BY follows_you DESC, follower_count DESC, u.created_at DESC
       LIMIT ? OFFSET ?`,
+    viewerId,
     viewerId,
     viewerId,
     viewerId,

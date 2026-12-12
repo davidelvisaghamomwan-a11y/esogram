@@ -4,8 +4,8 @@ import { Alert, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { deletePost as deletePostRemote } from '@/lib/api';
-import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
+import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { showDeleteError } from '@/utils/deleteError';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
@@ -277,14 +277,9 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            try {
-              await deletePostRemote(post.id);
-            } catch {
-              showToast('Could not delete the post. Try again.');
-              return;
-            }
-            removePostEverywhere(post.id);
-            showToast('Post deleted by moderator');
+            const deleted = await deletePostOptimistically(post.id);
+            if (deleted) showToast('Post deleted by moderator');
+            else showDeleteError('post');
           },
         },
       ]
@@ -311,14 +306,9 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          try {
-            await deletePostRemote(post.id);
-          } catch {
-            showToast('Could not delete the post. Try again.');
-            return;
-          }
-          removePostEverywhere(post.id);
-          showToast('Post deleted');
+          const deleted = await deletePostOptimistically(post.id);
+          if (deleted) showToast('Post deleted');
+          else showDeleteError('post');
         },
       },
     ]);

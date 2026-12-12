@@ -267,20 +267,21 @@ function persistedFields(state: GiftState): Persisted {
 export async function hydrateGiftStore(): Promise<void> {
   try {
     const raw = await AsyncStorage.getItem('esogram.gifts.v1');
-    if (!raw) return;
-    const saved = JSON.parse(raw) as Partial<Persisted>;
-    useGiftStore.setState({
-      gifts: saved.gifts ?? [],
-      balance: saved.balance ?? 0,
-      earned: saved.earned ?? 0,
-      spent: saved.spent ?? 0,
-      settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
-    });
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<Persisted>;
+      useGiftStore.setState({
+        gifts: saved.gifts ?? [],
+        balance: saved.balance ?? 0,
+        earned: saved.earned ?? 0,
+        spent: saved.spent ?? 0,
+        settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
+      });
+    }
   } catch {
     // A bad record starts fresh.
   }
   // Then the Worker numbers replace the saved ones.
-  void useGiftStore.getState().syncFromServer();
+  await useGiftStore.getState().syncFromServer();
 }
 
 useGiftStore.subscribe((state) => {

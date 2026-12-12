@@ -9,6 +9,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ReelFeed } from '@/components/reels/ReelFeed';
+import { useReelsStore } from '@/store/reelsStore';
 
 export default function ReelsScreen() {
   const [focused, setFocused] = useState(true);
@@ -16,6 +17,7 @@ export default function ReelsScreen() {
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
+      void useReelsStore.getState().load();
       return () => setFocused(false);
     }, [])
   );

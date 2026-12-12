@@ -86,7 +86,7 @@ export default function AboutScreen() {
         ))}
       </SettingsGroup>
 
-      <SettingsNote text="Esogram is a social app. It is not affiliated with Instagram or Meta." icon="information-circle-outline" />
+      <SettingsNote text="Esogram is an independent social app, unaffiliated with Instagram or Facebook." icon="information-circle-outline" />
       <SettingsNote text="Deep links: esogram://settings and https://esogram.app/settings open this menu from another app." icon="link-outline" />
 
       <View style={styles.footer}>

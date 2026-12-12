@@ -34,7 +34,7 @@ export function StoryMedia({ story, paused, muted = true }: Props) {
 
   return (
     <View style={styles.fill}>
-      {source ? <Image source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source} style={styles.fill} resizeMode="cover" /> : null}
+      {source ? <Image source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source} style={[styles.fill, story.photoScale ? { transform: [{ scale: story.photoScale }] } : null]} resizeMode="cover" /> : null}
     </View>
   );
 }
