@@ -138,7 +138,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
     setBurst((value) => value + 1);
   };
 
-  const openProfile = () => router.push(`/profile/${post.author.username}` as never);
+  // A tap on the username opens the author's Reels tab of their profile.
+  const openProfile = () => router.push(`/profile/${post.author.username}?tab=reels` as never);
   const openComments = () => router.push(`/post/${post.id}/comments` as never);
   const openLikes = () => router.push(`/post/${post.id}/likes` as never);
   const openShare = () => {
