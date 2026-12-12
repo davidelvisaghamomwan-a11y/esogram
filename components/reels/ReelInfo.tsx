@@ -101,8 +101,9 @@ export function ReelInfo({
 
         {!isMine && !following ? (
           <Pressable
-            onPress={onFollow}
-            style={styles.followPill}
+            onPress={handleFollow}
+            disabled={!checked || offline}
+            style={[styles.followPill, offline && styles.followPillOffline]}
             accessibilityRole="button"
             accessibilityLabel={following ? `Following ${reel.username}` : requested ? `Follow request sent to ${reel.username}` : `Follow ${reel.username}`}
             hitSlop={6}>
