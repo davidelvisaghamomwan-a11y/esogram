@@ -25,7 +25,9 @@ import {
   type StoryViewer,
 } from '@/lib/storyData';
 import { STORY_DURATION } from '@/lib/storyTheme';
+import { liveStories } from '@/lib/storyNavigation';
 import { uploadStoryMedia } from '@/lib/uploads';
+import { isApiConfigured } from '@/lib/config';
 import { useProfileStore } from '@/store/profileStore';
 import {
   answerQuestion,
@@ -34,6 +36,7 @@ import {
   deleteStoryRemote,
   fetchStoryFeed,
   likeStoryRemote,
+  isStoryPrivacyEnforced,
   markStorySeen,
   replyToStory,
   slideEmoji,
@@ -65,6 +68,10 @@ export type NewStoryInput = {
   effect?: string;
   music?: Story['music'];
 };
+
+export type PublishStoryResult =
+  | { status: 'published' | 'local' | 'review'; id: string }
+  | { status: 'failed'; message: string };
 
 type Persisted = {
   seen: Record<string, boolean>;
@@ -102,8 +109,8 @@ export type StoryState = {
   hydrate: () => Promise<void>;
   /** GET /api/stories/feed. Keeps the device rows when the call fails. */
   syncFromServer: () => Promise<boolean>;
-  addStory: (input: NewStoryInput) => string;
-  deleteStory: (id: string) => void;
+  addStory: (input: NewStoryInput) => Promise<PublishStoryResult>;
+  deleteStory: (id: string) => Promise<boolean>;
   archiveStory: (id: string) => void;
   markSeen: (id: string) => void;
   toggleLike: (id: string) => boolean;
@@ -150,6 +157,7 @@ function storyFromRow(row: StoryFeedRow): Story {
   return {
     id: row.id,
     remoteId: row.id,
+    visibilityVerified: row.visibility_verified === true,
     username: row.username,
     kind,
     image: isVideo ? row.thumbnail_url ?? undefined : row.media_url ?? row.thumbnail_url ?? undefined,
@@ -167,7 +175,9 @@ function storyFromRow(row: StoryFeedRow): Story {
     viewCount: Number(row.viewer_count ?? 0),
     highlightId: row.highlight_id ?? undefined,
     filter: row.filter_id ?? undefined,
+    filterIntensity: row.filter_intensity,
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
+    drawings: Array.isArray(row.drawings) ? (row.drawings as StoryDrawing[]) : undefined,
     music: music?.trackId
       ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '' }
       : undefined,
@@ -175,18 +185,20 @@ function storyFromRow(row: StoryFeedRow): Story {
 }
 
 /** Uploads the local file first, then posts the full canvas to the Worker. */
-async function publishStory(story: Story): Promise<void> {
-  const source = story.image ?? (typeof story.video === 'string' ? story.video : undefined);
+async function publishStory(story: Story): Promise<{ id: string; moderation?: { status: string } } | null> {
+  const isVideo = story.kind === 'video' || story.kind === 'boomerang';
+  const source = isVideo ? (typeof story.video === 'string' ? story.video : undefined) : story.image;
   let mediaKey: string | undefined;
   if (source && !/^https?:/.test(source)) {
-    const isVideo = story.kind === 'video' || story.kind === 'boomerang';
-    const extension = source.split('.').pop()?.toLowerCase() ?? (isVideo ? 'mp4' : 'jpg');
+    const suffix = source.split('?')[0].split('.').pop()?.toLowerCase();
+    const extension = suffix && /^[a-z0-9]{2,5}$/.test(suffix) ? suffix : (isVideo ? 'mp4' : 'jpg');
+    const mimeTypes: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', heif: 'image/heif', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
     try {
       const uploaded = await uploadStoryMedia({
         uri: source,
         kind: isVideo ? 'video' : 'image',
         fileName: `story-${story.id}.${extension}`,
-        mimeType: isVideo ? 'video/mp4' : 'image/jpeg',
+        mimeType: mimeTypes[extension] ?? (isVideo ? 'video/mp4' : 'image/jpeg'),
         width: 1080,
         height: 1920,
         fileSize: null,
@@ -194,38 +206,25 @@ async function publishStory(story: Story): Promise<void> {
       });
       if (!uploaded.mocked) mediaKey = uploaded.key;
     } catch {
-      return;
+      return null;
     }
   }
-  if (!mediaKey && story.kind !== 'text') return;
+  if (!mediaKey && story.kind !== 'text') return null;
   const created = await createStoryRemote({
     media_type: storyMediaType(story.kind),
     media_key: mediaKey,
     duration: Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
     filter_id: story.filter ?? null,
+    filter_intensity: story.filterIntensity ?? 1,
     background_color: story.background ?? '#000000',
     audience: storyAudience(story.audience),
     stickers: story.stickers ?? [],
     text_layers: story.texts ?? [],
+    drawings: story.drawings ?? [],
     caption: story.caption ?? story.text ?? null,
-    music: story.music ?? null,
+    music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist } : null,
   });
-  if (!created?.id) return;
-  /*
-   * Keep the local id, so an open deep link still resolves, and store the
-   * Worker id. The feed sync then finds this row and updates its counts
-   * instead of adding a second ring for the same story.
-   */
-  useStoryStore.setState((state) => {
-    const stories: Record<string, Story[]> = {};
-    for (const [username, list] of Object.entries(state.stories)) {
-      stories[username] = list.map((item) =>
-        item.id === story.id ? { ...item, remoteId: created.id } : item
-      );
-    }
-    return { stories };
-  });
-  persist(useStoryStore.getState());
+  return created?.id ? created : null;
 }
 
 function mergeStories(
@@ -369,7 +368,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
           // Keep the local canvas and id; take the live counts from the row.
           stories[remote.username] = list.map((item, index) =>
             index === at
-              ? { ...item, remoteId: remote.id, likes: remote.likes, replies: remote.replies }
+              ? { ...item, remoteId: remote.id, visibilityVerified: remote.visibilityVerified, likes: remote.likes, replies: remote.replies }
               : item
           );
         } else {
@@ -382,12 +381,13 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     return true;
   },
 
-  addStory: (input) => {
+  addStory: async (input) => {
     // The story belongs to the signed-in account, so it becomes its own ring
     // and opens at /story/:me. The fallback covers a store used before the
     // session resolves.
-    const username = input.username || useProfileStore.getState().me || 'alex_travels';
-    const id = `story-user-${Date.now()}`;
+    const username = input.username || useProfileStore.getState().me;
+    if (!username) return { status: 'failed', message: 'Sign in to share a story.' };
+    const id = `story-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const story: Story = {
       id,
       username,
@@ -415,22 +415,36 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       texts: input.texts,
       drawings: input.drawings,
       filter: input.filter,
+      filterIntensity: input.filterIntensity,
       effect: input.effect,
       music: input.music,
     };
+    if (isApiConfigured && !(await isStoryPrivacyEnforced())) {
+      return { status: 'failed', message: 'Story privacy is not available on the server yet. Try again later.' };
+    }
+    const created = isApiConfigured ? await publishStory(story) : null;
+    if (isApiConfigured && !created) return { status: 'failed', message: 'Could not share your story. Check your connection and try again.' };
+    if (created?.moderation) {
+      return created.moderation.status === 'review'
+        ? { status: 'review', id: created.id }
+        : { status: 'failed', message: 'This story could not be published.' };
+    }
+    if (created) story.remoteId = created.id;
     set((state) => {
       const stories = {
         ...state.stories,
-        [username]: [story, ...(state.stories[username] ?? [])],
+        [username]: [story, ...(state.stories[username] ?? []).filter((item) => !created || (item.id !== created.id && item.remoteId !== created.id))],
       };
       return { stories, archived: collectArchived(stories) };
     });
     persist(get());
-    void publishStory(story);
-    return id;
+    return { status: created ? 'published' : 'local', id };
   },
 
-  deleteStory: (id) => {
+  deleteStory: async (id) => {
+    const story = get().storyById(id);
+    if (!story) return false;
+    if (story.remoteId && !(await deleteStoryRemote(story.remoteId))) return false;
     set((state) => {
       const stories: Record<string, Story[]> = {};
       for (const [username, list] of Object.entries(state.stories)) {
@@ -443,7 +457,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       };
     });
     persist(get());
-    void deleteStoryRemote(id).catch(() => {});
+    return true;
   },
 
   /** More → Save: keeps the story in the archive grid. */
@@ -462,10 +476,11 @@ export const useStoryStore = create<StoryState>((set, get) => ({
 
   /** Seen after one second in the viewer: it fills the ring and adds a viewer. */
   markSeen: (id) => {
+    const remoteId = get().storyById(id)?.remoteId;
     if (get().seen[id]) return;
     set((state) => ({ seen: { ...state.seen, [id]: true } }));
     persist(get());
-    void markStorySeen(id).catch(() => {});
+    if (remoteId) void markStorySeen(remoteId).catch(() => {});
   },
 
   toggleLike: (id) => {
@@ -483,7 +498,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
         : state.stories,
     }));
     persist(get());
-    void likeStoryRemote(id, next).catch(() => {});
+    if (story?.remoteId) void likeStoryRemote(story.remoteId, next).catch(() => {});
     return next;
   },
 
@@ -502,14 +517,15 @@ export const useStoryStore = create<StoryState>((set, get) => ({
         : state.stories,
     }));
     persist(get());
-    void votePoll(storyId, stickerId, optionId).catch(() => {});
+    if (story?.remoteId) void votePoll(story.remoteId, stickerId, optionId).catch(() => {});
   },
 
   answerQuiz: (storyId, stickerId, optionId) => {
     if (get().quizChoices[storyId]) return;
     set((state) => ({ quizChoices: { ...state.quizChoices, [storyId]: optionId } }));
     persist(get());
-    void answerQuiz(storyId, stickerId, optionId).catch(() => {});
+    const remoteId = get().storyById(storyId)?.remoteId;
+    if (remoteId) void answerQuiz(remoteId, stickerId, optionId).catch(() => {});
   },
 
   answerQuestion: (storyId, stickerId, text) => {
@@ -522,13 +538,15 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       },
     }));
     persist(get());
-    void answerQuestion(storyId, stickerId, clean).catch(() => {});
+    const remoteId = get().storyById(storyId)?.remoteId;
+    if (remoteId) void answerQuestion(remoteId, stickerId, clean).catch(() => {});
   },
 
   setSlider: (storyId, _stickerId, value) => {
     set((state) => ({ sliders: { ...state.sliders, [storyId]: value } }));
     persist(get());
-    void slideEmoji(storyId, _stickerId, value).catch(() => {});
+    const remoteId = get().storyById(storyId)?.remoteId;
+    if (remoteId) void slideEmoji(remoteId, _stickerId, value).catch(() => {});
   },
 
   setReminder: (storyId) => {
@@ -619,11 +637,12 @@ export function hasUnseenStories(
   state: Pick<StoryState, 'stories' | 'seen'>,
   username: string
 ): boolean {
-  const list = state.stories[username] ?? [];
-  return list.some((story) => !state.seen[story.id]);
+  const list = liveStories(state.stories[username] ?? []);
+  return list.some((story) => !state.seen[story.id] && !(story.remoteId && state.seen[story.remoteId]));
 }
 
 /** Short reply that becomes a DM: `POST /stories/:id/reply`. */
 export function sendStoryReply(storyId: string, text: string): Promise<boolean> {
-  return replyToStory(storyId, text);
+  const remoteId = useStoryStore.getState().storyById(storyId)?.remoteId;
+  return remoteId ? replyToStory(remoteId, text) : Promise.resolve(false);
 }

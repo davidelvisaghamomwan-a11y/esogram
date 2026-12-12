@@ -322,6 +322,7 @@ async function ensureSchema(env) {
     "ALTER TABLE stories ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'",
     "ALTER TABLE stories ADD COLUMN stickers TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE stories ADD COLUMN text_layers TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE stories ADD COLUMN drawings TEXT NOT NULL DEFAULT '[]'",
     'ALTER TABLE stories ADD COLUMN link_url TEXT',
     'ALTER TABLE stories ADD COLUMN caption TEXT',
     'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER NOT NULL DEFAULT 0',
@@ -741,6 +742,78 @@ async function canViewPrivateAccount(env, ownerId, viewerId) {
   if (!Number(owner.is_private ?? 0) || ownerId === viewerId) return true;
   if (!viewerId) return false;
   return Boolean(await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', viewerId, ownerId));
+}
+
+// s and u are the story and owner aliases. Close Friends membership is the
+// owner's persisted settings list, never a list supplied by the viewer.
+const STORY_VISIBILITY = `(
+  s.user_id = ? OR (
+    (COALESCE(u.is_private, 0) = 0 OR EXISTS
+      (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = s.user_id))
+    AND (COALESCE(s.audience, 'EVERYONE') = 'EVERYONE' OR (
+      s.audience = 'CLOSE_FRIENDS' AND ? != '' AND EXISTS (
+        SELECT 1 FROM user_settings pref,
+          json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) member
+        WHERE pref.user_id = s.user_id AND pref.key = 'closeFriends'
+          AND lower(CAST(member.value AS TEXT)) = lower(?)
+      )
+    ))
+    AND NOT EXISTS (SELECT 1 FROM user_blocks b
+      WHERE (b.blocker_id = s.user_id AND b.blocked_id = ?)
+         OR (b.blocker_id = ? AND b.blocked_id = s.user_id))
+    AND NOT EXISTS (
+      SELECT 1 FROM user_settings pref,
+        json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) hidden
+      WHERE pref.user_id = s.user_id AND pref.key = 'hideStoryFrom'
+        AND lower(CAST(hidden.value AS TEXT)) = lower(?)
+    )
+  )
+)`;
+
+function storyVisibilityParams(viewer) {
+  const id = viewer?.id ?? '';
+  const username = viewer?.username ?? '';
+  return [id, id, username, username, id, id, username];
+}
+
+async function assertCanViewStory(env, storyId, viewer) {
+  const story = await one(env,
+    `SELECT s.id, s.user_id FROM stories s JOIN users u ON u.id = s.user_id
+     WHERE s.id = ? AND s.expires_at > ?
+       AND COALESCE(s.moderation_status, 'approved') = 'approved'
+       AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+       AND ${STORY_VISIBILITY}`,
+    storyId, now(), ...storyVisibilityParams(viewer)
+  );
+  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  return story;
+}
+
+/** Atomically add or remove one person without overwriting another device's edit. */
+async function setStoryAudienceMember(request, env, params, included) {
+  const user = await requireUser(request, env);
+  const key = params.list === 'close-friends' ? 'closeFriends' : params.list === 'hidden' ? 'hideStoryFrom' : null;
+  if (!key) throw new HttpError(404, 'not_found', 'No such story privacy list');
+  const target = await userByUsername(env, params.username);
+  if (!target || target.id === user.id) throw new HttpError(400, 'invalid_user', 'Choose another account');
+  if (key === 'closeFriends' && included) {
+    const following = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', user.id, target.id);
+    const blocked = await one(env, 'SELECT 1 AS ok FROM user_blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)', user.id, target.id, target.id, user.id);
+    if (!following || blocked) throw new HttpError(403, 'not_following', 'Follow this account before adding it');
+  }
+  const timestamp = now();
+  await run(env, `INSERT INTO user_settings (user_id, key, value, updated_at)
+    VALUES (?, ?, CASE WHEN ? THEN json_array(?) ELSE '[]' END, ?)
+    ON CONFLICT(user_id, key) DO UPDATE SET
+      value = (SELECT json_group_array(value) FROM (
+        SELECT value FROM json_each(CASE WHEN json_valid(user_settings.value) AND json_type(user_settings.value) = 'array' THEN user_settings.value ELSE '[]' END)
+          WHERE lower(CAST(value AS TEXT)) != lower(?)
+        UNION ALL SELECT ? WHERE ?
+      )), updated_at = ?`,
+    user.id, key, included ? 1 : 0, target.username, timestamp,
+    target.username, target.username, included ? 1 : 0, timestamp);
+  const row = await one(env, 'SELECT value FROM user_settings WHERE user_id = ? AND key = ?', user.id, key);
+  return json({ users: parseStoryList(row?.value) });
 }
 
 async function assertCanViewPost(env, postId, viewerId) {
@@ -1768,18 +1841,17 @@ async function home(request, env) {
 
   const stories = await all(
     env,
-    `SELECT s.id, s.user_id, u.username, u.avatar_key, s.created_at, s.expires_at,
+    `SELECT s.id, s.user_id, s.audience, u.username, u.avatar_key, s.created_at, s.expires_at,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen
        FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.expires_at > ?
         AND COALESCE(s.moderation_status, 'approved') = 'approved'
-        AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
-          OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND ${STORY_VISIBILITY}
       ORDER BY s.created_at DESC LIMIT 30`,
     viewer?.id ?? '',
     now(),
-    viewer?.id ?? '',
-    viewer?.id ?? ''
+    ...storyVisibilityParams(viewer)
   );
 
   const last = rows[rows.length - 1];
@@ -1795,6 +1867,8 @@ async function home(request, env) {
       expires_at: story.expires_at,
       seen: Boolean(story.seen),
       is_mine: viewer?.id === story.user_id,
+      audience: story.audience ?? 'EVERYONE',
+      visibility_verified: true,
     })),
     next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
   });
@@ -2469,8 +2543,10 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
       : null,
     background_color: row.background_color ?? '#000000',
     audience: row.audience ?? 'EVERYONE',
+    visibility_verified: true,
     stickers: parseStoryList(row.stickers),
     text_layers: parseStoryList(row.text_layers),
+    drawings: parseStoryList(row.drawings),
     link_url: row.link_url ?? null,
     caption: row.caption ?? null,
     is_highlighted: Boolean(row.is_highlighted),
@@ -2503,16 +2579,12 @@ async function storyFeedRows(request, env) {
       WHERE s.expires_at > ?
         AND COALESCE(s.moderation_status, 'approved') = 'approved'
         AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
-        AND (s.audience IS NULL OR s.audience != 'HIDE' OR s.user_id = ?)
-        AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
-          OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+        AND ${STORY_VISIBILITY}
       ORDER BY s.created_at DESC LIMIT 60`,
     viewerId,
     viewerId,
     now(),
-    viewerId,
-    viewerId,
-    viewerId
+    ...storyVisibilityParams(viewer)
   );
   if (!rows.length) return { viewerId, stories: [] };
   const ids = rows.map((row) => row.id);
@@ -2569,6 +2641,8 @@ async function createStory(request, env) {
   const mediaKey = String(body.media_key ?? '').trim();
   const stickers = Array.isArray(body.stickers) ? body.stickers : [];
   const textLayers = Array.isArray(body.text_layers) ? body.text_layers : Array.isArray(body.texts) ? body.texts : [];
+  const drawings = Array.isArray(body.drawings) ? JSON.stringify(body.drawings) : '[]';
+  if (drawings.length > 500000) throw new HttpError(413, 'drawing_too_large', 'The drawing is too large to share');
   const caption = String(body.caption ?? body.text ?? '').slice(0, 500) || null;
   if (mediaType !== 'TEXT') {
     if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload media first');
@@ -2597,8 +2671,8 @@ async function createStory(request, env) {
     env,
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
-       stickers, text_layers, link_url, caption, created_at, expires_at, moderation_status)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id,
     user.id,
     mediaKey,
@@ -2616,6 +2690,7 @@ async function createStory(request, env) {
     audience,
     JSON.stringify(stickers).slice(0, 20000),
     JSON.stringify(textLayers).slice(0, 20000),
+    drawings,
     link,
     caption,
     createdAt,
@@ -2659,9 +2734,11 @@ async function deleteStory(request, env, params) {
 
 async function markStorySeen(request, env, params) {
   const user = await requireUser(request, env);
+  const story = await assertCanViewStory(env, params.id, user);
+  if (story.user_id === user.id) return json({ seen: true });
   await run(
     env,
-    'INSERT OR IGNORE INTO story_views (story_id, viewer_id, seen_at) VALUES (?,?,?)',
+    'INSERT INTO story_views (story_id, viewer_id, seen_at) VALUES (?,?,?) ON CONFLICT(story_id, viewer_id) DO UPDATE SET seen_at = excluded.seen_at',
     params.id,
     user.id,
     now()
@@ -2685,11 +2762,14 @@ async function storiesByUser(request, env, params) {
        FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.user_id = ? AND s.expires_at > ?
         AND COALESCE(s.moderation_status, 'approved') = 'approved'
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+        AND ${STORY_VISIBILITY}
       ORDER BY s.created_at ASC LIMIT 60`,
     viewerId,
     viewerId,
     user.id,
-    now()
+    now(),
+    ...storyVisibilityParams(viewer)
   );
   return json(rows.map((row) => mapStoryRow(request, row, viewerId)));
 }
@@ -2722,8 +2802,7 @@ async function storyViewers(request, env, params) {
 async function reactStory(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const story = await one(env, 'SELECT id, user_id FROM stories WHERE id = ?', params.id);
-  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  await assertCanViewStory(env, params.id, user);
   const emoji = String(body.emoji ?? '❤️').slice(0, 8);
   if (body.liked === false) {
     await run(env, 'DELETE FROM story_reactions WHERE story_id = ? AND user_id = ?', params.id, user.id);
@@ -2747,8 +2826,7 @@ async function storyReply(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.text ?? '').trim().slice(0, 1000);
   if (!text) throw new HttpError(400, 'empty_reply', 'Write a reply first');
-  const story = await one(env, 'SELECT id, user_id FROM stories WHERE id = ?', params.id);
-  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  const story = await assertCanViewStory(env, params.id, user);
   if (story.user_id === user.id) throw new HttpError(400, 'own_story', 'Reply to someone else');
   let thread = await one(
     env,
@@ -2780,8 +2858,7 @@ async function storyReply(request, env, params) {
 async function storyPollVote(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const story = await one(env, 'SELECT id FROM stories WHERE id = ?', params.id);
-  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  await assertCanViewStory(env, params.id, user);
   const option = Number(body.optionIndex ?? body.option_index ?? body.optionId ?? body.option_id);
   if (!Number.isInteger(option) || option < 0 || option > 1) {
     throw new HttpError(400, 'invalid_option', 'Choose one of the two answers');
@@ -2816,8 +2893,7 @@ async function storyQuestionAnswer(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.text ?? body.answer ?? '').trim().slice(0, 500);
   if (!text) throw new HttpError(400, 'empty_answer', 'Write an answer first');
-  const story = await one(env, 'SELECT id FROM stories WHERE id = ?', params.id);
-  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  await assertCanViewStory(env, params.id, user);
   await run(
     env,
     'INSERT INTO story_question_answers (id, story_id, user_id, answer, created_at) VALUES (?,?,?,?,?)',
@@ -2834,8 +2910,7 @@ async function storySlider(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const value = Math.max(0, Math.min(100, Number(body.value ?? 50) || 0));
-  const story = await one(env, 'SELECT id FROM stories WHERE id = ?', params.id);
-  if (!story) throw new HttpError(404, 'not_found', 'No such story');
+  await assertCanViewStory(env, params.id, user);
   await run(
     env,
     'INSERT INTO story_question_answers (id, story_id, user_id, answer, created_at) VALUES (?,?,?,?,?)',
@@ -2898,6 +2973,7 @@ async function createHighlight(request, env) {
 async function listHighlights(request, env, params) {
   const user = await userByUsername(env, params.userId);
   if (!user) throw new HttpError(404, 'not_found', 'No such profile');
+  const viewer = await currentUser(request, env);
   const rows = await all(
     env,
     'SELECT * FROM story_highlights WHERE user_id = ? ORDER BY created_at DESC LIMIT 50',
@@ -2907,14 +2983,20 @@ async function listHighlights(request, env, params) {
   for (const row of rows) {
     const items = await all(
       env,
-      'SELECT story_id FROM story_highlight_items WHERE highlight_id = ?',
-      row.id
+      `SELECT s.id AS story_id, s.media_key FROM story_highlight_items hi
+         JOIN stories s ON s.id = hi.story_id JOIN users u ON u.id = s.user_id
+        WHERE hi.highlight_id = ? AND COALESCE(s.moderation_status, 'approved') = 'approved'
+          AND ${STORY_VISIBILITY}`,
+      row.id,
+      ...storyVisibilityParams(viewer)
     );
+    if (!items.length && viewer?.id !== user.id) continue;
+    const coverVisible = viewer?.id === user.id || items.some((item) => item.media_key === row.cover_key);
     highlights.push({
       id: row.id,
       title: row.title,
-      cover_url: mediaUrl(request, row.cover_key),
-      cover_key: row.cover_key ?? null,
+      cover_url: coverVisible ? mediaUrl(request, row.cover_key) : null,
+      cover_key: coverVisible ? row.cover_key ?? null : null,
       created_at: row.created_at,
       story_ids: items.map((item) => item.story_id),
     });
@@ -3238,10 +3320,12 @@ async function serveMedia(request, env, params) {
       return new Response('Not found', { status: 404, headers: CORS });
     }
   } else if (kind === 'story') {
-    const story = await one(env, "SELECT user_id, moderation_status FROM stories WHERE media_key = ? AND expires_at > ? AND COALESCE(moderation_status, 'approved') = 'approved'", key, now());
-    if (!story || story.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
     const viewer = await currentUser(request, env);
-    if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
+    const story = await one(env, `SELECT s.user_id FROM stories s JOIN users u ON u.id = s.user_id
+      WHERE s.media_key = ? AND s.expires_at > ? AND COALESCE(s.moderation_status, 'approved') = 'approved'
+        AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL AND ${STORY_VISIBILITY}`,
+      key, now(), ...storyVisibilityParams(viewer));
+    if (!story || story.user_id !== ownerId) {
       return new Response('Not found', { status: 404, headers: CORS });
     }
   } else if (kind === 'message') {
@@ -8818,6 +8902,9 @@ const ROUTES = [
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
+  ['GET', /^\/api\/stories\/privacy-capabilities$/, () => json({ visibility_enforced: true })],
+  ['POST', /^\/api\/stories\/privacy\/(?<list>close-friends|hidden)\/(?<username>[^/]+)$/, (r, e, p) => setStoryAudienceMember(r, e, p, true)],
+  ['DELETE', /^\/api\/stories\/privacy\/(?<list>close-friends|hidden)\/(?<username>[^/]+)$/, (r, e, p) => setStoryAudienceMember(r, e, p, false)],
   ['GET', /^\/api\/stories$/, listStories],
   ['POST', /^\/api\/stories$/, createStory],
   ['DELETE', /^\/api\/stories\/(?<id>[^/]+)$/, deleteStory],

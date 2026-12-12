@@ -28,6 +28,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
+import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -154,6 +155,11 @@ export function MediaPickerScreen({ kind }: Props) {
 
   const loadLibrary = useCallback(async () => {
     if (Platform.OS === 'web') {
+      if (kind === 'story') {
+        setRawAssets([]);
+        setAlbums([{ id: 'recents', title: 'Selected files', count: 0 }]);
+        return;
+      }
       const list = mockAssetsForAlbum(selectedAlbumId);
       setRawAssets(list);
       void loadAlbums(list[0]?.thumbnail);
@@ -182,7 +188,7 @@ export function MediaPickerScreen({ kind }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [selectedAlbumId, loadAlbums]);
+  }, [selectedAlbumId, loadAlbums, kind, setAlbums]);
 
   // Ask for access once, then load. A granted permission skips the prompt.
   useEffect(() => {
@@ -234,6 +240,27 @@ export function MediaPickerScreen({ kind }: Props) {
   /* ------------------------------- Actions -------------------------------- */
   const openSettings = () => {
     void Linking.openSettings().catch(() => setError('Open Settings from your phone to allow access.'));
+  };
+
+  const chooseStoryFile = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 1 });
+      if (result.canceled || !result.assets[0]) return;
+      const picked = result.assets[0];
+      const asset: PickerAsset = {
+        id: `web-story-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        uri: picked.uri,
+        type: picked.type === 'video' ? 'video' : 'image',
+        width: picked.width,
+        height: picked.height,
+        duration: picked.duration ? picked.duration / 1000 : 0,
+      };
+      setRawAssets((previous) => [asset, ...previous]);
+      toggleSelect(asset);
+      setError(null);
+    } catch {
+      setError('Could not open your files. Try again.');
+    }
   };
 
   const onSelect = (asset: PickerAsset) => {
@@ -317,7 +344,8 @@ export function MediaPickerScreen({ kind }: Props) {
    * straight to the ring, without the editor. The story is stored locally and
    * the home tray updates on return.
    */
-  const quickPublish = (audience: 'everyone' | 'close_friends') => {
+  const quickPublish = async (audience: 'everyone' | 'close_friends') => {
+    if (publishing) return;
     if (!selected.length) {
       setError('Pick a photo or a video to add to your story.');
       return;
@@ -326,7 +354,7 @@ export function MediaPickerScreen({ kind }: Props) {
     const store = useStoryStore.getState();
     for (const item of selected) {
       const isVideo = item.type === 'video';
-      store.addStory({
+      const result = await store.addStory({
         kind: isVideo ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo',
         image: item.thumbnail ?? item.uri,
         video: isVideo ? item.uri : undefined,
@@ -336,6 +364,17 @@ export function MediaPickerScreen({ kind }: Props) {
         audience,
         filter: item.edit.filter,
       });
+      if (result.status === 'failed') {
+        setPublishing(false);
+        setError(result.message);
+        return;
+      }
+      remove(item.id);
+      if (result.status === 'review') {
+        setPublishing(false);
+        setError('Your story is under review. Remaining selections are ready to share.');
+        return;
+      }
     }
     clear();
     setPublishing(false);
@@ -662,6 +701,13 @@ export function MediaPickerScreen({ kind }: Props) {
           />
 
           {tabs}
+
+          {Platform.OS === 'web' && kind === 'story' ? (
+            <Pressable onPress={() => void chooseStoryFile()} accessibilityRole="button" accessibilityLabel="Choose story photo or video" style={[styles.multiButton, { minHeight: 48 }]}>
+              <Ionicons name="folder-open-outline" size={18} color={tokens.text} />
+              <Text style={[styles.multiText, { color: tokens.text }]}>Choose photo or video</Text>
+            </Pressable>
+          ) : null}
 
           {albumsRow}
 

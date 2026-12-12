@@ -97,22 +97,23 @@ export function CloseFriendsScreen({ profileUsername }: { profileUsername?: stri
       {
         text: 'Remove',
         style: 'destructive',
-        onPress: () => {
+        onPress: async () => {
           LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-          removeCloseFriend(row.username);
-          show('Removed from Close Friends');
+          const removed = await removeCloseFriend(row.username);
+          show(removed ? 'Removed from Close Friends' : 'Could not update Close Friends. Try again.');
         },
       },
     ]);
   };
 
-  const add = (username: string) => {
-    const result = addCloseFriend(username);
+  const add = async (username: string) => {
+    const result = await addCloseFriend(username);
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     if (result === 'added') show('Added to Close Friends');
     if (result === 'already') show('Already on your list');
     if (result === 'not_following') show('You can only add people you follow');
     if (result === 'blocked') show('This account is blocked');
+    if (result === 'failed') show('Could not update Close Friends. Try again.');
   };
 
   if (isOtherProfile) {

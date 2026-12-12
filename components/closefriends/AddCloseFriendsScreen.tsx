@@ -58,13 +58,14 @@ export function AddCloseFriendsScreen() {
       );
   }, [following, me, query, users]);
 
-  const add = (username: string) => {
-    const result = addCloseFriend(username);
+  const add = async (username: string) => {
+    const result = await addCloseFriend(username);
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     if (result === 'added') show('Added to Close Friends');
     if (result === 'already') show('Already on your list');
     if (result === 'not_following') show('You can only add people you follow');
     if (result === 'blocked') show('This account is blocked');
+    if (result === 'failed') show('Could not update Close Friends. Try again.');
   };
 
   return (
@@ -155,11 +156,11 @@ export function AddCloseFriendsScreen() {
               <CloseFriendButton
                 mode={member ? 'remove' : 'add'}
                 username={username}
-                onPress={() => {
+                onPress={async () => {
                   if (member) {
                     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                    removeCloseFriend(username);
-                    show('Removed from Close Friends');
+                    const removed = await removeCloseFriend(username);
+                    show(removed ? 'Removed from Close Friends' : 'Could not update Close Friends. Try again.');
                   } else {
                     add(username);
                   }

@@ -746,17 +746,18 @@ export function ProfileScreen() {
           title={closeFriendList.includes(account.username) ? 'Remove from Close Friends' : 'Add to Close Friends'}
           subtitle="Their stories show the green ring"
           icon="star-outline"
-          onPress={() => {
+          onPress={async () => {
             setFollowSheet(false);
             const friends = useCloseFriendsStore.getState();
             if (closeFriendList.includes(account.username)) {
-              friends.removeCloseFriend(account.username);
-              show(`Removed @${account.username} from Close Friends`);
+              const removed = await friends.removeCloseFriend(account.username);
+              show(removed ? `Removed @${account.username} from Close Friends` : 'Could not update Close Friends. Try again.');
               return;
             }
-            const result = friends.addCloseFriend(account.username);
+            const result = await friends.addCloseFriend(account.username);
             if (result === 'added') show(`@${account.username} is a Close Friend`);
             if (result === 'not_following') show('Follow this account first');
+            if (result === 'failed') show('Could not update Close Friends. Try again.');
           }}
         />
         <ListRow title="Cancel" onPress={() => setFollowSheet(false)} />

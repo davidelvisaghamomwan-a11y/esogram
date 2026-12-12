@@ -1,0 +1,70 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const { createStore } = require('zustand/vanilla');
+const storage = { getItem: async () => null, setItem: async () => {} };
+let privacy = true;
+let uploadFails = false;
+let created = { id: 'server-story' };
+let deleteSucceeds = false;
+const uploads = [];
+const calls = [];
+const mockApi = {
+  isStoryPrivacyEnforced: async () => privacy,
+  createStory: async (body) => { calls.push(['create', body]); return created; },
+  deleteStoryRemote: async (id) => { calls.push(['delete', id]); return deleteSucceeds; },
+  markStorySeen: async (id) => { calls.push(['seen', id]); return true; },
+  likeStoryRemote: async (id, liked) => { calls.push(['like', id, liked]); return true; },
+  votePoll: async () => {}, answerQuiz: async () => {}, answerQuestion: async () => {}, slideEmoji: async () => {},
+  fetchStoryFeed: async () => null, replyToStory: async () => true,
+};
+const mocks = {
+  '@react-native-async-storage/async-storage': { __esModule: true, default: storage },
+  zustand: { create: (init) => createStore(init) },
+  '@/lib/storyData': { DEFAULT_STORY_SETTINGS: { saveToArchive: true }, seedStories: () => ({}), findStoryIn: () => null },
+  '@/lib/storyTheme': { STORY_DURATION: { photo: 5000, videoFallback: 15000, boomerang: 3000 } },
+  '@/lib/storyNavigation': { liveStories: (items) => items },
+  '@/lib/config': { isApiConfigured: true },
+  '@/lib/uploads': { uploadStoryMedia: async (media) => { uploads.push(media); if (uploadFails) throw Error('offline'); return { key: 'story/owner/media', mocked: false }; } },
+  '@/store/profileStore': { useProfileStore: { getState: () => ({ me: 'owner' }) } },
+  '@/lib/storyApi': mockApi,
+};
+const js = ts.transpileModule(fs.readFileSync('store/storyStore.ts', 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ESNext, esModuleInterop: true },
+}).outputText;
+const mod = { exports: {} };
+new Function('require', 'module', 'exports', js)((id) => {
+  if (!(id in mocks)) throw new Error(`Unexpected import ${id}`);
+  return mocks[id];
+}, mod, mod.exports);
+(async () => {
+  const store = mod.exports.useStoryStore;
+  const input = { kind: 'video', image: 'file:///poster.jpg', video: 'file:///clip.mov', audience: 'everyone' };
+  privacy = false;
+  assert.equal((await store.getState().addStory(input)).status, 'failed');
+  assert.equal(uploads.length, 0);
+  privacy = true;
+  uploadFails = true;
+  assert.equal((await store.getState().addStory(input)).status, 'failed');
+  assert.deepEqual(store.getState().stories, {});
+  uploadFails = false;
+  created = { id: 'held-story', moderation: { status: 'review' } };
+  assert.equal((await store.getState().addStory(input)).status, 'review');
+  assert.deepEqual(store.getState().stories, {});
+  created = { id: 'server-story' };
+  const result = await store.getState().addStory(input);
+  assert.equal(result.status, 'published');
+  assert.equal(uploads.at(-1).uri, 'file:///clip.mov');
+  assert.equal(uploads.at(-1).mimeType, 'video/quicktime');
+  assert.equal(store.getState().storyById(result.id).remoteId, 'server-story');
+  store.getState().toggleLike(result.id);
+  store.getState().markSeen(result.id);
+  assert.ok(calls.some((call) => call[0] === 'like' && call[1] === 'server-story'));
+  assert.ok(calls.some((call) => call[0] === 'seen' && call[1] === 'server-story'));
+  assert.equal(await store.getState().deleteStory(result.id), false);
+  assert.ok(store.getState().storyById(result.id));
+  deleteSucceeds = true;
+  assert.equal(await store.getState().deleteStory(result.id), true);
+  assert.equal(store.getState().storyById(result.id), null);
+  console.log('Story publication checks passed');
+})().catch((error) => { console.error(error); process.exitCode = 1; });

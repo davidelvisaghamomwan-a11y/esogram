@@ -46,6 +46,7 @@ import { followersOf, useProfileStore } from '@/store/profileStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { useFollowStore } from '@/store/followStore';
 import { useSettingsStore } from '@/store/settingsStore';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import {
@@ -93,7 +94,6 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
   const requested = usePrivateStore((state) => state.requested);
   const cancelRequest = usePrivateStore((state) => state.cancelRequest);
   const closeFriends = useSettingsStore((state) => state.closeFriends);
-  const toggleList = useSettingsStore((state) => state.toggleInList);
 
   const followedAtMap = useFollowStore((state) => state.followedAt);
   const followedAtFor = useFollowStore((state) => state.followedAtFor);
@@ -541,7 +541,7 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
             subtitle="Their story will not appear in your tray"
             icon="eye-off-outline"
             onPress={() => {
-              if (actionRow) toggleList('hideStoryFrom', actionRow.username);
+              if (actionRow) useBlockMuteStore.getState().muteUser(actionRow.username, { muteStory: true });
               setActionRow(null);
               show('Story hidden');
             }}

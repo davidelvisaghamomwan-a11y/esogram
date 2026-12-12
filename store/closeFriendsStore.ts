@@ -18,7 +18,6 @@ import {
   isSeededCloseFriendOf,
   type CloseFriend,
 } from '@/data/mockCloseFriends';
-import { addCloseFriendRemote, removeCloseFriendRemote } from '@/lib/closeFriendsApi';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
 
@@ -29,8 +28,8 @@ type CloseFriendsState = {
   addedAt: Record<string, string>;
   hydrated: boolean;
   hydrate: () => Promise<void>;
-  addCloseFriend: (username: string) => 'added' | 'already' | 'not_following' | 'blocked' | 'none';
-  removeCloseFriend: (username: string) => boolean;
+  addCloseFriend: (username: string) => Promise<'added' | 'already' | 'not_following' | 'blocked' | 'none' | 'failed'>;
+  removeCloseFriend: (username: string) => Promise<boolean>;
   isCloseFriend: (username: string) => boolean;
   addedAtFor: (username: string) => string | undefined;
   reset: () => void;
@@ -63,7 +62,7 @@ export const useCloseFriendsStore = create<CloseFriendsState>((set, get) => ({
     set({ addedAt: { ...CLOSE_FRIEND_ADDED_AT, ...saved }, hydrated: true });
   },
 
-  addCloseFriend: (username) => {
+  addCloseFriend: async (username) => {
     const profile = useProfileStore.getState();
     const settings = useSettingsStore.getState();
     if (!profile.users[username] || username === profile.me) return 'none';
@@ -72,26 +71,22 @@ export const useCloseFriendsStore = create<CloseFriendsState>((set, get) => ({
     // Only an account you follow can join the list.
     if (!(profile.following[profile.me] ?? []).includes(username)) return 'not_following';
 
+    if (!(await settings.setStoryAudienceMember('closeFriends', username, true))) return 'failed';
     const addedAt = { ...get().addedAt, [username]: new Date().toISOString() };
     set({ addedAt });
     save(addedAt);
-    if (!settings.closeFriends.includes(username)) {
-      settings.toggleInList('closeFriends', username);
-    }
-    void addCloseFriendRemote(username);
     haptic(Haptics.ImpactFeedbackStyle.Medium);
     return 'added';
   },
 
-  removeCloseFriend: (username) => {
+  removeCloseFriend: async (username) => {
     const settings = useSettingsStore.getState();
     if (!settings.closeFriends.includes(username)) return false;
-    settings.toggleInList('closeFriends', username);
+    if (!(await settings.setStoryAudienceMember('closeFriends', username, false))) return false;
     const addedAt = { ...get().addedAt };
     delete addedAt[username];
     set({ addedAt });
     save(addedAt);
-    void removeCloseFriendRemote(username);
     haptic();
     return true;
   },

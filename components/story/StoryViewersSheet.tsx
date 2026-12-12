@@ -259,10 +259,10 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
     setToast(row.isFollowing ? `Unfollowed @${row.username}` : `Following @${row.username}`);
   };
 
-  const hide = (row: ViewerRow) => {
-    hideFrom(row.username);
+  const hide = async (row: ViewerRow) => {
+    const hidden = await hideFrom(row.username);
     setActionUser(null);
-    setToast(`@${row.username} can no longer see your story`);
+    setToast(hidden ? `@${row.username} can no longer see your story` : 'Could not update story privacy. Try again.');
   };
 
   const remove = (row: ViewerRow) => {

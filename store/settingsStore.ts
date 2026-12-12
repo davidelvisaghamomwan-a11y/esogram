@@ -23,6 +23,8 @@ import {
   type TrustedDevice,
 } from '@/lib/mockAccount';
 import { loadRemoteSettings, saveAccountField, saveSetting } from '@/lib/settingsApi';
+import { isApiConfigured } from '@/lib/config';
+import { isStoryPrivacyEnforced, updateStoryAudienceMember } from '@/lib/storyApi';
 import {
   logOutDevice as logOutDeviceRemote,
   logOutOtherDevices as logOutOtherDevicesRemote,
@@ -99,6 +101,7 @@ type SettingsState = SettingsData & {
   updateSetting: <K extends keyof SettingsData>(key: K, value: SettingsData[K]) => void;
   updatePersonal: (patch: Partial<PersonalDetails>) => void;
   toggleInList: (key: ListKey, username: string) => void;
+  setStoryAudienceMember: (key: 'closeFriends' | 'hideStoryFrom', username: string, included: boolean) => Promise<boolean>;
   addKeyword: (word: string) => void;
   removeKeyword: (word: string) => void;
   removeDevice: (id: string) => void;
@@ -163,7 +166,7 @@ function defaults(): SettingsData {
 function persistedFields(state: SettingsState): SettingsData {
   const {
     status, hydrate, updateSetting, updatePersonal, toggleInList, addKeyword,
-    removeKeyword, removeDevice, logoutOtherDevices, setBackupCodes,
+    removeKeyword, removeDevice, logoutOtherDevices, setBackupCodes, setStoryAudienceMember,
     removeTrustedDevice, restoreDeleted, deleteForever, clearCache, reset,
     ...data
   } = state;
@@ -172,6 +175,7 @@ function persistedFields(state: SettingsState): SettingsData {
 
 const canPersist = typeof window !== 'undefined';
 let hydrated = false;
+let storyAudienceQueue: Promise<unknown> = Promise.resolve();
 
 function mergeRemote(base: SettingsData, remote: Record<string, unknown>): SettingsData {
   const next: SettingsData = { ...base };
@@ -187,6 +191,11 @@ function mergeRemote(base: SettingsData, remote: Record<string, unknown>): Setti
   }
   if (remote.personal && typeof remote.personal === 'object') {
     next.personal = { ...base.personal, ...(remote.personal as Partial<PersonalDetails>) };
+  }
+  for (const key of ['closeFriends', 'hideStoryFrom'] as const) {
+    if (Array.isArray(remote[key])) {
+      next[key] = remote[key].filter((value): value is string => typeof value === 'string');
+    }
   }
   return next;
 }
@@ -252,6 +261,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set({ [key]: next } as unknown as Partial<SettingsState>);
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting(key, next).catch(() => {});
+  },
+
+  setStoryAudienceMember: (key, username, included) => {
+    const owner = useProfileStore.getState().me;
+    const task = storyAudienceQueue.then(async () => {
+      if (!owner || useProfileStore.getState().me !== owner) return false;
+      const current = get()[key];
+      let next = included ? [...new Set([...current, username])] : current.filter((item) => item !== username);
+      if (isApiConfigured) {
+        if (!(await isStoryPrivacyEnforced())) return false;
+        const remote = await updateStoryAudienceMember(key, username, included);
+        if (!remote || useProfileStore.getState().me !== owner) return false;
+        next = remote;
+      }
+      set({ [key]: next } as Pick<SettingsData, typeof key>);
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+      return true;
+    });
+    storyAudienceQueue = task.catch(() => false);
+    return task.catch(() => false);
   },
 
   addKeyword: (word) => {

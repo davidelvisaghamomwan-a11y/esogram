@@ -62,11 +62,11 @@ export function StoryTray({
         styles.row,
         { paddingHorizontal: Math.max(gutter - 8, 4), borderBottomColor: theme.border },
       ]}>
-      <TouchableOpacity
-        style={[styles.item, { width: tile }]}
-        onPress={mine ? (onPressOwnStory ?? onAddStory) : onAddStory}
-        accessibilityRole="button"
-        accessibilityLabel={mine ? `View your story, ${yourUsername ?? ''}` : yourStoryLabel}>
+      <View style={[styles.item, { width: tile }]}>
+        <TouchableOpacity
+          onPress={mine ? (onPressOwnStory ?? onAddStory) : onAddStory}
+          accessibilityRole="button"
+          accessibilityLabel={mine ? `View your story, ${yourUsername ?? ''}` : yourStoryLabel}>
         <View style={[styles.ringWrap, { width: tile, height: tile }]}>
           {/* Your own ring: green for a Close Friends story, otherwise the
               red-yellow gradient, so a just-posted story shows straight away. */}
@@ -83,22 +83,22 @@ export function StoryTray({
           ) : (
             ownAvatar
           )}
-          <TouchableOpacity
-            onPress={onAddStory}
-            activeOpacity={0.75}
-            accessibilityRole="button"
-            accessibilityLabel="Add to your story"
-            style={[
-              styles.plusBadge,
-              { backgroundColor: theme.accent, borderColor: theme.background },
-            ]}>
-            <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>
-          </TouchableOpacity>
         </View>
         <Text style={[styles.username, { color: theme.text, fontSize: small ? 11 : 13 }]} numberOfLines={1}>
-          {mine ? yourUsername || yourStoryLabel : yourStoryLabel}
+          {yourStoryLabel}
         </Text>
-      </TouchableOpacity>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={onAddStory}
+          activeOpacity={0.75}
+          accessibilityRole="button"
+          accessibilityLabel="Add to your story"
+          style={[styles.plusTarget, { top: tile - 42 }]}>
+          <View style={[styles.plusBadge, { backgroundColor: theme.accent, borderColor: theme.background }]}>
+            <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>
+          </View>
+        </TouchableOpacity>
+      </View>
 
       {others.map((story) => {
         const closeFriendsStory = story.audience === 'close_friends';
@@ -153,10 +153,15 @@ const styles = StyleSheet.create({
     position: 'absolute',
     borderWidth: 3,
   },
-  plusBadge: {
+  plusTarget: {
     position: 'absolute',
-    right: 2,
-    bottom: 2,
+    right: 0,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  plusBadge: {
     width: 28,
     height: 28,
     borderRadius: 14,

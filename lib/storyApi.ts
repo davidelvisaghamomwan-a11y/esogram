@@ -20,6 +20,31 @@ async function send(path: string, init?: RequestInit): Promise<boolean> {
   }
 }
 
+/** Old servers must not accept private story changes without enforcing them. */
+export async function isStoryPrivacyEnforced(): Promise<boolean> {
+  try {
+    const result = await apiRequest<{ visibility_enforced?: boolean }>('/api/stories/privacy-capabilities');
+    return result.visibility_enforced === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Update one story privacy-list member and return the server's list. */
+export async function updateStoryAudienceMember(
+  list: 'closeFriends' | 'hideStoryFrom', username: string, included: boolean
+): Promise<string[] | null> {
+  try {
+    const slug = list === 'closeFriends' ? 'close-friends' : 'hidden';
+    const result = await apiRequest<{ users?: unknown }>(`/api/stories/privacy/${slug}/${encodeURIComponent(username)}`, {
+      method: included ? 'POST' : 'DELETE',
+    });
+    return Array.isArray(result.users) && result.users.every((item) => typeof item === 'string') ? result.users : null;
+  } catch {
+    return null;
+  }
+}
+
 /** GET /api/stories — every live story, grouped by username. */
 export async function fetchStories(): Promise<Record<string, Story[]> | null> {
   try {
@@ -44,8 +69,10 @@ export type StoryFeedRow = {
   music: unknown;
   background_color: string;
   audience: string;
+  visibility_verified?: boolean;
   stickers: unknown[];
   text_layers: unknown[];
+  drawings?: unknown[];
   link_url: string | null;
   caption: string | null;
   is_highlighted: boolean;
@@ -92,14 +119,15 @@ export type StoryPayload = {
   audience?: 'EVERYONE' | 'CLOSE_FRIENDS' | 'HIDE';
   stickers?: unknown[];
   text_layers?: unknown[];
+  drawings?: unknown[];
   link_url?: string | null;
   caption?: string | null;
 };
 
 /** POST /api/stories — answers the stored story, or null when it failed. */
-export async function createStory(payload: StoryPayload): Promise<{ id: string } | null> {
+export async function createStory(payload: StoryPayload): Promise<{ id: string; moderation?: { status: string } } | null> {
   try {
-    return await apiRequest<{ id: string }>('/api/stories', {
+    return await apiRequest<{ id: string; moderation?: { status: string } }>('/api/stories', {
       method: 'POST',
       body: JSON.stringify(payload),
     }, 60000);
