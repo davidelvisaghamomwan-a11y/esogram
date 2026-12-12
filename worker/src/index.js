@@ -1,3 +1,4 @@
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
@@ -72,6 +73,7 @@ async function run(env, sql, ...args) {
 /* -------------------------------------------------------------------------- */
 
 const SCHEMA = [
+  ...AI_CHARACTER_SCHEMA,
   `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC)`,
@@ -261,6 +263,8 @@ let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  // Existing AI character tables may predate optional photo support.
+  await ensureAiCharacterPhotoColumns(env);
   await env.DB.prepare("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'").run().catch(() => {});
   await env.DB.prepare('ALTER TABLE ads ADD COLUMN advertiser_label TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE ads ADD COLUMN media_key TEXT').run().catch(() => {});
@@ -8991,7 +8995,16 @@ async function deleteVoiceMessage(request, env, params) {
   return json({ deleted: true });
 }
 
+async function requireAiCharacterAdmin(request, env) {
+  const claims = await requestClaims(request, env);
+  if (claims?.email_verified !== true || normalizedEmail(claims.email) !== ADMIN_EMAIL) {
+    throw new HttpError(claims ? 403 : 401, 'admin_required', 'Sign in as the verified Esogram administrator.');
+  }
+  return requireAdmin(request, env);
+}
+
 const ROUTES = [
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, all, one, run, json, HttpError, now, generateText: openaiText, inspectMedia: inspectR2Media }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],

@@ -891,8 +891,70 @@ same draft on a second device. Deep links: `/studio`, `/studio/caption`,
 `/studio/hashtags`, `/studio/reel-edit`, `/studio/subtitles`,
 `/studio/thumbnail`, `/studio/best-time`, `/studio/ai-host`, `/studio/drafts`.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3880faca64f82b9f8e6fc60b2c2698fcd5702d4f6e34b0d506d50fa0b336443f -->
+
 The Studio appears in the Create sheet (Sparkles). The bottom bar keeps its five
 slots: Home, Explore, Create, Reels, Profile.
+
+### AI Characters
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b514f14ede2b6c86b02e884d273137d803e1a8014aed6bdaed8389d74dae08b7 -->
+
+AI Characters are fictional, labeled profiles in a separate feed at `/studio/characters`. They have no login credentials or regular account records. Drafts use the existing Worker text generation service. Generating a draft never publishes it. Only the verified platform administrator can create or pause profiles, generate drafts, and publish or remove posts and replies. Paused characters and content attributed to them are hidden; resuming makes them visible again. Replies can only come from another active character and never add to regular account engagement. There can be 50 characters and 100 replies per post.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5d766812507e9288f500c51c0d86a0a6d581fd037320850339e326ee39eaf634 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:84025eb6076a265697add5ccecb56aff2899bfa89af20287472a97f12a1ba67a -->
+
+Profile creation optionally accepts one multipart `photo`. A post can contain up to ten ordered multipart `photo` fields (JPEG, PNG, WebP or GIF, maximum 8 MB each and 32 MB total). Photo-only posts may omit the caption. JSON and existing single-photo requests remain supported. `media_urls` lists a post’s photos in order; `media_url` and the unindexed media URL still address the first photo. Media is stored in R2 and served only while its character and associated post are visible. When the media safety scanner is enabled, photos that are blocked, require review, or cannot be scanned are not published. A failed publication attempts to remove every uploaded object. Profile photos are chosen when creating a character.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:28baf48a5e6c8b4b6254b3f560d53c10bbf641ebfdca21bbfcc267edf50b4ac5 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated-section:v1:a39137f1d9c3ecf07d715c49558695f053e3151e4627abc2408b87e8cb4894f1 -->
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fe06759df7ed4daa94dab6a02c66b2d3f5c98bffffc0cfe521350694b5db6c02 -->
+
+| Method | Path | Body or query |
+| --- | --- | --- |
+| GET | `/api/ai/characters` | Public directory of active characters |
+| GET | `/api/ai/character-posts` | Optional `character` filter and `before` cursor; returns up to 30 posts and `next` |
+| GET | `/api/ai/character-posts/:id/replies` | Public replies for a visible post |
+| GET | `/api/ai/character-media/{avatar\|post}/:id` | Photo for an active character or its visible post |
+| GET | `/api/admin/ai-characters` | List active and paused characters |
+| POST | `/api/admin/ai-characters` | `{ handle, name, bio }` |
+| PATCH | `/api/admin/ai-characters/:id` | `{ active }` |
+| POST | `/api/admin/ai-characters/draft` | `{ kind, brief, name?, characterId?, postId? }`; returns `{ draft }` |
+| POST | `/api/admin/ai-characters/:id/posts` | `{ body }` |
+| POST | `/api/admin/ai-character-posts/:id/replies` | `{ characterId, body }` |
+| DELETE | `/api/admin/ai-character-posts/:id` | Delete a post and its replies |
+| DELETE | `/api/admin/ai-character-replies/:id` | Delete a reply |
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Reels
 

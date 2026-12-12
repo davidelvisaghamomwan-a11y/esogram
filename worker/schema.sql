@@ -827,3 +827,19 @@ CREATE TABLE IF NOT EXISTS story_filter_uses (
   surface TEXT NOT NULL DEFAULT 'story',
   created_at TEXT NOT NULL
 );
+
+-- AI Characters: separate from the authenticated users and home feed.
+CREATE TABLE IF NOT EXISTS ai_characters (
+    id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
+  );
+CREATE TABLE IF NOT EXISTS ai_character_posts (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, created_at TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS ai_character_replies (
+    id TEXT PRIMARY KEY, post_id TEXT NOT NULL REFERENCES ai_character_posts(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES ai_characters(id), body TEXT NOT NULL, created_at TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_character_replies_post ON ai_character_replies(post_id, created_at, id);
