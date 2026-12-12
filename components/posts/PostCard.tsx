@@ -1,6 +1,6 @@
 import { findLocationByName } from '@/lib/mockLocations';
 import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -15,6 +15,10 @@ import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useStaffStore } from '@/store/staffStore';
+import { useTagStore } from '@/store/tagStore';
+import { useTagHideStore } from '@/store/tagHideStore';
+import { fetchPostTags, removeMeFromTag } from '@/lib/tagApi';
+import type { Tag } from '@/lib/mockTags';
 import { useFeedViewStore } from '@/store/feedViewStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { generatePostLink } from '@/utils/deepLink';
@@ -122,6 +126,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const staffAccess = useStaffStore((state) => state.hasAccess);
   const checkStaff = useStaffStore((state) => state.check);
   const canModerate = staffAccess === true;
+  // The viewer is tagged in this post, so the menu offers "Remove me".
+  const canRemoveMe = Boolean(me) && !isOwn && Boolean(post.taggedUsers?.includes(me));
 
   useEffect(() => {
     if (!isOwn) void checkStaff();
@@ -215,6 +221,45 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
     // row came from the Worker and not from the device store.
     archivePostEverywhere(post);
     showToast('Post moved to your archive');
+  };
+
+  /**
+   * "Remove me from post": the tag row is deleted on the Worker and the post
+   * leaves the Tagged tab. The post stays on the author's profile.
+   */
+  const removeMeFromPost = () => {
+    setOptionsOpen(false);
+    Alert.alert(
+      'Remove me from this post?',
+      'It leaves your Tagged tab. It stays on the author\u2019s profile, without your tag.',
+      [
+        { text: labels.cancel, style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            // The chips may already be loaded with their ids; otherwise ask.
+            const loaded = useTagStore.getState().tagsFor(post.id).find((tag) => tag.username === me);
+            let tag: Tag | undefined = loaded;
+            if (!tag) {
+              const result = await fetchPostTags(post.id).catch(() => null);
+              const rows = result && result.ok && Array.isArray(result.data) ? (result.data as Tag[]) : [];
+              tag = rows.find((item) => item.username === me);
+            }
+            if (tag) {
+              const outcome = await removeMeFromTag(tag.id);
+              if (!outcome.ok && !outcome.offline) {
+                showToast('Could not remove the tag. Try again.');
+                return;
+              }
+            }
+            useTagStore.getState().removeMeFromTag(post.id, tag?.id ?? '');
+            useTagHideStore.getState().hide(post.id);
+            showToast('Removed from this post');
+          },
+        },
+      ]
+    );
   };
 
   /** Staff delete: no archive, no device copy. The post is gone for everyone. */
@@ -319,6 +364,23 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         onOpenProfile={openProfile}
       />
 
+      {/* Who is in the photo: every name opens that profile. */}
+      {post.taggedUsers?.length ? (
+        <Text style={[styles.taggedLine, { color: theme.textMuted }]}>
+          Tagged:{' '}
+          {post.taggedUsers.map((name, index) => (
+            <Text
+              key={name}
+              style={{ color: theme.accent }}
+              onPress={() => router.push(`/profile/${name}` as never)}
+              suppressHighlighting>
+              @{name}
+              {index < (post.taggedUsers?.length ?? 0) - 1 ? ', ' : ''}
+            </Text>
+          ))}
+        </Text>
+      ) : null}
+
       <PostCommentsPreview
         comments={comments}
         commentCount={commentCount}
@@ -363,6 +425,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         onDelete={isOwn ? confirmDelete : moderatorDelete}
         onArchive={archive}
         canModerate={canModerate}
+        canRemoveMe={canRemoveMe}
+        onRemoveMe={removeMeFromPost}
         isFavorite={favoriteAccounts.includes(post.author.username)}
         onToggleFavorite={toggleFavorite}
       />
@@ -391,4 +455,5 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 4,
   },
+  taggedLine: { fontSize: 13, paddingHorizontal: 12, marginTop: 2, marginBottom: 2 },
 });
