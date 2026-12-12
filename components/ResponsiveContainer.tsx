@@ -3,9 +3,9 @@
  *
  * - The width is `100%` up to `maxWidth`, then it stops and centres. This is
  *   why an iPad shows one readable column instead of a stretched photo.
- * - `SafeAreaView` adds the notch / Dynamic Island space at the top and the
- *   gesture bar space at the bottom. Set `safeTop={false}` when the screen has
- *   its own header inside.
+ * - SafeAreaView accounts for the notch / Dynamic Island, gesture bar, and
+ *   landscape cutouts on all four edges. Set `safeTop={false}` when the screen
+ *   has its own header inside; horizontal safe areas are always respected.
  * - The background fills the full window; only the content column is narrow, so
  *   the side area on a tablet is the same colour as the page.
  */
@@ -33,9 +33,13 @@ export function ResponsiveContainer({
   padded?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { maxWidth: contentMax, width, insets } = useResponsive();
+  const { maxWidth: contentMax, width } = useResponsive();
   const limit = maxWidth ?? contentMax;
+  // Left/right are deliberately unconditional: landscape phones and tablets
+  // can have cutouts or rounded-corner insets even when top/bottom are disabled.
   const edges: ('top' | 'bottom' | 'left' | 'right')[] = [
+    'left',
+    'right',
     ...(safeTop ? (['top'] as const) : []),
     ...(safeBottom ? (['bottom'] as const) : []),
   ];
@@ -55,7 +59,6 @@ export function ResponsiveContainer({
       </View>
       {/* Side gutters stay part of the page colour, never a white strip on black. */}
       {background ? <View pointerEvents="none" style={[styles.filler, { backgroundColor: background }]} /> : null}
-      <View style={{ height: safeBottom ? 0 : insets.bottom }} />
     </SafeAreaView>
   );
 }
