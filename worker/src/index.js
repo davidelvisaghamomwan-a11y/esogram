@@ -578,7 +578,8 @@ async function userForClaims(claims, env) {
 async function currentUser(request, env) {
   const claims = await requestClaims(request, env);
   if (!claims) return null;
-  return userForClaims(claims, env);
+  const user = await userForClaims(claims, env);
+  return applyStaffVerification(env, user);
 }
 
 async function requireUser(request, env) {
@@ -7657,6 +7658,24 @@ async function verifiedStatus(request, env) {
   });
 }
 
+async function listVerifiedRequests(request, env) {
+  await requireModerator(request, env);
+  const rows = await all(
+    env,
+    `SELECT vr.id, vr.user_id, vr.full_name, vr.known_as, vr.category, vr.audience,
+            vr.links, vr.status, vr.note, vr.created_at,
+            u.username, u.display_name, u.email,
+            vs.status AS subscription_status, vs.plan AS subscription_plan
+       FROM verified_requests vr
+       JOIN users u ON u.id = vr.user_id
+       LEFT JOIN verified_subscriptions vs ON vs.user_id = vr.user_id
+      WHERE vr.status = 'pending'
+      ORDER BY vr.created_at ASC
+      LIMIT 100`
+  );
+  return json({ requests: rows });
+}
+
 async function moderateVerifiedRequest(request, env, params) {
   const moderator = await requireModerator(request, env);
   const body = await request.json().catch(() => ({}));
@@ -8998,6 +9017,7 @@ const ROUTES = [
   ['POST', /^\/api\/mute\/(?<username>[^/]+)$/, muteUser],
   ['PATCH', /^\/api\/mute\/(?<username>[^/]+)$/, patchMute],
   ['DELETE', /^\/api\/mute\/(?<username>[^/]+)$/, unmuteUser],
+  ['GET', /^\/api\/moderation\/verified$/, listVerifiedRequests],
   ['PATCH', /^\/api\/moderation\/verified\/(?<id>[^/]+)$/, moderateVerifiedRequest],
   ['GET', /^\/api\/verified\/status$/, verifiedStatus],
   ['POST', /^\/api\/verified\/request$/, verifiedRequest],
