@@ -222,7 +222,7 @@ function Action({
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' },
+  backdrop: { flex: 1, backgroundColor: 'transparent' },
   sheet: {
     backgroundColor: C.sheet,
     borderTopLeftRadius: 18,
