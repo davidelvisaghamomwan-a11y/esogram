@@ -286,7 +286,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     // One photo is a single post; the stored slides make it a carousel.
     media: [
       { id: `${row.id}-media-0`, type, url, thumbnail, width, height },
-      ...(row.carousel ?? []).map((slide, index) => {
+      ...(Array.isArray(row.carousel) ? row.carousel : []).filter((slide) => slide && typeof slide === 'object').map((slide, index) => {
         const slideType: PostMediaKind = slide.media_type === 'video' ? 'video' : 'image';
         const slidePoster = slide.poster_url || mediaUrl(slide.poster_key) || undefined;
         return {
@@ -308,7 +308,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     likes: Number(row.like_count ?? 0),
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
-    comments: (row.comments ?? []).map(mapComment),
+    comments: (Array.isArray(row.comments) ? row.comments : []).filter((comment) => comment && typeof comment === 'object').map(mapComment),
     audio: row.audio ? { id: row.audio.id, name: row.audio.name, artist: row.audio.artist, artworkUrl: row.audio.artwork_url ?? null } : undefined,
   };
 }
@@ -410,8 +410,12 @@ export async function loadHomeFeed(
     const query = `limit=${limit}&view=${SERVER_VIEW[view]}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
     const data = await request<HomeResponse>(`/api/home?${query}`);
     return {
-      posts: (data.posts ?? []).map(feedPostFromRow),
-      stories: (data.stories ?? []).map(mapStory),
+      posts: (Array.isArray(data?.posts) ? data.posts : [])
+        .filter((row): row is PostRow => Boolean(row && typeof row === 'object' && typeof row.id === 'string' && typeof row.user_id === 'string' && typeof row.username === 'string'))
+        .map(feedPostFromRow),
+      stories: (Array.isArray(data?.stories) ? data.stories : [])
+        .filter((row): row is StoryRow => Boolean(row && typeof row === 'object' && typeof row.id === 'string' && typeof row.user_id === 'string' && typeof row.username === 'string'))
+        .map(mapStory),
       cursor: data.next_cursor ?? null,
       source: 'd1',
     };
