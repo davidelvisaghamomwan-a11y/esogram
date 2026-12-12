@@ -5276,8 +5276,11 @@ async function createPlatformAd(request, env) {
   const mediaType = String(body.mediaType ?? '').toUpperCase();
   const ctaType = String(body.ctaType ?? 'LEARN_MORE').toUpperCase();
   const placement = String(body.placement ?? 'REELS').toUpperCase();
-  const startAt = body.startAt ? new Date(body.startAt).toISOString() : now();
-  const endAt = body.endAt ? new Date(body.endAt).toISOString() : null;
+  const startDate = body.startAt ? new Date(body.startAt) : new Date(now());
+  const endDate = body.endAt ? new Date(body.endAt) : null;
+  if (Number.isNaN(startDate.getTime()) || (endDate && Number.isNaN(endDate.getTime()))) throw new HttpError(400, 'invalid_schedule', 'Enter valid ISO start and end dates');
+  const startAt = startDate.toISOString();
+  const endAt = endDate ? endDate.toISOString() : null;
   if (!title || !safeHttpUrl(mediaUrl) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_ad', 'A title, uploaded media URL and HTTPS destination URL are required');
   if (!['IMAGE','VIDEO'].includes(mediaType) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType) || !['REELS','FEED','EXPLORE'].includes(placement)) throw new HttpError(400, 'invalid_ad_options', 'Unsupported media, destination or placement');
   if (endAt && new Date(endAt).getTime() <= new Date(startAt).getTime()) throw new HttpError(400, 'invalid_schedule', 'The end date must be after the start date');
