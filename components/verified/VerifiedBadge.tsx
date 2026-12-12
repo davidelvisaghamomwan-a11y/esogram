@@ -24,6 +24,7 @@ import {
   type TextStyle,
 } from 'react-native';
 import { useVerifiedSheetStore } from '@/store/verifiedSheetStore';
+import { useProfileStore } from '@/store/profileStore';
 
 /** Instagram's verified blue, the same in light and dark. */
 export const VERIFIED_BLUE = '#0095F6';
@@ -45,7 +46,7 @@ type BadgeProps = {
 
 export function VerifiedBadge({
   username,
-  isVerified = true,
+  isVerified = false,
   showUsername = Boolean(username),
   size = 14,
   label = 'Verified account',
@@ -55,11 +56,15 @@ export function VerifiedBadge({
   onPressUsername,
 }: BadgeProps) {
   const openSheet = useVerifiedSheetStore((state) => state.open);
+  const profileVerified = useProfileStore((state) =>
+    username ? Boolean(state.users[username]?.isVerified) : false
+  );
+  const verified = Boolean(isVerified || profileVerified);
   const scale = useRef(new Animated.Value(0)).current;
 
   // The badge pops in when a profile becomes verified, so the change is seen.
   useEffect(() => {
-    if (!isVerified) return;
+    if (!verified) return;
     scale.setValue(0);
     Animated.spring(scale, {
       toValue: 1,
@@ -67,9 +72,9 @@ export function VerifiedBadge({
       friction: 5,
       tension: 140,
     }).start();
-  }, [isVerified, scale]);
+  }, [verified, scale]);
 
-  if (!isVerified) {
+  if (!verified) {
     return showUsername && username ? (
       <Text style={usernameStyle} numberOfLines={1}>
         {username}
@@ -131,7 +136,7 @@ export function VerifiedBadge({
  */
 export function VerifiedInline({
   username,
-  isVerified = true,
+  isVerified = false,
   size = 12,
 }: {
   username: string;
@@ -139,7 +144,8 @@ export function VerifiedInline({
   size?: number;
 }) {
   const openSheet = useVerifiedSheetStore((state) => state.open);
-  if (!isVerified) return null;
+  const profileVerified = useProfileStore((state) => Boolean(state.users[username]?.isVerified));
+  if (!isVerified && !profileVerified) return null;
 
   return (
     <Text
