@@ -34,19 +34,19 @@ async function send<T>(path: string, init?: RequestInit): Promise<LocationResult
 }
 
 export function searchLocations(query: string): Promise<LocationResult<Location[]>> {
-  return send<Location[]>(`/locations/search?q=${encodeURIComponent(query.trim())}`);
+  return send<Location[]>(`/api/locations/search?q=${encodeURIComponent(query.trim())}`);
 }
 
 export function nearbyLocations(lat: number, lng: number): Promise<LocationResult<Location[]>> {
-  return send<Location[]>(`/locations/nearby?lat=${lat}&lng=${lng}`);
+  return send<Location[]>(`/api/locations/nearby?lat=${lat}&lng=${lng}`);
 }
 
 export function fetchLocation(id: string): Promise<LocationResult<Location>> {
-  return send<Location>(`/locations/${encodeURIComponent(id)}`);
+  return send<Location>(`/api/locations/${encodeURIComponent(id)}`);
 }
 
 export function fetchLocationPosts(id: string): Promise<LocationResult<unknown[]>> {
-  return send(`/locations/${encodeURIComponent(id)}/posts`);
+  return send(`/api/locations/${encodeURIComponent(id)}/posts`);
 }
 
 export function createLocation(input: {
@@ -57,14 +57,14 @@ export function createLocation(input: {
   lat?: number;
   lng?: number;
 }): Promise<LocationResult<Location>> {
-  return send<Location>('/locations', {
+  return send<Location>('/api/locations', {
     method: 'POST',
     body: JSON.stringify(input),
   });
 }
 
 export function attachPostLocation(postId: string, locationId: string): Promise<LocationResult<undefined>> {
-  return send(`/posts/${encodeURIComponent(postId)}/location`, {
+  return send(`/api/posts/${encodeURIComponent(postId)}/location`, {
     method: 'POST',
     body: JSON.stringify({ location_id: locationId }),
   });

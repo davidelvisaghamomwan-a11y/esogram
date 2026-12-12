@@ -1,8 +1,8 @@
 /**
  * Which feed the Home dropdown shows, and the accounts in Favorites.
  *
- * The Worker has no favorites route, so both live on the device and survive a
- * restart. `view` is the choice the dropdown makes:
+ * The Worker keeps the favorites (`/api/favorites`) and the view choice stays on
+ * the device. `view` is the choice the dropdown makes:
  *   forYou    - everyone, mixed at random (the default)
  *   following - only the accounts you follow
  *   followers - only the accounts that follow you
@@ -10,6 +10,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { fetchFavoriteAccounts, setFavoriteAccount } from '@/lib/api';
 
 export type FeedView = 'forYou' | 'following' | 'followers' | 'favorites';
 
@@ -56,6 +57,13 @@ export const useFeedViewStore = create<FeedViewState>((set, get) => ({
       // A bad record starts from the mixed feed and no favorites.
     }
     set({ view, favorites, ready: true });
+    // The account's favourites come from the Worker, so they follow a new phone.
+    const remote = await fetchFavoriteAccounts().catch(() => []);
+    if (remote.length) {
+      const merged = Array.from(new Set([...favorites, ...remote.map((row) => row.username)]));
+      set({ favorites: merged });
+      save(view, merged);
+    }
   },
 
   setView: (view) => {
@@ -71,5 +79,6 @@ export const useFeedViewStore = create<FeedViewState>((set, get) => ({
       : [...get().favorites, handle];
     set({ favorites });
     save(get().view, favorites);
+    void setFavoriteAccount(handle, favorites.includes(handle)).catch(() => {});
   },
 }));

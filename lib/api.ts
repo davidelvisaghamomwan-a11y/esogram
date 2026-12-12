@@ -53,13 +53,23 @@ export function getTwoFactorDeviceToken(): string | null {
   return twoFactorDeviceToken;
 }
 
+/** What a username check answers: may I use it, and what else is free. */
+export type UsernameCheck = {
+  available: boolean;
+  /** Free handles offered when this one is taken. Empty when it is free. */
+  suggestions: string[];
+};
+
 /** Live case-insensitive username availability check (the Worker enforces it again on insert). */
-export async function checkUsernameAvailability(username: string): Promise<boolean> {
+export async function checkUsernameAvailability(username: string): Promise<UsernameCheck> {
   const handle = username.trim().toLowerCase();
-  const result = await apiRequest<{ available: boolean }>(
+  const result = await apiRequest<{ available: boolean; suggestions?: string[] }>(
     `/api/auth/username-available?username=${encodeURIComponent(handle)}`
   );
-  return result.available;
+  return {
+    available: Boolean(result.available),
+    suggestions: Array.isArray(result.suggestions) ? result.suggestions : [],
+  };
 }
 
 export class ApiError extends Error {
@@ -542,6 +552,8 @@ export type UserProfile = FeedUser & {
   isFollowing: boolean;
   isMe: boolean;
   email?: string | null;
+  /** Blue tick. The Worker sets it for the administrator and for moderators. */
+  isVerified?: boolean;
 };
 
 /** What the profile grid needs: a post id and one image. */
@@ -562,6 +574,7 @@ type UserRow = {
   following_count: number;
   is_following: number;
   is_me: number;
+  is_verified?: number | boolean | null;
   email?: string | null;
   location?: string | null;
 };
@@ -598,6 +611,7 @@ function mapProfile(row: UserRow): UserProfile {
     following: Number(row.following_count ?? 0),
     isFollowing: Boolean(row.is_following),
     isMe: Boolean(row.is_me),
+    isVerified: Boolean(row.is_verified),
     email: row.email ?? null,
     location: row.location ?? null,
   };
@@ -716,6 +730,25 @@ export async function fetchSearchSuggestions(): Promise<SearchSuggestions> {
 /* -------------------------------------------------------------------------- */
 /* Follow                                                                     */
 /* -------------------------------------------------------------------------- */
+
+/** The accounts in the Favourites view of the home feed. */
+export async function fetchFavoriteAccounts(): Promise<{ username: string; name: string }[]> {
+  if (!isApiConfigured) return [];
+  const data = await apiRequest<{ accounts?: { username?: string; name?: string }[] }>(
+    '/api/favorites'
+  );
+  return (data.accounts ?? [])
+    .filter((row) => Boolean(row.username))
+    .map((row) => ({ username: row.username as string, name: row.name ?? (row.username as string) }));
+}
+
+/** Adds or removes one account from Favourites. */
+export async function setFavoriteAccount(username: string, favorite: boolean): Promise<void> {
+  if (!isApiConfigured) return;
+  await apiRequest(`/api/favorites/${encodeURIComponent(username)}`, {
+    method: favorite ? 'POST' : 'DELETE',
+  });
+}
 
 /** Follows or unfollows `userId`. The profile screen updates optimistically. */
 export async function setFollowing(userId: string, following: boolean): Promise<void> {

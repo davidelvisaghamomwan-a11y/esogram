@@ -27,24 +27,24 @@ async function send<T>(path: string, init?: RequestInit): Promise<NotesResult<T>
 }
 
 export function fetchNotes(): Promise<NotesResult<Note[]>> {
-  return send<Note[]>('/notes');
+  return send<Note[]>('/api/notes');
 }
 
 export function createNote(note: Omit<Note, 'id'>): Promise<NotesResult<Note>> {
-  return send<Note>('/notes', { method: 'POST', body: JSON.stringify(note) });
+  return send<Note>('/api/notes', { method: 'POST', body: JSON.stringify(note) });
 }
 
 export function deleteNote(id: string): Promise<NotesResult<undefined>> {
-  return send<undefined>(`/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return send<undefined>(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export function replyToNote(id: string, text: string): Promise<NotesResult<undefined>> {
-  return send<undefined>(`/notes/${encodeURIComponent(id)}/reply`, {
+  return send<undefined>(`/api/notes/${encodeURIComponent(id)}/reply`, {
     method: 'POST',
     body: JSON.stringify({ text }),
   });
 }
 
 export function fetchNote(username: string): Promise<NotesResult<Note>> {
-  return send<Note>(`/notes/${encodeURIComponent(username)}`);
+  return send<Note>(`/api/notes/${encodeURIComponent(username)}`);
 }

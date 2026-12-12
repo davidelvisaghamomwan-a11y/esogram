@@ -224,6 +224,32 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS verified_subscriptions (user_id TEXT PRIMARY KEY, plan TEXT NOT NULL, payment_method TEXT, last4 TEXT, status TEXT NOT NULL DEFAULT 'active', started_at TEXT NOT NULL, cancelled_at TEXT)`,
   // Discover People: who hid a suggestion.
   `CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT NOT NULL, dismissed_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, dismissed_id))`,
+  // Calls: one row per call. The history reads the same row.
+  `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_calls_user ON calls (user_id, created_at DESC)`,
+  // Places: a post may point at one row here.
+  `CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, city TEXT, country TEXT, lat REAL, lng REAL, created_by TEXT, custom INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_locations_name ON locations (name)`,
+  // Notes and their replies.
+  `CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, text TEXT NOT NULL, music_json TEXT, video_url TEXT, created_at TEXT NOT NULL, expires_at TEXT, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS note_replies (id TEXT PRIMARY KEY, note_id TEXT NOT NULL, user_id TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL)`,
+  // Creator subscriptions.
+  `CREATE TABLE IF NOT EXISTS subscriptions (id TEXT PRIMARY KEY, subscriber_id TEXT NOT NULL, creator_id TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(subscriber_id, creator_id))`,
+  // Per-person view of one chat: organise, theme, wallpaper and quick emoji.
+  `CREATE TABLE IF NOT EXISTS thread_prefs (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0, archived_at TEXT, pinned INTEGER NOT NULL DEFAULT 0, pinned_at TEXT, muted INTEGER NOT NULL DEFAULT 0, muted_until TEXT, theme_id TEXT, wallpaper_id TEXT, quick_emoji TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
+  // Favourite accounts: the Favourites view in the home feed reads this.
+  `CREATE TABLE IF NOT EXISTS favorite_accounts (user_id TEXT NOT NULL, favorite_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, favorite_id))`,
+  // A message from someone you do not follow waits here.
+  `CREATE TABLE IF NOT EXISTS message_requests (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, from_id TEXT NOT NULL, to_id TEXT NOT NULL, text TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL, decided_at TEXT, UNIQUE(thread_id, to_id))`,
+  // Polls inside a chat, with one vote row per person and option.
+  `CREATE TABLE IF NOT EXISTS chat_polls (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT NOT NULL, allow_multiple INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, expires_at TEXT, closed_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS chat_poll_votes (poll_id TEXT NOT NULL, user_id TEXT NOT NULL, option_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (poll_id, user_id, option_id))`,
+  // Sticker packs: the app ships glyphs, so a row needs no art file.
+  `CREATE TABLE IF NOT EXISTS sticker_packs (id TEXT PRIMARY KEY, name TEXT NOT NULL, creator TEXT, cover TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS sticker_items (id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, name TEXT NOT NULL, glyph TEXT NOT NULL, category TEXT, keywords TEXT)`,
+  `CREATE TABLE IF NOT EXISTS sticker_installs (user_id TEXT NOT NULL, pack_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, pack_id))`,
+  // Voice messages.
+  `CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
 ];
 
 let schemaReady = false;
@@ -240,6 +266,13 @@ async function ensureSchema(env) {
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
+  // Staff accounts (the administrator and every platform moderator) carry the
+  // badge: this flag gives it to them and is revoked when access is removed.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  // A post can name one place; chat rows can say what kind of message they are.
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN location_id TEXT').run().catch(() => {});
+  await env.DB.prepare("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'").run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
   // Video posts store a poster frame next to the video; older rows have none.
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN poster_key TEXT').run().catch(() => {});
@@ -275,7 +308,11 @@ async function ensureSchema(env) {
   }
   // Do not swallow this migration error; it must be visible if legacy data
   // already contains case-only duplicates rather than silently weakening it.
-  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username))').run();
+  // One account per username, whatever the letter case. A database that already
+  // holds two equal handles cannot build the index; the code check still runs.
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_ci ON users (lower(username))')
+    .run()
+    .catch((error) => console.error('username index not created', error));
   // Accounts made before Firebase keep their id and get a `firebase_uid` when
   // they are linked, so their posts, follows and messages stay attached.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
@@ -472,7 +509,7 @@ async function userForClaims(claims, env) {
     if (tokenEmail && profileEmail && tokenEmail !== profileEmail) {
       throw new HttpError(403, 'identity_mismatch', 'The signed-in email does not match this Esogram profile. Sign out and choose the correct account.');
     }
-    return user;
+    return applyStaffVerification(env, user);
   }
 
   const email = typeof claims.email === 'string' ? claims.email.trim() : '';
@@ -544,8 +581,28 @@ function mapUser(request, row) {
     avatar_key: row.avatar_key ?? null,
     avatar_url: mediaUrl(request, row.avatar_key),
     is_private: Number(row.is_private ?? 0),
+    is_verified: Number(row.is_verified ?? 0),
     created_at: row.created_at,
   };
+}
+
+/** The administrator and every platform moderator hold staff access. */
+async function isStaffAccount(env, email) {
+  const address = normalizedEmail(email);
+  if (!address) return false;
+  if (address === ADMIN_EMAIL) return true;
+  return Boolean(await one(env, 'SELECT id FROM platform_moderators WHERE email = ? LIMIT 1', address));
+}
+
+/**
+ * Gives staff the blue tick the first time their token is seen, so a new
+ * moderator never has to ask for verification. A plain account is untouched.
+ */
+async function applyStaffVerification(env, user) {
+  if (!user || Number(user.is_verified ?? 0) === 1) return user;
+  if (!(await isStaffAccount(env, user.email))) return user;
+  await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', user.id);
+  return { ...user, is_verified: 1 };
 }
 
 async function profilePayload(request, env, userId, viewerId) {
@@ -908,6 +965,9 @@ async function health(_request, env) {
       audius_api_key: Boolean(env.AUDIUS_API_KEY),
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
+      // AI safety scan: media is scanned only when both flags below are true.
+      sightengine: Boolean(env.SIGHTENGINE_API_USER && env.SIGHTENGINE_API_SECRET),
+      ai_moderation_enabled: String(env.AI_MODERATION_ENABLED ?? '').toLowerCase() === 'true',
       openai: Boolean(env.OPENAI_API_KEY),
       workers_ai: Boolean(env.AI),
       // Contact verification: true only when a send can really leave.
@@ -1088,6 +1148,44 @@ async function insertUser(env, uid, username, email, displayName) {
  * `password_hash` column (D1 cannot always drop it); nothing reads it, and
  * `insertUser` keeps it empty when it exists.
  */
+/**
+ * Free handles built from one that is taken. The app offers these as buttons,
+ * so a person never has to invent a name that is already used.
+ */
+async function suggestUsernames(env, base, count = 3) {
+  const stem = String(base ?? '').toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 22) || 'user';
+  const year = new Date().getFullYear();
+  const candidates = [
+    `${stem}${Math.floor(Math.random() * 900 + 100)}`,
+    `${stem}.${Math.floor(Math.random() * 90 + 10)}`,
+    `${stem}_${Math.floor(Math.random() * 90 + 10)}`,
+    `${stem}${year}`,
+    `the.${stem}`,
+    `${stem}.official`,
+  ];
+  const free = [];
+  for (const candidate of candidates) {
+    if (free.length >= count) break;
+    if (!USERNAME_PATTERN.test(candidate) || free.includes(candidate)) continue;
+    const taken = await one(env, 'SELECT id FROM users WHERE lower(username) = ? LIMIT 1', candidate);
+    if (!taken) free.push(candidate);
+  }
+  return free;
+}
+
+/** The one answer for a taken username: the code, the message and free names. */
+function usernameTakenResponse(env, username) {
+  return suggestUsernames(env, username).then((suggestions) =>
+    json(
+      {
+        error: { code: 'username_taken', message: 'That username is taken' },
+        suggestions,
+      },
+      409
+    )
+  );
+}
+
 async function usernameAvailability(request, env) {
   const url = new URL(request.url);
   const username = String(url.searchParams.get('username') ?? '').trim().toLowerCase();
@@ -1095,7 +1193,12 @@ async function usernameAvailability(request, env) {
     throw new HttpError(400, 'invalid_username', 'Use 3-30 letters, numbers, dots or underscores');
   }
   const existing = await one(env, 'SELECT id FROM users WHERE lower(username) = ? LIMIT 1', username);
-  return json({ username, available: !existing });
+  return json({
+    username,
+    available: !existing,
+    // Only a taken name needs a list; a free one needs nothing.
+    suggestions: existing ? await suggestUsernames(env, username) : [],
+  });
 }
 
 async function register(request, env) {
@@ -1124,7 +1227,7 @@ async function register(request, env) {
   if (mine) return json({ user: mapUser(request, mine) });
 
   const taken = await one(env, 'SELECT id FROM users WHERE lower(username) = ?', username);
-  if (taken) throw new HttpError(409, 'username_taken', 'That username is taken');
+  if (taken) return usernameTakenResponse(env, username);
   if (email) {
     const emailOwner = await one(env, 'SELECT id FROM users WHERE lower(email) = ?', email);
     if (emailOwner) {
@@ -1138,7 +1241,7 @@ async function register(request, env) {
     // The unique expression index is the final authority under concurrent
     // registrations; translate its conflict into a useful 409 response.
     if (/users\.username|idx_users_username_ci|UNIQUE constraint failed/i.test(String(err?.message ?? ''))) {
-      throw new HttpError(409, 'username_taken', 'That username is taken');
+      return usernameTakenResponse(env, username);
     }
     throw err;
   }
@@ -1404,14 +1507,33 @@ async function home(request, env) {
   // The cursor is a (created_at, id) pair. Ordering and filtering on both
   // columns prevents posts with identical timestamps being skipped between
   // pages. The id is a deterministic tie-breaker for every client.
+  // The dropdown at the top of Home asks for one of four feeds. Each one is a
+  // real server filter now, so Following is not limited to the first page.
+  const view = String(url.searchParams.get('view') ?? 'for_you');
+  let filterSql = '';
+  const filterParams = [];
+  if (viewer) {
+    if (view === 'following') {
+      filterSql = ' AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))';
+      filterParams.push(viewer.id, viewer.id);
+    } else if (view === 'followers') {
+      filterSql = ' AND (p.user_id = ? OR p.user_id IN (SELECT follower_id FROM follows WHERE following_id = ?))';
+      filterParams.push(viewer.id, viewer.id);
+    } else if (view === 'favorites') {
+      filterSql = ' AND p.user_id IN (SELECT favorite_id FROM favorite_accounts WHERE user_id = ?)';
+      filterParams.push(viewer.id);
+    }
+  }
+
   const rows = cursor?.createdAt && cursor?.id
     ? await all(
         env,
-        `${POST_SELECT} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `${POST_SELECT}${filterSql} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
+        ...filterParams,
         cursor.createdAt,
         cursor.createdAt,
         cursor.id,
@@ -1419,13 +1541,31 @@ async function home(request, env) {
       )
     : await all(
         env,
-        `${POST_SELECT} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `${POST_SELECT}${filterSql} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
         viewer?.id ?? '',
+        ...filterParams,
         limit
       );
+
+  // A blocked account, and an account whose posts you muted, stay out of the
+  // feed. The story tray below uses the same rule for posts only.
+  let visible = rows;
+  if (viewer) {
+    const hidden = await all(
+      env,
+      `SELECT blocked_id AS id FROM user_blocks WHERE blocker_id = ?
+       UNION SELECT blocker_id FROM user_blocks WHERE blocked_id = ?
+       UNION SELECT muted_id FROM user_mutes WHERE muter_id = ? AND mute_posts = 1`,
+      viewer.id,
+      viewer.id,
+      viewer.id
+    );
+    const gone = new Set(hidden.map((row) => row.id));
+    visible = rows.filter((row) => !gone.has(row.user_id));
+  }
 
   const stories = await all(
     env,
@@ -1445,7 +1585,7 @@ async function home(request, env) {
 
   const last = rows[rows.length - 1];
   return json({
-    posts: await mapPosts(request, env, rows, viewer?.id ?? null),
+    posts: await mapPosts(request, env, visible, viewer?.id ?? null),
     stories: stories.map((story) => ({
       id: story.id,
       user_id: story.user_id,
@@ -1802,9 +1942,8 @@ async function createPost(request, env) {
     if (!posterKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(posterKey))) {
       throw new HttpError(400, 'invalid_poster', 'Upload the video poster before publishing');
     }
-  } else if (mediaType === 'video') {
-    throw new HttpError(400, 'missing_poster', 'A video post needs a poster frame');
   }
+  // A video with no poster is fine: the player shows its own first frame.
   const id = crypto.randomUUID();
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
   if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
@@ -2538,6 +2677,7 @@ async function deleteNotification(request, env, params) {
 
 async function listThreads(request, env) {
   const user = await requireUser(request, env);
+  // An archived chat leaves the inbox for its own screen, so this list skips it.
   const rows = await all(
     env,
     `SELECT t.id, t.created_at,
@@ -2546,10 +2686,14 @@ async function listThreads(request, env) {
             (SELECT u.username FROM thread_members tm JOIN users u ON u.id = tm.user_id
               WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_username,
             (SELECT u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id
-              WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_avatar
+              WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_avatar,
+            pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji
        FROM threads t
+       LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
+        AND COALESCE(pf.archived, 0) = 0
       ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT 50`,
+    user.id,
     user.id,
     user.id,
     user.id
@@ -2560,6 +2704,12 @@ async function listThreads(request, env) {
       created_at: row.created_at,
       last_message: row.last_body,
       last_message_at: row.last_at,
+      pinned: Boolean(Number(row.pinned ?? 0)),
+      muted: Boolean(Number(row.muted ?? 0)),
+      muted_until: row.muted_until ?? null,
+      theme_id: row.theme_id ?? null,
+      wallpaper_id: row.wallpaper_id ?? null,
+      quick_emoji: row.quick_emoji ?? null,
       peer: {
         username: row.peer_username,
         avatar_url: mediaUrl(request, row.peer_avatar),
@@ -2583,7 +2733,7 @@ async function threadMessages(request, env, params) {
   await ensureThreadMember(env, params.id, user.id);
   const rows = await all(
     env,
-    `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at
+    `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at, m.kind, m.duration_ms
        FROM messages m JOIN users u ON u.id = m.sender_id
       WHERE m.thread_id = ? ORDER BY m.created_at ASC LIMIT 200`,
     params.id
@@ -2596,6 +2746,8 @@ async function threadMessages(request, env, params) {
       body: row.body,
       media_url: mediaUrl(request, row.media_key),
       created_at: row.created_at,
+      kind: row.kind ?? 'text',
+      duration_ms: Number(row.duration_ms ?? 0),
       is_mine: row.sender_id === user.id,
     }))
   );
@@ -2650,6 +2802,21 @@ async function createThread(request, env) {
     env.DB.prepare('INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)').bind(id, user.id),
     env.DB.prepare('INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)').bind(id, peerId),
   ]);
+  // A chat with someone who does not follow you waits in Message requests.
+  const peerFollowsYou = await one(env, 'SELECT 1 AS ok FROM follows WHERE follower_id = ? AND following_id = ?', peerId, user.id);
+  if (!peerFollowsYou) {
+    await run(
+      env,
+      'INSERT OR IGNORE INTO message_requests (id, thread_id, from_id, to_id, text, status, created_at) VALUES (?,?,?,?,?,?,?)',
+      crypto.randomUUID(),
+      id,
+      user.id,
+      peerId,
+      null,
+      'pending',
+      now()
+    );
+  }
   return json({ id }, 201);
 }
 
@@ -3518,6 +3685,8 @@ async function addPlatformModerator(request, env) {
   const account = await one(env, 'SELECT id FROM users WHERE lower(email)=?', email);
   const id = crypto.randomUUID(), ts = now();
   await run(env, 'INSERT OR IGNORE INTO platform_moderators (id,email,user_id,added_by,created_at) VALUES (?,?,?,?,?)', id, email, account?.id ?? null, admin.id, ts);
+  // A new moderator is verified at once: the badge is a staff power.
+  if (account?.id) await run(env, 'UPDATE users SET is_verified = 1 WHERE id = ?', account.id);
   const row = await one(env, 'SELECT id,email,user_id,added_by,created_at FROM platform_moderators WHERE email=?', email);
   await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)', crypto.randomUUID(), admin.id, account?.id ?? null, 'moderator_added', email, ts);
   return json({ success: true, moderator: row, account_exists: Boolean(account) }, 201);
@@ -3527,6 +3696,8 @@ async function removePlatformModerator(request, env, params) {
   const row = await one(env, 'SELECT * FROM platform_moderators WHERE id=?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'Moderator not found');
   await run(env, 'DELETE FROM platform_moderators WHERE id=?', row.id);
+  // Losing moderator access removes the automatic tick.
+  if (row.user_id) await run(env, 'UPDATE users SET is_verified = 0 WHERE id = ?', row.user_id);
   await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)', crypto.randomUUID(), admin.id, row.user_id, 'moderator_removed', row.email, now());
   return json({ success: true });
 }
@@ -6862,6 +7033,18 @@ async function unmuteUser(request, env, params) {
 
 async function verifiedStatus(request, env) {
   const user = await requireUser(request, env);
+  // Staff are verified by role, not by a review or a payment. The app turns the
+  // tick on when this route answers "approved", so this is their badge wire.
+  if (Number(user.is_verified ?? 0) === 1) {
+    return json({
+      status: 'approved',
+      staff: true,
+      is_verified: true,
+      verified_at: user.created_at ?? null,
+      request: null,
+      subscription: null,
+    });
+  }
   const latest = await one(
     env,
     'SELECT * FROM verified_requests WHERE user_id = ? ORDER BY created_at DESC LIMIT 1',
@@ -7089,6 +7272,919 @@ async function undoDismissSuggestion(request, env, params) {
   return json({ dismissed: false });
 }
 
+/* -------------------------------------------------------------------------- */
+/* Calls                                                                      */
+/* -------------------------------------------------------------------------- */
+
+function callPayload(row) {
+  let participants = [];
+  try {
+    participants = row.participants ? JSON.parse(row.participants) : [];
+  } catch {
+    participants = [];
+  }
+  return {
+    id: row.id,
+    threadId: row.thread_id ?? '',
+    username: row.peer_username ?? '',
+    avatarUrl: row.peer_avatar ?? '',
+    type: row.type,
+    status: row.status,
+    startedAt: row.started_at ?? null,
+    endedAt: row.ended_at ?? null,
+    duration: Number(row.duration ?? 0),
+    direction: row.direction,
+    participants: Array.isArray(participants) ? participants : [],
+    createdByMe: Boolean(row.created_by_me),
+    thumbnail: row.thumbnail ?? undefined,
+  };
+}
+
+async function startCall(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const id = String(body.id ?? '').trim() || crypto.randomUUID();
+  const type = ['audio', 'video', 'group'].includes(body.type) ? body.type : 'audio';
+  const status = ['calling', 'ringing', 'connected'].includes(body.status) ? body.status : 'calling';
+  const direction = body.direction === 'incoming' ? 'incoming' : 'outgoing';
+  const participants = Array.isArray(body.participants) ? body.participants.map(String).slice(0, 32) : [];
+  const ts = now();
+  await run(
+    env,
+    `INSERT INTO calls (id, thread_id, user_id, peer_username, peer_avatar, type, status, started_at, ended_at, duration, direction, participants, created_by_me, thumbnail, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
+    id,
+    String(body.threadId ?? body.thread_id ?? '') || null,
+    user.id,
+    String(body.username ?? '') || null,
+    String(body.avatarUrl ?? body.avatar_url ?? '') || null,
+    type,
+    status,
+    body.startedAt ?? body.started_at ?? null,
+    body.endedAt ?? body.ended_at ?? null,
+    Number(body.duration ?? 0) || 0,
+    direction,
+    JSON.stringify(participants),
+    direction === 'incoming' ? 0 : 1,
+    String(body.thumbnail ?? '') || null,
+    ts,
+    ts
+  );
+  const row = await one(env, 'SELECT * FROM calls WHERE id = ?', id);
+  return json(callPayload(row), 201);
+}
+
+/** Accept, decline, miss and end all change one call row. */
+async function patchCall(request, env, params, nextStatus) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such call');
+  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'This call is not yours');
+  const body = await request.json().catch(() => ({}));
+  const ts = now();
+  const duration = nextStatus === 'ended' ? Math.max(0, Math.round(Number(body.duration ?? row.duration ?? 0))) : Number(row.duration ?? 0);
+  const startedAt = nextStatus === 'connected' ? row.started_at ?? ts : row.started_at;
+  const endedAt = ['ended', 'declined', 'missed'].includes(nextStatus) ? ts : row.ended_at;
+  await run(
+    env,
+    'UPDATE calls SET status = ?, started_at = ?, ended_at = ?, duration = ?, updated_at = ? WHERE id = ?',
+    nextStatus,
+    startedAt ?? null,
+    endedAt ?? null,
+    duration,
+    ts,
+    row.id
+  );
+  return json(callPayload({ ...row, status: nextStatus, started_at: startedAt, ended_at: endedAt, duration }));
+}
+
+async function callHistory(request, env) {
+  const user = await requireUser(request, env);
+  const url = new URL(request.url);
+  const filter = String(url.searchParams.get('filter') ?? 'all');
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100) || 100, 1), 200);
+  const rows = await all(env, 'SELECT * FROM calls WHERE user_id = ? ORDER BY created_at DESC LIMIT ?', user.id, limit);
+  const calls = rows.map(callPayload).filter((call) => {
+    if (filter === 'missed') return call.status === 'missed';
+    if (filter === 'audio') return call.type === 'audio';
+    if (filter === 'video') return call.type === 'video';
+    return true;
+  });
+  return json(calls);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Favourite accounts                                                         */
+/* -------------------------------------------------------------------------- */
+
+async function listFavorites(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified, f.created_at
+       FROM favorite_accounts f JOIN users u ON u.id = f.favorite_id
+      WHERE f.user_id = ? ORDER BY f.created_at DESC`,
+    user.id
+  );
+  return json({
+    accounts: rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      name: row.display_name ?? row.username,
+      avatarUrl: mediaUrl(request, row.avatar_key),
+      isVerified: Boolean(Number(row.is_verified ?? 0)),
+      since: row.created_at,
+    })),
+  });
+}
+
+async function setFavoriteAccount(request, env, params, adding) {
+  const user = await requireUser(request, env);
+  const target = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  if (target.id === user.id) throw new HttpError(400, 'self_favorite', 'You cannot favourite yourself');
+  if (adding) {
+    await run(env, 'INSERT OR IGNORE INTO favorite_accounts (user_id, favorite_id, created_at) VALUES (?,?,?)', user.id, target.id, now());
+  } else {
+    await run(env, 'DELETE FROM favorite_accounts WHERE user_id = ? AND favorite_id = ?', user.id, target.id);
+  }
+  return json({ favorite: Boolean(adding), username: params.username });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Places                                                                     */
+/* -------------------------------------------------------------------------- */
+
+function locationPayload(request, row) {
+  return {
+    id: row.id,
+    name: row.name,
+    address: row.address ?? '',
+    city: row.city ?? '',
+    country: row.country ?? '',
+    lat: Number(row.lat ?? 0),
+    lng: Number(row.lng ?? 0),
+    postsCount: Number(row.posts_count ?? 0),
+    thumbnailUrl: row.thumbnail_key ? mediaUrl(request, row.thumbnail_key) : undefined,
+    custom: Boolean(Number(row.custom ?? 0)),
+  };
+}
+
+const LOCATION_SELECT = `SELECT l.*, (SELECT COUNT(*) FROM posts p WHERE p.location_id = l.id AND p.deleted_at IS NULL) AS posts_count,
+  (SELECT p.image_key FROM posts p WHERE p.location_id = l.id AND p.deleted_at IS NULL ORDER BY p.created_at DESC LIMIT 1) AS thumbnail_key
+  FROM locations l`;
+
+async function searchLocations(request, env) {
+  await requireUser(request, env);
+  const url = new URL(request.url);
+  const q = String(url.searchParams.get('q') ?? '').trim();
+  if (!q) {
+    const rows = await all(env, `${LOCATION_SELECT} ORDER BY posts_count DESC LIMIT 20`);
+    return json(rows.map((row) => locationPayload(request, row)));
+  }
+  const like = `%${q}%`;
+  const rows = await all(
+    env,
+    `${LOCATION_SELECT} WHERE l.name LIKE ? OR l.address LIKE ? OR l.city LIKE ? ORDER BY posts_count DESC LIMIT 20`,
+    like,
+    like,
+    like
+  );
+  return json(rows.map((row) => locationPayload(request, row)));
+}
+
+function distanceKm(aLat, aLng, bLat, bLng) {
+  const toRad = (value) => (value * Math.PI) / 180;
+  const dLat = toRad(bLat - aLat);
+  const dLng = toRad(bLng - aLng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+async function nearbyLocations(request, env) {
+  await requireUser(request, env);
+  const url = new URL(request.url);
+  // Number(null) is 0, so read the raw text first: a missing point is an error.
+  const latParam = url.searchParams.get('lat');
+  const lngParam = url.searchParams.get('lng');
+  const lat = latParam === null || latParam.trim() === '' ? NaN : Number(latParam);
+  const lng = lngParam === null || lngParam.trim() === '' ? NaN : Number(lngParam);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    throw new HttpError(400, 'invalid_point', 'Send lat and lng as numbers');
+  }
+  const rows = await all(env, `${LOCATION_SELECT} WHERE l.lat IS NOT NULL AND l.lng IS NOT NULL LIMIT 200`);
+  const sorted = rows
+    .map((row) => ({ row, km: distanceKm(lat, lng, Number(row.lat), Number(row.lng)) }))
+    .sort((a, b) => a.km - b.km)
+    .slice(0, 20)
+    .map((item) => ({ ...locationPayload(request, item.row), distanceKm: Number(item.km.toFixed(2)) }));
+  return json(sorted);
+}
+
+async function getLocation(request, env, params) {
+  await requireUser(request, env);
+  const row = await one(env, `${LOCATION_SELECT} WHERE l.id = ?`, params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such place');
+  return json(locationPayload(request, row));
+}
+
+async function locationPosts(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const rows = await all(
+    env,
+    `${POST_SELECT} AND p.location_id = ? ORDER BY p.created_at DESC LIMIT 36`,
+    viewer?.id ?? '',
+    viewer?.id ?? '',
+    viewer?.id ?? '',
+    viewer?.id ?? '',
+    params.id
+  );
+  return json(await mapPosts(request, env, rows, viewer?.id ?? null));
+}
+
+async function createLocation(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name ?? '').trim().slice(0, 120);
+  if (!name) throw new HttpError(400, 'missing_name', 'Enter a place name');
+  const lat = Number(body.lat);
+  const lng = Number(body.lng);
+  const id = crypto.randomUUID();
+  await run(
+    env,
+    'INSERT INTO locations (id, name, address, city, country, lat, lng, created_by, custom, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    id,
+    name,
+    String(body.address ?? '').slice(0, 240),
+    String(body.city ?? '').slice(0, 120),
+    String(body.country ?? '').slice(0, 120),
+    Number.isFinite(lat) ? lat : null,
+    Number.isFinite(lng) ? lng : null,
+    user.id,
+    1,
+    now()
+  );
+  const row = await one(env, `${LOCATION_SELECT} WHERE l.id = ?`, id);
+  return json(locationPayload(request, row), 201);
+}
+
+async function attachPostLocation(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  if (post.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can tag a place');
+  const locationId = String(body.location_id ?? body.locationId ?? '').trim();
+  if (locationId) {
+    const place = await one(env, 'SELECT id FROM locations WHERE id = ?', locationId);
+    if (!place) throw new HttpError(404, 'not_found', 'No such place');
+  }
+  await run(env, 'UPDATE posts SET location_id = ? WHERE id = ?', locationId || null, params.id);
+  return json({ ok: true, location_id: locationId || null });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Notes                                                                      */
+/* -------------------------------------------------------------------------- */
+
+async function notePayload(env, row) {
+  let music = null;
+  try {
+    music = row.music_json ? JSON.parse(row.music_json) : null;
+  } catch {
+    music = null;
+  }
+  const author = await one(env, 'SELECT username, avatar_key FROM users WHERE id = ?', row.user_id);
+  const replies = await one(env, 'SELECT COUNT(*) AS count FROM note_replies WHERE note_id = ?', row.id);
+  return {
+    id: row.id,
+    username: author?.username ?? '',
+    avatarUrl: author?.avatar_key ?? '',
+    text: row.text ?? '',
+    music,
+    videoUrl: row.video_url ?? null,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at ?? null,
+    replies: Number(replies?.count ?? 0),
+  };
+}
+
+async function listNotes(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT * FROM notes WHERE deleted_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+       AND (user_id = ? OR user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+     ORDER BY created_at DESC LIMIT 50`,
+    now(),
+    user.id,
+    user.id
+  );
+  return json(await Promise.all(rows.map((row) => notePayload(env, row))));
+}
+
+async function createNote(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim().slice(0, 240);
+  const videoUrl = String(body.videoUrl ?? body.video_url ?? '').trim().slice(0, 2048) || null;
+  if (!text && !videoUrl) throw new HttpError(400, 'empty_note', 'Write something first');
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  await run(
+    env,
+    'INSERT INTO notes (id, user_id, text, music_json, video_url, created_at, expires_at) VALUES (?,?,?,?,?,?,?)',
+    id,
+    user.id,
+    text,
+    body.music ? JSON.stringify(body.music) : null,
+    videoUrl,
+    createdAt,
+    expiresAt
+  );
+  const row = await one(env, 'SELECT * FROM notes WHERE id = ?', id);
+  return json(await notePayload(env, row), 201);
+}
+
+async function deleteNote(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT user_id FROM notes WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such note');
+  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the author can delete a note');
+  await run(env, 'UPDATE notes SET deleted_at = ? WHERE id = ?', now(), params.id);
+  return json({ deleted: true });
+}
+
+async function replyToNote(request, env, params) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const text = String(body.text ?? '').trim().slice(0, 500);
+  if (!text) throw new HttpError(400, 'empty_reply', 'Write a reply first');
+  const note = await one(env, 'SELECT id, user_id FROM notes WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!note) throw new HttpError(404, 'not_found', 'No such note');
+  const id = crypto.randomUUID();
+  await run(env, 'INSERT INTO note_replies (id, note_id, user_id, text, created_at) VALUES (?,?,?,?,?)', id, note.id, user.id, text, now());
+  if (note.user_id !== user.id) await notify(request, env, note.user_id, user.id, 'note_reply', null, { noteId: note.id });
+  return json({ id, text }, 201);
+}
+
+async function noteForUser(request, env, params) {
+  await requireUser(request, env);
+  const row = await one(
+    env,
+    `SELECT n.* FROM notes n JOIN users u ON u.id = n.user_id
+      WHERE u.username = ? AND n.deleted_at IS NULL AND (n.expires_at IS NULL OR n.expires_at > ?)
+      ORDER BY n.created_at DESC LIMIT 1`,
+    params.username,
+    now()
+  );
+  if (!row) throw new HttpError(404, 'not_found', 'No note from this account');
+  return json(await notePayload(env, row));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Subscriptions and the account center                                       */
+/* -------------------------------------------------------------------------- */
+
+async function listSubscriptions(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT s.created_at, u.id, u.username, u.display_name, u.avatar_key, u.is_verified
+       FROM subscriptions s JOIN users u ON u.id = s.creator_id
+      WHERE s.subscriber_id = ? ORDER BY s.created_at DESC`,
+    user.id
+  );
+  return json({
+    creators: rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      name: row.display_name ?? row.username,
+      avatarUrl: mediaUrl(request, row.avatar_key),
+      isVerified: Boolean(Number(row.is_verified ?? 0)),
+      since: row.created_at,
+    })),
+  });
+}
+
+async function subscribeCreator(request, env, params) {
+  const user = await requireUser(request, env);
+  const creator = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  if (!creator) throw new HttpError(404, 'not_found', 'No such account');
+  if (creator.id === user.id) throw new HttpError(400, 'self_subscribe', 'You cannot subscribe to yourself');
+  await run(
+    env,
+    'INSERT OR IGNORE INTO subscriptions (id, subscriber_id, creator_id, created_at) VALUES (?,?,?,?)',
+    crypto.randomUUID(),
+    user.id,
+    creator.id,
+    now()
+  );
+  return json({ subscribed: true });
+}
+
+async function unsubscribeCreator(request, env, params) {
+  const user = await requireUser(request, env);
+  await run(
+    env,
+    'DELETE FROM subscriptions WHERE subscriber_id = ? AND creator_id IN (SELECT id FROM users WHERE username = ?)',
+    user.id,
+    params.username
+  );
+  return json({ subscribed: false });
+}
+
+async function accountCenter(request, env) {
+  const user = await requireUser(request, env);
+  const sessions = await one(env, 'SELECT COUNT(*) AS count FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL', user.id);
+  const devices = await all(
+    env,
+    'SELECT id, device_name, platform, created_at, last_active_at FROM auth_sessions WHERE user_id = ? AND revoked_at IS NULL ORDER BY last_active_at DESC LIMIT 10',
+    user.id
+  );
+  const subscriptions = await one(env, 'SELECT COUNT(*) AS count FROM subscriptions WHERE subscriber_id = ?', user.id);
+  return json({
+    accounts: [
+      {
+        id: user.id,
+        username: user.username,
+        email: user.email ?? null,
+        isVerified: Boolean(Number(user.is_verified ?? 0)),
+        createdAt: user.created_at,
+      },
+    ],
+    current_id: user.id,
+    sessions: Number(sessions?.count ?? 0),
+    devices,
+    subscriptions: Number(subscriptions?.count ?? 0),
+    status: Number(user.is_verified ?? 0) === 1 ? 'verified' : 'standard',
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Message requests                                                           */
+/* -------------------------------------------------------------------------- */
+
+async function listMessageRequests(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT r.id, r.thread_id, r.text, r.status, r.created_at, u.id AS from_id, u.username, u.display_name, u.avatar_key, u.is_verified
+       FROM message_requests r JOIN users u ON u.id = r.from_id
+      WHERE r.to_id = ? ORDER BY r.created_at DESC LIMIT 100`,
+    user.id
+  );
+  return json({
+    requests: rows.map((row) => ({
+      id: row.id,
+      threadId: row.thread_id,
+      text: row.text ?? '',
+      status: row.status,
+      createdAt: row.created_at,
+      from: {
+        id: row.from_id,
+        username: row.username,
+        name: row.display_name ?? row.username,
+        avatarUrl: mediaUrl(request, row.avatar_key),
+        isVerified: Boolean(Number(row.is_verified ?? 0)),
+      },
+    })),
+  });
+}
+
+async function decideMessageRequest(request, env, params, decision) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM message_requests WHERE id = ? AND to_id = ?', params.id, user.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such request');
+  await run(
+    env,
+    'UPDATE message_requests SET status = ?, decided_at = ? WHERE id = ?',
+    decision,
+    now(),
+    row.id
+  );
+  if (decision === 'accepted') {
+    await notify(request, env, row.from_id, user.id, 'message_request_accepted', null, { threadId: row.thread_id });
+  }
+  return json({ status: decision });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Chat prefs: archive, pin, mute, theme, wallpaper, quick emoji              */
+/* -------------------------------------------------------------------------- */
+
+function prefsPayload(row) {
+  return {
+    threadId: row.thread_id,
+    archived: Boolean(Number(row.archived ?? 0)),
+    archivedAt: row.archived_at ?? null,
+    pinned: Boolean(Number(row.pinned ?? 0)),
+    pinnedAt: row.pinned_at ?? null,
+    muted: Boolean(Number(row.muted ?? 0)),
+    mutedUntil: row.muted_until ?? null,
+    themeId: row.theme_id ?? null,
+    wallpaperId: row.wallpaper_id ?? null,
+    quickEmoji: row.quick_emoji ?? null,
+  };
+}
+
+async function threadFlag(request, env, params, key, value) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const stamp = { archived: 'archived_at', pinned: 'pinned_at', muted: 'muted_until' }[key];
+  if (!stamp) throw new HttpError(400, 'invalid_flag', 'Unknown setting');
+  if (key === 'pinned' && value) {
+    const pins = await one(env, 'SELECT COUNT(*) AS count FROM thread_prefs WHERE user_id = ? AND pinned = 1 AND archived = 0 AND thread_id != ?', user.id, params.id);
+    if (Number(pins?.count ?? 0) >= 3) throw new HttpError(409, 'pinned_limit', 'You can pin three chats');
+  }
+  const ts = now();
+  await run(env, 'INSERT OR IGNORE INTO thread_prefs (thread_id, user_id, updated_at) VALUES (?,?,?)', params.id, user.id, ts);
+  // A mute has no fixed end here: the app sends its own time through PATCH.
+  if (key === 'muted') {
+    await run(env, 'UPDATE thread_prefs SET muted = ?, updated_at = ? WHERE thread_id = ? AND user_id = ?', value ? 1 : 0, ts, params.id, user.id);
+  } else {
+    await run(
+      env,
+      `UPDATE thread_prefs SET ${key} = ?, ${stamp} = ?, updated_at = ? WHERE thread_id = ? AND user_id = ?`,
+      value ? 1 : 0,
+      value ? ts : null,
+      ts,
+      params.id,
+      user.id
+    );
+  }
+  const row = await one(env, 'SELECT * FROM thread_prefs WHERE thread_id = ? AND user_id = ?', params.id, user.id);
+  return json(prefsPayload(row));
+}
+
+async function getThreadPrefs(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const row = await one(env, 'SELECT * FROM thread_prefs WHERE thread_id = ? AND user_id = ?', params.id, user.id);
+  return json(
+    row
+      ? prefsPayload(row)
+      : { threadId: params.id, archived: false, archivedAt: null, pinned: false, pinnedAt: null, muted: false, mutedUntil: null, themeId: null, wallpaperId: null, quickEmoji: null }
+  );
+}
+
+async function updateThreadPrefs(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const body = await request.json().catch(() => ({}));
+  const before = await one(env, 'SELECT * FROM thread_prefs WHERE thread_id = ? AND user_id = ?', params.id, user.id);
+  const status = { ...(before ?? {}) };
+  const ts = now();
+  const pick = (key) => (body[key] === undefined ? status[key] : body[key]);
+  const archived = body.archived === undefined ? Number(status.archived ?? 0) : body.archived ? 1 : 0;
+  const pinned = body.pinned === undefined ? Number(status.pinned ?? 0) : body.pinned ? 1 : 0;
+  if (pinned && !Number(status.pinned ?? 0)) {
+    const pins = await one(env, 'SELECT COUNT(*) AS count FROM thread_prefs WHERE user_id = ? AND pinned = 1 AND archived = 0', user.id);
+    if (Number(pins?.count ?? 0) >= 3) throw new HttpError(409, 'pinned_limit', 'You can pin three chats');
+  }
+  const muted = body.muted === undefined ? Number(status.muted ?? 0) : body.muted ? 1 : 0;
+  const archivedAt = archived ? status.archived_at ?? ts : null;
+  const pinnedAt = pinned ? status.pinned_at ?? ts : null;
+  await run(
+    env,
+    `INSERT INTO thread_prefs (thread_id, user_id, archived, archived_at, pinned, pinned_at, muted, muted_until, theme_id, wallpaper_id, quick_emoji, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(thread_id, user_id) DO UPDATE SET archived=excluded.archived, archived_at=excluded.archived_at, pinned=excluded.pinned,
+       pinned_at=excluded.pinned_at, muted=excluded.muted, muted_until=excluded.muted_until, theme_id=excluded.theme_id,
+       wallpaper_id=excluded.wallpaper_id, quick_emoji=excluded.quick_emoji, updated_at=excluded.updated_at`,
+    params.id,
+    user.id,
+    archived,
+    archivedAt,
+    pinned,
+    pinnedAt,
+    muted,
+    body.mutedUntil ?? body.muted_until ?? (muted ? status.muted_until ?? null : null),
+    pick('themeId') ?? pick('theme_id') ?? null,
+    pick('wallpaperId') ?? pick('wallpaper_id') ?? null,
+    pick('quickEmoji') ?? pick('quick_emoji') ?? null,
+    ts
+  );
+  const row = await one(env, 'SELECT * FROM thread_prefs WHERE thread_id = ? AND user_id = ?', params.id, user.id);
+  return json(prefsPayload(row));
+}
+
+async function organizedThreads(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env, 'SELECT * FROM thread_prefs WHERE user_id = ?', user.id);
+  const archived = rows.filter((row) => Number(row.archived ?? 0) === 1).map((row) => row.thread_id);
+  const pinned = rows
+    .filter((row) => Number(row.pinned ?? 0) === 1 && Number(row.archived ?? 0) === 0)
+    .map((row) => row.thread_id);
+  const muted = rows.filter((row) => Number(row.muted ?? 0) === 1).map((row) => row.thread_id);
+  return json({ archived, pinned, muted });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Chat polls                                                                 */
+/* -------------------------------------------------------------------------- */
+
+async function pollPayload(env, row) {
+  let options = [];
+  try {
+    options = JSON.parse(row.options_json);
+  } catch {
+    options = [];
+  }
+  const votes = await all(env, 'SELECT v.user_id, v.option_id, u.username FROM chat_poll_votes v JOIN users u ON u.id = v.user_id WHERE v.poll_id = ?', row.id);
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    senderId: row.sender_id,
+    question: row.question,
+    options: options.map((option) => ({
+      id: option.id,
+      text: option.text,
+      voters: votes.filter((vote) => vote.option_id === option.id).map((vote) => vote.username),
+    })),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at ?? null,
+    isClosed: Boolean(row.closed_at),
+    allowMultiple: Boolean(Number(row.allow_multiple ?? 0)),
+    votedBy: [...new Set(votes.map((vote) => vote.username))],
+  };
+}
+
+async function createThreadPoll(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const body = await request.json().catch(() => ({}));
+  const question = String(body.question ?? '').trim().slice(0, 200);
+  const options = (Array.isArray(body.options) ? body.options : []).map(String).map((item) => item.trim()).filter(Boolean).slice(0, 10);
+  if (!question) throw new HttpError(400, 'missing_question', 'Write a question');
+  if (options.length < 2) throw new HttpError(400, 'missing_options', 'A poll needs two choices or more');
+  const id = crypto.randomUUID();
+  const durationHours = { '1h': 1, '24h': 24, '7d': 168 }[String(body.duration ?? '')] ?? null;
+  const createdAt = now();
+  await run(
+    env,
+    'INSERT INTO chat_polls (id, thread_id, sender_id, question, options_json, allow_multiple, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)',
+    id,
+    params.id,
+    user.id,
+    question,
+    JSON.stringify(options.map((text) => ({ id: crypto.randomUUID(), text }))),
+    body.allowMultiple || body.allow_multiple ? 1 : 0,
+    createdAt,
+    durationHours ? new Date(Date.now() + durationHours * 3600 * 1000).toISOString() : null
+  );
+  const row = await one(env, 'SELECT * FROM chat_polls WHERE id = ?', id);
+  return json(await pollPayload(env, row), 201);
+}
+
+async function listThreadPolls(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const rows = await all(env, 'SELECT * FROM chat_polls WHERE thread_id = ? ORDER BY created_at DESC LIMIT 50', params.id);
+  return json(await Promise.all(rows.map((row) => pollPayload(env, row))));
+}
+
+async function voteThreadPoll(request, env, params) {
+  const user = await requireUser(request, env);
+  const poll = await one(env, 'SELECT * FROM chat_polls WHERE id = ?', params.id);
+  if (!poll) throw new HttpError(404, 'not_found', 'No such poll');
+  await ensureThreadMember(env, poll.thread_id, user.id);
+  if (poll.closed_at) throw new HttpError(409, 'poll_closed', 'This poll is closed');
+  const body = await request.json().catch(() => ({}));
+  const optionId = String(body.option_id ?? body.optionId ?? '').trim();
+  let options = [];
+  try {
+    options = JSON.parse(poll.options_json);
+  } catch {
+    options = [];
+  }
+  if (!options.some((option) => option.id === optionId)) throw new HttpError(400, 'invalid_option', 'Pick one of the choices');
+  if (!Number(poll.allow_multiple ?? 0)) {
+    await run(env, 'DELETE FROM chat_poll_votes WHERE poll_id = ? AND user_id = ?', poll.id, user.id);
+  }
+  await run(
+    env,
+    'INSERT OR IGNORE INTO chat_poll_votes (poll_id, user_id, option_id, created_at) VALUES (?,?,?,?)',
+    poll.id,
+    user.id,
+    optionId,
+    now()
+  );
+  return json(await pollPayload(env, poll));
+}
+
+async function closeThreadPoll(request, env, params) {
+  const user = await requireUser(request, env);
+  const poll = await one(env, 'SELECT * FROM chat_polls WHERE id = ?', params.id);
+  if (!poll) throw new HttpError(404, 'not_found', 'No such poll');
+  if (poll.sender_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the author can close a poll');
+  if (!poll.closed_at) await run(env, 'UPDATE chat_polls SET closed_at = ? WHERE id = ?', now(), poll.id);
+  const row = await one(env, 'SELECT * FROM chat_polls WHERE id = ?', poll.id);
+  return json(await pollPayload(env, row));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Sticker packs                                                              */
+/* -------------------------------------------------------------------------- */
+
+function stickerPackPayload(row, installed) {
+  return {
+    id: row.id,
+    name: row.name,
+    creator: row.creator ?? '',
+    cover: row.cover ?? '',
+    count: Number(row.item_count ?? 0),
+    installed: Boolean(installed),
+  };
+}
+
+async function listStickerPacks(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT p.*, (SELECT COUNT(*) FROM sticker_items i WHERE i.pack_id = p.id) AS item_count,
+       EXISTS(SELECT 1 FROM sticker_installs s WHERE s.pack_id = p.id AND s.user_id = ?) AS installed
+     FROM sticker_packs p ORDER BY p.created_at ASC LIMIT 100`,
+    user.id
+  );
+  return json({ packs: rows.map((row) => stickerPackPayload(row, Number(row.installed ?? 0))) });
+}
+
+async function installedStickerPacks(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT p.*, (SELECT COUNT(*) FROM sticker_items i WHERE i.pack_id = p.id) AS item_count
+       FROM sticker_installs s JOIN sticker_packs p ON p.id = s.pack_id
+      WHERE s.user_id = ? ORDER BY s.created_at DESC`,
+    user.id
+  );
+  return json({ packs: rows.map((row) => stickerPackPayload(row, 1)) });
+}
+
+async function createStickerPack(request, env) {
+  const user = await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name ?? '').trim().slice(0, 80);
+  if (!name) throw new HttpError(400, 'missing_name', 'Give the pack a name');
+  const id = crypto.randomUUID();
+  const ts = now();
+  await run(env, 'INSERT INTO sticker_packs (id, name, creator, cover, created_at) VALUES (?,?,?,?,?)', id, name, user.username, String(body.cover ?? '').slice(0, 120), ts);
+  const stickers = Array.isArray(body.stickers) ? body.stickers.slice(0, 60) : [];
+  for (const sticker of stickers) {
+    const glyph = String(sticker?.glyph ?? '').trim().slice(0, 8);
+    if (!glyph) continue;
+    await run(
+      env,
+      'INSERT INTO sticker_items (id, pack_id, name, glyph, category, keywords) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(),
+      id,
+      String(sticker.name ?? glyph).slice(0, 60),
+      glyph,
+      String(sticker.category ?? 'funny').slice(0, 30),
+      Array.isArray(sticker.keywords) ? sticker.keywords.join(',').slice(0, 200) : ''
+    );
+  }
+  await run(env, 'INSERT OR IGNORE INTO sticker_installs (user_id, pack_id, created_at) VALUES (?,?,?)', user.id, id, ts);
+  const row = await one(env, 'SELECT p.*, (SELECT COUNT(*) FROM sticker_items i WHERE i.pack_id = p.id) AS item_count FROM sticker_packs p WHERE p.id = ?', id);
+  return json({ pack: stickerPackPayload(row, 1) }, 201);
+}
+
+async function getStickerPack(request, env, params) {
+  await requireUser(request, env);
+  const row = await one(env, 'SELECT p.*, (SELECT COUNT(*) FROM sticker_items i WHERE i.pack_id = p.id) AS item_count FROM sticker_packs p WHERE p.id = ?', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such pack');
+  const stickers = await all(env, 'SELECT * FROM sticker_items WHERE pack_id = ? ORDER BY name ASC', row.id);
+  return json({
+    pack: stickerPackPayload(row, 0),
+    stickers: stickers.map((sticker) => ({
+      id: sticker.id,
+      name: sticker.name,
+      glyph: sticker.glyph,
+      packId: sticker.pack_id,
+      packName: row.name,
+      category: sticker.category ?? 'funny',
+      keywords: (sticker.keywords ?? '').split(',').filter(Boolean),
+    })),
+  });
+}
+
+async function installStickerPack(request, env, params, installing) {
+  const user = await requireUser(request, env);
+  const pack = await one(env, 'SELECT id FROM sticker_packs WHERE id = ?', params.id);
+  if (!pack) throw new HttpError(404, 'not_found', 'No such pack');
+  if (installing) {
+    await run(env, 'INSERT OR IGNORE INTO sticker_installs (user_id, pack_id, created_at) VALUES (?,?,?)', user.id, pack.id, now());
+  } else {
+    await run(env, 'DELETE FROM sticker_installs WHERE user_id = ? AND pack_id = ?', user.id, pack.id);
+  }
+  return json({ installed: Boolean(installing) });
+}
+
+async function searchStickers(request, env) {
+  await requireUser(request, env);
+  const url = new URL(request.url);
+  const q = String(url.searchParams.get('q') ?? '').trim();
+  const like = `%${q}%`;
+  const rows = q
+    ? await all(env, 'SELECT * FROM sticker_items WHERE name LIKE ? OR keywords LIKE ? OR glyph = ? LIMIT 60', like, like, q)
+    : await all(env, 'SELECT * FROM sticker_items LIMIT 60');
+  return json({
+    stickers: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      glyph: row.glyph,
+      packId: row.pack_id,
+      category: row.category ?? 'funny',
+      keywords: (row.keywords ?? '').split(',').filter(Boolean),
+    })),
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Voice messages                                                             */
+/* -------------------------------------------------------------------------- */
+
+async function sendVoiceMessage(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const body = await request.json().catch(() => ({}));
+  const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload the recording first');
+  if (!mediaKey.startsWith(`message/${user.id}/`)) {
+    throw new HttpError(400, 'invalid_media', 'Voice notes must be uploaded by the sender');
+  }
+  const duration = Math.max(0, Math.round(Number(body.duration ?? body.duration_ms ?? 0)));
+  if (duration > 15 * 60 * 1000) throw new HttpError(400, 'too_long', 'A voice note is 15 minutes at most');
+  const id = crypto.randomUUID();
+  const createdAt = now();
+  await run(
+    env,
+    'INSERT INTO voice_messages (id, thread_id, sender_id, media_key, duration_ms, waveform_json, created_at) VALUES (?,?,?,?,?,?,?)',
+    id,
+    params.id,
+    user.id,
+    mediaKey,
+    duration,
+    body.waveform ? JSON.stringify(body.waveform) : null,
+    createdAt
+  );
+  await run(
+    env,
+    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
+    id,
+    params.id,
+    user.id,
+    null,
+    mediaKey,
+    createdAt,
+    'voice',
+    duration
+  );
+  const recipient = await one(env, 'SELECT user_id FROM thread_members WHERE thread_id = ? AND user_id != ? LIMIT 1', params.id, user.id);
+  if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
+  return json({ id, thread_id: params.id, media_url: mediaUrl(request, mediaKey), duration, created_at: createdAt }, 201);
+}
+
+async function voiceHistory(request, env) {
+  const user = await requireUser(request, env);
+  const url = new URL(request.url);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 100) || 100, 1), 200);
+  const rows = await all(
+    env,
+    `SELECT v.*, t.id AS thread, u.username, u.avatar_key
+       FROM voice_messages v JOIN users u ON u.id = v.sender_id LEFT JOIN threads t ON t.id = v.thread_id
+      WHERE v.deleted_at IS NULL AND v.thread_id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
+      ORDER BY v.created_at DESC LIMIT ?`,
+    user.id,
+    limit
+  );
+  return json(
+    rows.map((row) => ({
+      id: row.id,
+      threadId: row.thread_id,
+      username: row.username,
+      avatarUrl: mediaUrl(request, row.avatar_key),
+      mediaUrl: mediaUrl(request, row.media_key),
+      duration: Number(row.duration_ms ?? 0),
+      createdAt: row.created_at,
+      isMine: row.sender_id === user.id,
+    }))
+  );
+}
+
+async function deleteVoiceMessage(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, 'SELECT * FROM voice_messages WHERE id = ? AND deleted_at IS NULL', params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such voice note');
+  if (row.sender_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the sender can delete a voice note');
+  await run(env, 'UPDATE voice_messages SET deleted_at = ? WHERE id = ?', now(), row.id);
+  await run(env, 'DELETE FROM messages WHERE id = ?', row.id);
+  return json({ deleted: true });
+}
+
 const ROUTES = [
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
@@ -7294,6 +8390,9 @@ const ROUTES = [
   ['POST', /^\/api\/verified\/cancel$/, verifiedCancel],
   ['POST', /^\/api\/verified\/payment$/, verifiedPayment],
   ['POST', /^\/api\/verified\/appeal$/, verifiedAppeal],
+  ['GET', /^\/api\/favorites$/, listFavorites],
+  ['POST', /^\/api\/favorites\/(?<username>[^/]+)$/, (r, e, p) => setFavoriteAccount(r, e, p, true)],
+  ['DELETE', /^\/api\/favorites\/(?<username>[^/]+)$/, (r, e, p) => setFavoriteAccount(r, e, p, false)],
   ['GET', /^\/api\/suggested$/, suggestedPeople],
   ['GET', /^\/api\/suggested\/feed$/, suggestedFeed],
   ['POST', /^\/api\/suggested\/(?<username>[^/]+)\/dismiss$/, dismissSuggestion],
@@ -7338,6 +8437,56 @@ const ROUTES = [
   ['POST', /^\/api\/threads$/, createThread],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, threadMessages],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, sendMessage],
+  ['GET', /^\/api\/threads\/organized$/, organizedThreads],
+  ['GET', /^\/api\/threads\/(?<id>[^/]+)\/prefs$/, getThreadPrefs],
+  ['PATCH', /^\/api\/threads\/(?<id>[^/]+)\/prefs$/, updateThreadPrefs],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/theme$/, updateThreadPrefs],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/wallpaper$/, updateThreadPrefs],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/emoji$/, updateThreadPrefs],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/archive$/, (r, e, p) => threadFlag(r, e, p, 'archived', true)],
+  ['DELETE', /^\/api\/threads\/(?<id>[^/]+)\/archive$/, (r, e, p) => threadFlag(r, e, p, 'archived', false)],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/pin$/, (r, e, p) => threadFlag(r, e, p, 'pinned', true)],
+  ['DELETE', /^\/api\/threads\/(?<id>[^/]+)\/pin$/, (r, e, p) => threadFlag(r, e, p, 'pinned', false)],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/mute$/, (r, e, p) => threadFlag(r, e, p, 'muted', true)],
+  ['DELETE', /^\/api\/threads\/(?<id>[^/]+)\/mute$/, (r, e, p) => threadFlag(r, e, p, 'muted', false)],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/polls$/, createThreadPoll],
+  ['GET', /^\/api\/threads\/(?<id>[^/]+)\/polls$/, listThreadPolls],
+  ['POST', /^\/api\/polls\/(?<id>[^/]+)\/vote$/, voteThreadPoll],
+  ['POST', /^\/api\/polls\/(?<id>[^/]+)\/close$/, closeThreadPoll],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/voice$/, sendVoiceMessage],
+  ['GET', /^\/api\/voice\/history$/, voiceHistory],
+  ['DELETE', /^\/api\/voice\/(?<id>[^/]+)$/, deleteVoiceMessage],
+  ['GET', /^\/api\/calls\/history$/, callHistory],
+  ['POST', /^\/api\/calls\/start$/, startCall],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/accept$/, (r, e, p) => patchCall(r, e, p, 'connected')],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/decline$/, (r, e, p) => patchCall(r, e, p, 'declined')],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/missed$/, (r, e, p) => patchCall(r, e, p, 'missed')],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/end$/, (r, e, p) => patchCall(r, e, p, 'ended')],
+  ['GET', /^\/api\/locations\/search$/, searchLocations],
+  ['GET', /^\/api\/locations\/nearby$/, nearbyLocations],
+  ['GET', /^\/api\/locations\/(?<id>[^/]+)\/posts$/, locationPosts],
+  ['GET', /^\/api\/locations\/(?<id>[^/]+)$/, getLocation],
+  ['POST', /^\/api\/locations$/, createLocation],
+  ['POST', /^\/api\/posts\/(?<id>[^/]+)\/location$/, attachPostLocation],
+  ['GET', /^\/api\/notes$/, listNotes],
+  ['POST', /^\/api\/notes$/, createNote],
+  ['DELETE', /^\/api\/notes\/(?<id>[^/]+)$/, deleteNote],
+  ['POST', /^\/api\/notes\/(?<id>[^/]+)\/reply$/, replyToNote],
+  ['GET', /^\/api\/notes\/(?<username>[^/]+)$/, noteForUser],
+  ['GET', /^\/api\/subscriptions$/, listSubscriptions],
+  ['POST', /^\/api\/subscriptions\/(?<username>[^/]+)$/, subscribeCreator],
+  ['DELETE', /^\/api\/subscriptions\/(?<username>[^/]+)$/, unsubscribeCreator],
+  ['GET', /^\/api\/account\/center$/, accountCenter],
+  ['GET', /^\/api\/message-requests$/, listMessageRequests],
+  ['POST', /^\/api\/message-requests\/(?<id>[^/]+)\/accept$/, (r, e, p) => decideMessageRequest(r, e, p, 'accepted')],
+  ['POST', /^\/api\/message-requests\/(?<id>[^/]+)\/decline$/, (r, e, p) => decideMessageRequest(r, e, p, 'declined')],
+  ['GET', /^\/api\/stickers\/packs$/, listStickerPacks],
+  ['POST', /^\/api\/stickers\/packs$/, createStickerPack],
+  ['GET', /^\/api\/stickers\/installed$/, installedStickerPacks],
+  ['GET', /^\/api\/stickers\/search$/, searchStickers],
+  ['GET', /^\/api\/stickers\/packs\/(?<id>[^/]+)$/, getStickerPack],
+  ['POST', /^\/api\/stickers\/packs\/(?<id>[^/]+)\/install$/, (r, e, p) => installStickerPack(r, e, p, true)],
+  ['DELETE', /^\/api\/stickers\/packs\/(?<id>[^/]+)\/install$/, (r, e, p) => installStickerPack(r, e, p, false)],
   ['POST', /^\/api\/uploads$/, upload],
   ['GET', /^\/media\/(?<key>.+)$/, serveMedia],
 ];

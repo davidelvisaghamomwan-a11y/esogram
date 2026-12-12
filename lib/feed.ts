@@ -134,6 +134,8 @@ export type FeedPage = {
   stories: FeedStory[];
   cursor: string | null;
   source: 'd1' | 'sample';
+  /** Why the page is empty, when the request failed. */
+  error?: string;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -308,9 +310,20 @@ function updateLocalPost(postId: string, patch: Partial<FeedPost>) {
  * Loads one page of the home feed. `cursor === null` fetches the first page.
  * Falls back to the sample feed when no Worker is configured or it errors.
  */
+export type FeedViewKey = 'forYou' | 'following' | 'followers' | 'favorites';
+
+/** The four views are real server filters, so each one has its own query. */
+const SERVER_VIEW: Record<FeedViewKey, string> = {
+  forYou: 'for_you',
+  following: 'following',
+  followers: 'followers',
+  favorites: 'favorites',
+};
+
 export async function loadHomeFeed(
   cursor: string | null = null,
-  limit = 10
+  limit = 10,
+  view: FeedViewKey = 'forYou'
 ): Promise<FeedPage> {
   if (!isFeedApiConfigured) {
     if (cursor) return emptyPage();
@@ -319,7 +332,7 @@ export async function loadHomeFeed(
   }
 
   try {
-    const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const query = `limit=${limit}&view=${SERVER_VIEW[view]}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
     const data = await request<HomeResponse>(`/api/home?${query}`);
     return {
       posts: (data.posts ?? []).map(feedPostFromRow),
@@ -327,8 +340,12 @@ export async function loadHomeFeed(
       cursor: data.next_cursor ?? null,
       source: 'd1',
     };
-  } catch {
-    return cursor ? emptyPage() : samplePage();
+  } catch (error) {
+    // The screen stays alive, but it must say why it is empty: a silent empty
+    // feed looked like "no posts" when the request had actually failed.
+    console.warn('Home feed request failed:', error);
+    const message = error instanceof Error ? error.message : 'Could not reach the server';
+    return { ...(cursor ? emptyPage() : samplePage()), error: message };
   }
 }
 

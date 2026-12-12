@@ -53,6 +53,8 @@ export default function FinishSignupScreen() {
   const [dob, setDob] = useState<DobParts>(partsFromISO(''));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Free handles offered when the typed one is taken.
+  const [suggestions, setSuggestions] = useState<string[]>([]);
 
   const handle = username.trim().toLowerCase();
   const birthDate = isoFromParts(dob);
@@ -89,11 +91,16 @@ export default function FinishSignupScreen() {
     setBusy(true);
     try {
       if (isApiConfigured) {
-        const available = await checkUsernameAvailability(handle).catch(() => true);
-        if (!available) {
-          setError('That username is taken. Choose another.');
+        const check = await checkUsernameAvailability(handle).catch(() => ({
+          available: true,
+          suggestions: [] as string[],
+        }));
+        if (!check.available) {
+          setSuggestions(check.suggestions);
+          setError('That username is taken. Pick one of these, or type another.');
           return;
         }
+        setSuggestions([]);
       }
 
       await createProfileForSignedInAccount(handle, fullName.trim());
@@ -108,7 +115,9 @@ export default function FinishSignupScreen() {
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.code === 'username_taken') {
-        setError('That username is taken. Choose another.');
+        const check = await checkUsernameAvailability(handle).catch(() => null);
+        setSuggestions(check?.suggestions ?? []);
+        setError('That username is taken. Pick one of these, or type another.');
       } else if (err instanceof ApiError && err.code === 'invalid_username') {
         setError('Use 3 to 30 letters, numbers, dots or underscores.');
       } else if (err instanceof ApiError && err.code === 'email_taken') {
@@ -156,6 +165,7 @@ export default function FinishSignupScreen() {
             value={username}
             onChangeText={(value) => {
               setUsername(value);
+              setSuggestions([]);
               setError('');
             }}
             autoCapitalize="none"
@@ -173,6 +183,26 @@ export default function FinishSignupScreen() {
         <Text style={[styles.helper, { color: theme.textMuted }]}>
           Use 3 to 30 letters, numbers, dots or underscores.
         </Text>
+
+        {/* One username per account: a taken name offers free ones instead. */}
+        {suggestions.length ? (
+          <View style={styles.suggestions}>
+            {suggestions.map((name) => (
+              <Pressable
+                key={name}
+                onPress={() => {
+                  setUsername(name);
+                  setSuggestions([]);
+                  setError('');
+                }}
+                style={[styles.chip, { borderColor: theme.border }]}
+                accessibilityRole="button"
+                accessibilityLabel={`Use the username ${name}`}>
+                <Text style={[styles.chipText, { color: theme.text }]}>@{name}</Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
 
         <SectionLabel>Date of birth</SectionLabel>
         <DateOfBirthField
@@ -206,6 +236,14 @@ export default function FinishSignupScreen() {
 }
 
 const styles = StyleSheet.create({
+  suggestions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  chipText: { fontSize: 14, fontWeight: '600' },
   screen: { flex: 1 },
   intro: { fontSize: 14, lineHeight: 20, marginBottom: 14 },
   input: {

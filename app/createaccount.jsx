@@ -140,8 +140,14 @@ const Createaccount = () => {
     if (!USERNAME_PATTERN.test(handle) || !isApiConfigured) return;
     setCheckingUsername(true);
     try {
-      const available = await checkUsernameAvailability(handle);
-      setUsernameStatus(available ? 'Username is available' : 'That username is already taken');
+      const check = await checkUsernameAvailability(handle);
+      setUsernameStatus(
+        check.available
+          ? 'Username is available'
+          : check.suggestions.length
+            ? `That username is already taken. Try ${check.suggestions.map((name) => `@${name}`).join(', ')}.`
+            : 'That username is already taken'
+      );
     } catch {
       setUsernameStatus('Could not check username. It will be checked when you register.');
     } finally {

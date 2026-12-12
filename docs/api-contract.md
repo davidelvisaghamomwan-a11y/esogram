@@ -1,4 +1,7 @@
-# API contract — Esogram / Kindred ↔ Cloudflare Worker + D1 + R2
+# API contract
+
+Every key the Worker and the app can use is listed in `docs/api-keys.md`,
+with what it turns on and what happens without it. — Esogram / Kindred ↔ Cloudflare Worker + D1 + R2
 
 Every screen talks to `lib/api.ts` or `lib/feed.ts`. Those modules call the Worker when
 `EXPO_PUBLIC_API_URL` is set and fall back to `lib/mocks.ts` / the bundled sample feed
@@ -1095,6 +1098,185 @@ Tables: `user_blocks`, `user_mutes`.
 | POST | `/api/verified/appeal` | body `{ text }`; returns the request to `pending` |
 
 Tables: `verified_requests`, `verified_subscriptions`.
+
+**Staff are verified automatically.** The administrator and every account in
+`platform_moderators` get the tick with no request and no payment:
+
+- `users.is_verified` is set to `1` the first time the account makes a request.
+- `GET /api/verified/status` answers `{ status: "approved", staff: true }`.
+- Adding a moderator sets the flag at once; removing the moderator clears it.
+- Every profile row carries `is_verified` (`0` or `1`).
+
+## Usernames
+
+One account per username, in any letter case. A unique index
+(`idx_users_username_ci` on `lower(username)`) backs the rule, and the register
+route checks it before the insert.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/auth/username-available?username=` | `{ username, available, suggestions }` |
+
+When a name is taken, `suggestions` holds up to 3 free handles built from it
+(for example `tester217`, `tester.41`, `tester_26`). `POST /api/auth/register`
+with a taken name answers `409 { error: { code: "username_taken" }, suggestions }`.
+A username cannot be changed after sign-up, so this is the only place the rule
+needs to hold.
+
+## Calls
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/calls/start` | body is the call row; answers the call |
+| POST | `/api/calls/:id/accept` | status `connected`, sets `startedAt` |
+| POST | `/api/calls/:id/decline` | status `declined` |
+| POST | `/api/calls/:id/missed` | status `missed` |
+| POST | `/api/calls/:id/end` | body `{ duration }` in seconds |
+| GET | `/api/calls/history?filter=all\|missed\|audio\|video` | a list, newest first |
+
+Table: `calls`. Only the account that made the call can change it (`403 not_owner`).
+
+## Places
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/locations/search?q=` | a list; empty `q` lists the busiest places |
+| GET | `/api/locations/nearby?lat=&lng=` | nearest 20, each with `distanceKm`; a missing point is `400 invalid_point` |
+| GET | `/api/locations/:id` | one place |
+| GET | `/api/locations/:id/posts` | the posts tagged here |
+| POST | `/api/locations` | a custom place |
+| POST | `/api/posts/:id/location` | body `{ location_id }`; owner only |
+
+Tables: `locations`, plus `posts.location_id`.
+
+## Notes
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/notes` | notes from you and the people you follow, live only |
+| POST | `/api/notes` | body `{ text, music?, videoUrl? }`; needs one of text or video |
+| DELETE | `/api/notes/:id` | author only |
+| POST | `/api/notes/:id/reply` | body `{ text }` |
+| GET | `/api/notes/:username` | that person's newest live note |
+
+Tables: `notes`, `note_replies`. A note expires 24 hours after it is written.
+
+## Subscriptions and the account centre
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/subscriptions` | `{ creators }` you subscribe to |
+| POST | `/api/subscriptions/:username` | subscribe |
+| DELETE | `/api/subscriptions/:username` | stop |
+| GET | `/api/account/center` | accounts, live sessions, devices, subscription count |
+
+Table: `subscriptions`. You cannot subscribe to yourself.
+
+## Message requests
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/message-requests` | `{ requests }` sent to you |
+| POST | `/api/message-requests/:id/accept` | `accepted` |
+| POST | `/api/message-requests/:id/decline` | `declined` |
+
+Table: `message_requests`. A thread with someone who does not follow you opens a
+pending request for them.
+
+## Chat prefs: archive, pin, mute, theme, wallpaper, emoji
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/threads/organized` | `{ archived, pinned, muted }` thread ids |
+| GET | `/api/threads/:id/prefs` | this person's view of the chat |
+| PATCH | `/api/threads/:id/prefs` | any of `archived, pinned, muted, mutedUntil, themeId, wallpaperId, quickEmoji` |
+| POST / DELETE | `/api/threads/:id/archive`, `/pin`, `/mute` | the single switches |
+
+Table: `thread_prefs`. Three pins at most (`409 pinned_limit`). An archived chat
+leaves `GET /api/threads`; `GET /api/threads` now also carries `pinned`, `muted`,
+`theme_id`, `wallpaper_id` and `quick_emoji`.
+
+## Polls in chat
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/threads/:id/polls` | body `{ question, options[], allowMultiple, duration: 1h\|24h\|7d\|never }` |
+| GET | `/api/threads/:id/polls` | the polls in this chat |
+| POST | `/api/polls/:id/vote` | body `{ option_id }`; one choice replaces the last |
+| POST | `/api/polls/:id/close` | author only (`403 not_owner`) |
+
+Tables: `chat_polls`, `chat_poll_votes`. A vote on a closed poll is `409 poll_closed`.
+
+## Sticker packs
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/stickers/packs` | every pack, each with `installed` |
+| GET | `/api/stickers/installed` | the packs you added |
+| GET | `/api/stickers/packs/:id` | one pack and its stickers |
+| GET | `/api/stickers/search?q=` | search names, keywords and a glyph |
+| POST | `/api/stickers/packs` | a custom pack of glyphs |
+| POST / DELETE | `/api/stickers/packs/:id/install` | add or remove |
+
+Tables: `sticker_packs`, `sticker_items`, `sticker_installs`. A sticker is its
+glyph; the app needs no art file.
+
+## Voice messages
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/threads/:id/voice` | body `{ media_key, duration, waveform? }`; the key must start with `message/<your id>/` |
+| GET | `/api/voice/history?limit=` | every voice note in your chats |
+| DELETE | `/api/voice/:id` | sender only (`403 not_owner`) |
+
+Table: `voice_messages`. A voice note is also a `messages` row with `kind: 'voice'`
+and `duration_ms`, so the chat shows it in order.
+
+## Home feed views
+
+`GET /api/home?view=` takes one of four values. Each is a server filter, so the
+view is complete and not limited to the first page.
+
+| `view` | Shows |
+| --- | --- |
+| `for_you` (default) | every approved post |
+| `following` | your posts and the posts of the accounts you follow |
+| `followers` | your posts and the posts of the accounts that follow you |
+| `favorites` | the posts of your favourite accounts |
+
+An unknown value falls back to `for_you`. `limit` and `cursor` work with every
+view.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/favorites` | `{ accounts }` in your Favourites view |
+| POST | `/api/favorites/:username` | add |
+| DELETE | `/api/favorites/:username` | remove |
+
+Table: `favorite_accounts`. You cannot favourite yourself (`400 self_favorite`).
+
+## Feed rules
+
+`GET /api/home` leaves out a post by an account you blocked (in either direction)
+and by an account whose posts you muted. The story tray is unchanged.
+
+## AI safety scan
+
+New posts, their poster frames and new story media go through
+`scanMediaWithSightengine` before they can reach a feed. The scan is off unless
+the deployment sets these Worker secrets:
+
+| Secret | Use |
+| --- | --- |
+| `AI_MODERATION_ENABLED` | must be `true` to scan |
+| `SIGHTENGINE_API_USER` | account user |
+| `SIGHTENGINE_API_SECRET` | account secret |
+| `SIGHTENGINE_MODELS` | optional, default `nudity-2.1` |
+
+Run `GET /api/health` to read `sightengine` and `ai_moderation_enabled`, and
+`GET /api/moderation/ai/status` (moderator only) to read `enabled`, `configured`
+and `active`. When the scan is on and the provider fails, the post is not
+published: the Worker answers `503 moderation_unavailable`.
 
 ## Discover People
 

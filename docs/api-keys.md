@@ -1,0 +1,75 @@
+# API keys
+
+Every key the app and the Worker can use, what it turns on, and what happens
+without it. Nothing here is required for the basic app: sign-in, photos,
+stories, the feed, messages and profiles run on Firebase, D1 and R2 alone.
+
+## Where each key goes
+
+| Place | Set with | Reaches |
+| --- | --- | --- |
+| Worker secret | `npx wrangler secret put NAME` (or the Cloudflare dashboard → Worker → Settings → Variables and Secrets) | `worker/src/index.js` through `env.NAME` |
+| App key | `EXPO_PUBLIC_*` in the EAS `env` block (`eas.json`), a local `.env`, or the build environment | the app bundle; these are public values |
+
+Never put a Worker secret in the app: the bundle is public.
+
+## Worker secrets
+
+| Key | Turns on | Without it |
+| --- | --- | --- |
+| `FIREBASE_PROJECT_ID` | Checks every Firebase ID token | **Every signed-in call fails.** This one is required. |
+| `STRIPE_SECRET_KEY` | Coin checkout, advertiser checkout, creator payouts | Checkout answers `503`; no payment can start |
+| `STRIPE_WEBHOOK_SECRET` | Verifies Stripe callbacks | The webhook refuses the call |
+| `SIGHTENGINE_API_USER` | AI safety scan of new photos, videos, posters and stories | Scan is off; content publishes unscanned |
+| `SIGHTENGINE_API_SECRET` | Same, the second half of the pair | Same |
+| `SIGHTENGINE_MODELS` | Which Sightengine models run (default `nudity-2.1`) | Runs `nudity-2.1` |
+| `AI_MODERATION_ENABLED` | The switch. Must be `true` to scan | Scan is off, even with the keys above |
+| `OPENAI_API_KEY` | AI Studio: caption, hashtags, AI host chat, reel ideas | Those routes answer `503` |
+| `GIPHY_API_KEY` | GIF and sticker search through the Worker | The GIPHY routes answer `503` |
+| `AUDIUS_API_KEY` | Music search and the stream proxy | Music routes answer `503`; a post can still have no soundtrack |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Stream video upload and live | Video upload and live answer `503` |
+| `CLOUDFLARE_STREAM_API_TOKEN` | Same, the token half | Same |
+| `FCM_SERVICE_ACCOUNT_JSON` | Push notifications | No push is sent; in-app notifications still work |
+| `TWILIO_ACCOUNT_SID` | Phone number codes | Phone verification is off |
+| `TWILIO_AUTH_TOKEN` | Same (or use the API key pair below) | Same |
+| `TWILIO_API_KEY` | Same, key-pair style | Same |
+| `TWILIO_API_SECRET` | Same, key-pair style | Same |
+| `TWILIO_FROM` | The sending number | Same |
+| `TWILIO_MESSAGING_SERVICE_SID` | A messaging service instead of one number | Same |
+| `BREVO_API_KEY` | Email codes and email reports | Email is off |
+| `RESEND_API_KEY` | Email through Resend instead of Brevo | Email is off |
+| `MAIL_FROM` | The sender address for Brevo and Resend | Email is off even with a provider key |
+| `MAIL_FROM_NAME` | The sender name | The address is used alone |
+| `GOOGLE_TRANSLATE_API_KEY` | Text translation (comments, captions, live text) | Translation answers `503` |
+| `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
+| `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
+| `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |
+
+`GET /api/health` answers `true` or `false` for most of these, so you can check a
+deployment without signing in.
+
+## App keys (`EXPO_PUBLIC_*`)
+
+| Key | Turns on | Without it |
+| --- | --- | --- |
+| `EXPO_PUBLIC_API_URL` | The Worker origin | The app falls back to the built-in origin; set `mock` to run with no network |
+| `EXPO_PUBLIC_FIREBASE_API_KEY` | Sign-in, sign-up, password reset | **No sign-in.** Required |
+| `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN` | Same | No sign-in |
+| `EXPO_PUBLIC_FIREBASE_PROJECT_ID` | Same | No sign-in |
+| `EXPO_PUBLIC_FIREBASE_APP_ID` | Same | No sign-in |
+| `EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET` | Firebase storage reference (media itself stays on R2) | Optional |
+| `EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | Push registration | Optional |
+| `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | "Continue with Google" | The Google button is hidden |
+| `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` | Google sign-in on Android | Same |
+| `EXPO_PUBLIC_FACEBOOK_APP_ID` | "Continue with Facebook" | The Facebook button is hidden |
+| `EXPO_PUBLIC_GIPHY_API_KEY` | GIF search straight from the app (the Worker proxy is the normal path) | GIF search uses the Worker |
+| `EXPO_PUBLIC_DM_SOCKET_URL` | Live message events over Socket.io | Messages still send; no live typing or instant delivery |
+
+## The smallest useful set
+
+To run the app with photos, stories, feed, profiles and messages:
+
+- Worker: `FIREBASE_PROJECT_ID`
+- App: the four `EXPO_PUBLIC_FIREBASE_*` keys and `EXPO_PUBLIC_API_URL`
+
+Add the rest one feature at a time. Check `GET /api/health` after each secret.

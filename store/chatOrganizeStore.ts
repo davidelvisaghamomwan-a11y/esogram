@@ -19,6 +19,7 @@ import type { DmThread } from '@/lib/dmData';
 import { inboxOrder, pinnedOrder } from '@/data/mockOrganize';
 import { useDmStore } from '@/store/dmStore';
 import type { MuteDuration } from '@/data/mockOrganize';
+import { saveThreadPrefs } from '@/lib/chatApi';
 
 export type OrganizedThreads = {
   /** Pinned chats, newest pin first. At most three. */
@@ -65,14 +66,37 @@ export type OrganizeActions = {
 };
 
 export function useOrganizeActions(): OrganizeActions {
+  // The device row changes first; then the Worker keeps a copy, so the inbox
+  // looks the same on the next install. A missing route leaves the device copy.
+  const save = (threadId: string, patch: { archived?: boolean; pinned?: boolean; muted?: boolean }) => {
+    void saveThreadPrefs(threadId, patch);
+  };
   return {
-    pinChat: (threadId) => useDmStore.getState().pinThread(threadId),
-    unpinChat: (threadId) => useDmStore.getState().unpinThread(threadId),
-    archiveChat: (threadId) => useDmStore.getState().archiveChat(threadId),
-    unarchiveChat: (threadId) => useDmStore.getState().unarchiveChat(threadId),
-    muteChat: (threadId, duration = 'forever') =>
-      useDmStore.getState().muteThreadFor(threadId, duration),
-    unmuteChat: (threadId) => useDmStore.getState().unmuteThread(threadId),
+    pinChat: (threadId) => {
+      const pinned = useDmStore.getState().pinThread(threadId);
+      if (pinned) save(threadId, { pinned: true });
+      return pinned;
+    },
+    unpinChat: (threadId) => {
+      useDmStore.getState().unpinThread(threadId);
+      save(threadId, { pinned: false });
+    },
+    archiveChat: (threadId) => {
+      useDmStore.getState().archiveChat(threadId);
+      save(threadId, { archived: true });
+    },
+    unarchiveChat: (threadId) => {
+      useDmStore.getState().unarchiveChat(threadId);
+      save(threadId, { archived: false });
+    },
+    muteChat: (threadId, duration = 'forever') => {
+      useDmStore.getState().muteThreadFor(threadId, duration);
+      save(threadId, { muted: true });
+    },
+    unmuteChat: (threadId) => {
+      useDmStore.getState().unmuteThread(threadId);
+      save(threadId, { muted: false });
+    },
     unpinAll: () => useDmStore.getState().unpinAll(),
     unarchiveAll: () => useDmStore.getState().unarchiveAll(),
     unmuteAll: () => useDmStore.getState().unmuteAll(),

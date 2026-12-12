@@ -15,6 +15,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { saveThreadPrefs } from '@/lib/chatApi';
 import {
   DEFAULT_DM_SETTINGS,
   type DmMessage,
@@ -907,10 +908,13 @@ export const useDmStore = create<DmState>()((set, get) => ({
   clearMessages: (threadId) =>
     set((state) => ({ messages: { ...state.messages, [threadId]: [] } })),
 
-  setTheme: (threadId, theme) =>
+  setTheme: (threadId, theme) => {
     set((state) => ({
       threads: state.threads.map((item) => (item.id === threadId ? { ...item, theme } : item)),
-    })),
+    }));
+    // The Worker keeps the theme with the chat, so it survives a reinstall.
+    void saveThreadPrefs(threadId, { themeId: theme });
+  },
 
   applyTheme: (threadId, theme, name, by) => {
     // Both people see the change: the chat gets a centred system line that says
@@ -937,17 +941,21 @@ export const useDmStore = create<DmState>()((set, get) => ({
     }));
   },
 
-  setWallpaper: (threadId, wallpaper) =>
+  setWallpaper: (threadId, wallpaper) => {
     set((state) => ({
       threads: state.threads.map((item) =>
         item.id === threadId ? { ...item, wallpaper: wallpaper ?? undefined } : item
       ),
-    })),
+    }));
+    void saveThreadPrefs(threadId, { wallpaperId: wallpaper?.id ?? '' });
+  },
 
-  setQuickEmoji: (threadId, emoji) =>
+  setQuickEmoji: (threadId, emoji) => {
     set((state) => ({
       threads: state.threads.map((item) => (item.id === threadId ? { ...item, quickEmoji: emoji } : item)),
-    })),
+    }));
+    void saveThreadPrefs(threadId, { quickEmoji: emoji });
+  },
 
   setNickname: (threadId, nickname) =>
     set((state) => ({

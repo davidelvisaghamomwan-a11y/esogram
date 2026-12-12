@@ -25,6 +25,7 @@ import { useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { followersOf, useProfileStore } from '@/store/profileStore';
+import { useVerifiedStore } from '@/store/verifiedStore';
 import { useStoryStore } from '@/store/storyStore';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -117,6 +118,8 @@ const Home = () => {
   const [sponsoredAds, setSponsoredAds] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
+  // Set when GET /api/home fails, so the empty view can name the reason.
+  const [feedError, setFeedError] = useState(null);
 
   // Home only renders when someone is signed in, so the token reaches the
   // account that should receive the pushes. A repeat call replaces the row.
@@ -218,7 +221,7 @@ const Home = () => {
   const loadFirstPage = useCallback(async () => {
     try {
       const [page, liveNow, adResult] = await Promise.all([
-        loadHomeFeed(null, PAGE_SIZE),
+        loadHomeFeed(null, PAGE_SIZE, feedView),
         fetchLiveSessions().catch(() => []),
         fetchDeliveredAds('FEED').catch(() => ({ ads: [] })),
         // A story-sync outage must not prevent the post feed from rendering.
@@ -226,6 +229,8 @@ const Home = () => {
       ]);
       setSponsoredAds(adResult.ads ?? []);
       setPosts(page.posts.filter((post) => !hiddenPostIds.includes(post.id)));
+      // A failed request shows its reason, not a bare "No posts yet".
+      setFeedError(page.error ?? null);
       setStories(page.stories);
       setLiveSessions(liveNow);
       setCursor(page.cursor);
@@ -234,7 +239,7 @@ const Home = () => {
     } finally {
       setLoading(false);
     }
-  }, [hiddenPostIds, showNote]);
+  }, [feedView, hiddenPostIds, showNote]);
 
   useEffect(() => {
     loadFirstPage();
@@ -263,7 +268,12 @@ const Home = () => {
             avatar: typeof user.avatar === 'string' ? user.avatar : '',
             bio: user.bio,
             website: user.website,
+            // Staff accounts arrive verified, so their tick shows at once.
+            isVerified: Boolean(user.isVerified),
           });
+          // Ask the Worker too: a moderator or the administrator is verified by
+          // role, and this keeps the tick after a stored state says otherwise.
+          if (user.isVerified) useVerifiedStore.getState().refreshStatus().catch(() => {});
         } else {
           resetProfile();
         }
@@ -287,7 +297,7 @@ const Home = () => {
     if (!cursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await loadHomeFeed(cursor, PAGE_SIZE);
+      const page = await loadHomeFeed(cursor, PAGE_SIZE, feedView);
       setPosts((current) => {
         const existing = new Set(current.map((post) => post.id));
         const incoming = page.posts.filter(
@@ -301,7 +311,7 @@ const Home = () => {
     } finally {
       setLoadingMore(false);
     }
-  }, [cursor, hiddenPostIds, loadingMore, showNote]);
+  }, [cursor, feedView, hiddenPostIds, loadingMore, showNote]);
 
   const handleToggleLike = useCallback(async (post) => {
     if (!guardRestrictedAction('like')) return;
@@ -508,8 +518,9 @@ const Home = () => {
         : feedView === 'favorites'
           ? 'Favorites'
           : 'For You';
-  const emptyText =
-    feedView === 'following'
+  const emptyText = feedError
+    ? `Could not load the feed. ${feedError}`
+    : feedView === 'following'
       ? 'No posts from the accounts you follow yet.'
       : feedView === 'followers'
         ? 'No posts from your followers yet.'
@@ -675,7 +686,25 @@ const Home = () => {
               <PostSkeleton />
             </View>
           ) : (
-            <Text style={[styles.empty, { color: theme.textMuted }]}>{emptyText}</Text>
+            <View style={styles.emptyWrap}>
+              <Text style={[styles.empty, { color: theme.textMuted }]}>{emptyText}</Text>
+              {feedView !== 'forYou' ? (
+                <Pressable
+                  onPress={() => setFeedView('forYou')}
+                  style={[styles.emptyAction, { borderColor: theme.border }]}
+                  accessibilityRole="button">
+                  <Text style={[styles.emptyActionText, { color: theme.text }]}>
+                    Show posts from everyone
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => void handleRefresh()}
+                style={[styles.emptyAction, { borderColor: theme.border }]}
+                accessibilityRole="button">
+                <Text style={[styles.emptyActionText, { color: theme.text }]}>Reload the feed</Text>
+              </Pressable>
+            </View>
           )
         }
         viewabilityConfig={viewabilityConfig}
@@ -857,6 +886,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     paddingHorizontal: 24,
   },
+  emptyWrap: { alignItems: 'center', paddingBottom: 24 },
+  emptyAction: {
+    marginTop: 12,
+    minHeight: 48,
+    paddingHorizontal: 18,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyActionText: { fontSize: 14, fontWeight: '600' },
   suggestedBlock: {
     paddingTop: 8,
   },

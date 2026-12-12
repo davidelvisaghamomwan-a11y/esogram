@@ -32,28 +32,29 @@ async function send<T>(path: string, init?: RequestInit): Promise<CallResult<T>>
 }
 
 export function startCallRemote(call: Call) {
-  return send<Call>('/calls/start', { method: 'POST', body: JSON.stringify(call) });
+  return send<Call>('/api/calls/start', { method: 'POST', body: JSON.stringify(call) });
 }
 
 export function acceptCallRemote(id: string) {
-  return send<Call>(`/calls/${encodeURIComponent(id)}/accept`, { method: 'POST' });
+  return send<Call>(`/api/calls/${encodeURIComponent(id)}/accept`, { method: 'POST' });
 }
 
 export function declineCallRemote(id: string) {
-  return send<Call>(`/calls/${encodeURIComponent(id)}/decline`, { method: 'POST' });
+  return send<Call>(`/api/calls/${encodeURIComponent(id)}/decline`, { method: 'POST' });
 }
 
 export function endCallRemote(id: string, duration: number) {
-  return send<Call>(`/calls/${encodeURIComponent(id)}/end`, {
+  return send<Call>(`/api/calls/${encodeURIComponent(id)}/end`, {
     method: 'POST',
     body: JSON.stringify({ duration }),
   });
 }
 
 export function missedCallRemote(id: string) {
-  return send<Call>(`/calls/${encodeURIComponent(id)}/missed`, { method: 'POST' });
+  return send<Call>(`/api/calls/${encodeURIComponent(id)}/missed`, { method: 'POST' });
 }
 
-export function fetchCallHistory() {
-  return send<Call[]>('/calls/history');
+/** History, newest first. `filter` is all, missed, audio or video. */
+export function fetchCallHistory(filter: 'all' | 'missed' | 'audio' | 'video' = 'all') {
+  return send<Call[]>(`/api/calls/history?filter=${filter}`);
 }

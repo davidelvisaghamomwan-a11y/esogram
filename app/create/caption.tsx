@@ -203,11 +203,12 @@ export default function CreateCaptionScreen() {
         };
         const uploaded = await uploadMedia(picked);
         imageUrl = uploaded.url;
+        // A poster frame is a nicety. When the browser cannot draw one, the
+        // video still publishes and the player shows its own first frame.
         let posterKey: string | null = null;
         if (asset.type === 'video') {
-          const frame = await createPosterFrame(picked);
-          if (!frame) throw new Error('No poster frame');
-          posterKey = (await uploadMedia(frame)).key;
+          const frame = await createPosterFrame(picked).catch(() => null);
+          if (frame) posterKey = (await uploadMedia(frame).catch(() => null))?.key ?? null;
         }
         const { moderation, row } = await createPost({
           imageKey: uploaded.key,
