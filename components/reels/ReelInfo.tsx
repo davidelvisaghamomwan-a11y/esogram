@@ -74,7 +74,7 @@ export function ReelInfo({
           accessibilityLabel={`Open ${reel.username}`}
           hitSlop={4}>
           <StoryRing size={46} thickness={2.5} gap={1.5} backgroundColor="#000000">
-            <Avatar source={reel.avatar as string} name={reel.username} size={36} />
+            <Avatar source={(users[reel.username]?.avatar || reel.avatar) as string} name={reel.username} size={36} />
           </StoryRing>
         </Pressable>
 
