@@ -61,18 +61,6 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
               showUsername={false}
               size={14}
             />
-            {!isOwn ? (
-              <Pressable
-                onPress={follow}
-                style={[styles.followButton, (isFollowing || isRequested) && styles.followButtonQuiet]}
-                accessibilityRole="button"
-                accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
-                hitSlop={6}>
-                <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
-                  {isFollowing ? 'Following' : isRequested ? 'Requested' : 'Follow'}
-                </Text>
-              </Pressable>
-            ) : null}
             {post.audience === 'close_friends' ? (
               <View style={[styles.closePill, { backgroundColor: theme.closeFriendBg }]}
                 accessibilityLabel="Close Friends post">
@@ -101,6 +89,18 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
           ) : null}
         </View>
       </Pressable>
+      {!isOwn ? (
+        <Pressable
+          onPress={follow}
+          style={[styles.followButton, (isFollowing || isRequested) && styles.followButtonQuiet]}
+          accessibilityRole="button"
+          accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
+          hitSlop={6}>
+          <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
+            {isFollowing ? 'Following' : isRequested ? 'Requested' : 'Follow'}
+          </Text>
+        </Pressable>
+      ) : null}
       <Pressable
         onPress={onOpenOptions}
         accessibilityRole="button"
