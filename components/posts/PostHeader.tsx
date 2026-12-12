@@ -90,7 +90,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingLeft: 12,
     paddingRight: 2,
-    paddingVertical: 6,
+    paddingVertical: 2,
   },
   author: {
     flex: 1,

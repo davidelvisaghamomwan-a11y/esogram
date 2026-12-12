@@ -119,7 +119,8 @@ export function ProfileGrid({
 }
 
 const styles = StyleSheet.create({
-  grid: { paddingVertical: 2 },
+  // No outer padding: the grid starts flush, with a 2 px gap between tiles.
+  grid: { paddingVertical: 0 },
   row: { justifyContent: 'flex-start' },
   tile: { width: '100%', height: '100%' },
   badge: {

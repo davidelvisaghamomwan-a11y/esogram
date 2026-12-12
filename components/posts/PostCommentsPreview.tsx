@@ -85,16 +85,9 @@ export function PostCommentsPreview({
         </View>
       ))}
 
-      <Pressable
-        style={styles.addRow}
-        onPress={onOpenComments}
-        accessibilityRole="button"
-        accessibilityLabel="Add a comment">
-        <View style={[styles.avatar, { backgroundColor: theme.skeleton }]} />
-        <Text style={[styles.addComment, { color: theme.textMuted }]} numberOfLines={1}>
-          Add a comment…
-        </Text>
-      </Pressable>
+      {/* No "Add a comment" box under the caption: the feed card ends at the
+          time, as on Instagram. The comment icon and the caption open the
+          comment sheet instead. */}
     </>
   );
 }

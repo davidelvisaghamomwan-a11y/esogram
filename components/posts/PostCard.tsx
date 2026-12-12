@@ -370,9 +370,11 @@ function slugify(value: string): string {
 }
 
 const styles = StyleSheet.create({
+  // The card ends close to the time row, so the next post follows at the same
+  // distance as the Instagram feed.
   card: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingBottom: 10,
+    paddingBottom: 4,
   },
   audioRow: {
     flexDirection: 'row',
