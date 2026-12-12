@@ -252,6 +252,9 @@ export default function EditProfileScreen() {
         try {
           nextAvatar = (await uploadAvatar(picked)).url;
         } catch {
+          // Keep the currently saved photo visible if upload or old-file cleanup
+          // fails. Never persist the temporary picker URI as the profile avatar.
+          nextAvatar = account.avatar;
           photoFailed = true;
         }
       }
