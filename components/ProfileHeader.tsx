@@ -134,7 +134,7 @@ export function ProfileHeader({
   const avatarSize = isTablet ? 100 : isSmall ? 80 : 90;
   const showVerified = isMe ? subscribed : account.isVerified;
   // A ring is drawn only for a story this device has not watched yet.
-  const showRing = !isMe && storyCount > 0 && unseen;
+  const showRing = storyCount > 0 && (isMe || unseen);
 
   return (
     <View style={{ paddingHorizontal: gutter }}>
@@ -234,9 +234,15 @@ export function ProfileHeader({
       {/* Avatar and counters */}
       <View style={styles.identityRow}>
         <Pressable
-          onPress={onAvatarPress}
+          onPress={() => {
+            if (storyCount > 0) {
+              go(`/story/${encodeURIComponent(username)}`);
+              return;
+            }
+            onAvatarPress();
+          }}
           accessibilityRole="button"
-          accessibilityLabel={storyCount > 0 && !isMe ? 'Open story' : 'Profile photo'}>
+          accessibilityLabel={storyCount > 0 ? (isMe ? 'View your story' : 'Open story') : 'Profile photo'}>
           {showRing ? (
             <StoryRing
               size={avatarSize + 12}
