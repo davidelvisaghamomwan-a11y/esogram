@@ -8,6 +8,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
+import { VideoView, useVideoPlayer } from 'expo-video';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -20,7 +21,7 @@ import {
   View,
 } from 'react-native';
 import { AD_COLORS, AD_SIZES, AD_UNITS } from '@/config/ads';
-import type { DeliveredAd } from '@/lib/api';
+import { recordAdEvent, type DeliveredAd } from '@/lib/api';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
@@ -54,7 +55,7 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
   const fade = useRef(new Animated.Value(0)).current;
   const [closed, setClosed] = useState(false);
 
-  const advertiser = ad ? String(ad.title).split(' ')[0] : 'Esogram';
+  const advertiser = ad ? String(ad.advertiser_label || 'Advertiser') : 'Esogram';
   const unit = ad ? ad.id : adUnitId;
 
   useEffect(() => {
@@ -67,7 +68,8 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
     if (recorded.current || closed) return;
     if (hiddenAds.includes(unit) || mutedAdvertisers.includes(advertiser)) return;
     recorded.current = true;
-    void recordAdImpression({ adUnitId: unit, placement, type: 'NATIVE' });
+    if (ad) void recordAdEvent(ad.id, 'impression', placement.toUpperCase()).catch(() => {});
+    else void recordAdImpression({ adUnitId: unit, placement, type: 'NATIVE' });
   }, [advertiser, closed, hiddenAds, mutedAdvertisers, placement, unit]);
 
   if (closed) return null;
@@ -80,7 +82,8 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
   };
 
   const open = () => {
-    void recordAdClick({ adUnitId: unit, placement, type: 'NATIVE' });
+    if (ad) void recordAdEvent(ad.id, 'click', placement.toUpperCase()).catch(() => {});
+    else void recordAdClick({ adUnitId: unit, placement, type: 'NATIVE' });
     if (ad?.cta_url) {
       Linking.openURL(ad.cta_url).catch(() => {});
     } else {
@@ -178,12 +181,12 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
             contentFit="cover"
             transition={160}
           />
+        ) : ad?.media_url && ad.media_type === 'VIDEO' ? (
+          <AdVideo uri={ad.media_url} />
         ) : (
           <View style={[styles.media, styles.mediaFallback]}>
             <Ionicons name="sparkles" size={26} color={AD_COLORS.ctaBg} />
-            <Text style={styles.fallbackText}>
-              {ad ? 'Video advertisement' : 'Esogram Premium'}
-            </Text>
+            <Text style={styles.fallbackText}>Esogram Premium</Text>
           </View>
         )}
 
@@ -218,6 +221,15 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
       </Pressable>
     </Animated.View>
   );
+}
+
+function AdVideo({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.loop = true;
+    instance.muted = true;
+    instance.play();
+  });
+  return <VideoView player={player} style={[styles.media, { overflow: 'hidden' }]} contentFit="cover" nativeControls={false} />;
 }
 
 const styles = StyleSheet.create({

@@ -33,7 +33,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
-import { fetchDeliveredAds, recordAdEvent, type DeliveredAd } from '@/lib/api';
+import { fetchDeliveredAds, type DeliveredAd } from '@/lib/api';
 import { NativeAdCard } from '@/components/ads/NativeAdCard';
 import { PLACEMENTS } from '@/config/ads';
 import { useAdStore } from '@/store/adStore';
@@ -129,7 +129,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const listRef = useRef<FlatList<Reel>>(null);
   const [progress, setProgress] = useState(0);
   const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
-  const recordedAdImpressions=useRef(new Set<string>());
   const opened = useRef(false);
 
   // "Following" keeps only the accounts I follow (and my own reels).
@@ -158,13 +157,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     if (status === 'idle') void load();
     fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
   }, [status, load]);
-
-  useEffect(() => {
-    const ad=sponsoredAds[0];
-    if(!ad || currentIndex%5!==4 || recordedAdImpressions.current.has(ad.id)) return;
-    recordedAdImpressions.current.add(ad.id);
-    void recordAdEvent(ad.id,'impression','REELS').catch(()=>{});
-  },[currentIndex,sponsoredAds]);
 
   // A deep link opens on its reel, once the list has that reel.
   useEffect(() => {
