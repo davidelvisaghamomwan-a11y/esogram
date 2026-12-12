@@ -28,12 +28,13 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
-  const following = useProfileStore((state) => state.following[me] ?? []);
+  const isFollowing = useProfileStore((state) =>
+    state.following[me]?.includes(post.author.username) ?? false
+  );
   const requested = usePrivateStore((state) => state.requested);
   const followUser = useFollowStore((state) => state.followUser);
   const author = users[post.author.username];
   const isOwn = post.author.username === me;
-  const isFollowing = following.includes(post.author.username);
   const isRequested = requested.includes(post.author.username);
   // The signed-in profile store is the canonical, freshly synced avatar; the feed row is fallback only.
   const avatar = author?.avatar || post.author.avatar;
