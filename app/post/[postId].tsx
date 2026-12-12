@@ -75,10 +75,6 @@ export default function PostDetailScreen() {
   const saved = savedPostIds.includes(postId);
   const commentCount = (comments[postId] ?? []).length;
 
-  const related = posts
-    .filter((item) => item.username === post?.username && item.id !== post?.id)
-    .slice(0, 8);
-
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -424,26 +420,6 @@ export default function PostDetailScreen() {
           </Text>
         </View>
 
-        {/* Related posts: the same author's other photos. */}
-        {related.length ? (
-          <View style={styles.related}>
-            <Text style={[styles.relatedTitle, { color: theme.text }]}>
-              More posts from @{author.username}
-            </Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.relatedRow}>
-              {related.map((item) => (
-                <Pressable
-                  key={item.id}
-                  onPress={() => go(`/post/${item.id}`)}
-                  style={styles.relatedCard}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Open post ${item.id}`}>
-                  <Image source={{ uri: item.image }} style={styles.relatedImage} />
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
-        ) : null}
       </ScrollView>
 
       <CommentsSheet visible={commentsOpen} postId={post.id} onClose={() => setCommentsOpen(false)} />
@@ -527,10 +503,7 @@ const styles = StyleSheet.create({
   authorName: { fontSize: 14, fontWeight: '700' },
   location: { fontSize: 11, marginTop: 1 },
   media: { width: '100%', height: '100%', backgroundColor: '#EFEFEF' },
-  related: { paddingTop: 18, paddingBottom: 10 },
-  relatedTitle: { fontSize: 14, fontWeight: '700', paddingHorizontal: 12, marginBottom: 10 },
-  relatedRow: { gap: 8, paddingHorizontal: 12 },
-  relatedCard: { width: 120 },
+
   relatedImage: { width: 120, height: 120, borderRadius: 6, backgroundColor: '#EFEFEF' },
   tagChip: {
     position: 'absolute',

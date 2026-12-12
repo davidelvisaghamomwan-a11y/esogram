@@ -17,6 +17,16 @@ export function goReplace(path: string) {
   router.replace(path as Href);
 }
 
+/**
+ * Close the screens the create flow pushed (picker, editor, caption) and open a
+ * profile. Back from the profile then shows the tabs, not an editor that has no
+ * photo left to show.
+ */
+export function goProfileAfterCreate(username: string) {
+  if (router.canDismiss()) router.dismissAll();
+  router.push(`/profile/${username}` as Href);
+}
+
 /** Go back when there is a screen behind; otherwise open a safe fallback. */
 export function goBack(fallback = '/profile') {
   if (router.canGoBack()) {

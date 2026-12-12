@@ -78,8 +78,9 @@ function nextOverlayId(kind: 'text' | 'sticker'): string {
 }
 
 const CROPS: { label: string; ratio: number }[] = [
-  { label: 'Square 1:1', ratio: 1 },
+  // A post shows at 4:5, so the editor starts there. 0 keeps the file's ratio.
   { label: 'Portrait 4:5', ratio: 4 / 5 },
+  { label: 'Square 1:1', ratio: 1 },
   { label: 'Landscape 16:9', ratio: 16 / 9 },
   { label: 'Original', ratio: 0 },
 ];
@@ -163,7 +164,9 @@ function CreateEditBody() {
 
   const current = media[activeIndex];
   const previewWidth = width - gutter * 2;
-  const previewHeight = crop === 0 ? previewWidth : previewWidth / (CROPS[crop]?.ratio || 1);
+  const cropRatio = CROPS[crop]?.ratio || 0;
+  const fileRatio = current && current.width > 0 ? current.height / current.width : 1.25;
+  const previewHeight = Math.round(cropRatio ? previewWidth / cropRatio : previewWidth * fileRatio);
 
   const brightnessOverlay = useMemo(() => {
     const value = adjustments.brightness;

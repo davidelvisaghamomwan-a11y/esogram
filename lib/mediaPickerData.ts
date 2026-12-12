@@ -120,7 +120,7 @@ export type PickerConfig = {
   maxSeconds: number;
   /** Black for Story/Reel, white for Post. */
   dark: boolean;
-  /** 9:16 for Story/Reel, 1:1 (or 4:5) for Post. */
+  /** 9:16 for Story/Reel, 4:5 for Post. */
   previewRatio: number;
 };
 
@@ -150,7 +150,7 @@ export const PICKER_CONFIG: Record<PickerKind, PickerConfig> = {
     maxSelect: 10,
     maxSeconds: 60,
     dark: false,
-    previewRatio: 1,
+    previewRatio: 4 / 5,
   },
 };
 
@@ -185,7 +185,7 @@ export function formatDuration(seconds: number): string {
 export function previewAspect(kind: PickerKind, edit?: PickerEdit): number {
   const crop = CROP_RATIOS.find((item) => item.id === edit?.cropRatio)?.ratio;
   if (crop) return crop;
-  return kind === 'post' ? 1 : 9 / 16;
+  return kind === 'post' ? 4 / 5 : 9 / 16;
 }
 
 /** Reel length used on a selection after trimming. */

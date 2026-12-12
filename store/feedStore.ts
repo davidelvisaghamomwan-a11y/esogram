@@ -127,7 +127,8 @@ export function mapProfilePost(
         type: 'image',
         url: post.image,
         width: 1080,
-        height: 1080,
+        // A post photo is shown at 4:5, not a square.
+        height: 1350,
         altText: `${post.username}: ${post.caption}`,
       },
     ],

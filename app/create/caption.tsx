@@ -58,7 +58,7 @@ import { CreateHeader, ProgressBar } from '@/components/create/ui';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { generatePostLink } from '@/utils/deepLink';
-import { go, goBack, goReplace } from '@/utils/navigation';
+import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 
 const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
 const REMINDERS = ['In 1 hour', 'Tonight', 'Tomorrow morning', 'Next week'];
@@ -335,8 +335,9 @@ export default function CreateCaptionScreen() {
       if (location) void attachPostLocation(id, location.id).catch(() => {});
       clearCreate();
       show('Your post has been shared');
-      // Open the new post, so the user sees it as other people will.
-      goReplace(`/post/${id}`);
+      // The photo is on the profile now, so open it. The create screens leave
+      // the stack: Back from the profile shows Home, not an empty editor.
+      goProfileAfterCreate(me);
 
       const targets = [shareTo.whatsapp && 'WhatsApp'].filter(Boolean);
       if (targets.length) {
