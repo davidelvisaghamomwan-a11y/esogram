@@ -4,6 +4,23 @@ Every key the app and the Worker can use, what it turns on, and what happens
 without it. Nothing here is required for the basic app: sign-in, photos,
 stories, the feed, messages and profiles run on Firebase, D1 and R2 alone.
 
+## The smallest set that works
+
+Six values run the whole social app: Firebase Authentication for accounts, D1
+for every row, R2 for every file.
+
+| Where | Name |
+| --- | --- |
+| Worker secret | `FIREBASE_PROJECT_ID` |
+| App | `EXPO_PUBLIC_FIREBASE_API_KEY`, `EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN`, `EXPO_PUBLIC_FIREBASE_PROJECT_ID`, `EXPO_PUBLIC_FIREBASE_APP_ID` |
+| App | `EXPO_PUBLIC_API_URL` |
+
+The four Firebase app values are public and come from the Firebase console
+(Project settings → Your apps → Web app config). The Worker turns them into a
+check: it reads the token's project, so the same project id goes to the secret.
+The D1 database (`DB`) and the R2 bucket (`FILES`) are bindings, not keys.
+Everything below this point is optional.
+
 ## Where each key goes
 
 | Place | Set with | Reaches |
