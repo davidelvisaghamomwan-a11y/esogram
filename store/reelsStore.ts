@@ -147,7 +147,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
   savedIds: [],
   comments: {},
   commentLikes: {},
-  muted: true,
+  muted: false,
   hiddenIds: [],
   viewedIds: [],
   page: 0,
@@ -356,7 +356,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
 /* AsyncStorage                                                               */
 /* -------------------------------------------------------------------------- */
 
-const STORAGE_KEY = 'instaclone.reels.v1';
+const STORAGE_KEY = 'esogram.reels.v2';
 const canPersist = typeof window !== 'undefined';
 let hydrated = false;
 
