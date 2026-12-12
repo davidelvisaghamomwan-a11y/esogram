@@ -11,13 +11,15 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSavedStore } from '@/store/savedStore';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useFeedStore } from '@/store/feedStore';
-import { toImageSource, type MediaSource } from '@/lib/feed';
+import type { FeedPost } from '@/lib/feed';
+import { PostCard } from '@/components/PostCard';
+import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
 import { Empty, ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
@@ -26,7 +28,7 @@ type TabKey = 'all' | 'collections';
 export default function SavedScreen() {
   const { username: raw } = useLocalSearchParams<{ username?: string }>();
   const theme = useTheme();
-  const { width, gutter } = useLayout();
+  const { gutter, contentMax, safeBottom } = useLayout();
   const me = useProfileStore((state) => state.me);
   const profilePosts = useProfileStore((state) => state.posts);
   const profileSavedIds = useProfileStore((state) => state.savedPostIds);
@@ -39,6 +41,8 @@ export default function SavedScreen() {
   const [menuPost, setMenuPost] = useState<string | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
   const createCollection = useSavedStore((state) => state.createCollection);
   const addToCollection = useSavedStore((state) => state.addToCollection);
   const { notice, show } = useNotice();
@@ -55,16 +59,22 @@ export default function SavedScreen() {
     () => [...new Set([...feedSavedIds, ...profileSavedIds])],
     [feedSavedIds, profileSavedIds]
   );
+  // Keep the Saved tab in the same vertical, full-card feed layout as Home.
+  // D1 is the source of truth; feedPosts contains the hydrated FeedPost rows.
   const savedPosts = useMemo(
-    () => savedPostIds.map((id) => {
-      const remote = feedPosts.find((post) => post.id === id);
-      if (remote) return { id: remote.id, image: remote.image ?? remote.media[0]?.url };
-      const local = profilePosts.find((post) => post.id === id);
-      return local ? { id: local.id, image: local.image } : undefined;
-    }).filter((post): post is { id: string; image: MediaSource } => Boolean(post?.image)),
-    [savedPostIds, feedPosts, profilePosts]
+    () => savedPostIds
+      .map((id) => feedPosts.find((post) => post.id === id))
+      .filter((post): post is FeedPost => Boolean(post)),
+    [savedPostIds, feedPosts]
   );
-  const tile = Math.floor((width - 2) / 3);
+  const refreshSaved = async () => {
+    setRefreshing(true);
+    try {
+      await loadSaved();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -86,25 +96,36 @@ export default function SavedScreen() {
       {!isMe ? (
         <Empty text="Saved posts are private to this account." />
       ) : tab === 'all' ? (
-        savedPosts.length === 0 ? (
-          <Empty text="No saved posts yet. Tap the bookmark on a post to save it." />
-        ) : (
-          <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
-            <View style={styles.grid}>
-              {savedPosts.map((post) => (
-                <Pressable
-                  key={post.id}
-                  onPress={() => go(`/post/${post.id}`)}
-                  onLongPress={() => setMenuPost(post.id)}
-                  style={{ width: tile, height: tile, padding: 1 }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open saved post">
-                  <Image source={toImageSource(post.image)} style={styles.tile} />
-                </Pressable>
-              ))}
+        <FlatList
+          data={savedPosts}
+          keyExtractor={(post) => post.id}
+          style={{ flex: 1 }}
+          contentContainerStyle={{
+            width: '100%',
+            maxWidth: contentMax,
+            alignSelf: 'center',
+            flexGrow: 1,
+            paddingBottom: 8 + safeBottom,
+          }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void refreshSaved()}
+              tintColor={theme.textMuted}
+            />
+          }
+          ListEmptyComponent={
+            <View style={{ flex: 1, paddingTop: 40 }}>
+              <Empty text="No saved posts yet. Tap the bookmark on a post to save it." />
             </View>
-          </ScrollView>
-        )
+          }
+          viewabilityConfig={viewabilityConfig}
+          onViewableItemsChanged={onViewableItemsChanged}
+          renderItem={({ item }) => (
+            <PostCard post={item} isVisible={visibleId === item.id} />
+          )}
+        />
       ) : (
         <ScrollView contentContainerStyle={{ padding: gutter, paddingBottom: 32 }}>
           <Pressable
@@ -207,8 +228,6 @@ const styles = StyleSheet.create({
   tab: { flex: 1, alignItems: 'center', paddingTop: 12 },
   tabLabel: { fontSize: 13, fontWeight: '700' },
   underline: { height: 2, width: '100%', marginTop: 10 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  tile: { width: '100%', height: '100%', backgroundColor: '#EFEFEF' },
   collection: {
     flexDirection: 'row',
     alignItems: 'center',
