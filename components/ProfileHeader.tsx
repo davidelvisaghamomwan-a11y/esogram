@@ -399,13 +399,6 @@ export function ProfileHeader({
             <View style={styles.actionGrow}>
               <PrimaryButton label="Share profile" variant="secondary" onPress={onShareProfile} />
             </View>
-            <Pressable
-              onPress={onShareProfile}
-              style={[styles.squareButton, { borderColor: theme.border, backgroundColor: theme.surface }]}
-              accessibilityRole="button"
-              accessibilityLabel="Share profile">
-              <Ionicons name="share-outline" size={20} color={theme.text} />
-            </Pressable>
           </>
         ) : (
           <>
