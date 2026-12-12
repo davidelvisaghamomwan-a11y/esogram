@@ -328,6 +328,38 @@ async function uploadMediaAs(
 }
 
 /**
+ * Uploads a direct-message attachment to the private message/ R2 namespace.
+ * Audio is accepted only for message attachments by the Worker.
+ */
+export async function uploadMessageFile(
+  uri: string,
+  fileName: string,
+  mimeType: string,
+  options: UploadOptions = {}
+): Promise<UploadResult> {
+  if (!isUploadApiConfigured) throw new Error('Messaging uploads require the Esogram API');
+  const form = new FormData();
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(uri)).blob();
+    form.append('file', blob, fileName);
+  } else {
+    form.append('file', { uri, name: fileName, type: mimeType } as unknown as Blob);
+  }
+  form.append('kind', 'message');
+  const token = await loadSession();
+  const response = await postFile(`${API_BASE}/api/uploads`, form, token, options);
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`message attachment upload failed with ${response.status}`);
+  }
+  const data = JSON.parse(response.body) as { key: string; url?: string };
+  return {
+    key: data.key,
+    url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\\/+/, '')}`,
+    mocked: false,
+  };
+}
+
+/**
  * Sends a new profile photo to the Worker (`POST /api/me/avatar`), which stores
  * it in R2 and updates `avatar_key` on the signed-in user.
  */
