@@ -95,6 +95,8 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     record?: string;
     /** /direct/t/123?picker=stickers opens the picker on that tab. */
     picker?: string;
+    /** /direct/t/123?search=1 opens search, sent from Chat Details. */
+    search?: string;
   }>();
   const threadId = typeof params.threadId === 'string' ? params.threadId : '';
   const theme = useTheme();
@@ -178,9 +180,10 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     setSeenFor(null);
     setReactionsFor(null);
     setViewerFor(null);
-    setSearchOpen(false);
+    // Chat Details opens search with ?search=1 on the same effect.
+    setSearchOpen(params.search === '1');
     setSearchTerm('');
-  }, [threadId]);
+  }, [params.search, threadId]);
 
   // A `?replyTo=` link puts that message in the reply bar above the composer.
   useEffect(() => {
@@ -439,7 +442,6 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         verified={Boolean(other && users[other]?.isVerified)}
         closeFriend={Boolean(other && !thread.request && isCloseFriendOf(other, me))}
         onBack={() => goBack('/direct/inbox')}
-        onSearch={() => setSearchOpen(true)}
         onAudioCall={() => go(`/direct/t/${thread.id}/call/audio`)}
         onVideoCall={() =>
           go(`/direct/t/${thread.id}/call/${thread.kind === 'group' ? 'group' : 'video'}`)
@@ -522,9 +524,9 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
             if (item.type === 'date') {
               return (
                 <View style={styles.dateRow}>
-                  <View style={[styles.dateLine, { backgroundColor: theme.border }]} />
-                  <Text style={[styles.dateLabel, { color: theme.textMuted }]}>{item.label}</Text>
-                  <View style={[styles.dateLine, { backgroundColor: theme.border }]} />
+                  <View style={[styles.datePill, { backgroundColor: theme.dmInput }]}>
+                    <Text style={[styles.dateLabel, { color: theme.textMuted }]}>{item.label}</Text>
+                  </View>
                 </View>
               );
             }
@@ -666,8 +668,12 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
               setDraft(threadId, value);
             }}
             onSend={sendText}
-            onPickPhoto={() => void pickPhoto(false)}
             onPickCamera={() => void pickPhoto(true)}
+            onQuickHeart={() => {
+              if (!guardRestrictedAction('dm')) return;
+              send(threadId, { kind: 'text', text: '❤️' });
+              scrollToEnd();
+            }}
             onAttach={() => setAttachOpen(true)}
             onSendVoice={(uri, durationMs) =>
               sendFromPicker({ kind: 'voice', media: uri, durationMs })
@@ -1036,14 +1042,8 @@ const styles = StyleSheet.create({
   pinnedText: { flex: 1, fontSize: 12, fontWeight: '600' },
   systemLine: { fontSize: 12, textAlign: 'center', paddingHorizontal: 40, paddingVertical: 6 },
   pinnedLabel: { fontSize: 11 },
-  dateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-  },
-  dateLine: { flex: 1, height: StyleSheet.hairlineWidth },
+  dateRow: { alignItems: 'center', paddingHorizontal: 24, paddingVertical: 10 },
+  datePill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12 },
   goneBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1053,7 +1053,7 @@ const styles = StyleSheet.create({
     paddingTop: 13,
   },
   goneText: { flex: 1, fontSize: 13, lineHeight: 18 },
-  dateLabel: { fontSize: 12, fontWeight: '700' },
+  dateLabel: { fontSize: 12, fontWeight: '600' },
   emptyChat: { alignItems: 'center', paddingTop: 70, gap: 8 },
   emptyName: { fontSize: 20, fontWeight: '700', marginTop: 8 },
   emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },

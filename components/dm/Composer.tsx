@@ -50,8 +50,8 @@ export function Composer({
   value,
   onChangeText,
   onSend,
-  onPickPhoto,
   onPickCamera,
+  onQuickHeart,
   onAttach,
   onSendVoice,
   replyingTo,
@@ -64,8 +64,9 @@ export function Composer({
   value: string;
   onChangeText: (text: string) => void;
   onSend: () => void;
-  onPickPhoto: () => void;
   onPickCamera: () => void;
+  /** The heart beside the field: sends a ❤️ at once, like a like. */
+  onQuickHeart: () => void;
   /** Opens the sheet with camera, posts, reels, location and profile. */
   onAttach: () => void;
   onSendVoice: (uri: string, durationMs: number) => void;
@@ -365,11 +366,14 @@ export function Composer({
 
       <View style={styles.row}>
         <Pressable
-          onPress={onAttach}
+          onPress={onPickCamera}
+          onLongPress={onAttach}
+          delayLongPress={400}
           style={[styles.sideButton, { backgroundColor: theme.dmInput }]}
           accessibilityRole="button"
-          accessibilityLabel="Add to message">
-          <Ionicons name="add" size={26} color={theme.text} />
+          accessibilityHint="Hold for gallery, GIF, sticker and location"
+          accessibilityLabel="Open camera">
+          <Ionicons name="camera-outline" size={24} color={theme.text} />
         </Pressable>
 
         <View style={[styles.pill, { backgroundColor: theme.dmInput }]}>
@@ -401,26 +405,22 @@ export function Composer({
                 Keyboard.dismiss();
                 onSend();
               }}
-              style={styles.sendTextButton}
+              style={[styles.sendCircle, { backgroundColor: theme.dmOwnBubble }]}
               accessibilityRole="button"
               accessibilityLabel="Send message">
-              <Text style={[styles.sendLabel, { color: theme.accent }]}>Send</Text>
+              <Ionicons name="arrow-up" size={19} color="#FFFFFF" />
             </Pressable>
           ) : (
             <>
               <Pressable
                 onPress={onOpenStickers}
+                onLongPress={onAttach}
+                delayLongPress={400}
                 style={styles.pillIcon}
                 accessibilityRole="button"
+                accessibilityHint="Hold for gallery, GIF, sticker and location"
                 accessibilityLabel="Open stickers and GIFs">
                 <Ionicons name="happy-outline" size={22} color={theme.text} />
-              </Pressable>
-              <Pressable
-                onPress={onPickPhoto}
-                style={styles.pillIcon}
-                accessibilityRole="button"
-                accessibilityLabel="Choose a photo">
-                <Ionicons name="image-outline" size={22} color={theme.text} />
               </Pressable>
               {/* Hold to record, release to send. */}
               <Pressable
@@ -432,6 +432,13 @@ export function Composer({
                 accessibilityRole="button"
                 accessibilityLabel="Hold to record a voice message">
                 <Ionicons name="mic-outline" size={23} color={theme.text} />
+              </Pressable>
+              <Pressable
+                onPress={onQuickHeart}
+                style={styles.pillIcon}
+                accessibilityRole="button"
+                accessibilityLabel="Send a heart">
+                <Ionicons name="heart-outline" size={23} color={theme.text} />
               </Pressable>
             </>
           )}
@@ -478,7 +485,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    borderRadius: 24,
+    borderRadius: 30,
     minHeight: 44,
     maxHeight: 132,
     paddingHorizontal: 6,
@@ -499,8 +506,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     maxHeight: 118,
   },
-  sendTextButton: { minWidth: 56, height: 40, alignItems: 'center', justifyContent: 'center' },
-  sendLabel: { fontSize: 15, fontWeight: '700' },
+  sendCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 2,
+    marginBottom: 3,
+  },
   /* Recording */
   recordBar: {
     minHeight: 56,

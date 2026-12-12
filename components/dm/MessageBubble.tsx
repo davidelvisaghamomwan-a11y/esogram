@@ -4,7 +4,7 @@
  * The design rules, in code:
  * - own message: blue (#3797F0) on the right, white text
  * - other message: #EFEFEF light / #262626 dark on the left, black/white text
- * - radius 18, with a 4 px tail on the bottom corner of the last bubble in a
+ * - radius 20, with a 4 px tail on the bottom corner of the last bubble in a
  *   sender group; max width 75%
  * - time is 11 px grey, only under the last bubble of a group
  * - a seen avatar is drawn under the last own message the other person read
@@ -164,7 +164,7 @@ export function MessageBubble({
   const textColor = neutral ? otherText : ownText;
   // Bubble: 75% on a phone, 70% on a large phone or tablet.
   const maxWidth = Math.round(Math.min(width * (width > 430 ? 0.7 : 0.75), 520));
-  const radius = 18;
+  const radius = 20;
   const tailRadius = 4;
 
   const timeLabel = clockTime(message.createdAt);

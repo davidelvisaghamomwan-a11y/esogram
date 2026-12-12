@@ -32,7 +32,7 @@ import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { EmptyDm, PersonAvatar, ThreadAvatar } from '@/components/dm/ui';
 import { ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
-import { go, goBack } from '@/utils/navigation';
+import { go, goBack, goReplace } from '@/utils/navigation';
 
 export default function ChatInfoScreen() {
   const params = useLocalSearchParams<{ threadId?: string }>();
@@ -156,6 +156,12 @@ export default function ChatInfoScreen() {
             subtitle={thread.kind === 'group' ? thread.title : thread.nickname || 'None'}
             icon="text-outline"
             onPress={openNameEditor}
+          />
+          <ListRow
+            title="Search in conversation"
+            subtitle="Find a word in this chat"
+            icon="search-outline"
+            onPress={() => goReplace(`/direct/t/${thread.id}?search=1`)}
           />
           {thread.kind === 'direct' ? (
             <ListRow
