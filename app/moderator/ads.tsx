@@ -51,7 +51,7 @@ export default function AdminAdsManager() {
     {!!error&&<Text style={{color:t.danger,marginVertical:10}}>{error}</Text>}
     <Text style={[s.heading,{color:t.text,marginTop:22}]}>Campaigns</Text>
     {loading?<ActivityIndicator color={t.accent} style={{margin:20}}/>:rows.length===0?<Text style={{color:t.textMuted,marginTop:10}}>No Esogram campaigns yet.</Text>:rows.map(row=><View key={row.id} style={[s.card,{backgroundColor:t.surface,borderColor:t.border}]}>
-      <View style={s.row}><Text style={[s.cardTitle,{color:t.text,flex:1}]}>{row.title}</Text><Text style={{color:row.status==='ACTIVE'?t.success:t.textMuted,fontSize:11,fontWeight:'900'}}>{row.status}</Text></View>
+      <View style={s.row}><Text style={[s.cardTitle,{color:t.text,flex:1}]}>{row.title}</Text><Text style={{color:row.status==='ACTIVE'?t.accent:t.textMuted,fontSize:11,fontWeight:'900'}}>{row.status}</Text></View>
       <Text style={{color:t.textMuted,fontSize:12,marginTop:5}}>Sponsored · {row.placement} · {row.media_type}</Text>
       <View style={s.metrics}><Metric label="Impressions" value={row.impressions}/><Metric label="Clicks" value={row.clicks}/><Metric label="CTR" value={((row.ctr||0)*100).toFixed(2)+'%'}/></View>
       <View style={s.actions}>
