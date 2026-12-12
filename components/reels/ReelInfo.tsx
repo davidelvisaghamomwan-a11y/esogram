@@ -13,6 +13,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Animated,
   Pressable,
   StyleSheet,
@@ -49,14 +50,23 @@ export function ReelInfo({
   onAudio,
   onLocation,
 }: Props) {
-  const { width } = useWindowDimensions();\n  const { offline, checked } = useNetworkStatus();
+  const { width } = useWindowDimensions();
+  const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const followingMap = useProfileStore((state) => state.following);
   const requested = usePrivateStore((state) => state.requested.includes(reel.username));
   const [expanded, setExpanded] = useState(false);
   const longCaption = reel.caption.length > 64;
-  const isMine = reel.username === me;\n\n  const handleFollow = () => {\n    if (offline || !checked) {\n      Alert.alert('You are offline', 'Connect to the internet to follow this account.');\n      return;\n    }\n    onFollow();\n  };
+  const isMine = reel.username === me;
+
+  const handleFollow = () => {
+    if (offline || !checked) {
+      Alert.alert('You are offline', 'Connect to the internet to follow this account.');
+      return;
+    }
+    onFollow();
+  };
 
   // Someone I follow who also follows the author, the way Instagram labels it.
   const followedBy = useMemo(() => {
@@ -211,7 +221,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 5,
   },
-  followText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },\n  followPillOffline: { backgroundColor: '#777777', borderColor: '#777777' },
+  followText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  followPillOffline: { backgroundColor: '#777777', borderColor: '#777777' },
   caption: { color: '#FFFFFF', fontSize: 14, lineHeight: 19, paddingLeft: 2 },
   more: { color: '#D3D3D3', fontWeight: '600' },
   followedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2 },
