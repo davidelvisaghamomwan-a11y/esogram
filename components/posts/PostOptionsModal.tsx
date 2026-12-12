@@ -23,6 +23,8 @@ type Props = {
   onEdit: () => void;
   onDelete: () => void;
   onArchive: () => void;
+  /** Administrator or platform moderator: may remove anyone's post. */
+  canModerate?: boolean;
   /** The author is in the Home > Favorites feed. */
   isFavorite: boolean;
   onToggleFavorite: () => void;
@@ -55,6 +57,7 @@ export function PostOptionsModal({
   onArchive,
   isFavorite,
   onToggleFavorite,
+  canModerate = false,
 }: Props) {
   const theme = useTheme();
   const { safeBottom, contentMax } = useLayout();
@@ -86,6 +89,10 @@ export function PostOptionsModal({
           ) : (
             <>
               <Row label={labels.report} onPress={onReport} />
+              {/* Staff can take the post down for everyone. */}
+              {canModerate ? (
+                <Row label="Delete post as moderator" onPress={onDelete} destructive />
+              ) : null}
               {following ? <Row label="Unfollow" onPress={onUnfollow} destructive /> : null}
               <Row
                 label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}

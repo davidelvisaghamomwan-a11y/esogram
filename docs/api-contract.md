@@ -1160,6 +1160,11 @@ comes back. The app deletes the device copy only after the Worker confirms it.
 | Delete | What is removed |
 | --- | --- |
 | `DELETE /api/posts/:id` | The photo or video, the poster, and every D1 row that points at the post |
+
+The author deletes their own post. The administrator (`ADMIN_EMAIL`) and every
+email in `platform_moderators` can delete any post through the same route; the
+Worker checks the Firebase identity, never a value sent by the app, and writes a
+`post_deleted` line to `moderation_audit` for that case.
 | `DELETE /api/stories/:id` | The story media and its views |
 | `POST /api/me/avatar` | The replaced avatar, once the new one is stored |
 | Account after 30 days | Every post, poster, story, message attachment, avatar and appeal file |

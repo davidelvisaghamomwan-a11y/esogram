@@ -2300,7 +2300,11 @@ async function deletePost(request, env, params) {
     params.id
   );
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
-  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
+  // The author removes their own post. The administrator and every platform
+  // moderator can remove any post, and the decision goes to the audit log.
+  const ownsPost = post.user_id === user.id;
+  const staff = ownsPost ? false : await isStaffAccount(env, user.email);
+  if (!ownsPost && !staff) throw new HttpError(403, 'forbidden', 'That post is not yours');
   try {
     await permanentlyDeletePostMedia(env, post);
   } catch (cause) {
@@ -2309,6 +2313,18 @@ async function deletePost(request, env, params) {
       error: String(cause?.message ?? cause),
     });
     throw new HttpError(503, 'media_delete_failed', 'The post is hidden, but its media cleanup is pending. Please retry deletion.');
+  }
+  if (staff) {
+    await run(
+      env,
+      'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(),
+      user.id,
+      post.user_id,
+      'post_deleted',
+      'Removed post ' + post.id,
+      now()
+    ).catch(() => {});
   }
   return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }

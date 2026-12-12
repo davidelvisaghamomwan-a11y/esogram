@@ -14,6 +14,7 @@ import { useFeedStore, usePostComments } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useFeedViewStore } from '@/store/feedViewStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { generatePostLink } from '@/utils/deepLink';
@@ -117,6 +118,14 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   }, [isVideo, post, rememberPhotoPosts, rememberPost]);
 
   const isOwn = canDelete ?? post.author.username === me;
+  // The Worker says whether this account is the administrator or a moderator.
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
+  const canModerate = staffAccess === true;
+
+  useEffect(() => {
+    if (!isOwn) void checkStaff();
+  }, [checkStaff, isOwn]);
   const following = (followingMap[me] ?? []).includes(post.author.username);
   const locationSlug =
     post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
@@ -206,6 +215,32 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
     // row came from the Worker and not from the device store.
     archivePostEverywhere(post);
     showToast('Post moved to your archive');
+  };
+
+  /** Staff delete: no archive, no device copy. The post is gone for everyone. */
+  const moderatorDelete = () => {
+    setOptionsOpen(false);
+    Alert.alert(
+      'Delete this post?',
+      `@${post.author.username}\u2019s post will be removed for everyone.`,
+      [
+        { text: labels.cancel, style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deletePostRemote(post.id);
+            } catch {
+              showToast('Could not delete the post. Try again.');
+              return;
+            }
+            removePostEverywhere(post.id);
+            showToast('Post deleted by moderator');
+          },
+        },
+      ]
+    );
   };
 
   const confirmDelete = () => {
@@ -325,8 +360,9 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
           // Edit starts at the caption, never at the photo picker.
           openPostEditor(post);
         }}
-        onDelete={confirmDelete}
+        onDelete={isOwn ? confirmDelete : moderatorDelete}
         onArchive={archive}
+        canModerate={canModerate}
         isFavorite={favoriteAccounts.includes(post.author.username)}
         onToggleFavorite={toggleFavorite}
       />

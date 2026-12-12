@@ -35,6 +35,7 @@ import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
+import { useStaffStore } from '@/store/staffStore';
 import { buildPostShare } from '@/components/profile/share';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
@@ -78,6 +79,13 @@ export default function PostDetailScreen() {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  // The Worker answers whether this account is the administrator or a moderator.
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
+
+  useEffect(() => {
+    void checkStaff();
+  }, [checkStaff]);
   const [burst, setBurst] = useState(0);
   const [blockOpen, setBlockOpen] = useState(false);
   const lastTap = useRef(0);
@@ -242,6 +250,33 @@ export default function PostDetailScreen() {
     await Clipboard.setStringAsync(buildPostShare(post.id).split('\n')[1]);
     setMoreOpen(false);
     show('Link copied');
+  };
+
+  /** The administrator and moderators can delete any post, without archive. */
+  const deleteAsStaff = () => {
+    setMoreOpen(false);
+    Alert.alert(
+      'Delete this post?',
+      `@${post.username}\u2019s post will be removed for everyone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deletePost(post.id);
+            } catch {
+              show('Could not delete the post. Try again.');
+              return;
+            }
+            removePostEverywhere(post.id);
+            show('Post deleted by moderator');
+            goBack('/home');
+          },
+        },
+      ]
+    );
   };
 
   const deleteOwnPost = () => {
@@ -432,6 +467,15 @@ export default function PostDetailScreen() {
             icon="trash-outline"
             destructive
             onPress={deleteOwnPost}
+          />
+        ) : null}
+        {post.username !== me && staffAccess === true ? (
+          <ListRow
+            title="Delete post as moderator"
+            subtitle="Removes it for everyone, and records the decision"
+            icon="shield-half-outline"
+            destructive
+            onPress={deleteAsStaff}
           />
         ) : null}
         <ListRow

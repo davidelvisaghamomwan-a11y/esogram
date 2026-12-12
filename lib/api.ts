@@ -7,6 +7,7 @@
  */
 import type { FeedComment, FeedPost, FeedUser, MediaSource, PostRow } from './feed';
 import { feedPostFromRow } from './feed';
+import { useStaffStore } from '@/store/staffStore';
 import type { LiveGift } from '../store/liveUpgradeStore';
 import {
   createUserWithEmailAndPassword,
@@ -522,6 +523,8 @@ export async function signOut(): Promise<void> {
   await deleteAuthSessionToken();
   await firebaseSignOut(auth).catch(() => {});
   setMediaAuthToken(null);
+  // The next account must ask the Worker for its own staff rights.
+  useStaffStore.getState().reset();
 }
 
 /** The signed-in profile, or null when nobody is signed in. */
