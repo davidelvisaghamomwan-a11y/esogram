@@ -286,7 +286,7 @@ export default function CreateCaptionScreen() {
       if (createdRow) {
         useFeedStore.getState().prependPost(feedPostFromRow(createdRow));
       }
-      const id = addPost(imageUrl, caption, {
+      const id = createdRow ? createdRow.id : addPost(imageUrl, caption, {
         locationId: location?.id,
         locationName: location?.name,
         tagged: tags.map((tag) => tag.username),
