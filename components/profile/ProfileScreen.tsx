@@ -18,7 +18,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
@@ -31,7 +31,7 @@ import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useLiveStore } from '@/store/liveStore';
 import { useSettingsStore } from '@/store/settingsStore';
-import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
+import { canSeeCloseFriendsContent, useCloseFriendsStore } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { useFollowStore } from '@/store/followStore';
@@ -54,6 +54,8 @@ import { SuspendedProfile } from '@/components/profile/SuspendedProfile';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
+import { usePostNotificationsStore } from '@/store/postNotificationsStore';
+import { useStoryStore } from '@/store/storyStore';
 import { ProfileTabs, type ProfileTabKey } from '@/components/ProfileTabs';
 import { ProfileGrid, type GridItem } from '@/components/ProfileGrid';
 import { PostsViewer } from '@/components/profile/PostsViewer';
@@ -79,7 +81,6 @@ export function ProfileScreen() {
   // A post deleted or archived anywhere leaves the viewer too.
   const hiddenFeedIds = useFeedStore((state) => state.hiddenIds);
   const reels = useProfileStore((state) => state.reels);
-  const highlights = useProfileStore((state) => state.highlights);
   // Upcoming Live: the soonest reminder kept by the live store.
   const nextLive = useLiveStore((state) =>
     state.scheduled
@@ -97,6 +98,7 @@ export function ProfileScreen() {
   const muteUser = useBlockMuteStore((state) => state.muteUser);
   const mutedFor = useBlockMuteStore((state) => state.mutedFor);
   const restricted = useSettingsStore((state) => state.restricted);
+  const closeFriendList = useSettingsStore((state) => state.closeFriends);
   const toggleRestricted = useSettingsStore((state) => state.toggleInList);
 
   const requested = params.username ?? params.user;
@@ -120,6 +122,12 @@ export function ProfileScreen() {
   const [profileCursor, setProfileCursor] = useState<string | null>(null);
   const [gridLoading, setGridLoading] = useState(false);
   const [gridLoaded, setGridLoaded] = useState(false);
+  // Another account: the follow options sheet, the photo at full size and the
+  // facts sheet behind "About this account".
+  const [followSheet, setFollowSheet] = useState(false);
+  const [avatarPhotoOpen, setAvatarPhotoOpen] = useState(false);
+  const [aboutSheet, setAboutSheet] = useState(false);
+  const notificationsOn = usePostNotificationsStore((state) => Boolean(state.on[username]));
 
   // Each profile/tab starts with 15 tiles; scrolling reveals the next batch.
   useEffect(() => {
@@ -249,13 +257,13 @@ export function ProfileScreen() {
       void pickAvatar();
       return;
     }
-    // Another profile: the avatar opens its first highlight.
-    const first = highlights.find((highlight) => highlight.ownerUsername === account.username);
-    if (first) {
-      go(`/profile/${account.username}/highlight/${first.id}`);
-    } else {
-      show('No highlights yet');
+    // Another profile: a live story opens the viewer, otherwise the photo.
+    const stories = useStoryStore.getState().stories[account.username] ?? [];
+    if (stories.length > 0) {
+      go(`/story/${account.username}`);
+      return;
     }
+    setAvatarPhotoOpen(true);
   };
 
   /** Posts counter: back to the top of this screen, where the grid starts. */
@@ -393,6 +401,7 @@ export function ProfileScreen() {
       key: `post-${tile.id}`,
       id: tile.id,
       type: 'post' as const,
+      carousel: (profileFeed.find((row) => row.id === tile.id)?.media.length ?? 1) > 1,
       image:
         typeof tile.image === 'string'
           ? tile.image
@@ -539,7 +548,19 @@ export function ProfileScreen() {
         ) : null}
         <ProfileHeader
           username={account.username}
+          onBack={() => goBack('/home')}
           onAccountMenu={() => (isMe ? setAccountSheet(true) : setSafetySheet(true))}
+          onBellPress={() => {
+            const next = usePostNotificationsStore.getState().toggle(account.username);
+            show(
+              next
+                ? `Post notifications on for @${account.username}`
+                : `Post notifications off for @${account.username}`
+            );
+          }}
+          notificationsOn={notificationsOn}
+          onFollowingMenu={() => setFollowSheet(true)}
+          onSuggestedPress={() => go(`/profile/${account.username}/suggested`)}
           onCreate={() => setCreateSheet(true)}
           onSettings={() => go('/settings')}
           onAvatarPress={openAvatar}
@@ -550,20 +571,6 @@ export function ProfileScreen() {
           onShareProfile={() => setShareSheet(true)}
           onFollowPress={() => {
             if (!guardRestrictedAction('follow')) return;
-            if ((following[me] ?? []).includes(account.username)) {
-              Alert.alert(`Unfollow @${account.username}?`, undefined, [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Unfollow',
-                  style: 'destructive',
-                  onPress: () => {
-                    useFollowStore.getState().unfollowUser(account.username);
-                    show(`Unfollowed @${account.username}`);
-                  },
-                },
-              ]);
-              return;
-            }
             const result = useFollowStore.getState().followUser(account.username);
             if (result === 'requested') show('Follow request sent');
             if (result === 'following') show(`Following @${account.username}`);
@@ -680,6 +687,28 @@ export function ProfileScreen() {
           destructive
           onPress={() => void blockAccount()}
         />
+        <View style={styles.sheetGap} />
+        <ListRow
+          title="Copy profile URL"
+          icon="link-outline"
+          onPress={() => void copyProfileLink()}
+        />
+        <ListRow
+          title="Share profile"
+          icon="share-outline"
+          onPress={() => {
+            setSafetySheet(false);
+            setShareSheet(true);
+          }}
+        />
+        <ListRow
+          title="About this account"
+          icon="information-circle-outline"
+          onPress={() => {
+            setSafetySheet(false);
+            setAboutSheet(true);
+          }}
+        />
         <ListRow
           title="Safety Center"
           icon="shield-checkmark-outline"
@@ -690,6 +719,95 @@ export function ProfileScreen() {
         />
         <ListRow title="Cancel" onPress={() => setSafetySheet(false)} />
       </Sheet>
+
+      {/* Following options: the grey "Following" button opens this. */}
+      <Sheet visible={followSheet} onClose={() => setFollowSheet(false)} title={`@${account.username}`}>
+        <ListRow
+          title="Unfollow"
+          subtitle="They lose your follow"
+          icon="person-remove-outline"
+          destructive
+          onPress={() => {
+            setFollowSheet(false);
+            useFollowStore.getState().unfollowUser(account.username);
+            show(`Unfollowed @${account.username}`);
+          }}
+        />
+        <ListRow
+          title={mutedFor(account.username) ? 'Mute settings' : 'Mute'}
+          subtitle="Hide their stories and posts without unfollowing"
+          icon="notifications-off-outline"
+          onPress={() => {
+            setFollowSheet(false);
+            setMuteSheetOpen(true);
+          }}
+        />
+        <ListRow
+          title={closeFriendList.includes(account.username) ? 'Remove from Close Friends' : 'Add to Close Friends'}
+          subtitle="Their stories show the green ring"
+          icon="star-outline"
+          onPress={() => {
+            setFollowSheet(false);
+            const friends = useCloseFriendsStore.getState();
+            if (closeFriendList.includes(account.username)) {
+              friends.removeCloseFriend(account.username);
+              show(`Removed @${account.username} from Close Friends`);
+              return;
+            }
+            const result = friends.addCloseFriend(account.username);
+            if (result === 'added') show(`@${account.username} is a Close Friend`);
+            if (result === 'not_following') show('Follow this account first');
+          }}
+        />
+        <ListRow title="Cancel" onPress={() => setFollowSheet(false)} />
+      </Sheet>
+
+      {/* About this account: the facts this device knows, nothing private. */}
+      <Sheet visible={aboutSheet} onClose={() => setAboutSheet(false)} title="About this account">
+        <View style={styles.aboutRow}>
+          <Text style={[styles.aboutLabel, { color: theme.textMuted }]}>Username</Text>
+          <Text style={[styles.aboutValue, { color: theme.text }]}>@{account.username}</Text>
+        </View>
+        <View style={styles.aboutRow}>
+          <Text style={[styles.aboutLabel, { color: theme.textMuted }]}>Name</Text>
+          <Text style={[styles.aboutValue, { color: theme.text }]}>{account.displayName}</Text>
+        </View>
+        <View style={styles.aboutRow}>
+          <Text style={[styles.aboutLabel, { color: theme.textMuted }]}>Posts</Text>
+          <Text style={[styles.aboutValue, { color: theme.text }]}>{myPosts.length}</Text>
+        </View>
+        <View style={styles.aboutRow}>
+          <Text style={[styles.aboutLabel, { color: theme.textMuted }]}>Account type</Text>
+          <Text style={[styles.aboutValue, { color: theme.text }]}>
+            {account.isPrivate ? 'Private' : 'Public'}{account.isVerified ? ' · Verified' : ''}
+          </Text>
+        </View>
+        <ListRow title="Close" onPress={() => setAboutSheet(false)} />
+      </Sheet>
+
+      {/* Full profile photo, when this account has no story to open. */}
+      <Modal
+        visible={avatarPhotoOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAvatarPhotoOpen(false)}>
+        <View style={styles.photoViewer}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setAvatarPhotoOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close photo"
+          />
+          <Image source={{ uri: account.avatar }} style={styles.photoViewerImage} resizeMode="contain" />
+          <Pressable
+            onPress={() => setAvatarPhotoOpen(false)}
+            style={styles.photoClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close">
+            <Ionicons name="close" size={30} color="#FFFFFF" />
+          </Pressable>
+        </View>
+      </Modal>
 
       {/* Mute: one sheet with the four Instagram choices. */}
       <Sheet
@@ -1003,6 +1121,27 @@ const styles = StyleSheet.create({
   shareName: { fontSize: 15, fontWeight: '700' },
   shareHandle: { fontSize: 12, marginTop: 2 },
   sheetGap: { height: 8 },
+  aboutRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    minHeight: 44,
+    paddingHorizontal: 16,
+  },
+  aboutLabel: { fontSize: 14 },
+  aboutValue: { fontSize: 14, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
+  photoViewer: { flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' },
+  photoViewerImage: { width: '100%', height: '100%' },
+  photoClose: {
+    position: 'absolute',
+    top: 48,
+    right: 12,
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 32 },
   missingTitle: { fontSize: 20, fontWeight: '700' },
   missingText: { fontSize: 14, marginBottom: 12 },

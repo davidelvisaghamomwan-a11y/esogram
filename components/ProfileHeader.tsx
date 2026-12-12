@@ -5,7 +5,10 @@
  * Every element that looks tappable is tappable and calls back into the profile
  * screen, which owns the sheets and the navigation:
  *
+ *   back arrow       -> previous screen (another account)
  *   username         -> account menu sheet
+ *   bell with check  -> post notifications for this account
+ *   three dots       -> report / block / share sheet (another account)
  *   plus             -> create sheet (post/reel/story/live)
  *   hamburger        -> /settings
  *   avatar           -> photo picker (own) or first highlight (other)
@@ -21,6 +24,7 @@
  *   own close count  -> /settings/close-friends
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useState } from 'react';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { formatMutualProof, mutualHandles } from '@/data/mockCloseFriends';
@@ -34,18 +38,25 @@ import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { PrimaryButton } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { StoryRing } from '@/components/story/StoryRing';
+import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
+import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
+/** 1 000 -> 1K, 10 600 -> 10.6K, 7 304 -> 7.3K. Below 1 000 the plain number. */
 function compactCount(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 10_000) return `${Math.round(value / 1000)}K`;
-  if (value >= 1_000) return `${(value / 1000).toFixed(1)}K`;
+  const short = (number: number) => number.toFixed(1).replace(/\.0$/, '');
+  if (value >= 1_000_000) return `${short(value / 1_000_000)}M`;
+  if (value >= 1_000) return `${short(value / 1000)}K`;
   return String(value);
 }
 
 export function ProfileHeader({
   username,
+  onBack,
   onAccountMenu,
+  onBellPress,
+  notificationsOn,
   onCreate,
   onSettings,
   onAvatarPress,
@@ -55,14 +66,19 @@ export function ProfileHeader({
   onEditProfile,
   onShareProfile,
   onFollowPress,
+  onFollowingMenu,
   onMessagePress,
+  onSuggestedPress,
   onLinksPress,
   onHighlightPress,
   onHighlightLongPress,
   onNewHighlight,
 }: {
   username: string;
+  onBack: () => void;
   onAccountMenu: () => void;
+  onBellPress: () => void;
+  notificationsOn: boolean;
   onCreate: () => void;
   onSettings: () => void;
   onAvatarPress: () => void;
@@ -72,7 +88,9 @@ export function ProfileHeader({
   onEditProfile: () => void;
   onShareProfile: () => void;
   onFollowPress: () => void;
+  onFollowingMenu: () => void;
   onMessagePress: () => void;
+  onSuggestedPress: () => void;
   onLinksPress: () => void;
   onHighlightPress: (highlightId: string) => void;
   onHighlightLongPress: (highlight: Highlight) => void;
@@ -80,7 +98,7 @@ export function ProfileHeader({
 }) {
   const theme = useTheme();
   const { gutter } = useLayout();
-  const { isSmall, isLarge, isTablet } = useResponsive();
+  const { isSmall, isTablet } = useResponsive();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const posts = useProfileStore((state) => state.posts);
@@ -89,6 +107,11 @@ export function ProfileHeader({
   const closeFriendCount = useSettingsStore((state) => state.closeFriends.length);
   // The tick on your own profile follows the subscription, not the seed data.
   const subscribed = useVerifiedStore((state) => state.isVerified);
+  // Hooks run before the early return, so the order is the same every render.
+  const brandFont = useBrandFont();
+  const [bioExpanded, setBioExpanded] = useState(false);
+  const storyCount = useStoryStore((state) => (state.stories[username] ?? []).length);
+  const unseen = useStoryStore((state) => hasUnseenStories(state, username));
 
   const account: ProfileUser | undefined = users[username];
   if (!account) return null;
@@ -107,14 +130,33 @@ export function ProfileHeader({
   const mutual = isMe ? [] : mutualHandles(me, username, following);
   // The line names the shared accounts themselves: "Followed by lina_bakes".
   const closeFriendViewer = !isMe && isCloseFriendOf(username, me);
-  // Small 70, normal 85, large 90, tablet 100 (the centred column).
-  const avatarSize = isTablet ? 100 : isLarge ? 90 : isSmall ? 70 : 85;
+  // 90 on a phone, 100 on a tablet (the centred column).
+  const avatarSize = isTablet ? 100 : isSmall ? 80 : 90;
   const showVerified = isMe ? subscribed : account.isVerified;
+  // A ring is drawn only for a story this device has not watched yet.
+  const showRing = !isMe && storyCount > 0 && unseen;
 
   return (
     <View style={{ paddingHorizontal: gutter }}>
       {/* Top bar: account menu, create, settings */}
       <View style={styles.topBar}>
+        {!isMe ? (
+          <View style={styles.leftCluster}>
+            <Pressable
+              onPress={onBack}
+              style={styles.iconButton}
+              accessibilityRole="button"
+              accessibilityLabel="Back">
+              <Ionicons name="arrow-back" size={26} color={theme.text} />
+            </Pressable>
+            <Text
+              style={[styles.pageName, { color: theme.text, fontFamily: brandFont ? BRAND_FONT : undefined }]}
+              numberOfLines={1}>
+              {account.username}
+            </Text>
+          </View>
+        ) : null}
+        {isMe ? (
         <Pressable
           onPress={onAccountMenu}
           style={styles.usernameButton}
@@ -143,35 +185,77 @@ export function ProfileHeader({
           ) : null}
           <Ionicons name="chevron-down" size={16} color={theme.text} />
         </Pressable>
+        ) : null}
 
         <View style={styles.topActions}>
           {isMe ? (
-            <Pressable
-              onPress={onCreate}
-              style={styles.iconButton}
-              accessibilityRole="button"
-              accessibilityLabel="Create">
-              <Ionicons name="add-circle-outline" size={26} color={theme.text} />
-            </Pressable>
-          ) : null}
-          <Pressable
-            onPress={onSettings}
-            style={styles.iconButton}
-            accessibilityRole="button"
-            accessibilityLabel="Settings">
-            <Ionicons name="menu" size={28} color={theme.text} />
-          </Pressable>
+            <>
+              <Pressable
+                onPress={onCreate}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Create">
+                <Ionicons name="add-circle-outline" size={26} color={theme.text} />
+              </Pressable>
+              <Pressable
+                onPress={onSettings}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="Settings">
+                <Ionicons name="menu" size={28} color={theme.text} />
+              </Pressable>
+            </>
+          ) : (
+            <>
+              <Pressable
+                onPress={onBellPress}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel={notificationsOn ? 'Turn off post notifications' : 'Turn on post notifications'}>
+                <Ionicons name={notificationsOn ? 'notifications' : 'notifications-outline'} size={25} color={theme.text} />
+                {notificationsOn ? (
+                  <View style={[styles.bellCheck, { backgroundColor: theme.text, borderColor: theme.background }]}>
+                    <Ionicons name="checkmark" size={9} color={theme.background} />
+                  </View>
+                ) : null}
+              </Pressable>
+              <Pressable
+                onPress={onAccountMenu}
+                style={styles.iconButton}
+                accessibilityRole="button"
+                accessibilityLabel="More options">
+                <Ionicons name="ellipsis-vertical" size={22} color={theme.text} />
+              </Pressable>
+            </>
+          )}
         </View>
       </View>
 
       {/* Avatar and counters */}
       <View style={styles.identityRow}>
-        <Pressable onPress={onAvatarPress} accessibilityRole="button" accessibilityLabel="Profile photo">
-          <EsogramAvatar
-            imageUrl={account.avatar}
-            username={account.username}
-            size={avatarSize}
-          />
+        <Pressable
+          onPress={onAvatarPress}
+          accessibilityRole="button"
+          accessibilityLabel={storyCount > 0 && !isMe ? 'Open story' : 'Profile photo'}>
+          {showRing ? (
+            <StoryRing
+              size={avatarSize + 12}
+              thickness={3}
+              gap={3}
+              backgroundColor={theme.background}>
+              <EsogramAvatar
+                imageUrl={account.avatar}
+                username={account.username}
+                size={avatarSize}
+              />
+            </StoryRing>
+          ) : (
+            <EsogramAvatar
+              imageUrl={account.avatar}
+              username={account.username}
+              size={avatarSize}
+            />
+          )}
           {isMe ? (
             <View style={[styles.addBadge, { backgroundColor: theme.accent, borderColor: theme.background }]}>
               <Ionicons name="add" size={14} color={theme.onAccent} />
@@ -226,12 +310,33 @@ export function ProfileHeader({
       {account.pronouns ? (
         <Text style={[styles.pronouns, { color: theme.textMuted }]}>{account.pronouns}</Text>
       ) : null}
-      <Text style={[styles.bio, { color: theme.text }]}>{account.bio}</Text>
+      <Text style={[styles.bio, { color: theme.text }]} numberOfLines={bioExpanded ? undefined : 4}>
+        {account.bio}
+      </Text>
+      {/* Four lines fit above the actions; a longer bio gets one word to open it. */}
+      {!bioExpanded && account.bio.length > 90 ? (
+        <Pressable
+          onPress={() => setBioExpanded(true)}
+          style={styles.bioMoreButton}
+          accessibilityRole="button"
+          accessibilityLabel="Show the full bio">
+          <Text style={[styles.bioMore, { color: theme.textMuted }]}>more</Text>
+        </Pressable>
+      ) : null}
+      {bioExpanded ? (
+        <Pressable
+          onPress={() => setBioExpanded(false)}
+          style={styles.bioMoreButton}
+          accessibilityRole="button"
+          accessibilityLabel="Show less of the bio">
+          <Text style={[styles.bioMore, { color: theme.textMuted }]}>less</Text>
+        </Pressable>
+      ) : null}
 
       {/* Social proof: both accounts follow these people. */}
       {!isMe && mutual.length ? (
         <Pressable
-          onPress={() => go(`/profile/${username}/mutual`)}
+          onPress={() => go(`/profile/${username}/followers`)}
           style={styles.mutualLink}
           accessibilityRole="button"
           accessibilityLabel={`${mutual.length} mutual followers. Open the list.`}>
@@ -278,7 +383,7 @@ export function ProfileHeader({
         </Pressable>
       ) : null}
 
-      {/* Edit / share (own) or follow / message (other) */}
+      {/* Own profile: edit and share. Another account: follow, message, find people. */}
       <View style={styles.actionsRow}>
         {isMe ? (
           <>
@@ -288,28 +393,55 @@ export function ProfileHeader({
             <View style={styles.actionGrow}>
               <PrimaryButton label="Share profile" variant="secondary" onPress={onShareProfile} />
             </View>
+            <Pressable
+              onPress={onShareProfile}
+              style={[styles.squareButton, { borderColor: theme.border, backgroundColor: theme.surface }]}
+              accessibilityRole="button"
+              accessibilityLabel="Share profile">
+              <Ionicons name="share-outline" size={20} color={theme.text} />
+            </Pressable>
           </>
         ) : (
           <>
             <View style={styles.actionGrow}>
-              <PrimaryButton
-                label={isFollowing ? 'Following' : 'Follow'}
-                variant={isFollowing ? 'secondary' : 'primary'}
-                onPress={onFollowPress}
-              />
+              <Pressable
+                onPress={isFollowing ? onFollowingMenu : onFollowPress}
+                style={[
+                  styles.actionButton,
+                  isFollowing
+                    ? { backgroundColor: theme.surface, borderColor: theme.border, borderWidth: StyleSheet.hairlineWidth }
+                    : { backgroundColor: theme.accent },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={isFollowing ? 'Following. Open the follow options' : `Follow ${account.username}`}>
+                <Text
+                  style={[styles.actionButtonText, { color: isFollowing ? theme.text : theme.onAccent }]}
+                  numberOfLines={1}>
+                  {isFollowing ? 'Following' : 'Follow'}
+                </Text>
+                {isFollowing ? <Ionicons name="chevron-down" size={14} color={theme.text} /> : null}
+              </Pressable>
             </View>
             <View style={styles.actionGrow}>
-              <PrimaryButton label="Message" variant="secondary" onPress={onMessagePress} />
+              <Pressable
+                onPress={onMessagePress}
+                style={[styles.actionButton, { backgroundColor: theme.surface, borderColor: theme.border, borderWidth: StyleSheet.hairlineWidth }]}
+                accessibilityRole="button"
+                accessibilityLabel={`Message ${account.username}`}>
+                <Text style={[styles.actionButtonText, { color: theme.text }]} numberOfLines={1}>
+                  Message
+                </Text>
+              </Pressable>
             </View>
+            <Pressable
+              onPress={onSuggestedPress}
+              style={[styles.squareButton, { borderColor: theme.border, backgroundColor: theme.surface }]}
+              accessibilityRole="button"
+              accessibilityLabel="Find people to follow">
+              <Ionicons name="person-add-outline" size={20} color={theme.text} />
+            </Pressable>
           </>
         )}
-        <Pressable
-          onPress={onShareProfile}
-          style={[styles.shareButton, { borderColor: theme.border, backgroundColor: theme.surface }]}
-          accessibilityRole="button"
-          accessibilityLabel="Share profile">
-          <Ionicons name="person-add-outline" size={18} color={theme.text} />
-        </Pressable>
       </View>
 
       {/* Highlights */}
@@ -360,6 +492,19 @@ const styles = StyleSheet.create({
   },
   usernameButton: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
   username: { fontSize: 20, fontWeight: '700' },
+  leftCluster: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, marginLeft: -8 },
+  pageName: { fontSize: 22, fontWeight: '700', flexShrink: 1 },
+  bellCheck: {
+    position: 'absolute',
+    right: 7,
+    bottom: 7,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topActions: { flexDirection: 'row', alignItems: 'center' },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   identityRow: { flexDirection: 'row', alignItems: 'center', marginTop: 8, gap: 16 },
@@ -396,14 +541,26 @@ const styles = StyleSheet.create({
   verifiedLabel: { fontSize: 12, fontWeight: '700', marginTop: 2 },
   pronouns: { fontSize: 12, marginTop: 1 },
   bio: { fontSize: 14, lineHeight: 19, marginTop: 3 },
+  bioMoreButton: { alignSelf: 'flex-start', paddingVertical: 2, minHeight: 20 },
+  bioMore: { fontSize: 13, fontWeight: '600' },
   bioLink: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4, paddingVertical: 2 },
   bioLinkText: { fontSize: 13, fontWeight: '600' },
   actionsRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
   actionGrow: { flex: 1 },
-  shareButton: {
+  actionButton: {
+    height: 44,
+    borderRadius: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+  },
+  actionButtonText: { fontSize: 15, fontWeight: '600' },
+  squareButton: {
     width: 44,
-    height: 48,
-    borderRadius: 8,
+    height: 44,
+    borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',

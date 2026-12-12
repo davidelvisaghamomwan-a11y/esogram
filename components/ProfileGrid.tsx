@@ -3,7 +3,7 @@
  *
  * Layout rules:
  *   - `FlatList numColumns={3}` keeps the Instagram-style three-column layout.
- *   - Each tile uses `aspectRatio: 1`, so it stays square at any width.
+ *   - Each tile uses `aspectRatio: 4 / 5`, the portrait frame of the feed.
  *   - The list is at most 600 wide and centred, so a tablet does not stretch
  *     the three photo columns across a huge row.
  *   - `useWindowDimensions()` reads the live width; a rotation or an unfolded
@@ -33,6 +33,8 @@ export type GridItem = {
   image: string;
   /** Reels show a play icon and the view count. */
   views?: number;
+  /** A carousel shows the stacked-squares mark in the top-right corner. */
+  carousel?: boolean;
 };
 
 const MAX_WIDTH = 600;
@@ -100,7 +102,7 @@ export function ProfileGrid({
       renderItem={({ item }) => (
         <Pressable
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: 1, padding: 1 }}
+          style={{ width: tileWidth, aspectRatio: 4 / 5, padding: 1 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
           <Image source={{ uri: item.image }} style={[styles.tile, { backgroundColor: theme.skeleton }]} />
@@ -110,6 +112,11 @@ export function ProfileGrid({
               {typeof item.views === 'number' ? (
                 <Text style={styles.badgeText}>{compact(item.views)}</Text>
               ) : null}
+            </View>
+          ) : null}
+          {item.carousel ? (
+            <View style={styles.carouselBadge}>
+              <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
             </View>
           ) : null}
         </Pressable>
@@ -132,6 +139,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  carouselBadge: { position: 'absolute', right: 7, top: 6 },
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
   footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
   emptyText: { fontSize: 14, textAlign: 'center' },
