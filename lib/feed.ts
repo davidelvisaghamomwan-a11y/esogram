@@ -104,6 +104,8 @@ export type FeedPost = {
   audience?: 'everyone' | 'close_friends';
   /** The AI scan marked it sensitive: the media waits behind a tap-to-view cover. */
   sensitive?: boolean;
+  /** Gifts already sent on this post, shown under the gift icon. */
+  gifts?: number;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */

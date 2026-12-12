@@ -22,6 +22,8 @@ type Props = {
   /** The reel is the one on screen. */
   active: boolean;
   muted: boolean;
+  /** A sheet is open over the player: the sound drops, the video plays on. */
+  ducked?: boolean;
   labels: { play: string; pause: string; like: string };
   onTap?: () => void;
   onLongPress?: () => void;
@@ -35,6 +37,7 @@ export function ReelVideo({
   reel,
   active,
   muted,
+  ducked = false,
   labels,
   onTap,
   onLongPress,
@@ -57,6 +60,11 @@ export function ReelVideo({
   useEffect(() => {
     player.muted = muted;
   }, [muted, player]);
+
+  // The gift sheet leaves the reel playing, with the sound low behind it.
+  useEffect(() => {
+    player.volume = ducked ? 0.25 : 1;
+  }, [ducked, player]);
 
   // The phone leaves the app (home button, another app): the reel stops. When
   // the app comes back the reel on screen plays again, unless it was paused.

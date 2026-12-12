@@ -149,6 +149,7 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       totalViews: 0,
       giftsEarned: 0,
       commentsCount: 0,
+      hearts: 0,
     };
     set({
       session,
@@ -323,10 +324,25 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       price: gift.price,
       createdAt: new Date().toISOString(),
     };
+    // Everyone in the live sees the same system row in the chat.
+    const announcement: LiveComment = {
+      id: makeId('comment'),
+      username: profile.me,
+      avatar: me?.avatar ?? '',
+      text: `@${profile.me} sent a ${gift.name} gift`,
+      createdAt: new Date().toISOString(),
+      kind: 'gift',
+      giftEmoji: gift.emoji,
+    };
     set({
       gifts: [...get().gifts, item],
       lastGift: item,
-      session: { ...session, giftsEarned: session.giftsEarned + gift.price },
+      comments: [...get().comments, announcement].slice(-120),
+      session: {
+        ...session,
+        giftsEarned: session.giftsEarned + gift.price,
+        commentsCount: session.commentsCount + 1,
+      },
     });
     fire(postLiveGift(session.id, gift.id, gift.price));
     return item;

@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef } from 'react';
 import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/Icon';
+import { useTheme } from '@/lib/theme';
 import { formatCount, type Reel } from '@/lib/reels';
 
 type Props = {
@@ -21,11 +22,28 @@ type Props = {
   onShare: () => void;
   onMore: () => void;
   onAudio: () => void;
+  /** Gifts already sent on this reel. */
+  gifts: number;
+  onGift: () => void;
   muted: boolean;
   onToggleMute: () => void;
 };
 
-export function ReelActions({ reel, liked, bottom, onLike, onComment, onShare, onMore, onAudio, muted, onToggleMute }: Props) {
+export function ReelActions({
+  reel,
+  liked,
+  bottom,
+  onLike,
+  onComment,
+  onShare,
+  onMore,
+  onAudio,
+  gifts,
+  onGift,
+  muted,
+  onToggleMute,
+}: Props) {
+  const theme = useTheme();
   return (
     <View style={[styles.rail, { bottom }]}>
       <Pressable
@@ -63,6 +81,16 @@ export function ReelActions({ reel, liked, bottom, onLike, onComment, onShare, o
         accessibilityRole="button"
         accessibilityLabel="More options">
         <Icon name="more" size={26} color="#FFFFFF" />
+      </Pressable>
+
+      {/* The gold gift: the bottom of the icon stack, as on Instagram. */}
+      <Pressable
+        onPress={onGift}
+        style={styles.item}
+        accessibilityRole="button"
+        accessibilityLabel={`Send a gift, ${gifts} sent`}>
+        <Ionicons name="gift" size={30} color={theme.giftAccent} />
+        <Text style={styles.count}>{formatCount(gifts)}</Text>
       </Pressable>
 
       <Pressable
