@@ -408,6 +408,7 @@ export const useProfileStore = create<ProfileState>()(
             id: `comment-${Date.now()}`,
             username: state.me,
             text: body,
+            isVerified: Boolean(state.users[state.me]?.isVerified),
             createdAt: new Date().toISOString(),
           };
           return {

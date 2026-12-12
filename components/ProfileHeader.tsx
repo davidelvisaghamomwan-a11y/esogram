@@ -132,7 +132,7 @@ export function ProfileHeader({
   const closeFriendViewer = !isMe && isCloseFriendOf(username, me);
   // 90 on a phone, 100 on a tablet (the centred column).
   const avatarSize = isTablet ? 100 : isSmall ? 80 : 90;
-  const showVerified = isMe ? subscribed : account.isVerified;
+  const showVerified = Boolean(account.isVerified || (isMe && subscribed));
   // A ring is drawn only for a story this device has not watched yet.
   const showRing = storyCount > 0 && (isMe || unseen);
 
@@ -154,6 +154,7 @@ export function ProfileHeader({
               numberOfLines={1}>
               {account.username}
             </Text>
+            {showVerified ? <VerifiedBadge username={account.username} isVerified showUsername={false} size={14} /> : null}
           </View>
         ) : null}
         {isMe ? (

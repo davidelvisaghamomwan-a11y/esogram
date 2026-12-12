@@ -94,7 +94,7 @@ export function ReelInfo({
         </Text>
         <VerifiedBadge
           username={reel.username}
-          isVerified={Boolean(users[reel.username]?.isVerified)}
+          isVerified={Boolean(users[reel.username]?.isVerified || reel.isVerified)}
           showUsername={false}
           size={14}
         />

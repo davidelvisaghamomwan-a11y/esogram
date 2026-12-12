@@ -151,6 +151,7 @@ function storyFromRow(row: StoryFeedRow): Story {
     id: row.id,
     remoteId: row.id,
     username: row.username,
+    isVerified: Boolean(row.is_verified),
     kind,
     image: isVideo ? row.thumbnail_url ?? undefined : row.media_url ?? row.thumbnail_url ?? undefined,
     video: isVideo ? row.media_url ?? undefined : undefined,
