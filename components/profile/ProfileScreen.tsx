@@ -1037,6 +1037,15 @@ export function ProfileScreen() {
       {/* Account menu: switch, add, log out */}
       <Sheet visible={accountSheet} onClose={() => setAccountSheet(false)} title={account.username}>
         <ListRow
+          title="Monetization"
+          subtitle="Earnings, gifts and coins"
+          icon="wallet-outline"
+          onPress={() => {
+            setAccountSheet(false);
+            go('/monetization');
+          }}
+        />
+        <ListRow
           title="Switch account"
           subtitle="Open another profile"
           icon="swap-horizontal-outline"
