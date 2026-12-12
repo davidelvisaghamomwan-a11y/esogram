@@ -218,7 +218,7 @@ export function CommentSheet({
           paddingBottom: bottomPad,
           // With the keys open the sheet may use the whole window, because the
           // padding already keeps the field above them.
-          maxHeight: keyboard > 0 ? '100%' : undefined,
+          maxHeight: keyboard > 0 ? '100%' : '56%',
         },
       ]}>
       <View style={styles.handleWrap}>
@@ -432,7 +432,7 @@ const styles = StyleSheet.create({
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { overflow: 'hidden' },
   sheetModal: {
-    maxHeight: '86%',
+    maxHeight: '56%',
     borderTopLeftRadius: 16,
     borderTopRightRadius: 16,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -457,7 +457,7 @@ const styles = StyleSheet.create({
   sortButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
   title: { fontSize: 15, fontWeight: '700' },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  list: { flexGrow: 1, paddingVertical: 6, paddingBottom: 12 },
+  list: { flex: 1, minHeight: 120, paddingVertical: 6, paddingBottom: 12 },
   empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },
   emptyTitle: { fontSize: 17, fontWeight: '700' },
   emptyBody: { fontSize: 13 },
