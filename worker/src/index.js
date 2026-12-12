@@ -5282,8 +5282,8 @@ async function createPlatformAd(request, env) {
   if (!['IMAGE','VIDEO'].includes(mediaType) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType) || !['REELS','FEED','EXPLORE'].includes(placement)) throw new HttpError(400, 'invalid_ad_options', 'Unsupported media, destination or placement');
   if (endAt && new Date(endAt).getTime() <= new Date(startAt).getTime()) throw new HttpError(400, 'invalid_schedule', 'The end date must be after the start date');
   const mediaKey = mediaUrl.split('/media/')[1] ?? '';
-  if (!mediaKey.startsWith(`ad/${admin.id}/`) || !await one(env, 'SELECT id FROM ads WHERE media_url=? LIMIT 1', mediaUrl).then(x => !x)) {
-    if (!mediaKey.startsWith(`ad/${admin.id}/`)) throw new HttpError(400, 'invalid_ad_media', 'Choose media uploaded through the Admin Ads Manager');
+  if (!mediaKey.startsWith(`ad/${admin.id}/`) || !await env.FILES.head(mediaKey)) {
+    throw new HttpError(400, 'invalid_ad_media', 'Choose media uploaded through the Admin Ads Manager');
   }
   const id = growthId('ad');
   await run(env, 'INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
