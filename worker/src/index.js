@@ -257,6 +257,9 @@ let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  await env.DB.prepare("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'").run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE ads ADD COLUMN advertiser_label TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE ads ADD COLUMN media_key TEXT').run().catch(() => {});
   // Databases created before accounts had an email address need the column
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
   // is ignored. The index needs the column, so it runs after the ALTER.
@@ -5540,17 +5543,76 @@ async function advertiserCheckout(request,env) {
   const user=await requireUser(request,env);
   return createAdvertiserCheckout(request,env,user);
 }
+async function requirePlatformAdsAdmin(request, env) {
+  const moderator = await requireModerator(request, env);
+  if (normalizedEmail(moderator.email) !== ADMIN_EMAIL) throw new HttpError(403, 'admin_required', 'Only the platform administrator can manage Esogram advertisements');
+  return moderator;
+}
+async function listPlatformAds(request, env) {
+  await requirePlatformAdsAdmin(request, env);
+  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
+  return json({ ads: rows.map(row => ({...row, advertiser_label: 'Esogram', ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
+}
+async function createPlatformAd(request, env) {
+  const admin = await requirePlatformAdsAdmin(request, env);
+  const body = await request.json().catch(() => ({}));
+  const title = String(body.title ?? '').trim().slice(0, 100);
+  const description = String(body.description ?? '').trim().slice(0, 1500) || null;
+  const mediaKey = String(body.mediaKey ?? '').trim();
+  const mediaType = String(body.mediaType ?? '').toUpperCase();
+  const ctaUrl = String(body.ctaUrl ?? '').trim();
+  const ctaType = String(body.ctaType ?? 'LEARN_MORE').toUpperCase();
+  const placement = String(body.placement ?? 'REELS').toUpperCase();
+  const startAt = body.startAt ? String(body.startAt) : now();
+  const endAt = body.endAt ? String(body.endAt) : null;
+  if (!title || !mediaKey || !['IMAGE','VIDEO'].includes(mediaType) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_platform_ad', 'Title, uploaded media and a valid HTTPS destination are required');
+  if (!['REELS','FEED'].includes(placement) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
+  if (!mediaKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_media_key', 'Upload this advert media from the admin account first');
+  const mediaObject = await env.FILES.head(mediaKey);
+  if (!mediaObject) throw new HttpError(400, 'media_missing', 'The uploaded advert media was not found in R2');
+  const contentType = String(mediaObject.httpMetadata?.contentType ?? '');
+  if (mediaType === 'VIDEO' ? !contentType.startsWith('video/') : !contentType.startsWith('image/')) throw new HttpError(400, 'media_type_mismatch', 'The uploaded media type does not match your selection');
+  if (endAt && (!Number.isFinite(Date.parse(endAt)) || Date.parse(endAt) <= Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'End date must be after the start date');
+  if (!Number.isFinite(Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'Start date is invalid');
+  const id = growthId('ad');
+  const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
+  const createdAt = now();
+  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', 'Esogram', mediaKey);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, mediaType});
+  return json({ad:{id,title,placement,status:'ACTIVE',advertiser_label:'Esogram'}},201);
+}
+async function updatePlatformAd(request, env, params) {
+  const admin = await requirePlatformAdsAdmin(request, env);
+  const body = await request.json().catch(() => ({}));
+  const ad = await one(env, "SELECT id FROM ads WHERE id=? AND source='PLATFORM'", params.id);
+  if (!ad) throw new HttpError(404, 'ad_not_found', 'Platform advert not found');
+  const status = String(body.status ?? '').toUpperCase();
+  if (!['ACTIVE','PAUSED','ENDED'].includes(status)) throw new HttpError(400, 'invalid_status', 'Choose ACTIVE, PAUSED or ENDED');
+  await run(env, 'UPDATE ads SET status=?,updated_at=? WHERE id=?', status, now(), params.id);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_'+status, 'AD', params.id);
+  return json({updated:true,id:params.id,status});
+}
+async function deletePlatformAd(request, env, params) {
+  const admin = await requirePlatformAdsAdmin(request, env);
+  const ad = await one(env, "SELECT id,media_key FROM ads WHERE id=? AND source='PLATFORM'", params.id);
+  if (!ad) throw new HttpError(404, 'ad_not_found', 'Platform advert not found');
+  await run(env, "UPDATE ads SET status='PAUSED',updated_at=? WHERE id=? AND source='PLATFORM'", now(), params.id);
+  if (ad.media_key && ad.media_key.startsWith('post/'+admin.id+'/')) await env.FILES.delete(ad.media_key);
+  await env.DB.batch([env.DB.prepare('DELETE FROM ad_events WHERE ad_id=?').bind(params.id), env.DB.prepare('DELETE FROM ad_reports WHERE ad_id=?').bind(params.id), env.DB.prepare("DELETE FROM ads WHERE id=? AND source='PLATFORM'").bind(params.id)]);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_DELETED', 'AD', params.id);
+  return json({deleted:true,id:params.id});
+}
 async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
-  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents
-    FROM ads a JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
-    WHERE a.status='ACTIVE' AND a.placement=? AND a.advertiser_id<>?
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source
+    FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
+    WHERE a.status='ACTIVE' AND a.placement=? AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
       AND a.spent_cents<a.budget_cents
-    ORDER BY a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
-  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:'Sponsored'}))});
+    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
+  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:a.source==='PLATFORM'?'Esogram':'Advertiser',identity_label:'Sponsored'}))});
 }
 /* -------------------------------------------------------------------------- */
 /* AdMob client events, coins, rewards and settings                            */
@@ -8622,6 +8684,10 @@ const ROUTES = [
   ['GET', /^\/api\/giphy\/favorites$/, giphyFavoritesRoute],
   ['POST', /^\/api\/giphy\/recent$/, giphyRecentSaveRoute],
   ['GET', /^\/api\/giphy\/recent$/, giphyRecentRoute],
+  ['GET', /^\/api\/admin\/ads$/, listPlatformAds],
+  ['POST', /^\/api\/admin\/ads$/, createPlatformAd],
+  ['PATCH', /^\/api\/admin\/ads\/(?<id>[^/]+)$/, updatePlatformAd],
+  ['DELETE', /^\/api\/admin\/ads\/(?<id>[^/]+)$/, deletePlatformAd],
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],
