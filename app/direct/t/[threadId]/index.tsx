@@ -60,6 +60,9 @@ import { EmptyDm, ThreadAvatar } from '@/components/dm/ui';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
 import { emitTyping, isOnline } from '@/lib/dm/realtime';
+import { uploadMessageFile } from '@/lib/uploads';
+import { postThreadMessage, postVoiceMessage } from '@/lib/dmApi';
+import { isApiConfigured } from '@/lib/config';
 
 type Row =
   | { type: 'date'; key: string; label: string }
@@ -347,8 +350,41 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     }
   };
 
-  const sendFromPicker = (payload: Parameters<typeof send>[1]) => {
+  const sendFromPicker = async (payload: Parameters<typeof send>[1]) => {
     if (!guardRestrictedAction('dm')) return;
+    const attachmentKind = payload.kind === 'photo' || payload.kind === 'video' || payload.kind === 'voice';
+    if (attachmentKind && payload.media && isApiConfigured) {
+      try {
+        const isVoice = payload.kind === 'voice';
+        const mimeType = isVoice ? 'audio/mp4' : payload.kind === 'video' ? 'video/mp4' : 'image/jpeg';
+        const fileName = isVoice
+          ? `voice-${Date.now()}.m4a`
+          : `message-${Date.now()}.${payload.kind === 'video' ? 'mp4' : 'jpg'}`;
+        const uploaded = await uploadMessageFile({ uri: payload.media, fileName, mimeType });
+        if (uploaded.mocked) throw new Error('Attachment was not uploaded to Esogram.');
+        if (isVoice) {
+          const saved = await postVoiceMessage(threadId, {
+            mediaKey: uploaded.key,
+            durationMs: payload.durationMs ?? 0,
+          });
+          if (!saved) throw new Error('Voice message could not be saved on the server.');
+          send(threadId, { ...payload, media: saved.media_url });
+        } else {
+          const saved = await postThreadMessage(threadId, '', uploaded.key);
+          if (!saved) throw new Error('Photo message could not be saved on the server.');
+          send(threadId, { ...payload, media: uploaded.url });
+        }
+        scrollToEnd();
+        return;
+      } catch (error) {
+        show(error instanceof Error ? error.message : 'Attachment could not be sent.');
+        return;
+      }
+    }
+    if (attachmentKind && !isApiConfigured) {
+      show('Connect to Esogram to send photo and voice messages. This attachment was not sent.');
+      return;
+    }
     send(threadId, payload);
     scrollToEnd();
   };
@@ -365,7 +401,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
       if (result.canceled || !result.assets[0]) return;
       const asset = result.assets[0];
       const isVideo = asset.type === 'video';
-      sendFromPicker({
+      await sendFromPicker({
         kind: isVideo ? 'video' : 'photo',
         media: asset.uri,
         durationMs: asset.duration ? asset.duration * 1000 : undefined,
