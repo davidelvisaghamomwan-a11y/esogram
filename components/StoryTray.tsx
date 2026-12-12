@@ -10,6 +10,7 @@ type StoryTrayProps = {
   stories: FeedStory[];
   yourStoryLabel: string;
   onPressStory: (story: FeedStory) => void;
+  onPressOwnStory?: () => void;
   onLongPressStory?: (story: FeedStory) => void;
   onAddStory: () => void;
   /** The signed-in avatar, shown in the "Your story" ring. */
@@ -24,6 +25,7 @@ export function StoryTray({
   stories,
   yourStoryLabel,
   onPressStory,
+  onPressOwnStory,
   onLongPressStory,
   onAddStory,
   yourAvatar,
@@ -62,9 +64,9 @@ export function StoryTray({
       ]}>
       <TouchableOpacity
         style={[styles.item, { width: tile }]}
-        onPress={onAddStory}
+        onPress={mine ? (onPressOwnStory ?? onAddStory) : onAddStory}
         accessibilityRole="button"
-        accessibilityLabel={yourStoryLabel}>
+        accessibilityLabel={mine ? `View your story, ${yourUsername ?? ''}` : yourStoryLabel}>
         <View style={[styles.ringWrap, { width: tile, height: tile }]}>
           {/* Your own ring: green for a Close Friends story, otherwise the
               red-yellow gradient, so a just-posted story shows straight away. */}
@@ -81,13 +83,17 @@ export function StoryTray({
           ) : (
             ownAvatar
           )}
-          <View
+          <TouchableOpacity
+            onPress={onAddStory}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+            accessibilityLabel="Add to your story"
             style={[
               styles.plusBadge,
               { backgroundColor: theme.accent, borderColor: theme.background },
             ]}>
             <Text style={[styles.plusText, { color: theme.onAccent }]}>+</Text>
-          </View>
+          </TouchableOpacity>
         </View>
         <Text style={[styles.username, { color: theme.text, fontSize: small ? 11 : 13 }]} numberOfLines={1}>
           {mine ? yourUsername || yourStoryLabel : yourStoryLabel}
