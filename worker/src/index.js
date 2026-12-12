@@ -328,6 +328,9 @@ async function ensureSchema(env) {
   // Set only after the user enters the code we sent by SMS.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  // A contact address the user proved they own. Kept apart from `email`, which
+  // is the Firebase sign-in address the token is checked against.
+  await env.DB.prepare('ALTER TABLE users ADD COLUMN verified_email TEXT').run().catch(() => {});
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS verification_codes (
       user_id TEXT NOT NULL,
@@ -584,6 +587,8 @@ function mapUser(request, row) {
     website: row.website ?? null,
     gender: row.gender ?? null,
     pronouns: row.pronouns ?? null,
+    verified_email: row.verified_email ?? null,
+    email_verified: Number(row.email_verified ?? 0),
     avatar_key: row.avatar_key ?? null,
     avatar_url: mediaUrl(request, row.avatar_key),
     is_private: Number(row.is_private ?? 0),
@@ -4477,26 +4482,44 @@ async function sendSms(env, to, body) {
 
 /** Sends one email through Brevo. `MAIL_FROM` must be a verified sender. */
 async function sendEmail(env, to, code) {
-  const key = env.BREVO_API_KEY;
-  const from = env.MAIL_FROM;
-  if (!key || !from) {
+  const brevo = String(env.BREVO_API_KEY ?? '').trim();
+  const resend = String(env.RESEND_API_KEY ?? '').trim();
+  const from = String(env.MAIL_FROM ?? '').trim();
+  // A sender address on a verified domain is required whatever the provider.
+  if (!from || (!brevo && !resend)) {
     throw new HttpError(503, 'email_unconfigured', 'Email is not set up yet');
   }
   const safeCode = String(code).replace(/\D/g, '');
-  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: { 'api-key': key, 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({
-      sender: { email: from, name: env.MAIL_FROM_NAME || 'Esogram' },
-      to: [{ email: to }],
-      subject: `Esogram code ${safeCode}`,
-      textContent: `Your Esogram code is ${safeCode}. It expires in 10 minutes. If you did not ask for it, ignore this email.`,
-      htmlContent: `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:24px"><p>Your Esogram code is</p><p style="font-size:32px;letter-spacing:6px;font-weight:700;margin:8px 0">${safeCode}</p><p style="color:#737373">It expires in 10 minutes. If you did not ask for it, ignore this email.</p></div>`,
-    }),
-  });
+  const senderName = env.MAIL_FROM_NAME || 'Esogram';
+  const subject = `Esogram code ${safeCode}`;
+  const textContent = `Your Esogram code is ${safeCode}. It expires in 10 minutes. If you did not ask for it, ignore this email.`;
+  const htmlContent = `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;padding:24px"><p>Your Esogram code is</p><p style="font-size:32px;letter-spacing:6px;font-weight:700;margin:8px 0">${safeCode}</p><p style="color:#737373">It expires in 10 minutes. If you did not ask for it, ignore this email.</p></div>`;
+
+  // Resend runs when no Brevo key is set, so either provider can send the code.
+  const url = brevo ? 'https://api.brevo.com/v3/smtp/email' : 'https://api.resend.com/emails';
+  const headers = brevo
+    ? { 'api-key': brevo, 'content-type': 'application/json', accept: 'application/json' }
+    : { authorization: `Bearer ${resend}`, 'content-type': 'application/json' };
+  const body = brevo
+    ? {
+        sender: { email: from, name: senderName },
+        to: [{ email: to }],
+        subject,
+        textContent,
+        htmlContent,
+      }
+    : {
+        from: `${senderName} <${from}>`,
+        to: [to],
+        subject,
+        text: textContent,
+        html: htmlContent,
+      };
+
+  const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
   if (!response.ok) {
     const detail = await response.text().catch(() => '');
-    console.error('email_send_failed', response.status, detail.slice(0, 300));
+    console.error('email_send_failed', brevo ? 'brevo' : 'resend', response.status, detail.slice(0, 300));
     throw new HttpError(502, 'email_failed', 'The email could not be sent. Try again.');
   }
 }
@@ -4582,7 +4605,22 @@ async function confirmCode(env, user, channel, target, rawCode) {
   if (channel === 'phone') {
     await run(env, 'UPDATE users SET phone = ?, phone_verified = 1 WHERE id = ?', target, user.id);
   } else {
-    await run(env, 'UPDATE users SET email = ?, email_verified = 1 WHERE id = ?', target, user.id);
+    // `users.email` is the address Firebase signs this person in with, and every
+    // request compares the token to it. A different verified address is kept in
+    // `verified_email`, so proving a contact address cannot lock the account out.
+    const current = await one(env, 'SELECT email FROM users WHERE id = ?', user.id);
+    const loginEmail = String(current?.email ?? '').trim().toLowerCase();
+    if (!loginEmail || loginEmail === target.toLowerCase()) {
+      await run(
+        env,
+        'UPDATE users SET email = COALESCE(NULLIF(email, \'\'), ?), verified_email = ?, email_verified = 1 WHERE id = ?',
+        target,
+        target,
+        user.id
+      );
+    } else {
+      await run(env, 'UPDATE users SET verified_email = ? WHERE id = ?', target, user.id);
+    }
   }
   await run(env, 'DELETE FROM verification_codes WHERE user_id = ? AND channel = ?', user.id, channel);
   return json({ verified: true, target });

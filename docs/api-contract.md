@@ -1107,6 +1107,34 @@ Tables: `verified_requests`, `verified_subscriptions`.
 - Adding a moderator sets the flag at once; removing the moderator clears it.
 - Every profile row carries `is_verified` (`0` or `1`).
 
+## Contact verification
+
+An email address or a phone number is proved with a 6-digit code. The Worker
+sends the code and keeps only its hash.
+
+| Method | Path | Body |
+| --- | --- | --- |
+| POST | `/api/verify/email/send` | `email` |
+| POST | `/api/verify/email/check` | `email`, `code` |
+| POST | `/api/verify/phone/send` | `phone` (with country code) |
+| POST | `/api/verify/phone/check` | `phone`, `code` |
+
+Rules:
+- A code lasts 10 minutes, and one account asks for one code per minute and
+  five per hour.
+- Five wrong tries delete the code; the person must ask for a new one.
+- Email needs `MAIL_FROM` plus `BREVO_API_KEY` or `RESEND_API_KEY`. SMS needs
+  the Twilio secrets. Without them the route answers `503 email_unconfigured`
+  or `503 sms_unconfigured`.
+- `users.email` is the Firebase sign-in address. Proving a different address
+  stores it in `users.verified_email` and leaves the sign-in address alone, so
+  the identity check cannot lock the account out. Proving the sign-in address
+  itself sets `email_verified = 1`.
+
+Firebase also sends its own confirmation link at sign-up
+(`sendEmailVerification`), and `/api/auth/link` refuses an account until that
+link is used.
+
 ## Storage cleanup
 
 A permanent delete removes the file from R2 as well as the row, so the space
