@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
 import type { FeedPost } from '@/lib/feed';
@@ -9,6 +9,7 @@ import { useFollowStore } from '@/store/followStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 
 type Props = {
   post: FeedPost;
@@ -24,6 +25,7 @@ type Props = {
  */
 export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions }: Props) {
   const theme = useTheme();
+  const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following[me] ?? []);
@@ -92,12 +94,12 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
       {!isOwn && !isFollowing ? (
         <Pressable
           onPress={follow}
-          style={[styles.followButton, (isFollowing || isRequested) && styles.followButtonQuiet]}
+          disabled={!checked || offline}\n          style={[styles.followButton, offline && styles.followButtonOffline, (isFollowing || isRequested) && styles.followButtonQuiet]}
           accessibilityRole="button"
           accessibilityLabel={isFollowing ? `Following ${post.author.username}` : isRequested ? `Follow request sent to ${post.author.username}` : `Follow ${post.author.username}`}
           hitSlop={6}>
           <Text style={[styles.followText, (isFollowing || isRequested) && styles.followTextQuiet]}>
-            {isRequested ? 'Requested' : 'Follow'}
+            {offline ? 'Offline' : isRequested ? 'Requested' : 'Follow'}
           </Text>
         </Pressable>
       ) : null}
@@ -147,7 +149,7 @@ const styles = StyleSheet.create({
     height: 13,
   },
   followButton: { borderRadius: 6, backgroundColor: '#1877F2', paddingHorizontal: 9, paddingVertical: 4, marginLeft: 2 },
-  followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },
+  followButtonQuiet: { backgroundColor: 'transparent', borderWidth: StyleSheet.hairlineWidth, borderColor: '#8E8E93' },\n  followButtonOffline: { backgroundColor: '#9CA3AF', borderColor: '#9CA3AF' },
   followText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
   followTextQuiet: { color: '#8E8E93' },
   closePill: {
