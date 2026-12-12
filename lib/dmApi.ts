@@ -25,6 +25,8 @@ export type MessageRow = {
   username: string;
   body: string | null;
   media_url: string | null;
+  kind?: 'text' | 'photo' | 'video' | 'voice';
+  duration_ms?: number;
   created_at: string;
   is_mine?: boolean;
 };
@@ -50,11 +52,17 @@ export async function fetchThreadMessages(threadId: string): Promise<MessageRow[
 }
 
 /** Persist text or a previously uploaded R2 attachment in D1. */
-export async function postThreadMessage(threadId: string, body: string, mediaKey?: string): Promise<boolean> {
+export async function postThreadMessage(
+  threadId: string,
+  body: string,
+  mediaKey?: string,
+  kind: 'photo' | 'video' = 'photo',
+  durationMs = 0
+): Promise<boolean> {
   try {
     await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ body, media_key: mediaKey }),
+      body: JSON.stringify({ body, media_key: mediaKey, kind, duration_ms: durationMs }),
     });
     return true;
   } catch {
