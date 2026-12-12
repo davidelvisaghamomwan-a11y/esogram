@@ -32,6 +32,7 @@ import {
   FOLLOWERS_PAGE_SIZE,
   compactFollowCount,
   followMetaFor,
+  shortDescription,
   followTimeAgo,
   matchesFollowCategory,
   sortFollowRows,
@@ -243,7 +244,22 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
       }
       return true;
     });
-    return sortFollowRows(filtered, sort);
+    // Order: the people this viewer already follows first, then the newest
+    // follow. "Recent" drops the first group and keeps only the newest follow.
+    const sorted = sortFollowRows(filtered, sort === 'top' ? 'recent' : sort);
+    if (sort !== 'top') return sorted;
+    const priority = (row: FollowUser) =>
+      mode === 'following'
+        ? row.isFollowing
+          ? 0
+          : 1
+        : row.isFollower || row.isFollowing
+          ? 0
+          : 1;
+    return sorted
+      .map((row, index) => ({ row, index }))
+      .sort((a, b) => priority(a.row) - priority(b.row) || a.index - b.index)
+      .map((item) => item.row);
   }, [allRows, category, isMe, mode, query, sort]);
 
   // The server pages the list itself; the device fallback grows on scroll.
@@ -330,8 +346,9 @@ export function FollowListScreen({ mode, searchOnly = false, autoFocus = false }
       confirmRemove(row);
       return;
     }
+    // Own Following list: one tap unfollows. The other person is not told.
     if (isMe && mode === 'following') {
-      confirmUnfollow(row);
+      doUnfollow(row);
       return;
     }
     if (row.isRequested) {
@@ -792,7 +809,7 @@ function FollowRow({
             {row.isCloseFriend ? <CloseFriendStar /> : null}
           </View>
           <Text style={[styles.name, { color: theme.textMuted }]} numberOfLines={1}>
-            {row.name}
+            {row.description ? `${row.name} • ${row.description}` : row.name}
           </Text>
           {subtitle ? (
             <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={1}>
@@ -865,6 +882,7 @@ function rowFromServer(
     username: row.username,
     name: row.name || row.username,
     avatarUrl: row.avatar_url ?? '',
+    description: shortDescription(row.bio),
     isVerified: Boolean(row.is_verified),
     isFollowing: iFollow,
     isFollower: followsMe,

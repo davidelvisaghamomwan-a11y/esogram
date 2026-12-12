@@ -24,6 +24,7 @@ export type RemoteFollowUser = {
   username: string;
   name: string;
   avatar_url: string | null;
+  bio?: string | null;
   is_verified: number | boolean;
   is_private?: number | boolean;
   is_following: boolean;

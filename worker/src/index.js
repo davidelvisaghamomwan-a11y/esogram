@@ -6930,7 +6930,7 @@ async function followListRows(request, env, params, mode) {
                          OR (b.blocker_id = u.id AND b.blocked_id = ?))`;
   const rows = await all(
     env,
-    `SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private,
+    `SELECT u.id, u.username, u.display_name, u.bio, u.avatar_key, u.is_verified, u.is_private,
             f.created_at AS followed_at,
             EXISTS(SELECT 1 FROM follows x WHERE x.follower_id = ? AND x.following_id = u.id) AS is_following,
             EXISTS(SELECT 1 FROM follows x WHERE x.follower_id = u.id AND x.following_id = ?) AS is_follower
@@ -6963,6 +6963,8 @@ async function followListRows(request, env, params, mode) {
       username: row.username,
       name: row.display_name ?? row.username,
       avatar_url: mediaUrl(request, row.avatar_key),
+      // The row shows one short grey line after the name.
+      bio: row.bio ?? null,
       is_verified: Number(row.is_verified ?? 0),
       is_private: Number(row.is_private ?? 0),
       is_following: Boolean(row.is_following),
