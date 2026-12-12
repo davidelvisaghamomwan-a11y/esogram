@@ -17,7 +17,7 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useFeedStore } from '@/store/feedStore';
-import { toImageSource } from '@/lib/feed';
+import { toImageSource, type MediaSource } from '@/lib/feed';
 import { Empty, ListRow, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 
@@ -61,7 +61,7 @@ export default function SavedScreen() {
       if (remote) return { id: remote.id, image: remote.image ?? remote.media[0]?.url };
       const local = profilePosts.find((post) => post.id === id);
       return local ? { id: local.id, image: local.image } : undefined;
-    }).filter((post): post is { id: string; image: any } => Boolean(post?.image)),
+    }).filter((post): post is { id: string; image: MediaSource } => Boolean(post?.image)),
     [savedPostIds, feedPosts, profilePosts]
   );
   const tile = Math.floor((width - 2) / 3);
