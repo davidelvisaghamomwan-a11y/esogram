@@ -31,6 +31,7 @@ import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
 import { fetchThreadMessages, fetchThreads, postThreadMessage } from '@/lib/dmApi';
+import { isApiConfigured } from '@/lib/config';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export type OutgoingMessage = {
@@ -348,9 +349,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
       }));
 
     // Text goes to the Worker. A rejected message says so and stays on the
-    // device, so the screen can offer Retry.
+    // device, so the screen can offer Retry. Without a Worker the device is the
+    // only copy, so the message counts as sent.
     if (message.text) {
-      void postThreadMessage(threadId, message.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+      if (isApiConfigured) {
+        void postThreadMessage(threadId, message.text).then((ok) => settle(ok ? 'sent' : 'failed'));
+      } else {
+        settle('sent');
+      }
     } else {
       timer(400, 'sent');
       timer(1000, 'delivered');
@@ -633,10 +639,12 @@ export const useDmStore = create<DmState>()((set, get) => ({
   ensureThreadWith: (username) => {
     const handle = me();
     if (!username || username === handle) return null;
-    const profile = useProfileStore.getState();
-    if (!profile.users[username] || profile.blocked.includes(username)) return null;
+    // A chat that already exists always opens, even before the other person's
+    // profile is cached on this device (a gift receipt opens it this way).
     const existing = findDirect(get().threads, handle, username);
     if (existing) return existing.id;
+    const profile = useProfileStore.getState();
+    if (!profile.users[username] || profile.blocked.includes(username)) return null;
     const id = `dm-${username}-${Date.now()}`;
     const thread: DmThread = {
       id,

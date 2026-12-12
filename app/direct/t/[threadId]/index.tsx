@@ -32,7 +32,7 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import type { DmMessage } from '@/lib/dmData';
-import { dayLabel, previewOf, sameDay } from '@/lib/dm/format';
+import { clockTime, dayLabel, previewOf, sameDay } from '@/lib/dm/format';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { isCloseFriendOf } from '@/store/closeFriendsStore';
@@ -42,7 +42,9 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { goneAccountLabel } from '@/data/mockDeleted';
 import { ChatHeader } from '@/components/dm/ChatHeader';
+import { GiftBubble } from '@/components/dm/GiftBubble';
 import { SendGiftSheet } from '@/components/dm/SendGiftSheet';
+import { useGiftStore } from '@/store/giftStore';
 import { ActiveCallBar } from '@/components/dm/ActiveCallBar';
 import { DmSidebar } from '@/components/dm/DmSidebar';
 import { Composer } from '@/components/dm/Composer';
@@ -98,6 +100,8 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     picker?: string;
     /** /direct/t/123?search=1 opens search, sent from Chat Details. */
     search?: string;
+    /** /direct/t/123?thankGift=:giftId marks the gift thanked on the first send. */
+    thankGift?: string;
   }>();
   const threadId = typeof params.threadId === 'string' ? params.threadId : '';
   const theme = useTheme();
@@ -136,7 +140,14 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const { notice, show } = useNotice();
   const listRef = useRef<FlatList<Row>>(null);
 
+  const thankGiftId = typeof params.thankGift === 'string' ? params.thankGift : '';
+  const thankGiftRow = useGiftStore((state) =>
+    thankGiftId ? state.gifts.find((item) => item.id === thankGiftId) : undefined
+  );
   const [text, setText] = useState(definitions);
+  // The Gratitude button on the gift page thanks the sender when this message
+  // goes out, not when the chat opens.
+  const [thankPending, setThankPending] = useState(Boolean(thankGiftId));
   const [noteReplyApplied, setNoteReplyApplied] = useState(false);
   const [callReplyApplied, setCallReplyApplied] = useState(false);
   const [noteRef, setNoteRef] = useState<DmMessage['noteRef'] | null>(() =>
@@ -263,7 +274,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         result.push({
           type: 'date',
           key: `date-${message.id}`,
-          label: dayLabel(message.createdAt),
+          label: `${dayLabel(message.createdAt)} · ${clockTime(message.createdAt)}`,
         });
       }
       const mine = message.senderId === me;
@@ -330,6 +341,10 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     setNoteRef(null);
     emitTyping(threadId, false);
     scrollToEnd();
+    if (thankPending && thankGiftId) {
+      useGiftStore.getState().thankGift(thankGiftId);
+      setThankPending(false);
+    }
   };
 
   const sendFromPicker = (payload: Parameters<typeof send>[1]) => {
@@ -508,6 +523,24 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
           onScrollToIndexFailed={({ averageItemLength, index }) => {
             listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: true });
           }}
+          ListHeaderComponent={
+            thankGiftId &&
+            !messages.some((item) => item.kind === 'gift' && item.interactionId === thankGiftId) ? (
+              // A gift sent on a reel or a post has no chat row yet: the card
+              // sits at the top of the chat that Thank sender just opened.
+              <View style={styles.giftHead}>
+                <View style={styles.dateRow}>
+                  <View style={[styles.datePill, { backgroundColor: theme.dmInput }]}>
+                    <Text style={[styles.dateLabel, { color: theme.textMuted }]}>
+                      {dayLabel(thankGiftRow?.createdAt ?? new Date().toISOString())} ·{' '}
+                      {clockTime(thankGiftRow?.createdAt ?? new Date().toISOString())}
+                    </Text>
+                  </View>
+                </View>
+                <GiftBubble giftId={thankGiftId} />
+              </View>
+            ) : null
+          }
           ListEmptyComponent={
             <View style={[styles.emptyChat, { paddingHorizontal: 30 }]}>
               <ThreadAvatar thread={thread} size={84} />
@@ -687,7 +720,6 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
             onCancelReply={() => setReplyTo(null)}
             onNotice={show}
             onTyping={notifyTyping}
-            onOpenStickers={() => setPickerTab('stickers')}
             autoRecord={String(params.record ?? '') === 'true'}
           />
         </View>
@@ -1060,6 +1092,7 @@ const styles = StyleSheet.create({
   systemLine: { fontSize: 12, textAlign: 'center', paddingHorizontal: 40, paddingVertical: 6 },
   pinnedLabel: { fontSize: 11 },
   dateRow: { alignItems: 'center', paddingHorizontal: 24, paddingVertical: 10 },
+  giftHead: { paddingBottom: 10, paddingLeft: 12 },
   datePill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12 },
   goneBar: {
     flexDirection: 'row',

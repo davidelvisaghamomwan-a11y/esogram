@@ -6,7 +6,8 @@
  * (Monetization → Earnings).
  *
  * The balance is gift earnings in coins; one coin is one cent, so 12,450 coins
- * read as $124.50. A withdrawal takes dollars off that balance and adds a
+ * read as $124.50. A gift row opens `/gift/:giftId` for the full detail. A
+ * withdrawal takes dollars off that balance and adds a
  * pending row in `earningsStore`. A payout provider sends the money and marks
  * the row completed; this build stops at "pending".
  */
@@ -30,7 +31,8 @@ import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
 import { MIN_WITHDRAWAL, useEarningsStore } from '@/store/earningsStore';
-import { COIN_VALUE_USD, RECEIVER_SHARE, type Gift } from '@/data/mockGifts';
+import { confirm } from '@/utils/confirm';
+import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
 import { go, goBack } from '@/utils/navigation';
 
 const money = (usd: number) => `$${usd.toFixed(2)}`;
@@ -60,7 +62,6 @@ export default function EarningsScreen() {
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<number | null>(null);
-  const [detail, setDetail] = useState<Gift | null>(null);
 
   // GET /api/gifts/balance fills the balance on open.
   useEffect(() => {
@@ -76,14 +77,28 @@ export default function EarningsScreen() {
     [gifts, me]
   );
 
+  // No payout method, no payout: the button sends the creator to add one first.
   const openWithdraw = () => {
+    if (!payoutMethod) {
+      go('/gift/payout');
+      return;
+    }
     setAmount(availableUSD > 0 ? availableUSD.toFixed(2) : '');
     setError('');
     setDone(null);
     setWithdrawOpen(true);
   };
 
-  const confirm = async () => {
+  const removePayoutMethod = async () => {
+    const ok = await confirm({
+      title: 'Remove payout method?',
+      message: 'You cannot withdraw your earnings until you add a new one.',
+      confirmLabel: 'Remove',
+    });
+    if (ok) setPayoutMethod(null);
+  };
+
+  const confirmWithdraw = async () => {
     const value = Math.round(Number(amount.replace(',', '.')) * 100) / 100;
     if (!Number.isFinite(value) || value <= 0) {
       setError('Enter an amount');
@@ -115,7 +130,9 @@ export default function EarningsScreen() {
   };
 
   const payoutLine = payoutMethod
-    ? `${payoutMethod.label} ending in •••• ${payoutMethod.last4}`
+    ? payoutMethod.kind === 'paypal'
+      ? `PayPal ${payoutMethod.paypalEmail ?? ''}`.trim()
+      : `${payoutMethod.label} ending in •••• ${payoutMethod.last4 ?? '----'}`
     : 'No payout method yet';
 
   return (
@@ -165,12 +182,22 @@ export default function EarningsScreen() {
           <Pressable
             onPress={openWithdraw}
             accessibilityRole="button"
-            accessibilityLabel="Withdraw"
+            accessibilityLabel={payoutMethod ? 'Withdraw' : 'Add payout method first'}
             style={({ pressed }) => [
               styles.withdrawButton,
-              { backgroundColor: theme.accent, opacity: pressed ? 0.85 : 1 },
+              {
+                backgroundColor: payoutMethod ? theme.accent : theme.surface,
+                borderColor: payoutMethod ? theme.accent : theme.border,
+                opacity: pressed ? 0.85 : 1,
+              },
             ]}>
-            <Text style={[styles.withdrawText, { color: theme.onAccent }]}>Withdraw</Text>
+            <Text
+              style={[
+                styles.withdrawText,
+                { color: payoutMethod ? theme.onAccent : theme.textMuted },
+              ]}>
+              {payoutMethod ? 'Withdraw' : 'Add payout method first'}
+            </Text>
           </Pressable>
         </View>
 
@@ -199,7 +226,7 @@ export default function EarningsScreen() {
             return (
               <Pressable
                 key={gift.id}
-                onPress={() => setDetail(gift)}
+                onPress={() => go(`/gift/${gift.id}`)}
                 accessibilityRole="button"
                 accessibilityLabel={`${gift.name} from ${gift.senderUsername}`}
                 style={[
@@ -226,17 +253,30 @@ export default function EarningsScreen() {
 
         <View style={styles.payoutLine}>
           <Text style={[styles.fineprint, { color: theme.textMuted }]}>
-            {payoutMethod ? `Payouts are sent to •••• ${payoutMethod.last4} · ` : ''}
+            {payoutMethod
+              ? payoutMethod.kind === 'paypal'
+                ? `Payouts are sent to ${payoutMethod.paypalEmail ?? 'PayPal'} · `
+                : `Payouts are sent to •••• ${payoutMethod.last4 ?? '----'} · `
+              : 'No payout method yet · '}
           </Text>
           <Pressable
-            onPress={() => setPayoutMethod({ label: 'Bank account', last4: '4242' })}
+            onPress={() => go('/gift/payout')}
             accessibilityRole="button"
             accessibilityLabel="Change payout method">
             <Text style={[styles.fineprint, { color: theme.accent }]}>
-              {payoutMethod ? 'Learn more' : 'Add payout method'}
+              {payoutMethod ? 'Edit' : 'Add payout method'}
             </Text>
           </Pressable>
         </View>
+        {payoutMethod ? (
+          <Pressable
+            onPress={() => void removePayoutMethod()}
+            accessibilityRole="button"
+            accessibilityLabel="Remove payout method"
+            style={styles.removeRow}>
+            <Text style={[styles.fineprint, { color: theme.danger }]}>Remove payout method</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
 
       {/* Withdraw sheet */}
@@ -309,15 +349,19 @@ export default function EarningsScreen() {
                 </View>
                 {!payoutMethod ? (
                   <Pressable
-                    onPress={() => setPayoutMethod({ label: 'Bank account', last4: '4242' })}
-                    accessibilityRole="button">
+                    onPress={() => {
+                      setWithdrawOpen(false);
+                      go('/gift/payout');
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Add payout method">
                     <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '700' }}>Add</Text>
                   </Pressable>
                 ) : null}
               </View>
 
               <Pressable
-                onPress={() => void confirm()}
+                onPress={() => void confirmWithdraw()}
                 disabled={sending}
                 accessibilityRole="button"
                 accessibilityLabel="Confirm withdrawal"
@@ -368,57 +412,6 @@ export default function EarningsScreen() {
           </Pressable>
         </View>
       </Modal>
-
-      {/* Gift detail */}
-      <Modal
-        visible={Boolean(detail)}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setDetail(null)}>
-        <Pressable style={styles.backdrop} onPress={() => setDetail(null)} />
-        <View style={[styles.sheet, { backgroundColor: theme.background, paddingBottom: safeBottom + 18 }]}>
-          {detail ? (
-            <>
-              <Text style={styles.detailEmoji}>{detail.emoji}</Text>
-              <Text style={[styles.detailName, { color: theme.text }]}>{detail.name}</Text>
-              <Text style={[styles.detailLine, { color: theme.textMuted }]}>
-                from @{detail.senderUsername || detail.senderId}
-              </Text>
-              <Text style={[styles.detailLine, { color: theme.textMuted }]}>
-                {detail.liveId
-                  ? 'Sent in a Live'
-                  : detail.postId
-                    ? 'Sent on a Reel'
-                    : 'Sent in a chat'}
-              </Text>
-              <Text style={[styles.detailLine, { color: theme.textMuted }]}>
-                {new Date(detail.createdAt).toLocaleString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                  year: 'numeric',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                })}
-              </Text>
-              <Text style={[styles.detailAmount, { color: theme.closeFriend }]}>
-                You earned{' '}
-                {money(detail.priceCoins * RECEIVER_SHARE * COIN_VALUE_USD)}
-              </Text>
-              <Text style={[styles.detailFine, { color: theme.textMuted }]}>
-                70% of {money(detail.priceCoins * COIN_VALUE_USD)} · app fee{' '}
-                {money(detail.priceCoins * (1 - RECEIVER_SHARE) * COIN_VALUE_USD)}
-              </Text>
-              <Pressable
-                onPress={() => setDetail(null)}
-                accessibilityRole="button"
-                accessibilityLabel="Close gift"
-                style={[styles.confirmButton, { backgroundColor: theme.surface }]}>
-                <Text style={[styles.confirmText, { color: theme.text }]}>Close</Text>
-              </Pressable>
-            </>
-          ) : null}
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -444,6 +437,7 @@ const styles = StyleSheet.create({
   withdrawButton: {
     height: 52,
     borderRadius: 12,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 16,
@@ -468,6 +462,7 @@ const styles = StyleSheet.create({
   amount: { fontSize: 17, fontWeight: '700' },
 
   payoutLine: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 22 },
+  removeRow: { alignItems: 'center', marginTop: 10 },
   fineprint: { fontSize: 12, lineHeight: 17 },
 
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
@@ -508,9 +503,4 @@ const styles = StyleSheet.create({
   dot: { width: 6, height: 6, borderRadius: 3, marginTop: 7 },
   helpText: { flex: 1, fontSize: 13, lineHeight: 19 },
 
-  detailEmoji: { fontSize: 56, textAlign: 'center' },
-  detailName: { fontSize: 20, fontWeight: '700', textAlign: 'center' },
-  detailLine: { fontSize: 13, textAlign: 'center' },
-  detailAmount: { fontSize: 18, fontWeight: '700', textAlign: 'center', marginTop: 4 },
-  detailFine: { fontSize: 12, textAlign: 'center' },
 });
