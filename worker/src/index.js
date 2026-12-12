@@ -8307,7 +8307,7 @@ async function getCallSignals(request, env, params) {
   const after = String(url.searchParams.get('after') ?? '');
   const rows = await all(env,
     `SELECT id, sender_id, signal_type, payload_json, created_at FROM call_signals
-      WHERE call_id = ? AND recipient_id = ? AND (? = '' OR created_at > ?)
+      WHERE call_id = ? AND recipient_id = ? AND consumed_at IS NULL AND (? = '' OR created_at > ?)
       ORDER BY created_at ASC LIMIT 100`, call.id, user.id, after, after);
   if (rows.length) await run(env,
     `UPDATE call_signals SET consumed_at = ? WHERE id IN (${rows.map(() => '?').join(',')}) AND recipient_id = ?`,
