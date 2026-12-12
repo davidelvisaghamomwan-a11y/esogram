@@ -181,6 +181,6 @@ const styles = StyleSheet.create({
     marginTop: 0,
     fontSize: 12,
     textAlign: 'center',
-    width: '100%',
+    flexShrink: 1,
   },
 });
