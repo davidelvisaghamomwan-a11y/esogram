@@ -726,7 +726,7 @@ async function profilePayload(request, env, userId, viewerId) {
 // A post is shown when it is approved, or when the AI scan found it sensitive:
 // a sensitive post stays in the feed behind a "tap to view" cover.
 const POST_SELECT = `
-  SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.poster_key, p.media_type,
+  SELECT p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
@@ -763,7 +763,7 @@ async function commentsFor(env, postIds) {
   const placeholders = postIds.map(() => '?').join(',');
   const rows = await all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, c.body, c.created_at
+    `SELECT c.id, c.post_id, c.user_id, u.username, u.is_verified, c.body, c.created_at
        FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
       ORDER BY c.created_at ASC`,
@@ -776,6 +776,7 @@ async function commentsFor(env, postIds) {
       id: row.id,
       user_id: row.user_id,
       username: row.username,
+      is_verified: Boolean(Number(row.is_verified ?? 0)),
       body: row.body,
       created_at: row.created_at,
     });
@@ -817,6 +818,7 @@ async function mapPosts(request, env, rows, viewerId) {
     id: row.id,
     user_id: row.user_id,
     username: row.username,
+    is_verified: Boolean(Number(row.is_verified ?? 0)),
     avatar_key: row.avatar_key ?? null,
     avatar_url: mediaUrl(request, row.avatar_key),
     image_key: row.image_key,
@@ -2540,6 +2542,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     id: row.id,
     user_id: row.user_id,
     username: row.username,
+    is_verified: Boolean(Number(row.is_verified ?? 0)),
     avatar_url: mediaUrl(request, row.avatar_key),
     media_type: row.media_type ?? 'IMAGE',
     media_url: row.media_key ? mediaUrl(request, row.media_key) : null,
@@ -2582,7 +2585,7 @@ async function storyFeedRows(request, env) {
   const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
-    `SELECT s.*, u.username, u.avatar_key,
+    `SELECT s.*, u.username, u.avatar_key, u.is_verified,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
             (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id = s.id) AS reaction_count,
             (SELECT r.emoji FROM story_reactions r WHERE r.story_id = s.id AND r.user_id = ? LIMIT 1) AS my_reaction,
