@@ -23,10 +23,10 @@ export type FollowListPage = {
   nextPage: number | null;
 };
 
-function isMissingRoute(error: unknown): boolean {
+function isOfflineFailure(error: unknown): boolean {
   return (
-    error instanceof ApiError &&
-    (error.status === 404 || error.status === 405 || error.status >= 500)
+    (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) ||
+    (typeof error === 'object' && error !== null && 'name' in error && (error as { name?: string }).name === 'TypeError')
   );
 }
 
@@ -39,8 +39,7 @@ async function bestEffort(
     await apiRequest(path, init);
     return { ok: true, offline: false };
   } catch (error) {
-    if (isMissingRoute(error)) return { ok: false, offline: true };
-    return { ok: false, offline: false };
+    return { ok: false, offline: isOfflineFailure(error) };
   }
 }
 
