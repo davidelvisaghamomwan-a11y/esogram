@@ -21,6 +21,7 @@ import {
   loadHomeFeed,
   setPostLiked,
   setPostSaved,
+  loadSavedPosts as fetchSavedPosts,
   type FeedComment,
   type FeedPost,
 } from '@/lib/feed';
@@ -68,6 +69,7 @@ export type FeedState = {
   load: () => Promise<void>;
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
+  loadSaved: () => Promise<void>;
   toggleLike: (postId: string) => void;
   toggleSave: (postId: string) => void;
   addComment: (postId: string, text: string) => void;
@@ -301,6 +303,25 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     }
   },
 
+  loadSaved: async () => {
+    if (!isFeedApiConfigured) return;
+    try {
+      const savedPosts = await fetchSavedPosts();
+      const savedIds = savedPosts.map((post) => post.id);
+      set((state) => ({
+        savedIds,
+        posts: [
+          ...savedPosts,
+          ...state.posts.filter((post) => !savedIds.includes(post.id)),
+        ],
+        lastError: null,
+      }));
+      useProfileStore.setState({ savedPostIds: savedIds });
+    } catch (error) {
+      set({ lastError: error instanceof Error ? error.message : 'Could not load saved posts' });
+    }
+  },
+
   toggleLike: (postId) => {
     if (!guardRestrictedAction('like')) return;
     const liked = !get().likedIds[postId];
@@ -354,6 +375,9 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     if (!isFeedApiConfigured) return;
     setPostSaved(postId, saved).catch(() => {
       set({ savedIds: before });
+      const currentProfile = useProfileStore.getState();
+      const wasSaved = before.includes(postId);
+      if (currentProfile.savedPostIds.includes(postId) !== wasSaved) currentProfile.toggleSave(postId);
     });
   },
 
