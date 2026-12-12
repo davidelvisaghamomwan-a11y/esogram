@@ -218,7 +218,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     set({ status: 'loading', lastError: null });
 
     const profile = useProfileStore.getState();
-    const savedIds = [...profile.savedPostIds];
+    let savedIds = [...profile.savedPostIds];
     const likedIds: Record<string, boolean> = { ...profile.likedPosts };
     const comments: Record<string, FeedComment[]> = {};
 
@@ -244,6 +244,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
         likedByMe: Boolean(likedIds[post.id] ?? post.likedByMe),
         savedByMe: savedIds.includes(post.id) || post.savedByMe,
       }));
+      savedIds = [...new Set([...savedIds, ...posts.filter((post) => post.savedByMe).map((post) => post.id)])];
       set({
         posts,
         savedIds,
@@ -354,8 +355,10 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
   },
 
   toggleSave: (postId) => {
-    const saved = !get().savedIds.includes(postId);
-    const before = get().savedIds;
+    const current = get();
+    const wasSaved = current.savedIds.includes(postId) || Boolean(current.posts.find((post) => post.id === postId)?.savedByMe);
+    const saved = !wasSaved;
+    const before = current.savedIds;
 
     set((state) => ({
       savedIds: saved ? [postId, ...state.savedIds] : state.savedIds.filter((id) => id !== postId),
@@ -376,7 +379,6 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
     setPostSaved(postId, saved).catch(() => {
       set({ savedIds: before });
       const currentProfile = useProfileStore.getState();
-      const wasSaved = before.includes(postId);
       if (currentProfile.savedPostIds.includes(postId) !== wasSaved) currentProfile.toggleSave(postId);
     });
   },
