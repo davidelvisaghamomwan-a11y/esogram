@@ -102,8 +102,31 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     const profile = useProfileStore.getState();
     const me = profile.me;
     const user = profile.users[username];
-    if (!user || username === me) return 'none';
+    if (username === me) return 'none';
     if (useBlockedStore.getState().isBlocked(username)) return 'none';
+    // Feed authors may not have been opened as profiles yet. Let the Worker
+    // decide public-vs-private, then hydrate the matching local follow state.
+    if (!user) {
+      void followRemote(username).then((result) => {
+        if (!result) return;
+        if (result.requested) {
+          usePrivateStore.setState((state) => ({
+            requested: state.requested.includes(username)
+              ? state.requested
+              : [...state.requested, username],
+          }));
+        }
+        if (result.following) {
+          useProfileStore.setState((state) => {
+            const current = state.following[state.me] ?? [];
+            return current.includes(username)
+              ? {}
+              : { following: { ...state.following, [state.me]: [...current, username] } };
+          });
+        }
+      });
+      return 'none';
+    }
     if ((profile.following[me] ?? []).includes(username)) return 'following';
     if (usePrivateStore.getState().requested.includes(username)) return 'requested';
 
