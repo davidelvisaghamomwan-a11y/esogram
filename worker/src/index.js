@@ -6479,7 +6479,16 @@ async function requestFollowByUsername(request, env, params) {
     return json({ requested: false, following: true });
   }
   if (!Number(target.is_private ?? 0)) {
-    await run(env, 'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?,?,?)', user.id, target.id, now());
+    const inserted = await run(
+      env,
+      'INSERT OR IGNORE INTO follows (follower_id, following_id, created_at) VALUES (?,?,?)',
+      user.id,
+      target.id,
+      now()
+    );
+    if (Number(inserted?.meta?.changes ?? 0) > 0) {
+      await notify(request, env, target.id, user.id, 'follow');
+    }
     return json({ requested: false, following: true });
   }
   const inserted = await run(
