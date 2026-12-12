@@ -662,9 +662,16 @@ const Home = () => {
               </View>
             ) : null}
             <StoryTray
-              stories={trayStories.filter((story) => {
+              mutedUsernames={mutedStories}
+              stories={(mutedStories.size
+                ? [...trayStories].sort(
+                    (a, b) =>
+                      Number(mutedStories.has(a.author.username)) -
+                      Number(mutedStories.has(b.author.username))
+                  )
+                : trayStories
+              ).filter((story) => {
                 if (publicStatuses[story.author.username]?.status === 'suspended') return false;
-                if (mutedStories.has(story.author.username)) return false;
                 if (
                   story.audience === 'close_friends' &&
                   !story.visibilityVerified &&

@@ -419,3 +419,186 @@ Error: Unauthorized request from https://pv-ea86d9eafd67-agent37-7d5a591f-1c5d-4
     at call (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:239:7)
     at next (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:183:5)
     at app.handle (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:186:3)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ Bundled 6071ms node_modules/expo-router/node/render.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules/expo-router/node/render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ Bundled 7141ms node_modules/expo-router/node/render.js (1 module)
+λ Bundled 7194ms node_modules/expo-router/node/render.js (1 module)
+λ Bundled 7266ms node_modules/expo-router/node/render.js (1 module)
+λ Bundled 7304ms node_modules/expo-router/node/render.js (1 module)
+λ Bundled 7351ms node_modules/expo-router/node/render.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+Web Bundled 21861ms node_modules/expo-router/entry.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web Bundled 21859ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 21976ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 22841ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 22853ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 23613ms node_modules/expo-router/entry.js (1 module)
+Error: Premature close
+    at getEosOnCloseError (node:internal/streams/end-of-stream:100:14)
+    at ServerResponse.onclose (node:internal/streams/end-of-stream:260:19)
+    at ServerResponse.emit (node:events:526:24)
+    at emitCloseNT (node:_http_server:1156:10)
+    at Socket.onServerResponseClose (node:_http_server:292:5)
+    at Socket.emit (node:events:526:24)
+    at TCP.<anonymous> (node:net:362:12)
+Error: Premature close
+    at getEosOnCloseError (node:internal/streams/end-of-stream:100:14)
+    at ServerResponse.onclose (node:internal/streams/end-of-stream:260:19)
+    at ServerResponse.emit (node:events:526:24)
+    at emitCloseNT (node:_http_server:1156:10)
+    at Socket.onServerResponseClose (node:_http_server:292:5)
+    at Socket.emit (node:events:526:24)
+    at TCP.<anonymous> (node:net:362:12)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ Bundled 2199ms node_modules/expo-router/node/render.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+Web Bundled 8557ms node_modules/expo-router/entry.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ Bundled 106ms node_modules/expo-router/node/render.js (1 module)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+Web Bundled 1755ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 3452ms node_modules/expo-router/entry.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+ LOG  [web] Logs will appear in the browser console
+λ Bundled 73ms node_modules/expo-router/node/render.js (1 module)
+λ Bundled 776ms node_modules/expo-router/node/render.js (1 module)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ Bundled 59ms node_modules/expo-router/node/render.js (1 module)
+Error: Unauthorized request from https://pv-ea86d9eafd67-agent37-7d5a591f-1c5d-4f5d-ba36-c7b48087d343.freebuff.site. This may happen because of a conflicting browser extension to intercept HTTP requests. Disable browser extensions or use incognito mode and try again.
+    at /workspace/chats/ea86d9eafd670acbf430886e/node_modules/expo/node_modules/@expo/cli/src/start/server/middleware/CorsMiddleware.ts:51:11
+    at call (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:239:7)
+    at next (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:183:5)
+    at /workspace/chats/ea86d9eafd670acbf430886e/node_modules/expo/node_modules/@expo/cli/src/start/server/middleware/ContextModuleSourceMapsMiddleware.ts:29:7
+    at call (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:239:7)
+    at next (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:183:5)
+    at middleware (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/expo/node_modules/@expo/cli/src/start/server/middleware/ExpoMiddleware.ts:62:16)
+    at call (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:239:7)
+    at next (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:183:5)
+    at app.handle (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:186:3)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+λ Bundled 174ms node_modules/expo-router/node/render.js (1 module)
+Error: Unauthorized request from https://pv-ea86d9eafd67-agent37-7d5a591f-1c5d-4f5d-ba36-c7b48087d343.freebuff.site. This may happen because of a conflicting browser extension to intercept HTTP requests. Disable browser extensions or use incognito mode and try again.
+    at /workspace/chats/ea86d9eafd670acbf430886e/node_modules/expo/node_modules/@expo/cli/src/start/server/middleware/CorsMiddleware.ts:51:11
+    at call (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:239:7)
+    at next (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:183:5)
+    at /workspace/chats/ea86d9eafd670acbf430886e/node_modules/expo/node_modules/@expo/cli/src/start/server/middleware/ContextModuleSourceMapsMiddleware.ts:29:7
+    at call (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:239:7)
+    at next (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:183:5)
+    at middleware (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/expo/node_modules/@expo/cli/src/start/server/middleware/ExpoMiddleware.ts:62:16)
+    at call (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:239:7)
+    at next (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:183:5)
+    at app.handle (/workspace/chats/ea86d9eafd670acbf430886e/node_modules/connect/index.js:186:3)
+λ Bundled 65ms node_modules/expo-router/node/render.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+λ Bundled 655ms node_modules/expo-router/node/render.js (1 module)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+λ Bundled 698ms node_modules/expo-router/node/render.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+"textShadow*" style props are deprecated. Use "textShadow".
+"shadow*" style props are deprecated. Use "boxShadow".
+Web Bundled 16191ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 15958ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 14555ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 13776ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 12059ms node_modules/expo-router/entry.js (1 module)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules/expo-router/entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web Bundled 8832ms node_modules/expo-router/entry.js (1 module)
+Web Bundled 5687ms node_modules/expo-router/entry.js (1 module)
+
+<--- Last few GCs --->
+
+[12200:0xef37000]  1742126 ms: Mark-Compact (reduce) 2008.6 (2019.8) -> 1928.1 (1938.1) MB, pooled: 0 MB, 79.76 / 0.01 ms  (+ 506.4 ms in 100 steps since start of marking, biggest step 8.1 ms, walltime since start of marking 639 ms) (average mu = 0.230, c
+FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory
+----- Native stack trace -----
+
+ 1: 0x942e80  [node]
+ 2: 0x75f71e node::OOMErrorHandler(char const*, v8::OOMDetails const&) [node]
+ 3: 0xc9a1e0  [node]
+ 4: 0xc9a2cf  [node]
+ 5: 0xf3dba5  [node]
+ 6: 0xf3dbd2  [node]
+ 7: 0xf3deca  [node]
+ 8: 0xf4ebca  [node]
+ 9: 0xf52f70  [node]
+10: 0x19f0c41  [node]
+Aborted
