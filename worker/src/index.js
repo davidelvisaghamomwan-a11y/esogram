@@ -3167,13 +3167,49 @@ async function setAvatar(request, env) {
   const bytes = await file.arrayBuffer();
   if (bytes.byteLength > 8 * 1024 * 1024) throw new HttpError(413, 'too_large', 'File is too big');
   const key = `avatar/${user.id}/${crypto.randomUUID()}.${type.split('/')[1] ?? 'jpg'}`;
+  const previousKey = user.avatar_key && user.avatar_key !== key ? String(user.avatar_key) : null;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
-  await run(env, 'UPDATE users SET avatar_key = ? WHERE id = ?', key, user.id);
-  // The replaced photo is not kept: an old avatar would hold space for ever.
-  if (user.avatar_key && user.avatar_key !== key) {
-    await env.FILES.delete(user.avatar_key).catch((error) => console.error('old avatar not deleted', error));
+
+  // Publish the new key only after the new object exists. If D1 cannot commit,
+  // remove the unreferenced upload and leave the previous profile untouched.
+  try {
+    await run(env, 'UPDATE users SET avatar_key = ? WHERE id = ?', key, user.id);
+  } catch (error) {
+    await env.FILES.delete(key).catch((cleanupError) =>
+      console.error('new avatar rollback cleanup failed', String(cleanupError?.message ?? cleanupError))
+    );
+    throw error;
   }
-  return json({ avatar_key: key, avatar_url: `${originOf(request)}/media/${key}` });
+
+  // Old avatar objects are private to this account. Never allow a profile
+  // update to delete a key outside this user's avatar namespace.
+  if (previousKey && previousKey.startsWith(`avatar/${user.id}/`)) {
+    try {
+      await env.FILES.delete(previousKey);
+      // R2 delete is idempotent; verify the old object is actually gone before
+      // reporting the profile-photo replacement as successful.
+      if (await env.FILES.head(previousKey)) {
+        throw new Error('R2 still returns the previous avatar after deletion');
+      }
+    } catch (error) {
+      // Keep the profile and storage in sync on a failed cleanup: restore the
+      // old pointer, then remove the newly uploaded object. The client can retry.
+      await run(env, 'UPDATE users SET avatar_key = ? WHERE id = ?', previousKey, user.id).catch((rollbackError) =>
+        console.error('avatar pointer rollback failed', String(rollbackError?.message ?? rollbackError))
+      );
+      await env.FILES.delete(key).catch((cleanupError) =>
+        console.error('replacement avatar rollback cleanup failed', String(cleanupError?.message ?? cleanupError))
+      );
+      console.error('old avatar deletion failed', String(error?.message ?? error));
+      throw new HttpError(502, 'avatar_cleanup_failed', 'The previous profile photo could not be deleted. Please try again.');
+    }
+  }
+
+  return json({
+    avatar_key: key,
+    avatar_url: `${originOf(request)}/media/${key}`,
+    previous_avatar_deleted: Boolean(previousKey && previousKey.startsWith(`avatar/${user.id}/`)),
+  });
 }
 
 async function serveMedia(request, env, params) {
