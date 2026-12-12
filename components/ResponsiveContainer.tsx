@@ -33,7 +33,7 @@ export function ResponsiveContainer({
   padded?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { maxWidth: contentMax, width } = useResponsive();
+  const { maxWidth: contentMax, width, insets } = useResponsive();
   const limit = maxWidth ?? contentMax;
   // Left/right are deliberately unconditional: landscape phones and tablets
   // can have cutouts or rounded-corner insets even when top/bottom are disabled.
@@ -59,6 +59,7 @@ export function ResponsiveContainer({
       </View>
       {/* Side gutters stay part of the page colour, never a white strip on black. */}
       {background ? <View pointerEvents="none" style={[styles.filler, { backgroundColor: background }]} /> : null}
+      <View style={{ height: safeBottom ? 0 : insets.bottom }} />
     </SafeAreaView>
   );
 }
