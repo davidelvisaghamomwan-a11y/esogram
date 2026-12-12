@@ -49,7 +49,7 @@ import {
   type QualityChoice,
 } from '@/lib/media';
 import { useFeedStore } from '@/store/feedStore';
-import { feedPostFromRow, type PostRow } from '@/lib/feed';
+import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
@@ -243,64 +243,30 @@ export default function CreateCaptionScreen() {
       }
 
       const asset = media[0];
-      // Publish to the Worker first: the R2 object and the D1 row are what
-      // GET /api/home returns. A device-only post never shows in the feed.
+      // Upload each selected item once, then publish one ordered album post.
       let imageUrl = asset.uri;
       let createdRow: PostRow | null = null;
       if (isUploadApiConfigured) {
-        const picked = {
-          uri: asset.uri,
-          kind: asset.type,
-          fileName: `post-${Date.now()}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
-          mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
-          width: asset.width,
-          height: asset.height,
-          fileSize: null,
-          durationMs: asset.duration ?? null,
-        };
-        // Smart Media Engine: compress for the chosen quality, make the 320 px
-        // and 1080 px copies, then upload. The bar follows the real work.
-        const result = await optimizeMedia(picked, quality, {
-          onProgress: (stage, value) => setProgress(Math.round(4 + value * 40)),
-        });
-        setPrepared(result);
-        const uploaded = await uploadMedia(result.media, {
-          onProgress: (fraction) => setProgress(Math.round(45 + fraction * 45)),
-        });
-        imageUrl = uploaded.url;
-        const thumbUpload = result.thumbnail
-          ? await uploadMedia(result.thumbnail).catch(() => null)
-          : null;
-        const previewUpload = result.preview
-          ? await uploadMedia(result.preview).catch(() => null)
-          : null;
-        // A poster frame is a nicety. When the browser cannot draw one, the
-        // video still publishes and the player shows its own first frame.
-        let posterKey: string | null = null;
-        if (asset.type === 'video' && result.poster) {
-          posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
+        const uploadedItems: { imageKey: string; mediaUrl: string; mediaType: 'image' | 'video'; posterKey?: string | null; thumbKey?: string | null; previewKey?: string | null; mimeType?: string | null; width: number; height: number; durationMs?: number | null }[] = [];
+        for (let index = 0; index < media.length; index += 1) {
+          const selected = media[index];
+          const picked = { uri: selected.uri, kind: selected.type, fileName: `post-${Date.now()}-${index}.${selected.type === 'video' ? 'mp4' : 'jpg'}`, mimeType: selected.type === 'video' ? 'video/mp4' : 'image/jpeg', width: selected.width, height: selected.height, fileSize: null, durationMs: selected.duration ?? null };
+          const result = await optimizeMedia(picked, quality, { onProgress: (_stage, value) => setProgress(Math.round(4 + ((index + value) / media.length) * 55)) });
+          const uploaded = await uploadMedia(result.media, { onProgress: (fraction) => setProgress(Math.round(60 + ((index + fraction) / media.length) * 30)) });
+          const thumbUpload = result.thumbnail ? await uploadMedia(result.thumbnail).catch(() => null) : null;
+          const previewUpload = result.preview ? await uploadMedia(result.preview).catch(() => null) : null;
+          let posterKey: string | null = null;
+          if (selected.type === 'video' && result.poster) posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
+          uploadedItems.push({ imageKey: uploaded.key, mediaUrl: uploaded.url, mediaType: selected.type, posterKey, thumbKey: thumbUpload?.key ?? null, previewKey: previewUpload?.key ?? null, mimeType: result.metadata?.optimized_mime_type ?? picked.mimeType, width: result.metadata?.optimized_width ?? selected.width, height: result.metadata?.optimized_height ?? selected.height, durationMs: selected.duration ? Math.round(selected.duration * 1000) : null });
         }
+        const first = uploadedItems[0];
+        imageUrl = first.mediaUrl;
         const { moderation, row } = await createPost({
-          imageKey: uploaded.key,
-          mediaUrl: uploaded.url,
-          mediaType: asset.type,
-          posterKey,
-          posterUrl: null,
-          thumbKey: thumbUpload?.key ?? null,
-          thumbUrl: thumbUpload?.url ?? null,
-          previewKey: previewUpload?.key ?? null,
-          previewUrl: previewUpload?.url ?? null,
-          mediaMetadata: result.metadata,
-          caption: caption.trim(),
-          tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
-          // The Add Music screen stores the selected track in createStore.
-          // Use that selection for photo posts and reels instead of relying only
-          // on optional deep-link parameters (which are absent in the normal flow).
-          audio: music
-            ? { id: music.id, name: music.title, artist: music.artist, artworkUrl: null }
-            : audioId
-              ? { id: audioId, name: audioName ?? audioId, artist: '', artworkUrl: null }
-              : null,
+          imageKey: first.imageKey, mediaUrl: first.mediaUrl, mediaType: first.mediaType,
+          posterKey: first.posterKey ?? null, thumbKey: first.thumbKey ?? null, previewKey: first.previewKey ?? null,
+          caption: caption.trim(), tags: (caption.match(/#[\\w.]+/g) ?? []).map((tag) => tag.slice(1)),
+          mediaItems: uploadedItems.map(({ mediaUrl: _url, ...item }) => item),
+          audio: music ? { id: music.id, name: music.title, artist: music.artist, artworkUrl: null } : audioId ? { id: audioId, name: audioName ?? audioId, artist: '', artworkUrl: null } : null,
         });
         createdRow = row ?? null;
         // Only a blocked photo stops the flow. A sensitive post is live, but
@@ -320,7 +286,7 @@ export default function CreateCaptionScreen() {
       if (createdRow) {
         useFeedStore.getState().prependPost(feedPostFromRow(createdRow));
       }
-      const id = addPost(imageUrl, caption, {
+      const id = createdRow ? createdRow.id : addPost(imageUrl, caption, {
         locationId: location?.id,
         locationName: location?.name,
         tagged: tags.map((tag) => tag.username),

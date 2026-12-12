@@ -894,6 +894,7 @@ export type NewPostInput = {
   caption: string;
   tags: string[];
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
+  mediaItems?: { imageKey: string; mediaUrl?: string; mediaType: 'image' | 'video'; posterKey?: string | null; thumbKey?: string | null; previewKey?: string | null; mimeType?: string | null; width?: number; height?: number; durationMs?: number | null }[];
 };
 
 /**
@@ -918,14 +919,7 @@ export async function createPost(
       post: {
         id: `local-${Date.now()}`,
         author: MOCK_ME,
-        media: [
-          {
-            id: `local-${Date.now()}-m0`,
-            type: input.mediaType === 'video' ? 'video' : 'image',
-            url: input.mediaUrl,
-            thumbnail: input.posterUrl ?? input.thumbUrl ?? undefined,
-          },
-        ],
+        media: input.mediaItems?.length ? input.mediaItems.map((item, index) => ({ id: `local-${Date.now()}-${index}`, type: item.mediaType, url: item.mediaUrl ?? input.mediaUrl })) : [{ id: `local-${Date.now()}-m0`, type: input.mediaType === 'video' ? 'video' : 'image', url: input.mediaUrl, thumbnail: input.posterUrl ?? input.thumbUrl ?? undefined }],
         image: input.mediaUrl,
         caption: input.caption,
         tags: input.tags,
@@ -941,6 +935,11 @@ export async function createPost(
 
   const result = await apiRequest<{
     post?: import('./feed').PostRow | null;
+    id?: string;
+    user_id?: string;
+    username?: string;
+    image_key?: string;
+    created_at?: string;
     moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
   }>('/api/posts', {
     method: 'POST',
@@ -954,12 +953,13 @@ export async function createPost(
       caption: input.caption,
       tags: input.tags,
       audio: input.audio ?? null,
+      media_items: input.mediaItems?.map((item) => ({ image_key: item.imageKey, media_type: item.mediaType, poster_key: item.posterKey ?? null, thumb_key: item.thumbKey ?? null, preview_key: item.previewKey ?? null, mime_type: item.mimeType ?? null, width: item.width, height: item.height, duration_ms: item.durationMs ?? null })) ?? [],
     }),
   }, 90000);
   return {
     post: null,
     /** The row the Worker stored, so the caller can show it at once. */
-    row: result.post ?? null,
+    row: result.post ?? (result.id && result.user_id && result.image_key ? result as import('./feed').PostRow : null),
     mocked: false,
     moderation: result.moderation,
   };

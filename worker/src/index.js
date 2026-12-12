@@ -112,6 +112,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, media_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, mime_type TEXT, width INTEGER, height INTEGER, duration_ms INTEGER, position INTEGER NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(post_id) REFERENCES posts(id) ON DELETE CASCADE)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_media_post_position ON post_media(post_id, position)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -778,7 +780,15 @@ async function commentsFor(env, postIds) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
-  const comments = await commentsFor(env, rows.map((row) => row.id));
+  const postIds = rows.map((row) => row.id);
+  const comments = await commentsFor(env, postIds);
+  const mediaRows = postIds.length ? await all(env, `SELECT * FROM post_media WHERE post_id IN (${postIds.map(() => '?').join(',')}) ORDER BY position ASC`, ...postIds) : [];
+  const mediaByPost = new Map();
+  for (const item of mediaRows) {
+    const list = mediaByPost.get(item.post_id) ?? [];
+    list.push({ id: item.id, type: item.media_type ?? 'image', key: item.media_key, url: mediaUrl(request, item.media_key), poster_key: item.poster_key ?? null, thumbnail: mediaUrl(request, item.thumb_key || item.poster_key), thumb_key: item.thumb_key ?? null, thumb_url: mediaUrl(request, item.thumb_key), preview_key: item.preview_key ?? null, preview_url: mediaUrl(request, item.preview_key), width: item.width ?? null, height: item.height ?? null, duration_ms: item.duration_ms ?? null });
+    mediaByPost.set(item.post_id, list);
+  }
   return rows.map((row) => ({
     id: row.id,
     user_id: row.user_id,
@@ -787,6 +797,7 @@ async function mapPosts(request, env, rows, viewerId) {
     avatar_url: mediaUrl(request, row.avatar_key),
     image_key: row.image_key,
     image_url: mediaUrl(request, row.image_key),
+    media_items: mediaByPost.get(row.id) ?? [],
     poster_key: row.poster_key ?? null,
     poster_url: mediaUrl(request, row.poster_key),
     // The 320 px and 1080 px copies. Null on rows made before the engine, so
@@ -2238,6 +2249,21 @@ async function createPost(request, env) {
     now(),
     moderationStatus
   );
+  const mediaItems = Array.isArray(body.media_items) ? body.media_items : [];
+  if (mediaItems.length > 10) throw new HttpError(400, 'too_many_media', 'A post can contain at most 10 media items');
+  if (mediaItems.length) {
+    for (const item of mediaItems) {
+      const key = String(item?.image_key ?? '');
+      if (!key.startsWith(`post/${user.id}/`) || !(await env.FILES.head(key))) throw new HttpError(400, 'invalid_media', 'Every carousel item must be uploaded before publishing');
+      for (const optionalKey of [item.poster_key, item.thumb_key, item.preview_key].filter(Boolean)) {
+        const safeKey = String(optionalKey);
+        if (!safeKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(safeKey))) throw new HttpError(400, 'invalid_media_variant', 'A carousel media variant is missing');
+      }
+    }
+    await env.DB.batch(mediaItems.map((item, position) => env.DB.prepare(
+      `INSERT INTO post_media (id, post_id, media_key, media_type, poster_key, thumb_key, preview_key, mime_type, width, height, duration_ms, position, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(crypto.randomUUID(), id, String(item.image_key), item.media_type === 'video' ? 'video' : 'image', item.poster_key || null, item.thumb_key || null, item.preview_key || null, item.mime_type || null, safeNumber(item.width, 100000), safeNumber(item.height, 100000), safeNumber(item.duration_ms, 86400000), position, now())));
+  }
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
@@ -2257,7 +2283,8 @@ async function permanentlyDeletePostMedia(env, post) {
   // 320 px thumbnail, the 1080 px preview and (Original Quality) the original
   // itself. A shared key is still deleted once, because the set removes repeats;
   // a key another live post still points at is left in place below.
-  const owned = [post.image_key, post.poster_key, post.thumb_key, post.preview_key, post.original_key].filter(
+  const childMedia = await all(env, 'SELECT media_key, poster_key, thumb_key, preview_key FROM post_media WHERE post_id = ?', post.id).catch(() => []);
+  const owned = [post.image_key, post.poster_key, post.thumb_key, post.preview_key, post.original_key, ...childMedia.flatMap((item) => [item.media_key, item.poster_key, item.thumb_key, item.preview_key])].filter(
     (key) => typeof key === 'string' && key.length > 0
   );
   const keys = [...new Set(owned)].filter(Boolean);
@@ -2281,6 +2308,7 @@ async function permanentlyDeletePostMedia(env, post) {
   if (keys.length) await env.FILES.delete(keys);
 
   // Remove dependent D1 rows only after R2 confirms deletion.
+  await run(env, 'DELETE FROM post_media WHERE post_id = ?', post.id);
   await run(env, 'DELETE FROM likes WHERE post_id = ?', post.id);
   await run(env, 'DELETE FROM saves WHERE post_id = ?', post.id);
   await run(env, 'DELETE FROM comments WHERE post_id = ?', post.id);

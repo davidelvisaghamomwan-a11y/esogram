@@ -188,39 +188,18 @@ export function ProfileScreen() {
     [account, me, posts]
   );
 
-  // Posts tab: first page from the Worker. When the call fails the device
-  // posts stay on screen, so an offline launch still shows something.
-  const accountName = account?.username;
-  useEffect(() => {
+  // Refresh newest posts every time the profile regains focus.
+  useFocusEffect(useCallback(() => {
     let alive = true;
-    setProfileTiles([]);
-    setProfileFeed([]);
-    setProfileCursor(null);
-    setGridLoaded(false);
-    if (!accountName) {
-      return () => {
-        alive = false;
-      };
-    }
+    if (!accountName) return () => { alive = false; };
     setGridLoading(true);
+    setGridLoaded(false);
     fetchProfilePostsPage(accountName, null, GRID_PAGE_SIZE)
-      .then((page) => {
-        if (!alive) return;
-        setProfileTiles(page.tiles);
-        setProfileFeed(page.posts);
-        setProfileCursor(page.cursor);
-        setGridLoaded(true);
-      })
-      .catch(() => {
-        if (alive) setGridLoaded(true);
-      })
-      .finally(() => {
-        if (alive) setGridLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [accountName]);
+      .then((page) => { if (!alive) return; setProfileTiles(page.tiles); setProfileFeed(page.posts); setProfileCursor(page.cursor); setGridLoaded(true); })
+      .catch(() => { if (alive) setGridLoaded(true); })
+      .finally(() => { if (alive) setGridLoading(false); });
+    return () => { alive = false; };
+  }, [accountName]));
 
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);

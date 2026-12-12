@@ -13,7 +13,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -35,7 +34,7 @@ type Props = {
 
 export function PostsViewer({ posts, startIndex, onClose }: Props) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
   const [index, setIndex] = useState(() =>
@@ -52,7 +51,7 @@ export function PostsViewer({ posts, startIndex, onClose }: Props) {
   const goTo = (next: number) => {
     const safe = Math.max(0, Math.min(posts.length - 1, next));
     setIndex(safe);
-    listRef.current?.scrollToOffset({ offset: safe * width, animated: true });
+    listRef.current?.scrollToOffset({ offset: safe * height, animated: true });
   };
 
   return (
@@ -78,29 +77,21 @@ export function PostsViewer({ posts, startIndex, onClose }: Props) {
         <FlatList
           ref={listRef}
           data={posts}
-          horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}
           keyExtractor={(item) => item.id}
           initialScrollIndex={Math.min(startIndex, posts.length - 1)}
           getItemLayout={(_, itemIndex) => ({
-            length: width,
-            offset: width * itemIndex,
+            length: height,
+            offset: height * itemIndex,
             index: itemIndex,
           })}
           onMomentumScrollEnd={(event) => {
-            const page = Math.round(event.nativeEvent.contentOffset.x / Math.max(1, width));
+            const page = Math.round(event.nativeEvent.contentOffset.y / Math.max(1, height));
             setIndex(Math.max(0, Math.min(posts.length - 1, page)));
           }}
           renderItem={({ item, index: itemIndex }) => (
-            <ScrollView
-              style={{ width }}
-              contentContainerStyle={{ alignItems: 'center', paddingBottom: 24 }}
-              showsVerticalScrollIndicator={false}>
-              <View style={{ width: cardWidth }}>
-                <PostCard post={item} isVisible={itemIndex === index} />
-              </View>
-            </ScrollView>
+            <View style={{ width, minHeight: height, alignItems: 'center', paddingBottom: 24 }}><View style={{ width: cardWidth }}><PostCard post={item} isVisible={itemIndex === index} /></View></View>
           )}
         />
       )}

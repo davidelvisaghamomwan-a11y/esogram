@@ -131,6 +131,9 @@ export function MediaPickerScreen({ kind }: Props) {
     configure(kind, { maxSelect: config.maxSelect, maxSeconds: config.maxSeconds });
   }, [kind, config.maxSelect, config.maxSeconds, configure]);
 
+  // Multi-photo selection is enabled by default for a post album.
+  useEffect(() => { setMultiSelect(kind === 'post'); }, [kind, setMultiSelect]);
+
   /* ------------------------------- Library -------------------------------- */
   const loadAlbums = useCallback(
     async (cover?: string) => {
