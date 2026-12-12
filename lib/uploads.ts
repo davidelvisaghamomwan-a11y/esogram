@@ -246,6 +246,14 @@ export async function uploadStoryMedia(
   return uploadMediaAs(media, 'story', options);
 }
 
+/** Uploads an administrator-created sponsored advert to the protected R2 ad namespace. */
+export async function uploadAdMedia(
+  media: PickedMedia,
+  options: UploadOptions = {}
+): Promise<UploadResult> {
+  return uploadMediaAs(media, 'ad', options);
+}
+
 /**
  * POSTs one file with XMLHttpRequest rather than fetch, because only XHR
  * reports how much of a 40 MB video has left the device. Abort works the same
@@ -292,7 +300,7 @@ async function postFile(
 
 async function uploadMediaAs(
   media: PickedMedia,
-  kind: 'post' | 'story',
+  kind: 'post' | 'story' | 'ad',
   options: UploadOptions = {}
 ): Promise<UploadResult> {
   if (!isUploadApiConfigured) {
