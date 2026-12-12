@@ -1,14 +1,19 @@
 /**
- * One comment row: avatar, name, text, time, Reply, heart and menu.
+ * One comment row, as Instagram draws it:
  *
- * Layout decisions from the brief:
- *   - avatar on the left, heart on the right, so the thumb can like without
- *     covering the text;
- *   - a pinned comment shows a pin icon next to the name, and it sits first
- *     in the list because the store sorts it that way;
- *   - replies hang under the parent behind a thin grey line, with
- *     "View all N replies" and one preview row, so a long thread does not
- *     flood the sheet.
+ *   [photo]  username  2d                     ♡
+ *            the comment text
+ *            Reply   Menu
+ *            [photo] Reply to username…
+ *
+ * Decisions from the brief:
+ *   - the name and the time share the first line, so the text gets the full
+ *     width underneath;
+ *   - Reply and Menu are words, not icons, because they are the two things a
+ *     reader does next;
+ *   - the heart stays on the right edge, where the thumb reaches it;
+ *   - a reply prompt sits indented under the comment, with your own photo, the
+ *     way the reference sheet shows it. A tap starts a reply to that comment.
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -16,44 +21,39 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useTheme } from '@/lib/theme';
 import type { Comment } from '@/lib/mockComments';
-import { commentTimeAgo, formatCount } from '@/lib/mockComments';
+import { commentTimeAgo } from '@/lib/mockComments';
 import { CommentText } from '@/components/comments/CommentText';
 import { go } from '@/utils/navigation';
 
 export function CommentRow({
   comment,
   avatar,
+  myAvatar,
   liked,
   replies,
   replyAvatars,
-  isOwner,
-  isPostOwner,
   onLike,
   onReply,
   onMenu,
   onOpenReplies,
-  onOpenLikes,
   dense = false,
 }: {
   comment: Comment;
   avatar?: string;
+  /** The signed-in photo, shown in the reply prompt. */
+  myAvatar?: string;
   liked: boolean;
   replies: Comment[];
   replyAvatars: Record<string, string | undefined>;
-  /** True when the signed-in user wrote this comment. */
-  isOwner: boolean;
-  /** True when the signed-in user owns the post, so it can be pinned. */
-  isPostOwner: boolean;
   onLike: () => void;
   onReply: () => void;
   onMenu: () => void;
   onOpenReplies: () => void;
-  onOpenLikes: () => void;
+  /** Kept for the callers that pass it; the likes screen opens from the name. */
+  onOpenLikes?: () => void;
   dense?: boolean;
 }) {
   const theme = useTheme();
-  const count = comment.likedBy.length;
-  const preview = replies[0];
 
   return (
     <View style={[styles.row, dense ? styles.rowDense : null]}>
@@ -61,11 +61,7 @@ export function CommentRow({
         onPress={() => go(`/profile/${comment.username}`)}
         accessibilityRole="button"
         accessibilityLabel={`Open ${comment.username}`}>
-        <EsogramAvatar
-          imageUrl={avatar}
-          username={comment.username}
-          size={dense ? 28 : 34}
-        />
+        <EsogramAvatar imageUrl={avatar} username={comment.username} size={dense ? 32 : 40} />
       </Pressable>
 
       <View style={styles.body}>
@@ -75,55 +71,62 @@ export function CommentRow({
             <Text style={[styles.pinLabel, { color: theme.textMuted }]}>Pinned</Text>
           </View>
         ) : null}
-        <CommentText text={comment.text} author={comment.username} />
 
-        <View style={styles.metaRow}>
-          <Text style={[styles.meta, { color: theme.textMuted }]}>
-            {commentTimeAgo(comment.createdAt)}
-          </Text>
-          <Pressable onPress={onOpenLikes} hitSlop={6} accessibilityRole="button" accessibilityLabel="See likes">
-            <Text style={[styles.meta, { color: theme.textMuted }]}>
-              {count > 0 ? `${formatCount(count)} ${count === 1 ? 'like' : 'likes'}` : 'Like'}
+        <View style={styles.nameRow}>
+          <Pressable
+            onPress={() => go(`/profile/${comment.username}`)}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${comment.username}`}>
+            <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
+              {comment.username}
             </Text>
           </Pressable>
-          <Pressable onPress={onReply} hitSlop={6} accessibilityRole="button" accessibilityLabel="Reply">
-            <Text style={[styles.metaBold, { color: theme.textMuted }]}>Reply</Text>
-          </Pressable>
-          {isOwner || isPostOwner ? (
-            <Pressable onPress={onMenu} hitSlop={6} accessibilityRole="button" accessibilityLabel="Comment options">
-              <Ionicons name="ellipsis-horizontal" size={15} color={theme.textMuted} />
-            </Pressable>
-          ) : null}
+          <Text style={[styles.time, { color: theme.textMuted }]}>
+            {commentTimeAgo(comment.createdAt)}
+          </Text>
         </View>
 
+        <CommentText text={comment.text} size={15} />
+
+        <View style={styles.actionsRow}>
+          <Pressable onPress={onReply} hitSlop={8} accessibilityRole="button" accessibilityLabel="Reply">
+            <Text style={[styles.action, { color: theme.textMuted }]}>Reply</Text>
+          </Pressable>
+          <Pressable onPress={onMenu} hitSlop={8} accessibilityRole="button" accessibilityLabel="Comment menu">
+            <Text style={[styles.action, { color: theme.textMuted }]}>Menu</Text>
+          </Pressable>
+        </View>
+
+        {/* The reply prompt, indented under the comment: your photo and the name. */}
+        <Pressable
+          onPress={onReply}
+          style={styles.replyPrompt}
+          accessibilityRole="button"
+          accessibilityLabel={`Reply to ${comment.username}`}>
+          <EsogramAvatar imageUrl={myAvatar} username="you" size={26} />
+          <Text style={[styles.replyPromptText, { color: theme.textMuted }]} numberOfLines={1}>
+            Reply to {comment.username}…
+          </Text>
+        </Pressable>
+
         {replies.length > 0 ? (
-          <View style={[styles.replies, { borderLeftColor: theme.border }]}>
-            {preview ? (
-              <Pressable
-                onPress={onOpenReplies}
-                style={styles.previewRow}
-                accessibilityRole="button"
-                accessibilityLabel={`See reply from ${preview.username}`}>
-                <EsogramAvatar
-                  imageUrl={replyAvatars[preview.username]}
-                  username={preview.username}
-                  size={22}
-                />
-                <View style={styles.previewText}>
-                  <CommentText text={preview.text} author={preview.username} numberOfLines={2} />
-                </View>
-              </Pressable>
+          <Pressable
+            onPress={onOpenReplies}
+            hitSlop={4}
+            style={styles.viewRepliesRow}
+            accessibilityRole="button"
+            accessibilityLabel={`View all ${replies.length} replies`}>
+            {replies[0] ? (
+              <EsogramAvatar
+                imageUrl={replyAvatars[replies[0].username]}
+                username={replies[0].username}
+                size={20}
+              />
             ) : null}
-            <Pressable
-              onPress={onOpenReplies}
-              hitSlop={4}
-              accessibilityRole="button"
-              accessibilityLabel={`View all ${replies.length} replies`}>
-              <Text style={[styles.viewReplies, { color: theme.textMuted }]}>
-                View all {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
-              </Text>
-            </Pressable>
-          </View>
+            <Text style={[styles.viewReplies, { color: theme.textMuted }]}>
+              View all {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
+            </Text>
+          </Pressable>
         ) : null}
       </View>
 
@@ -138,35 +141,28 @@ export function CommentRow({
         accessibilityState={{ selected: liked }}>
         <Ionicons
           name={liked ? 'heart' : 'heart-outline'}
-          size={16}
+          size={22}
           color={liked ? theme.danger : theme.textMuted}
         />
-        {count > 0 ? (
-          <Text style={[styles.heartCount, { color: liked ? theme.danger : theme.textMuted }]}>
-            {formatCount(count)}
-          </Text>
-        ) : null}
       </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 9 },
-  rowDense: { paddingVertical: 7 },
-  avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#EFEFEF' },
-  avatarSmall: { width: 28, height: 28, borderRadius: 14 },
+  row: { flexDirection: 'row', gap: 12, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'flex-start' },
+  rowDense: { paddingVertical: 8 },
   body: { flex: 1, minWidth: 0 },
   pinRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: 2 },
   pinLabel: { fontSize: 10, fontWeight: '600' },
-  previewText: { flex: 1, minWidth: 0 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginTop: 3 },
-  meta: { fontSize: 11 },
-  metaBold: { fontSize: 11, fontWeight: '700' },
-  replies: { marginTop: 6, paddingLeft: 10, borderLeftWidth: StyleSheet.hairlineWidth, gap: 4 },
-  previewRow: { flexDirection: 'row', gap: 8, alignItems: 'flex-start' },
-  previewAvatar: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#EFEFEF' },
-  viewReplies: { fontSize: 11, fontWeight: '600', paddingVertical: 2 },
-  heart: { alignItems: 'center', minWidth: 32, paddingTop: 2, gap: 1 },
-  heartCount: { fontSize: 10 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  username: { fontSize: 14, fontWeight: '700' },
+  time: { fontSize: 12 },
+  actionsRow: { flexDirection: 'row', alignItems: 'center', gap: 20, marginTop: 6 },
+  action: { fontSize: 13, fontWeight: '600' },
+  replyPrompt: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
+  replyPromptText: { fontSize: 14, flexShrink: 1 },
+  viewRepliesRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
+  viewReplies: { fontSize: 12, fontWeight: '600' },
+  heart: { paddingTop: 2, minWidth: 32, alignItems: 'center' },
 });

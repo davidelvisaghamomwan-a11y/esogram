@@ -26,12 +26,16 @@ import {
 
 type PickerKind = 'gif' | 'emoji' | 'sticker';
 
+/** The eight emojis above the field, as in the reference sheet. */
+const QUICK_EMOJIS = ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'];
+
 export function CommentComposer({
   draft,
   onChange,
   onSend,
   replyTo,
   onCancelReply,
+  postAuthor,
   disabled = false,
   disabledReason = 'Comments are turned off.',
 }: {
@@ -41,6 +45,8 @@ export function CommentComposer({
   /** Handle being replied to, or null. */
   replyTo: string | null;
   onCancelReply: () => void;
+  /** Owner of the post, named in the placeholder. */
+  postAuthor?: string;
   disabled?: boolean;
   disabledReason?: string;
 }) {
@@ -74,7 +80,7 @@ export function CommentComposer({
       {replyTo ? (
         <View style={[styles.replyBar, { backgroundColor: theme.surface }]}>
           <Text style={[styles.replyText, { color: theme.textMuted }]} numberOfLines={1}>
-            Replying to <Text style={{ color: theme.text, fontWeight: '700' }}>@{replyTo}</Text>
+            Replying to <Text style={{ color: theme.text, fontWeight: '700' }}>{replyTo}</Text>
           </Text>
           <Pressable
             onPress={onCancelReply}
@@ -104,6 +110,20 @@ export function CommentComposer({
         </ScrollView>
       ) : null}
 
+      {/* The emoji row: one tap adds the emoji to the draft. */}
+      <View style={styles.quickRow}>
+        {QUICK_EMOJIS.map((emoji) => (
+          <Pressable
+            key={emoji}
+            onPress={() => insert(emoji)}
+            style={styles.quickCell}
+            accessibilityRole="button"
+            accessibilityLabel={`Add ${emoji}`}>
+            <Text style={styles.quickEmoji}>{emoji}</Text>
+          </Pressable>
+        ))}
+      </View>
+
       <View style={styles.row}>
         <EsogramAvatar
           imageUrl={users[me]?.avatar}
@@ -114,7 +134,13 @@ export function CommentComposer({
         <TextInput
           value={draft}
           onChangeText={onChange}
-          placeholder={replyTo ? `Reply to @${replyTo}…` : 'Add a comment…'}
+          placeholder={
+            replyTo
+              ? `Reply to ${replyTo}…`
+              : postAuthor
+                ? `Add a comment for ${postAuthor}…`
+                : 'Add a comment…'
+          }
           placeholderTextColor={theme.textMuted}
           multiline
           maxLength={2200}
@@ -238,6 +264,15 @@ const styles = StyleSheet.create({
   mentionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, minHeight: 44 },
   mentionAvatar: { width: 26, height: 26, borderRadius: 13 },
   mentionName: { fontSize: 13, fontWeight: '600' },
+  quickRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  quickCell: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  quickEmoji: { fontSize: 26 },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
   avatar: { width: 32, height: 32, borderRadius: 16, marginBottom: 4 },
   input: { flex: 1, minHeight: 38, maxHeight: 120, fontSize: 14, paddingVertical: 8 },

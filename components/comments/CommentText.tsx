@@ -19,11 +19,14 @@ export function CommentText({
   text,
   author,
   numberOfLines,
+  size = 13,
 }: {
   text: string;
   /** When set, the bold handle leads the sentence as Instagram shows it. */
   author?: string;
   numberOfLines?: number;
+  /** Font size in points; the comments sheet uses 15, the previews 13. */
+  size?: number;
 }) {
   const theme = useTheme();
   const { text: body, gifs } = splitGifTokens(text);
@@ -33,7 +36,7 @@ export function CommentText({
   return (
     <View style={styles.wrap}>
       <Text
-        style={[styles.text, { color: theme.text }]}
+        style={[styles.text, { color: theme.text, fontSize: size, lineHeight: Math.round(size * 1.35) }]}
         numberOfLines={numberOfLines}
         accessibilityLabel={author ? `${author} ${body}` : body}>
         {author ? (

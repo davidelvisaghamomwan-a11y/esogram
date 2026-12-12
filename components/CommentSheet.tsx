@@ -32,7 +32,7 @@ import { useSettingsStore } from '@/store/settingsStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import type { Comment, CommentSort } from '@/lib/mockComments';
-import { formatCount, hasBlockedWord } from '@/lib/mockComments';
+import { hasBlockedWord } from '@/lib/mockComments';
 import { CommentRow } from '@/components/comments/CommentRow';
 import { CommentComposer } from '@/components/comments/CommentComposer';
 import { Sheet, Notice, useNotice } from '@/components/profile/ui';
@@ -184,6 +184,7 @@ export function CommentSheet({
         <CommentRow
           comment={item}
           avatar={users[item.username]?.avatar}
+          myAvatar={users[me]?.avatar}
           liked={item.likedBy.includes(me)}
           replies={repliesFor(comments, item.id).filter(
             (reply) =>
@@ -193,8 +194,6 @@ export function CommentSheet({
           replyAvatars={Object.fromEntries(
             Object.keys(users).map((username) => [username, users[username]?.avatar])
           )}
-          isOwner={item.username === me}
-          isPostOwner={isPostOwner}
           onLike={() => likeComment(item.id)}
           onReply={() => {
             setReplyTo(item);
@@ -231,11 +230,9 @@ export function CommentSheet({
           <Pressable
             onPress={() => setSortOpen(true)}
             accessibilityRole="button"
-            accessibilityLabel={`Sort comments, ${sort}`}
+            accessibilityLabel={`Sort comments, ${sort}. ${total} comments`}
             style={styles.sortButton}>
-            <Text style={[styles.title, { color: theme.text }]}>
-              Comments {total > 0 ? formatCount(total) : ''}
-            </Text>
+            <Text style={[styles.title, { color: theme.text }]}>Comments</Text>
             <Ionicons name="chevron-down" size={15} color={theme.text} />
           </Pressable>
         </View>
@@ -267,6 +264,7 @@ export function CommentSheet({
         onSend={send}
         replyTo={replyTo?.username ?? null}
         onCancelReply={() => setReplyTo(null)}
+        postAuthor={postAuthor}
         disabled={settings.disabled || settings.allowFrom === 'nobody'}
         disabledReason={
           settings.disabled

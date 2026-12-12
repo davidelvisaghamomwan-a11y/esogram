@@ -159,11 +159,10 @@ export default function CommentRepliesScreen() {
             <CommentRow
               comment={item}
               avatar={users[item.username]?.avatar}
+              myAvatar={users[me]?.avatar}
               liked={item.likedBy.includes(me)}
               replies={[]}
               replyAvatars={{}}
-              isOwner={item.username === me}
-              isPostOwner={false}
               onLike={() => likeComment(item.id)}
               onReply={() => setDraft(`@${item.username} `)}
               onMenu={() => {
