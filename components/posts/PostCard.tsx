@@ -358,6 +358,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
 
       <PostCaption
         username={post.author.username}
+        isVerified={Boolean(post.author.isVerified)}
         caption={post.caption}
         tags={post.tags}
         moreLabel={labels.more}
