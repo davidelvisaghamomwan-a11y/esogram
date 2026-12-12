@@ -838,7 +838,8 @@ export async function createPost(
   /** The stored row, when the Worker returned it. */
   row?: import('./feed').PostRow | null;
   mocked: boolean;
-  moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number };
+  /** `sensitive` means the post is live, behind a tap-to-view cover. */
+  moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
 }> {
   if (!isApiConfigured) {
     return {
@@ -869,7 +870,7 @@ export async function createPost(
 
   const result = await apiRequest<{
     post?: import('./feed').PostRow | null;
-    moderation?: { id: string | null; status: 'review' | 'blocked'; category: string; score: number };
+    moderation?: { id: string | null; status: 'review' | 'blocked' | 'sensitive'; category: string; score: number };
   }>('/api/posts', {
     method: 'POST',
           body: JSON.stringify({

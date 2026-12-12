@@ -11,11 +11,12 @@
  * A video keeps the same width as a photo; the player owns its own controls.
  */
 import { useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { toImageSource, type FeedPost } from '@/lib/feed';
 import { mediaAspectRatio, useLayout } from '@/lib/layout';
+import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
 import { useTagStore } from '@/store/tagStore';
@@ -38,7 +39,11 @@ type Props = {
 
 export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Props) {
   const { mediaWidth } = useLayout();
+  const theme = useTheme();
   const router = useRouter();
+  // The AI scan can mark a post sensitive. It stays in the feed, but a cover
+  // hides the photo or video until this viewer taps it.
+  const [revealed, setRevealed] = useState(false);
   const me = useProfileStore((state) => state.me);
   const showTags = useFeedPhotoStore((state) => state.showTags === post.id);
   const toggleTags = useFeedPhotoStore((state) => state.toggleTags);
@@ -70,6 +75,29 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setAltOpen(true);
   };
+
+  if (post.sensitive && !revealed) {
+    return (
+      <View style={{ width: mediaWidth, aspectRatio: ratio, maxWidth: '100%' }}>
+        <Pressable
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+            setRevealed(true);
+          }}
+          style={[styles.cover, { height, backgroundColor: theme.background }]}
+          accessibilityRole="button"
+          accessibilityLabel="Sensitive content. Tap to view it.">
+          <Text style={[styles.coverTitle, { color: theme.text }]}>Sensitive content</Text>
+          <Text style={[styles.coverNote, { color: theme.textMuted }]}>
+            The automatic check marked this {single.type === 'video' ? 'video' : 'photo'} as sensitive.
+          </Text>
+          <View style={[styles.coverButton, { borderColor: theme.border }]}>
+            <Text style={[styles.coverButtonText, { color: theme.text }]}>Tap to view</Text>
+          </View>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
     <View style={{ width: mediaWidth, aspectRatio: ratio, maxWidth: '100%' }}>
@@ -152,6 +180,24 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
 }
 
 const styles = StyleSheet.create({
+  cover: {
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 24,
+  },
+  coverTitle: { fontSize: 16, fontWeight: '700' },
+  coverNote: { fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  coverButton: {
+    marginTop: 4,
+    minHeight: 48,
+    paddingHorizontal: 22,
+    justifyContent: 'center',
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  coverButtonText: { fontSize: 15, fontWeight: '600' },
   dots: {
     position: 'absolute',
     bottom: 8,

@@ -637,15 +637,18 @@ async function profilePayload(request, env, userId, viewerId) {
   };
 }
 
+// A post is shown when it is approved, or when the AI scan found it sensitive:
+// a sensitive post stays in the feed behind a "tap to view" cover.
 const POST_SELECT = `
   SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.poster_key, p.media_type,
          p.caption, p.tags, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
+         COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
     FROM posts p JOIN users u ON u.id = p.user_id
    WHERE p.deleted_at IS NULL
-     AND COALESCE(p.moderation_status, 'approved') = 'approved'
+     AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
      AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
        OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
 
@@ -659,7 +662,7 @@ async function canViewPrivateAccount(env, ownerId, viewerId) {
 }
 
 async function assertCanViewPost(env, postId, viewerId) {
-  const post = await one(env, "SELECT p.user_id FROM posts p WHERE p.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') = 'approved'", postId);
+  const post = await one(env, "SELECT p.user_id FROM posts p WHERE p.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')", postId);
   if (!post || !(await canViewPrivateAccount(env, post.user_id, viewerId))) {
     throw new HttpError(404, 'not_found', 'No such post');
   }
@@ -709,6 +712,8 @@ async function mapPosts(request, env, rows, viewerId) {
     tags: row.tags ?? '',
     audio: row.audio_track_id ? { id: row.audio_track_id, name: row.audio_title ?? '', artist: row.audio_artist ?? '', artwork_url: row.audio_artwork_url ?? null } : null,
     created_at: row.created_at,
+    // The app covers this post until the viewer taps it.
+    sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     like_count: Number(row.like_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
@@ -1984,7 +1989,10 @@ async function createPost(request, env) {
   const scans = [await inspectR2Media(env, imageKey, mediaType === 'video' ? 'video/mp4' : 'image/jpeg')];
   if (mediaType === 'video' && posterKey) scans.push(await inspectR2Media(env, posterKey, 'image/jpeg'));
   const moderation = combineModerationResults(scans);
-  const moderationStatus = moderation.decision === 'review' ? 'review' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
+  // Three outcomes: clean, sensitive (shown behind a tap-to-view cover) and
+  // blocked (never published). Borderline scores are no longer held back, so a
+  // real photo is not lost, but other people see a warning first.
+  const moderationStatus = moderation.decision === 'review' ? 'sensitive' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
   const audio = mediaType === 'video' && body.audio && typeof body.audio === 'object' ? body.audio : null;
   const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
   const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
@@ -2014,8 +2022,13 @@ async function createPost(request, env) {
     moderationStatus
   );
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
-  if (moderationStatus !== 'approved') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
-  return json(await postPayload(request, env, id, user.id), 201);
+  // A blocked post is not published. A sensitive one is published and covered.
+  if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
+  const payload = await postPayload(request, env, id, user.id);
+  if (moderationStatus === 'sensitive') {
+    return json({ ...payload, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 201);
+  }
+  return json(payload, 201);
 }
 
 async function permanentlyDeletePostMedia(env, post) {
@@ -2912,7 +2925,7 @@ async function serveMedia(request, env, params) {
   } else if (kind === 'post') {
     const post = await one(
       env,
-      "SELECT user_id, moderation_status FROM posts WHERE (image_key = ? OR poster_key = ?) AND deleted_at IS NULL AND COALESCE(moderation_status, 'approved') = 'approved'",
+      "SELECT user_id, moderation_status FROM posts WHERE (image_key = ? OR poster_key = ?) AND deleted_at IS NULL AND COALESCE(moderation_status, 'approved') IN ('approved', 'sensitive')",
       key,
       key
     );
@@ -6009,6 +6022,7 @@ async function aiHostChat(request, env) {
 
 const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audio_track_id,
          p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key,
+         COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
          (SELECT COUNT(*) FROM saves s WHERE s.post_id = p.id) AS save_count,
@@ -6016,7 +6030,7 @@ const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.captio
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
     FROM posts p JOIN users u ON u.id = p.user_id
    WHERE p.media_type = 'video' AND p.deleted_at IS NULL
-     AND COALESCE(p.moderation_status, 'approved') = 'approved'
+     AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
      AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
      AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
        OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
@@ -6029,6 +6043,7 @@ function mapReel(request, row) {
     video_url: mediaUrl(request, row.image_key),
     poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
     caption: row.caption ?? '',
+    sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
     audio_id: row.audio_track_id ?? null,
     audio_name: row.audio_title ?? `Original audio · ${row.username}`,
     audio_artist: row.audio_artist ?? row.username,

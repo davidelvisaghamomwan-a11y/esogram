@@ -1107,6 +1107,23 @@ Tables: `verified_requests`, `verified_subscriptions`.
 - Adding a moderator sets the flag at once; removing the moderator clears it.
 - Every profile row carries `is_verified` (`0` or `1`).
 
+## Sensitive content
+
+The AI scan gives every new post one of three verdicts, kept in
+`posts.moderation_status`:
+
+| Verdict | What happens |
+| --- | --- |
+| `approved` | Normal post |
+| `sensitive` | The post is live, but the app covers the photo or video with "Sensitive content — Tap to view" |
+| `blocked` | The post is not published and no route returns it |
+
+A post whose verdict is `sensitive` carries `sensitive: true` in every feed and
+post answer. Its media is served, so it loads after the tap. A `blocked` post is
+absent from the feed, the profile grid, the comments and the media route, which
+answer `404`. The AI queue still lists a sensitive post, so a moderator can
+change the verdict to `blocked` or `approved`.
+
 ## Usernames
 
 One account per username, in any letter case. A unique index

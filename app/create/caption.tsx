@@ -228,13 +228,14 @@ export default function CreateCaptionScreen() {
               : null,
         });
         createdRow = row ?? null;
-        if (moderation?.status) {
-          show(
-            moderation.status === 'blocked'
-              ? 'This photo cannot be shared.'
-              : 'Your post is under review. It is not in the feed yet.'
-          );
+        // Only a blocked photo stops the flow. A sensitive post is live, but
+        // other people see a warning and must tap to view it.
+        if (moderation?.status === 'blocked') {
+          show('This photo cannot be shared.');
           return;
+        }
+        if (moderation?.status === 'sensitive') {
+          show('Posted. The check marked it sensitive, so other people will tap to view it.');
         }
       }
       // Show the stored post at the top of the feed at once, with the same id

@@ -100,6 +100,8 @@ export type FeedPost = {
   image?: MediaSource;
   /** Close Friends posts show only to that list and carry a green label. */
   audience?: 'everyone' | 'close_friends';
+  /** The AI scan marked it sensitive: the media waits behind a tap-to-view cover. */
+  sensitive?: boolean;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -160,6 +162,8 @@ export type PostRow = {
   liked_by_me: number;
   saved_by_me: number;
   comments?: CommentRow[];
+  /** Present on newer Worker answers: the AI scan marked this post sensitive. */
+  sensitive?: boolean;
 };
 
 type CommentRow = {
@@ -230,6 +234,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     },
     media: [{ id: `${row.id}-media-0`, type, url, thumbnail: poster }],
     image: url,
+    sensitive: Boolean(row.sensitive),
     caption: row.caption ?? '',
     tags: splitTags(row.tags),
     createdAt: row.created_at,
