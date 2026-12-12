@@ -25,6 +25,10 @@ import { go, goBack } from '@/utils/navigation';
 type Stage = 'gallery' | 'photo' | 'video';
 type GalleryAsset = { id: string; uri: string; width: number; height: number };
 
+/** Items per library page, and the most this grid loads in one visit. */
+const PAGE_SIZE = 200;
+const MAX_LIBRARY = 3000;
+
 export default function CreateSelectScreen() {
   const theme = useTheme();
   const { width, gutter } = useLayout();
@@ -46,13 +50,25 @@ export default function CreateSelectScreen() {
     async (album?: string | null) => {
       if (Platform.OS === 'web') return;
       try {
-        const page = await MediaLibrary.getAssetsAsync({
-          first: 120,
-          mediaType: ['photo'],
-          sortBy: ['creationTime'],
+        // expo-media-library answers one page at a time. Keep asking until the
+        // album ends, so the grid holds every photo and not only the newest.
+        const options = {
+          first: PAGE_SIZE,
+          mediaType: ['photo'] as MediaLibrary.MediaTypeValue[],
+          sortBy: ['creationTime'] as MediaLibrary.SortByValue[],
           ...(album ? { album } : {}),
-        });
-        setAssets(page.assets.map((asset) => ({ id: asset.id, uri: asset.uri, width: asset.width, height: asset.height })));
+        };
+        const first = await MediaLibrary.getAssetsAsync(options);
+        let rows = first.assets;
+        let cursor = first.endCursor;
+        let more = first.hasNextPage;
+        while (more && cursor && rows.length < MAX_LIBRARY) {
+          const page = await MediaLibrary.getAssetsAsync({ ...options, after: cursor });
+          rows = [...rows, ...page.assets];
+          more = Boolean(page.hasNextPage && page.endCursor !== cursor);
+          cursor = page.endCursor;
+        }
+        setAssets(rows.map((asset) => ({ id: asset.id, uri: asset.uri, width: asset.width, height: asset.height })));
       } catch {
         setError('Could not read the photo library.');
       }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
@@ -29,14 +29,11 @@ import {
   validateMedia,
 } from '@/lib/uploads';
 import {
-  QUALITY_LABELS,
-  QUALITY_ORDER,
+  DEFAULT_QUALITY,
   cancelOptimization,
   describeBytes,
   describeSavings,
-  loadQualityChoice,
   optimizeMedia,
-  saveQualityChoice,
 } from '@/lib/media';
 
 // "3.4 MB · 27 s" under the preview, so the size and length rules are visible.
@@ -71,23 +68,13 @@ export default function UploadScreen() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [moderationNotice, setModerationNotice] = useState(null);
-  // Smart Media Engine state.
-  const [quality, setQuality] = useState('recommended');
+  // Smart Media Engine state. The engine runs at its default quality.
+  const quality = DEFAULT_QUALITY;
   const [optimized, setOptimized] = useState(null);
   const [phase, setPhase] = useState(null);
   const [progress, setProgress] = useState(0);
   const [errorText, setErrorText] = useState(null);
   const abortRef = useRef(null);
-
-  useEffect(() => {
-    let alive = true;
-    void loadQualityChoice().then((choice) => {
-      if (alive) setQuality(choice);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const issueText = (code) => {
     if (code === 'tooLarge') return t.upload.tooLarge;
@@ -144,14 +131,6 @@ export default function UploadScreen() {
     // A poster frame shows at once and is replaced by the engine's own still.
     setPoster(picked.kind === 'video' ? await createPosterFrame(picked) : null);
     void runOptimize(picked, quality);
-  };
-
-  /** The user can change this until the post is published. */
-  const chooseQuality = (choice) => {
-    if (choice === quality) return;
-    setQuality(choice);
-    void saveQualityChoice(choice);
-    if (media && !busy) void runOptimize(media, choice);
   };
 
   const cancel = () => {
@@ -357,49 +336,6 @@ export default function UploadScreen() {
             </View>
           )}
 
-          {/* Quality choice: changeable until the post is published. */}
-          {media ? (
-            <View style={styles.qualityBlock}>
-              <Text style={[styles.sectionTitle, { color: theme.text }]}>Media quality</Text>
-              {QUALITY_ORDER.map((choice) => {
-                const active = choice === quality;
-                return (
-                  <Pressable
-                    key={choice}
-                    onPress={() => chooseQuality(choice)}
-                    disabled={working}
-                    style={[
-                      styles.qualityRow,
-                      {
-                        borderColor: active ? theme.accent : theme.border,
-                        backgroundColor: active ? theme.surface : 'transparent',
-                        opacity: working && !active ? 0.5 : 1,
-                      },
-                    ]}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={QUALITY_LABELS[choice].title}>
-                    <View style={styles.qualityText}>
-                      <Text style={[styles.qualityTitle, { color: theme.text }]}>
-                        {QUALITY_LABELS[choice].title}
-                      </Text>
-                      <Text style={[styles.qualityBody, { color: theme.textMuted }]}>
-                        {QUALITY_LABELS[choice].body}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.radio,
-                        { borderColor: active ? theme.accent : theme.border },
-                      ]}>
-                      {active ? <View style={[styles.radioDot, { backgroundColor: theme.accent }]} /> : null}
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
-
           {/* What the engine did, with real measured sizes. */}
           {optimized ? (
             <View style={[styles.result, { borderColor: theme.border, backgroundColor: theme.surface }]}>
@@ -443,7 +379,7 @@ export default function UploadScreen() {
             </View>
           ) : null}
 
-          {media?.kind === 'video' ? (
+          {media ? (
             <MusicPicker selectedTrack={selectedTrack} onSelect={setSelectedTrack} onClear={() => setSelectedTrack(null)} />
           ) : null}
 

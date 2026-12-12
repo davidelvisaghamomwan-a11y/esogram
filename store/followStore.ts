@@ -142,25 +142,9 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     }
 
     profile.toggleFollow(username);
-    // POST /follow/:username. A missing route keeps the optimistic result.
-    void followRemote(username).then((result) => {
-      if (!result.ok) {
-        const currentProfile = useProfileStore.getState();
-        if ((currentProfile.following[currentProfile.me] ?? []).includes(username)) {
-          currentProfile.toggleFollow(username);
-        }
-        const nextFollowedAt = { ...get().followedAt };
-        delete nextFollowedAt[username];
-        set({ followedAt: nextFollowedAt });
-        save(get());
-        Alert.alert(
-          result.offline ? 'Connection lost' : 'Could not follow',
-          result.offline
-            ? 'Your internet connection was lost or the request timed out. Reconnect and try again.'
-            : 'Esogram could not complete this follow request. Please try again.'
-        );
-      }
-    });
+    // POST /follow/:username. It answers null when the route is missing or the
+    // network is down, so the optimistic follow stays and no alert interrupts.
+    void followRemote(username);
     haptic(Haptics.ImpactFeedbackStyle.Medium);
     return 'following';
   },

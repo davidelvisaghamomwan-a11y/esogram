@@ -39,6 +39,7 @@ export type PostComment = {
   username: string;
   text: string;
   createdAt: string;
+  isVerified?: boolean;
 };
 
 export type PostAudience = 'everyone' | 'close_friends';
@@ -63,6 +64,7 @@ export type ProfileReel = {
   username: string;
   image: string;
   caption: string;
+  isVerified?: boolean;
   audioId: string;
   audioName: string;
   likes: number;

@@ -23,7 +23,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
-import type { FeedPost } from '@/lib/feed';
+import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
+import { fetchTaggedPosts } from '@/lib/tagApi';
+import { useReelsStore } from '@/store/reelsStore';
 import { mapProfilePost, useFeedStore } from '@/store/feedStore';
 import type { Highlight, ProfileUser } from '@/lib/profileData';
 import { ShareSheet } from '@/components/share/ShareSheet';
@@ -65,6 +67,15 @@ import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/p
 // The profile grid loads 15 posts at a time, as in the Instagram app.
 const GRID_PAGE_SIZE = 15;
 
+/** A bundled asset, a number or a remote object; the grid only needs a URL. */
+function sourceUri(source: unknown): string {
+  if (typeof source === 'string') return source;
+  if (typeof source === 'object' && source !== null && 'uri' in source) {
+    return String((source as { uri?: string }).uri ?? '');
+  }
+  return '';
+}
+
 export function ProfileScreen() {
   const params = useLocalSearchParams<{ username?: string; user?: string; tab?: string }>();
   const router = useRouter();
@@ -81,6 +92,9 @@ export function ProfileScreen() {
   // A post deleted or archived anywhere leaves the viewer too.
   const hiddenFeedIds = useFeedStore((state) => state.hiddenIds);
   const reels = useProfileStore((state) => state.reels);
+  // Reels that came from the Worker live in their own store.
+  const storeReels = useReelsStore((state) => state.reels);
+  const loadReels = useReelsStore((state) => state.load);
   // Upcoming Live: the soonest reminder kept by the live store.
   const nextLive = useLiveStore((state) =>
     state.scheduled
@@ -122,6 +136,12 @@ export function ProfileScreen() {
   const [profileCursor, setProfileCursor] = useState<string | null>(null);
   const [gridLoading, setGridLoading] = useState(false);
   const [gridLoaded, setGridLoaded] = useState(false);
+  // Tagged tab: other people's posts that carry this account as a tagged
+  // person. GET /api/profile/:username/tagged leaves out a removed or hidden tag.
+  const [taggedTiles, setTaggedTiles] = useState<GridItem[]>([]);
+  const [taggedFeed, setTaggedFeed] = useState<FeedPost[]>([]);
+  const [taggedLoading, setTaggedLoading] = useState(false);
+  const [taggedLoaded, setTaggedLoaded] = useState(false);
   // Another account: the follow options sheet, the photo at full size and the
   // facts sheet behind "About this account".
   const [followSheet, setFollowSheet] = useState(false);
@@ -171,10 +191,34 @@ export function ProfileScreen() {
         : [],
     [account, me, posts]
   );
-  const myReels = useMemo(
-    () => (account ? reels.filter((reel) => reel.username === account.username) : []),
-    [account, reels]
-  );
+  // Only this account's Reels: the Worker rows first, then device reels, newest
+  // first. Photos and carousel posts never appear on this tab.
+  const myReels = useMemo(() => {
+    if (!account) return [];
+    const name = account.username;
+    // A Reel is a video: a photo with no video is not on this tab.
+    const fromServer = storeReels
+      .filter((reel) => reel.username === name && Boolean(reel.video))
+      .map((reel) => ({
+        id: reel.id,
+        views: reel.views ?? 0,
+        createdAt: reel.createdAt,
+        image: sourceUri(reel.poster),
+      }));
+    const seen = new Set(fromServer.map((reel) => reel.id));
+    const fromDevice = reels
+      .filter((reel) => reel.username === name && !seen.has(reel.id) && Boolean(reel.video))
+      .map((reel) => ({
+        id: reel.id,
+        views: reel.views ?? 0,
+        createdAt: reel.createdAt,
+        image: sourceUri(reel.image),
+      }));
+    return [...fromServer, ...fromDevice].sort(
+      (left, right) =>
+        new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
+    );
+  }, [account, reels, storeReels]);
   const taggedPosts = useMemo(
     () =>
       account
@@ -221,6 +265,51 @@ export function ProfileScreen() {
       alive = false;
     };
   }, [accountName]);
+
+  // Reels tab: the Reels store holds the Worker rows, so it loads once.
+  useEffect(() => {
+    if (tab !== 'reels' || !accountName) return;
+    if (useReelsStore.getState().status === 'idle') void loadReels();
+  }, [accountName, loadReels, tab]);
+
+  // Tagged tab: other people's posts that tag this account.
+  useEffect(() => {
+    let alive = true;
+    if (tab !== 'tagged' || !accountName) {
+      return () => {
+        alive = false;
+      };
+    }
+    setTaggedLoading(true);
+    fetchTaggedPosts(accountName)
+      .then((result) => {
+        if (!alive || !result.ok) return;
+        const rows = (Array.isArray(result.data) ? result.data : []) as PostRow[];
+        const feed = rows.map(feedPostFromRow);
+        setTaggedFeed(feed);
+        setTaggedTiles(
+          feed.map((post) => ({
+            key: `tagged-${post.id}`,
+            id: post.id,
+            type: 'post' as const,
+            carousel: post.media.length > 1,
+            image: sourceUri(post.image),
+          }))
+        );
+      })
+      .catch(() => {
+        // Offline: the device posts that carry this tag still show below.
+      })
+      .finally(() => {
+        if (alive) {
+          setTaggedLoaded(true);
+          setTaggedLoading(false);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [accountName, tab]);
 
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);
@@ -421,6 +510,14 @@ export function ProfileScreen() {
     return [...fromServer, ...fromDevice];
   })();
 
+  // A tagged grid comes from the Worker; the device rows stand in when the
+  // call fails, so the tab is never blank just because the phone is offline.
+  const deviceTaggedTiles: GridItem[] = taggedPosts.map((post) => ({
+    key: `post-${post.id}`,
+    id: post.id,
+    type: 'post' as const,
+    image: post.image,
+  }));
   const gridItems: GridItem[] =
     tab === 'reels'
       ? myReels.map((reel) => ({
@@ -431,12 +528,11 @@ export function ProfileScreen() {
           views: reel.views,
         }))
       : tab === 'tagged'
-        ? taggedPosts.map((post) => ({
-            key: `post-${post.id}`,
-            id: post.id,
-            type: 'post' as const,
-            image: post.image,
-          }))
+        ? taggedLoaded && taggedTiles.length
+          ? taggedTiles
+          : taggedLoaded
+            ? []
+            : deviceTaggedTiles
         : postTiles;
 
   const gridEmptyText =
@@ -452,8 +548,15 @@ export function ProfileScreen() {
    */
   const viewerPosts: FeedPost[] = (() => {
     if (tab === 'reels') return [];
-    const fromServer = new Map(profileFeed.map((post) => [post.id, post]));
     const hidden = new Set(hiddenFeedIds);
+    // Tagged: each tile opens the original poster's post, never a copy.
+    if (tab === 'tagged' && taggedFeed.length) {
+      const taggedById = new Map(taggedFeed.map((post) => [post.id, post]));
+      return visibleGridItems
+        .map((item) => taggedById.get(item.id))
+        .filter((post): post is FeedPost => Boolean(post) && !hidden.has(post!.id));
+    }
+    const fromServer = new Map(profileFeed.map((post) => [post.id, post]));
     return visibleGridItems
       .filter((item) => item.type === 'post' && !hidden.has(item.id))
       .map((item) => {
@@ -632,12 +735,24 @@ export function ProfileScreen() {
         <ProfileGrid
           items={visibleGridItems}
           emptyText={gridEmptyText}
-          loading={tab === 'posts' && gridLoading}
+          emptyIcon={
+            tab === 'reels'
+              ? 'videocam-outline'
+              : tab === 'tagged'
+                ? 'pricetag-outline'
+                : 'images-outline'
+          }
+          loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading)}
           onPressPost={(postId) => {
             const index = viewerPosts.findIndex((post) => post.id === postId);
             if (index >= 0) setViewerIndex(index);
           }}
-          onPressReel={(reelId) => go(`/reel/${reelId}`)}
+          onPressReel={(reelId) => {
+            // The full-screen player swipes up and down through this profile's
+            // reels only, and starts on the tile that was tapped.
+            const order = myReels.map((reel) => reel.id).join(',');
+            go('/reel/' + reelId + (order ? '?order=' + encodeURIComponent(order) : ''));
+          }}
         />
       </ScrollView>
 

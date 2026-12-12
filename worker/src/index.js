@@ -250,6 +250,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sticker_installs (user_id TEXT NOT NULL, pack_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, pack_id))`,
   // Voice messages.
   `CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  // Extra photos and videos of one post: a carousel (album) keeps them here in
+  // order, so a multi-photo upload stays one post and not many.
+  `CREATE TABLE IF NOT EXISTS post_media (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, position INTEGER NOT NULL, image_key TEXT NOT NULL, media_type TEXT NOT NULL DEFAULT 'image', poster_key TEXT, thumb_key TEXT, preview_key TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_post_media_post ON post_media (post_id, position)`,
 ];
 
 let schemaReady = false;
@@ -257,6 +261,9 @@ let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  await env.DB.prepare("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'").run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE ads ADD COLUMN advertiser_label TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE ads ADD COLUMN media_key TEXT').run().catch(() => {});
   // Databases created before accounts had an email address need the column
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
   // is ignored. The index needs the column, so it runs after the ALTER.
@@ -720,7 +727,7 @@ async function profilePayload(request, env, userId, viewerId) {
 // A post is shown when it is approved, or when the AI scan found it sensitive:
 // a sensitive post stays in the feed behind a "tap to view" cover.
 const POST_SELECT = `
-  SELECT p.id, p.user_id, u.username, u.avatar_key, p.image_key, p.poster_key, p.media_type,
+  SELECT p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
@@ -829,7 +836,7 @@ async function commentsFor(env, postIds) {
   const placeholders = postIds.map(() => '?').join(',');
   const rows = await all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, c.body, c.created_at
+    `SELECT c.id, c.post_id, c.user_id, u.username, u.is_verified, c.body, c.created_at
        FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.deleted_at IS NULL AND c.post_id IN (${placeholders})
       ORDER BY c.created_at ASC`,
@@ -842,6 +849,7 @@ async function commentsFor(env, postIds) {
       id: row.id,
       user_id: row.user_id,
       username: row.username,
+      is_verified: Number(row.is_verified ?? 0),
       body: row.body,
       created_at: row.created_at,
     });
@@ -851,13 +859,41 @@ async function commentsFor(env, postIds) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
-  const comments = await commentsFor(env, rows.map((row) => row.id));
+  const ids = rows.map((row) => row.id);
+  const comments = await commentsFor(env, ids);
+  // The extra slides of a carousel, in the order they were picked.
+  const slideRows = ids.length
+    ? await all(
+        env,
+        `SELECT post_id, image_key, media_type, poster_key, thumb_key, preview_key
+           FROM post_media WHERE post_id IN (${ids.map(() => '?').join(',')})
+          ORDER BY position ASC`,
+        ...ids
+      ).catch(() => [])
+    : [];
+  const slidesByPost = new Map();
+  for (const slide of slideRows) {
+    const list = slidesByPost.get(slide.post_id) ?? [];
+    list.push({
+      image_key: slide.image_key,
+      image_url: mediaUrl(request, slide.image_key),
+      media_type: slide.media_type ?? 'image',
+      poster_key: slide.poster_key ?? null,
+      poster_url: mediaUrl(request, slide.poster_key),
+      thumb_key: slide.thumb_key ?? null,
+      thumb_url: mediaUrl(request, slide.thumb_key),
+      preview_key: slide.preview_key ?? null,
+      preview_url: mediaUrl(request, slide.preview_key),
+    });
+    slidesByPost.set(slide.post_id, list);
+  }
   return rows.map((row) => ({
     id: row.id,
     user_id: row.user_id,
     username: row.username,
     avatar_key: row.avatar_key ?? null,
     avatar_url: mediaUrl(request, row.avatar_key),
+    is_verified: Number(row.is_verified ?? 0),
     image_key: row.image_key,
     image_url: mediaUrl(request, row.image_key),
     poster_key: row.poster_key ?? null,
@@ -894,6 +930,8 @@ async function mapPosts(request, env, rows, viewerId) {
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
     comments: comments.get(row.id) ?? [],
+    // Empty for a single photo; one row per extra slide for a carousel.
+    carousel: slidesByPost.get(row.id) ?? [],
   }));
 }
 
@@ -1841,7 +1879,7 @@ async function home(request, env) {
 
   const stories = await all(
     env,
-    `SELECT s.id, s.user_id, s.audience, u.username, u.avatar_key, s.created_at, s.expires_at,
+    `SELECT s.id, s.user_id, s.audience, u.username, u.avatar_key, u.is_verified, s.created_at, s.expires_at,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen
        FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.expires_at > ?
@@ -1863,6 +1901,7 @@ async function home(request, env) {
       username: story.username,
       avatar_key: story.avatar_key,
       avatar_url: mediaUrl(request, story.avatar_key),
+      is_verified: Number(story.is_verified ?? 0),
       created_at: story.created_at,
       expires_at: story.expires_at,
       seen: Boolean(story.seen),
@@ -1921,7 +1960,7 @@ async function listComments(request, env, params) {
   await assertCanViewPost(env, params.id, viewer?.id ?? null);
   const rows = await all(
     env,
-    `SELECT c.id, c.post_id, c.user_id, u.username, c.body, c.created_at
+    `SELECT c.id, c.post_id, c.user_id, u.username, u.is_verified, c.body, c.created_at
        FROM comments c JOIN users u ON u.id = c.user_id
       WHERE c.post_id = ? AND c.deleted_at IS NULL ORDER BY c.created_at ASC LIMIT 200`,
     params.id
@@ -1932,6 +1971,7 @@ async function listComments(request, env, params) {
       post_id: row.post_id,
       user_id: row.user_id,
       username: row.username,
+      is_verified: Number(row.is_verified ?? 0),
       body: row.body,
       created_at: row.created_at,
     }))
@@ -1961,6 +2001,7 @@ async function addComment(request, env, params) {
       post_id: params.id,
       user_id: user.id,
       username: user.username,
+      is_verified: Number(user.is_verified ?? 0),
       body: text,
       created_at: now(),
     },
@@ -2260,7 +2301,8 @@ async function createPost(request, env) {
   // blocked (never published). Borderline scores are no longer held back, so a
   // real photo is not lost, but other people see a warning first.
   const moderationStatus = moderation.decision === 'review' ? 'sensitive' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
-  const audio = mediaType === 'video' && body.audio && typeof body.audio === 'object' ? body.audio : null;
+  // A photo can carry a soundtrack too: the feed plays it under the picture.
+  const audio = body.audio && typeof body.audio === 'object' ? body.audio : null;
   const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
   const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
   const audioArtist = audioTrackId ? String(audio?.artist ?? '').trim().slice(0, 160) : null;
@@ -2312,6 +2354,31 @@ async function createPost(request, env) {
     now(),
     moderationStatus
   );
+  // Extra slides of a carousel: up to nine more files after the first, kept in
+  // the order the person picked them. A post with more than one becomes an
+  // album in the profile grid and a swipeable post in the feed.
+  const extraSlides = Array.isArray(body.media) ? body.media.slice(0, 9) : [];
+  const slideStamp = now();
+  let slidePosition = 1;
+  for (const slide of extraSlides) {
+    const slideKey = typeof slide?.image_key === 'string' ? slide.image_key.trim().slice(0, 512) : '';
+    if (!slideKey) continue;
+    await run(
+      env,
+      `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      crypto.randomUUID(),
+      id,
+      slidePosition,
+      slideKey,
+      slide?.media_type === 'video' ? 'video' : 'image',
+      typeof slide?.poster_key === 'string' ? slide.poster_key : null,
+      typeof slide?.thumb_key === 'string' ? slide.thumb_key : null,
+      typeof slide?.preview_key === 'string' ? slide.preview_key : null,
+      slideStamp
+    );
+    slidePosition += 1;
+  }
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
@@ -2331,9 +2398,19 @@ async function permanentlyDeletePostMedia(env, post) {
   // 320 px thumbnail, the 1080 px preview and (Original Quality) the original
   // itself. A shared key is still deleted once, because the set removes repeats;
   // a key another live post still points at is left in place below.
-  const owned = [post.image_key, post.poster_key, post.thumb_key, post.preview_key, post.original_key].filter(
-    (key) => typeof key === 'string' && key.length > 0
-  );
+  const slides = await all(
+    env,
+    'SELECT image_key, poster_key, thumb_key, preview_key FROM post_media WHERE post_id = ?',
+    post.id
+  ).catch(() => []);
+  const owned = [
+    post.image_key,
+    post.poster_key,
+    post.thumb_key,
+    post.preview_key,
+    post.original_key,
+    ...slides.flatMap((slide) => [slide.image_key, slide.poster_key, slide.thumb_key, slide.preview_key]),
+  ].filter((key) => typeof key === 'string' && key.length > 0);
   const keys = [...new Set(owned)].filter(Boolean);
   if (keys.length) {
     const placeholders = keys.map(() => '?').join(',');
@@ -2361,6 +2438,7 @@ async function permanentlyDeletePostMedia(env, post) {
   await run(env, 'DELETE FROM notifications WHERE post_id = ?', post.id);
   await run(env, "DELETE FROM ai_moderation_items WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
   await run(env, "DELETE FROM platform_reports WHERE content_type IN ('post','reel') AND content_id = ?", post.id);
+  await run(env, 'DELETE FROM post_media WHERE post_id = ?', post.id);
   await run(env, 'DELETE FROM posts WHERE id = ?', post.id);
 }
 
@@ -2373,7 +2451,11 @@ async function deletePost(request, env, params) {
     params.id
   );
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
-  if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
+  // The author removes their own post. The administrator and every platform
+  // moderator can remove any post, and the decision goes to the audit log.
+  const ownsPost = post.user_id === user.id;
+  const staff = ownsPost ? false : await isStaffAccount(env, user.email);
+  if (!ownsPost && !staff) throw new HttpError(403, 'forbidden', 'That post is not yours');
   try {
     await permanentlyDeletePostMedia(env, post);
   } catch (cause) {
@@ -2382,6 +2464,18 @@ async function deletePost(request, env, params) {
       error: String(cause?.message ?? cause),
     });
     throw new HttpError(503, 'media_delete_failed', 'The post is hidden, but its media cleanup is pending. Please retry deletion.');
+  }
+  if (staff) {
+    await run(
+      env,
+      'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
+      crypto.randomUUID(),
+      user.id,
+      post.user_id,
+      'post_deleted',
+      'Removed post ' + post.id,
+      now()
+    ).catch(() => {});
   }
   return json({ deleted: true, permanent: true, media_deleted: true, id: params.id });
 }
@@ -2526,6 +2620,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     user_id: row.user_id,
     username: row.username,
     avatar_url: mediaUrl(request, row.avatar_key),
+    is_verified: Number(row.is_verified ?? 0),
     media_type: row.media_type ?? 'IMAGE',
     media_url: row.media_key ? mediaUrl(request, row.media_key) : null,
     thumbnail_url: row.poster_key ? mediaUrl(request, row.poster_key) : null,
@@ -2569,7 +2664,7 @@ async function storyFeedRows(request, env) {
   const viewerId = viewer?.id ?? '';
   const rows = await all(
     env,
-    `SELECT s.*, u.username, u.avatar_key,
+    `SELECT s.*, u.username, u.avatar_key, u.is_verified,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
             (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id = s.id) AS reaction_count,
             (SELECT r.emoji FROM story_reactions r WHERE r.story_id = s.id AND r.user_id = ? LIMIT 1) AS my_reaction,
@@ -5623,17 +5718,76 @@ async function advertiserCheckout(request,env) {
   const user=await requireUser(request,env);
   return createAdvertiserCheckout(request,env,user);
 }
+async function requirePlatformAdsAdmin(request, env) {
+  const moderator = await requireModerator(request, env);
+  if (normalizedEmail(moderator.email) !== ADMIN_EMAIL) throw new HttpError(403, 'admin_required', 'Only the platform administrator can manage Esogram advertisements');
+  return moderator;
+}
+async function listPlatformAds(request, env) {
+  await requirePlatformAdsAdmin(request, env);
+  const rows = await all(env, "SELECT id,title,description,media_url,media_type,cta_type,cta_url,placement,status,start_at,end_at,impressions,clicks,created_at,updated_at FROM ads WHERE source='PLATFORM' ORDER BY created_at DESC LIMIT 100");
+  return json({ ads: rows.map(row => ({...row, advertiser_label: 'Esogram', ctr: Number(row.impressions) ? Number(row.clicks)/Number(row.impressions) : 0})) });
+}
+async function createPlatformAd(request, env) {
+  const admin = await requirePlatformAdsAdmin(request, env);
+  const body = await request.json().catch(() => ({}));
+  const title = String(body.title ?? '').trim().slice(0, 100);
+  const description = String(body.description ?? '').trim().slice(0, 1500) || null;
+  const mediaKey = String(body.mediaKey ?? '').trim();
+  const mediaType = String(body.mediaType ?? '').toUpperCase();
+  const ctaUrl = String(body.ctaUrl ?? '').trim();
+  const ctaType = String(body.ctaType ?? 'LEARN_MORE').toUpperCase();
+  const placement = String(body.placement ?? 'REELS').toUpperCase();
+  const startAt = body.startAt ? String(body.startAt) : now();
+  const endAt = body.endAt ? String(body.endAt) : null;
+  if (!title || !mediaKey || !['IMAGE','VIDEO'].includes(mediaType) || !safeHttpUrl(ctaUrl)) throw new HttpError(400, 'invalid_platform_ad', 'Title, uploaded media and a valid HTTPS destination are required');
+  if (!['REELS','FEED'].includes(placement) || !['LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE'].includes(ctaType)) throw new HttpError(400, 'invalid_platform_ad_options', 'Choose a supported placement and button');
+  if (!mediaKey.startsWith('post/'+admin.id+'/')) throw new HttpError(400, 'invalid_media_key', 'Upload this advert media from the admin account first');
+  const mediaObject = await env.FILES.head(mediaKey);
+  if (!mediaObject) throw new HttpError(400, 'media_missing', 'The uploaded advert media was not found in R2');
+  const contentType = String(mediaObject.httpMetadata?.contentType ?? '');
+  if (mediaType === 'VIDEO' ? !contentType.startsWith('video/') : !contentType.startsWith('image/')) throw new HttpError(400, 'media_type_mismatch', 'The uploaded media type does not match your selection');
+  if (endAt && (!Number.isFinite(Date.parse(endAt)) || Date.parse(endAt) <= Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'End date must be after the start date');
+  if (!Number.isFinite(Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'Start date is invalid');
+  const id = growthId('ad');
+  const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
+  const createdAt = now();
+  await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', 'Esogram', mediaKey);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_CREATED', 'AD', id, {placement, mediaType});
+  return json({ad:{id,title,placement,status:'ACTIVE',advertiser_label:'Esogram'}},201);
+}
+async function updatePlatformAd(request, env, params) {
+  const admin = await requirePlatformAdsAdmin(request, env);
+  const body = await request.json().catch(() => ({}));
+  const ad = await one(env, "SELECT id FROM ads WHERE id=? AND source='PLATFORM'", params.id);
+  if (!ad) throw new HttpError(404, 'ad_not_found', 'Platform advert not found');
+  const status = String(body.status ?? '').toUpperCase();
+  if (!['ACTIVE','PAUSED','ENDED'].includes(status)) throw new HttpError(400, 'invalid_status', 'Choose ACTIVE, PAUSED or ENDED');
+  await run(env, 'UPDATE ads SET status=?,updated_at=? WHERE id=?', status, now(), params.id);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_'+status, 'AD', params.id);
+  return json({updated:true,id:params.id,status});
+}
+async function deletePlatformAd(request, env, params) {
+  const admin = await requirePlatformAdsAdmin(request, env);
+  const ad = await one(env, "SELECT id,media_key FROM ads WHERE id=? AND source='PLATFORM'", params.id);
+  if (!ad) throw new HttpError(404, 'ad_not_found', 'Platform advert not found');
+  await run(env, "UPDATE ads SET status='PAUSED',updated_at=? WHERE id=? AND source='PLATFORM'", now(), params.id);
+  if (ad.media_key && ad.media_key.startsWith('post/'+admin.id+'/')) await env.FILES.delete(ad.media_key);
+  await env.DB.batch([env.DB.prepare('DELETE FROM ad_events WHERE ad_id=?').bind(params.id), env.DB.prepare('DELETE FROM ad_reports WHERE ad_id=?').bind(params.id), env.DB.prepare("DELETE FROM ads WHERE id=? AND source='PLATFORM'").bind(params.id)]);
+  await growthAudit(env, admin.id, 'PLATFORM_AD_DELETED', 'AD', params.id);
+  return json({deleted:true,id:params.id});
+}
 async function deliverAds(request,env) {
   const viewer=await requireUser(request,env), url=new URL(request.url);
   const placement=String(url.searchParams.get('placement')||'FEED').toUpperCase();
   if(!['FEED','REELS','STORY','EXPLORE'].includes(placement)) throw new HttpError(400,'invalid_placement','Unsupported ad placement');
-  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents
-    FROM ads a JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
-    WHERE a.status='ACTIVE' AND a.placement=? AND a.advertiser_id<>?
+  const rows=await all(env,`SELECT a.id,a.title,a.description,a.media_url,a.media_type,a.cta_type,a.cta_url,a.placement,a.pricing,a.bid_cents,a.source
+    FROM ads a LEFT JOIN advertiser_payments p ON p.ad_id=a.id AND p.status='paid'
+    WHERE a.status='ACTIVE' AND a.placement=? AND (a.source='PLATFORM' OR (p.id IS NOT NULL AND a.advertiser_id<>?))
       AND (a.start_at IS NULL OR a.start_at<=?) AND (a.end_at IS NULL OR a.end_at>?)
       AND a.spent_cents<a.budget_cents
-    ORDER BY a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
-  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:'Sponsored'}))});
+    ORDER BY CASE WHEN a.source='PLATFORM' THEN 0 ELSE 1 END,a.created_at ASC LIMIT 20`,placement,viewer.id,now(),now());
+  return json({ads:rows.map(a=>({...a,sponsored:true,advertiser_label:a.source==='PLATFORM'?'Esogram':'Advertiser',identity_label:'Sponsored'}))});
 }
 /* -------------------------------------------------------------------------- */
 /* AdMob client events, coins, rewards and settings                            */
@@ -6462,7 +6616,7 @@ async function aiHostChat(request, env) {
 /* -------------------------------------------------------------------------- */
 
 const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audio_track_id,
-         p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key,
+         p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key, u.is_verified,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
@@ -6481,6 +6635,7 @@ function mapReel(request, row) {
     id: row.id,
     username: row.username,
     avatar_url: mediaUrl(request, row.avatar_key),
+    is_verified: Number(row.is_verified ?? 0),
     video_url: mediaUrl(request, row.image_key),
     poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
     caption: row.caption ?? '',
@@ -7688,7 +7843,7 @@ function suggestedRow(request, row) {
     username: row.username,
     name: row.display_name ?? row.username,
     avatarUrl: mediaUrl(request, row.avatar_key),
-    isVerified: false,
+    isVerified: Boolean(Number(row.is_verified ?? 0)),
     reason: 'popular',
     mutualNames: [],
     mutualCount: 0,
@@ -7712,7 +7867,7 @@ async function suggestedPeople(request, env) {
   // People the viewer does not follow, is not blocked with, and has not hidden.
   const rows = await all(
     env,
-    `SELECT u.id, u.username, u.display_name, u.bio, u.avatar_key, u.is_private,
+    `SELECT u.id, u.username, u.display_name, u.bio, u.avatar_key, u.is_private, u.is_verified,
             (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS follower_count,
             EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = u.id AND f.following_id = ?) AS follows_you
        FROM users u
@@ -8705,6 +8860,10 @@ const ROUTES = [
   ['GET', /^\/api\/giphy\/favorites$/, giphyFavoritesRoute],
   ['POST', /^\/api\/giphy\/recent$/, giphyRecentSaveRoute],
   ['GET', /^\/api\/giphy\/recent$/, giphyRecentRoute],
+  ['GET', /^\/api\/admin\/ads$/, listPlatformAds],
+  ['POST', /^\/api\/admin\/ads$/, createPlatformAd],
+  ['PATCH', /^\/api\/admin\/ads\/(?<id>[^/]+)$/, updatePlatformAd],
+  ['DELETE', /^\/api\/admin\/ads\/(?<id>[^/]+)$/, deletePlatformAd],
   ['POST', /^\/api\/ads$/, createAd],
   ['GET', /^\/api\/ads$/, listMyAds],
   ['GET', /^\/api\/ads\/delivery$/, deliverAds],

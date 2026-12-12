@@ -110,7 +110,7 @@ export function CommentsSheet({
                       </Text>
                       <VerifiedInline
                         username={comment.username}
-                        isVerified={Boolean(users[comment.username]?.isVerified)}
+                        isVerified={Boolean(users[comment.username]?.isVerified || comment.isVerified)}
                         size={12}
                       />{' '}
                       {comment.text}

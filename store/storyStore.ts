@@ -159,6 +159,7 @@ function storyFromRow(row: StoryFeedRow): Story {
     remoteId: row.id,
     visibilityVerified: row.visibility_verified === true,
     username: row.username,
+    isVerified: Boolean(row.is_verified),
     kind,
     image: isVideo ? row.thumbnail_url ?? undefined : row.media_url ?? row.thumbnail_url ?? undefined,
     video: isVideo ? row.media_url ?? undefined : undefined,

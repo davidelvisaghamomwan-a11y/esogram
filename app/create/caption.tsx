@@ -39,17 +39,7 @@ import { createPost, updatePostCaption } from '@/lib/api';
 import { attachPostLocation } from '@/lib/locationApi';
 import { toImageSource } from '@/lib/feed';
 import { isUploadApiConfigured, uploadMedia } from '@/lib/uploads';
-import {
-  QUALITY_LABELS,
-  QUALITY_ORDER,
-  describeBytes,
-  describeSavings,
-  loadQualityChoice,
-  optimizeMedia,
-  saveQualityChoice,
-  type OptimizedMedia,
-  type QualityChoice,
-} from '@/lib/media';
+import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { useFeedStore } from '@/store/feedStore';
 import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
@@ -57,7 +47,6 @@ import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
-import { CaptionText } from '@/components/profile/CaptionText';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { generatePostLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
@@ -123,9 +112,7 @@ export default function CreateCaptionScreen() {
   const [audienceSheet, setAudienceSheet] = useState(false);
   const [reminderSheet, setReminderSheet] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  // Smart Media Engine: the remembered quality, and what it did to this file.
-  const [quality, setQuality] = useState<QualityChoice>('recommended');
-  const [prepared, setPrepared] = useState<OptimizedMedia | null>(null);
+  // The Smart Media Engine runs at its default quality; there is no picker.
   const [publishError, setPublishError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<TextInput>(null);
@@ -167,17 +154,6 @@ export default function CreateCaptionScreen() {
     const timer = setTimeout(() => setProgress(0), 600);
     return () => clearTimeout(timer);
   }, [setProgress]);
-
-  // The quality a user picked last time is the one this upload starts with.
-  useEffect(() => {
-    let alive = true;
-    void loadQualityChoice().then((choice) => {
-      if (alive) setQuality(choice);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // Edit mode opens with the words the post has now.
   useEffect(() => {
@@ -244,55 +220,95 @@ export default function CreateCaptionScreen() {
         return;
       }
 
-      const asset = media[0];
+      // Every picked photo belongs to ONE post: the first file is the cover and
+      // the rest become the carousel slides, so the profile grid shows one
+      // album tile with the stacked-squares mark.
+      const assets = media;
       // Publish to the Worker first: the R2 object and the D1 row are what
       // GET /api/home returns. A device-only post never shows in the feed.
-      let imageUrl = asset.uri;
+      let imageUrl = assets[0].uri;
       let createdRow: PostRow | null = null;
       if (isUploadApiConfigured) {
-        const picked = {
-          uri: asset.uri,
-          kind: asset.type,
-          fileName: `post-${Date.now()}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
-          mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
-          width: asset.width,
-          height: asset.height,
-          fileSize: null,
-          durationMs: asset.duration ?? null,
+        type UploadedFile = {
+          key: string;
+          url: string;
+          mediaType: 'image' | 'video';
+          posterKey: string | null;
+          thumbKey: string | null;
+          thumbUrl: string | null;
+          previewKey: string | null;
+          previewUrl: string | null;
+          metadata: Awaited<ReturnType<typeof optimizeMedia>>['metadata'];
         };
-        // Smart Media Engine: compress for the chosen quality, make the 320 px
-        // and 1080 px copies, then upload. The bar follows the real work.
-        const result = await optimizeMedia(picked, quality, {
-          onProgress: (stage, value) => setProgress(Math.round(4 + value * 40)),
-        });
-        setPrepared(result);
-        const uploaded = await uploadMedia(result.media, {
-          onProgress: (fraction) => setProgress(Math.round(45 + fraction * 45)),
-        });
-        imageUrl = uploaded.url;
-        const thumbUpload = result.thumbnail
-          ? await uploadMedia(result.thumbnail).catch(() => null)
-          : null;
-        const previewUpload = result.preview
-          ? await uploadMedia(result.preview).catch(() => null)
-          : null;
-        // A poster frame is a nicety. When the browser cannot draw one, the
-        // video still publishes and the player shows its own first frame.
-        let posterKey: string | null = null;
-        if (asset.type === 'video' && result.poster) {
-          posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
+        const uploadedFiles: UploadedFile[] = [];
+        for (let index = 0; index < assets.length; index += 1) {
+          const asset = assets[index];
+          const picked = {
+            uri: asset.uri,
+            kind: asset.type,
+            fileName: `post-${Date.now()}-${index}.${asset.type === 'video' ? 'mp4' : 'jpg'}`,
+            mimeType: asset.type === 'video' ? 'video/mp4' : 'image/jpeg',
+            width: asset.width,
+            height: asset.height,
+            fileSize: null,
+            durationMs: asset.duration ?? null,
+          };
+          // Smart Media Engine: compress, make the 320 px and 1080 px copies,
+          // then upload. The bar follows the real work on every file.
+          const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
+            onProgress: (stage, value) =>
+              setProgress(Math.round(4 + ((index + value) / assets.length) * 40)),
+          });
+          const uploaded = await uploadMedia(result.media, {
+            onProgress: (fraction) =>
+              setProgress(Math.round(45 + ((index + fraction) / assets.length) * 45)),
+          });
+          const thumbUpload = result.thumbnail
+            ? await uploadMedia(result.thumbnail).catch(() => null)
+            : null;
+          const previewUpload = result.preview
+            ? await uploadMedia(result.preview).catch(() => null)
+            : null;
+          // A poster frame is a nicety. When the browser cannot draw one, the
+          // video still publishes and the player shows its own first frame.
+          let posterKey: string | null = null;
+          if (asset.type === 'video' && result.poster) {
+            posterKey = (await uploadMedia(result.poster).catch(() => null))?.key ?? null;
+          }
+          uploadedFiles.push({
+            key: uploaded.key,
+            url: uploaded.url,
+            mediaType: asset.type,
+            posterKey,
+            thumbKey: thumbUpload?.key ?? null,
+            thumbUrl: thumbUpload?.url ?? null,
+            previewKey: previewUpload?.key ?? null,
+            previewUrl: previewUpload?.url ?? null,
+            metadata: result.metadata,
+          });
         }
+        const cover = uploadedFiles[0];
+        const slides = uploadedFiles.slice(1);
+        imageUrl = cover.url;
         const { moderation, row } = await createPost({
-          imageKey: uploaded.key,
-          mediaUrl: uploaded.url,
-          mediaType: asset.type,
-          posterKey,
+          imageKey: cover.key,
+          mediaUrl: cover.url,
+          mediaType: cover.mediaType,
+          posterKey: cover.posterKey,
           posterUrl: null,
-          thumbKey: thumbUpload?.key ?? null,
-          thumbUrl: thumbUpload?.url ?? null,
-          previewKey: previewUpload?.key ?? null,
-          previewUrl: previewUpload?.url ?? null,
-          mediaMetadata: result.metadata,
+          thumbKey: cover.thumbKey,
+          thumbUrl: cover.thumbUrl,
+          previewKey: cover.previewKey,
+          previewUrl: cover.previewUrl,
+          mediaMetadata: cover.metadata,
+          // One Carousel post: every other photo rides on the same row.
+          carousel: slides.map((slide) => ({
+            imageKey: slide.key,
+            mediaType: slide.mediaType,
+            posterKey: slide.posterKey,
+            thumbKey: slide.thumbKey,
+            previewKey: slide.previewKey,
+          })),
           caption: caption.trim(),
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
           // The Add Music screen stores the selected track in createStore.
@@ -322,13 +338,17 @@ export default function CreateCaptionScreen() {
       if (createdRow) {
         useFeedStore.getState().prependPost(feedPostFromRow(createdRow));
       }
-      const id = addPost(imageUrl, caption, {
-        locationId: location?.id,
-        locationName: location?.name,
-        tagged: tags.map((tag) => tag.username),
-        // The audience sheet wrote “Close friends”; the post carries the rule.
-        audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
-      });
+      // With a Worker row, the feed and the profile already hold this post. A
+      // second device copy would draw a stray single tile next to the album.
+      const id =
+        createdRow?.id ??
+        addPost(imageUrl, caption, {
+          locationId: location?.id,
+          locationName: location?.name,
+          tagged: tags.map((tag) => tag.username),
+          // The audience sheet wrote “Close friends”; the post carries the rule.
+          audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
+        });
       // Keep x/y points for the feed chips and the Tagged tab.
       useTagStore.getState().savePostTags(id, tags);
       // The home screen reads GET /api/home, so refresh it with the new row.
@@ -426,11 +446,8 @@ export default function CreateCaptionScreen() {
           />
         </View>
 
-        {/* Live caption preview: #tags and @mentions are blue and tappable */}
-        {caption ? (
-          <View style={styles.previewBox}>
-            <CaptionText caption={caption} style={[styles.previewText, { color: theme.text }]} />
-          </View>
+        {publishError ? (
+          <Text style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
         ) : null}
 
         {mentionMatches.length ? (
@@ -453,61 +470,6 @@ export default function CreateCaptionScreen() {
             ))}
           </View>
         ) : null}
-
-        {/* Media quality: changeable until Share is pressed. */}
-        {editing || !media.length ? null : (
-          <View style={styles.qualityBlock}>
-            <Text style={[styles.section, { color: theme.textMuted }]}>Media quality</Text>
-            <View style={styles.qualityChips}>
-              {QUALITY_ORDER.map((choice) => {
-                const active = choice === quality;
-                return (
-                  <Pressable
-                    key={choice}
-                    onPress={() => {
-                      setQuality(choice);
-                      setPrepared(null);
-                      void saveQualityChoice(choice);
-                    }}
-                    disabled={publishing}
-                    style={[
-                      styles.chip,
-                      {
-                        borderColor: active ? theme.accent : theme.border,
-                        backgroundColor: active ? theme.surface : 'transparent',
-                      },
-                    ]}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={QUALITY_LABELS[choice].title}>
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: active ? theme.text : theme.textMuted },
-                      ]}>
-                      {QUALITY_LABELS[choice].title}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <Text style={[styles.qualityNote, { color: theme.textMuted }]}>
-              {QUALITY_LABELS[quality].body}
-            </Text>
-            {prepared ? (
-              <Text style={[styles.qualityNote, { color: theme.textMuted }]}>
-                {describeBytes(prepared.metadata.original_bytes)} →{' '}
-                {describeBytes(prepared.metadata.optimized_bytes)} ·{' '}
-                {prepared.report.compressed
-                  ? describeSavings(prepared.report.savedBytes, prepared.report.savedPercent)
-                  : 'no compression'}
-              </Text>
-            ) : null}
-            {publishError ? (
-              <Text style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
-            ) : null}
-          </View>
-        )}
 
         {/* Sub-links belong to a new post, not to a caption edit. */}
         {editing ? null : (
@@ -658,17 +620,7 @@ const styles = StyleSheet.create({
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   topRow: { flexDirection: 'row', gap: 12, marginTop: 8 },
-  qualityBlock: { marginTop: 16, gap: 8 },
-  qualityChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    minHeight: 40,
-    justifyContent: 'center',
-  },
-  chipText: { fontSize: 13, fontWeight: '700' },
-  qualityNote: { fontSize: 12, lineHeight: 17 },
+  qualityNote: { fontSize: 12, lineHeight: 17, marginTop: 8 },
   editImage: {
     width: '100%',
     aspectRatio: 4 / 5,
@@ -678,8 +630,6 @@ const styles = StyleSheet.create({
   },
   thumb: { width: 84, height: 84, borderRadius: 6 },
   captionInput: { flex: 1, minHeight: 84, fontSize: 15, textAlignVertical: 'top' },
-  previewBox: { paddingVertical: 10 },
-  previewText: { fontSize: 14, lineHeight: 20 },
   suggest: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 10 },
   rows: { marginTop: 12 },
   section: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginTop: 18, marginBottom: 4 },

@@ -229,8 +229,9 @@ lock is drawn from `GET /users/:username`.
 | --- | --- | --- |
 | POST | `/api/uploads` | multipart `{ file, kind: post\|story\|avatar\|message }` → `{ key, url }` (Worker → R2 `put`). Accepted types include `image/heic` and `image/heif`, which arrive only when a device cannot convert them to WebP. |
 | POST | `/api/posts` | body `{ image_key, poster_key, thumb_key, preview_key, media_metadata, media_type, caption, tags }` → `PostRow`. `thumb_key` and `preview_key` are optional; when sent they must live under `post/<user id>/` in R2 (400 `invalid_thumb` / `invalid_preview`). `media_metadata` is `{ quality, format, optimized_mime_type, original_bytes, optimized_bytes, original_width, original_height, optimized_width, optimized_height, duration_ms, frame_rate }`; every field is clamped, never trusted. A `video` post may send `poster_key`. Limits: video 60 MB, image 8 MB. |
+| POST | `/api/posts` (carousel) | the same body plus `media: [{ image_key, media_type, poster_key?, thumb_key?, preview_key? }]`, up to 9 extra files. The Worker writes one `post_media` row per slide, in that order, so a multi-photo upload stays one post. Every `PostRow` then carries `carousel: [...]` in slide order; it is empty for a single photo. |
 | PATCH | `/api/posts/:id` | body `{ caption }` → the post with its new words. Author only (403 `forbidden` for anyone else). The hashtag list is rebuilt from the caption, as on `POST /api/posts`. Media never changes. |
-| DELETE | `/api/posts/:id` | author only (403 `forbidden` for anyone else). Hides the post, deletes its photo/video, poster, 320 px thumbnail, 1080 px preview and retained original objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. A key that another live post still uses is left in place. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
+| DELETE | `/api/posts/:id` | the author, or the administrator and any platform moderator (403 `forbidden` for anyone else). A staff delete also writes a `post_deleted` line to `moderation_audit`. Hides the post, deletes its photo/video, poster, 320 px thumbnail, 1080 px preview and retained original objects from R2, removes dependent likes, saves, comments, notifications and moderation records, then permanently deletes the D1 post row. A key that another live post still uses is left in place. If R2 cleanup fails, the hidden tombstone remains and the same request can be retried. |
 | DELETE | `/api/me/posts` | Authenticated account only. Permanently deletes all of the caller's posts and associated R2 media; returns `{ success, deleted, permanent, media_deleted }`. Retries finish any earlier media cleanup that failed. |
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
@@ -1176,6 +1177,11 @@ comes back. The app deletes the device copy only after the Worker confirms it.
 | Delete | What is removed |
 | --- | --- |
 | `DELETE /api/posts/:id` | The photo or video, the poster, and every D1 row that points at the post |
+
+The author deletes their own post. The administrator (`ADMIN_EMAIL`) and every
+email in `platform_moderators` can delete any post through the same route; the
+Worker checks the Firebase identity, never a value sent by the app, and writes a
+`post_deleted` line to `moderation_audit` for that case.
 | `DELETE /api/stories/:id` | The story media and its views |
 | `POST /api/me/avatar` | The replaced avatar, once the new one is stored |
 | Account after 30 days | Every post, poster, story, message attachment, avatar and appeal file |

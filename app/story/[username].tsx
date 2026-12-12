@@ -632,7 +632,7 @@ export default function StoryViewerScreen() {
             <Text style={[styles.username, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>
               @{owner}
             </Text>
-            <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified)} size={13} />
+            <VerifiedInline username={owner} isVerified={Boolean(user?.isVerified || story.isVerified)} size={13} />
             <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
           </Pressable>
           <View style={styles.headerRight}>

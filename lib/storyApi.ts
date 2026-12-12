@@ -60,6 +60,7 @@ export type StoryFeedRow = {
   user_id: string;
   username: string;
   avatar_url: string | null;
+  is_verified?: number | boolean | null;
   media_type: string;
   media_url: string | null;
   thumbnail_url: string | null;

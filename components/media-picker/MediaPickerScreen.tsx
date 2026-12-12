@@ -71,6 +71,9 @@ import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
 
 type Props = { kind: PickerKind };
 
+/** Items per library page. Hidden photos continue on the next page. */
+const PAGE_SIZE = 120;
+
 /** Maps an expo-media-library asset to the type the picker uses. */
 function toAsset(asset: MediaLibrary.Asset): PickerAsset {
   return {
@@ -117,6 +120,11 @@ export function MediaPickerScreen({ kind }: Props) {
 
   /* ------------------------------- Local state ---------------------------- */
   const [rawAssets, setRawAssets] = useState<PickerAsset[]>([]);
+  // The library arrives a page at a time; the grid asks for the next page near
+  // its end, so an older photo is never missing from the picker.
+  const [endCursor, setEndCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [albumSheet, setAlbumSheet] = useState(false);
@@ -167,15 +175,19 @@ export function MediaPickerScreen({ kind }: Props) {
     }
 
     setLoading(true);
+    setHasMore(false);
+    setEndCursor(null);
     try {
       const page = await MediaLibrary.getAssetsAsync({
-        first: 100,
+        first: PAGE_SIZE,
         mediaType: ['photo', 'video'],
         sortBy: ['creationTime'],
         ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
       });
       const list = page.assets.map(toAsset);
       setRawAssets(list);
+      setEndCursor(page.endCursor ?? null);
+      setHasMore(Boolean(page.hasNextPage && page.endCursor));
       void loadAlbums(list[0]?.thumbnail ?? list[0]?.uri);
     } catch (cause) {
       // A full disk is a different problem from a denied permission.
@@ -189,6 +201,33 @@ export function MediaPickerScreen({ kind }: Props) {
       setLoading(false);
     }
   }, [selectedAlbumId, loadAlbums, kind, setAlbums]);
+
+  /** The next page of the same album; a scroll near the end calls this. */
+  const loadMore = useCallback(async () => {
+    if (Platform.OS === 'web' || !hasMore || !endCursor || loading || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await MediaLibrary.getAssetsAsync({
+        first: PAGE_SIZE,
+        after: endCursor,
+        mediaType: ['photo', 'video'],
+        sortBy: ['creationTime'],
+        ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
+      });
+      setRawAssets((previous) => {
+        const seen = new Set(previous.map((item) => item.id));
+        return [...previous, ...page.assets.map(toAsset).filter((item) => !seen.has(item.id))];
+      });
+      const next = page.endCursor ?? null;
+      setEndCursor(next);
+      // A page that repeats the cursor is the last one; stop asking.
+      setHasMore(Boolean(page.hasNextPage && next && next !== endCursor));
+    } catch {
+      setHasMore(false);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [endCursor, hasMore, loading, loadingMore, selectedAlbumId]);
 
   // Ask for access once, then load. A granted permission skips the prompt.
   useEffect(() => {
@@ -733,6 +772,8 @@ export function MediaPickerScreen({ kind }: Props) {
             tokens={tokens}
             maxSeconds={limit}
             emptyLabel={tab === 'video' ? 'No videos yet' : tab === 'photo' ? 'No photos yet' : 'No media yet'}
+            onEndReached={() => void loadMore()}
+            loadingMore={loadingMore}
             onSelect={onSelect}
             onTooLong={onTooLong}
             onEmptyAction={() => setTab('camera')}

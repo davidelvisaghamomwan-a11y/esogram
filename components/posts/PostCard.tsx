@@ -1,10 +1,9 @@
 import { findLocationByName } from '@/lib/mockLocations';
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Ionicons } from '@expo/vector-icons';
 import { deletePost as deletePostRemote } from '@/lib/api';
 import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
 import type { FeedPost } from '@/lib/feed';
@@ -15,12 +14,14 @@ import { useFeedStore, usePostComments } from '@/store/feedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useFeedPhotoStore } from '@/store/feedPhotoStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { useStaffStore } from '@/store/staffStore';
 import { useFeedViewStore } from '@/store/feedViewStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { generatePostLink } from '@/utils/deepLink';
 import { openPostEditor } from '@/lib/postEdit';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { PostActionBar } from './PostActionBar';
+import { PostAudioRow } from './PostAudioRow';
 import { PostCaption } from './PostCaption';
 import { PostCommentsPreview } from './PostCommentsPreview';
 import { PostHeader } from './PostHeader';
@@ -117,6 +118,14 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   }, [isVideo, post, rememberPhotoPosts, rememberPost]);
 
   const isOwn = canDelete ?? post.author.username === me;
+  // The Worker says whether this account is the administrator or a moderator.
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
+  const canModerate = staffAccess === true;
+
+  useEffect(() => {
+    if (!isOwn) void checkStaff();
+  }, [checkStaff, isOwn]);
   const following = (followingMap[me] ?? []).includes(post.author.username);
   const locationSlug =
     post.locationId ?? findLocationByName(post.location)?.id ?? slugify(post.location ?? '');
@@ -206,6 +215,32 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
     // row came from the Worker and not from the device store.
     archivePostEverywhere(post);
     showToast('Post moved to your archive');
+  };
+
+  /** Staff delete: no archive, no device copy. The post is gone for everyone. */
+  const moderatorDelete = () => {
+    setOptionsOpen(false);
+    Alert.alert(
+      'Delete this post?',
+      `@${post.author.username}\u2019s post will be removed for everyone.`,
+      [
+        { text: labels.cancel, style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deletePostRemote(post.id);
+            } catch {
+              showToast('Could not delete the post. Try again.');
+              return;
+            }
+            removePostEverywhere(post.id);
+            showToast('Post deleted by moderator');
+          },
+        },
+      ]
+    );
   };
 
   const confirmDelete = () => {
@@ -301,32 +336,9 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         today={labels.today}
       />
 
-      {/* Video audio: the track opens its page; Use audio starts a new reel. */}
-      {isVideo && post.audio ? (
-        <View style={[styles.audioRow, { borderTopColor: theme.border }]}>
-          <Pressable
-            onPress={() => router.push(`/reels/audio/${post.audio?.id}` as never)}
-            style={styles.audioMain}
-            accessibilityRole="link"
-            accessibilityLabel={`Open audio ${post.audio?.name}`}>
-            <Ionicons name="musical-notes-outline" size={18} color={theme.text} />
-            <View style={styles.audioText}>
-              <Text style={[styles.audioName, { color: theme.text }]} numberOfLines={1}>
-                {post.audio?.name}
-              </Text>
-              <Text style={[styles.audioArtist, { color: theme.textMuted }]} numberOfLines={1}>
-                {post.audio?.artist}
-              </Text>
-            </View>
-          </Pressable>
-          <Pressable
-            onPress={() => router.push(`/create/reel?audio=${post.audio?.id}` as never)}
-            style={[styles.useAudio, { borderColor: theme.border }]}
-            accessibilityRole="button"
-            accessibilityLabel="Use this audio in a reel">
-            <Text style={[styles.useAudioText, { color: theme.text }]}>Use audio</Text>
-          </Pressable>
-        </View>
+      {/* The soundtrack: a photo post gets a Play button, a video plays its own. */}
+      {post.audio ? (
+        <PostAudioRow audio={post.audio} active={isVisible} playable={!isVideo} />
       ) : null}
 
       <PostOptionsModal
@@ -348,8 +360,9 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
           // Edit starts at the caption, never at the photo picker.
           openPostEditor(post);
         }}
-        onDelete={confirmDelete}
+        onDelete={isOwn ? confirmDelete : moderatorDelete}
         onArchive={archive}
+        canModerate={canModerate}
         isFavorite={favoriteAccounts.includes(post.author.username)}
         onToggleFavorite={toggleFavorite}
       />
@@ -378,23 +391,4 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 4,
   },
-  audioRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  audioMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  audioText: { flex: 1 },
-  audioName: { fontSize: 13, fontWeight: '700' },
-  audioArtist: { fontSize: 11, marginTop: 1 },
-  useAudio: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  useAudioText: { fontSize: 12, fontWeight: '700' },
 });

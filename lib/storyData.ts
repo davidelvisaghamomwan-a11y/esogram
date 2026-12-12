@@ -87,6 +87,7 @@ export type Story = {
   /** The server enforced the viewer's access to this story. */
   visibilityVerified?: boolean;
   username: string;
+  isVerified?: boolean;
   kind: StoryKind;
   /** Photo URL, or the poster for a video. */
   image?: string;

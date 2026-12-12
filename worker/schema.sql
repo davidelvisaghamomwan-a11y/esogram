@@ -656,7 +656,8 @@ CREATE TABLE IF NOT EXISTS ads (
   placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')),
   status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')),
   start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'ADVERTISER', advertiser_label TEXT, media_key TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at);
 CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC);
