@@ -8,8 +8,12 @@ const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
 source = source.slice(0, start) + "async function currentUser(request, env) { return one(env, 'SELECT * FROM users WHERE id=?', request.headers.get('x-test-user')); }\n" + source.slice(end);
 source = 'const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
-source += '\nexport { SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications };';
+source += '\nexport { ROUTES, SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, followedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications };';
 const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+for (const method of ['GET', 'POST', 'DELETE']) {
+  const route = api.ROUTES.find(([verb, pattern]) => verb === method && pattern.test('/api/locations/loc/follow'));
+  assert.equal(route?.[2], api.followedPlace);
+}
 const db = new DatabaseSync(':memory:');
 for (const sql of api.SCHEMA) db.exec(sql);
 for (const statement of [
@@ -181,6 +185,22 @@ assert.equal((await get('savedPlace','target',{id:'loc'})).saved,true);
 assert.equal((await get('savedPlace','other',{id:'loc'})).saved,false);
 await call('savedPlace','target',{id:'loc'},undefined,'DELETE');
 assert.equal((await get('savedPlace','target',{id:'loc'})).saved,false);
+await call('followedPlace','target',{id:'loc'},{},'POST');
+await call('followedPlace','target',{id:'loc'},{},'POST');
+assert.equal((await get('followedPlace','target',{id:'loc'})).following,true);
+assert.equal((await get('followedPlace','other',{id:'loc'})).following,false);
+assert.equal((await get('savedPlace','target',{id:'loc'})).saved,false);
+await assert.rejects(() => call('followedPlace',null,{id:'loc'}), {status:401});
+await call('followedPlace','target',{id:'loc'},undefined,'DELETE');
+assert.equal((await get('followedPlace','target',{id:'loc'})).following,false);
+// The nearest place must be considered even beyond the first database batch.
+const insertPlace = db.prepare('INSERT INTO locations (id,name,lat,lng,created_at) VALUES (?,?,?,?,?)');
+for (let i=0;i<510;i++) insertPlace.run(`far-${String(i).padStart(4,'0')}`,`Far ${i}`,40,20,'2026-01-01');
+insertPlace.run('zz-nearest','Nearest',6.40001,3.40001,'2026-01-01');
+const nearby = await (await api.nearbyLocations(new Request('https://local.test/api/locations/nearby?lat=6.4&lng=3.4',{headers:{'x-test-user':'target'}}),env)).json();
+assert.equal(nearby.length,20);
+assert.equal(nearby[0].id,'loc');
+assert.equal(nearby[1].id,'zz-nearest');
 db.exec("UPDATE users SET is_private=1 WHERE id='owner'; DELETE FROM follows WHERE follower_id='target' AND following_id='owner'");
 assert.equal((await get('getLocation','target',{id:'loc'})).postsCount,0);
 assert.equal((await get('locationPosts','target',{id:'loc'})).length,0);

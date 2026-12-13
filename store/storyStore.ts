@@ -542,9 +542,10 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   /** Seen after one second in the viewer: it fills the ring and adds a viewer. */
   markSeen: (id) => {
     const remoteId = get().storyById(id)?.remoteId;
-    if (get().seen[id]) return;
-    set((state) => ({ seen: { ...state.seen, [id]: true } }));
-    persist(get());
+    if (!get().seen[id]) {
+      set((state) => ({ seen: { ...state.seen, [id]: true } }));
+      persist(get());
+    }
     if (remoteId) void markStorySeen(remoteId).catch(() => {});
   },
 

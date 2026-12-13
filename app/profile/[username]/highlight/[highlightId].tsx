@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
@@ -13,10 +14,11 @@ import { filterStyle, scaleParams } from '@/lib/filters';
 import { fetchHighlight, fetchStoryArchive } from '@/lib/highlightApi';
 import { STORY } from '@/lib/storyTheme';
 import { useProfileStore } from '@/store/profileStore';
-import { storyFromRow } from '@/store/storyStore';
-import type { StoryFeedRow } from '@/lib/storyApi';
+import { storyFromRow, useStoryStore } from '@/store/storyStore';
+import { reshareArchivedStory, type StoryFeedRow } from '@/lib/storyApi';
+import { useNotificationStore } from '@/store/notificationStore';
 import { generateHighlightLink } from '@/utils/deepLink';
-import { go, goBack } from '@/utils/navigation';
+import { go, goBack, goReplace } from '@/utils/navigation';
 
 export default function HighlightViewerScreen() {
   const { username, highlightId, storyId } = useLocalSearchParams<{ username: string; highlightId: string; storyId?: string }>();
@@ -56,6 +58,9 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
+  const [sharing, setSharing] = useState(false);
+  const focused = useIsFocused();
+  const touchX = useRef<number | null>(null);
   const story = storyFromRow(stories[index]);
   const duration = story.durationMs || 5000;
   const next = useCallback(() => {
@@ -63,7 +68,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
     else { setIndex(index + 1); setProgress(0); }
   }, [close, index, stories.length]);
   useEffect(() => {
-    if (paused) return;
+    if (paused || !focused || sharing) return;
     let last = Date.now();
     const timer = setInterval(() => {
       const time = Date.now();
@@ -72,7 +77,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
       setProgress((current) => Math.min(1, current + elapsed / duration));
     }, 50);
     return () => clearInterval(timer);
-  }, [duration, index, paused]);
+  }, [duration, index, paused, focused, sharing]);
   useEffect(() => { if (progress >= 1) next(); }, [next, progress]);
   const filter = findBuiltIn(typeof story.filter === 'string' ? story.filter : null);
   const params = filter ? scaleParams(filter.params, story.filterIntensity ?? 1) : null;
@@ -80,7 +85,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
     <SafeAreaView style={styles.screen}>
       <View style={styles.canvas} onLayout={({ nativeEvent }) => setFrame(nativeEvent.layout)}>
         <View style={[StyleSheet.absoluteFill, params && filterStyle(params)]}>
-          <StoryMedia key={story.id} story={story} paused={paused} muted={muted} />
+          <StoryMedia key={story.id} story={story} paused={paused || !focused || sharing} muted={muted} />
         </View>
         {params && <FilterOverlay params={params} />}
         <View style={StyleSheet.absoluteFill} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
@@ -97,7 +102,14 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
               backgroundColor: layer.background ? STORY.scrim : 'transparent' }}>{layer.text}</Text>)}
           {story.stickers.map((sticker) => <StoryStickerView key={sticker.id} storyId={story.id} sticker={sticker} />)}
         </View>
-        <View style={[StyleSheet.absoluteFill, styles.row]}>
+        <View style={[StyleSheet.absoluteFill, styles.row]} onTouchStart={(event) => { touchX.current = event.nativeEvent.pageX; }}
+          onTouchEnd={(event) => {
+            if (touchX.current == null) return;
+            const delta = event.nativeEvent.pageX - touchX.current;
+            touchX.current = null;
+            if (delta < -60) next();
+            else if (delta > 60 && index > 0) { setIndex(index - 1); setProgress(0); }
+          }}>
           <Pressable style={{ flex: 1 }} onPress={() => { if (index) { setIndex(index - 1); setProgress(0); } }}
             onLongPress={() => setPaused(true)} onPressOut={() => setPaused(false)} accessibilityRole="button" accessibilityLabel="Previous story" />
           <Pressable style={{ flex: 2 }} onPress={next} onLongPress={() => setPaused(true)} onPressOut={() => setPaused(false)}
@@ -124,6 +136,14 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
             setPaused(true);
             void Share.share({ message: generateHighlightLink(username, highlightId) }).catch(() => {});
           }} accessibilityRole="button"><Text style={styles.label}>Share</Text></Pressable>}
+          {owner && archive && <Pressable style={styles.button} disabled={sharing} onPress={() => {
+            setSharing(true);
+            void reshareArchivedStory(story.id).then(() => {
+              void useStoryStore.getState().syncFromServer();
+              useNotificationStore.getState().flash('Re-shared');
+              goReplace('/home');
+            }).catch(() => { useNotificationStore.getState().flash('Could not re-share story. Try again.'); setSharing(false); });
+          }} accessibilityRole="button"><Text style={styles.label}>{sharing ? 'Sharing…' : 'Re-share to Story'}</Text></Pressable>}
           {owner && <Pressable style={styles.button} onPress={() => go(archive
             ? `/profile/${username}/highlight/create?storyId=${encodeURIComponent(story.id)}`
             : `/profile/${username}/highlight/edit/${highlightId}`)} accessibilityRole="button">

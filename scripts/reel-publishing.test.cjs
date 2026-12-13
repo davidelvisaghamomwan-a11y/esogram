@@ -27,7 +27,7 @@ const mocks = {
   },
 };
 const { publishVideoReel } = transpile('lib/media/publishReel.ts', mocks);
-const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1280 }, cover: 'chosen-cover', caption: 'Hello #world', taggedUsers: [{ username: 'target', x: 0.5, y: 0.5 }], music: { id: 'track', title: 'Song', artist: 'Artist' }, signal: new AbortController().signal, onProgress: () => {}, onPublish: () => calls.push(['publishing']) };
+const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1280 }, cover: 'chosen-cover', caption: 'Hello #world', locationId: 'place-123', taggedUsers: [{ username: 'target', x: 0.5, y: 0.5 }], music: { id: 'track', title: 'Song', artist: 'Artist' }, signal: new AbortController().signal, onProgress: () => {}, onPublish: () => calls.push(['publishing']) };
 (async () => {
   const response = await publishVideoReel(base);
   assert.equal(response.row.id, 'server-id');
@@ -36,6 +36,7 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
   assert.equal(payload.mediaType, 'video');
   assert.equal(payload.imageKey, 'post/user/video.mp4');
   assert.equal(payload.posterKey, 'post/user/reel-cover.jpg');
+  assert.equal(payload.locationId, 'place-123');
   assert.deepEqual(payload.tags, ['world']);
   assert.deepEqual(payload.taggedUsers, base.taggedUsers);
   assert.equal(payload.audio.id, 'track');

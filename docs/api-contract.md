@@ -303,8 +303,15 @@ Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/threads` | thread list with last message + members |
-| GET | `/api/threads/:id/messages?cursor=` | message page |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:080c5351026a63582833404d34c34393a60a39225fd1b0b503f451ed47ea70fc -->
+
+| GET | `/api/threads/:id/messages` | Latest 200 messages, oldest first. A story reply includes its caption and thumbnail only while the requester may view that story; `seen` is returned for the sender when a recipient has read receipts enabled. |
+| POST | `/api/threads/:id/read` | Body `{ messageIds: string[] }`; records up to 200 received messages in this thread, subject to the reader's `readReceipts` setting. |
 | POST | `/api/threads/:id/messages` | body `{ body, media_key? }` |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | POST | `/api/threads/:id/poll` | body `{ question, options, duration, allowMultiple }`; returns the poll |
 | POST | `/api/poll/:id/vote` | body `{ optionId }`; one vote each unless multiple is allowed |
 | POST | `/api/poll/:id/close` | creator only; returns the closed poll with the winner |
@@ -1114,18 +1121,39 @@ with `story/<user id>/`.
 | POST | `/api/stories/:id/question` | `{ text }` | `{ ok: true }` |
 | POST | `/api/stories/:id/slider` | `{ value: 0-100 }` | `{ ok: true }` |
 | POST | `/api/stories/:id/sticker` | — | `{ ok: true }` |
-| POST | `/api/highlights` | `{ title, storyIds }` | `{ id, story_ids }`, `201` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:45ceb6e345ce0528c2c1e6b16f026a1eaa067345e04c9f31446e4abb940a1183 -->
+
+| POST | `/api/highlights` | `{ title, storyIds, coverStoryId? }` | `{ id, story_ids }`, `201`; cover must be one of the selected stories |
+| POST | `/api/stories/:id/archive-reshare` | — | Owner only: copy an expired saved story into a new 24-hour story, preserving its audience. Stories originally shared by another user cannot be re-shared from archive. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:401e77f8249899e4fe0b185911b88588ce89decea49ff16ac4b578a8a59bff31 -->
 
 | GET | `/api/highlights/:username` | — | `{ highlights: [...] }` with audience-filtered story IDs and cover |
 | GET | `/api/highlights/:username/:id` | — | `{ id, title, stories: StoryFeedRow[] }` with the playable stories this viewer can see |
-| PATCH | `/api/highlights/:id` | `{ title }` | Renames the owner's highlight |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e8c8a8b73eecca9171e6cf33559c288a9ddf9ef359e251fdb3724646bd99061d -->
+
+| PATCH | `/api/highlights/:id` | `{ title?, storyIds?, coverStoryId? }` | Owner only; updates name, stories and cover. Selected stories must belong to the owner and be active or saved in the archive. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | DELETE | `/api/highlights/:id` | — | Removes the highlight while retaining archived stories |
 | GET | `/api/me/story-archive` | Optional `include_active=1` query | Owner only: expired saved stories, plus active stories for the Highlight picker when requested |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b75164a9ce2baecc7e1a0d53f27a1ba3e5884152d1d822473062dbff5bb4053c -->
+
 Story publishing accepts `save_to_archive` (default true, including existing rows whose historical preference was not stored). Expired highlights still follow the original story's moderation, account privacy, blocks and audience. Removing the last highlight stops other viewers from reading expired media; the archive remains private.
+
+`GET /api/archive?userId=<id>` is an owner-only alias; a different user ID returns 403. A five-minute Worker cron indexes up to 500 expired, eligible stories per run in `story_archive`. The canonical `stories` rows remain in place for existing highlight and protected-media references; archive reads also work before the cron runs. Deleting a story or account removes its archive index.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -1461,7 +1489,14 @@ Table: `calls`. Only the account that made the call can change it (`403 not_owne
 | GET | `/api/locations/nearby?lat=&lng=` | nearest 20 with `distanceKm`; invalid coordinates return 400 |
 | GET | `/api/locations/:id` | one place with visible post count and coordinates availability |
 | GET | `/api/locations/:id/posts?sort=top\|recent` | visible posts ordered by likes or recency |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:34e76ace688c8d94c8c3bccf9021f3a3b15f5e4b1bc85946c1bc6dd53416ffab -->
+
 | GET, POST, DELETE | `/api/locations/:id/saved` | read, add, or remove the current account's bookmark |
+| GET, POST, DELETE | `/api/locations/:id/follow` | read, follow, or unfollow for the current account |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | POST | `/api/locations` | create a custom place |
 | POST | `/api/posts/:id/location` | body `{ location_id }`; owner only |
 

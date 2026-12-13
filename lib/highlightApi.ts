@@ -26,14 +26,14 @@ export async function fetchStoryArchive(includeActive = false) {
   )).stories;
 }
 
-export function createHighlight(title: string, storyIds: string[]) {
+export function createHighlight(title: string, storyIds: string[], coverStoryId?: string) {
   return apiRequest<{ id: string }>('/api/highlights', {
-    method: 'POST', body: JSON.stringify({ title, storyIds }),
+    method: 'POST', body: JSON.stringify({ title, storyIds, coverStoryId }),
   });
 }
 
-export function renameHighlight(id: string, title: string) {
-  return apiRequest(path(id), { method: 'PATCH', body: JSON.stringify({ title }) });
+export function updateHighlight(id: string, title: string, storyIds: string[], coverStoryId?: string) {
+  return apiRequest(path(id), { method: 'PATCH', body: JSON.stringify({ title, storyIds, coverStoryId }) });
 }
 
 export function deleteHighlight(id: string) {

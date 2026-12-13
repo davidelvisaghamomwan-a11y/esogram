@@ -122,6 +122,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, shared_story_id TEXT, allow_reshare INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS story_archive (story_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, archived_at TEXT NOT NULL, is_archived INTEGER NOT NULL DEFAULT 1)`,
+  `CREATE INDEX IF NOT EXISTS idx_story_archive_owner ON story_archive (user_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS story_mentions (story_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (story_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS story_views (story_id TEXT NOT NULL, viewer_id TEXT NOT NULL, seen_at TEXT NOT NULL, PRIMARY KEY (story_id, viewer_id))`,
   `CREATE TABLE IF NOT EXISTS story_reactions (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL)`,
@@ -134,6 +136,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS message_reads (message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at TEXT NOT NULL, PRIMARY KEY (message_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS push_tokens (user_id TEXT NOT NULL, token TEXT NOT NULL, platform TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, token))`,
   `CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, key))`,
   `CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, device_name TEXT NOT NULL, platform TEXT NOT NULL, client TEXT NOT NULL, system TEXT NOT NULL, ip TEXT, city TEXT, region TEXT, country TEXT, created_at TEXT NOT NULL, last_active_at TEXT NOT NULL, revoked_at TEXT)`,
@@ -3067,6 +3070,39 @@ async function reshareStory(request, env, params) {
   return json({ id },201);
 }
 
+// Archive shares are new, independent stories. Copy the media so deleting
+// either story does not break the other; retain the original audience.
+async function reshareArchivedStory(request, env, params) {
+  const user = await requireUser(request, env);
+  const original = await one(env, `SELECT * FROM stories WHERE id=? AND user_id=? AND expires_at<=?
+    AND save_to_archive=1 AND COALESCE(moderation_status,'approved')='approved'`, params.id, user.id, now());
+  if (!original) throw new HttpError(404, 'not_found', 'Archived story is unavailable');
+  if (original.shared_story_id) throw new HttpError(403, 'reshare_unavailable', 'A story shared from another person cannot be re-shared from the archive');
+  const copied = [];
+  const copy = async (key) => {
+    if (!key) return '';
+    if (!key.startsWith(`story/${user.id}/`)) throw new HttpError(400, 'invalid_media', 'Story media is unavailable');
+    const object = await env.FILES.get(key);
+    if (!object) throw new HttpError(404, 'not_found', 'Story media is unavailable');
+    const suffix = key.split('.').pop()?.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
+    const destination = `story/${user.id}/${crypto.randomUUID()}.${suffix}`;
+    await env.FILES.put(destination, object.body, { httpMetadata: object.httpMetadata });
+    copied.push(destination);
+    return destination;
+  };
+  const id = crypto.randomUUID(), createdAt = now();
+  try {
+    const mediaKey = await copy(original.media_key);
+    const posterKey = await copy(original.poster_key);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0);
+  } catch (error) {
+    await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
+    throw error;
+  }
+  return json({ id }, 201);
+}
+
 async function createStory(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -3211,6 +3247,7 @@ async function deleteStory(request, env, params) {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM notifications WHERE type='story_mention' AND story_id=?").bind(params.id),
     env.DB.prepare('DELETE FROM story_mentions WHERE story_id=?').bind(params.id),
+    env.DB.prepare('DELETE FROM story_archive WHERE story_id=? AND user_id=?').bind(params.id, user.id),
     env.DB.prepare('DELETE FROM stories WHERE id=?').bind(params.id),
   ]);
   await run(env, 'DELETE FROM story_views WHERE story_id = ?', params.id).catch(() => {});
@@ -3320,26 +3357,25 @@ async function storyReply(request, env, params) {
     env,
     `SELECT t.id FROM threads t
        JOIN thread_members a ON a.thread_id = t.id AND a.user_id = ?
-       JOIN thread_members b ON b.thread_id = t.id AND b.user_id = ? LIMIT 1`,
+       JOIN thread_members b ON b.thread_id = t.id AND b.user_id = ?
+      WHERE (SELECT COUNT(*) FROM thread_members m WHERE m.thread_id=t.id)=2 LIMIT 1`,
     user.id,
     story.user_id
   );
+  const createdAt = now();
+  const statements = [];
   if (!thread) {
-    const threadId = crypto.randomUUID();
-    await run(env, 'INSERT INTO threads (id, created_at) VALUES (?,?)', threadId, now());
-    await run(env, 'INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)', threadId, user.id);
-    await run(env, 'INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)', threadId, story.user_id);
-    thread = { id: threadId };
+    thread = { id: crypto.randomUUID() };
+    statements.push(env.DB.prepare('INSERT INTO threads (id, created_at) VALUES (?,?)').bind(thread.id, createdAt));
+    statements.push(env.DB.prepare('INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)').bind(thread.id, user.id));
+    statements.push(env.DB.prepare('INSERT INTO thread_members (thread_id, user_id) VALUES (?,?)').bind(thread.id, story.user_id));
+    if (!(await one(env, 'SELECT 1 AS hit FROM follows WHERE follower_id=? AND following_id=?', story.user_id, user.id))) {
+      statements.push(env.DB.prepare('INSERT OR IGNORE INTO message_requests (id,thread_id,from_id,to_id,text,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(crypto.randomUUID(), thread.id, user.id, story.user_id, text, 'pending', createdAt));
+    }
   }
-  await run(
-    env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, created_at) VALUES (?,?,?,?,?)',
-    crypto.randomUUID(),
-    thread.id,
-    user.id,
-    text,
-    now()
-  );
+  statements.push(env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, kind, story_id, created_at) VALUES (?,?,?,?,?,?,?)')
+    .bind(crypto.randomUUID(), thread.id, user.id, text, 'story_reply', params.id, createdAt));
+  await env.DB.batch(statements);
   return json({ ok: true, thread_id: thread.id });
 }
 
@@ -3421,6 +3457,24 @@ async function listStoryArchive(request, env) {
   return json({ stories: rows.map((row) => mapStoryRow(request, { ...row, username: user.username }, user.id)) });
 }
 
+async function listRequestedStoryArchive(request, env) {
+  const user = await requireUser(request, env);
+  const requested = new URL(request.url).searchParams.get('userId');
+  if (requested && requested !== user.id) throw new HttpError(403, 'forbidden', 'Only the owner can see this archive');
+  return listStoryArchive(request, env);
+}
+
+// Keep canonical rows for existing highlight and protected-media references.
+// This private index records expiry without copying R2 media or widening access.
+async function archiveExpiredStories(env) {
+  const timestamp = now();
+  return run(env, `INSERT OR IGNORE INTO story_archive (story_id,user_id,media_key,created_at,archived_at,is_archived)
+    SELECT s.id,s.user_id,s.media_key,s.created_at,?,1 FROM stories s
+    WHERE s.expires_at<=? AND s.save_to_archive=1 AND COALESCE(s.moderation_status,'approved')='approved'
+      AND NOT EXISTS (SELECT 1 FROM story_archive a WHERE a.story_id=s.id)
+    ORDER BY s.expires_at LIMIT 500`, timestamp, timestamp);
+}
+
 async function createHighlight(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -3434,7 +3488,9 @@ async function createHighlight(request, env) {
     WHERE user_id = ? AND id IN (${placeholders}) AND (expires_at > ? OR save_to_archive = 1)
       AND COALESCE(moderation_status, 'approved') = 'approved'`, user.id, ...storyIds, now());
   if (owned.length !== storyIds.length) throw new HttpError(400, 'invalid_stories', 'Select your own available stories');
-  const coverKey = body.coverKey ?? null;
+  const coverStory = body.coverStoryId == null ? null : owned.find((story) => story.id === body.coverStoryId);
+  if (body.coverStoryId != null && !coverStory) throw new HttpError(400, 'invalid_cover', 'Choose a cover from the selected stories');
+  const coverKey = coverStory ? (coverStory.poster_key || (coverStory.media_type === 'IMAGE' ? coverStory.media_key : null)) : body.coverKey ?? null;
   if (coverKey !== null && !owned.some((story) => story.poster_key === coverKey || story.media_key === coverKey)) {
     throw new HttpError(400, 'invalid_cover', 'Choose a cover from the selected stories');
   }
@@ -3493,10 +3549,34 @@ async function getHighlight(request, env, params) {
 async function updateHighlight(request, env, params) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const title = String(body.title ?? '').trim().slice(0, 60);
+  const existing = await one(env, 'SELECT * FROM story_highlights WHERE id = ? AND user_id = ?', params.id, user.id);
+  if (!existing) throw new HttpError(404, 'not_found', 'No such highlight');
+  const title = String(body.title ?? existing.title).trim().slice(0, 60);
   if (!title) throw new HttpError(400, 'missing_title', 'Give the highlight a name');
-  const result = await run(env, 'UPDATE story_highlights SET title = ? WHERE id = ? AND user_id = ?', title, params.id, user.id);
-  if (!result.meta.changes) throw new HttpError(404, 'not_found', 'No such highlight');
+  if (body.storyIds === undefined && body.coverStoryId === undefined) {
+    await run(env, 'UPDATE story_highlights SET title = ? WHERE id = ? AND user_id = ?', title, params.id, user.id);
+    return json({ id: params.id, title });
+  }
+  const ids = body.storyIds ?? (await all(env, 'SELECT story_id FROM story_highlight_items WHERE highlight_id = ?', params.id)).map((row) => row.story_id);
+  const storyIds = Array.isArray(ids) ? [...new Set(ids.map(String))] : [];
+  if (!storyIds.length || storyIds.length > 50) throw new HttpError(400, 'invalid_stories', 'Pick 1 to 50 stories');
+  const placeholders = storyIds.map(() => '?').join(',');
+  const owned = await all(env, `SELECT id, media_key, poster_key, media_type FROM stories WHERE user_id = ?
+    AND id IN (${placeholders}) AND (expires_at > ? OR save_to_archive = 1)
+    AND COALESCE(moderation_status, 'approved') = 'approved'`, user.id, ...storyIds, now());
+  if (owned.length !== storyIds.length) throw new HttpError(400, 'invalid_stories', 'Select your own available stories');
+  const coverStory = body.coverStoryId == null ? null : owned.find((story) => story.id === body.coverStoryId);
+  if (body.coverStoryId != null && !coverStory) throw new HttpError(400, 'invalid_cover', 'Choose a cover from the selected stories');
+  const coverKey = coverStory ? (coverStory.poster_key || (coverStory.media_type === 'IMAGE' ? coverStory.media_key : null)) :
+    owned.some((story) => story.poster_key === existing.cover_key || story.media_key === existing.cover_key) ? existing.cover_key : null;
+  const createdAt = now();
+  await env.DB.batch([
+    env.DB.prepare('UPDATE story_highlights SET title = ?, cover_key = ? WHERE id = ? AND user_id = ?').bind(title, coverKey, params.id, user.id),
+    env.DB.prepare('DELETE FROM story_highlight_items WHERE highlight_id = ?').bind(params.id),
+    ...storyIds.map((id) => env.DB.prepare('INSERT INTO story_highlight_items (highlight_id, story_id, created_at) VALUES (?,?,?)').bind(params.id, id, createdAt)),
+    env.DB.prepare(`UPDATE stories SET highlight_id = (SELECT hi.highlight_id FROM story_highlight_items hi JOIN story_highlights h ON h.id = hi.highlight_id WHERE hi.story_id = stories.id AND h.user_id = stories.user_id LIMIT 1) WHERE user_id = ?`).bind(user.id),
+    env.DB.prepare('UPDATE stories SET is_highlighted = CASE WHEN highlight_id IS NULL THEN 0 ELSE 1 END WHERE user_id = ?').bind(user.id),
+  ]);
   return json({ id: params.id, title });
 }
 
@@ -3651,18 +3731,20 @@ async function threadMessages(request, env, params) {
   await ensureThreadMember(env, params.id, user.id);
   const rows = await all(
     env,
-    `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at, m.kind, m.duration_ms, m.story_id
-       FROM messages m JOIN users u ON u.id = m.sender_id
-      WHERE m.thread_id = ? ORDER BY m.created_at ASC LIMIT 200`,
+    `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at, m.kind, m.duration_ms, m.story_id,
+       EXISTS(SELECT 1 FROM message_reads mr LEFT JOIN user_settings pref ON pref.user_id=mr.user_id AND pref.key='readReceipts'
+         WHERE mr.message_id=m.id AND mr.user_id!=m.sender_id AND COALESCE(pref.value,'true')='true') AS seen
+       FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, id DESC LIMIT 200) m
+       JOIN users u ON u.id = m.sender_id ORDER BY m.created_at ASC, m.id ASC`,
     params.id
   );
   return json(
     await Promise.all(rows.map(async (row) => {
       let story = null;
-      if (row.kind === 'story_mention' && row.story_id) {
+      if (['story_mention', 'story_reply'].includes(row.kind) && row.story_id) {
         try {
           await assertCanViewStory(env, row.story_id, user);
-          story = await one(env, 'SELECT id,media_key,poster_key,media_type FROM stories WHERE id=?', row.story_id);
+          story = await one(env, 'SELECT id,media_key,poster_key,media_type,caption FROM stories WHERE id=?', row.story_id);
         } catch { /* The source story expired or its audience changed. */ }
       }
       return {
@@ -3675,11 +3757,27 @@ async function threadMessages(request, env, params) {
       kind: row.kind ?? 'text',
       story_id: story?.id ?? null,
       story_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : null),
+      story_caption: story?.caption ?? null,
       duration_ms: Number(row.duration_ms ?? 0),
       is_mine: row.sender_id === user.id,
+      seen: row.sender_id === user.id && Boolean(row.seen),
       };
     }))
   );
+}
+
+async function markThreadRead(request, env, params) {
+  const user = await requireUser(request, env);
+  await ensureThreadMember(env, params.id, user.id);
+  const body = await request.json().catch(() => ({}));
+  const ids = Array.isArray(body.messageIds) ? [...new Set(body.messageIds.filter((id) => typeof id === 'string'))].slice(0, 200) : [];
+  if (!ids.length) return json({ ok: true });
+  const setting = await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='readReceipts'", user.id);
+  if (setting && setting.value !== 'true') return json({ ok: true });
+  const placeholders = ids.map(() => '?').join(',');
+  await run(env, `INSERT OR IGNORE INTO message_reads (message_id,user_id,read_at)
+    SELECT id,?,? FROM messages WHERE thread_id=? AND sender_id!=? AND id IN (${placeholders})`, user.id, now(), params.id, user.id, ...ids);
+  return json({ ok: true });
 }
 
 async function sendMessage(request, env, params) {
@@ -4897,10 +4995,12 @@ async function purgeAccount(env, userId) {
     ['DELETE FROM story_views WHERE viewer_id = ?', userId],
     ['DELETE FROM story_highlight_items WHERE highlight_id IN (SELECT id FROM story_highlights WHERE user_id = ?)', userId],
     ['DELETE FROM story_highlights WHERE user_id = ?', userId],
+    ['DELETE FROM story_archive WHERE user_id = ?', userId],
     ['DELETE FROM stories WHERE user_id = ?', userId],
     ['DELETE FROM posts WHERE user_id = ?', userId],
     ['DELETE FROM follows WHERE follower_id = ? OR following_id = ?', userId, userId],
     ['DELETE FROM notifications WHERE user_id = ? OR actor_id = ?', userId, userId],
+    ['DELETE FROM message_reads WHERE user_id = ? OR message_id IN (SELECT id FROM messages WHERE sender_id = ?)', userId, userId],
     ['DELETE FROM messages WHERE sender_id = ?', userId],
     ['DELETE FROM thread_members WHERE user_id = ?', userId],
     ['DELETE FROM push_tokens WHERE user_id = ?', userId],
@@ -9055,13 +9155,22 @@ async function nearbyLocations(request, env) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180) {
     throw new HttpError(400, 'invalid_point', 'Send lat and lng as numbers');
   }
-  const rows = await all(env, `${LOCATION_SELECT} WHERE l.lat IS NOT NULL AND l.lng IS NOT NULL LIMIT 200`, ...locationParams(user));
-  const sorted = rows
-    .map((row) => ({ row, km: distanceKm(lat, lng, Number(row.lat), Number(row.lng)) }))
-    .sort((a, b) => a.km - b.km)
-    .slice(0, 20)
-    .map((item) => ({ ...locationPayload(request, item.row), distanceKm: Number(item.km.toFixed(2)) }));
-  return json(sorted);
+  // Scan coordinates in key order so rows beyond the first database page can
+  // still be among the nearest. Keep only twenty candidates in memory.
+  let lastId = '';
+  let nearest = [];
+  for (;;) {
+    const page = await all(env, 'SELECT id,lat,lng FROM locations WHERE lat IS NOT NULL AND lng IS NOT NULL AND id > ? ORDER BY id LIMIT 500', lastId);
+    if (!page.length) break;
+    nearest = nearest.concat(page.map((row) => ({ id:row.id, km:distanceKm(lat, lng, Number(row.lat), Number(row.lng)) })))
+      .sort((a, b) => a.km - b.km || a.id.localeCompare(b.id)).slice(0, 20);
+    lastId = page[page.length - 1].id;
+    if (page.length < 500) break;
+  }
+  if (!nearest.length) return json([]);
+  const rows = await all(env, `${LOCATION_SELECT} WHERE l.id IN (${nearest.map(() => '?').join(',')})`, ...locationParams(user), ...nearest.map((item) => item.id));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return json(nearest.filter((item) => byId.has(item.id)).map((item) => ({ ...locationPayload(request, byId.get(item.id)), distanceKm:Number(item.km.toFixed(2)) })));
 }
 
 async function getLocation(request, env, params) {
@@ -9087,20 +9196,23 @@ async function locationPosts(request, env, params) {
   return json(await mapPosts(request, env, rows, viewer?.id ?? null));
 }
 
-async function savedPlace(request, env, params) {
+async function placePreference(request, env, params, key, field) {
   const user = await requireUser(request, env);
   if (!(await one(env, 'SELECT id FROM locations WHERE id=?', params.id))) throw new HttpError(404, 'not_found', 'No such place');
   if (request.method === 'GET') {
-    const row = await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='savedPlaces'", user.id);
-    return json({ saved:parseStoryList(row?.value).includes(params.id) });
+    const row = await one(env, 'SELECT value FROM user_settings WHERE user_id=? AND key=?', user.id, key);
+    return json({ [field]:parseStoryList(row?.value).includes(params.id) });
   }
   const add = request.method === 'POST';
-  await run(env, `INSERT INTO user_settings (user_id,key,value,updated_at) VALUES (?,'savedPlaces',CASE WHEN ? THEN json_array(?) ELSE '[]' END,?)
+  await run(env, `INSERT INTO user_settings (user_id,key,value,updated_at) VALUES (?,?,CASE WHEN ? THEN json_array(?) ELSE '[]' END,?)
     ON CONFLICT(user_id,key) DO UPDATE SET value=(SELECT json_group_array(value) FROM (
       SELECT value FROM json_each(CASE WHEN json_valid(user_settings.value) THEN user_settings.value ELSE '[]' END) WHERE value != ?
-      UNION SELECT ? WHERE ?)),updated_at=excluded.updated_at`, user.id,add ? 1 : 0,params.id,now(),params.id,params.id,add ? 1 : 0);
-  return json({ saved:add });
+      UNION SELECT ? WHERE ?)),updated_at=excluded.updated_at`, user.id,key,add ? 1 : 0,params.id,now(),params.id,params.id,add ? 1 : 0);
+  return json({ [field]:add });
 }
+
+async function savedPlace(request, env, params) { return placePreference(request, env, params, 'savedPlaces', 'saved'); }
+async function followedPlace(request, env, params) { return placePreference(request, env, params, 'followedPlaces', 'following'); }
 
 async function createLocation(request, env) {
   const user = await requireUser(request, env);
@@ -9845,6 +9957,7 @@ async function deleteVoiceMessage(request, env, params) {
   if (!row) throw new HttpError(404, 'not_found', 'No such voice note');
   if (row.sender_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the sender can delete a voice note');
   await run(env, 'UPDATE voice_messages SET deleted_at = ? WHERE id = ?', now(), row.id);
+  await run(env, 'DELETE FROM message_reads WHERE message_id = ?', row.id);
   await run(env, 'DELETE FROM messages WHERE id = ?', row.id);
   return json({ deleted: true });
 }
@@ -10110,6 +10223,7 @@ const ROUTES = [
   ['GET', /^\/api\/stories\/mention-eligibility\/(?<username>[^/]+)$/, checkStoryMention],
   ['GET', /^\/api\/stories\/id\/(?<id>[^/]+)$/, storyById],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/reshare$/, reshareStory],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/archive-reshare$/, reshareArchivedStory],
   ['POST', /^\/api\/stories\/privacy\/(?<list>close-friends|hidden)\/(?<username>[^/]+)$/, (r, e, p) => setStoryAudienceMember(r, e, p, true)],
   ['DELETE', /^\/api\/stories\/privacy\/(?<list>close-friends|hidden)\/(?<username>[^/]+)$/, (r, e, p) => setStoryAudienceMember(r, e, p, false)],
   ['GET', /^\/api\/stories$/, listStories],
@@ -10129,6 +10243,7 @@ const ROUTES = [
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/slider$/, storySlider],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/sticker$/, (r, e) => json({ ok: true })],
   ['GET', /^\/api\/me\/story-archive$/, listStoryArchive],
+  ['GET', /^\/api\/archive$/, listRequestedStoryArchive],
   ['POST', /^\/api\/highlights$/, createHighlight],
   ['GET', /^\/api\/highlights\/(?<userId>[^/]+)$/, listHighlights],
   ['GET', /^\/api\/highlights\/(?<userId>[^/]+)\/(?<id>[^/]+)$/, getHighlight],
@@ -10152,6 +10267,7 @@ const ROUTES = [
   ['GET', /^\/api\/threads$/, listThreads],
   ['POST', /^\/api\/threads$/, createThread],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, threadMessages],
+  ['POST', /^\/api\/threads\/(?<id>[^/]+)\/read$/, markThreadRead],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, sendMessage],
   ['GET', /^\/api\/threads\/organized$/, organizedThreads],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/prefs$/, getThreadPrefs],
@@ -10188,6 +10304,9 @@ const ROUTES = [
   ['GET', /^\/api\/locations\/(?<id>[^/]+)\/saved$/, savedPlace],
   ['POST', /^\/api\/locations\/(?<id>[^/]+)\/saved$/, savedPlace],
   ['DELETE', /^\/api\/locations\/(?<id>[^/]+)\/saved$/, savedPlace],
+  ['GET', /^\/api\/locations\/(?<id>[^/]+)\/follow$/, followedPlace],
+  ['POST', /^\/api\/locations\/(?<id>[^/]+)\/follow$/, followedPlace],
+  ['DELETE', /^\/api\/locations\/(?<id>[^/]+)\/follow$/, followedPlace],
   ['GET', /^\/api\/locations\/(?<id>[^/]+)\/posts$/, locationPosts],
   ['GET', /^\/api\/locations\/(?<id>[^/]+)$/, getLocation],
   ['POST', /^\/api\/locations$/, createLocation],
@@ -10216,6 +10335,10 @@ const ROUTES = [
 ];
 
 export default {
+  async scheduled(_event, env) {
+    await ensureSchema(env);
+    await archiveExpiredStories(env);
+  },
   async fetch(request, env, ctx) {
     // Push delivery uses this to finish after the response is sent.
     requestContexts.set(request, ctx);

@@ -58,6 +58,14 @@ export function savePlace(id: string, saved: boolean): Promise<LocationResult<{ 
   return send(`/api/locations/${encodeURIComponent(id)}/saved`, { method: saved ? 'POST' : 'DELETE' });
 }
 
+export function fetchFollowedPlace(id: string): Promise<LocationResult<{ following: boolean }>> {
+  return send(`/api/locations/${encodeURIComponent(id)}/follow`);
+}
+
+export function followPlace(id: string, following: boolean): Promise<LocationResult<{ following: boolean }>> {
+  return send(`/api/locations/${encodeURIComponent(id)}/follow`, { method: following ? 'POST' : 'DELETE' });
+}
+
 export function createLocation(input: {
   name: string;
   address: string;

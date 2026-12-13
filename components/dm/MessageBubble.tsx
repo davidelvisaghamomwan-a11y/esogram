@@ -662,20 +662,23 @@ function MessageContent({
 
   if (message.kind === 'story') {
     return (
+      <View>
       <Pressable
-        onPress={() => message.username && go(`/profile/${message.username}`)}
+        onPress={() => message.storyId && go(`/story/${encodeURIComponent(message.storyId)}`)}
         style={styles.card}
         accessibilityRole="button">
         {message.media ? <Image source={toImageSource(message.media)} style={styles.shareThumb} /> : <View style={[styles.storyIcon, { borderColor: textColor }]}>
           <Ionicons name="ellipse" size={10} color={textColor} />
         </View>}
         <View style={{ flex: 1 }}>
-          <Text style={{ color: textColor, fontWeight: '600', fontSize: 13 }}>Story reply</Text>
-          <Text style={{ color: textColor, fontSize: 11, opacity: 0.75 }} numberOfLines={1}>
-            {message.text || 'Replied to a story'}
+          <Text style={{ color: textColor, fontWeight: '600', fontSize: 13 }}>{message.storyId ? 'Story' : 'Story unavailable'}</Text>
+          <Text style={{ color: textColor, fontSize: 11, opacity: 0.75 }} numberOfLines={2}>
+            {message.storyCaption || (message.storyId ? 'Tap to view' : 'This story is no longer available')}
           </Text>
         </View>
       </Pressable>
+      {message.text ? <Text style={[styles.text, { color: textColor, marginTop: 8 }]}>{message.text}</Text> : null}
+      </View>
     );
   }
 

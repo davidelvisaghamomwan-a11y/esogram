@@ -280,20 +280,14 @@ export default function StoryViewerScreen() {
 
   // Seen after one second: the ring loses its colour and the owner gets a row.
   useEffect(() => {
-    if (!story || !canViewStory || isMine) return;
+    if (!focused || !story || !canViewStory || isMine || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
     const timer = setTimeout(() => {
       markSeen(story.id);
-      /*
-       * Seen logic: one second of viewing (three for a video) sends
-       * POST /stories/:id/seen. `markSeen` on the viewers store records that
-       * call once per story and never for your own story — the owner is not a
-       * viewer of it.
-       */
       if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
-    }, story.kind === 'video' ? 3000 : 1000);
+    }, 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, story?.kind, markSeen, me, canViewStory, isMine]);
+  }, [story?.id, markSeen, me, canViewStory, isMine, focused, paused, moreOpen, viewersOpen, blockOpen, shareOpen]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 

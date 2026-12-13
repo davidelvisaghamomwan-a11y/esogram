@@ -28,8 +28,10 @@ export type MessageRow = {
   kind?: string;
   story_id?: string | null;
   story_thumbnail?: string | null;
+  story_caption?: string | null;
   created_at: string;
   is_mine?: boolean;
+  seen?: boolean;
   duration_ms?: number;
 };
 
@@ -40,6 +42,15 @@ export async function fetchThreads(): Promise<ThreadRow[] | null> {
   } catch {
     return null;
   }
+}
+
+export async function markThreadRead(threadId: string, messageIds: string[]): Promise<void> {
+  if (!messageIds.length) return;
+  try {
+    await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/read`, {
+      method: 'POST', body: JSON.stringify({ messageIds }),
+    });
+  } catch { /* A later refresh retries the receipt. */ }
 }
 
 export async function fetchThreadMessages(threadId: string): Promise<MessageRow[] | null> {

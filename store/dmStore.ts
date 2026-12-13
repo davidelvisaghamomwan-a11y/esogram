@@ -29,7 +29,7 @@ import { previewOf } from '@/lib/dm/format';
 import { notifyRequest } from '@/lib/dm/notifications';
 import { MAX_PINNED, muteLength, type MuteDuration } from '@/data/mockOrganize';
 import { useProfileStore } from '@/store/profileStore';
-import { fetchThreadMessages, fetchThreads, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
+import { fetchThreadMessages, fetchThreads, markThreadRead, postThreadMessage, postThreadMedia } from '@/lib/dmApi';
 import { uploadMessageFile } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -295,6 +295,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
   loadMessages: async (threadId) => {
     const rows = await fetchThreadMessages(threadId);
     if (!rows) return;
+    if (get().activeThreadId === threadId) void markThreadRead(threadId, rows.filter((row) => !row.is_mine).map((row) => row.id));
     set((state) => {
       // A message that is still on its way here must not be dropped.
       const pending = (state.messages[threadId] ?? []).filter(
@@ -304,17 +305,18 @@ export const useDmStore = create<DmState>()((set, get) => ({
         id: row.id,
         threadId,
         senderId: row.username,
-        kind: row.kind === 'story_mention' ? 'story' : row.kind && row.kind !== 'text'
+        kind: row.kind === 'story_mention' || row.kind === 'story_reply' ? 'story' : row.kind && row.kind !== 'text'
           ? row.kind as DmMessageKind
           : row.media_url
             ? 'photo'
             : 'text',
         text: row.body ?? undefined,
-        media: row.kind === 'story_mention' ? row.story_thumbnail ?? undefined : row.media_url ?? undefined,
+        media: row.kind === 'story_mention' || row.kind === 'story_reply' ? row.story_thumbnail ?? undefined : row.media_url ?? undefined,
         storyId: row.story_id ?? undefined,
+        storyCaption: row.story_caption ?? undefined,
         durationMs: row.duration_ms ? Number(row.duration_ms) : undefined,
         reactions: {},
-        status: 'sent',
+        status: row.is_mine && row.seen ? 'seen' : 'sent',
         createdAt: row.created_at,
       }));
       return { messages: { ...state.messages, [threadId]: [...remote, ...pending] } };

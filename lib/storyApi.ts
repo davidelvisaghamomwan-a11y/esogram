@@ -144,6 +144,10 @@ export async function reshareStory(id: string): Promise<{ id: string }> {
   return apiRequest<{ id: string }>(`/api/stories/${encodeURIComponent(id)}/reshare`, { method: 'POST' }, 60000, false, true);
 }
 
+export function reshareArchivedStory(id: string): Promise<{ id: string }> {
+  return apiRequest(`/api/stories/${encodeURIComponent(id)}/archive-reshare`, { method: 'POST' }, 60000, false, true);
+}
+
 /** POST /api/stories — answers the stored story, or null when it failed. */
 export async function createStory(payload: StoryPayload): Promise<{ id: string; moderation?: { status: string } } | null> {
     return await apiRequest<{ id: string; moderation?: { status: string } }>('/api/stories', {

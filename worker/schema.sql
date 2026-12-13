@@ -146,6 +146,16 @@ CREATE TABLE IF NOT EXISTS stories (
   save_to_archive INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS story_archive (
+  story_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  media_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  archived_at TEXT NOT NULL,
+  is_archived INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_story_archive_owner ON story_archive (user_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS story_mentions (
   story_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
@@ -250,6 +260,13 @@ CREATE TABLE IF NOT EXISTS messages (
   duration_ms INTEGER NOT NULL DEFAULT 0,
   story_id TEXT,
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS message_reads (
+  message_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (message_id, user_id)
 );
 
 -- Settings saved against the account, so another phone reads the same values.

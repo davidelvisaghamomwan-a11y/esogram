@@ -16,6 +16,7 @@ import { useExplorePalette } from '@/lib/exploreTheme';
 import { distanceLabel, distanceMeters, locationDisplayCount, type Location as Place } from '@/lib/mockLocations';
 import { useLocationStore } from '@/store/locationStore';
 import { go } from '@/utils/navigation';
+import { isApiConfigured } from '@/lib/config';
 
 export default function NearbyLocationsScreen() {
   const palette = useExplorePalette();
@@ -47,6 +48,7 @@ export default function NearbyLocationsScreen() {
 
   const rows = useMemo(() => {
     const all = Object.values(locations);
+    if (isApiConfigured) return position ? nearbyIds.map((id) => locations[id]).filter(Boolean) as Place[] : [];
     if (!position) {
       const ids = nearbyIds.length ? nearbyIds : Object.keys(locations);
       return ids.map((id) => locations[id]).filter(Boolean).slice(0, 8) as Place[];
@@ -58,7 +60,7 @@ export default function NearbyLocationsScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: palette.background }]} edges={['top']}>
-      <ExploreHeader title="Nearby" subtitle={position ? 'Sorted by distance' : 'Popular places'} />
+      <ExploreHeader title="Nearby" subtitle={position ? 'Sorted by distance' : 'Location access needed'} />
 
       <FlatList
         data={rows}
@@ -75,7 +77,7 @@ export default function NearbyLocationsScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={[styles.permissionTitle, { color: palette.text }]}>Allow location access</Text>
                 <Text style={[styles.permissionText, { color: palette.secondary }]}>
-                  Tap to open Settings. Without it, this list shows popular places.
+                  Tap to open Settings and find nearby places.
                 </Text>
               </View>
               <Ionicons name="chevron-forward" size={18} color={palette.secondary} />

@@ -195,6 +195,7 @@ export default function CreateCaptionScreen() {
           setCanCancel(true);
           const result = await publishVideoReel({
             media: media[0], cover: reelCover, caption, music, audioId, audioName,
+            locationId: location?.id,
             taggedUsers: tags.map(({ username, x, y }) => ({ username, x, y })),
             signal: abort.signal,
             onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
