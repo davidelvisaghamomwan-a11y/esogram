@@ -1,9 +1,9 @@
 import { useFonts, Roboto_500Medium } from '@expo-google-fonts/roboto';
-import { Image, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { EsogramLogo } from '@/components/EsogramLogo';
 
 export function SplashScreen() {
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const [fontsLoaded] = useFonts({ Roboto_500Medium });
 
   // Everything scales off a 375pt-wide reference so the lockup keeps its
@@ -19,11 +19,6 @@ export function SplashScreen() {
 
   return (
     <View style={styles.container} testID="esogram-splash">
-      <Image
-        source={require('@/assets/images/splash-background.png')}
-        style={[styles.backdrop, { width, height }]}
-        resizeMode="cover"
-      />
       <View style={styles.content}>
         <View style={styles.lockup}>
           <EsogramLogo tone="light" markWidth={markSize} fontSize={wordSize} />
@@ -44,14 +39,9 @@ export function SplashScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#07060E',
+    backgroundColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  backdrop: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
   },
   content: {
     alignItems: 'center',

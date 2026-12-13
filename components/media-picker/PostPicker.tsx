@@ -112,7 +112,7 @@ export function PostPicker({
               style={[styles.headerSide, styles.headerRight, styles.selectHeader]}
               accessibilityRole="switch"
               accessibilityState={{ checked: multiSelect }}
-              accessibilityLabel={isReel ? 'Select several videos' : 'Select several photos and videos'}>
+              accessibilityLabel={isReel ? 'Select several videos' : 'Select several photos'}>
               <Text style={styles.selectText}>Select</Text>
               <Ionicons
                 name={multiSelect ? 'checkbox' : 'square-outline'}

@@ -15,10 +15,16 @@ import { useEffect } from 'react';
 import { ReelFeed } from '@/components/reels/ReelFeed';
 
 export default function ReelScreen() {
-  const { reelId: raw, order } = useLocalSearchParams<{ reelId?: string; order?: string }>();
+  const { reelId: raw, order, from } = useLocalSearchParams<{
+    reelId?: string;
+    order?: string;
+    /** `create` when the reel was just published: Back goes to the profile. */
+    from?: string;
+  }>();
   const reelId = typeof raw === 'string' ? raw : undefined;
   const reelOrder =
     typeof order === 'string' && order.length ? order.split(',').filter(Boolean) : undefined;
+  const fromCreate = from === 'create';
 
   // Only the video player can rotate. The feed and profile lock portrait in
   // app/_layout, and this screen unlocks, then locks back when it closes.
@@ -32,7 +38,7 @@ export default function ReelScreen() {
   return (
     <>
       <StatusBar style="light" />
-      <ReelFeed initialReelId={reelId} reelOrder={reelOrder} />
+      <ReelFeed initialReelId={reelId} reelOrder={reelOrder} fromCreate={fromCreate} />
     </>
   );
 }

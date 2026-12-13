@@ -270,10 +270,13 @@ export function MediaPickerScreen({ kind }: Props) {
 
   /* ------------------------------- Derived -------------------------------- */
   const assets = useMemo(() => {
+    // A video is a Reel: the post picker never offers one, so a video can never
+    // land on the photos grid.
+    if (isPost) return rawAssets.filter((item) => item.type === 'image');
     if (tab === 'photo') return rawAssets.filter((item) => item.type === 'image');
     if (tab === 'video' || tab === 'boomerang') return rawAssets.filter((item) => item.type === 'video');
     return rawAssets;
-  }, [rawAssets, tab]);
+  }, [rawAssets, tab, isPost]);
 
   const preview = selected[previewIndex] ?? null;
   const trimTarget = selected.find((item) => item.id === trimId) ?? null;
@@ -322,6 +325,32 @@ export function MediaPickerScreen({ kind }: Props) {
     }
   };
 
+  /**
+   * A video picked in the Photo flow is a Reel: the reel editor opens at once,
+   * so the clip lands on the reels grid and never on the photos grid.
+   */
+  const sendVideoToReel = (asset: PickerAsset) => {
+    const seconds = Math.max(1, Math.round(asset.duration));
+    const create = useCreateStore.getState();
+    create.setMedia([
+      {
+        uri: asset.uri,
+        type: 'video',
+        width: asset.width,
+        height: asset.height,
+        fileName: asset.fileName,
+        mimeType: asset.mimeType,
+        fileSize: asset.fileSize ?? null,
+        thumbnail: asset.thumbnail,
+        duration: seconds,
+      },
+    ]);
+    create.setKind('reel');
+    clear();
+    setError(null);
+    go(editorHrefFor('reel', asset.id, { seconds }));
+  };
+
   const choosePostFiles = async () => {
     // The browser has no Recents API. Its file chooser is the real library.
     const multiple = Platform.OS === 'web' || multiSelect;
@@ -334,6 +363,22 @@ export function MediaPickerScreen({ kind }: Props) {
         quality: 1,
       });
       if (result.canceled) return;
+      // The Post flow only makes photo posts: a chosen video goes to Reels.
+      const video = result.assets.find((asset) => asset.type === 'video');
+      if (isPost && video) {
+        sendVideoToReel({
+          id: video.assetId ?? video.uri,
+          uri: video.uri,
+          type: 'video',
+          width: video.width,
+          height: video.height,
+          duration: video.duration ? video.duration / 1000 : 0,
+          fileName: video.fileName ?? undefined,
+          mimeType: video.mimeType ?? undefined,
+          fileSize: video.fileSize ?? null,
+        });
+        return;
+      }
       const files = result.assets.map((asset) => toPickedMedia(asset, asset.type === 'video' ? 'video' : 'image'));
       const invalid = files.map(validateMedia).find(Boolean);
       if (invalid) {
@@ -460,6 +505,11 @@ export function MediaPickerScreen({ kind }: Props) {
 
   /** Post: a photo tap opens Edit at once; Select makes it a numbered pick. */
   const pickPost = (asset: PickerAsset) => {
+    // The grid lists photos only; a stray video still goes to the reel editor.
+    if (isPost && asset.type === 'video') {
+      sendVideoToReel(asset);
+      return;
+    }
     if (multiSelect) {
       toggleSelect(asset);
       setError(null);
@@ -864,6 +914,11 @@ export function MediaPickerScreen({ kind }: Props) {
             onOpenGallery={() => setTab('gallery')}
             onClose={() => setTab('gallery')}
             onCaptured={(asset) => {
+              if (kind === 'post' && asset.type === 'video') {
+                setTab('gallery');
+                sendVideoToReel(asset);
+                return;
+              }
               if (kind === 'story' && !multiSelect) {
                 setTab('gallery');
                 onSelect(asset);

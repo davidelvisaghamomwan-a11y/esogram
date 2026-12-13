@@ -29,6 +29,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  ActivityIndicator,
   BackHandler,
   Dimensions,
   Keyboard,
@@ -1333,15 +1334,23 @@ export default function StoryEditorScreen() {
           <Pressable
             onPress={() => {
               setAudience('everyone');
-              publish('story', 'everyone');
+              // The left pill posts the story (video or photo) straight to the
+              // story board; the upload then shows "Sharing…" until it lands.
+              void publish('story', 'everyone');
             }}
-            style={styles.storyPill}
+            disabled={busy}
+            style={[styles.storyPill, busy ? styles.storyPillBusy : null]}
             accessibilityRole="button"
-            accessibilityLabel="Post to your story">
+            accessibilityState={{ disabled: busy, busy }}
+            accessibilityLabel={busy ? 'Sharing your story' : 'Post to your story'}>
             {/* The photo when there is one, else a neutral person icon. */}
-            <Avatar source={users[me]?.avatar} name={me || 'You'} size={26} />
+            {busy ? (
+              <ActivityIndicator color="#FFFFFF" size="small" />
+            ) : (
+              <Avatar source={users[me]?.avatar} name={me || 'You'} size={26} />
+            )}
             <Text style={styles.pillText} numberOfLines={1}>
-              Your story
+              {busy ? 'Sharing…' : 'Your story'}
             </Text>
           </Pressable>
 
@@ -1354,11 +1363,12 @@ export default function StoryEditorScreen() {
                 setCloseSheet(true);
                 return;
               }
-              publish('story', 'close_friends');
+              void publish('story', 'close_friends');
             }}
+            disabled={busy}
             style={[styles.storyPill, audience === 'close_friends' ? styles.storyPillClose : null]}
             accessibilityRole="button"
-            accessibilityState={{ selected: audience === 'close_friends' }}
+            accessibilityState={{ selected: audience === 'close_friends', disabled: busy }}
             accessibilityLabel="Post to Close Friends only">
             <Ionicons name="star" size={16} color="#1DB954" />
             <Text style={[styles.pillText, audience === 'close_friends' ? styles.pillTextClose : null]} numberOfLines={1}>
@@ -1368,6 +1378,7 @@ export default function StoryEditorScreen() {
 
           <Pressable
             onPress={() => setSendOpen(true)}
+            disabled={busy}
             style={styles.sendCircle}
             accessibilityRole="button"
             accessibilityLabel="Send to">
@@ -1375,6 +1386,19 @@ export default function StoryEditorScreen() {
           </Pressable>
         </View>
       </View> : null}
+
+      {/* The upload runs before the story is on the board. Say so, so a tap on
+          "Your story" never looks like it did nothing. */}
+      {busy ? (
+        <View style={styles.busyOverlay} pointerEvents="auto">
+          <View style={styles.busyCard}>
+            <ActivityIndicator color="#FFFFFF" />
+            <Text style={styles.busyText}>
+              {isVideo ? 'Sharing your video to your story…' : 'Sharing your story…'}
+            </Text>
+          </View>
+        </View>
+      ) : null}
 
       {tool === 'text' ? <StoryTextComposer draft={textDraft} onChange={(patch) => setTextDraft((current) => ({ ...current, ...patch }))}
         onDone={addText} onCancel={() => { Keyboard.dismiss(); setTool(null); setEditingTextId(null); }}
@@ -2402,6 +2426,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  storyPillBusy: { opacity: 0.85 },
+  busyOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  busyCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderRadius: 16,
+    backgroundColor: 'rgba(0,0,0,0.82)',
+  },
+  busyText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
   storyPill: {
     flexDirection: 'row',
     alignItems: 'center',

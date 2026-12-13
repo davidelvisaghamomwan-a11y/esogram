@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   Modal,
   Platform,
@@ -44,7 +45,7 @@ import { useReelsStore } from '@/store/reelsStore';
 import { showDeleteError } from '@/utils/deleteError';
 import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
-import { go, goBack } from '@/utils/navigation';
+import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { ReelActions } from './ReelActions';
@@ -72,6 +73,11 @@ type Props = {
    * Explore reels instead of the main Reels feed.
    */
   reelOrder?: string[];
+  /**
+   * Opened right after a reel was published. Back then opens the profile, so a
+   * finished create flow never returns to an editor with nothing in it.
+   */
+  fromCreate?: boolean;
 };
 
 const LABELS = {
@@ -80,7 +86,7 @@ const LABELS = {
   like: 'Like reel',
 };
 
-export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder }: Props) {
+export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder, fromCreate = false }: Props) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
@@ -324,6 +330,27 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   const canGoBack = useMemo(() => router.canGoBack(), [router]);
 
+  /** A just-published reel leads to the profile; any other reel goes back. */
+  const leavePlayer = useCallback(() => {
+    if (!fromCreate) {
+      goBack('/home');
+      return;
+    }
+    if (me) goProfileAfterCreate(me);
+    else goReplace('/profile');
+  }, [fromCreate, me]);
+
+  // The phone's own Back button does the same after a publish.
+  useEffect(() => {
+    if (!fromCreate) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (me) goProfileAfterCreate(me);
+      else goReplace('/profile');
+      return true;
+    });
+    return () => sub.remove();
+  }, [fromCreate, me]);
+
   // The list mounts with the data already loaded, so `initialScrollIndex` is
   // reliable: a deep link lands on its reel on the first layout. Scrolling in
   // an effect raced the first render and sometimes left reel 1 on screen.
@@ -483,9 +510,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       {/* Top row: the feed name on the left, the camera on the right, as on
           Instagram. A deep link keeps a back arrow; the tab does not need one. */}
       <View style={[styles.topBar, { paddingTop: insets.top + 4 }]} pointerEvents="box-none">
-        {!showTabBar && canGoBack ? (
+        {!showTabBar && (canGoBack || fromCreate) ? (
           <Pressable
-            onPress={() => goBack('/home')}
+            onPress={leavePlayer}
             style={styles.topButton}
             accessibilityRole="button"
             accessibilityLabel="Back">

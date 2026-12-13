@@ -603,11 +603,16 @@ export function ProfileScreen() {
     // An archived or deleted post leaves the grid at once, not on the next load.
     // Show the acknowledged post while the profile page loads. The page takes
     // over as soon as it contains that ID, without adding a second grid tile.
-    const tiles = publishedPost && !profileTiles.some((tile) => tile.id === publishedPost.id)
-      ? [{ id: publishedPost.id, image: profileGridThumbnail(publishedPost) }, ...profileTiles]
-      : profileTiles;
     const rowsById = new Map(profileFeed.map((post) => [post.id, post]));
     if (publishedPost && !rowsById.has(publishedPost.id)) rowsById.set(publishedPost.id, publishedPost);
+    // A video is a Reel: it belongs on the reels tab only, never on the photos
+    // grid, even when an older build saved it as a post.
+    const isVideo = (id: string, mediaType?: string) =>
+      mediaType === 'video' || rowsById.get(id)?.media[0]?.type === 'video';
+    const tiles = (publishedPost && !profileTiles.some((tile) => tile.id === publishedPost.id)
+      ? [{ id: publishedPost.id, image: profileGridThumbnail(publishedPost) }, ...profileTiles]
+      : profileTiles
+    ).filter((tile) => !isVideo(tile.id, tile.mediaType));
     const fromServer: GridItem[] = tiles
       .filter((tile) => !hiddenFeedIds.includes(tile.id))
       .map((tile) => {
@@ -627,7 +632,7 @@ export function ProfileScreen() {
     // Match only the exact uploaded URL; separate uploads have their own keys.
     const serverCovers = new Set([...rowsById.values()].map((post) => post.media[0]?.url));
     const fromDevice: GridItem[] = myPosts
-      .filter((post) => !hiddenFeedIds.includes(post.id) && !known.has(post.id) && (post.media?.length || !serverCovers.has(post.image)))
+      .filter((post) => post.media?.[0]?.type !== 'video' && !hiddenFeedIds.includes(post.id) && !known.has(post.id) && (post.media?.length || !serverCovers.has(post.image)))
       .map((post) => ({
         key: `post-${post.id}`,
         id: post.id,

@@ -19,7 +19,11 @@ const MARKS = {
 
 const MARK_RATIO = 448 / 288;
 
-/** The Esogram lockup: orbit "e" mark and the lowercase wordmark. */
+/**
+ * The Esogram lockup: the orbit "e" mark, then the rest of the word. The mark
+ * is the first letter, so the word reads "sogram" beside it and the name shows
+ * one e, not two.
+ */
 export function EsogramLogo({
   markWidth = 34,
   fontSize = 24,
@@ -49,7 +53,7 @@ export function EsogramLogo({
             { fontSize, color, letterSpacing: fontSize * -0.045 },
             wordFont,
           ]}>
-          esogram
+          sogram
         </Text>
       ) : null}
     </View>

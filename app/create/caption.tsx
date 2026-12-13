@@ -16,6 +16,8 @@
 import { usePreventRemove } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
+import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
@@ -106,6 +108,7 @@ export default function CreateCaptionScreen() {
   const reminder = useCreateStore((state) => state.reminder);
   const settings = useCreateStore((state) => state.settings);
   const reelCover = useCreateStore((state) => state.reelCover);
+  const setReelCover = useCreateStore((state) => state.setReelCover);
   const shareTo = useCreateStore((state) => state.shareTo);
   const audience = useCreateStore((state) => state.audience);
   const progress = useCreateStore((state) => state.progress);
@@ -132,6 +135,11 @@ export default function CreateCaptionScreen() {
   const [publishError, setPublishError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<TextInput>(null);
+  // The reel page plays the clip in place, with a play/pause button and a mute
+  // switch over it, and a row of frames the cover can be picked from.
+  const [reelPlaying, setReelPlaying] = useState(false);
+  const [reelMuted, setReelMuted] = useState(true);
+  const [coverFrames, setCoverFrames] = useState<string[]>([]);
 
   const flow = typeof params.kind === 'string' ? params.kind : kind;
   const isReel = kind === 'reel' || flow === 'reel';
@@ -140,10 +148,99 @@ export default function CreateCaptionScreen() {
   // A video post shows one wide card above the caption rows.
   const isVideoPost = newPost && media[0]?.type === 'video';
   const reviewWidth = (mediaWidth - 2 * gutter) * (media.length === 1 ? 0.52 : 0.36);
+  const reelClip = isReel ? media[0] : undefined;
+  const reelVideoUri = reelClip?.type === 'video' ? reelClip.uri : null;
+  const reelPlayer = useVideoPlayer((reelVideoUri ?? null) as VideoSource, (instance) => {
+    instance.loop = true;
+    instance.muted = true;
+  });
   usePreventRemove(!editing && !isStory && publishing, () => {});
 
+  // The reel loops while the page is open; the button in the middle pauses it.
   useEffect(() => {
-    if (!publishing && publishedReelId) goReplace(`/reel/${encodeURIComponent(publishedReelId)}`);
+    if (!reelVideoUri) return;
+    setReelPlaying(true);
+    return () => {
+      reelPlayer.pause();
+    };
+  }, [reelVideoUri, reelPlayer]);
+
+  useEffect(() => {
+    reelPlayer.muted = reelMuted;
+  }, [reelMuted, reelPlayer]);
+
+  useEffect(() => {
+    if (reelPlaying) reelPlayer.play();
+    else reelPlayer.pause();
+  }, [reelPlaying, reelPlayer]);
+
+  // Cover stills: six real frames of the clip on a phone, the poster on web.
+  useEffect(() => {
+    let alive = true;
+    if (!reelClip || reelClip.type !== 'video' || !reelVideoUri) {
+      setCoverFrames([]);
+      return () => {
+        alive = false;
+      };
+    }
+    const poster = reelClip.thumbnail;
+    if (Platform.OS === 'web') {
+      setCoverFrames(Array.from({ length: 6 }, () => poster ?? reelVideoUri));
+      return () => {
+        alive = false;
+      };
+    }
+    void (async () => {
+      const seconds = Math.max(1, Number(reelClip.duration) || 15);
+      const list: string[] = [];
+      for (let index = 0; index < 6; index += 1) {
+        try {
+          const frame = await VideoThumbnails.getThumbnailAsync(reelVideoUri, {
+            time: Math.round(((seconds * index) / 5) * 1000),
+            quality: 0.6,
+          });
+          list.push(frame.uri);
+        } catch {
+          // A frame the phone cannot decode keeps the frames already made.
+        }
+      }
+      if (!alive) return;
+      setCoverFrames(list.length ? list : poster ? [poster] : []);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [reelClip, reelVideoUri]);
+
+  const chooseCover = (uri: string) => {
+    setReelCover(uri);
+    show('Cover updated');
+  };
+
+  /** The frame on screen right now becomes the reel cover. */
+  const applyCurrentFrameAsCover = async () => {
+    if (!reelClip || !reelVideoUri) return;
+    if (Platform.OS === 'web') {
+      chooseCover(reelClip.thumbnail ?? reelVideoUri);
+      return;
+    }
+    try {
+      const frame = await VideoThumbnails.getThumbnailAsync(reelVideoUri, {
+        time: Math.max(0, Math.round(reelPlayer.currentTime * 1000)),
+        quality: 0.7,
+      });
+      chooseCover(frame.uri);
+    } catch {
+      show('Could not use that frame. Pick one below.');
+    }
+  };
+
+  useEffect(() => {
+    // `from=create` tells the player to go to the profile on Back, because the
+    // editor behind it has nothing left to show.
+    if (!publishing && publishedReelId) {
+      goReplace(`/reel/${encodeURIComponent(publishedReelId)}?from=create`);
+    }
   }, [publishedReelId, publishing]);
 
   // "#travel" at the end of the caption keeps its own short list. The @ sheet is
@@ -521,26 +618,101 @@ export default function CreateCaptionScreen() {
           contentContainerStyle={{ padding: gutter, paddingBottom: 96, gap: 14, width: mediaWidth, alignSelf: 'center' }}
           keyboardShouldPersistTaps="handled">
           <View style={styles.reelCard}>
-            {media[0]?.thumbnail ? (
-              <Image source={{ uri: media[0].thumbnail }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            {reelCover || media[0]?.thumbnail ? (
+              <Image
+                source={{ uri: (reelCover ?? media[0]?.thumbnail) as string }}
+                style={StyleSheet.absoluteFill}
+                resizeMode="cover"
+                accessibilityLabel="Reel cover"
+              />
             ) : media[0] ? (
               <CreateMediaView asset={media[0]} />
             ) : null}
-            <View style={styles.reelCaptionPill}>
-              <Ionicons name="pencil" size={18} color={REEL.text} />
-              <TextInput
-                value={caption}
-                onChangeText={handleCaptionChange}
-                placeholder="Write a caption..."
-                placeholderTextColor={REEL.text}
-                multiline
-                maxLength={2200}
-                editable={!publishing}
-                style={styles.reelCaptionInput}
-                accessibilityLabel="Write a caption"
+            {reelVideoUri ? (
+              <VideoView
+                player={reelPlayer}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                nativeControls={false}
+                accessibilityLabel="Reel preview"
               />
-            </View>
+            ) : null}
+            {/* A tap anywhere on the reel plays or pauses it. */}
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setReelPlaying((value) => !value)}
+              accessibilityRole="button"
+              accessibilityLabel={reelPlaying ? 'Pause the reel' : 'Play the reel'}
+            />
+            {reelVideoUri ? (
+              <>
+                <View style={styles.reelPlayButton} pointerEvents="none">
+                  <Ionicons name={reelPlaying ? 'pause' : 'play'} size={28} color="#FFFFFF" />
+                </View>
+                <Pressable
+                  onPress={() => setReelMuted((value) => !value)}
+                  style={styles.reelMuteButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={reelMuted ? 'Turn the sound on' : 'Mute the reel'}>
+                  <Ionicons name={reelMuted ? 'volume-mute' : 'volume-high'} size={18} color="#FFFFFF" />
+                </Pressable>
+              </>
+            ) : null}
           </View>
+
+          {/* The words live under the reel, not on top of it. */}
+          <View style={styles.reelCaptionBox}>
+            <Ionicons name="pencil" size={18} color={REEL.text} />
+            <TextInput
+              value={caption}
+              onChangeText={handleCaptionChange}
+              placeholder="Write a caption..."
+              placeholderTextColor={REEL.muted}
+              multiline
+              maxLength={2200}
+              editable={!publishing}
+              style={styles.reelCaptionInput}
+              accessibilityLabel="Write a caption"
+            />
+          </View>
+
+          {/* Cover: a frame from the clip becomes the reel's grid picture. */}
+          {reelVideoUri ? (
+            <View style={styles.reelCoverCard}>
+              <View style={styles.reelCoverHead}>
+                <Text style={styles.reelCoverTitle}>Cover</Text>
+                <Pressable
+                  onPress={() => void applyCurrentFrameAsCover()}
+                  style={styles.reelCoverCurrent}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use the frame on screen as cover">
+                  <Ionicons name="camera-outline" size={16} color={REEL.blue} />
+                  <Text style={styles.reelCoverCurrentText}>Use current frame</Text>
+                </Pressable>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.reelCoverStrip}>
+                {coverFrames.map((uri, index) => {
+                  const active = reelCover ? reelCover === uri : index === 0;
+                  return (
+                    <Pressable
+                      key={`${uri}-${index}`}
+                      onPress={() => chooseCover(uri)}
+                      style={[styles.reelCoverCell, active ? styles.reelCoverCellActive : null]}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={`Cover frame ${index + 1}`}>
+                      <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                      {active ? (
+                        <View style={styles.reelCoverCheck}>
+                          <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                        </View>
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          ) : null}
 
           <View style={styles.reelRows}>
             <ReelRow icon="link-outline" title="Tag people" value={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined} onPress={() => go('/create/tag-people')} />
@@ -1017,21 +1189,75 @@ const styles = StyleSheet.create({
   reelTitle: { flex: 1, color: REEL.text, fontSize: 22, fontWeight: '700', paddingLeft: 4 },
   reelShareTop: { minHeight: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
   reelShareTopText: { color: REEL.blue, fontSize: 17, fontWeight: '700' },
-  reelCard: { borderRadius: 18, overflow: 'hidden', aspectRatio: 16 / 10, backgroundColor: '#000000' },
-  reelCaptionPill: {
+  reelCard: { borderRadius: 18, overflow: 'hidden', aspectRatio: 4 / 5, backgroundColor: '#000000' },
+  reelPlayButton: {
     position: 'absolute',
-    left: 10,
-    right: 10,
-    bottom: 10,
+    alignSelf: 'center',
+    top: '42%',
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reelMuteButton: {
+    position: 'absolute',
+    right: 12,
+    top: 12,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reelCaptionBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    minHeight: 72,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: REEL.card,
+  },
+  reelCaptionInput: { flex: 1, color: REEL.text, fontSize: 16, maxHeight: 120, padding: 0 },
+  reelCoverCard: { borderRadius: 16, backgroundColor: REEL.card, paddingTop: 12, paddingBottom: 12 },
+  reelCoverHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 14,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingBottom: 8,
   },
-  reelCaptionInput: { flex: 1, color: REEL.text, fontSize: 16, maxHeight: 90 },
+  reelCoverTitle: { color: REEL.text, fontSize: 17, fontWeight: '600' },
+  reelCoverCurrent: { flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 32 },
+  reelCoverCurrentText: { color: REEL.blue, fontSize: 13, fontWeight: '600' },
+  reelCoverStrip: { gap: 8, paddingHorizontal: 14 },
+  reelCoverCell: {
+    width: 64,
+    height: 84,
+    borderRadius: 10,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: 'transparent',
+    backgroundColor: '#262626',
+  },
+  reelCoverCellActive: { borderColor: REEL.blue },
+  reelCoverCheck: {
+    position: 'absolute',
+    right: 4,
+    top: 4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: REEL.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   reelRows: { borderRadius: 16, backgroundColor: REEL.card, paddingHorizontal: 14 },
   reelRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62 },
   reelRowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#2C2C2E' },

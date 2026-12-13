@@ -423,23 +423,30 @@ export default function CreateReelScreen() {
   }
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
-      <CreateHeader
-        title="New Reel"
-        onBack={() => {
-          clearCreate();
-          setRecording(true);
-        }}
-        right={
-          <Pressable
-            onPress={() => go(nextHref)}
-            style={styles.headerAction}
-            accessibilityRole="button"
-            accessibilityLabel="Next">
-            <Text style={[styles.headerActionText, { color: theme.accent }]}>Next</Text>
-          </Pressable>
-        }
-      />
+    <SafeAreaView style={styles.editScreen} edges={['top', 'bottom']}>
+      {/* The editor is dark and the clip fills the page, like the reel player. */}
+      <View style={styles.editHeader}>
+        <Pressable
+          onPress={() => {
+            clearCreate();
+            setRecording(true);
+          }}
+          style={styles.editHeaderSide}
+          accessibilityRole="button"
+          accessibilityLabel="Back">
+          <Ionicons name="chevron-back" size={26} color="#FFFFFF" />
+        </Pressable>
+        <Text style={styles.editHeaderTitle} numberOfLines={1}>
+          New Reel
+        </Text>
+        <Pressable
+          onPress={() => go(nextHref)}
+          style={[styles.editHeaderSide, styles.editHeaderRight]}
+          accessibilityRole="button"
+          accessibilityLabel="Next">
+          <Text style={styles.editHeaderNext}>Next</Text>
+        </Pressable>
+      </View>
 
       <View
         style={styles.preview}
@@ -567,33 +574,41 @@ export default function CreateReelScreen() {
         ) : null}
       </View>
 
-      {selectedText ? (
-        <View style={[styles.textToolbar, { borderColor: theme.border, backgroundColor: theme.surface }]}>
-          <TextTool icon="pencil" label="Edit" onPress={() => openTextSheet(selectedText)} />
-          <TextTool icon="color-palette-outline" label="Style" onPress={cycleTextStyle} />
-          <TextTool icon="add" label="Bigger" onPress={() => changeTextSize(4)} />
-          <TextTool icon="remove" label="Smaller" onPress={() => changeTextSize(-4)} />
-          <TextTool icon="trash-outline" label="Delete" danger onPress={() => removeText(selectedText.id)} />
+      <View style={[styles.editFooter, { paddingBottom: Math.max(insets.bottom, 12) }]}>
+        {selectedText ? (
+          <View style={styles.textToolbar}>
+            <TextTool dark icon="pencil" label="Edit" onPress={() => openTextSheet(selectedText)} />
+            <TextTool dark icon="color-palette-outline" label="Style" onPress={cycleTextStyle} />
+            <TextTool dark icon="add" label="Bigger" onPress={() => changeTextSize(4)} />
+            <TextTool dark icon="remove" label="Smaller" onPress={() => changeTextSize(-4)} />
+            <TextTool dark icon="trash-outline" label="Delete" danger onPress={() => removeText(selectedText.id)} />
+          </View>
+        ) : null}
+
+        {/* The editor tools, in the order a quick edit needs them. */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.toolScroll}
+          contentContainerStyle={styles.toolRow}>
+          <TextTool dark icon="musical-notes-outline" label="Music" onPress={() => go('/create/add-music')} />
+          <TextTool dark icon="text-outline" label="Text" onPress={() => openTextSheet(null)} />
+          <TextTool dark icon="image-outline" label="Cover" onPress={() => void openCoverSheet()} />
+          <TextTool dark icon="cut-outline" label="Trim" onPress={() => setTrimSheet(true)} />
+          <TextTool dark icon="images-outline" label="GIF" onPress={() => setGifSheet(true)} />
+          <TextTool dark icon="color-filter-outline" label="Effects" onPress={() => setFilterSheet(true)} />
+          <TextTool dark icon="mic-outline" label="Voice" onPress={() => setVoiceSheet(true)} />
+        </ScrollView>
+
+        <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
+          <Pressable
+            onPress={() => go(nextHref)}
+            style={styles.editNext}
+            accessibilityRole="button"
+            accessibilityLabel="Next">
+            <Text style={styles.editNextText}>Next</Text>
+          </Pressable>
         </View>
-      ) : null}
-
-      {/* The editor tools, in the order a quick edit needs them. */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.toolScroll}
-        contentContainerStyle={styles.toolRow}>
-        <TextTool icon="musical-notes-outline" label="Music" onPress={() => go('/create/add-music')} />
-        <TextTool icon="text-outline" label="Text" onPress={() => openTextSheet(null)} />
-        <TextTool icon="image-outline" label="Cover" onPress={() => void openCoverSheet()} />
-        <TextTool icon="cut-outline" label="Trim" onPress={() => setTrimSheet(true)} />
-        <TextTool icon="images-outline" label="GIF" onPress={() => setGifSheet(true)} />
-        <TextTool icon="color-filter-outline" label="Effects" onPress={() => setFilterSheet(true)} />
-        <TextTool icon="mic-outline" label="Voice" onPress={() => setVoiceSheet(true)} />
-      </ScrollView>
-
-      <View style={{ padding: 16 }}>
-        <PrimaryButton label="Next" onPress={() => go(nextHref)} />
       </View>
 
       <Modal visible={textSheet} transparent animationType="slide" onRequestClose={() => setTextSheet(false)}>
@@ -893,17 +908,21 @@ function TextTool({
   label,
   onPress,
   danger,
+  dark = false,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   onPress: () => void;
   danger?: boolean;
+  /** White icons and labels, for the dark reel editor. */
+  dark?: boolean;
 }) {
   const theme = useTheme();
+  const color = danger ? theme.danger : dark ? '#FFFFFF' : theme.text;
   return (
     <Pressable onPress={onPress} style={styles.tool} accessibilityRole="button" accessibilityLabel={label}>
-      <Ionicons name={icon} size={20} color={danger ? theme.danger : theme.text} />
-      <Text style={[styles.toolLabel, { color: danger ? theme.danger : theme.text }]}>{label}</Text>
+      <Ionicons name={icon} size={20} color={color} />
+      <Text style={[styles.toolLabel, { color }]}>{label}</Text>
     </Pressable>
   );
 }
@@ -911,6 +930,21 @@ function TextTool({
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   black: { flex: 1, backgroundColor: '#000000' },
+  editScreen: { flex: 1, backgroundColor: '#000000' },
+  editHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 52 },
+  editHeaderSide: { minWidth: 64, minHeight: 48, justifyContent: 'center', paddingHorizontal: 10 },
+  editHeaderRight: { alignItems: 'flex-end' },
+  editHeaderTitle: { flex: 1, textAlign: 'center', color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  editHeaderNext: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  editFooter: { backgroundColor: '#000000' },
+  editNext: {
+    minHeight: 50,
+    borderRadius: 25,
+    backgroundColor: '#0095F6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  editNextText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   durationRow: {
@@ -930,7 +964,8 @@ const styles = StyleSheet.create({
   durationChipActive: { backgroundColor: '#FFFFFF' },
   durationText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   durationTextActive: { color: '#000000' },
-  preview: { height: 300, backgroundColor: '#000000', overflow: 'hidden', marginHorizontal: 16, borderRadius: 8 },
+  // The clip fills every pixel between the header and the tool row.
+  preview: { flex: 1, backgroundColor: '#000000', overflow: 'hidden' },
   filterSheetWrap: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.35)' },
   filterSheet: { backgroundColor: '#111111', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 12, paddingBottom: 26 },
   filterSheetTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
@@ -963,6 +998,8 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: '#111111',
   },
   toolScroll: { flexGrow: 0, marginTop: 8 },
   toolRow: { paddingHorizontal: 10, gap: 4 },
