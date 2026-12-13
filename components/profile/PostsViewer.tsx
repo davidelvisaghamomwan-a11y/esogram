@@ -32,9 +32,10 @@ type Props = {
   onClose: () => void;
   onEndReached?: () => void;
   title?: string;
+  tagged?: boolean;
 };
 
-export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 'Posts' }: Props) {
+export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 'Posts', tagged = false }: Props) {
   const theme = useTheme();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
@@ -114,7 +115,7 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 
           onViewableItemsChanged={onViewableItemsChanged}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.5}
-          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} />}
+          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} isTaggedView={tagged} />}
         />
       )}
 
