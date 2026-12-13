@@ -884,12 +884,13 @@ Only moderators can decide content appeals. Approval restores held posts and sto
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Post images, post videos and poster frames, and story media are scanned before publication when
-`AI_MODERATION_ENABLED=true` and Sightengine secrets are configured. Cloudflare Stream live broadcasts
-are also submitted to Sightengine's asynchronous HLS analyzer; high-confidence explicit-content events
-end the broadcast and are added to the moderator queue. Non-approved media is
-excluded from feeds and normal media serving until a moderator approves it. Provider failures
-fail closed when moderation is enabled.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3f09e64a55ce2f4397e830b24f915a6fd08fb5a8e3260e2ffb681b4df3f549e1 -->
+
+Post images, video post posters, story images, and sponsored images are scanned when `AI_MODERATION_ENABLED=true`. Uploaded videos are excluded from automatic scanning. Cloudflare Stream live broadcasts continue to use Sightengine's asynchronous HLS analyzer; high-confidence explicit-content events end the broadcast and are added to the moderator queue. Image scan provider failures fail closed when moderation is enabled.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Account restrictions and appeals (production)
 All normal API routes reject a verified Firebase identity with HTTP 403 `account_disabled` while the latest active account-level enforcement is a non-expired `suspend` or `ban`. The client must then route the user to the account recovery screens. The status and appeal submission routes are the only user-facing API exceptions; moderator decisions are protected by the existing moderator allowlist and audit log.
@@ -1647,9 +1648,13 @@ and by an account whose posts you muted. The story tray is unchanged.
 
 ## AI safety scan
 
-New posts, their poster frames and new story media go through
-`scanMediaWithSightengine` before they can reach a feed. The scan is off unless
-the deployment sets these Worker secrets:
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b1de02ed1f227b155355ce25095351a96eafd8da0d7a0d19b4cc6071f61c5956 -->
+
+Post images, video post posters, story images, and sponsored images go through `scanMediaWithSightengine` when scanning is enabled. Uploaded videos are excluded. Live broadcasts use a separate scan. The image scan is off unless the deployment sets these Worker secrets:
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 | Secret | Use |
 | --- | --- |
@@ -1660,8 +1665,13 @@ the deployment sets these Worker secrets:
 
 Run `GET /api/health` to read `sightengine` and `ai_moderation_enabled`, and
 `GET /api/moderation/ai/status` (moderator only) to read `enabled`, `configured`
-and `active`. When the scan is on and the provider fails, the post is not
-published: the Worker answers `503 moderation_unavailable`.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:74a269337a9310c6d42f5d11d95a93e45d830bb84092d4bb4768862084097ae4 -->
+
+and `active`. When an image scan is on and the provider fails, the content is not published: the Worker answers `503 moderation_unavailable`.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Discover People
 

@@ -93,7 +93,7 @@ export default function AiModerationScreen() {
       <ScrollView contentContainerStyle={s.content}>
         <Pressable onPress={() => router.back()}><Text style={{ color: theme.accent, fontWeight: '800' }}>‹ Back to Moderator Center</Text></Pressable>
         <Text style={[s.title, { color: theme.text }]}>AI content moderation</Text>
-        <Text style={[s.subtitle, { color: theme.textMuted }]}>Images, reels and stories are scanned before publication. Review uncertain detections and high-confidence blocks here.</Text>
+        <Text style={[s.subtitle, { color: theme.textMuted }]}>Images and video post covers are scanned before publication when scanning is active. Uploaded videos are not scanned. Review uncertain detections and high-confidence blocks here.</Text>
         <View style={[s.status, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[s.statusTitle, { color: theme.text }]}>{active ? 'AI scanning is active' : 'AI scanning is not active'}</Text>
           <Text style={[s.statusText, { color: theme.textMuted }]}>{configured ? 'Sightengine credentials are configured.' : 'Sightengine API credentials are missing.'}</Text>

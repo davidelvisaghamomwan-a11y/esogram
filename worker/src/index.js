@@ -2140,13 +2140,22 @@ async function inspectR2Media(env, key, fallbackType) {
   const object = await env.FILES.get(key);
   if (!object) throw new HttpError(400, 'invalid_media', 'Uploaded media is missing');
   const mimeType = object.httpMetadata?.contentType || fallbackType || 'application/octet-stream';
+  // Uploaded videos are excluded from automatic moderation. Still images,
+  // including a video's poster, continue through the image scanner.
+  if (mimeType.toLowerCase().startsWith('video/')) {
+    return { enabled: false, decision: 'approved', category: 'video_scan_excluded', score: 0, provider: 'sightengine' };
+  }
   try {
     return await scanMediaWithSightengine(env, { bytes: await object.arrayBuffer(), mimeType, fileName: key.split('/').pop() || 'upload' });
   } catch (error) {
     if (String(env.AI_MODERATION_ENABLED ?? '').toLowerCase() !== 'true') {
       return { enabled: false, decision: 'approved', category: 'not_scanned', score: 0, provider: 'sightengine' };
     }
-    console.error('AI moderation provider error', error);
+    console.error('AI moderation scan failed', {
+      media: mimeType.startsWith('video/') ? 'video' : 'image',
+      providerStatus: Number.isInteger(error?.providerStatus) ? error.providerStatus : null,
+      providerCode: Number.isInteger(error?.providerCode) ? error.providerCode : null,
+    });
     throw new HttpError(503, 'moderation_unavailable', 'Esogram could not complete the safety scan. Your content has not been published; please try again later.');
   }
 }
@@ -2424,7 +2433,7 @@ async function createPost(request, env) {
     throw new HttpError(400, 'invalid_media', 'Upload your post media before publishing');
   }
   const mediaType = body.media_type === 'video' ? 'video' : 'image';
-  // Scan the full video and its poster before allowing the post into any feed.
+  // Video posters are still scanned before allowing the post into any feed.
   const posterKey = String(body.poster_key ?? '');
   if (posterKey) {
     if (!posterKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(posterKey))) {

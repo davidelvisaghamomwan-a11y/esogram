@@ -149,7 +149,13 @@ export async function scanMediaWithSightengine(env, { bytes, mimeType, fileName 
   const result = await response.json().catch(() => null);
   if (!response.ok || !result || result.status !== 'success') {
     // Fail closed: the caller must not publish media when the classifier fails.
-    throw new Error('Sightengine could not complete the moderation scan');
+    // Keep only the documented numeric error code and HTTP status. Provider
+    // messages and request bodies may contain credentials or media details.
+    const error = new Error('Sightengine could not complete the moderation scan');
+    const providerCode = Number(result?.error?.code);
+    error.providerCode = Number.isSafeInteger(providerCode) && providerCode > 0 ? providerCode : null;
+    error.providerStatus = response.status;
+    throw error;
   }
 
   const policy = classifySightengineResult(result);
