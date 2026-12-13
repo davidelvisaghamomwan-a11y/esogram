@@ -3409,7 +3409,8 @@ async function upload(request, env) {
 
   const ext = (type.split('/')[1] ?? 'bin')
     .replace('jpeg', 'jpg').replace('quicktime', 'mov')
-    .replace('mpeg', 'mp3').replace('mp4', 'm4a').replace('3gpp', '3gp');
+    .replace('mpeg', 'mp3').replace('3gpp', '3gp');
+  // audio/mp4 is an M4A container; video/mp4 must remain .mp4.
   const key = `${kind}/${user.id}/${crypto.randomUUID()}.${ext}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
   return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
@@ -8303,20 +8304,30 @@ async function getCallSignals(request, env, params) {
   const user = await requireUser(request, env);
   const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
   if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
-  const url = new URL(request.url);
-  const after = String(url.searchParams.get('after') ?? '');
   const rows = await all(env,
     `SELECT id, sender_id, signal_type, payload_json, created_at FROM call_signals
-      WHERE call_id = ? AND recipient_id = ? AND consumed_at IS NULL AND (? = '' OR created_at > ?)
-      ORDER BY created_at ASC LIMIT 100`, call.id, user.id, after, after);
-  if (rows.length) await run(env,
-    `UPDATE call_signals SET consumed_at = ? WHERE id IN (${rows.map(() => '?').join(',')}) AND recipient_id = ?`,
-    now(), ...rows.map((row) => row.id), user.id);
+      WHERE call_id = ? AND recipient_id = ? AND consumed_at IS NULL
+      ORDER BY created_at ASC LIMIT 100`, call.id, user.id);
+  // Delivery is at-least-once: acknowledge only after applying SDP/ICE data.
   return json(rows.map((row) => {
     let payload = {};
     try { payload = JSON.parse(row.payload_json); } catch { payload = {}; }
     return { id: row.id, senderId: row.sender_id, type: row.signal_type, payload, createdAt: row.created_at };
   }));
+}
+
+async function ackCallSignals(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  const body = await request.json().catch(() => ({}));
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String))].slice(0, 100) : [];
+  if (!ids.length) return json({ acknowledged: 0 });
+  const placeholders = ids.map(() => '?').join(',');
+  const result = await run(env,
+    `UPDATE call_signals SET consumed_at = ? WHERE call_id = ? AND recipient_id = ? AND id IN (${placeholders}) AND consumed_at IS NULL`,
+    now(), call.id, user.id, ...ids);
+  return json({ acknowledged: Number(result.meta?.changes ?? 0) });
 }
 
 /** Accept, decline, miss and end all change one call row. */
@@ -9463,6 +9474,7 @@ const ROUTES = [
   ['GET', /^\/api\/calls\/incoming$/, incomingCalls],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, postCallSignal],
   ['GET', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, getCallSignals],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/signals\/ack$/, ackCallSignals],
   ['POST', /^\/api\/calls\/start$/, startCall],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/accept$/, (r, e, p) => patchCall(r, e, p, 'connected')],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/decline$/, (r, e, p) => patchCall(r, e, p, 'declined')],
