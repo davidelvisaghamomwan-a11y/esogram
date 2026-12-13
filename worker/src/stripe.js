@@ -285,8 +285,8 @@ export async function createSubscriptionCheckout(request, env, user) {
   params.set('mode', 'subscription');
   params.set('line_items[0][price]', priceId);
   params.set('line_items[0][quantity]', '1');
-  params.set('success_url', base + '/api/billing/subscription-return?session_id={CHECKOUT_SESSION_ID}');
-  params.set('cancel_url', base + '/api/billing/cancel');
+  params.set('success_url', base + '/api/billing/subscription-return?checkout=success&session_id={CHECKOUT_SESSION_ID}');
+  params.set('cancel_url', base + '/api/billing/subscription-return?checkout=cancelled');
   params.set('client_reference_id', user.id);
   params.set('metadata[user_id]', user.id);
   params.set('metadata[plan]', plan);
@@ -312,7 +312,7 @@ export async function createSubscriptionPortal(request, env, user) {
   const base = new URL(request.url).origin;
   const params = new URLSearchParams();
   params.set('customer', row.stripe_customer_id);
-  params.set('return_url', base + '/api/billing/subscription-return');
+  params.set('return_url', base + '/api/billing/subscription-return?checkout=portal');
   const session = await stripePost(env, 'billing_portal/sessions', params, `esogram-portal-${user.id}-${crypto.randomUUID()}`);
   if (!session.url) throw new Error('Stripe did not return a billing portal URL');
   return json({ portal_url: session.url });
@@ -379,8 +379,16 @@ async function recordBillingRiskEvent(env, event) {
     VALUES (?,?,?,?,?)`).bind(event.id, event.type, customerId, paymentIntentId, timestamp).run();
 }
 
-export function subscriptionReturn() {
-  return new Response('Your Esogram Premium checkout has returned. Subscription access is updated securely from Stripe webhooks. You can return to Esogram.', {
-    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+export function subscriptionReturn(request) {
+  const outcome = new URL(request.url).searchParams.get('checkout') || 'success';
+  const cancelled = outcome === 'cancelled';
+  const heading = cancelled ? 'Checkout cancelled' : outcome === 'portal' ? 'Billing settings closed' : 'Payment received';
+  const message = cancelled
+    ? 'No subscription was started. You can return to Esogram and try again whenever you are ready.'
+    : 'Your subscription status is updated securely from Stripe webhooks. Return to Esogram to refresh your membership.';
+  const destination = 'esogram://settings/subscription?checkout=' + encodeURIComponent(outcome);
+  const html = '<!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>' + heading + ' · Esogram</title><body style="margin:0;background:#0b0b12;color:#fff;font:16px -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;display:grid;min-height:100vh;place-items:center"><main style="max-width:420px;padding:32px;text-align:center"><h1>' + heading + '</h1><p style="color:#b8b8c5;line-height:1.6">' + message + '</p><a href="' + destination + '" style="display:inline-block;margin-top:18px;padding:14px 22px;border-radius:12px;background:#d946ef;color:#fff;text-decoration:none;font-weight:700">Return to Esogram</a></main></body></html>';
+  return new Response(html, {
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
   });
 }
