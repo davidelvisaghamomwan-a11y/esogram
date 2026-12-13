@@ -16,7 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { API_BASE_URL as API_BASE, isApiConfigured as isUploadApiConfigured } from './config';
 import { loadSession } from './session';
-import { apiRequest } from './api';
+import { apiRequest, getTwoFactorDeviceToken } from './api';
 
 export { isUploadApiConfigured };
 
@@ -263,6 +263,8 @@ async function postFile(
     const request = new XMLHttpRequest();
     request.open('POST', url);
     if (token) request.setRequestHeader('Authorization', `Bearer ${token}`);
+    const deviceToken = getTwoFactorDeviceToken();
+    if (deviceToken) request.setRequestHeader('x-2fa-device', deviceToken);
     request.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
         options.onProgress?.(Math.min(1, event.loaded / event.total));
