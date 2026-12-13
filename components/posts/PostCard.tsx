@@ -136,7 +136,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const checkStaff = useStaffStore((state) => state.check);
   const canModerate = staffAccess === true;
   // The viewer is tagged in this post, so the menu offers "Remove me".
-  const canRemoveMe = Boolean(me) && !isOwn && Boolean(post.taggedUsers?.includes(me));
+  const canRemoveMe = Boolean(me) && Boolean(post.taggedUsers?.includes(me));
   const taggedNames = useMemo(() => post.taggedUsers ?? [], [post.taggedUsers]);
   const taggedUsers = useProfileStore((state) => state.users);
 
@@ -271,7 +271,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
                 return;
               }
             }
-            useTagStore.getState().removeMeFromTag(post.id, tag?.id ?? '');
+            useTagStore.getState().removeMeFromTag(post.id, tag?.id ?? '', true);
             useTagHideStore.getState().hide(post.id);
             showToast('Removed from this post');
           },
