@@ -1,5 +1,6 @@
 import { findLocationByName } from '@/lib/mockLocations';
 import { useEffect, useMemo, useState } from 'react';
+import { Ionicons } from '@expo/vector-icons';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Avatar } from '@/components/Avatar';
@@ -400,7 +401,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
             ))}
           </View>
           <Text style={[styles.taggedLine, { color: theme.textMuted }]} numberOfLines={1}>
-            Tagged {taggedNames.length === 1 ? `@ ${taggedNames[0]}` : `@ ${me} and ${taggedNames.length - 1} others`}
+            Tagged {taggedNames.length === 1 ? `@${taggedNames[0]}` : `@${taggedNames.includes(me) ? me : taggedNames[0]} and ${taggedNames.length - 1} others`}
           </Text>
           <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
         </Pressable>
