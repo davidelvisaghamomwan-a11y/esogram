@@ -156,7 +156,7 @@ export function ProfileGrid({
               <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
             </View>
           ) : null}
-        </Pressable>
+        </TouchableOpacity>
       )}
     />
   );
