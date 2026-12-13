@@ -622,6 +622,8 @@ export function ProfileScreen() {
           type: 'reel' as const,
           image: reel.image,
           views: reel.views,
+          username: reel.username,
+          createdAt: reel.createdAt,
         }))
       : tab === 'tagged'
         ? taggedLoaded && taggedTiles.length
