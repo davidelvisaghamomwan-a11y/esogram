@@ -75,6 +75,14 @@ export function fetchCallSignals(id: string) {
   return send<CallSignal[]>(`/api/calls/${encodeURIComponent(id)}/signals`);
 }
 
+/** Acknowledge only after the receiver has successfully applied each signal. */
+export function acknowledgeCallSignals(id: string, signalIds: string[]) {
+  return send<{ acknowledged: number }>(`/api/calls/${encodeURIComponent(id)}/signals/ack`, {
+    method: 'POST',
+    body: JSON.stringify({ ids: signalIds }),
+  });
+}
+
 /** History, newest first. `filter` is all, missed, audio or video. */
 export function fetchCallHistory(filter: 'all' | 'missed' | 'audio' | 'video' = 'all') {
   return send<Call[]>(`/api/calls/history?filter=${filter}`);
