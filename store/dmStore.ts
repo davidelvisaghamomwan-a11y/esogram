@@ -391,7 +391,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
         const fileName = `dm-${id}.${extension}`;
         void uploadMessageFile(uri, fileName, mime)
           .then(async (uploaded) => {
-            const saved = await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text);
+            const saved = await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text, message.id);
             if (!saved) {
               settle('failed');
               return;
@@ -518,7 +518,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       const mime = target.kind === 'video' ? 'video/mp4' : 'image/jpeg';
       void uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime)
         .then(async (uploaded) => {
-          const saved = await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text);
+          const saved = await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text, target.id);
           if (!saved) { settle('failed'); return; }
           settle('sent');
           set((state) => ({
