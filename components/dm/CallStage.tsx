@@ -3,13 +3,12 @@
  *
  * Design:
  * - audio: white page, 120 avatar, 20 bold name, grey timer, grey controls;
- * - video: black page, full-screen remote placeholder, 120x180 self tile that
- *   snaps to a corner, controls over the video;
+ * - video: black page, remote WebRTC video with a local preview tile and
+ *   controls over the video;
  * - red is only the End button (64) and a muted mic (56 circle).
  *
- * The stage starts or resumes one call in `store/callStore.ts`. Ending writes a
- * call bubble and a history row. There is no WebRTC media server yet, so the
- * remote video is the profile picture, and the local camera is real.
+ * The stage starts or resumes one call in `store/callStore.ts`. WebRTC carries
+ * real peer audio/video; the Worker is used only for call invitations/signals.
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
