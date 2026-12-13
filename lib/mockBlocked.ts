@@ -26,17 +26,7 @@ export type BlockedUser = {
 };
 
 /** Demo block records. `sam_surfs` is also in `DEMO_BLOCKED`. */
-export const DEMO_BLOCKED_USERS: BlockedUser[] = [
-  {
-    id: 'block-sam-surfs',
-    username: 'sam_surfs',
-    name: 'Sam Rivera',
-    avatarUrl: 'https://i.pravatar.cc/120?u=sam_surfs',
-    blockedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    reason: 'Spam',
-    blockAndUnfollow: true,
-  },
-];
+export const DEMO_BLOCKED_USERS: BlockedUser[] = [];
 
 /**
  * Demo accounts that blocked the signed-in user. Their profile, posts, stories
@@ -44,7 +34,7 @@ export const DEMO_BLOCKED_USERS: BlockedUser[] = [
  * demo list is local; the real check comes from GET /users/:username
  * (`hasBlockedMe`).
  */
-export const DEMO_HAS_BLOCKED_ME = ['nora_shoots'];
+export const DEMO_HAS_BLOCKED_ME = [];
 
 /** A short label such as "2d ago", "3h ago" or "just now". */
 export function blockedAgo(iso: string, now = Date.now()): string {
