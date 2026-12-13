@@ -1,41 +1,4 @@
-/**
- * Direct-message types, settings and empty legacy fixture exports.
- *
- * ## Why the Instagram DM screens look like they do
- *
- * The whole design removes work between "I want to say something" and "it is
- * sent":
- *
- * - The top bar is one line: back, the person, call and info. Nothing else
- *   competes with the conversation.
- * - Bubbles are 18 px rounded with a small tail on the bottom corner, so the
- *   eye can tell own from other in one glance. Own bubbles are Instagram blue
- *   (#3797F0) with white text, on the right; other bubbles are #EFEFEF (light)
- *   or #262626 (dark) with black/white text, on the left. Max width 75% keeps
- *   long messages readable.
- * - The time is 11 px grey under the last bubble of a group, not under every
- *   bubble. A seen avatar sits under the last message the other person read:
- *   one small photo says more than a "Seen" label.
- * - The composer is a floating pill, not a full-width bar. It looks light, and
- *   the three actions inside it (camera, photos, mic) are reachable with a
- *   thumb.
- * - The inbox opens with notes and stories: the fastest way to reply to
- *   someone is to tap their face, not to search for their name.
- * - Search sits at the top of the inbox because a DM is usually "find this
- *   person fast".
- * - Gaps: 4 px between bubbles from the same sender, 12 px between senders, so
- *   a burst of messages reads as one turn.
- *
- * ## Data
- *
- * The Worker already has `/api/threads` and `/api/threads/:id/messages`
- * (see docs/api-contract.md). Until the client is pointed at it, the screens
- * read `store/dmStore.ts`, which is seeded from this file. Every shape below
- * matches the fields the screens need, so swapping in `lib/api.ts` calls later
- * does not change the UI.
- *
- * Accounts come from `lib/profileData.ts`; this file never invents a person.
- */
+/** Direct-message types, settings and empty legacy fixture exports. */
 
 /** What a message carries. */
 export type DmMessageKind =
@@ -229,9 +192,6 @@ export type DmThreadSummary = {
   online: boolean;
 };
 
-const photo = (seed: string, width = 900, height = 900) =>
-  `https://picsum.photos/seed/${encodeURIComponent(seed)}/${width}/${height}`;
-
 export const DM_EMOJIS = ['❤️', '😂', '😮', '😢', '😡', '👍'] as const;
 
 /** Name and own-bubble colour per theme, for the details screen. */
@@ -269,29 +229,7 @@ export const DEFAULT_DM_SETTINGS: DmSettings = {
 /** Who is online right now. A presence service replaces this later. */
 export const DM_ONLINE = [];
 
-function message(
-  threadId: string,
-  id: string,
-  senderId: string,
-  createdAt: string,
-  body: Omit<Partial<DmMessage>, 'id' | 'threadId' | 'senderId' | 'createdAt'> & {
-    kind: DmMessageKind;
-  }
-): DmMessage {
-  return {
-    id,
-    threadId,
-    senderId,
-    createdAt,
-    reactions: {},
-    status: 'seen',
-    ...body,
-  };
-}
-
 export const DEMO_THREADS: DmThread[] = [];
-
-const alex = 'alex_travels';
 
 export const DEMO_MESSAGES: Record<string, DmMessage[]> = {};
 
