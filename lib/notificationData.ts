@@ -425,10 +425,7 @@ export function notificationFromRow(row: NotificationRow): AppNotification {
 
 /** Builds the demo rows with fresh timestamps. */
 export function seedNotifications(): AppNotification[] {
-  return SEEDS.map((seed) => {
-    const { minutes, unread, ...row } = seed;
-    return { ...row, at: ago(minutes), read: !unread };
-  });
+  return [];
 }
 
 export const SEED_FOLLOW_REQUESTS: FollowRequest[] = [
