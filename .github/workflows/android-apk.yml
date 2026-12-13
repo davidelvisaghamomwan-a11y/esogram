@@ -105,9 +105,9 @@ jobs:
 
       - name: Validate Cloudflare Worker JavaScript
         run: |
-          node --check worker/src/index.js
-          node --check worker/src/stripe.js
-          node --check worker/src/ai-moderation.js
+          node --input-type=module --check < worker/src/index.js
+          node --input-type=module --check < worker/src/stripe.js
+          node --input-type=module --check < worker/src/ai-moderation.js
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
