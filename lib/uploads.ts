@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { API_BASE_URL as API_BASE, isApiConfigured as isUploadApiConfigured } from './config';
 import { loadSession } from './session';
+import { apiRequest, getTwoFactorDeviceToken } from './api';
 
 export { isUploadApiConfigured };
 
@@ -262,6 +263,8 @@ async function postFile(
     const request = new XMLHttpRequest();
     request.open('POST', url);
     if (token) request.setRequestHeader('Authorization', `Bearer ${token}`);
+    const deviceToken = getTwoFactorDeviceToken();
+    if (deviceToken) request.setRequestHeader('x-2fa-device', deviceToken);
     request.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
         options.onProgress?.(Math.min(1, event.loaded / event.total));
@@ -327,6 +330,38 @@ async function uploadMediaAs(
 }
 
 /**
+ * Uploads a direct-message attachment to the private message/ R2 namespace.
+ * Audio is accepted only for message attachments by the Worker.
+ */
+export async function uploadMessageFile(
+  uri: string,
+  fileName: string,
+  mimeType: string,
+  options: UploadOptions = {}
+): Promise<UploadResult> {
+  if (!isUploadApiConfigured) throw new Error('Messaging uploads require the Esogram API');
+  const form = new FormData();
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(uri)).blob();
+    form.append('file', blob, fileName);
+  } else {
+    form.append('file', { uri, name: fileName, type: mimeType } as unknown as Blob);
+  }
+  form.append('kind', 'message');
+  const token = await loadSession();
+  const response = await postFile(`${API_BASE}/api/uploads`, form, token, options);
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`message attachment upload failed with ${response.status}`);
+  }
+  const data = JSON.parse(response.body) as { key: string; url?: string };
+  return {
+    key: data.key,
+    url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\/+/, '')}`,
+    mocked: false,
+  };
+}
+
+/**
  * Sends a new profile photo to the Worker (`POST /api/me/avatar`), which stores
  * it in R2 and updates `avatar_key` on the signed-in user.
  */
@@ -347,16 +382,10 @@ export async function uploadAvatar(media: PickedMedia): Promise<UploadResult> {
     } as unknown as Blob);
   }
 
-  const token = await loadSession();
-  const response = await fetch(`${API_BASE}/api/me/avatar`, {
+  const data = await apiRequest<{ avatar_key: string; avatar_url?: string }>('/api/me/avatar', {
     method: 'POST',
     body: form,
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
-  if (!response.ok) {
-    throw new Error(`avatar upload failed with ${response.status}`);
-  }
-  const data = (await response.json()) as { avatar_key: string; avatar_url?: string };
+  }, 60000);
   return {
     key: data.avatar_key,
     url: data.avatar_url ?? `${API_BASE}/media/${data.avatar_key.replace(/^\/+/, '')}`,

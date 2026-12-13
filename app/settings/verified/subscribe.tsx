@@ -1,5 +1,5 @@
 /**
- * Subscribe to Meta Verified — /settings/verified/subscribe
+ * Subscribe to Esogram Verified — /settings/verified/subscribe
  *
  * Deep link: esogram://settings/verified/subscribe
  *
@@ -83,7 +83,7 @@ export default function SubscribeVerifiedScreen() {
 
   const askCancel = async () => {
     const ok = await confirm({
-      title: 'Cancel Meta Verified?',
+      title: 'Cancel Esogram Verified?',
       message: 'The blue tick is removed now. You can subscribe again later.',
       confirmLabel: 'Cancel subscription',
       cancelLabel: 'Keep it',
@@ -98,12 +98,12 @@ export default function SubscribeVerifiedScreen() {
   // This route is both the purchase page and the manage page in the brief.
   if (isVerified && subscription && !justSubscribed) {
     return (
-      <VerifiedScreen title="Meta Verified" subtitle="Active subscription">
+      <VerifiedScreen title="Esogram Verified" subtitle="Active subscription">
         <BlueGradient style={styles.activeHero} from="#0095F6" to="#7C3AED">
           <View style={styles.activeIcon}>
             <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
           </View>
-          <Text style={styles.activeKicker}>META VERIFIED</Text>
+          <Text style={styles.activeKicker}>ESOGRAM VERIFIED</Text>
           <Text style={styles.activeTitle}>You&apos;re Verified</Text>
           <Text style={styles.activeBody}>
             Verified on {formatVerifiedDate(subscription.startedAt)}
@@ -176,7 +176,7 @@ export default function SubscribeVerifiedScreen() {
 
   return (
     <View style={styles.fill}>
-    <VerifiedScreen title="Subscribe" subtitle="Meta Verified">
+    <VerifiedScreen title="Subscribe" subtitle="Esogram Verified">
       <View style={styles.headline}>
         <VerifiedBadge size={18} />
         <Text style={[styles.headlineText, { color: theme.text }]}>
@@ -354,7 +354,7 @@ export default function SubscribeVerifiedScreen() {
       <VerifiedCard>
         <View style={styles.summaryRow}>
           <Text style={[styles.summaryLabel, { color: theme.textMuted }]}>
-            Meta Verified · {chosen.label}
+            Esogram Verified · {chosen.label}
           </Text>
           <Text style={[styles.summaryValue, { color: theme.text }]}>{money(chosen.price)}</Text>
         </View>
@@ -363,7 +363,7 @@ export default function SubscribeVerifiedScreen() {
           <Text style={[styles.summaryValue, { color: theme.text }]}>{money(chosen.price)}</Text>
         </View>
         <Text style={[styles.summaryNote, { color: theme.textMuted }]}>
-          Renews every {chosen.per} at {money(chosen.price)}. Cancel anytime in Meta Verified →
+          Renews every {chosen.per} at {money(chosen.price)}. Cancel anytime in Esogram Verified →
           Manage subscription.
         </Text>
       </VerifiedCard>

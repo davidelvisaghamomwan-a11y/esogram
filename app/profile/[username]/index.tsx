@@ -5,6 +5,7 @@ import { ProfileScreen } from '@/components/profile/ProfileScreen';
 import { ProfileBoundary } from '@/components/profile/ProfileBoundary';
 import { UserNotFound } from '@/components/profile/UserNotFound';
 import { fetchProfile } from '@/lib/api';
+import { refreshOtherAvatar } from '@/lib/profileAvatar';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { goBack } from '@/utils/navigation';
@@ -31,6 +32,13 @@ export default function ProfileByUsernameScreen() {
   const users = useProfileStore((state) => state.users);
   const known = Boolean(username) && Boolean(users[username] || users[username.toLowerCase()] || username === me);
   const [state, setState] = useState<'loading' | 'missing' | 'ready'>('loading');
+
+  useEffect(() => {
+    if (!known || !username || username === me) return;
+    let alive = true;
+    void refreshOtherAvatar(username, () => alive).catch(() => {});
+    return () => { alive = false; };
+  }, [known, username, me]);
 
   useEffect(() => {
     if (!username) {

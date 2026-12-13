@@ -38,6 +38,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
+import { StorySoundtrack } from '@/components/story/StoryMusic';
+import { StoryText } from '@/components/story/StoryText';
 import { StoryMedia } from '@/components/story/StoryMedia';
 import { StoryProgress } from '@/components/story/StoryProgress';
 import { StoryStickerView } from '@/components/story/StoryStickerView';
@@ -45,6 +47,7 @@ import { StoryViewersSheet } from '@/components/story/StoryViewersSheet';
 import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { STORY } from '@/lib/storyTheme';
 import { storyTimeAgo, type Story } from '@/lib/storyData';
+import { showDeleteError } from '@/utils/deleteError';
 import { isApiConfigured } from '@/lib/config';
 import { firstUnseenStory, liveStories } from '@/lib/storyNavigation';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
@@ -517,6 +520,8 @@ export default function StoryViewerScreen() {
       ]}
       {...swipe.panHandlers}>
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
+        {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
+          playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
         <StoryMedia story={story} muted={muted} paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
       </View>
 
@@ -555,22 +560,7 @@ export default function StoryViewerScreen() {
             },
           ]}
         >
-          <Text
-            style={{
-              color: layer.color,
-              fontSize: layer.size,
-              fontWeight: '700',
-              textAlign: 'center',
-              fontFamily: layer.font === 'serif' ? 'Georgia' : layer.font === 'mono' ? 'Courier' : undefined,
-              backgroundColor: layer.background ? 'rgba(0,0,0,0.55)' : 'transparent',
-              paddingHorizontal: layer.background ? 8 : 0,
-              paddingVertical: layer.background ? 3 : 0,
-              borderRadius: 6,
-              overflow: 'hidden',
-            }}
-          >
-            {layer.text}
-          </Text>
+          <StoryText layer={layer} paused={paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
         </View>
       ))}
 
@@ -642,7 +632,7 @@ export default function StoryViewerScreen() {
             <Text style={styles.time}>{storyTimeAgo(story.createdAt)}</Text>
           </Pressable>
           <View style={styles.headerRight}>
-            {story.kind === 'video' || story.kind === 'boomerang' ? (
+            {story.music || story.kind === 'video' || story.kind === 'boomerang' ? (
               <Pressable onPress={() => setMuted((value) => !value)} style={styles.circleButton} accessibilityRole="button" accessibilityLabel={muted ? 'Turn story sound on' : 'Mute story sound'}>
                 <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={STORY.text} />
               </Pressable>
@@ -822,11 +812,12 @@ export default function StoryViewerScreen() {
               <SheetRow
                 icon="trash-outline"
                 label="Delete story"
-                onPress={async () => {
+                onPress={() => {
                   setMoreOpen(false);
-                  const deleted = await deleteStory(story.id);
-                  flash(deleted ? 'Story deleted' : 'Could not delete story. Try again.');
-                  if (deleted) close();
+                  void deleteStory(story.id).then((deleted) => {
+                    if (!deleted) showDeleteError('story');
+                  });
+                  close();
                 }}
               />
             </>

@@ -187,7 +187,7 @@ export const useAccountDeleteStore = create<AccountDeleteState>((set, get) => ({
     await get().expireIfDue();
   },
 
-  seedPreview: (status, username = 'alex_travels') => {
+  seedPreview: (status, username = '') => {
     if (get().info) return;
     const info: DeletedInfo = { ...demoDeletedInfo(status, username), preview: true };
     // A preview must not hide a real account from the feed or search.

@@ -41,12 +41,15 @@ import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
+import { showDeleteError } from '@/utils/deleteError';
+import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { ReelActions } from './ReelActions';
 import { ReelCommentsSheet } from './ReelCommentsSheet';
+import { ReelGiftSheet } from './ReelGiftSheet';
 import { ReelInfo } from './ReelInfo';
 import { ReelOptionsSheet } from './ReelOptionsSheet';
 import { ReelProgress } from './ReelProgress';
@@ -85,6 +88,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const frameWidth = Math.min(width, Math.round((height * 9) / 16));
 
   const status = useReelsStore((state) => state.status);
+  const lastError = useReelsStore((state) => state.lastError);
   const currentIndex = useReelsStore((state) => state.currentIndex);
   const likedIds = useReelsStore((state) => state.likedIds);
   const savedIds = useReelsStore((state) => state.savedIds);
@@ -129,6 +133,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   );
 
   const [sheet, setSheet] = useState<Sheet>(null);
+  // The gift sheet is separate: the reel keeps playing under it.
+  const [giftOpen, setGiftOpen] = useState(false);
   // The "For you" menu at the top left: everyone, or the people I follow.
   const [mode, setMode] = useState<'forYou' | 'following'>('forYou');
   const [feedMenu, setFeedMenu] = useState(false);
@@ -176,9 +182,24 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
 
   useEffect(() => {
     setProgress(0);
+    // A new reel is on screen: the gift sheet belongs to the old one.
+    setGiftOpen(false);
     const reel = list[currentIndex];
     if (reel) markViewed(reel.id);
   }, [currentIndex, list, markViewed]);
+
+  useEffect(() => {
+    if (list.length > 0 && currentIndex >= list.length) {
+      setCurrentIndex(list.length - 1);
+    }
+  }, [currentIndex, list.length, setCurrentIndex]);
+  // Gifts already on this reel: the seeded count plus every gift sent here.
+  const sentGifts = useGiftStore((state) => state.gifts);
+  const giftsOnReel = useCallback(
+    (reel: { id: string; gifts?: number }) =>
+      (reel.gifts ?? 0) + sentGifts.filter((gift) => gift.postId === reel.id).length,
+    [sentGifts]
+  );
 
   /*
    * The settled offset is the active reel. Full-height paging makes this exact,
@@ -217,6 +238,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     status === 'ready' &&
     Boolean(initialReelId) &&
     !reels.some((reel) => reel.id === initialReelId);
+  const emptyFollowing = status === 'ready' && mode === 'following' && list.length === 0 && reels.length > 0;
+  const showError = missing && Boolean(lastError);
 
   const isFollowing = useCallback(
     (reel: Reel | undefined) =>
@@ -259,7 +282,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: () => removeReel(reel.id),
+        onPress: () => { void removeReel(reel.id).then((deleted) => {
+          if (!deleted) showDeleteError('reel');
+        }); },
       },
     ]);
   };
@@ -316,7 +341,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     );
   }
 
-  if (missing || notFound) {
+  if (missing || notFound || emptyFollowing) {
     return (
       <View style={styles.root}>
         <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
@@ -333,20 +358,21 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         <View style={styles.empty}>
           <Ionicons name="film-outline" size={48} color="#D3D3D3" />
           <Text style={styles.emptyTitle}>
-            {notFound ? 'This reel is not available' : 'No reels yet'}
+            {showError ? 'Could not load reels' : notFound ? 'This reel is not available' : emptyFollowing ? 'No reels from accounts you follow' : 'No reels yet'}
           </Text>
           <Text style={styles.emptyBody}>
-            {notFound
+            {showError ? lastError : notFound
               ? 'The link may have expired, or the reel was removed.'
+              : emptyFollowing ? 'See reels from everyone instead.'
               : 'Record a reel and it will play here.'}
           </Text>
           <Pressable
-            onPress={() => (notFound ? go('/reels') : go('/create/reel'))}
+            onPress={() => (showError ? void load() : notFound ? go('/reels') : emptyFollowing ? setMode('forYou') : go('/create/reel'))}
             style={styles.emptyButton}
             accessibilityRole="button"
-            accessibilityLabel={notFound ? 'Open Reels' : 'Create a reel'}>
+            accessibilityLabel={showError ? 'Retry loading reels' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}>
             <Text style={styles.emptyButtonText}>
-              {notFound ? 'Open Reels' : 'Create a reel'}
+              {showError ? 'Try again' : notFound ? 'Open Reels' : emptyFollowing ? 'Show all reels' : 'Create a reel'}
             </Text>
           </Pressable>
         </View>
@@ -384,6 +410,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 reel={item}
                 active={active && sheet === null && focused}
                 muted={muted}
+                ducked={active && giftOpen}
                 labels={LABELS}
                 onLongPress={() => {
                   if (active) setSheet('options');
@@ -424,6 +451,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onShare={share}
                 onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
+                gifts={giftsOnReel(item)}
+                onGift={() => setGiftOpen(true)}
                 muted={muted}
                 onToggleMute={toggleMuted}
               />
@@ -572,6 +601,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       ) : null}
 
       <ReelToast />
+
+      {/* Gifts: the sheet covers the bottom half and leaves the reel playing. */}
+      {currentReel && giftOpen ? (
+        <ReelGiftSheet
+          reelId={currentReel.id}
+          creator={currentReel.username}
+          onClose={() => setGiftOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }

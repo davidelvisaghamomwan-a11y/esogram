@@ -7,16 +7,18 @@ let privacy = true;
 let uploadFails = false;
 let created = { id: 'server-story' };
 let deleteSucceeds = false;
+let deleteResponse;
+let feedRows = null;
 const uploads = [];
 const calls = [];
 const mockApi = {
   isStoryPrivacyEnforced: async () => privacy,
   createStory: async (body) => { calls.push(['create', body]); return created; },
-  deleteStoryRemote: async (id) => { calls.push(['delete', id]); return deleteSucceeds; },
+  deleteStoryRemote: async (id) => { calls.push(['delete', id]); return deleteResponse ?? deleteSucceeds; },
   markStorySeen: async (id) => { calls.push(['seen', id]); return true; },
   likeStoryRemote: async (id, liked) => { calls.push(['like', id, liked]); return true; },
   votePoll: async () => {}, answerQuiz: async () => {}, answerQuestion: async () => {}, slideEmoji: async () => {},
-  fetchStoryFeed: async () => null, replyToStory: async () => true,
+  fetchStoryFeed: async () => feedRows, replyToStory: async () => true,
 };
 const mocks = {
   '@react-native-async-storage/async-storage': { __esModule: true, default: storage },
@@ -61,10 +63,23 @@ new Function('require', 'module', 'exports', js)((id) => {
   store.getState().markSeen(result.id);
   assert.ok(calls.some((call) => call[0] === 'like' && call[1] === 'server-story'));
   assert.ok(calls.some((call) => call[0] === 'seen' && call[1] === 'server-story'));
-  assert.equal(await store.getState().deleteStory(result.id), false);
+  let finishDelete;
+  deleteResponse = new Promise((resolve) => { finishDelete = resolve; });
+  const deleting = store.getState().deleteStory(result.id);
+  assert.equal(store.getState().storyById(result.id), null, 'story disappears while deletion is pending');
+  feedRows = [{ id: 'server-story', username: 'owner', media_type: 'IMAGE', audience: 'EVERYONE', created_at: new Date().toISOString() }];
+  await store.getState().syncFromServer();
+  assert.equal(store.getState().storyById('server-story'), null, 'a refresh cannot reinsert a pending deletion');
+  store.getState().receiveStory({ id: 'server-story', username: 'owner' });
+  assert.equal(store.getState().storyById('server-story'), null, 'a socket event cannot reinsert a pending deletion');
+  finishDelete(false);
+  assert.equal(await deleting, false);
   assert.ok(store.getState().storyById(result.id));
+  deleteResponse = undefined;
   deleteSucceeds = true;
   assert.equal(await store.getState().deleteStory(result.id), true);
   assert.equal(store.getState().storyById(result.id), null);
+  await store.getState().syncFromServer();
+  assert.equal(store.getState().storyById('server-story'), null, 'a stale refresh cannot reinsert a deleted story');
   console.log('Story publication checks passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8')
   .replace(/^import .*?;\n/gm, '');
 source = `const AI_CHARACTER_SCHEMA=[], aiCharacterRoutes=()=>[], ensureAiCharacterPhotoColumns=()=>{},
-createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},
+createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},
 createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);

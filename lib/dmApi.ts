@@ -51,7 +51,7 @@ export async function fetchThreadMessages(threadId: string): Promise<MessageRow[
   }
 }
 
-/** Text only for now; media needs the upload route first. */
+/** Persists text-only messages in D1. */
 export async function postThreadMessage(threadId: string, body: string): Promise<boolean> {
   try {
     await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
@@ -61,6 +61,41 @@ export async function postThreadMessage(threadId: string, body: string): Promise
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Persists an uploaded photo/video attachment in the conversation. */
+export async function postThreadMedia(
+  threadId: string,
+  mediaKey: string,
+  kind: 'photo' | 'video',
+  durationMs?: number,
+  caption?: string
+): Promise<{ id: string; body?: string | null; media_url: string | null; created_at: string } | null> {
+  try {
+    return await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ media_key: mediaKey, kind, duration_ms: durationMs ?? 0, body: caption ?? '' }),
+    });
+  } catch {
+    return null;
+  }
+}
+
+/** Persists an uploaded voice recording in the voice-message and message tables. */
+export async function postThreadVoice(
+  threadId: string,
+  mediaKey: string,
+  durationMs: number,
+  caption?: string
+): Promise<{ id: string; body?: string | null; media_url: string; created_at: string } | null> {
+  try {
+    return await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/voice`, {
+      method: 'POST',
+      body: JSON.stringify({ media_key: mediaKey, duration_ms: durationMs, body: caption ?? '' }),
+    });
+  } catch {
+    return null;
   }
 }
 

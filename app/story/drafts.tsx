@@ -60,6 +60,7 @@ export default function StoryDraftsScreen() {
                 `uri=${encodeURIComponent(item.uri)}`,
                 `kind=${item.kind}`,
                 `duration=${item.durationMs}`,
+                item.photoScale ? `photoScale=${item.photoScale}` : '',
                 item.caption ? `caption=${encodeURIComponent(item.caption)}` : '',
               ]
                 .filter(Boolean)

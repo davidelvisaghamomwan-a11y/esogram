@@ -62,6 +62,8 @@ type PrivateState = {
   sendFollowRequest: (username: string) => Promise<void>;
   /** Record a pending request returned by the server. */
   recordRequested: (username: string) => void;
+  /** Record a request already accepted by the server. */
+  markRequested: (username: string) => void;
   /** DELETE /follow/request/:id/cancel. */
   cancelRequest: (username: string) => Promise<void>;
   /** POST /follow/request/:id/accept. */
@@ -142,6 +144,8 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
     get().refreshRequests();
     return { autoAccepted };
   },
+
+  markRequested: (username) => get().recordRequested(username),
 
   recordRequested: (username) => {
     if (get().requested.includes(username)) return;

@@ -104,6 +104,8 @@ export type FeedPost = {
   audience?: 'everyone' | 'close_friends';
   /** The AI scan marked it sensitive: the media waits behind a tap-to-view cover. */
   sensitive?: boolean;
+  /** Gifts already sent on this post, shown under the gift icon. */
+  gifts?: number;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -441,6 +443,12 @@ export async function setPostLiked(postId: string, liked: boolean): Promise<void
     method: 'POST',
     body: JSON.stringify({ liked }),
   });
+}
+
+export async function loadSavedPosts(): Promise<FeedPost[]> {
+  if (!isFeedApiConfigured) return [];
+  const response = await request<{ posts: PostRow[] }>('/api/saved?limit=100');
+  return (Array.isArray(response.posts) ? response.posts : []).map(feedPostFromRow);
 }
 
 export async function setPostSaved(postId: string, saved: boolean): Promise<void> {

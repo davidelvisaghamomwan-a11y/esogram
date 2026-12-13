@@ -4,6 +4,7 @@ import { Avatar } from '@/components/Avatar';
 import { Icon } from '@/components/Icon';
 import type { FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
+import { POST_AUTHOR_FONT_SIZE } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
 import { usePrivateStore } from '@/store/privateStore';
@@ -18,7 +19,6 @@ type Props = {
   onOpenOptions: () => void;
 };
 
-const EMPTY_FOLLOWING: string[] = [];
 
 /**
  * Avatar, username, blue check, place line, audio line and the three dots.
@@ -30,12 +30,13 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
-  const following = useProfileStore((state) => state.following[me] ?? EMPTY_FOLLOWING);
+  const isFollowing = useProfileStore((state) =>
+    state.following[me]?.includes(post.author.username) ?? false
+  );
   const requested = usePrivateStore((state) => state.requested);
   const followUser = useFollowStore((state) => state.followUser);
   const author = users[post.author.username];
   const isOwn = post.author.username === me;
-  const isFollowing = following.includes(post.author.username);
   const isRequested = requested.includes(post.author.username);
   // The signed-in profile store is the canonical, freshly synced avatar; the feed row is fallback only.
   const avatar = author?.avatar || post.author.avatar;
@@ -138,6 +139,7 @@ const styles = StyleSheet.create({
   },
   authorText: {
     flex: 1,
+    minWidth: 0,
     marginLeft: 10,
     marginRight: 4,
   },
@@ -145,10 +147,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
   },
   username: {
-    fontSize: 14,
+    fontSize: POST_AUTHOR_FONT_SIZE,
     fontWeight: '700',
     flexShrink: 1,
   },

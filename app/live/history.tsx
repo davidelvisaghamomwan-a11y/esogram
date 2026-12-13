@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { deleteLiveHistory, fetchLiveHistory, type LiveHistoryEntry } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
+import { showDeleteError } from '@/utils/deleteError';
 
 export default function LiveHistoryScreen() {
   const theme = useTheme();
@@ -14,7 +15,23 @@ export default function LiveHistoryScreen() {
   const [tab, setTab] = useState<'my' | 'watched' | 'saved'>('my');
   const load = useCallback(async () => { try { setItems(await fetchLiveHistory()); } finally { setLoading(false); } }, []);
   useEffect(() => { load(); }, [load]);
-  const remove = async (id: string) => { await deleteLiveHistory(id); await load(); };
+  const remove = async (id: string) => {
+    const index = items.findIndex((item) => item.live_id === id);
+    const removed = items[index];
+    if (!removed) return;
+    setItems((current) => current.filter((item) => item.live_id !== id));
+    try {
+      await deleteLiveHistory(id);
+    } catch {
+      setItems((current) => {
+        if (current.some((item) => item.live_id === id)) return current;
+        const restored = [...current];
+        restored.splice(Math.min(index, restored.length), 0, removed);
+        return restored;
+      });
+      showDeleteError('live');
+    }
+  };
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]}>
       <View style={[styles.header, { paddingHorizontal: layout.gutter, borderColor: theme.border }]}>

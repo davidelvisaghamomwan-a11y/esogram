@@ -33,14 +33,14 @@ export function GiftPicker({
             onPress={() => onSelect(gift)}
             disabled={disabled}
             accessibilityRole="button"
-            accessibilityLabel={`Send ${gift.name}, ${gift.price} dollars`}
+            accessibilityLabel={`Send ${gift.name}, ${gift.price} coins`}
             style={({ pressed }) => [
               styles.tile,
               { opacity: disabled ? 0.4 : pressed ? 0.7 : 1 },
             ]}>
             <Text style={styles.emoji}>{gift.emoji}</Text>
             <Text style={styles.name}>{gift.name}</Text>
-            <Text style={styles.price}>${gift.price}</Text>
+            <Text style={styles.price}>{gift.price} coins</Text>
           </Pressable>
         ))}
       </View>

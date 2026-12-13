@@ -20,10 +20,15 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { deleteHighlight, type HighlightSummary } from '@/lib/highlightApi';
+import { type HighlightSummary } from '@/lib/highlightApi';
+import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
+import { showDeleteError } from '@/utils/deleteError';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest, deletePost, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
+import { loadProfileReels } from '@/lib/media/profileReels';
+import { refreshOwnBio } from '@/lib/profileBio';
+import { savePickedAvatar } from '@/lib/profileAvatar';
 import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
 import { profileGridThumbnail } from '@/lib/profileGrid';
 import { fetchPostTags, fetchTaggedPosts } from '@/lib/tagApi';
@@ -98,7 +103,9 @@ export function ProfileScreen() {
   const goneAccounts = useAccountDeleteStore((state) => state.gone);
   const posts = useProfileStore((state) => state.posts);
   // A post deleted or archived anywhere leaves the viewer too.
-  const hiddenFeedIds = useFeedStore((state) => state.hiddenIds);
+  const hiddenIds = useFeedStore((state) => state.hiddenIds);
+  const pendingDeleteIds = useFeedStore((state) => state.pendingDeleteIds);
+  const hiddenFeedIds = useMemo(() => [...hiddenIds, ...pendingDeleteIds], [hiddenIds, pendingDeleteIds]);
   const reels = useProfileStore((state) => state.reels);
   // Reels that came from the Worker live in their own store.
   const storeReels = useReelsStore((state) => state.reels);
@@ -106,12 +113,12 @@ export function ProfileScreen() {
   const hiddenTagged = useTagHideStore((state) => state.hidden);
   const loadReels = useReelsStore((state) => state.load);
   // Upcoming Live: the soonest reminder kept by the live store.
+  const ownerId = users[me]?.id;
   const nextLive = useLiveStore((state) =>
     state.scheduled
-      .filter((item) => new Date(item.startsAt).getTime() > Date.now())
+      .filter((item) => ownerId && item.ownerId === ownerId && new Date(item.startsAt).getTime() > Date.now())
       .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0]
   );
-  const updateAvatar = useProfileStore((state) => state.updateAvatar);
   const blockedList = useProfileStore((state) => state.blocked);
   const hasBlockedMe = useBlockedStore((state) => state.hasBlockedMe);
   const verified = useVerifiedStore((state) => state.isVerified);
@@ -148,9 +155,12 @@ export function ProfileScreen() {
   // The whole rows that came with the tiles. The viewer draws them as the home
   // feed does, so a caption, a like count and a video poster are all real.
   const [profileFeed, setProfileFeed] = useState<FeedPost[]>([]);
+  const [profileTotal, setProfileTotal] = useState<{ username: string; count: number } | null>(null);
   const [profileCursor, setProfileCursor] = useState<string | null>(null);
   const [gridLoading, setGridLoading] = useState(false);
   const [gridLoaded, setGridLoaded] = useState(false);
+  const [profileReelsLoading, setProfileReelsLoading] = useState(false);
+  const [profileReelsError, setProfileReelsError] = useState(false);
   // Tagged tab: other people's posts that carry this account as a tagged
   // person. GET /api/profile/:username/tagged leaves out a removed or hidden tag.
   const [taggedTiles, setTaggedTiles] = useState<GridItem[]>([]);
@@ -163,6 +173,16 @@ export function ProfileScreen() {
   const [avatarPhotoOpen, setAvatarPhotoOpen] = useState(false);
   const [aboutSheet, setAboutSheet] = useState(false);
   const notificationsOn = usePostNotificationsStore((state) => Boolean(state.on[username]));
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      if (isMe && account?.id) {
+        void refreshOwnBio(username, account.id, () => active).catch(() => {});
+      }
+      return () => { active = false; };
+    }, [account?.id, isMe, username])
+  );
 
   // Each profile/tab starts with 15 tiles; scrolling reveals the next batch.
   useEffect(() => {
@@ -213,7 +233,7 @@ export function ProfileScreen() {
     const name = account.username;
     // A Reel is a video: a photo with no video is not on this tab.
     const fromServer = storeReels
-      .filter((reel) => reel.username === name && Boolean(reel.video))
+      .filter((reel) => reel.username === name && Boolean(reel.video) && !pendingDeleteIds.includes(reel.id))
       .map((reel) => ({
         id: reel.id,
         views: reel.views ?? 0,
@@ -222,7 +242,7 @@ export function ProfileScreen() {
       }));
     const seen = new Set(fromServer.map((reel) => reel.id));
     const fromDevice = reels
-      .filter((reel) => reel.username === name && !seen.has(reel.id) && Boolean(reel.video))
+      .filter((reel) => reel.username === name && !seen.has(reel.id) && Boolean(reel.video) && !pendingDeleteIds.includes(reel.id))
       .map((reel) => ({
         id: reel.id,
         views: reel.views ?? 0,
@@ -233,7 +253,7 @@ export function ProfileScreen() {
       (left, right) =>
         new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
     );
-  }, [account, reels, storeReels]);
+  }, [account, reels, storeReels, pendingDeleteIds]);
   const taggedPosts = useMemo(
     () =>
       account
@@ -255,6 +275,7 @@ export function ProfileScreen() {
     setProfileTiles([]);
     setProfileFeed([]);
     setProfileCursor(null);
+    setProfileTotal(null);
     setGridLoaded(false);
     if (!accountName) {
       return () => {
@@ -266,6 +287,7 @@ export function ProfileScreen() {
       .then((page) => {
         if (!alive) return;
         setProfileTiles(page.tiles);
+        if (page.total !== null) setProfileTotal({ username: accountName, count: page.total });
         setProfileFeed(page.posts);
         setProfileCursor(page.cursor);
         setGridLoaded(true);
@@ -279,13 +301,32 @@ export function ProfileScreen() {
     return () => {
       alive = false;
     };
-  }, [accountName]);
+  }, [accountName, publishedPostId]);
 
-  // Reels tab: the Reels store holds the Worker rows, so it loads once.
+  // Read this profile's videos, including those outside the global feed page.
   useEffect(() => {
-    if (tab !== 'reels' || !accountName) return;
-    if (useReelsStore.getState().status === 'idle') void loadReels();
-  }, [accountName, loadReels, tab]);
+    let alive = true;
+    if (tab !== 'reels' || !accountName) return () => { alive = false; };
+    const viewer = me;
+    const isCurrent = () => alive && useProfileStore.getState().me === viewer;
+    setProfileReelsLoading(true);
+    setProfileReelsError(false);
+    void (async () => {
+      if (useReelsStore.getState().status !== 'ready' || useReelsStore.getState().loadedFor !== viewer) {
+        await loadReels();
+        if (isCurrent() && useReelsStore.getState().loadedFor !== viewer) await loadReels();
+      }
+      if (!isCurrent()) return;
+      await loadProfileReels(accountName, isCurrent, (items) => {
+        useReelsStore.getState().addProfileReels(viewer, items);
+      });
+    })().catch(() => {
+      if (isCurrent()) setProfileReelsError(true);
+    }).finally(() => {
+      if (isCurrent()) setProfileReelsLoading(false);
+    });
+    return () => { alive = false; };
+  }, [accountName, loadReels, me, tab]);
 
   // Tagged tab: other people's posts that tag this account.
   useEffect(() => {
@@ -397,6 +438,9 @@ export function ProfileScreen() {
 
   /** Avatar on your own profile opens the photo picker (PUT /users/me/avatar). */
   const pickAvatar = useCallback(async () => {
+    const owner = useProfileStore.getState();
+    const ownerId = owner.users[owner.me]?.id;
+    if (!owner.me || !ownerId) return;
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
       show('Photo access is needed to change your photo.');
@@ -409,9 +453,14 @@ export function ProfileScreen() {
       quality: 0.85,
     });
     if (result.canceled || !result.assets[0]) return;
-    updateAvatar(result.assets[0].uri);
-    show('Profile photo updated');
-  }, [show, updateAvatar]);
+    try {
+      const status = await savePickedAvatar(result.assets[0], owner.me, ownerId);
+      if (status === 'saved') show('Profile photo updated');
+      if (status === 'local') show('Photo saved on this device only.');
+    } catch {
+      show('Could not upload photo. Check the photo format, size and connection.');
+    }
+  }, [show]);
 
   const openAvatar = () => {
     if (!account) return;
@@ -585,7 +634,7 @@ export function ProfileScreen() {
     // Match only the exact uploaded URL; separate uploads have their own keys.
     const serverCovers = new Set([...rowsById.values()].map((post) => post.media[0]?.url));
     const fromDevice: GridItem[] = myPosts
-      .filter((post) => !known.has(post.id) && (post.media?.length || !serverCovers.has(post.image)))
+      .filter((post) => !hiddenFeedIds.includes(post.id) && !known.has(post.id) && (post.media?.length || !serverCovers.has(post.image)))
       .map((post) => ({
         key: `post-${post.id}`,
         id: post.id,
@@ -613,6 +662,8 @@ export function ProfileScreen() {
           type: 'reel' as const,
           image: reel.image,
           views: reel.views,
+          username: account.username,
+          createdAt: reel.createdAt,
         }))
       : tab === 'tagged'
         ? taggedLoaded && taggedTiles.length
@@ -626,9 +677,8 @@ export function ProfileScreen() {
   const availableGridItems = gridItems.filter((item) => item.type === 'reel' || !hiddenGridPosts.has(item.id));
 
   const gridEmptyText =
-    tab === 'reels' ? 'No reels yet.' : tab === 'tagged' ? 'No tagged posts yet.' : 'No posts yet.';
-  // Posts page on the server; Reels and Tagged have no route yet, so those two
-  // lists are cut into the same 15-tile steps on the device.
+    tab === 'reels' ? (profileReelsLoading ? 'Loading reels…' : profileReelsError ? 'Could not load reels. Try again later.' : 'No reels yet.')
+      : tab === 'tagged' ? 'No tagged posts yet.' : 'No posts yet.';
   const visibleGridItems = tab === 'posts' ? availableGridItems : availableGridItems.slice(0, visibleGridCount);
 
   /*
@@ -742,6 +792,12 @@ export function ProfileScreen() {
         ) : null}
         <ProfileHeader
           username={account.username}
+          postCount={Math.max(
+            postTiles.length,
+            profileTotal?.username === account.username
+              ? profileTotal.count - profileTiles.filter((tile) => hiddenFeedIds.includes(tile.id)).length
+              : 0
+          )}
           onBack={() => goBack('/home')}
           onAccountMenu={() => (isMe ? setAccountSheet(true) : setSafetySheet(true))}
           onBellPress={() => {
@@ -822,6 +878,11 @@ export function ProfileScreen() {
         {/* Child 1: sticky tabs */}
         <ProfileTabs active={tab} onChange={changeTab} />
 
+        {/* Tagged tab follows the Instagram reference: a quiet helper line above square thumbnails. */}
+        {tab === 'tagged' ? (
+          <Text style={[styles.taggedDescription, { color: theme.textMuted }]}>Photos and videos you’re tagged in</Text>
+        ) : null}
+
         {/* Child 2: grid */}
         <ProfileGrid
           items={visibleGridItems}
@@ -833,7 +894,9 @@ export function ProfileScreen() {
                 ? 'pricetag-outline'
                 : 'images-outline'
           }
-          loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading)}
+          loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading) || (tab === 'reels' && profileReelsLoading)}
+          tagged={tab === 'tagged'}
+          emptyDescription={tab === 'tagged' ? 'When someone tags you in a photo or video, it will show here.' : undefined}
           onPressPost={(postId) => {
             const index = viewerPosts.findIndex((post) => post.id === postId);
             if (index >= 0) setViewerIndex(index);
@@ -1080,15 +1143,6 @@ export function ProfileScreen() {
       {/* Account menu: switch, add, log out */}
       <Sheet visible={accountSheet} onClose={() => setAccountSheet(false)} title={account.username}>
         <ListRow
-          title="Monetization"
-          subtitle="Earnings, gifts and coins"
-          icon="wallet-outline"
-          onPress={() => {
-            setAccountSheet(false);
-            go('/monetization');
-          }}
-        />
-        <ListRow
           title="Switch account"
           subtitle="Open another profile"
           icon="swap-horizontal-outline"
@@ -1203,14 +1257,11 @@ export function ProfileScreen() {
                   {
                     text: 'Delete',
                     style: 'destructive',
-                    onPress: async () => {
-                      try {
-                        await deleteHighlight(target);
-                        reload();
-                        show('Highlight deleted');
-                      } catch {
-                        show('Could not delete highlight.');
-                      }
+                    onPress: () => {
+                      void useHighlightDeletionStore.getState().remove(target).then((deleted) => {
+                        if (deleted) reload();
+                        else showDeleteError('highlight');
+                      });
                     },
                   },
                 ]);
@@ -1260,6 +1311,8 @@ export function ProfileScreen() {
             onEndReached={loadNextGridPage}
             onDelete={(post) => void deleteProfilePost(post)}
             loading={gridLoading}
+            title={tab === 'tagged' ? 'Tagged' : 'Posts'}
+            tagged={tab === 'tagged'}
           />
         ) : null}
       </Modal>
@@ -1284,6 +1337,7 @@ export function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
+  taggedDescription: { textAlign: 'center', fontSize: 14, paddingTop: 13, paddingBottom: 12 },
   moderatorBanner: {
     flexDirection: 'row',
     alignItems: 'center',

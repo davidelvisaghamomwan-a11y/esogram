@@ -51,7 +51,7 @@ type AiStudioState = ToolRun & {
   select: (output: string) => void;
   loadDrafts: () => Promise<void>;
   saveDraft: () => Promise<AiDraft | null>;
-  removeDraft: (id: string) => Promise<void>;
+  removeDraft: (id: string) => Promise<boolean>;
   loadHost: () => Promise<void>;
   createHost: (input: { name: string; personality: string; knowledge?: string }) => Promise<boolean>;
   sendHostMessage: (text: string) => Promise<void>;
@@ -70,6 +70,7 @@ const START: ToolRun = {
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let runToken = 0;
+const hiddenDraftIds = new Set<string>();
 
 function stopTimer() {
   if (timer) clearInterval(timer);
@@ -147,7 +148,7 @@ export const useAiStudioStore = create<AiStudioState>((set, get) => ({
   loadDrafts: async () => {
     set({ draftsLoading: true });
     const drafts = await fetchAiDrafts();
-    set({ drafts, draftsLoading: false });
+    set({ drafts: drafts.filter((draft) => !hiddenDraftIds.has(draft.id)), draftsLoading: false });
   },
 
   saveDraft: async () => {
@@ -165,8 +166,22 @@ export const useAiStudioStore = create<AiStudioState>((set, get) => ({
   },
 
   removeDraft: async (id) => {
-    const ok = await deleteAiDraft(id);
-    if (ok) set((state) => ({ drafts: state.drafts.filter((draft) => draft.id !== id) }));
+    const original = get().drafts.find((draft) => draft.id === id);
+    if (!original || hiddenDraftIds.has(id)) return false;
+    const index = get().drafts.findIndex((draft) => draft.id === id);
+    hiddenDraftIds.add(id);
+    set((state) => ({ drafts: state.drafts.filter((draft) => draft.id !== id) }));
+    const ok = await deleteAiDraft(id).catch(() => false);
+    if (!ok) {
+      hiddenDraftIds.delete(id);
+      set((state) => {
+        if (state.drafts.some((draft) => draft.id === id)) return state;
+        const drafts = [...state.drafts];
+        drafts.splice(Math.min(index, drafts.length), 0, original);
+        return { drafts };
+      });
+    }
+    return ok;
   },
 
   loadHost: async () => {

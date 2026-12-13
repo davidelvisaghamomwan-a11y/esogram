@@ -115,12 +115,13 @@ async function ensureServerLoginSession(firebaseToken: string): Promise<string> 
   return data.session_token;
 }
 
-export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000, forceTokenRefresh = false): Promise<T> {
+export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs = 20000, forceTokenRefresh = false, requireAuth = false): Promise<T> {
   const controller = new AbortController();
   // Firebase token verification may need a cold Google JWKS fetch on the Worker.
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const token = await loadSession(forceTokenRefresh);
+    if (requireAuth && !token) throw new ApiError('Sign in to continue.', 401, 'session_required');
     setMediaAuthToken(token);
     const serverSession = token && path !== '/api/auth/sessions' ? await ensureServerLoginSession(token) : null;
     const response = await fetch(`${API_BASE}${path}`, {
@@ -300,14 +301,14 @@ export async function signInWithFacebookAccessToken(
     const firebaseCode = (err as { code?: string })?.code ?? '';
     if (firebaseCode === 'auth/operation-not-allowed') {
       throw new ApiError(
-        'Facebook sign-in is disabled in Firebase Authentication. In Firebase Console, open Authentication → Sign-in method → Facebook, enable it, and save the Meta App ID and App Secret.',
+        'Facebook sign-in is disabled in Firebase Authentication. In Firebase Console, open Authentication → Sign-in method → Facebook, enable it, and save the Facebook App ID and App Secret.',
         503,
         'facebook_provider_disabled'
       );
     }
     if (firebaseCode === 'auth/invalid-credential' || firebaseCode === 'auth/invalid-oauth-client-id') {
       throw new ApiError(
-        'Firebase rejected the Facebook credential. Check that the Meta App ID and App Secret saved in Firebase Authentication match the Esogram Meta app.',
+        'Firebase rejected the Facebook credential. Check that the Facebook App ID and App Secret saved in Firebase Authentication match the Esogram Facebook app.',
         401,
         'facebook_credential_invalid'
       );
@@ -634,6 +635,7 @@ type UserRow = {
   bio: string | null;
   website: string | null;
   avatar_key: string | null;
+  avatar_url?: string | null;
   post_count: number;
   follower_count: number;
   following_count: number;
@@ -670,7 +672,7 @@ function mapProfile(row: UserRow): UserProfile {
   return {
     id: row.id,
     username: row.username,
-    avatar: mediaUrl(row.avatar_key),
+    avatar: row.avatar_url || mediaUrl(row.avatar_key),
     displayName: row.display_name ?? row.username,
     bio: row.bio ?? '',
     website: row.website,
@@ -712,13 +714,13 @@ export async function fetchProfilePostsPage(
   username: string,
   cursor: string | null,
   limit = 15
-): Promise<{ tiles: UserPostTile[]; posts: FeedPost[]; cursor: string | null }> {
-  if (!isApiConfigured) return { tiles: [], posts: [], cursor: null };
+): Promise<{ tiles: UserPostTile[]; posts: FeedPost[]; cursor: string | null; total: number | null }> {
+  if (!isApiConfigured) return { tiles: [], posts: [], cursor: null, total: null };
   const query = `limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
   // The answer carries the whole row, so the viewer can draw the same card the
   // home feed draws: caption, likes, poster frame and any extra media.
   const data = await apiRequest<
-    { posts?: PostRow[]; next_cursor?: string | null } | PostRow[]
+    { posts?: PostRow[]; next_cursor?: string | null; total?: number } | PostRow[]
   >(`/api/users/${encodeURIComponent(username)}/posts?${query}`);
   const rows = Array.isArray(data) ? data : (data.posts ?? []);
   const posts = rows.map(feedPostFromRow);
@@ -726,6 +728,7 @@ export async function fetchProfilePostsPage(
     tiles: posts.map((post) => ({ id: post.id, image: profileGridThumbnail(post) })),
     posts,
     cursor: Array.isArray(data) ? null : (data.next_cursor ?? null),
+    total: Array.isArray(data) ? null : (data.total ?? null),
   };
 }
 

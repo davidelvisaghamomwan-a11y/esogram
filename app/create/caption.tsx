@@ -42,6 +42,8 @@ import { toImageSource } from '@/lib/feed';
 import { isUploadApiConfigured, uploadMedia, validateMedia } from '@/lib/uploads';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
+import { publishVideoReel } from '@/lib/media/publishReel';
+import { reelFromPostRow } from '@/lib/reels';
 import { useFeedStore } from '@/store/feedStore';
 import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
@@ -114,6 +116,7 @@ export default function CreateCaptionScreen() {
   const [audienceSheet, setAudienceSheet] = useState(false);
   const [reminderSheet, setReminderSheet] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [publishedReelId, setPublishedReelId] = useState<string | null>(null);
   const publishInFlight = useRef(false);
   const uploadController = useRef<AbortController | null>(null);
   const [uploadLabel, setUploadLabel] = useState('');
@@ -129,7 +132,11 @@ export default function CreateCaptionScreen() {
   const isStory = kind === 'story' || flow === 'story';
   const newPost = !editing && !isReel && !isStory;
   const reviewWidth = (mediaWidth - 2 * gutter) * (media.length === 1 ? 0.52 : 0.36);
-  usePreventRemove(newPost && publishing, () => {});
+  usePreventRemove(!editing && !isStory && publishing, () => {});
+
+  useEffect(() => {
+    if (!publishing && publishedReelId) goReplace(`/reel/${encodeURIComponent(publishedReelId)}`);
+  }, [publishedReelId, publishing]);
 
   // "@alex" or "#travel" at the end of the caption drives the suggestion list.
   const token = useMemo(() => {
@@ -199,6 +206,36 @@ export default function CreateCaptionScreen() {
 
     try {
       if (isReel) {
+        if (isUploadApiConfigured && media[0].type === 'video') {
+          const abort = new AbortController();
+          uploadController.current = abort;
+          setCanCancel(true);
+          const result = await publishVideoReel({
+            media: media[0], cover: reelCover, caption, music, audioId, audioName,
+            signal: abort.signal,
+            onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
+            onPublish: () => setCanCancel(false),
+          });
+          if (result.moderation?.status === 'blocked') {
+            setPublishError('This media can’t be shared. Go back to choose a different video.');
+            return;
+          }
+          if (!result.row?.id || result.row.media_type !== 'video') {
+            throw new Error('The server did not confirm the reel.');
+          }
+          const row = result.row;
+          // Keep the just-published reel available even if the next feed refresh fails.
+          await useReelsStore.getState().load();
+          useReelsStore.getState().addPublished(reelFromPostRow({
+            ...row,
+            sensitive: result.moderation?.status === 'sensitive' || row.sensitive,
+          }));
+          useFeedStore.getState().prependPost(feedPostFromRow(row));
+          useMediaPickerStore.getState().clear();
+          clearCreate();
+          setPublishedReelId(row.id);
+          return;
+        }
         // The cover chosen in the reel editor becomes the still the grid shows.
         const reelId = addReel(reelCover ?? media[0].uri, caption, {
           // A recorded video plays in the player; a photo stays a poster frame.
@@ -209,11 +246,11 @@ export default function CreateCaptionScreen() {
         });
         setProgress(100);
         clearCreate();
-        show('Your reel has been shared');
+        show('Your reel was saved on this device');
         // The Reels player reads its own store: load it with the new reel.
         await useReelsStore.getState().load();
         // Open the reel page on the new video, so it plays at once.
-        goReplace(reelId ? `/reel/${reelId}` : '/reels');
+        if (reelId) setPublishedReelId(reelId);
         return;
       }
       if (isStory) {
@@ -610,6 +647,7 @@ export default function CreateCaptionScreen() {
             <PrimaryButton
               label="Save as draft"
               variant="secondary"
+              disabled={publishing}
               onPress={() => {
                 saveDraft();
                 show('Saved to Drafts');
@@ -626,7 +664,7 @@ export default function CreateCaptionScreen() {
         </View>
       ) : null}
 
-      <Sheet visible={newPost && publishing} onClose={() => {}} title="Sharing post">
+      <Sheet visible={(newPost || isReel) && publishing} onClose={() => {}} title={isReel ? 'Sharing reel' : 'Sharing post'}>
         <View style={styles.uploadStatus}>
           <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{uploadLabel || 'Preparing media'}</Text>
           <ProgressBar value={progress} />

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { apiRequest } from '@/lib/api';
@@ -74,6 +74,20 @@ export default function AiModerationScreen() {
     }
   };
 
+  // The same delete the Reports inbox uses: the post leaves for everyone, and
+  // the queue item goes with it.
+  const removeContent = async (item: AiItem) => {
+    setBusyId(item.id);
+    try {
+      await apiRequest('/api/posts/' + encodeURIComponent(item.content_id), { method: 'DELETE' });
+      setItems((current) => current.filter((entry) => entry.id !== item.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not delete post.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
   return (
     <SafeAreaView style={[s.screen, { backgroundColor: theme.background }]}>
       <ScrollView contentContainerStyle={s.content}>
@@ -123,6 +137,27 @@ export default function AiModerationScreen() {
                 <Pressable disabled={busyId === item.id} onPress={() => decide(item, 'reject')} style={[s.action, { backgroundColor: theme.danger }]}>
                   <Text style={s.actionText}>Reject</Text>
                 </Pressable>
+                {['post', 'reel'].includes(item.content_type) && item.content_id ? (
+                  <Pressable
+                    disabled={busyId === item.id}
+                    onPress={() =>
+                      Alert.alert(
+                        'Delete this post?',
+                        item.content_type === 'reel'
+                          ? 'The reel is removed for everyone.'
+                          : 'The post is removed for everyone.',
+                        [
+                          { text: 'Cancel', style: 'cancel' },
+                          { text: 'Delete', style: 'destructive', onPress: () => void removeContent(item) },
+                        ]
+                      )
+                    }
+                    style={[s.action, s.deleteAction, { borderColor: theme.danger }]}>
+                    <Text style={[s.deleteText, { color: theme.danger }]}>
+                      {item.content_type === 'reel' ? 'DELETE REEL' : 'DELETE POST'}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             </View>
           );
@@ -154,4 +189,6 @@ const s = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 9, marginTop: 12 },
   action: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
   actionText: { color: '#FFFFFF', fontWeight: '900' },
+  deleteAction: { borderWidth: 1, backgroundColor: 'transparent' },
+  deleteText: { fontSize: 11, fontWeight: '900' },
 });

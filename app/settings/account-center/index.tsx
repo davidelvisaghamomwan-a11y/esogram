@@ -2,7 +2,7 @@
  * Accounts Center — /settings/account-center
  *   esogram://settings/account-center
  *
- * One place for the Meta accounts and the shared settings. Facebook can be
+ * One place for connected accounts and shared settings. Facebook can be
  * connected and disconnected locally; the other cards link to the shared
  * personal-details and security screens.
  */
@@ -10,6 +10,8 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { META_ACCOUNTS, type MetaAccount } from '@/lib/mockAll';
 import { useSettingsPalette } from '@/lib/settingsTheme';
+import { useTheme } from '@/lib/theme';
+import { EsogramLogo } from '@/components/EsogramLogo';
 import {
   SectionHeader,
   SettingsGroup,
@@ -22,6 +24,7 @@ import { go } from '@/utils/navigation';
 
 export default function AccountCenterScreen() {
   const palette = useSettingsPalette();
+  const { isDark } = useTheme();
   const { notice, show } = useNotice();
   const [accounts, setAccounts] = useState<MetaAccount[]>(META_ACCOUNTS);
 
@@ -39,11 +42,9 @@ export default function AccountCenterScreen() {
   return (
     <SettingsScreen title="Accounts Center">
       <View style={[styles.hero, { backgroundColor: palette.row, borderColor: palette.border }]}>
-        <View style={styles.metaLogo}>
-          <Text style={styles.metaText}>∞</Text>
-        </View>
+        <EsogramLogo showWordmark={false} markWidth={40} tone={isDark ? 'light' : 'dark'} />
         <View style={{ flex: 1 }}>
-          <Text style={[styles.heroTitle, { color: palette.text }]}>Meta Accounts Center</Text>
+          <Text style={[styles.heroTitle, { color: palette.text }]}>Esogram Accounts Center</Text>
           <Text style={[styles.heroText, { color: palette.secondary }]}>
             Manage connected experiences and shared details across apps.
           </Text>
@@ -74,7 +75,7 @@ export default function AccountCenterScreen() {
 
       <SectionHeader title="Login" />
       <SettingsGroup>
-        <SettingsRow title="Login with Meta accounts" subtitle="Use Facebook to log into Instagram" icon="key-outline" onPress={() => go('/settings/account-center/connected')} />
+        <SettingsRow title="Facebook login" subtitle="Manage connected login settings" icon="key-outline" onPress={() => go('/settings/account-center/connected')} />
         <SettingsRow title="Switch account" subtitle={`${accounts.filter((row) => row.connected).length} connected accounts`} icon="swap-horizontal-outline" onPress={() => show('Account switcher opened')} />
       </SettingsGroup>
 
@@ -89,8 +90,6 @@ export default function AccountCenterScreen() {
 
 const styles = StyleSheet.create({
   hero: { flexDirection: 'row', alignItems: 'center', gap: 12, margin: 16, padding: 14, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth },
-  metaLogo: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#0866FF', alignItems: 'center', justifyContent: 'center' },
-  metaText: { color: '#FFFFFF', fontSize: 26, fontWeight: '700' },
   heroTitle: { fontSize: 16, fontWeight: '700' },
   heroText: { fontSize: 12, marginTop: 3, lineHeight: 17 },
 });

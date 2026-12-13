@@ -130,19 +130,19 @@ function iso(value: number): string {
 
 export function demoDeletedInfo(
   status: AccountGoneStatus = 'deactivated',
-  username = 'alex_travels',
+  username = '',
   now = SEED_NOW
 ): DeletedInfo {
-  const clean = username.replace(/^@/, '').replace(/[^a-zA-Z0-9._]/g, '').toLowerCase() || 'alex_travels';
+  const clean = username.replace(/^@/, '').replace(/[^a-zA-Z0-9._]/g, '').toLowerCase();
   const isDeleted = status === 'deleted';
   const deactivatedAt = isDeleted ? now - 31 * DAY_MS : now - DAY_MS;
   const deleteAt = isDeleted ? now - DAY_MS : now + 29 * DAY_MS;
   return {
-    id: `deleted-${clean}`,
+    id: `deleted-${clean || 'account'}`,
     username: clean,
-    name: clean === 'alex_travels' ? 'Alex Rivera' : clean,
-    email: `${clean}@example.com`,
-    avatar: `https://picsum.photos/seed/${encodeURIComponent(clean)}/200/200`,
+    name: clean,
+    email: clean ? `${clean}@example.com` : '',
+    avatar: clean ? `https://picsum.photos/seed/${encodeURIComponent(clean)}/200/200` : '',
     status,
     reason: isDeleted || status === 'pending_deletion' ? 'Privacy' : 'I need a break',
     deactivatedAt: iso(deactivatedAt),

@@ -16,9 +16,13 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { StoryMusicPicker, StorySoundtrack } from '@/components/story/StoryMusic';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
+  BackHandler,
+  Dimensions,
   Keyboard,
   Modal,
   PanResponder,
@@ -36,6 +40,10 @@ import { Avatar } from '@/components/Avatar';
 import { StoryMedia } from '@/components/story/StoryMedia';
 import { DraggableLocationSticker } from '@/components/story/DraggableLocationSticker';
 import { useTheme } from '@/lib/theme';
+import { StoryText } from '@/components/story/StoryText';
+import { StoryTextComposer, type TextDraft } from '@/components/story/StoryTextComposer';
+import { StoryTagPicker } from '@/components/story/StoryTagPicker';
+import { StoryEffectCarousel } from '@/components/story/StoryEffectCarousel';
 import { GifSticker } from '@/components/giphy/GifSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { gifPreview, type GiphyGif } from '@/lib/giphy';
@@ -64,12 +72,6 @@ import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { go, goBack, goReplace } from '@/utils/navigation';
 
-const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954', '#FF8C42'];
-const FONTS: { id: StoryTextLayer['font']; label: string; family?: string }[] = [
-  { id: 'system', label: 'Modern' },
-  { id: 'serif', label: 'Serif', family: 'Georgia' },
-  { id: 'mono', label: 'Mono', family: 'Courier' },
-];
 const BRUSHES = ['#FFFFFF', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954'];
 // The sticker sheet the screenshot shows: place, person, tag, poll, music.
 const STICKER_SHEET_TYPES = ['location', 'mention', 'hashtag', 'poll', 'music'] as const;
@@ -120,6 +122,7 @@ export default function StoryEditorScreen() {
     sticker?: string;
     effect?: string;
     musicId?: string;
+    photoScale?: string;
     filter?: string;
     intensity?: string;
     musicTitle?: string;
@@ -127,7 +130,18 @@ export default function StoryEditorScreen() {
   }>();
   const insets = useSafeAreaInsets();
   const theme = useTheme();
-  const { width, height } = useWindowDimensions();
+  const window = useWindowDimensions();
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // Android resizes the window for the keyboard. Keep the photo at its full
+  // size while restricting the text controls to the space above the keyboard.
+  const canvasWindowHeight = Platform.OS === 'android' && keyboardHeight > 0
+    ? Dimensions.get('screen').height
+    : window.height;
+  const height = Math.max(1, Math.min(canvasWindowHeight - insets.top - insets.bottom, window.width * 16 / 9));
+  const width = Math.min(window.width, height * 9 / 16);
+  const [photoScale, setPhotoScale] = useState(() =>
+    Number.isFinite(Number(params.photoScale)) ? clamp(Number(params.photoScale), 0.5, 4) : 1);
+
 
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
@@ -151,7 +165,6 @@ export default function StoryEditorScreen() {
       : null;
 
   const [tool, setTool] = useState<Tool>(null);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   // The story tools use a transparent Modal with its own Android window.
   // Track the keyboard and resize the editor sheet independently.
@@ -246,6 +259,14 @@ export default function StoryEditorScreen() {
   const [effectIndex] = useState(() =>
     Math.max(0, STORY_EFFECTS.findIndex((effect) => effect === initialEffect))
   );
+  const scaleAtStart = useRef(1);
+  const liveScale = useRef(photoScale);
+  const photoPinch = useMemo(() => Gesture.Pinch().enabled(!isVideo && tool === null).runOnJS(true)
+    .onStart(() => { scaleAtStart.current = liveScale.current; })
+    .onUpdate(({ scale }) => {
+      liveScale.current = clamp(scaleAtStart.current * scale, 0.5, 4);
+      setPhotoScale(liveScale.current);
+    }), [isVideo, tool]);
   const [music, setMusic] = useState<{ id: string; title: string; artist: string } | null>(initialMusic);
   const [audience, setAudience] = useState<'everyone' | 'close_friends'>('everyone');
   const [busy, setBusy] = useState(false);
@@ -257,11 +278,21 @@ export default function StoryEditorScreen() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
 
-  // Text sheet.
-  const [textDraft, setTextDraft] = useState('');
-  const [textColor, setTextColor] = useState(TEXT_COLORS[0]);
-  const [textFont, setTextFont] = useState<StoryTextLayer['font']>('system');
-  const [textBackground, setTextBackground] = useState(false);
+  const [textDraft, setTextDraft] = useState<TextDraft>({
+    text: '', color: '#FFFFFF', font: 'system', size: 26, background: false, alignment: 'center', animated: false,
+  });
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [tagPicker, setTagPicker] = useState<'mention' | 'location' | null>(null);
+
+  useEffect(() => {
+    if (tool !== 'text') return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      Keyboard.dismiss();
+      setTool(null);
+      return true;
+    });
+    return () => back.remove();
+  }, [tool]);
 
   // Sticker sheet.
   const [configType, setConfigType] = useState<ConfigType>(null);
@@ -298,32 +329,31 @@ export default function StoryEditorScreen() {
     [audience, durationMs, isVideo, kind, me, stickers, uri]
   );
 
-  const openText = () => {
-    setTextDraft('');
-    setTextColor(TEXT_COLORS[0]);
-    setTextFont('system');
-    setTextBackground(false);
+  const openText = (layer?: StoryTextLayer) => {
+    setEditingTextId(layer?.id ?? null);
+    setTextDraft({
+      text: layer?.text ?? '', color: layer?.color ?? '#FFFFFF', font: layer?.font ?? 'system',
+      size: layer?.size ?? 26, background: layer?.background ?? false,
+      alignment: layer?.alignment ?? 'center', animated: layer?.animated ?? false,
+    });
     setTool('text');
   };
 
   const addText = () => {
-    const clean = textDraft.trim();
-    if (!clean) return;
-    setTexts((list) => [
-      ...list,
-      {
-        id: newId('text'),
-        text: clean,
-        x: 0.5,
-        y: 0.35 + (list.length % 4) * 0.08,
-        color: textColor,
-        size: 26,
-        font: textFont,
-        background: textBackground,
-      },
-    ]);
+    const clean = textDraft.text.trim();
+    if (editingTextId) {
+      setTexts((list) => clean
+        ? list.map((item) => item.id === editingTextId ? { ...item, ...textDraft, text: clean } : item)
+        : list.filter((item) => item.id !== editingTextId));
+    } else if (clean) {
+      setTexts((list) => [...list, {
+        id: newId('text'), x: 0.5, y: 0.35 + (list.length % 4) * 0.08,
+        ...textDraft, text: clean,
+      }]);
+    }
+    Keyboard.dismiss();
     setTool(null);
-    flash('Text added');
+    setEditingTextId(null);
   };
 
   const openLocationPicker = (replace = false) => {
@@ -345,6 +375,7 @@ export default function StoryEditorScreen() {
       setGifSheet(true);
       return;
     }
+    if (type === 'music') { setTool('music'); return; }
     setConfigType(type);
     if (type) setConfig(DEFAULTS[type]);
   };
@@ -453,12 +484,10 @@ export default function StoryEditorScreen() {
         onMoveShouldSetPanResponder: () => true,
         onStartShouldSetPanResponderCapture: () => true,
         onMoveShouldSetPanResponderCapture: () => true,
-        onPanResponderGrant: (_event, gesture) => {
-          // Page coordinates work on the web and on a device; locationX is not
-          // always present in a synthetic mouse move.
+        onPanResponderGrant: ({ nativeEvent }) => {
           const point = {
-            x: clamp(gesture.x0 / width, 0, 1),
-            y: clamp(gesture.y0 / height, 0, 1),
+            x: clamp(nativeEvent.locationX / width, 0, 1),
+            y: clamp(nativeEvent.locationY / height, 0, 1),
           };
           if (eraser) {
             // The eraser removes whole strokes near the finger.
@@ -479,11 +508,11 @@ export default function StoryEditorScreen() {
           strokeRef.current = [point];
           setCurrentStroke([point]);
         },
-        onPanResponderMove: (_event, gesture) => {
+        onPanResponderMove: ({ nativeEvent }) => {
           if (eraser) return;
           const point = {
-            x: clamp(gesture.moveX / width, 0, 1),
-            y: clamp(gesture.moveY / height, 0, 1),
+            x: clamp(nativeEvent.locationX / width, 0, 1),
+            y: clamp(nativeEvent.locationY / height, 0, 1),
           };
           strokeRef.current = [...strokeRef.current, point];
           setCurrentStroke(strokeRef.current);
@@ -549,6 +578,7 @@ export default function StoryEditorScreen() {
       filterIntensity,
       effect: STORY_EFFECTS[effectIndex],
       music: music ?? undefined,
+      photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
     });
     if (result.status === 'failed') {
       setBusy(false);
@@ -593,6 +623,7 @@ export default function StoryEditorScreen() {
       filter: activeFilter?.name ?? 'Original',
       filterIntensity,
       music: music ?? undefined,
+      photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
     });
     setBusy(false);
     if (result.status === 'failed') {
@@ -623,6 +654,7 @@ export default function StoryEditorScreen() {
       kind,
       durationMs,
       caption: texts[0]?.text,
+      photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
       itemCount: texts.length + stickers.length + drawings.length,
     });
     flash('Draft saved');
@@ -647,11 +679,14 @@ export default function StoryEditorScreen() {
 
   return (
     <View style={styles.screen}>
+      <View style={[styles.canvas, { width, height, marginTop: insets.top }]}>
       {/* Media, with the live filter on it. */}
       {uri ? (
-        <View style={[StyleSheet.absoluteFill, filterStyle(filterParams)]}>
-          <StoryMedia story={previewStory} paused={false} />
-        </View>
+        <GestureDetector gesture={photoPinch}>
+          <View style={[StyleSheet.absoluteFill, filterStyle(filterParams)]} collapsable={false}>
+            <StoryMedia story={{ ...previewStory, photoScale }} paused={tool !== null} />
+          </View>
+        </GestureDetector>
       ) : (
         <View style={styles.mediaEmpty}>
           <Ionicons name="image-outline" size={44} color={STORY.muted} />
@@ -683,6 +718,7 @@ export default function StoryEditorScreen() {
           height={height}
           selected={selectedTextId === layer.id}
           onSelect={() => setSelectedTextId(layer.id)}
+          onEdit={() => openText(layer)}
           onChange={(patch) =>
             setTexts((list) => list.map((item) => (item.id === layer.id ? { ...item, ...patch } : item)))
           }
@@ -769,7 +805,7 @@ export default function StoryEditorScreen() {
       {/* Draw mode overlay captures the gestures above the rest. */}
       {tool === 'draw' ? (
         <View style={styles.drawLayer} {...drawPan.panHandlers}>
-          <View style={[styles.drawToolbar, { top: insets.top + 62 }]}>
+          <View style={[styles.drawToolbar, { top: 62 }]}>
             {BRUSHES.map((color) => (
               <Pressable
                 key={color}
@@ -815,16 +851,16 @@ export default function StoryEditorScreen() {
 
       {/* Top bar: Back on the left; Sound, Aa, Sticker, Effects and … on the
           right. Each is a 44 px black circle at 35 % with a white icon. */}
-      <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
+      {tool !== 'text' ? (!filtersOpen ? <View style={[styles.top, { paddingTop: 8 }]}>
         <TopButton icon="arrow-back" label="Back" onPress={() => goBack('/story/camera')} />
         <View style={styles.topSpacer} />
         <TopButton
-          icon="volume-high"
-          label={music ? 'Sound on' : 'Sound'}
+          icon="musical-notes"
+          label="Add music"
           active={Boolean(music)}
           onPress={() => setTool('music')}
         />
-        <TopButton symbol="Aa" label="Text" onPress={openText} />
+        <TopButton symbol="Aa" label="Text" onPress={() => openText()} />
         <TopButton icon="happy-outline" label="Sticker" onPress={() => setTool('sticker')} />
         <TopButton
           icon="color-filter-outline"
@@ -833,11 +869,18 @@ export default function StoryEditorScreen() {
           onPress={() => setFiltersOpen((value) => !value)}
         />
         <TopButton icon="ellipsis-horizontal" label="More tools" onPress={() => setMoreOpen(true)} />
-      </View>
+      </View> : (
+        <View style={styles.effectsTop}>
+          <Pressable onPress={() => setFiltersOpen(false)} style={styles.effectsDone}
+            accessibilityRole="button" accessibilityLabel="Done selecting effects">
+            <Text style={styles.effectsDoneText}>Done</Text>
+          </Pressable>
+        </View>
+      )) : null}
 
       {/* Music chip. */}
-      {music ? (
-        <Pressable onPress={() => setTool('music')} style={[styles.musicChip, { top: insets.top + 62 }]}>
+      {music && !filtersOpen && tool !== 'text' ? (
+        <Pressable onPress={() => setTool('music')} style={[styles.musicChip, { top: 62 }]}>
           <Ionicons name="musical-note" size={14} color="#FFFFFF" />
           <Text style={styles.musicChipText} numberOfLines={1}>
             {music.title} · {music.artist}
@@ -847,13 +890,12 @@ export default function StoryEditorScreen() {
 
       {/* Effects: the filters as a strip along the bottom, over the story. */}
       {filtersOpen ? (
-        <View style={[styles.filtersBar, { bottom: Math.max(insets.bottom, 12) + 74 }]}>
-          <FilterTray
+        <View style={styles.filtersBar}>
+          <StoryEffectCarousel
             filters={filterList}
             selectedId={activeFilter?.id ?? 'original'}
             intensity={filterIntensity}
             thumbUri={uri || FILTER_SAMPLE_MEDIA}
-            surface="story"
             onSelect={(filter) => applyFilter(filter.id)}
             onLongPress={(filter) => void useFilterStore.getState().toggleFavorite(filter.id)}
             onCreate={() => {
@@ -865,7 +907,7 @@ export default function StoryEditorScreen() {
       ) : null}
 
       {/* Bottom bar: Your story, Close Friends, and the white Send circle. */}
-      <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 12) + 6 }]}>
+      {!filtersOpen && tool !== 'text' ? <View style={[styles.bottom, { paddingBottom: 16 }]}>
         <View style={styles.bottomRow}>
           <Pressable
             onPress={() => publish('story', 'everyone')}
@@ -898,11 +940,24 @@ export default function StoryEditorScreen() {
             <Ionicons name="chevron-forward" size={22} color="#000000" />
           </Pressable>
         </View>
-      </View>
+      </View> : null}
 
+      {tool === 'text' ? <StoryTextComposer draft={textDraft} onChange={(patch) => setTextDraft((current) => ({ ...current, ...patch }))}
+        onDone={addText} onCancel={() => { Keyboard.dismiss(); setTool(null); setEditingTextId(null); }}
+        onTag={(type) => { addText(); setTagPicker(type); }} showLocation={showLocationSticker}
+        visibleHeight={Platform.OS === 'android' ? Math.min(height, Math.max(1, window.height - insets.top)) : undefined} /> : null}
+      </View>
+      {music ? <StorySoundtrack trackId={music.id} playing={tool === null && !busy && !moreOpen && !sendOpen} /> : null}
+      {tagPicker ? <StoryTagPicker type={tagPicker} onClose={() => setTagPicker(null)} onPick={(result) => {
+        setStickers((list) => [...list, tagPicker === 'mention'
+          ? { id: newId('mention'), type: 'mention', x: 0.5, y: 0.6, username: result.id }
+          : { id: newId('location'), type: 'location', x: 0.5, y: 0.6, locationId: result.id, name: result.name }]);
+        setTagPicker(null);
+        flash('Sticker added');
+      }} /> : null}
       {/* The one sheet, switched by `tool`. */}
       <Modal
-        visible={tool !== null && tool !== 'draw' && tool !== 'effect'}
+        visible={tool !== null && tool !== 'draw' && tool !== 'effect' && tool !== 'text'}
         transparent
         animationType="slide"
         onRequestClose={() => {
@@ -927,53 +982,6 @@ export default function StoryEditorScreen() {
             },
           ]}>
           <View style={styles.handle} />
-
-          {tool === 'text' ? (
-            <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} contentContainerStyle={styles.sheetContent}>
-              <Text style={styles.sheetTitle}>Text</Text>
-              <TextInput
-                value={textDraft}
-                onChangeText={setTextDraft}
-                placeholder="Type your text"
-                placeholderTextColor={STORY.muted}
-                style={styles.input}
-                autoFocus
-                multiline
-              />
-              <View style={styles.swatchRow}>
-                {TEXT_COLORS.map((color) => (
-                  <Pressable
-                    key={color}
-                    onPress={() => setTextColor(color)}
-                    style={[styles.swatch, { backgroundColor: color }, textColor === color && styles.swatchActive]}
-                    accessibilityLabel={`Text colour ${color}`}
-                  />
-                ))}
-              </View>
-              <View style={styles.chipRow}>
-                {FONTS.map((font) => (
-                  <Pressable
-                    key={font.id}
-                    onPress={() => setTextFont(font.id)}
-                    style={[styles.choiceChip, textFont === font.id && styles.choiceActive]}
-                  >
-                    <Text style={[styles.choiceText, textFont === font.id && styles.choiceTextActive, { fontFamily: font.family }]}>
-                      {font.label}
-                    </Text>
-                  </Pressable>
-                ))}
-                <Pressable
-                  onPress={() => setTextBackground((value) => !value)}
-                  style={[styles.choiceChip, textBackground && styles.choiceActive]}
-                >
-                  <Text style={[styles.choiceText, textBackground && styles.choiceTextActive]}>Background</Text>
-                </Pressable>
-              </View>
-              <Pressable onPress={addText} style={styles.primary}>
-                <Text style={styles.primaryText}>Add text</Text>
-              </Pressable>
-            </ScrollView>
-          ) : null}
 
           {tool === 'sticker' && !configType ? (
             <ScrollView contentContainerStyle={styles.sheetContent}>
@@ -1015,36 +1023,11 @@ export default function StoryEditorScreen() {
           ) : null}
 
           {tool === 'music' ? (
-            <ScrollView contentContainerStyle={styles.sheetContent}>
-              <Text style={styles.sheetTitle}>Music</Text>
-              {STORY_TRACKS.map((track) => (
-                <Pressable
-                  key={track.id}
-                  onPress={() => {
-                    setMusic(track);
-                    setTool(null);
-                    flash(`${track.title} added`);
-                  }}
-                  style={styles.trackRow}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Use ${track.title}`}
-                >
-                  <View style={styles.trackIcon}>
-                    <Ionicons name="musical-note" size={16} color="#FFFFFF" />
-                  </View>
-                  <View style={styles.trackText}>
-                    <Text style={styles.trackTitle}>{track.title}</Text>
-                    <Text style={styles.trackArtist}>{track.artist}</Text>
-                  </View>
-                  {music?.id === track.id ? <Ionicons name="checkmark" size={18} color="#FFFFFF" /> : null}
-                </Pressable>
-              ))}
-              {music ? (
-                <Pressable onPress={() => setMusic(null)} style={styles.outline}>
-                  <Text style={styles.outlineText}>Remove music</Text>
-                </Pressable>
-              ) : null}
-            </ScrollView>
+            <StoryMusicPicker selected={music?.id} onSelect={(track) => {
+              setMusic(track);
+              setTool(null);
+              setConfigType(null);
+            }} onRemove={() => setMusic(null)} />
           ) : null}
 
           {tool === 'filter' ? (
@@ -1213,6 +1196,7 @@ function DraggableText({
   height,
   selected,
   onSelect,
+  onEdit,
   onChange,
 }: {
   layer: StoryTextLayer;
@@ -1220,77 +1204,48 @@ function DraggableText({
   height: number;
   selected: boolean;
   onSelect: () => void;
+  onEdit: () => void;
   onChange: (patch: Partial<StoryTextLayer>) => void;
 }) {
-  const [position, setPosition] = useState({ x: layer.x, y: layer.y });
-  const origin = useRef({ x: layer.x, y: layer.y });
-  const pinchDistance = useRef<number | null>(null);
-  const sizeAtPinch = useRef(layer.size);
-
-  const pan = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: () => {
-          origin.current = position;
-          pinchDistance.current = null;
-          sizeAtPinch.current = layer.size;
-          onSelect();
-        },
-        onPanResponderMove: (event, gesture) => {
-          const touches = event.nativeEvent.touches;
-          if (touches.length >= 2) {
-            const [a, b] = touches;
-            const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-            if (pinchDistance.current === null) pinchDistance.current = distance;
-            const scale = distance / Math.max(1, pinchDistance.current);
-            onChange({ size: Math.round(clamp(sizeAtPinch.current * scale, 14, 64)) });
-            return;
-          }
-          setPosition({
-            x: clamp(origin.current.x + gesture.dx / width, 0.04, 0.96),
-            y: clamp(origin.current.y + gesture.dy / height, 0.04, 0.96),
-          });
-        },
-        onPanResponderRelease: () => {
-          onChange({ x: position.x, y: position.y });
-          pinchDistance.current = null;
-        },
+  const current = useRef({ layer, width, height, onSelect, onEdit, onChange });
+  current.current = { layer, width, height, onSelect, onEdit, onChange };
+  const origin = useRef({ x: layer.x, y: layer.y, size: layer.size });
+  const touchStart = useRef({ x: 0, y: 0 });
+  const gesture = useMemo(() => Gesture.Race(
+    Gesture.Pinch().runOnJS(true)
+      .onStart(() => { origin.current = current.current.layer; current.current.onSelect(); })
+      .onUpdate(({ scale }) => current.current.onChange({ size: Math.round(clamp(origin.current.size * scale, 14, 64)) })),
+    Gesture.Pan().maxPointers(1).minDistance(3).runOnJS(true)
+      .onBegin(({ absoluteX, absoluteY }) => {
+        origin.current = current.current.layer;
+        touchStart.current = { x: absoluteX, y: absoluteY };
+      })
+      .onStart(() => current.current.onSelect())
+      .onUpdate(({ absoluteX, absoluteY }) => {
+        const { width, height, onChange } = current.current;
+        onChange({
+          x: clamp(origin.current.x + (absoluteX - touchStart.current.x) / width, 0.04, 0.96),
+          y: clamp(origin.current.y + (absoluteY - touchStart.current.y) / height, 0.04, 0.96),
+        });
       }),
-    [height, layer.size, onSelect, onChange, position, width]
-  );
+    Gesture.Tap().runOnJS(true).onEnd((_event, success) => { if (success) { current.current.onSelect(); current.current.onEdit(); } }),
+  ), []);
 
   return (
-    <View
+    <GestureDetector gesture={gesture}>
+    <View accessibilityLabel={`Story text: ${layer.text}`} collapsable={false}
       style={[
         styles.textLayer,
         {
-          left: `${position.x * 100}%` as `${number}%`,
-          top: `${position.y * 100}%` as `${number}%`,
+          left: `${layer.x * 100}%` as `${number}%`,
+          top: `${layer.y * 100}%` as `${number}%`,
         },
       ]}
-      {...pan.panHandlers}
     >
-      <Text
-        style={{
-          color: layer.color,
-          fontSize: layer.size,
-          fontWeight: '700',
-          textAlign: 'center',
-          fontFamily:
-            layer.font === 'serif' ? 'Georgia' : layer.font === 'mono' ? 'Courier' : undefined,
-          backgroundColor: layer.background ? 'rgba(0,0,0,0.55)' : 'transparent',
-          paddingHorizontal: layer.background ? 8 : 0,
-          paddingVertical: layer.background ? 3 : 0,
-          borderRadius: 6,
-          overflow: 'hidden',
-        }}
-      >
-        {layer.text}
-      </Text>
+      <StoryText layer={layer} />
       {selected ? <View style={styles.textSelected} pointerEvents="none" /> : null}
     </View>
+    </GestureDetector>
   );
 }
 
@@ -1549,7 +1504,8 @@ function ConfigForm({
 
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: STORY.background },
+  screen: { flex: 1, alignItems: 'center', backgroundColor: STORY.background },
+  canvas: { overflow: 'hidden', borderRadius: 24, backgroundColor: STORY.background },
   mediaEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   mediaEmptyText: { color: STORY.muted, fontSize: 14 },
   top: {
@@ -1573,13 +1529,14 @@ const styles = StyleSheet.create({
   },
   topButtonActive: { backgroundColor: 'rgba(0,0,0,0.6)' },
   aaText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
+  effectsTop: { position: 'absolute', top: 4, right: 8 },
+  effectsDone: { minWidth: 64, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  effectsDoneText: { color: STORY.text, fontSize: 16, fontWeight: '700' },
   filtersBar: {
     position: 'absolute',
     left: 0,
     right: 0,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    bottom: 12,
   },
   bottomRow: {
     flexDirection: 'row',
@@ -1817,11 +1774,6 @@ const styles = StyleSheet.create({
   stickerName: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
   backRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
   backText: { color: '#FFFFFF', fontSize: 13 },
-  trackRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
-  trackIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: STORY.input, alignItems: 'center', justifyContent: 'center' },
-  trackText: { flex: 1 },
-  trackTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
-  trackArtist: { color: STORY.muted, fontSize: 12, marginTop: 1 },
   filterPanel: { paddingTop: 4, paddingBottom: 2 },
   filterRow: { gap: 12, paddingVertical: 6 },
   filterCell: { alignItems: 'center', gap: 5 },

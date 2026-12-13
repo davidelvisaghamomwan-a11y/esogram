@@ -106,44 +106,7 @@ export const MUTE_DETAIL_ROWS: Array<{
 ];
 
 /** Demo muted accounts. All three exist in `DEMO_USERS`. */
-export const DEMO_MUTED_USERS: MutedUser[] = [
-  {
-    id: 'mute-theo-wanders',
-    username: 'theo_wanders',
-    name: 'Theo Wanders',
-    avatarUrl: 'https://i.pravatar.cc/120?u=theo_wanders',
-    mutedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    muteStory: true,
-    mutePosts: true,
-    muteNotes: false,
-    muteMessages: false,
-    muteBroadcast: false,
-  },
-  {
-    id: 'mute-lina-bakes',
-    username: 'lina_bakes',
-    name: 'Lina Bakes',
-    avatarUrl: 'https://i.pravatar.cc/120?u=lina_bakes',
-    mutedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-    muteStory: true,
-    mutePosts: false,
-    muteNotes: false,
-    muteMessages: false,
-    muteBroadcast: false,
-  },
-  {
-    id: 'mute-kai-eats',
-    username: 'kai_eats',
-    name: 'Kai Eats',
-    avatarUrl: 'https://i.pravatar.cc/120?u=kai_eats',
-    mutedAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-    muteStory: false,
-    mutePosts: true,
-    muteNotes: true,
-    muteMessages: false,
-    muteBroadcast: false,
-  },
-];
+export const DEMO_MUTED_USERS: MutedUser[] = [];
 
 /** "Muted stories, posts" — the row subtitle. */
 export function muteSummary(user: MuteFlags): string {

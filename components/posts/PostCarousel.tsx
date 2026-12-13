@@ -50,11 +50,12 @@ export function PostCarousel({
   const media = post.media;
 
   const updatePage = (offset: number) => {
-    const safe = Math.max(0, Math.min(media.length - 1, Math.round(offset / Math.max(1, width))));
-    if (safe === pageRef.current) return;
-    pageRef.current = safe;
-    setPage(safe);
-    onPageChange(safe);
+    if (width <= 0) return;
+    const next = Math.max(0, Math.min(media.length - 1, Math.round(offset / width)));
+    if (next === pageRef.current) return;
+    pageRef.current = next;
+    setPage(next);
+    onPageChange(next);
   };
 
   const tapPhoto = () => {
@@ -73,10 +74,14 @@ export function PostCarousel({
       <ScrollView
         horizontal
         pagingEnabled
+        nestedScrollEnabled
+        directionalLockEnabled
         showsHorizontalScrollIndicator={false}
-        scrollEventThrottle={100}
+        scrollEventThrottle={16}
         onScroll={(event) => updatePage(event.nativeEvent.contentOffset.x)}
-        onMomentumScrollEnd={(event) => updatePage(event.nativeEvent.contentOffset.x)}>
+        onMomentumScrollEnd={(event) => {
+          updatePage(event.nativeEvent.contentOffset.x);
+        }}>
         {media.map((item, index) => {
           const ratio = mediaAspectRatio(item.width, item.height);
           const slideHeight = Math.round(width / ratio);

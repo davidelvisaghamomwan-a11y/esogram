@@ -62,9 +62,11 @@ Never put a Worker secret in the app: the bundle is public.
 | `FIREBASE_PROJECT_ID` | Checks every Firebase ID token | **Every signed-in call fails.** This one is required. |
 | `STRIPE_SECRET_KEY` | Coin checkout, advertiser checkout, creator payouts | Checkout answers `503`; no payment can start |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe callbacks | The webhook refuses the call |
+| `STRIPE_PREMIUM_MONTHLY_PRICE_ID` | Stripe recurring Price ID for monthly Esogram Premium |
+| `STRIPE_PREMIUM_YEARLY_PRICE_ID` | Stripe recurring Price ID for yearly Esogram Premium |
 | `SIGHTENGINE_API_USER` | AI safety scan of new photos, videos, posters and stories | Scan is off; content publishes unscanned |
 | `SIGHTENGINE_API_SECRET` | Same, the second half of the pair | Same |
-| `SIGHTENGINE_MODELS` | Which Sightengine models run (default `nudity-2.1`) | Runs `nudity-2.1` |
+| `SIGHTENGINE_MODELS` | Which Sightengine models run (default `nudity-2.1`) | Runs `nudity-2.1`, `violence`, `weapon`, `gore-2.0`, `offensive-2.0`, `self-harm` and `recreational_drug` |
 | `AI_MODERATION_ENABLED` | The switch. Must be `true` to scan | Scan is off, even with the keys above |
 | `OPENAI_API_KEY` | AI Studio: caption, hashtags, AI host chat, reel ideas | Those routes answer `503` |
 | `GIPHY_API_KEY` | GIF and sticker search through the Worker | The GIPHY routes answer `503` |
@@ -82,7 +84,7 @@ Never put a Worker secret in the app: the bundle is public.
 | `RESEND_API_KEY` | Email through Resend instead of Brevo | Email is off |
 | `MAIL_FROM` | The sender address for Brevo and Resend | Email is off even with a provider key |
 | `MAIL_FROM_NAME` | The sender name | The address is used alone |
-| `GOOGLE_TRANSLATE_API_KEY` | Text translation (comments, captions, live text) | Translation answers `503` |
+| `GOOGLE_TRANSLATE_API_KEY` | Text and UI translation (comments, captions, live text and on-demand app strings) | Translation answers `503` |
 | `DEEPGRAM_API_KEY` | Live speech transcription and live audio translation | Live translation answers `503` |
 | `ADMOB_PUBLISHER_ID` | AdMob network revenue in the creator report | The report says AdMob is not connected |
 | `ADMOB_OAUTH_TOKEN` | Same, the access token | Same |

@@ -217,7 +217,7 @@ export default function App() {
     if (busy || facebookBusy) return;
     setError('');
     if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured yet. Add the Meta Facebook App ID to the Esogram Android build configuration.');
+      setError('Facebook sign-in is not configured yet. Add the Facebook App ID to the Esogram Android build configuration.');
       return;
     }
     if (!facebookRequest) {
@@ -229,7 +229,7 @@ export default function App() {
       const result = await promptFacebook();
       if (result.type !== 'success') return;
       const accessToken = result.authentication?.accessToken ?? result.params?.access_token;
-      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Meta OAuth redirect settings.');
+      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Facebook OAuth redirect settings.');
       const signedIn = await signInWithFacebookAccessToken(accessToken);
       if (signedIn.profile) {
         router.replace('/home');

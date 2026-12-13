@@ -92,7 +92,7 @@ export default function VerifiedStatusScreen() {
 
   const askCancelSubscription = async () => {
     const ok = await confirm({
-      title: 'Cancel Meta Verified?',
+      title: 'Cancel Esogram Verified?',
       message: 'The blue tick is removed now. You keep your account and posts.',
       confirmLabel: 'Cancel subscription',
       cancelLabel: 'Keep it',
@@ -252,7 +252,7 @@ export default function VerifiedStatusScreen() {
               <View style={styles.heroBadge}>
                 <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
               </View>
-              <Text style={styles.heroKicker}>META VERIFIED</Text>
+              <Text style={styles.heroKicker}>ESOGRAM VERIFIED</Text>
             </View>
             <Text style={styles.heroTitle}>You&apos;re Verified</Text>
             <Text style={styles.heroBody}>
@@ -330,7 +330,7 @@ export default function VerifiedStatusScreen() {
           <VerifiedNote text="This was the free review route. It has no monthly charge and no subscription to manage." />
           <View style={styles.stack}>
             <VerifiedButton
-              label="Add Meta Verified benefits"
+              label="Add Esogram Verified benefits"
               onPress={() => go('/settings/verified/subscribe')}
             />
           </View>
@@ -433,7 +433,7 @@ export default function VerifiedStatusScreen() {
               style={[styles.receiptRow, { borderBottomColor: theme.border }]}>
               <View style={styles.receiptBody}>
                 <Text style={[styles.receiptTitle, { color: theme.text }]}>
-                  Meta Verified · {planLabel(receipt.plan)}
+                  Esogram Verified · {planLabel(receipt.plan)}
                 </Text>
                 <Text style={[styles.receiptMeta, { color: theme.textMuted }]}>
                   {formatVerifiedDate(receipt.paidAt)} · {paymentLabel(receipt.method)}
@@ -517,7 +517,7 @@ export default function VerifiedStatusScreen() {
         </View>
       </Sheet>
 
-      <VerifiedLink label="Back to Meta Verified" onPress={() => go('/settings/verified')} />
+      <VerifiedLink label="Back to Esogram Verified" onPress={() => go('/settings/verified')} />
 
       <Notice message={notice} />
     </VerifiedScreen>

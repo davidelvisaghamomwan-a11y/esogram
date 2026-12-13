@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { useTheme } from '@/lib/theme';
@@ -11,6 +11,8 @@ type Props = {
   onComment: () => void;
   onShare: () => void;
   onSave: () => void;
+  /** The gift button, after Share: it owns its own sheet. */
+  gift?: ReactNode;
 };
 
 /**
@@ -27,6 +29,7 @@ export function PostActionBar({
   onComment,
   onShare,
   onSave,
+  gift,
 }: Props) {
   const theme = useTheme();
   const likeScale = useRef(new Animated.Value(1)).current;
@@ -91,6 +94,8 @@ export function PostActionBar({
         accessibilityLabel="Share">
         <Icon name="share" size={24} color={theme.text} />
       </Pressable>
+
+      {gift}
 
       <View style={styles.spacer} />
 

@@ -23,6 +23,7 @@ export const LIVE = {
   chip: 'rgba(0,0,0,0.55)',
   sheet: '#121212',
   green: '#2ECC71',
+  gold: '#F2C14E',
 } as const;
 
 /* -------------------------------------------------------------------------- */
@@ -42,6 +43,10 @@ export type LiveComment = {
   createdAt: string;
   /** The host's own comments carry a HOST tag. */
   fromHost?: boolean;
+  /** A gift row, or the crown row for a new top gifter. */
+  kind?: 'gift' | 'top';
+  /** Emoji of the gift, for the gift row. */
+  giftEmoji?: string;
 };
 
 export type LiveGiftItem = {
@@ -52,6 +57,8 @@ export type LiveGiftItem = {
   giftName: string;
   emoji: string;
   price: number;
+  /** How many of the same gift in one send, shown as "x50". */
+  quantity?: number;
   createdAt: string;
 };
 
@@ -73,10 +80,14 @@ export type LiveSession = {
   totalViews: number;
   giftsEarned: number;
   commentsCount: number;
+  /** Hearts sent in the stream, under the heart on the right rail. */
+  hearts?: number;
 };
 
 export type ScheduledLive = {
   id: string;
+  /** Missing on older device reminders that predate account scoping. */
+  ownerId?: string;
   title: string;
   topic: LiveTopic | null;
   /** ISO time of the planned start. */
@@ -101,6 +112,10 @@ export type LiveArchiveItem = {
   /** A replay reel made from the live, once "Share as Reel" is used. */
   reelId: string | null;
   saved: boolean;
+  /** How many gifts were sent during the live, not the coins. */
+  giftCount?: number;
+  /** The ranking of the live, kept so the host can see it later. */
+  topGifters?: { username: string; avatar: string; coins: number; gifts?: number }[];
 };
 
 /* -------------------------------------------------------------------------- */
@@ -116,12 +131,17 @@ export type Gift = {
   big: boolean;
 };
 
-/** Four gifts, as the brief lists them. Prices are US dollars. */
+/**
+ * The six Live gifts, in the order the reference shows them. The price is in
+ * coins, the same wallet the Reels, post and profile gifts use.
+ */
 export const GIFTS: Gift[] = [
   { id: 'rose', name: 'Rose', emoji: '🌹', price: 1, big: false },
-  { id: 'heart', name: 'Heart', emoji: '❤️', price: 5, big: false },
-  { id: 'diamond', name: 'Diamond', emoji: '💎', price: 10, big: true },
-  { id: 'car', name: 'Car', emoji: '🚗', price: 50, big: true },
+  { id: 'heart', name: 'Heart', emoji: '💗', price: 5, big: false },
+  { id: 'fire', name: 'Fire', emoji: '🔥', price: 50, big: true },
+  { id: 'coffee', name: 'Coffee', emoji: '☕', price: 20, big: false },
+  { id: 'panda', name: 'Panda', emoji: '🐼', price: 99, big: true },
+  { id: 'star', name: 'Star', emoji: '⭐', price: 100, big: true },
 ];
 
 export function giftById(id: string): Gift | undefined {
@@ -172,6 +192,7 @@ export const SEED_LIVE: LiveSession = {
   totalViews: 5210,
   giftsEarned: 96,
   commentsCount: 342,
+  hearts: 84200,
 };
 
 export const SEED_COMMENTS: LiveComment[] = [
@@ -210,18 +231,6 @@ export const LIVE_CHATTER = [
   'Send my love to Lina',
   'What camera is that?',
   'Best live today',
-];
-
-export const SEED_SCHEDULED: ScheduledLive[] = [
-  {
-    id: 'sched-1',
-    title: 'Sunday sourdough, start to finish',
-    topic: 'Cooking',
-    startsAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-    audience: 'followers',
-    createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    notified: true,
-  },
 ];
 
 export const SEED_ARCHIVE: LiveArchiveItem[] = [

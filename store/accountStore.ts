@@ -66,7 +66,16 @@ type AccountState = {
  * Old builds shipped three demo accounts. A saved list can still hold them, so
  * hydrate drops these ids: the app now shows only accounts that logged in.
  */
-const LEGACY_DEMO_IDS = new Set(['alex_travels', 'lina_bakes', 'maya.films']);
+const LEGACY_DEMO_IDS = new Set([
+  'alex_travels',
+  'jordan_hikes',
+  'theo_wanders',
+  'lina_bakes',
+  'sam_surfs',
+  'nora_shoots',
+  'kai_eats',
+  'maya.films',
+]);
 
 /** No account is signed in until a real login adds one. */
 function seedState(): Persisted {
@@ -117,6 +126,8 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     await Promise.all(data.accounts.map((account) => ensureAccountToken(account.id)));
 
     set({ ...data, status: 'ready' });
+    // Persist the migration so legacy demo accounts do not return on next launch.
+    save(data);
     // The active account is the profile the app shows after a restart.
     const active = data.accounts.find((account) => account.id === data.activeId);
     if (active && useProfileStore.getState().users[active.username]) {

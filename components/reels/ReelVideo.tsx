@@ -10,8 +10,8 @@
  */
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
-import { useEffect, useRef, useState } from 'react';
-import { Animated, AppState, Image, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { toImageSource } from '@/lib/feed';
@@ -24,6 +24,8 @@ type Props = {
   /** The reel is the one on screen. */
   active: boolean;
   muted: boolean;
+  /** A sheet is open over the player: the sound drops, the video plays on. */
+  ducked?: boolean;
   labels: { play: string; pause: string; like: string };
   onTap?: () => void;
   onLongPress?: () => void;
@@ -37,6 +39,7 @@ export function ReelVideo({
   reel,
   active,
   muted,
+  ducked = false,
   labels,
   onTap,
   onLongPress,
@@ -44,10 +47,17 @@ export function ReelVideo({
   onProgress,
   onAutoplayBlocked,
 }: Props) {
-  const privateSource = Platform.OS !== 'web' && typeof reel.video === 'string' &&
-    API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`);
-  const source = privateSource ? { uri: reel.video as string, headers: getMediaAuthHeaders() } : reel.video ?? null;
-  const player = useVideoPlayer(source as VideoSource, (instance) => {
+  const [revealed, setRevealed] = useState(false);
+  const allowed = !reel.sensitive || revealed;
+  const playingActive = active && allowed;
+  const source = useMemo(() => {
+    if (!allowed) return null;
+    if (Platform.OS !== 'web' && typeof reel.video === 'string' && API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`)) {
+      return { uri: reel.video, headers: getMediaAuthHeaders() };
+    }
+    return (toImageSource(reel.video) ?? null) as VideoSource;
+  }, [allowed, reel.video]);
+  const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = muted;
   });
@@ -63,6 +73,11 @@ export function ReelVideo({
     player.muted = muted;
   }, [muted, player]);
 
+  // The gift sheet leaves the reel playing, with the sound low behind it.
+  useEffect(() => {
+    player.volume = ducked ? 0.25 : 1;
+  }, [ducked, player]);
+
   // The phone leaves the app (home button, another app): the reel stops. When
   // the app comes back the reel on screen plays again, unless it was paused.
   useEffect(() => {
@@ -71,13 +86,13 @@ export function ReelVideo({
         player.pause();
         return;
       }
-      if (active && !paused) player.play();
+      if (playingActive && !paused) player.play();
     });
     return () => subscription.remove();
-  }, [active, paused, player]);
+  }, [playingActive, paused, player]);
 
   useEffect(() => {
-    if (!active) {
+    if (!playingActive) {
       player.pause();
       return;
     }
@@ -90,10 +105,10 @@ export function ReelVideo({
     // the still frame; the screen then turns the sound off, which is allowed.
     if (Platform.OS !== 'web') return;
     const timer = setTimeout(() => {
-      if (!player.playing && active && !paused) onAutoplayBlocked?.();
+      if (!player.playing && playingActive && !paused) onAutoplayBlocked?.();
     }, 700);
     return () => clearTimeout(timer);
-  }, [active, paused, muted, player, onAutoplayBlocked]);
+  }, [playingActive, paused, muted, player, onAutoplayBlocked]);
 
   // Progress bar. The player has no event for "time changed", so poll while the
   // reel is on screen; 0.2 s is smooth for a 2-pixel line.
@@ -101,8 +116,8 @@ export function ReelVideo({
     if (!onProgress) return;
     const tick = () => {
       const duration = Number(player.duration) || 0;
-      if (!active || duration <= 0) {
-        if (!active) onProgress(0);
+      if (!playingActive || duration <= 0) {
+        if (!playingActive) onProgress(0);
         return;
       }
       const current = Number(player.currentTime) || 0;
@@ -111,24 +126,24 @@ export function ReelVideo({
     tick();
     const timer = setInterval(tick, 200);
     return () => clearInterval(timer);
-  }, [active, player, onProgress]);
+  }, [playingActive, player, onProgress]);
 
   // The first `play()` can arrive before the source is ready, so once the
   // player reports ready the visible reel starts itself.
   useEffect(() => {
-    if (status === 'readyToPlay' && active && !paused) player.play();
-  }, [status, active, paused, player]);
+    if (status === 'readyToPlay' && playingActive && !paused) player.play();
+  }, [status, playingActive, paused, player]);
 
   // The reel changed or the screen was left: start again from the top.
   useEffect(() => {
-    if (active) return;
+    if (playingActive) return;
     setPaused(false);
     try {
       player.currentTime = 0;
     } catch {
       // Some web players refuse a seek before the first frame: harmless.
     }
-  }, [active, player]);
+  }, [playingActive, player]);
 
   useEffect(() => {
     Animated.timing(pauseFade, {
@@ -153,6 +168,15 @@ export function ReelVideo({
     onTap?.();
     setPaused((value) => !value);
   };
+
+  if (!allowed) {
+    return (
+      <Pressable style={styles.sensitive} onPress={() => setRevealed(true)} accessibilityRole="button" accessibilityLabel="Sensitive content. Tap to view">
+        <Text style={styles.sensitiveText}>Sensitive content</Text>
+        <Text style={styles.sensitiveText}>Tap to view</Text>
+      </Pressable>
+    );
+  }
 
   if (!reel.video) {
     return (
@@ -217,6 +241,8 @@ export function ReelVideo({
 }
 
 const styles = StyleSheet.create({
+  sensitive: { ...StyleSheet.absoluteFillObject, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', gap: 12 },
+  sensitiveText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
   video: { width: '100%', height: '100%' },
   pauseWrap: {
     ...StyleSheet.absoluteFillObject,

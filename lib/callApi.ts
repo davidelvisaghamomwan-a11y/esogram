@@ -54,6 +54,35 @@ export function missedCallRemote(id: string) {
   return send<Call>(`/api/calls/${encodeURIComponent(id)}/missed`, { method: 'POST' });
 }
 
+export type CallSignalType = 'offer' | 'answer' | 'ice' | 'hangup';
+export type CallSignal = { id: string; senderId: string; type: CallSignalType; payload: Record<string, unknown>; createdAt: string };
+
+/** Incoming call invitations addressed to the signed-in user. */
+export function fetchIncomingCalls() {
+  return send<Call[]>('/api/calls/incoming');
+}
+
+/** Send one authenticated WebRTC offer, answer, ICE candidate or hang-up. */
+export function postCallSignal(id: string, type: CallSignalType, payload: Record<string, unknown> = {}) {
+  return send<{ id: string; accepted: boolean }>(`/api/calls/${encodeURIComponent(id)}/signals`, {
+    method: 'POST',
+    body: JSON.stringify({ type, payload }),
+  });
+}
+
+/** Consume pending signaling messages addressed to this call participant. */
+export function fetchCallSignals(id: string) {
+  return send<CallSignal[]>(`/api/calls/${encodeURIComponent(id)}/signals`);
+}
+
+/** Acknowledge only after the receiver has successfully applied each signal. */
+export function acknowledgeCallSignals(id: string, signalIds: string[]) {
+  return send<{ acknowledged: number }>(`/api/calls/${encodeURIComponent(id)}/signals/ack`, {
+    method: 'POST',
+    body: JSON.stringify({ ids: signalIds }),
+  });
+}
+
 /** History, newest first. `filter` is all, missed, audio or video. */
 export function fetchCallHistory(filter: 'all' | 'missed' | 'audio' | 'video' = 'all') {
   return send<Call[]>(`/api/calls/history?filter=${filter}`);

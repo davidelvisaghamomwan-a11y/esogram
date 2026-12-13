@@ -74,6 +74,7 @@ messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key T
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; posts sorted `created_at DESC`, comments nested |
+| GET | `/api/saved?limit=100` | `{ posts: PostRow[] }`; authenticated user's saved posts, newest saved first |
 | POST | `/api/posts/:id/like` | body `{ liked: boolean }` |
 | POST | `/api/posts/:id/save` | body `{ saved: boolean }` |
 | POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
@@ -102,7 +103,15 @@ upload_status`. All of it is NULL on rows made before the engine.
 | GET | `/api/users/:username/posts?limit=15&cursor=` | `{ posts: PostRow[], next_cursor }`; posts sorted `created_at DESC`, 15 per page by default, `next_cursor` is `null` on the last page. An older deployment answers with a plain `PostRow[]` and no cursor. |
 | POST | `/api/users/:id/follow` | body `{ following: boolean }` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c13392c6556f6693a007eb939d25782ceeb7a43faf30bbbf0f1c0b92ad1b9adb -->
+
+The first page of `GET /api/users/:username/posts` also returns `total`, the number of posts visible to the viewer before pagination. Older responses without a total are still supported.
+
 Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Followers and following lists (built — `lib/followApi.ts`, `components/follow/FollowListScreen.tsx`)
 
@@ -294,6 +303,17 @@ Metrics are derived from existing D1 tables and scoped to the signed-in creator.
 are activity metrics, not withdrawable cash. Subscription billing and payouts remain disabled
 until Stripe Connect onboarding and payout configuration are completed.
 
+### Stripe Premium subscriptions
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/billing/subscription-checkout` | Authenticated body `{ plan: 'monthly' | 'yearly' }`; creates a Stripe Checkout subscription session using Worker recurring Price IDs. |
+| POST | `/api/billing/portal` | Authenticated; opens Stripe Customer Portal for payment method updates, cancellation and invoices. |
+| GET | `/api/billing/subscription` | Authenticated current subscription state from D1. |
+| POST | `/api/billing/stripe-webhook` | Signature-verified Stripe lifecycle endpoint with event idempotency. |
+
+Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_PRICE_ID`, `STRIPE_SECRET_KEY` (test key for the current integration), and `STRIPE_WEBHOOK_SECRET`. Configure recurring Price IDs in Stripe before enabling checkout. Webhook events include subscription created/updated/deleted, invoice paid/payment failed, charge disputes/refunds and early fraud warnings. Subscription entitlement is never granted by the return page; verified webhook state is authoritative.
+
 ### Direct messages (not built yet)
 
 | Method | Path | Notes |
@@ -400,6 +420,10 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | GET | `/api/notifications?cursor=` | actor, type, post, `read_at` |
 | POST | `/api/notifications/read` | body `{ ids?: string[] }` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e208e6acde0dac0c498e7221e43cd67b78f24aab3c697ff1a5661d8cf2203278 -->
+
 ### Safety (not built yet)
 
 | Method | Path | Notes |
@@ -407,7 +431,6 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | POST | `/api/report` | body `{ type, target_id, reason, sub_reason, details, has_screenshot, blocked, muted }`; types `post, comment, user, reel, story`; stored anonymously |
 | POST | `/api/block/:username` | adds the pair to `blocks`; removes the follow and the pending request |
 | DELETE | `/api/block/:username` | removes the block |
-| POST | `/api/appeal` | body `{ violation_id, message, has_attachment }`; one open appeal per violation; status `pending` |
 | PATCH | `/api/settings/safety` | body `{ key, value }` for `sensitiveContent`, `tagsFrom`, `mentionsFrom`, `messagesFrom`, `hideOffensiveComments` |
 | POST | `/api/report/problem` | body `{ type, description, has_screenshot, include_logs }`; types `broken, abuse, suggestion` |
 
@@ -425,9 +448,9 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 
 A 404/405 on any of these routes means offline mode. The device store stays the source of truth, and the UI never blocks on the request.
 
-An approved appeal restores the content and sends an `appeal_approved` notification. Until these
-routes exist, the client keeps reports and appeals on the device (`instaclone.safety.v1`) and
-the UI says the copy was saved locally.
+Content appeals use the production AI media moderation routes below. Device records do not determine appeal status.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Settings / privacy (not built yet)
 
@@ -833,6 +856,10 @@ Live feature delivery notes:
   intentionally no client-side balance credit or simulated payment path.
 
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:803b82bedda932ae0c899247d9374d7c774a5d0afa6e4bebc7147e432adfc598 -->
+
 ### AI media moderation (added — Worker + Moderator Center)
 
 | Method | Path | Notes |
@@ -841,9 +868,14 @@ Live feature delivery notes:
 | GET | `/api/moderation/ai` | Moderator-only queue of AI-flagged media; supports `?status=all` or a specific status. |
 | GET | `/api/moderation/ai/:id/media` | Moderator-only protected preview of held media. |
 | PATCH | `/api/moderation/ai/:id` | Moderator-only `{ action: approve\|reject, note? }` decision. |
-| POST | `/api/moderation/ai/:id/appeal` | Owner-only appeal for blocked media. |
+| POST | `/api/moderation/ai/:id/appeal` | Owner-only; one written appeal per blocked or rejected item. Accepts a reason of 10–2000 characters; retries return the same appeal. |
+| GET | /api/moderation/ai/my-appeals | Owner-only list of blocked or rejected items and submitted appeals, with the server status. |
 | GET | `/api/moderation/ai/appeals` | Moderator-only appeal list. |
 | POST | `/api/moderation/sightengine/live-callback?token=...` | Provider callback authenticated by a per-stream random token; not a client route. |
+
+Only moderators can decide content appeals. Approval restores held posts and stories, and Activity shows the outcome.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Post images, post videos and poster frames, and story media are scanned before publication when
 `AI_MODERATION_ENABLED=true` and Sightengine secrets are configured. Cloudflare Stream live broadcasts
@@ -1115,12 +1147,40 @@ Story publishing accepts `save_to_archive` (default true, including existing row
 
 POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
 for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:94eb23e9aaba0389b8251ea03ebfff11370890287e33793a020a88d4e0910262 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:115078d97f1c54f4fdb4f99e8dd71ddb277e3d1ef4fda9af8585e5564e72dc08 -->
+
 startAt, title, artist, coverUrl), `background_color`, `audience`
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:e91c3a65c66d45b10a18dbd4e15a95ba23f9f72ac1a546541ce8d2102eb2415b -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9ff71ff7361c1da3aa2d9d16b9c368701e75652550dd9dd7de3d3b19a9f7db1d -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b8a7a22c2a71bb94776925275105c5189b510504e8509cd0c5a9a63764f7ba36 -->
+
 (EVERYONE/CLOSE_FRIENDS/HIDE), `stickers`, `text_layers`, `drawings`, `link_url`, `caption`. Drawing JSON is limited to 500,000 characters; larger drawings are rejected.
+
+Each text layer can also include `alignment` (`left`, `center`, or `right`) and `animated` (boolean). Older layers default to centered, still text; font, color, size, and background remain part of the layer.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Photo stories optionally accept `photo_scale` (0.5–4), a centered zoom multiplier returned in story responses. Omitted values preserve the default framing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -1551,7 +1611,13 @@ published: the Worker answers `503 moderation_unavailable`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/suggested?limit=&page=&reason=&category=` | `{ users, page, hasMore }`; people the viewer does not follow, is not blocked with and has not hidden |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:faa57c2f42e042fbdac3a9ef234467346b1266cbcabc19e6fbcb350bd0c768de -->
+
+| GET | `/api/suggested?limit=&page=&reason=&category=` | `{ users, page, hasMore }`; excludes the viewer, followed and requested accounts, blocked accounts, and dismissed accounts |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/suggested/feed?limit=8` | `{ users }` for the feed row |
 | POST | `/api/suggested/:username/dismiss` | hides one person |
 | POST | `/api/suggested/:username/undo-dismiss` | brings them back |

@@ -1,5 +1,5 @@
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from './ai-characters.js';
-import { createCoinCheckout, createAdvertiserCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
@@ -111,6 +111,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS translation_cache (cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL, translated_text TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS advertiser_payments (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'eur', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_advertiser_payments_ad ON advertiser_payments(ad_id,status)`,
+  `CREATE TABLE IF NOT EXISTS billing_subscriptions (user_id TEXT PRIMARY KEY, stripe_customer_id TEXT, stripe_subscription_id TEXT UNIQUE, stripe_price_id TEXT, plan TEXT NOT NULL DEFAULT 'monthly', status TEXT NOT NULL DEFAULT 'incomplete', checkout_session_id TEXT, current_period_start TEXT, current_period_end TEXT, cancel_at_period_end INTEGER NOT NULL DEFAULT 0, canceled_at TEXT, trial_end TEXT, latest_invoice_id TEXT, risk_status TEXT NOT NULL DEFAULT 'clear', risk_event_type TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS stripe_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, received_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS billing_risk_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, stripe_customer_id TEXT, payment_intent_id TEXT, created_at TEXT NOT NULL)`,
+
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -230,7 +234,9 @@ const SCHEMA = [
   // Discover People: who hid a suggestion.
   `CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT NOT NULL, dismissed_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, dismissed_id))`,
   // Calls: one row per call. The history reads the same row.
-  `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, recipient_id TEXT, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS call_signals (id TEXT PRIMARY KEY, call_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, signal_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, consumed_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_call_signals_recipient ON call_signals (recipient_id, call_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_calls_user ON calls (user_id, created_at DESC)`,
   // Places: a post may point at one row here.
   `CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, city TEXT, country TEXT, lat REAL, lng REAL, created_by TEXT, custom INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
@@ -284,6 +290,7 @@ async function ensureSchema(env) {
   // Staff accounts (the administrator and every platform moderator) carry the
   // badge: this flag gives it to them and is revoked when access is removed.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE calls ADD COLUMN recipient_id TEXT').run().catch(() => {});
   // A post can name one place; chat rows can say what kind of message they are.
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN location_id TEXT').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'").run().catch(() => {});
@@ -328,6 +335,7 @@ async function ensureSchema(env) {
     'ALTER TABLE stories ADD COLUMN duration INTEGER NOT NULL DEFAULT 5',
     'ALTER TABLE stories ADD COLUMN filter_id TEXT',
     'ALTER TABLE stories ADD COLUMN filter_intensity REAL NOT NULL DEFAULT 1',
+    'ALTER TABLE stories ADD COLUMN photo_scale REAL',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
     'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN music_title TEXT',
@@ -736,8 +744,7 @@ async function profilePayload(request, env, userId, viewerId) {
 
 // A post is shown when it is approved, or when the AI scan found it sensitive:
 // a sensitive post stays in the feed behind a "tap to view" cover.
-const POST_SELECT = `
-  SELECT p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
+const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
@@ -745,12 +752,14 @@ const POST_SELECT = `
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
-         EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me
+         EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me`;
+const VISIBLE_POSTS = `
     FROM posts p JOIN users u ON u.id = p.user_id
    WHERE p.deleted_at IS NULL
      AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
      AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
        OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
+const POST_SELECT = `SELECT ${POST_COLUMNS} ${VISIBLE_POSTS}`;
 
 async function canViewPrivateAccount(env, ownerId, viewerId) {
   if (!ownerId) return false;
@@ -1767,13 +1776,14 @@ async function getUserPosts(request, env, params) {
       )
     : await all(
         env,
-        `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
+        `SELECT COUNT(*) OVER () AS profile_total, ${POST_COLUMNS} ${VISIBLE_POSTS} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
         viewerId, viewerId, viewerId, viewerId, row.id, limit
       );
   const last = rows[rows.length - 1];
   return json({
     posts: await mapPosts(request, env, rows, viewer?.id ?? null),
     next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    ...(!cursor ? { total: Number(rows[0]?.profile_total ?? 0) } : {}),
   });
 }
 
@@ -1970,6 +1980,21 @@ async function savePost(request, env, params) {
   return json({ saved: Boolean(body.saved) });
 }
 
+async function listSavedPosts(request, env) {
+  const user = await requireUser(request, env);
+  const url = new URL(request.url);
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 100) || 100));
+  const rows = await all(
+    env,
+    `${POST_SELECT}
+      AND p.id IN (SELECT post_id FROM saves WHERE user_id = ?)
+      ORDER BY (SELECT s.created_at FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) DESC
+      LIMIT ?`,
+    user.id, user.id, user.id, user.id, user.id, user.id, limit
+  );
+  return json({ posts: await mapPosts(request, env, rows, user.id) });
+}
+
 async function listComments(request, env, params) {
   const viewer = await currentUser(request, env);
   await assertCanViewPost(env, params.id, viewer?.id ?? null);
@@ -2091,10 +2116,10 @@ async function moderationAiStatus(request, env) {
 async function moderationAiQueue(request, env) {
   await requireModerator(request, env);
   const status = new URL(request.url).searchParams.get('status') || 'pending';
-  const where = status === 'all' ? '' : status === 'pending' ? "WHERE i.status IN ('review','blocked')" : 'WHERE i.status = ?';
+  const where = status === 'all' ? '' : status === 'pending' ? "WHERE i.status IN ('review','blocked') OR a.status='open'" : 'WHERE i.status = ?';
   const sql = 'SELECT i.*,u.username,u.email,a.id AS appeal_id,a.reason AS appeal_reason,a.status AS appeal_status ' +
     'FROM ai_moderation_items i JOIN users u ON u.id=i.user_id LEFT JOIN ai_moderation_appeals a ON a.item_id=i.id ' +
-    where + ' ORDER BY i.score DESC, i.created_at DESC LIMIT 200';
+    where + " ORDER BY CASE WHEN a.status='open' THEN 0 ELSE 1 END, i.score DESC, i.created_at DESC LIMIT 200";
   return json({ items: await all(env, sql, ...(status === 'all' || status === 'pending' ? [] : [status])) });
 }
 
@@ -2119,12 +2144,32 @@ async function reviewAiModerationItem(request, env, params) {
   if (!['approve', 'reject'].includes(action)) throw new HttpError(400, 'invalid_action', 'Choose approve or reject');
   const item = await one(env, 'SELECT * FROM ai_moderation_items WHERE id=?', params.id);
   if (!item) throw new HttpError(404, 'not_found', 'Moderation item not found');
-  if (!['review', 'blocked'].includes(item.status)) throw new HttpError(409, 'already_reviewed', 'This item has already been reviewed');
   const status = action === 'approve' ? 'approved' : 'rejected', ts = now();
-  await run(env, 'UPDATE ai_moderation_items SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=?', status, moderator.id, ts, note || null, item.id);
-  await run(env, 'UPDATE ai_moderation_appeals SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE item_id=? AND status=?', action === 'approve' ? 'accepted' : 'denied', moderator.id, ts, note || null, item.id, 'open');
-  if (item.content_type === 'post') await run(env, 'UPDATE posts SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
-  if (item.content_type === 'story') await run(env, 'UPDATE stories SET moderation_status=? WHERE id=?', action === 'approve' ? 'approved' : 'blocked', item.content_id);
+  const auditId = crypto.randomUUID();
+  const claimed = 'EXISTS (SELECT 1 FROM moderation_audit WHERE id=?)';
+  const statements = [
+    env.DB.prepare(`INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at)
+      SELECT ?,?,i.user_id,?,?,? FROM ai_moderation_items i WHERE i.id=?
+      AND (i.status IN ('review','blocked') OR EXISTS (
+        SELECT 1 FROM ai_moderation_appeals a WHERE a.item_id=i.id AND a.status='open'
+      ))`).bind(auditId, moderator.id, action === 'approve' ? 'ai_content_approved' : 'ai_content_rejected', note || item.category, ts, item.id),
+    env.DB.prepare(`UPDATE ai_moderation_items SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=? AND ${claimed}`)
+      .bind(status, moderator.id, ts, note || null, item.id, auditId),
+  ];
+  const contentTable = { post: 'posts', story: 'stories', reel: 'posts' }[item.content_type];
+  if (contentTable) {
+    statements.push(env.DB.prepare(`UPDATE ${contentTable} SET moderation_status=? WHERE id=? AND user_id=? AND ${claimed}`)
+      .bind(action === 'approve' ? 'approved' : 'blocked', item.content_id, item.user_id, auditId));
+  }
+  statements.push(
+    env.DB.prepare(`INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at,read_at)
+      SELECT ?,user_id,?,?,NULL,?,NULL FROM ai_moderation_appeals WHERE item_id=? AND status='open' AND ${claimed}`)
+      .bind(crypto.randomUUID(), moderator.id, action === 'approve' ? 'appeal_approved' : 'appeal_rejected', ts, item.id, auditId),
+    env.DB.prepare(`UPDATE ai_moderation_appeals SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE item_id=? AND status='open' AND ${claimed}`)
+      .bind(action === 'approve' ? 'accepted' : 'denied', moderator.id, ts, note || null, item.id, auditId),
+  );
+  const [review] = await env.DB.batch(statements);
+  if (!review.meta?.changes) throw new HttpError(409, 'already_reviewed', 'This item has already been reviewed');
   if (item.content_type === 'live' && action === 'reject') {
     const live = await one(env, 'SELECT stream_uid,status FROM live_sessions WHERE id=?', item.content_id);
     if (live && live.status !== 'ended') {
@@ -2132,8 +2177,6 @@ async function reviewAiModerationItem(request, env, params) {
       await run(env, "UPDATE live_sessions SET status='ended',ended_at=COALESCE(ended_at,?) WHERE id=?", ts, item.content_id);
     }
   }
-  await run(env, 'INSERT INTO moderation_audit (id,moderator_id,target_user_id,action,reason,created_at) VALUES (?,?,?,?,?,?)',
-    crypto.randomUUID(), moderator.id, item.user_id, action === 'approve' ? 'ai_content_approved' : 'ai_content_rejected', note || item.category, ts);
   if (item.content_type === 'post' && action === 'approve') await run(env, 'UPDATE notifications SET read_at=? WHERE type=? AND post_id=? AND read_at IS NULL', ts, 'ai_moderation', item.content_id);
   return json({ success: true, status });
 }
@@ -2144,12 +2187,23 @@ async function createAiModerationAppeal(request, env, params) {
   if (reason.length < 10) throw new HttpError(400, 'appeal_too_short', 'Please explain why this decision should be reviewed (at least 10 characters).');
   const item = await one(env, 'SELECT id,status,user_id FROM ai_moderation_items WHERE id=? AND user_id=?', params.id, user.id);
   if (!item) throw new HttpError(404, 'not_found', 'Moderation decision not found');
-  if (!['blocked','rejected'].includes(item.status)) throw new HttpError(409, 'not_appealable', 'Only blocked or rejected content can be appealed');
-  const existing = await one(env, 'SELECT id,status FROM ai_moderation_appeals WHERE item_id=?', item.id);
-  if (existing) return json({ appeal: existing });
   const id = crypto.randomUUID(), ts = now();
-  await run(env, 'INSERT INTO ai_moderation_appeals (id,item_id,user_id,reason,status,created_at) VALUES (?,?,?,?,?,?)', id, item.id, user.id, reason, 'open', ts);
-  return json({ appeal: { id, status: 'open', created_at: ts } }, 201);
+  const result = await run(env, `INSERT INTO ai_moderation_appeals (id,item_id,user_id,reason,status,created_at)
+    SELECT ?,id,user_id,?,'open',? FROM ai_moderation_items WHERE id=? AND user_id=? AND status IN ('blocked','rejected')
+    ON CONFLICT(item_id) DO NOTHING`, id, reason, ts, item.id, user.id);
+  const appeal = await one(env, 'SELECT id,status,created_at FROM ai_moderation_appeals WHERE item_id=? AND user_id=?', item.id, user.id);
+  if (!appeal) throw new HttpError(409, 'not_appealable', 'Only blocked or rejected content can be appealed');
+  return json({ appeal }, result.meta?.changes ? 201 : 200);
+}
+
+async function listMyContentAppeals(request, env) {
+  const user = await requireUser(request, env);
+  const items = await all(env, `SELECT i.id, i.content_type, i.category, i.created_at,
+    a.id AS appeal_id, a.status AS appeal_status, a.created_at AS appeal_created_at
+    FROM ai_moderation_items i LEFT JOIN ai_moderation_appeals a ON a.item_id=i.id AND a.user_id=i.user_id
+    WHERE i.user_id=? AND (i.status IN ('blocked','rejected') OR a.id IS NOT NULL)
+    ORDER BY i.created_at DESC, i.id DESC`, user.id);
+  return json({ items });
 }
 
 async function moderationAiAppeals(request, env) {
@@ -2758,6 +2812,7 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     duration: Number(row.duration ?? 5),
     filter_id: row.filter_id ?? null,
     filter_intensity: Number(row.filter_intensity ?? 1),
+    photo_scale: row.photo_scale ?? null,
     music: row.music_track_id
       ? {
           trackId: row.music_track_id,
@@ -2897,8 +2952,8 @@ async function createStory(request, env) {
     env,
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
-       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     id,
     user.id,
     mediaKey,
@@ -2922,7 +2977,9 @@ async function createStory(request, env) {
     createdAt,
     new Date(Date.now() + 86_400_000).toISOString(),
     moderationStatus,
-    body.save_to_archive === false ? 0 : 1
+    body.save_to_archive === false ? 0 : 1,
+    mediaType === 'IMAGE' && typeof body.photo_scale === 'number' && Number.isFinite(body.photo_scale)
+      ? Math.max(0.5, Math.min(4, body.photo_scale)) : null
   );
   let moderationId = null;
   if (moderation) {
@@ -3402,16 +3459,20 @@ async function sendMessage(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.body ?? '').trim();
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  const kind = ['text', 'photo', 'video'].includes(body.kind) ? String(body.kind) : 'text';
+  const duration = Math.max(0, Math.min(60 * 60 * 1000, Math.round(Number(body.duration_ms ?? 0) || 0)));
   if (!text && !mediaKey) throw new HttpError(400, 'empty_message', 'Write something or attach media first');
   if (mediaKey && (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey)))) {
     throw new HttpError(400, 'invalid_media', 'Message attachments must be uploaded by the sender');
   }
+  if (kind === 'text' && !text) throw new HttpError(400, 'missing_text', 'Text message is empty');
+  if (kind !== 'text' && !mediaKey) throw new HttpError(400, 'missing_media', 'Upload the attachment first');
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(
     env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at) VALUES (?,?,?,?,?,?)',
-    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt
+    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
+    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt, kind, duration
   );
   const recipient = await one(
     env,
@@ -3420,7 +3481,7 @@ async function sendMessage(request, env, params) {
     user.id
   );
   if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
-  return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, created_at: createdAt }, 201);
+  return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, kind, duration_ms: duration, created_at: createdAt }, 201);
 }
 
 async function createThread(request, env) {
@@ -3478,12 +3539,19 @@ async function upload(request, env) {
   // HEIC arrives only when the device could not convert it to WebP.
   const isImage = /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type);
   const isVideo = /^video\/(mp4|quicktime|webm)$/.test(type);
-  if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_type', 'Images and videos only');
+  const isAudio = kind === 'message' && /^audio\/(mpeg|mp4|m4a|aac|wav|webm|ogg|3gpp)$/.test(type);
+  if (!isImage && !isVideo && !isAudio) {
+    throw new HttpError(415, 'unsupported_type', 'Unsupported message attachment type');
+  }
   const bytes = await file.arrayBuffer();
-  const max = isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = isAudio ? 25 * 1024 * 1024 : isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
   if (bytes.byteLength > max) throw new HttpError(413, 'too_large', 'File is too big');
 
-  const ext = (type.split('/')[1] ?? 'bin').replace('jpeg', 'jpg').replace('quicktime', 'mov');
+  const subtype = (type.split('/')[1] ?? 'bin')
+    .replace('jpeg', 'jpg').replace('quicktime', 'mov')
+    .replace('mpeg', 'mp3').replace('3gpp', '3gp');
+  // audio/mp4 is an M4A container; video/mp4 must remain .mp4.
+  const ext = isAudio && subtype === 'mp4' ? 'm4a' : subtype;
   const key = `${kind}/${user.id}/${crypto.randomUUID()}.${ext}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
   return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
@@ -4992,6 +5060,19 @@ async function createCoinCheckoutRoute(request, env) {
   return createCoinCheckout(request, env, user);
 }
 
+async function createSubscriptionCheckoutRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createSubscriptionCheckout(request, env, user);
+}
+async function createSubscriptionPortalRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createSubscriptionPortal(request, env, user);
+}
+async function subscriptionStatusRoute(request, env) {
+  const user = await requireUser(request, env);
+  return getSubscriptionStatus(request, env, user);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Settings (saved on the account)                                            */
 /* -------------------------------------------------------------------------- */
@@ -5759,6 +5840,51 @@ async function translateText(request,env) {
   await run(env,'INSERT OR REPLACE INTO translation_cache (cache_key,source_language,target_language,translated_text,created_at) VALUES (?,?,?,?,?)',cacheKey,source,target,translated,now());
   return json({translatedText:translated,sourceLanguage:result.data.translations[0].detectedSourceLanguage??source,targetLanguage:target,cached:false});
 }
+async function translateTextBatch(request, env) {
+  await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const texts = Array.isArray(body.texts) ? body.texts.map((value) => String(value ?? '').trim()) : [];
+  const target = String(body.targetLanguage ?? '').trim().toLowerCase();
+  const source = String(body.sourceLanguage ?? 'en').trim().toLowerCase();
+  if (!texts.length || texts.length > 40 || texts.some((value) => !value || value.length > 1200) ||
+      texts.reduce((sum, value) => sum + value.length, 0) > 5000 ||
+      !LANG_CODE.test(target) || !LANG_CODE.test(source)) {
+    throw new HttpError(400, 'invalid_translation_batch', 'Send 1–40 short texts and valid source and target language codes.');
+  }
+  const keys = await Promise.all(texts.map(async (value) => {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source + '|' + target + '|' + value));
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  }));
+  const cached = await Promise.all(keys.map((key) => one(env, 'SELECT translated_text FROM translation_cache WHERE cache_key=?', key)));
+  const missingIndexes = cached.map((row, index) => row ? -1 : index).filter((index) => index >= 0);
+  const translated = cached.map((row) => row?.translated_text ?? '');
+  if (missingIndexes.length) {
+    if (!env.GOOGLE_TRANSLATE_API_KEY) throw new HttpError(503, 'translation_unconfigured', 'Translation provider is not configured');
+    const response = await fetch('https://translation.googleapis.com/language/translate/v2?key=' + encodeURIComponent(env.GOOGLE_TRANSLATE_API_KEY), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ q: missingIndexes.map((index) => texts[index]), source, target, format: 'text' }),
+    });
+    const result = await response.json().catch(() => null);
+    const rows = result?.data?.translations;
+    if (!response.ok || !Array.isArray(rows) || rows.length !== missingIndexes.length) {
+      throw new HttpError(502, 'translation_failed', 'Translation provider could not complete this batch');
+    }
+    const createdAt = now();
+    const writes = [];
+    rows.forEach((row, offset) => {
+      const index = missingIndexes[offset];
+      const value = String(row?.translatedText ?? '');
+      if (!value) throw new HttpError(502, 'translation_failed', 'Translation provider returned an empty translation');
+      translated[index] = value;
+      writes.push(env.DB.prepare('INSERT OR REPLACE INTO translation_cache (cache_key,source_language,target_language,translated_text,created_at) VALUES (?,?,?,?,?)')
+        .bind(keys[index], source, target, value, createdAt));
+    });
+    if (writes.length) await env.DB.batch(writes);
+  }
+  return json({ translations: translated, targetLanguage: target, cached: missingIndexes.length === 0 });
+}
+
 async function listAdInsights(request,env,params) {
   const user=await requireUser(request,env);
   const ad=await one(env,'SELECT id,title,status,budget_cents,spent_cents,impressions,clicks,created_at FROM ads WHERE id=? AND advertiser_id=?',params.id,user.id);
@@ -5955,6 +6081,19 @@ async function createPlatformAd(request, env) {
   if (endAt && (!Number.isFinite(Date.parse(endAt)) || Date.parse(endAt) <= Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'End date must be after the start date');
   if (!Number.isFinite(Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'Start date is invalid');
   const id = growthId('ad');
+  const moderation = await inspectR2Media(env, mediaKey, mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg');
+  if (moderation.decision !== 'approved') {
+    await saveAiModerationItem(env, {
+      userId: admin.id,
+      contentType: 'sponsored_ad',
+      contentId: id,
+      mediaKey,
+      previewKey: null,
+      mediaType: mediaType === 'VIDEO' ? 'video' : 'image',
+      result: moderation,
+    });
+    throw new HttpError(422, 'ad_media_moderation', 'Sponsored media must pass AI moderation before it can be delivered.');
+  }
   const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
   const createdAt = now();
   await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', 'Esogram', mediaKey);
@@ -8261,12 +8400,14 @@ async function suggestedPeople(request, env) {
       WHERE u.id <> ?
         AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM follow_requests r WHERE r.requester_id = ? AND r.target_id = u.id)
         AND NOT EXISTS (SELECT 1 FROM user_blocks b
                           WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
                              OR (b.blocker_id = u.id AND b.blocked_id = ?))
         AND NOT EXISTS (SELECT 1 FROM suggested_dismissals d WHERE d.user_id = ? AND d.dismissed_id = u.id)
       ORDER BY follows_you DESC, follower_count DESC, u.created_at DESC
       LIMIT ? OFFSET ?`,
+    viewerId,
     viewerId,
     viewerId,
     viewerId,
@@ -8346,7 +8487,21 @@ function callPayload(row) {
 async function startCall(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+  const threadId = String(body.threadId ?? body.thread_id ?? '').trim();
+  if (!threadId) throw new HttpError(400, 'missing_thread', 'A call must belong to a conversation');
+  await ensureThreadMember(env, threadId, user.id);
+  const peer = await one(env, 'SELECT tm.user_id, u.username, u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id WHERE tm.thread_id = ? AND tm.user_id != ? LIMIT 1', threadId, user.id);
+  if (!peer) throw new HttpError(400, 'missing_recipient', 'No other call participant was found');
   const id = String(body.id ?? '').trim() || crypto.randomUUID();
+  // Never let a client-supplied call ID overwrite another call's participants
+  // or revive an unrelated invitation after a collision.
+  const existing = await one(env, 'SELECT * FROM calls WHERE id = ?', id);
+  if (existing) {
+    if (existing.user_id !== user.id || existing.thread_id !== threadId || existing.recipient_id !== peer.user_id) {
+      throw new HttpError(409, 'call_id_conflict', 'This call identifier is already in use');
+    }
+    return json(callPayload(existing));
+  }
   const type = ['audio', 'video', 'group'].includes(body.type) ? body.type : 'audio';
   const status = ['calling', 'ringing', 'connected'].includes(body.status) ? body.status : 'calling';
   const direction = body.direction === 'incoming' ? 'incoming' : 'outgoing';
@@ -8354,14 +8509,15 @@ async function startCall(request, env) {
   const ts = now();
   await run(
     env,
-    `INSERT INTO calls (id, thread_id, user_id, peer_username, peer_avatar, type, status, started_at, ended_at, duration, direction, participants, created_by_me, thumbnail, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO calls (id, thread_id, user_id, recipient_id, peer_username, peer_avatar, type, status, started_at, ended_at, duration, direction, participants, created_by_me, thumbnail, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
     id,
-    String(body.threadId ?? body.thread_id ?? '') || null,
+    threadId,
     user.id,
-    String(body.username ?? '') || null,
-    String(body.avatarUrl ?? body.avatar_url ?? '') || null,
+    peer.user_id,
+    peer.username,
+    peer.avatar_key ?? null,
     type,
     status,
     body.startedAt ?? body.started_at ?? null,
@@ -8378,12 +8534,71 @@ async function startCall(request, env) {
   return json(callPayload(row), 201);
 }
 
+/** Pending incoming call invitations for the signed-in user. */
+async function incomingCalls(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env,
+    `SELECT c.*, u.username AS peer_username, u.avatar_key AS peer_avatar
+       FROM calls c JOIN users u ON u.id = c.user_id
+      WHERE c.recipient_id = ? AND c.status IN ('calling','ringing')
+      ORDER BY c.created_at DESC LIMIT 10`, user.id);
+  return json(rows.map((row) => ({ ...callPayload(row), direction: 'incoming', status: 'ringing', createdByMe: false })));
+}
+
+/** WebRTC offer/answer/ICE messages are private to the two call participants. */
+async function postCallSignal(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  if (!['calling','ringing','connected'].includes(call.status)) throw new HttpError(409, 'call_ended', 'This call has ended');
+  const body = await request.json().catch(() => ({}));
+  const signalType = String(body.type ?? '');
+  if (!['offer','answer','ice','hangup'].includes(signalType)) throw new HttpError(400, 'invalid_signal', 'Unsupported call signal');
+  const payload = JSON.stringify(body.payload ?? {});
+  if (payload.length > 64 * 1024) throw new HttpError(413, 'signal_too_large', 'Call signal is too large');
+  const recipientId = call.user_id === user.id ? call.recipient_id : call.user_id;
+  const id = crypto.randomUUID();
+  await run(env, 'INSERT INTO call_signals (id, call_id, sender_id, recipient_id, signal_type, payload_json, created_at) VALUES (?,?,?,?,?,?,?)',
+    id, call.id, user.id, recipientId, signalType, payload, now());
+  return json({ id, accepted: true }, 201);
+}
+
+async function getCallSignals(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  const rows = await all(env,
+    `SELECT id, sender_id, signal_type, payload_json, created_at FROM call_signals
+      WHERE call_id = ? AND recipient_id = ? AND consumed_at IS NULL
+      ORDER BY created_at ASC LIMIT 100`, call.id, user.id);
+  // Delivery is at-least-once: acknowledge only after applying SDP/ICE data.
+  return json(rows.map((row) => {
+    let payload = {};
+    try { payload = JSON.parse(row.payload_json); } catch { payload = {}; }
+    return { id: row.id, senderId: row.sender_id, type: row.signal_type, payload, createdAt: row.created_at };
+  }));
+}
+
+async function ackCallSignals(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  const body = await request.json().catch(() => ({}));
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String))].slice(0, 100) : [];
+  if (!ids.length) return json({ acknowledged: 0 });
+  const placeholders = ids.map(() => '?').join(',');
+  const result = await run(env,
+    `UPDATE call_signals SET consumed_at = ? WHERE call_id = ? AND recipient_id = ? AND id IN (${placeholders}) AND consumed_at IS NULL`,
+    now(), call.id, user.id, ...ids);
+  return json({ acknowledged: Number(result.meta?.changes ?? 0) });
+}
+
 /** Accept, decline, miss and end all change one call row. */
 async function patchCall(request, env, params, nextStatus) {
   const user = await requireUser(request, env);
   const row = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No such call');
-  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'This call is not yours');
+  if (row.user_id !== user.id && row.recipient_id !== user.id) throw new HttpError(403, 'not_participant', 'You are not part of this call');
   const body = await request.json().catch(() => ({}));
   const ts = now();
   const duration = nextStatus === 'ended' ? Math.max(0, Math.round(Number(body.duration ?? row.duration ?? 0))) : Number(row.duration ?? 0);
@@ -9156,6 +9371,7 @@ async function sendVoiceMessage(request, env, params) {
   const multipart = request.headers.get('content-type')?.startsWith('multipart/form-data');
   const form = multipart ? await request.formData() : null;
   const body = form ? {} : await request.json().catch(() => ({}));
+  const caption = String(form?.get('body') ?? body.body ?? '').trim().slice(0, 4000);
   const duration = Math.round(Number(form?.get('duration_ms') ?? body.duration ?? body.duration_ms ?? 0));
   if (!Number.isFinite(duration) || duration < 0 || duration > 15 * 60 * 1000) {
     throw new HttpError(400, 'invalid_duration', 'A voice note is 15 minutes at most');
@@ -9168,7 +9384,7 @@ async function sendVoiceMessage(request, env, params) {
     ? await sha256Hex(JSON.stringify([user.id, params.id, requestId]))
     : crypto.randomUUID();
   const payload = (row) => ({
-    id, thread_id: params.id, media_url: mediaUrl(request, row.media_key),
+    id, thread_id: params.id, body: caption || null, media_url: mediaUrl(request, row.media_key),
     duration: row.duration_ms, created_at: row.created_at,
   });
   if (form) {
@@ -9201,7 +9417,7 @@ async function sendVoiceMessage(request, env, params) {
       env.DB.prepare('INSERT INTO voice_messages (id, thread_id, sender_id, media_key, duration_ms, waveform_json, created_at) VALUES (?,?,?,?,?,?,?)')
         .bind(id, params.id, user.id, mediaKey, duration, body.waveform ? JSON.stringify(body.waveform) : null, createdAt),
       env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)')
-        .bind(id, params.id, user.id, null, mediaKey, createdAt, 'voice', duration),
+        .bind(id, params.id, user.id, caption || null, mediaKey, createdAt, 'voice', duration),
     ]);
   } catch (error) {
     if (form) {
@@ -9346,12 +9562,16 @@ const ROUTES = [
   ['GET', /^\/api\/ads\/(?<id>[^/]+)\/insights$/, listAdInsights],
   ['POST', /^\/api\/boosts$/, createBoost],
   ['POST', /^\/api\/translate$/, translateText],
+  ['POST', /^\/api\/translate\/batch$/, translateTextBatch],
 
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
   ['GET', /^\/api\/creator\/payouts\/return$/, creatorPayoutReturn],
   ['GET', /^\/api\/creator\/payouts\/refresh$/, creatorPayoutReturn],
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
+  ['POST', /^\/api\/billing\/subscription-checkout$/, createSubscriptionCheckoutRoute],
+  ['POST', /^\/api\/billing\/portal$/, createSubscriptionPortalRoute],
+  ['GET', /^\/api\/billing\/subscription$/, subscriptionStatusRoute],
   ['GET', /^\/api\/admin\/moderators$/, listPlatformModerators],
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
   ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
@@ -9385,6 +9605,7 @@ const ROUTES = [
   ['POST', /^\/api\/moderation\/sightengine\/live-callback$/, sightengineLiveCallback],
   ['GET', /^\/api\/moderation\/ai\/status$/, moderationAiStatus],
   ['GET', /^\/api\/moderation\/ai\/appeals$/, moderationAiAppeals],
+  ['GET', /^\/api\/moderation\/ai\/my-appeals$/, listMyContentAppeals],
   ['GET', /^\/api\/moderation\/ai$/, moderationAiQueue],
   ['GET', /^\/api\/moderation\/ai\/(?<id>[^/]+)\/media$/, moderationAiMedia],
   ['PATCH', /^\/api\/moderation\/ai\/(?<id>[^/]+)$/, reviewAiModerationItem],
@@ -9403,6 +9624,7 @@ const ROUTES = [
   ['GET', /^\/api\/moderation\/login-activity$/, moderationLoginActivity],
   ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
   ['GET', /^\/api\/billing\/return$/, checkoutReturn],
+  ['GET', /^\/api\/billing\/subscription-return$/, subscriptionReturn],
   ['GET', /^\/api\/billing\/cancel$/, checkoutCancel],
   ['GET', /^\/api\/health$/, health],
   ['GET', /^\/api\/live$/, listLiveSessions],
@@ -9489,6 +9711,7 @@ const ROUTES = [
   ['GET', /^\/api\/follow\/requests$/, listFollowRequests],
   ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
+  ['GET', /^\/api\/saved$/, listSavedPosts],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
@@ -9598,6 +9821,10 @@ const ROUTES = [
   ['POST', /^\/api\/voice\/(?<id>[^/]+)\/transcribe$/, transcribeVoiceMessage],
   ['DELETE', /^\/api\/voice\/(?<id>[^/]+)$/, deleteVoiceMessage],
   ['GET', /^\/api\/calls\/history$/, callHistory],
+  ['GET', /^\/api\/calls\/incoming$/, incomingCalls],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, postCallSignal],
+  ['GET', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, getCallSignals],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/signals\/ack$/, ackCallSignals],
   ['POST', /^\/api\/calls\/start$/, startCall],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/accept$/, (r, e, p) => patchCall(r, e, p, 'connected')],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/decline$/, (r, e, p) => patchCall(r, e, p, 'declined')],

@@ -121,8 +121,18 @@ export default function EarningsScreen() {
         ) : (
           received.slice(0, 20).map((gift, index) => {
             const sender = users[gift.senderUsername] ?? users[gift.senderId];
-            const avatar =
+            const senderAvatar =
               sender?.avatar ?? `https://i.pravatar.cc/120?u=${encodeURIComponent(gift.senderId)}`;
+            // The post a gift paid for, so the creator knows what earned it.
+            const source =
+              gift.postType === 'video'
+                ? 'Gift on video'
+                : gift.postType === 'photo'
+                  ? 'Gift on photo'
+                  : gift.postType === 'profile'
+                    ? 'Gift from profile'
+                    : '';
+            const avatar = gift.postThumbnail || senderAvatar;
             const creatorCoins =
               Math.round(gift.priceCoins * RECEIVER_SHARE);
             return (
@@ -142,7 +152,8 @@ export default function EarningsScreen() {
                     {gift.name}
                   </Text>
                   <Text style={[styles.giftMeta, { color: theme.textMuted }]} numberOfLines={1}>
-                    from @{gift.senderUsername || gift.senderId} · {dayLabel(gift.createdAt)}
+                    from @{gift.senderUsername || gift.senderId}
+                    {source ? ` · ${source}` : ''} · {dayLabel(gift.createdAt)}
                   </Text>
                 </View>
                 <Text style={[styles.amount, { color: theme.closeFriend }]}>

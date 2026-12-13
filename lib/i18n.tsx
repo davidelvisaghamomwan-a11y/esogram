@@ -2,11 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { getLocales } from 'expo-localization';
+import { apiRequest } from '@/lib/api';
 
 /**
- * 20 languages for the Settings list. Only the first four have a full STRINGS
- * table; the rest fall back to English until a translation lands, and the
- * Language screen says so in one line.
+ * 20 supported languages. English, Spanish, French and German use bundled
+ * strings; the others are translated on demand through the Worker and cached
+ * on-device when the signed-in user has translation access.
  */
 export const LANGUAGES = [
   { label: 'English (US)', short: 'English(US)', code: 'en' },
@@ -1042,6 +1043,57 @@ export const STRINGS: Partial<Record<LanguageKey, Strings>> = {
   },
 };
 
+
+type StringLeaf = { path: string; value: string };
+function collectStringLeaves(value: unknown, prefix = '', out: StringLeaf[] = []): StringLeaf[] {
+  if (typeof value === 'string') out.push({ path: prefix, value });
+  else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) collectStringLeaves(child, prefix ? prefix + '.' + key : key, out);
+  }
+  return out;
+}
+function setStringPath(target: Record<string, unknown>, path: string, value: string) {
+  const keys = path.split('.');
+  let cursor = target;
+  for (const key of keys.slice(0, -1)) {
+    if (!cursor[key] || typeof cursor[key] !== 'object') cursor[key] = {};
+    cursor = cursor[key] as Record<string, unknown>;
+  }
+  cursor[keys[keys.length - 1]] = value;
+}
+function protectStringTokens(value: string) {
+  const tokens: string[] = [];
+  const text = value.replace(/\{[a-zA-Z0-9_]+\}|%[sd]/g, (token) => {
+    const marker = 'ESOGRAMTOKEN' + tokens.length + 'X';
+    tokens.push(token);
+    return marker;
+  });
+  return { text, restore: (translated: string) => translated.replace(/ESOGRAMTOKEN(\d+)X/gi, (_match, index) => tokens[Number(index)] ?? _match) };
+}
+async function loadTranslatedStrings(code: string): Promise<Strings> {
+  const base = STRINGS['English(US)']!;
+  const leaves = collectStringLeaves(base);
+  const output = JSON.parse(JSON.stringify(base)) as Record<string, unknown>;
+  const entries = leaves.map((leaf) => ({ ...leaf, protected: protectStringTokens(leaf.value) }));
+  for (let offset = 0; offset < entries.length;) {
+    const batch: typeof entries = [];
+    let chars = 0;
+    while (offset < entries.length && batch.length < 40) {
+      const entry = entries[offset];
+      if (batch.length && chars + entry.protected.text.length > 4500) break;
+      batch.push(entry);
+      chars += entry.protected.text.length;
+      offset += 1;
+    }
+    const result = await apiRequest<{ translations: string[] }>('/api/translate/batch', {
+      method: 'POST',
+      body: JSON.stringify({ sourceLanguage: 'en', targetLanguage: code, texts: batch.map((entry) => entry.protected.text) }),
+    });
+    batch.forEach((entry, index) => setStringPath(output, entry.path, entry.protected.restore(result.translations[index] || entry.value)));
+  }
+  return output as Strings;
+}
+
 const LANGUAGE_STORAGE_KEY = 'esogram.language';
 
 // Maps a system locale (e.g. "es-MX", "fr_CA") onto one of the supported languages.
@@ -1067,6 +1119,7 @@ const LanguageContext = createContext<LanguageContextValue | null>(null);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<Language>(() => detectLanguage(getDeviceLocale()));
+  const [dynamicStrings, setDynamicStrings] = useState<Partial<Record<LanguageKey, Strings>>>({});
 
   useEffect(() => {
     AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
@@ -1077,6 +1130,31 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const staticStrings = STRINGS[language.short];
+    if (staticStrings) return () => { cancelled = true; };
+    const storageKey = 'esogram.ui-strings.' + language.code;
+    AsyncStorage.getItem(storageKey).then(async (cached) => {
+      if (cancelled) return;
+      if (cached) {
+        try {
+          const parsed = JSON.parse(cached) as Strings;
+          setDynamicStrings((current) => ({ ...current, [language.short]: parsed }));
+          return;
+        } catch { /* Refresh an invalid local cache. */ }
+      }
+      try {
+        const translated = await loadTranslatedStrings(language.code);
+        if (cancelled) return;
+        setDynamicStrings((current) => ({ ...current, [language.short]: translated }));
+        await AsyncStorage.setItem(storageKey, JSON.stringify(translated)).catch(() => {});
+      } catch {
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [language]);
+
   const value = useMemo<LanguageContextValue>(
     () => ({
       language,
@@ -1084,10 +1162,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
         setLanguageState(next);
         AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, next.short).catch(() => {});
       },
-      // A language without a table reads in English until its strings land.
-      t: STRINGS[language.short] ?? STRINGS['English(US)']!,
+      // Static tables take priority; other languages are translated and cached on demand.
+      t: STRINGS[language.short] ?? dynamicStrings[language.short] ?? STRINGS['English(US)']!,
     }),
-    [language]
+    [language, dynamicStrings]
   );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;

@@ -22,13 +22,14 @@
  *   highlights       -> viewer; long press -> edit/delete/share sheet
  *   mutual line      -> /profile/:username/mutual
  *   own close count  -> /settings/close-friends
+ *   monetization     -> /monetization
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { formatMutualProof, mutualHandles } from '@/data/mockCloseFriends';
-import { canSeeCloseFriendsContent, isCloseFriendOf } from '@/store/closeFriendsStore';
+import { isCloseFriendOf } from '@/store/closeFriendsStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { go } from '@/utils/navigation';
 import { useLayout } from '@/lib/layout';
@@ -44,6 +45,9 @@ import { StoryRing } from '@/components/story/StoryRing';
 import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
+import { GiftButton } from '@/components/gift/GiftButton';
+import { useTopGifterStore } from '@/store/topGifterStore';
 
 /** 1 000 -> 1K, 10 600 -> 10.6K, 7 304 -> 7.3K. Below 1 000 the plain number. */
 function compactCount(value: number): string {
@@ -55,6 +59,7 @@ function compactCount(value: number): string {
 
 export function ProfileHeader({
   username,
+  postCount,
   onBack,
   onAccountMenu,
   onBellPress,
@@ -77,6 +82,7 @@ export function ProfileHeader({
   onNewHighlight,
 }: {
   username: string;
+  postCount: number;
   onBack: () => void;
   onAccountMenu: () => void;
   onBellPress: () => void;
@@ -103,26 +109,26 @@ export function ProfileHeader({
   const { isSmall, isTablet } = useResponsive();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
-  const posts = useProfileStore((state) => state.posts);
   const following = useProfileStore((state) => state.following);
   const loadHighlights = useCallback(() => listHighlights(username), [username]);
   const { data: myHighlights = [], reload } = useHighlightData(username, loadHighlights);
+  const hiddenHighlights = useHighlightDeletionStore((state) => state.hiddenIds);
   const closeFriendCount = useSettingsStore((state) => state.closeFriends.length);
   // Hooks run before the early return, so the order is the same every render.
   const brandFont = useBrandFont();
   const [bioExpanded, setBioExpanded] = useState(false);
   const storyCount = useStoryStore((state) => (state.stories[username] ?? []).length);
+  // The live crown: a badge for 24 hours after winning a live ranking.
+  const topGifter = useTopGifterStore((state) => state.badges[username]);
+  const topGifterActive = Boolean(
+    topGifter && new Date(topGifter.expiresAt).getTime() > Date.now()
+  );
   const unseen = useStoryStore((state) => hasUnseenStories(state, username));
 
   const account: ProfileUser | undefined = users[username];
   if (!account) return null;
 
   const isMe = username === me;
-  const postCount = posts.filter(
-    (post) =>
-      post.username === username &&
-      (post.audience !== 'close_friends' || canSeeCloseFriendsContent(username, me))
-  ).length;
   const followerCount = followersOf({ users, following }, username).length;
   const followingCount = (following[username] ?? []).length;
   const isFollowing = isMe ? false : (following[me] ?? []).includes(username);
@@ -301,6 +307,14 @@ export function ProfileHeader({
       <View style={styles.nameRow}>
         <Text style={[styles.displayName, { color: theme.text }]}>{account.displayName}</Text>
       </View>
+      {topGifterActive && topGifter ? (
+        <View style={[styles.topGifterBadge, { borderColor: theme.rankGold }]}>
+          <Text style={styles.topGifterCrown}>👑</Text>
+          <Text style={[styles.topGifterText, { color: theme.rankGold }]} numberOfLines={1}>
+            {`Top Gifter of @${topGifter.creator}'s Live`}
+          </Text>
+        </View>
+      ) : null}
       {closeFriendViewer ? (
         <View
           style={[styles.closeFriendBadge, { backgroundColor: theme.closeFriendBg }]}
@@ -355,19 +369,32 @@ export function ProfileHeader({
         </Pressable>
       ) : null}
 
-      {/* Owner shortcut to the private list. */}
+      {/* Owner shortcuts to Close Friends and Monetization. */}
       {isMe ? (
-        <Pressable
-          onPress={() => go('/settings/close-friends')}
-          style={styles.mutualLink}
-          accessibilityRole="button"
-          accessibilityLabel={`${closeFriendCount} close friends. Open the list.`}>
-          <Ionicons name="star" size={13} color={theme.closeFriend} />
-          <Text style={[styles.mutualText, { color: theme.textMuted }]}>
-            {closeFriendCount} {closeFriendCount === 1 ? 'Close Friend' : 'Close Friends'}
-          </Text>
-          <Ionicons name="chevron-forward" size={13} color={theme.textMuted} />
-        </Pressable>
+        <View style={styles.ownerShortcuts}>
+          <Pressable
+            onPress={() => go('/settings/close-friends')}
+            style={styles.ownerShortcut}
+            accessibilityRole="button"
+            accessibilityLabel={`${closeFriendCount} close friends. Open the list.`}>
+            <Ionicons name="star" size={13} color={theme.closeFriend} />
+            <Text style={[styles.mutualText, { color: theme.textMuted }]} numberOfLines={1}>
+              {closeFriendCount} {closeFriendCount === 1 ? 'Close Friend' : 'Close Friends'}
+            </Text>
+            <Ionicons name="chevron-forward" size={13} color={theme.textMuted} />
+          </Pressable>
+          <Pressable
+            onPress={() => go('/monetization')}
+            style={[styles.ownerShortcut, styles.ownerShortcutRight]}
+            accessibilityRole="button"
+            accessibilityLabel="Monetization">
+            <Ionicons name="wallet-outline" size={16} color={theme.textMuted} />
+            <Text style={[styles.mutualText, { color: theme.textMuted }]} numberOfLines={1}>
+              Monetization
+            </Text>
+            <Ionicons name="chevron-forward" size={13} color={theme.textMuted} />
+          </Pressable>
+        </View>
       ) : null}
 
       {/* One visible link opens the URL. Two or more open the link page. */}
@@ -433,6 +460,14 @@ export function ProfileHeader({
                 </Text>
               </Pressable>
             </View>
+            {/* A general gift to the person, not to one post. */}
+            <GiftButton
+              receiverId={account.username}
+              postId={null}
+              postType="profile"
+              thumbnail={account.avatar}
+              variant="profile"
+            />
             <Pressable
               onPress={onSuggestedPress}
               style={[styles.squareButton, { borderColor: theme.border, backgroundColor: theme.surface }]}
@@ -460,7 +495,7 @@ export function ProfileHeader({
             </Text>
           </Pressable>
         ) : null}
-        {myHighlights.map((highlight) => (
+        {myHighlights.filter((highlight) => !hiddenHighlights.includes(highlight.id)).map((highlight) => (
           <Pressable
             key={highlight.id}
             onPress={() => onHighlightPress(highlight.id)}
@@ -492,8 +527,8 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   usernameButton: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  username: { fontSize: 20, fontWeight: '700' },
-  leftCluster: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, marginLeft: -8 },
+  username: { fontSize: 20, fontWeight: '700', flexShrink: 1 },
+  leftCluster: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 4, marginLeft: -8 },
   pageName: { fontSize: 22, fontWeight: '700', flexShrink: 1 },
   bellCheck: {
     position: 'absolute',
@@ -537,7 +572,23 @@ const styles = StyleSheet.create({
     borderRadius: 11,
   },
   closeFriendText: { fontSize: 11, fontWeight: '700' },
+  topGifterBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    paddingHorizontal: 8,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  topGifterCrown: { fontSize: 11 },
+  topGifterText: { fontSize: 11, fontWeight: '700', flexShrink: 1 },
   mutualLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 5, paddingVertical: 2 },
+  ownerShortcuts: { flexDirection: 'row', gap: 8, marginTop: 5 },
+  ownerShortcut: { flex: 1, minWidth: 0, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  ownerShortcutRight: { justifyContent: 'flex-end' },
   mutualText: { flexShrink: 1, fontSize: 12, lineHeight: 16, fontWeight: '500' },
   verifiedLabel: { fontSize: 12, fontWeight: '700', marginTop: 2 },
   pronouns: { fontSize: 12, marginTop: 1 },
