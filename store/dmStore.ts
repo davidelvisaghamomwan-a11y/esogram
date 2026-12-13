@@ -399,7 +399,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
     // Local file bytes are uploaded to the private message/ R2 namespace first.
     if (!isApiConfigured) {
       settle('failed');
-    } else if (message.media && ['photo', 'video'].includes(message.kind)) {
+    } else if (message.media && (message.kind === 'photo' || message.kind === 'video')) {
       const uri = message.media;
       const isLocal = uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('blob:');
       if (!isLocal) {
@@ -411,7 +411,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
         const fileName = `dm-${id}.${extension}`;
         void uploadMessageFile(uri, fileName, mime)
           .then(async (uploaded) => {
-            const saved = await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text);
+            const saved = await postThreadMedia(threadId, uploaded.key, message.kind, message.durationMs, message.text);
             if (!saved) {
               settle('failed');
               return;
@@ -523,7 +523,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       return;
     }
     // Retry the attachment and caption together; do not send a caption-only duplicate.
-    if (target.media && ['photo', 'video'].includes(target.kind)) {
+    if (target.media && (target.kind === 'photo' || target.kind === 'video')) {
       const uri = target.media;
       const isLocal = uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('blob:');
       if (!isLocal) { settle('failed'); return; }
@@ -532,7 +532,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       const extension = messageExtension(mime);
       void uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime)
         .then(async (uploaded) => {
-          const saved = await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text);
+          const saved = await postThreadMedia(threadId, uploaded.key, target.kind, target.durationMs, target.text);
           if (!saved) { settle('failed'); return; }
           settle('sent');
           set((state) => ({
