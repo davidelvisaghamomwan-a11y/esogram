@@ -70,7 +70,7 @@ export function ProfileGrid({
   // Two 1px gutters between three columns; the same on every device.
   const gridWidth = Math.min(width, MAX_WIDTH);
   // 3 columns on a phone, 4 on a tablet or an open fold.
-  const tileWidth = Math.floor((gridWidth - (columns + 1)) / columns);
+  const tileWidth = Math.floor((gridWidth - (columns - 1) * 2) / columns);
 
   if (items.length === 0) {
     return (
@@ -105,7 +105,7 @@ export function ProfileGrid({
       renderItem={({ item }) => (
         <Pressable
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: 4 / 5, padding: 1 }}
+          style={{ width: tileWidth, aspectRatio: 1 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
           <Image source={{ uri: item.image }} style={[styles.tile, { backgroundColor: theme.skeleton }]} />
@@ -131,7 +131,7 @@ export function ProfileGrid({
 const styles = StyleSheet.create({
   // No outer padding: the grid starts flush, with a 2 px gap between tiles.
   grid: { paddingVertical: 0 },
-  row: { justifyContent: 'flex-start' },
+  row: { justifyContent: 'flex-start', gap: 2 },
   tile: { width: '100%', height: '100%' },
   badge: {
     position: 'absolute',
