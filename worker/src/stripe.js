@@ -379,8 +379,13 @@ async function applyInvoiceEvent(env, invoice, paid) {
 
 async function recordBillingRiskEvent(env, event) {
   const object = event.data?.object || {};
-  const customerId = typeof object.customer === 'string' ? object.customer : object.customer?.id;
-  const paymentIntentId = object.payment_intent || object.payment_intent_id || null;
+  let customerId = typeof object.customer === 'string' ? object.customer : object.customer?.id;
+  let paymentIntentId = object.payment_intent || object.payment_intent_id || null;
+  if (!customerId && event.type === 'radar.early_fraud_warning.created' && object.charge) {
+    const charge = await stripeGet(env, 'charges/' + encodeURIComponent(String(object.charge)));
+    customerId = typeof charge.customer === 'string' ? charge.customer : charge.customer?.id;
+    paymentIntentId = paymentIntentId || charge.payment_intent || null;
+  }
   if (!customerId) return;
   const timestamp = new Date().toISOString();
   await env.DB.prepare(`UPDATE billing_subscriptions SET risk_status='review',risk_event_type=?,updated_at=?
