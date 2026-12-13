@@ -14,10 +14,10 @@
  * the outer ScrollView does the scrolling, so there is no second scroll area.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -33,6 +33,8 @@ export type GridItem = {
   image: string;
   /** Reels show a play icon and the view count. */
   views?: number;
+  username?: string;
+  createdAt?: string;
   /** A carousel shows the stacked-squares mark in the top-right corner. */
   carousel?: boolean;
 };
@@ -44,6 +46,19 @@ function compact(value: number): string {
   if (value >= 10_000) return `${Math.round(value / 1000)}K`;
   if (value >= 1_000) return `${(value / 1000).toFixed(1)}K`;
   return String(value);
+}
+
+function timeAgo(value?: string): string {
+  if (!value) return '';
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return '';
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  return `${Math.floor(days / 7)}w`;
 }
 
 export function ProfileGrid({
@@ -111,21 +126,29 @@ export function ProfileGrid({
       renderItem={({ item }) => (
         <Pressable
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: tagged ? 1 : 4 / 5 }}
+          style={{ width: tileWidth, aspectRatio: tagged ? 1 : item.type === 'reel' ? 9 / 16 : 4 / 5 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
-          <Image source={{ uri: item.image }} style={[styles.tile, { backgroundColor: theme.skeleton }]} />
+          <Image source={item.image ? { uri: item.image } : undefined} style={[styles.tile, { backgroundColor: theme.skeleton }]} contentFit="cover" transition={120} />
           {tagged ? (
             <View style={styles.taggedBadge}>
               <Ionicons name="person-outline" size={17} color="#171717" />
             </View>
           ) : item.type === 'reel' ? (
-            <View style={styles.badge}>
-              <Ionicons name="play" size={13} color="#FFFFFF" />
-              {typeof item.views === 'number' ? (
-                <Text style={styles.badgeText}>{compact(item.views)}</Text>
-              ) : null}
-            </View>
+            <>
+              <View style={styles.reelPlayCircle}>
+                <Ionicons name="play" size={19} color="#FFFFFF" />
+              </View>
+              <View style={styles.reelMeta}>
+                <View style={styles.reelViews}>
+                  <Ionicons name="play" size={12} color="#FFFFFF" />
+                  {typeof item.views === 'number' ? <Text style={styles.badgeText}>{compact(item.views)}</Text> : null}
+                </View>
+                <Text style={styles.reelAuthor} numberOfLines={1}>
+                  {item.username ? '@' + item.username : ''}{timeAgo(item.createdAt) ? ' · ' + timeAgo(item.createdAt) : ''}
+                </Text>
+              </View>
+            </>
           ) : null}
           {!tagged && item.carousel ? (
             <View style={styles.carouselBadge}>
@@ -151,7 +174,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
   },
-  badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  badgeText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  reelPlayCircle: { position: 'absolute', top: '50%', left: '50%', width: 43, height: 43, marginLeft: -21.5, marginTop: -21.5, borderRadius: 22, borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.18)', alignItems: 'center', justifyContent: 'center', paddingLeft: 2 },
+  reelMeta: { position: 'absolute', left: 7, right: 5, bottom: 7, gap: 3, paddingTop: 24, paddingBottom: 2 },
+  reelViews: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  reelAuthor: { color: '#FFFFFF', fontSize: 11, fontWeight: '500' },
   carouselBadge: { position: 'absolute', right: 7, top: 6 },
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
   footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
