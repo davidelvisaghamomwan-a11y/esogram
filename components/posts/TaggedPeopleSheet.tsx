@@ -100,7 +100,7 @@ export function TaggedPeopleSheet({ visible, postId, usernames, currentUsername,
                     <Avatar source={user?.avatar || tag.avatarUrl} name={tag.username} size={44} />
                     <View style={styles.nameBlock}>
                       <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>@{tag.username}</Text>
-                      {user?.fullName ? <Text style={[styles.fullName, { color: theme.textMuted }]} numberOfLines={1}>{user.displayName}</Text> : null}
+                      {user?.displayName ? <Text style={[styles.fullName, { color: theme.textMuted }]} numberOfLines={1}>{user.displayName}</Text> : null}
                     </View>
                   </Pressable>
                   {!isMe ? (
