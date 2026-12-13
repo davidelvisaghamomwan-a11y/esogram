@@ -402,10 +402,10 @@ export function CallStage({
             />
           ) : (
             <Pressable style={StyleSheet.absoluteFill} onPress={tapRemote}>
-              {call?.status === 'connected' ? (
+              {call ? (
                 <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} onRemoteHangup={() => endCall('ended')} />
               ) : (
-                <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} />
+                <SelfCamera avatar={users[me]?.avatar} name={name} cameraOn={!isCameraOff} front={isFrontCamera} overlay />
               )}
               <Animated.Text
                 pointerEvents="none"
