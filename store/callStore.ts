@@ -8,8 +8,8 @@
  * incoming screens all read the same state. Ending a call also writes a call
  * bubble into the DM thread and stores the history row.
  *
- * There is no media server yet. Connection is simulated in `CallStage`; the
- * API calls in `lib/callApi.ts` run in the background and fail quietly.
+ * Native peer media is owned by `components/dm/WebRTCMedia.tsx`; the Worker
+ * carries authenticated SDP/ICE signals while media flows peer-to-peer.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
