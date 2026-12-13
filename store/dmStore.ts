@@ -400,9 +400,17 @@ export const useDmStore = create<DmState>()((set, get) => ({
           })
           .catch(() => settle('failed'));
       }
+    } else if (message.kind === 'text' && message.text) {
+      // A message is not delivered until the Worker confirms its D1 write.
+      // Previously this branch marked text as sent without making a request,
+      // so it disappeared on the recipient's device and after a reload.
+      void postThreadMessage(threadId, message.text).then((saved) => {
+        settle(saved ? 'sent' : 'failed');
+      });
     } else {
-      // Non-file cards (GIFs, stickers, shared posts) are not media uploads.
-      settle('sent');
+      // Rich cards need their own server representation; never report them as
+      // delivered when only a local device row exists.
+      settle('failed');
     }
     return id;
   },
