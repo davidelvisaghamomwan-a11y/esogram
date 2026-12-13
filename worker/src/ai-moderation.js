@@ -111,7 +111,7 @@ export function classifySightengineResult(result) {
     signals.push({ category: policy.category, score, decision, scores: { [policy.model]: score } });
   }
 
-  if (!signals.length) return { decision: 'approved', category: 'none', score: 0, scores: {}, evidence: { frame_count: 0 } };
+  if (!signals.length) return { decision: 'review', category: 'unrecognized_model_response', score: 0, scores: {}, evidence: { frame_count: 0 } };
   const rank = { approved: 0, review: 1, blocked: 2 };
   const selected = signals.reduce((best, item) => rank[item.decision] > rank[best.decision] ? item : best, signals[0]);
   return {
