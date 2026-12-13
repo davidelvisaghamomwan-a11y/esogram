@@ -59,9 +59,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v4
-
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
@@ -111,6 +108,9 @@ jobs:
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
 
       - name: Install and validate the release keystore
         env:
