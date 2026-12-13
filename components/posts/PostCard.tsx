@@ -73,6 +73,8 @@ type Props = {
   canDelete?: boolean;
   /** The caller removes the post from its list and calls the Worker. */
   onDelete?: (post: FeedPost) => void;
+  /** Draw the small Tagged context label and profile-only hide action. */
+  isTaggedView?: boolean;
 };
 
 /**
@@ -81,7 +83,7 @@ type Props = {
  * The card owns every link inside it, so a caption hashtag, a place tag, a
  * commenter name and the three-dot menu all land on their own deep-link route.
  */
-export function PostCard({ post, isVisible, labels: overrides, canDelete, onDelete }: Props) {
+export function PostCard({ post, isVisible, labels: overrides, canDelete, onDelete, isTaggedView = false }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const labels = { ...DEFAULT_LABELS, ...overrides };
@@ -231,6 +233,12 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
    * "Remove me from post": the tag row is deleted on the Worker and the post
    * leaves the Tagged tab. The post stays on the author's profile.
    */
+  const hideFromTaggedProfile = () => {
+    setOptionsOpen(false);
+    useTagHideStore.getState().hide(post.id);
+    showToast('Hidden from your Tagged profile');
+  };
+
   const removeMeFromPost = () => {
     setOptionsOpen(false);
     Alert.alert(
@@ -324,13 +332,16 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         onOpenOptions={openOptions}
       />
 
-      <PostMedia
-        post={post}
-        active={isVisible}
-        labels={labels}
-        burst={burst}
-        onDoubleTapLike={doubleTapLike}
-      />
+      <View style={styles.mediaWrap}>
+        <PostMedia
+          post={post}
+          active={isVisible}
+          labels={labels}
+          burst={burst}
+          onDoubleTapLike={doubleTapLike}
+        />
+        {isTaggedView ? <View pointerEvents="none" style={styles.taggedPill}><Text style={styles.taggedPillText}>Tagged</Text></View> : null}
+      </View>
 
       <PostActionBar
         liked={liked}
@@ -432,6 +443,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         canModerate={canModerate}
         canRemoveMe={canRemoveMe}
         onRemoveMe={removeMeFromPost}
+        canHideFromProfile={isTaggedView}
+        onHideFromProfile={hideFromTaggedProfile}
         isFavorite={favoriteAccounts.includes(post.author.username)}
         onToggleFavorite={toggleFavorite}
       />
@@ -463,4 +476,7 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   taggedLine: { fontSize: 13, paddingHorizontal: 12, marginTop: 2, marginBottom: 2 },
+  mediaWrap: { position: 'relative' },
+  taggedPill: { position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(255,255,255,0.94)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  taggedPillText: { color: '#111111', fontSize: 12, fontWeight: '700' },
 });
