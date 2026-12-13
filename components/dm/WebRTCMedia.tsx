@@ -10,12 +10,20 @@ type Props = {
   cameraOff: boolean;
   onConnected: () => void;
   onError: (message: string) => void;
+  onRemoteHangup?: () => void;
   hidden?: boolean;
 };
 
-const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
+const turnUrl = process.env.EXPO_PUBLIC_TURN_URL;
+const turnUsername = process.env.EXPO_PUBLIC_TURN_USERNAME;
+const turnCredential = process.env.EXPO_PUBLIC_TURN_CREDENTIAL;
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  ...(turnUrl && turnUsername && turnCredential ? [{ urls: turnUrl, username: turnUsername, credential: turnCredential }] : []),
+];
 
-export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, hidden = false }: Props) {
+export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRemoteHangup, hidden = false }: Props) {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localRef = useRef<MediaStream | null>(null);
   const remoteRef = useRef<MediaStream | null>(null);
@@ -71,6 +79,8 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, hidd
         };
 
         if (call.direction === 'outgoing') {
+          // The Worker first creates the call row; allow that authenticated write to finish before signalling.
+          await new Promise(resolve => setTimeout(resolve, 1000));
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
           const sent = await postCallSignal(call.id, 'offer', { type: offer.type, sdp: offer.sdp });
@@ -103,7 +113,7 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, hidd
                 if (remoteDescriptionSet.current) await pc.addIceCandidate(candidate);
                 else pendingIce.current.push(candidate);
               } else if (signal.type === 'hangup') {
-                onError('The other person ended the call.');
+                onRemoteHangup?.();
                 pc.close();
               }
               seenRef.current.add(signal.id);
@@ -138,7 +148,7 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, hidd
       remoteRef.current = null;
       started.current = false;
     };
-  }, [call.id]);
+  }, [call.id, call.direction, call.type]);
 
   useEffect(() => {
     localRef.current?.getAudioTracks().forEach(track => { track.enabled = !muted; });
