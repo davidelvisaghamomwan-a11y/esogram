@@ -54,19 +54,19 @@ export async function fetchGiftHistory(): Promise<GiftHistoryRow[] | null> {
   }
 }
 
-/**
- * Adds one coin pack to the wallet. The Worker owns the pack sizes. A mock
- * purchase: no money moves until store billing is connected.
- */
-export async function buyCoinsFromWorker(coins: number): Promise<{ balance: number } | null> {
-  // Without a Worker the purchase stays on the device: mock coins, no money.
-  if (!isApiConfigured) return null;
+/** Start the web checkout. Only the verified server webhook credits coins. */
+export async function createCoinCheckout(coins: number): Promise<string | null> {
+  const packageId = ({ 100: 'starter', 550: 'creator', 1200: 'premium' } as Record<number, string>)[coins];
+  if (!packageId) return null;
   try {
-    const data = await apiRequest<{ balance?: number }>('/api/gifts/buy-coins', {
+    const data = await apiRequest<{ checkout_url?: string }>('/api/billing/coin-checkout', {
       method: 'POST',
-      body: JSON.stringify({ coins }),
+      body: JSON.stringify({ package_id: packageId }),
     });
-    return { balance: Number(data?.balance ?? 0) };
+    if (!data.checkout_url) return null;
+    const url = new URL(data.checkout_url);
+    if (url.protocol !== 'https:' || url.hostname !== 'checkout.stripe.com' || url.port || url.username || url.password) return null;
+    return url.toString();
   } catch {
     return null;
   }

@@ -28,8 +28,11 @@ export type StoryTextLayer = {
   y: number;
   color: string;
   size: number;
-  font: 'system' | 'serif' | 'mono';
+  font: 'system' | 'serif' | 'mono' | 'italic' | 'strong' | 'light';
   background: boolean;
+  /** Optional on older stories; defaults to centered, still text. */
+  alignment?: 'left' | 'center' | 'right';
+  animated?: boolean;
 };
 
 /** One finger stroke from the editor's brush. */
@@ -111,6 +114,7 @@ export type Story = {
   /** Saved to the archive (Settings → Save to archive). */
   archived?: boolean;
   /** Editor layers. */
+  photoScale?: number;
   texts?: StoryTextLayer[];
   drawings?: StoryDrawing[];
   /** Filter name (config/filters.ts); the viewer redraws the same numbers. */
@@ -132,6 +136,7 @@ export type StoryDraft = {
   createdAt: string;
   /** How many overlays the draft holds, for the row subtitle. */
   itemCount: number;
+  photoScale?: number;
 };
 
 export type StorySettings = {
@@ -196,32 +201,17 @@ const QUIZ = (id: string, question: string, options: string[], answerIndex: numb
 });
 
 /**
- * Seven accounts with 1–3 live stories each: every kind and every sticker
- * appears at least once, so a reviewer can tap all of them.
+ * No bundled story accounts. Story rows are supplied by the authenticated
+ * Worker feed; this export remains empty for legacy callers.
  */
-export const SEED_STORY_USERS = [
-  'alex_travels',
-  'jordan_hikes',
-  'maya.films',
-  'lina_bakes',
-  'nora_shoots',
-  'theo_wanders',
-  'kai_eats',
-] as const;
+export const SEED_STORY_USERS = [] as const;
 
 export function seedStories(): Record<string, Story[]> {
   // No fixtures: the tray shows only stories that exist on the API.
   return {};
 }
 
-export const STORY_PEOPLE = [
-  'jordan_hikes',
-  'maya.films',
-  'lina_bakes',
-  'nora_shoots',
-  'theo_wanders',
-  'kai_eats',
-] as const;
+export const STORY_PEOPLE = [] as const;
 
 /** The reasons offered in the editor's sticker sheet, in order. */
 export const STICKER_TYPES = [
@@ -278,8 +268,8 @@ export const STORY_EFFECTS = [
 /** Music tracks offered by the picker. */
 export const STORY_TRACKS = [
   { id: 'audio-night-market', title: 'Night Market', artist: 'Kaito' },
-  { id: 'audio-original-alex', title: 'Original audio', artist: 'alex_travels' },
-  { id: 'audio-original-maya', title: 'Original audio', artist: 'maya.films' },
+  { id: 'audio-original-1', title: 'Original audio', artist: 'Original creator' },
+  { id: 'audio-original-2', title: 'Original audio', artist: 'Original creator' },
   { id: 'audio-slow-morning', title: 'Slow Morning', artist: 'Lumen' },
 ] as const;
 

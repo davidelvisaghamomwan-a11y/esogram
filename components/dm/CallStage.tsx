@@ -3,13 +3,12 @@
  *
  * Design:
  * - audio: white page, 120 avatar, 20 bold name, grey timer, grey controls;
- * - video: black page, full-screen remote placeholder, 120x180 self tile that
- *   snaps to a corner, controls over the video;
+ * - video: black page, remote WebRTC video with a local preview tile and
+ *   controls over the video;
  * - red is only the End button (64) and a muted mic (56 circle).
  *
- * The stage starts or resumes one call in `store/callStore.ts`. Ending writes a
- * call bubble and a history row. There is no WebRTC media server yet, so the
- * remote video is the profile picture, and the local camera is real.
+ * The stage starts or resumes one call in `store/callStore.ts`. WebRTC carries
+ * real peer audio/video; the Worker is used only for call invitations/signals.
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -43,6 +42,8 @@ import { callSeconds, useCallStore } from '@/store/callStore';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { Sheet } from '@/components/profile/ui';
+import { WebRTCMedia } from '@/components/dm/WebRTCMedia';
+import { postCallSignal } from '@/lib/callApi';
 import { go } from '@/utils/navigation';
 
 const RED = '#FF3040';
@@ -72,8 +73,8 @@ export function CallStage({
   const me = useProfileStore((state) => state.me);
   const call = useCallStore((state) => state.currentCall);
   const startCall = useCallStore((state) => state.startCall);
-  const acceptCall = useCallStore((state) => state.acceptCall);
   const endCall = useCallStore((state) => state.endCall);
+  const markMediaConnected = useCallStore((state) => state.markMediaConnected);
   const toggleMute = useCallStore((state) => state.toggleMute);
   const toggleCamera = useCallStore((state) => state.toggleCamera);
   const toggleSpeaker = useCallStore((state) => state.toggleSpeaker);
@@ -142,15 +143,12 @@ export function CallStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, mode]);
 
-  /* Demo connection: an outgoing call is answered after two rings. */
-  useEffect(() => {
-    if (!call || call.status !== 'calling') return;
-    const timer = setTimeout(() => {
-      const current = useCallStore.getState().currentCall;
-      if (current?.id === call.id && current.status === 'calling') acceptCall(call.id);
-    }, 2300);
-    return () => clearTimeout(timer);
-  }, [acceptCall, call]);
+  /*
+   * Do not auto-answer outgoing calls. A call may become connected only after
+   * the remote participant accepts and WebRTC media negotiation succeeds.
+   * The previous timer falsely marked every outgoing call connected after
+   * 2.3 seconds, even when nobody answered.
+   */
 
   useEffect(() => {
     if (call?.status !== 'connected') return;
@@ -245,8 +243,12 @@ export function CallStage({
 
   const hangUp = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-    endCall('ended');
-    revealChrome();
+    const finish = async () => {
+      if (call) await postCallSignal(call.id, 'hangup');
+      endCall('ended');
+      revealChrome();
+    };
+    void finish();
   };
 
   const backToChat = () => {
@@ -304,6 +306,7 @@ export function CallStage({
 
       {!isVideo ? (
         <SafeAreaView style={styles.audioScreen} edges={['top', 'bottom']}>
+          {call ? <WebRTCMedia call={call} muted={isMuted} cameraOff={true} hidden onConnected={() => markMediaConnected(call.id)} onError={(message) => console.warn('WebRTC audio call:', message)} onRemoteHangup={() => endCall('ended')} /> : null}
           <AudioChrome
             name={name}
             avatar={avatar}
@@ -398,16 +401,10 @@ export function CallStage({
             />
           ) : (
             <Pressable style={StyleSheet.absoluteFill} onPress={tapRemote}>
-              {call?.status === 'connected' ? (
-                <RemoteVideo avatar={avatar} name={name} muted={isMuted} />
+              {call ? (
+                <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} onRemoteHangup={() => endCall('ended')} />
               ) : (
-                <SelfCamera
-                  avatar={users[me]?.avatar}
-                  name={name}
-                  cameraOn={!isCameraOff}
-                  front={isFrontCamera}
-                  overlay
-                />
+                <SelfCamera avatar={users[me]?.avatar} name={name} cameraOn={!isCameraOff} front={isFrontCamera} overlay />
               )}
               <Animated.Text
                 pointerEvents="none"

@@ -11,6 +11,7 @@
  * grid below is plain TypeScript. It shows the next three months, refuses a
  * past day, and pairs with hour and minute steppers for the time.
  */
+import { useProfileStore } from '@/store/profileStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -46,6 +47,7 @@ function monthCells(view: Date): (number | null)[] {
 }
 
 export default function ScheduleLiveScreen() {
+  const ownerId = useProfileStore((state) => state.users[state.me]?.id);
   const scheduled = useLiveStore((state) => state.scheduled);
   const scheduleLive = useLiveStore((state) => state.scheduleLive);
   const cancelScheduled = useLiveStore((state) => state.cancelScheduled);
@@ -89,8 +91,11 @@ export default function ScheduleLiveScreen() {
       show('Choose a time in the future.');
       return;
     }
-    scheduleLive({ title, topic, startsAt: startsAt.toISOString(), audience });
-    show('Live scheduled. Your followers are notified.');
+    if (!scheduleLive({ title, topic, startsAt: startsAt.toISOString(), audience })) {
+      show('Sign in to schedule a Live.');
+      return;
+    }
+    show('Live reminder saved on this device.');
     setTitle('');
   };
 
@@ -98,7 +103,7 @@ export default function ScheduleLiveScreen() {
   const stepMinute = (delta: number) => setMinute((value) => (value + delta + 60) % 60);
 
   const upcoming = scheduled
-    .filter((item) => new Date(item.startsAt).getTime() > Date.now())
+    .filter((item) => ownerId && item.ownerId === ownerId && new Date(item.startsAt).getTime() > Date.now())
     .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
 
   return (

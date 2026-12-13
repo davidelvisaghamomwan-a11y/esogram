@@ -1,13 +1,17 @@
+import { Ionicons } from '@expo/vector-icons';
+import { LiveActivities } from '@/components/live/LiveActivities';
+import { Sheet, ListRow } from '@/components/profile/ui';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { RTCView, mediaDevices, RTCPeerConnection } from '@/lib/webrtc';
 import { useTheme } from '@/lib/theme';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 import { useLiveUpgradeStore } from '@/store/liveUpgradeStore';
 import * as Haptics from 'expo-haptics';
-import { createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, submitPlatformReport, saveLiveReplay, moderateLiveUser, fetchLiveHeartStats } from '@/lib/api';
+import { apiRequest, createLiveSession, endLiveSession, fetchLiveSession, fetchLiveSessions, fetchLiveComments, sendLiveComment, joinLiveSession, leaveLiveSession, sendLiveHeart, submitPlatformReport, moderateLiveUser, fetchLiveHeartStats } from '@/lib/api';
 
 const waitForIce = (pc) => new Promise((resolve, reject) => {
   if (pc.iceGatheringState === 'complete') return resolve();
@@ -26,53 +30,72 @@ async function publishWhip(url, onPreview) {
     video: { facingMode: 'user', width: 1280, height: 720, frameRate: 30 },
   });
   const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
-  stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-  onPreview(stream);
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  await waitForIce(pc);
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp' },
-    body: pc.localDescription?.sdp ?? offer.sdp,
-  });
-  if (!response.ok) {
-    const message = await response.text().catch(() => '');
-    throw new Error(message || 'Cloudflare could not start the broadcast.');
+  try {
+    stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+    onPreview(stream);
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIce(pc);
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp' },
+      body: pc.localDescription?.sdp ?? offer.sdp,
+    });
+    if (!response.ok) {
+      const message = await response.text().catch(() => '');
+      throw new Error(message || 'Cloudflare could not start the broadcast.');
+    }
+    const answer = await response.text();
+    await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+    return { pc, stream };
+  } catch (error) {
+    pc.close();
+    stream.getTracks().forEach(track => track.stop());
+    throw error;
   }
-  const answer = await response.text();
-  await pc.setRemoteDescription({ type: 'answer', sdp: answer });
-  return { pc, stream };
 }
 
 async function watchWhep(url, onRemote) {
   const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] });
-  pc.addTransceiver('video', { direction: 'recvonly' });
-  pc.addTransceiver('audio', { direction: 'recvonly' });
-  pc.ontrack = (event) => {
-    const stream = event.streams?.[0];
-    if (stream) onRemote(stream);
-  };
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  await waitForIce(pc);
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp' },
-    body: pc.localDescription?.sdp ?? offer.sdp,
-  });
-  if (!response.ok) {
-    const message = await response.text().catch(() => '');
-    throw new Error(message || 'This live video is not available yet.');
+  try {
+    pc.addTransceiver('video', { direction: 'recvonly' });
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.ontrack = (event) => {
+      const stream = event.streams?.[0];
+      if (stream) onRemote(stream);
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIce(pc);
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp', Accept: 'application/sdp' },
+      body: pc.localDescription?.sdp ?? offer.sdp,
+    });
+    if (!response.ok) {
+      const message = await response.text().catch(() => '');
+      throw new Error(message || 'This live video is not available yet.');
+    }
+    await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+    return pc;
+  } catch (error) {
+    pc.close();
+    throw error;
   }
-  await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
-  return pc;
 }
 
+const FILTERS = { Original: 'transparent', Warm: 'rgba(255,163,64,0.22)', Cool: 'rgba(80,155,255,0.22)', Soft: 'rgba(255,255,255,0.18)' };
+
 export default function LiveScreen() {
+  const params = useLocalSearchParams();
+  const [activity, setActivity] = useState(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filter, setFilter] = useState('Original');
+  const [light, setLight] = useState(false);
+  const openedWatch = useRef(null);
   const theme = useTheme();
   const { gutter, safeBottom } = useLayout();
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(typeof params.title === 'string' ? params.title : '');
   const [sessions, setSessions] = useState([]);
   const [selected, setSelected] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -88,7 +111,6 @@ export default function LiveScreen() {
   const [heartCount, setHeartCount] = useState(0);
   const [micMuted, setMicMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
-  const [endedLiveId, setEndedLiveId] = useState(null);
   const [heartVisible, setHeartVisible] = useState(false);
   const heartFloat = useRef(new Animated.Value(0)).current;
   const lastVideoTap = useRef(0);
@@ -128,11 +150,29 @@ export default function LiveScreen() {
     };
     loadComments();
     const commentsTimer = setInterval(loadComments, 3500);
-    const presenceTimer = isWatching ? setInterval(() => {
-      joinLiveSession(selected.id).then((result) => {
+    let checkingHost = false;
+    const refreshPresence = () => {
+      if (isBroadcasting && !checkingHost) {
+        checkingHost = true;
+        fetchLiveSession(selected.id)
+          .then(({ live }) => {
+            if (!active || !mounted.current) return;
+            setSelected(live);
+          })
+          .catch((error) => {
+            if (active && mounted.current) setMessage(error?.message || 'Could not check broadcast status.');
+          })
+          .finally(() => { checkingHost = false; });
+      }
+      const presence = isWatching
+        ? joinLiveSession(selected.id)
+        : apiRequest(`/api/live/${encodeURIComponent(selected.id)}/presence`);
+      presence.then((result) => {
         if (active && mounted.current) setViewerCount(result.viewer_count);
       }).catch(() => {});
-    }, 15000) : null;
+    };
+    refreshPresence();
+    const presenceTimer = setInterval(refreshPresence, 15000);
     return () => {
       active = false;
       clearInterval(commentsTimer);
@@ -173,7 +213,10 @@ export default function LiveScreen() {
 
   const flipCamera = () => {
     const track = streamRef.current?.getVideoTracks?.()[0];
-    if (track?._switchCamera) track._switchCamera();
+    if (track?._switchCamera) {
+      if (light) void toggleLight().finally(() => track._switchCamera());
+      else track._switchCamera();
+    } else setMessage('Camera switching is unavailable on this device.');
   };
 
   const handleHeart = async () => {
@@ -188,20 +231,6 @@ export default function LiveScreen() {
       Animated.timing(heartFloat, { toValue: 1, duration: 1500, useNativeDriver: true }).start(() => setHeartVisible(false));
     } catch (error) {
       setMessage(error?.message || 'Could not send a heart.');
-    }
-  };
-
-  const saveEndedReplay = async () => {
-    if (!endedLiveId || busy) return;
-    setBusy(true);
-    try {
-      await saveLiveReplay(endedLiveId);
-      setMessage('Replay saved. It is now available in your Live history.');
-      router.push(`/live/${endedLiveId}/replay`);
-    } catch (error) {
-      setMessage(error?.message || 'Replay is still processing. Try again shortly.');
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -238,6 +267,10 @@ export default function LiveScreen() {
       });
       peerRef.current = connection.pc;
       if (mounted.current) {
+        setMicMuted(false);
+        setCameraOff(false);
+        setViewerCount(0);
+        setLight(false);
         setIsBroadcasting(true);
         setSelected(session);
         setMessage('You are live. Keep Esogram open while you broadcast.');
@@ -259,7 +292,8 @@ export default function LiveScreen() {
   };
 
   const createAndGoLive = async () => {
-    if (!title.trim() || busy) return;
+    if (!title.trim() || busy || !guardRestrictedAction('live')) return;
+    if (Platform.OS === 'web') { setMessage('Broadcasting is available in the Esogram mobile app.'); return; }
     setBusy(true);
     try {
       const result = await createLiveSession(title.trim());
@@ -302,12 +336,11 @@ export default function LiveScreen() {
     if (!selected || busy) return;
     setBusy(true);
     try {
-      stopMedia();
       await endLiveSession(selected.id);
-      setEndedLiveId(selected.id);
+      stopMedia();
       setSelected(null);
       setMessage('Your live video has ended. The recording will be available after processing.');
-      await refresh();
+      router.replace(`/live/${selected.id}/summary`);
     } catch (error) {
       setMessage(error?.message || 'Could not end the live video. Try again.');
     } finally {
@@ -317,12 +350,15 @@ export default function LiveScreen() {
 
   const joinLive = async (session) => {
     if (busy) return;
+    if (Platform.OS === 'web') { setMessage('Watching live video is available in the Esogram mobile app.'); return; }
     setBusy(true);
     setMessage('Connecting to live video…');
+    let joined = false;
     try {
       const result = await fetchLiveSession(session.id);
       if (!result.live.playback_whep) throw new Error('Playback is not ready yet.');
       const presence = await joinLiveSession(session.id);
+      joined = true;
       setViewerCount(presence.viewer_count);
       setComments(await fetchLiveComments(session.id));
       const heartStats = await fetchLiveHeartStats(session.id);
@@ -335,10 +371,32 @@ export default function LiveScreen() {
       setIsWatching(true);
       setMessage('Watching live');
     } catch (error) {
+      if (joined) void leaveLiveSession(session.id).catch(() => {});
+      setRemote(null);
       setMessage(error?.message || 'Could not join this live video.');
     } finally {
       setBusy(false);
     }
+  };
+
+  useEffect(() => {
+    if (typeof params.watch !== 'string' || openedWatch.current === params.watch) return;
+    openedWatch.current = params.watch;
+    void joinLive({ id: params.watch });
+    // Handle each incoming watch link once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.watch]);
+
+  const toggleLight = async () => {
+    const track = streamRef.current?.getVideoTracks?.()[0];
+    try {
+      if (!track?.getCapabilities?.()?.torch || !track.applyConstraints) {
+        setMessage('This camera does not support a light switch.');
+        return;
+      }
+      await track.applyConstraints({ advanced: [{ torch: !light }] });
+      setLight(!light);
+    } catch { setMessage('This camera does not support a light switch.'); }
   };
 
   const styles = makeStyles(theme, gutter);
@@ -356,6 +414,17 @@ export default function LiveScreen() {
           {preview || remote ? (
             <View style={styles.videoFrame}>
               <RTCView streamURL={(preview || remote)?.toURL()} style={StyleSheet.absoluteFill} objectFit="cover" />
+              {isBroadcasting ? <>
+                <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: FILTERS[filter] }]} />
+                <View style={styles.edgeTools}>
+                  <Pressable style={styles.edgeButton} accessibilityRole="button" accessibilityLabel={light ? 'Turn camera light off' : 'Turn camera light on'} onPress={toggleLight}>
+                    <Ionicons name={light ? 'flash' : 'flash-off-outline'} size={22} color={theme.overlayText} />
+                  </Pressable>
+                  <Pressable style={styles.edgeButton} accessibilityRole="button" accessibilityLabel="Preview filters" onPress={() => setFilterOpen(true)}>
+                    <Ionicons name="color-filter-outline" size={22} color={theme.overlayText} />
+                  </Pressable>
+                </View>
+              </> : null}
               {isWatching ? <Pressable style={StyleSheet.absoluteFill} onPress={() => {
                 const current = Date.now();
                 if (current - lastVideoTap.current < 320) handleHeart();
@@ -370,10 +439,10 @@ export default function LiveScreen() {
                 ],
               }]}>❤️</Animated.Text> : null}
               <View style={styles.liveBadge}><View style={styles.liveDot} /><Text style={styles.liveBadgeText}>{isBroadcasting ? 'LIVE · YOU' : 'LIVE'}</Text></View>
-              {isWatching ? <View style={styles.viewerPill}><Text style={styles.viewerText}>● {viewerCount} watching</Text></View> : null}
+              {(isWatching || isBroadcasting) ? <View style={styles.viewerPill}><Text style={styles.viewerText}>● {viewerCount} watching</Text></View> : null}
             </View>
           ) : null}
-          {isWatching ? (
+          {(isWatching || isBroadcasting) ? (
             <View style={styles.commentsCard}>
               <Text style={styles.commentsTitle}>Live comments</Text>
               <ScrollView style={styles.commentsList} nestedScrollEnabled>
@@ -401,6 +470,12 @@ export default function LiveScreen() {
               <Pressable onPress={reportCurrentLive} style={styles.liveAction}><Text style={styles.liveActionText}>•••</Text></Pressable>
             </View>
           ) : null}
+          {(isBroadcasting || isWatching) && selected ? (
+            <View style={styles.liveActions}>
+              <Pressable accessibilityRole="button" onPress={() => setActivity('questions')} style={styles.liveAction}><Text style={styles.liveActionText}>Q&amp;A</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => setActivity('games')} style={styles.liveAction}><Text style={styles.liveActionText}>Games</Text></Pressable>
+            </View>
+          ) : null}
           {isBroadcasting && selected ? (
             <>
             <View style={styles.liveActions}>
@@ -417,16 +492,6 @@ export default function LiveScreen() {
             </>
           ) : null}
           <Text style={styles.status}>{message}</Text>
-          {endedLiveId && !selected ? (
-            <Pressable style={styles.secondary} onPress={saveEndedReplay} disabled={busy}>
-              <Text style={styles.secondaryText}>{busy ? 'Saving replay…' : 'Save / open replay'}</Text>
-            </Pressable>
-          ) : null}
-          {endedLiveId && !selected ? (
-            <Pressable style={styles.secondary} onPress={() => router.push(`/live/${endedLiveId}/summary`)}>
-              <Text style={styles.secondaryText}>View live summary</Text>
-            </Pressable>
-          ) : null}
           {isBroadcasting ? (
             <Pressable style={[styles.primary, styles.stopButton]} onPress={finishBroadcast} disabled={busy}>
               <Text style={styles.primaryText}>{busy ? 'Ending…' : 'End live video'}</Text>
@@ -436,9 +501,14 @@ export default function LiveScreen() {
               <Text style={styles.secondaryText}>Leave live video</Text>
             </Pressable>
           ) : selected ? (
-            <Pressable style={styles.primary} onPress={retryBroadcast} disabled={busy}>
-              <Text style={styles.primaryText}>{busy ? 'Connecting…' : 'Retry broadcast'}</Text>
-            </Pressable>
+            <>
+              <Pressable style={styles.primary} onPress={retryBroadcast} disabled={busy}>
+                <Text style={styles.primaryText}>{busy ? 'Connecting…' : 'Retry broadcast'}</Text>
+              </Pressable>
+              <Pressable style={styles.secondary} onPress={finishBroadcast} disabled={busy}>
+                <Text style={styles.secondaryText}>End live session</Text>
+              </Pressable>
+            </>
           ) : (
             <View style={styles.createCard}>
               <Text style={styles.sectionTitle}>Start a live video</Text>
@@ -469,6 +539,11 @@ export default function LiveScreen() {
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
+      {activity && selected && (isBroadcasting || isWatching) ? <LiveActivities key={`${selected.id}-${activity}`} liveId={selected.id} host={isBroadcasting} mode={activity} close={() => setActivity(null)} /> : null}
+      <Sheet visible={filterOpen && isBroadcasting} title="Preview filters" onClose={() => setFilterOpen(false)}>
+        <Text style={{ color: theme.textMuted }}>These filters change your preview only.</Text>
+        {Object.keys(FILTERS).map(name => <ListRow key={name} title={name} subtitle={filter === name ? 'Selected' : undefined} onPress={() => { setFilter(name); setFilterOpen(false); }} />)}
+      </Sheet>
     </SafeAreaView>
   );
 }
@@ -482,6 +557,8 @@ function makeStyles(theme, gutter) {
     headerTitle: { color: theme.text, fontSize: 18, fontWeight: '700' },
     content: { padding: gutter, gap: 16 },
     status: { color: theme.textMuted, fontSize: 14, lineHeight: 20 },
+    edgeTools: { position: 'absolute', right: 10, top: 54, gap: 8 },
+    edgeButton: { width: 48, height: 48, borderRadius: 24, backgroundColor: theme.scrim, alignItems: 'center', justifyContent: 'center' },
     viewerPill: { position: 'absolute', top: 14, right: 14, backgroundColor: '#00000099', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 7 },
     viewerText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
     floatingHeart: { position: 'absolute', right: 24, bottom: 90, fontSize: 42, zIndex: 5 },

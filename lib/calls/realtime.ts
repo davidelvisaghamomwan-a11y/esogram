@@ -18,6 +18,7 @@ import { useCallStore } from '@/store/callStore';
 import { useProfileStore } from '@/store/profileStore';
 import type { Call, CallType } from '@/lib/mockCalls';
 import { notifyIncomingCall, notifyMissedCall } from '@/lib/calls/notifications';
+import { declineCallRemote, fetchIncomingCalls } from '@/lib/callApi';
 
 type IncomingPayload = {
   callId?: string;
@@ -55,11 +56,32 @@ function incomingCall(payload: IncomingPayload): Call | null {
 
 export function startCallRealtime(): () => void {
   const socket = getRealtimeSocket();
-  if (!socket) return () => {};
+  const seenInvitations = new Set<string>();
+  let stopped = false;
+  const pollIncoming = async () => {
+    const result = await fetchIncomingCalls();
+    if (!result.ok || stopped) return;
+    for (const call of result.data) {
+      if (seenInvitations.has(call.id)) continue;
+      seenInvitations.add(call.id);
+      const incoming = { ...call, direction: 'incoming' as const, status: 'ringing' as const, createdByMe: false };
+      const received = useCallStore.getState().receiveIncoming(incoming);
+      if (received === 'ringing') {
+        if (AppState.currentState === 'active') router.push(`/direct/call/incoming/${encodeURIComponent(call.id)}` as never);
+        else void notifyIncomingCall(incoming);
+      } else {
+        void declineCallRemote(call.id);
+        if (received === 'busy') void notifyMissedCall(incoming);
+      }
+    }
+  };
+  void pollIncoming();
+  const pollTimer = setInterval(() => { void pollIncoming(); }, 2500);
 
   const onIncoming = (payload: IncomingPayload) => {
     const call = incomingCall(payload);
-    if (!call) return;
+    if (!call || seenInvitations.has(call.id)) return;
+    seenInvitations.add(call.id);
     const result = useCallStore.getState().receiveIncoming(call);
     if (result === 'ringing') {
       if (AppState.currentState === 'active') {
@@ -67,8 +89,9 @@ export function startCallRealtime(): () => void {
       } else {
         void notifyIncomingCall(call);
       }
-    } else if (result === 'busy') {
-      void notifyMissedCall(call);
+    } else {
+      void declineCallRemote(call.id);
+      if (result === 'busy') void notifyMissedCall(call);
     }
   };
 
@@ -96,17 +119,19 @@ export function startCallRealtime(): () => void {
     if (call && (!id || call.id === id)) useCallStore.getState().markMissed(id);
   };
 
-  socket.on('call_incoming', onIncoming);
-  socket.on('call_accepted', onAccepted);
-  socket.on('call_declined', onDeclined);
-  socket.on('call_ended', onEnded);
-  socket.on('call_missed', onMissed);
+  socket?.on('call_incoming', onIncoming);
+  socket?.on('call_accepted', onAccepted);
+  socket?.on('call_declined', onDeclined);
+  socket?.on('call_ended', onEnded);
+  socket?.on('call_missed', onMissed);
 
   return () => {
-    socket.off('call_incoming', onIncoming);
-    socket.off('call_accepted', onAccepted);
-    socket.off('call_declined', onDeclined);
-    socket.off('call_ended', onEnded);
-    socket.off('call_missed', onMissed);
+    stopped = true;
+    clearInterval(pollTimer);
+    socket?.off('call_incoming', onIncoming);
+    socket?.off('call_accepted', onAccepted);
+    socket?.off('call_declined', onDeclined);
+    socket?.off('call_ended', onEnded);
+    socket?.off('call_missed', onMissed);
   };
 }

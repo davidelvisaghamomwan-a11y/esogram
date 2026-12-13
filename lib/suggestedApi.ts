@@ -13,6 +13,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiRequest } from '@/lib/api';
+import { isApiConfigured } from '@/lib/config';
 import {
   SUGGESTED_SEEDS,
   type SuggestedCategory,
@@ -29,6 +30,7 @@ export type SuggestedQuery = {
   reason?: SuggestedReason;
   category?: SuggestedCategory;
   tab?: string;
+  requireSession?: boolean;
 };
 
 /** The bundled list, used when the Worker is not reachable. */
@@ -63,8 +65,8 @@ export async function fetchSuggested(query: SuggestedQuery = {}): Promise<{
       users?: SuggestedUser[];
       page?: number;
       hasMore?: boolean;
-    }>(`/api/suggested?${params.toString()}`);
-    return { users: data.users ?? [], page: data.page ?? page, hasMore: Boolean(data.hasMore) };
+    }>(`/api/suggested?${params.toString()}`, undefined, 20000, false, Boolean(query.requireSession && isApiConfigured));
+    return { users: Array.isArray(data.users) ? data.users : [], page: data.page ?? page, hasMore: Boolean(data.hasMore) };
   } catch {
     return localSuggested(query);
   }

@@ -19,7 +19,6 @@ import {
   SEED_ARCHIVE,
   SEED_COMMENTS,
   SEED_LIVE,
-  SEED_SCHEDULED,
   giftById,
   makeId,
   type LiveArchiveItem,
@@ -90,7 +89,7 @@ type LiveState = Persisted & {
   announceTopGifter: (username: string, avatar: string) => void;
   clearGift: () => void;
   setViewers: (count: number) => void;
-  scheduleLive: (input: { title: string; topic: LiveTopic | null; startsAt: string; audience: LiveAudience }) => ScheduledLive;
+  scheduleLive: (input: { title: string; topic: LiveTopic | null; startsAt: string; audience: LiveAudience }) => ScheduledLive | null;
   cancelScheduled: (id: string) => void;
   deleteArchive: (id: string) => void;
   /** "Share as Reel" — links an archive row to the reel it made. */
@@ -101,7 +100,7 @@ type LiveState = Persisted & {
 
 function seed(): Persisted {
   return {
-    scheduled: SEED_SCHEDULED.map((item) => ({ ...item })),
+    scheduled: [],
     archive: SEED_ARCHIVE.map((item) => ({ ...item })),
   };
 }
@@ -134,7 +133,9 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       if (raw) {
         const saved = JSON.parse(raw) as Partial<Persisted>;
         data = {
-          scheduled: Array.isArray(saved.scheduled) ? saved.scheduled : data.scheduled,
+          scheduled: Array.isArray(saved.scheduled)
+            ? saved.scheduled.filter((item) => item && item.id !== 'sched-1')
+            : data.scheduled,
           archive: Array.isArray(saved.archive) ? saved.archive : data.archive,
         };
       }
@@ -467,7 +468,11 @@ export const useLiveStore = create<LiveState>((set, get) => ({
   },
 
   scheduleLive: (input) => {
+    const profile = useProfileStore.getState();
+    const ownerId = profile.users[profile.me]?.id;
+    if (!ownerId) return null;
     const item: ScheduledLive = {
+      ownerId,
       id: makeId('sched'),
       title: input.title.trim() || 'Live',
       topic: input.topic,
@@ -493,7 +498,12 @@ export const useLiveStore = create<LiveState>((set, get) => ({
   },
 
   cancelScheduled: (id) => {
-    const scheduled = get().scheduled.filter((item) => item.id !== id);
+    const profile = useProfileStore.getState();
+    const ownerId = profile.users[profile.me]?.id;
+    if (!ownerId) return;
+    const current = get().scheduled;
+    const scheduled = current.filter((item) => item.id !== id || item.ownerId !== ownerId);
+    if (scheduled.length === current.length) return;
     set({ scheduled });
     save({ scheduled, archive: get().archive });
     fire(cancelScheduledRequest(id));

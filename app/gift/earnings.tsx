@@ -5,24 +5,18 @@
  * sent. Only the account that owns it can open it from the profile menu
  * (Monetization → Earnings).
  *
- * The balance is gift earnings in coins; one coin is one cent, so 12,450 coins
- * read as $124.50. A gift row opens `/gift/:giftId` for the full detail. A
- * withdrawal takes dollars off that balance and adds a
- * pending row in `earningsStore`. A payout provider sends the money and marks
- * the row completed; this build stops at "pending".
+ * The balance shows gift earnings. Gift rows open their details.
+ * Payouts are not available yet.
  */
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Image,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -30,12 +24,8 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
-import { MIN_WITHDRAWAL, useEarningsStore } from '@/store/earningsStore';
-import { confirm } from '@/utils/confirm';
-import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
+import { RECEIVER_SHARE } from '@/data/mockGifts';
 import { go, goBack } from '@/utils/navigation';
-
-const money = (usd: number) => `$${usd.toFixed(2)}`;
 
 const dayLabel = (iso: string) =>
   new Date(iso).toLocaleDateString('en-US', {
@@ -51,24 +41,13 @@ export default function EarningsScreen() {
   const users = useProfileStore((state) => state.users);
   const gifts = useGiftStore((state) => state.gifts);
   const earned = useGiftStore((state) => state.earned);
-  const withdraw = useGiftStore((state) => state.withdraw);
-  const payoutMethod = useEarningsStore((state) => state.payoutMethod);
-  const setPayoutMethod = useEarningsStore((state) => state.setPayoutMethod);
-  const requestWithdrawal = useEarningsStore((state) => state.requestWithdrawal);
-
   const [helpOpen, setHelpOpen] = useState(false);
-  const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [amount, setAmount] = useState('');
-  const [error, setError] = useState('');
-  const [sending, setSending] = useState(false);
-  const [done, setDone] = useState<number | null>(null);
 
   // GET /api/gifts/balance fills the balance on open.
   useEffect(() => {
     void useGiftStore.getState().syncFromServer();
   }, []);
 
-  const availableUSD = (earned * COIN_VALUE_USD);
   const received = useMemo(
     () =>
       gifts
@@ -76,64 +55,6 @@ export default function EarningsScreen() {
         .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
     [gifts, me]
   );
-
-  // No payout method, no payout: the button sends the creator to add one first.
-  const openWithdraw = () => {
-    if (!payoutMethod) {
-      go('/gift/payout');
-      return;
-    }
-    setAmount(availableUSD > 0 ? availableUSD.toFixed(2) : '');
-    setError('');
-    setDone(null);
-    setWithdrawOpen(true);
-  };
-
-  const removePayoutMethod = async () => {
-    const ok = await confirm({
-      title: 'Remove payout method?',
-      message: 'You cannot withdraw your earnings until you add a new one.',
-      confirmLabel: 'Remove',
-    });
-    if (ok) setPayoutMethod(null);
-  };
-
-  const confirmWithdraw = async () => {
-    const value = Math.round(Number(amount.replace(',', '.')) * 100) / 100;
-    if (!Number.isFinite(value) || value <= 0) {
-      setError('Enter an amount');
-      return;
-    }
-    if (value < MIN_WITHDRAWAL) {
-      setError(`Minimum withdrawal is $${MIN_WITHDRAWAL}`);
-      return;
-    }
-    if (value > availableUSD + 1e-9) {
-      setError('Amount is more than your balance');
-      return;
-    }
-    setError('');
-    setSending(true);
-    // The payout request goes out here; the app shows the two-second wait
-    // while the payout provider accepts it.
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    const row = requestWithdrawal(value, availableUSD);
-    if (!row) {
-      setSending(false);
-      setError('Payment failed, please try again.');
-      return;
-    }
-    withdraw(Math.round(value / COIN_VALUE_USD));
-    setSending(false);
-    setDone(value);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-  };
-
-  const payoutLine = payoutMethod
-    ? payoutMethod.kind === 'paypal'
-      ? `PayPal ${payoutMethod.paypalEmail ?? ''}`.trim()
-      : `${payoutMethod.label} ending in •••• ${payoutMethod.last4 ?? '----'}`
-    : 'No payout method yet';
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -169,36 +90,17 @@ export default function EarningsScreen() {
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.balanceLabel, { color: theme.textMuted }]}>
-                Available balance
+                Gift earnings
               </Text>
               <Text style={[styles.balanceValue, { color: theme.text }]}>
-                {money(availableUSD)}
+                {earned.toLocaleString()} coins
               </Text>
               <Text style={[styles.balanceNote, { color: theme.textMuted }]}>
-                Available to withdraw · Updated just now
+                Creator payouts are not available yet.
               </Text>
             </View>
           </View>
-          <Pressable
-            onPress={openWithdraw}
-            accessibilityRole="button"
-            accessibilityLabel={payoutMethod ? 'Withdraw' : 'Add payout method first'}
-            style={({ pressed }) => [
-              styles.withdrawButton,
-              {
-                backgroundColor: payoutMethod ? theme.accent : theme.surface,
-                borderColor: payoutMethod ? theme.accent : theme.border,
-                opacity: pressed ? 0.85 : 1,
-              },
-            ]}>
-            <Text
-              style={[
-                styles.withdrawText,
-                { color: payoutMethod ? theme.onAccent : theme.textMuted },
-              ]}>
-              {payoutMethod ? 'Withdraw' : 'Add payout method first'}
-            </Text>
-          </Pressable>
+
         </View>
 
         {/* Gift history */}
@@ -231,8 +133,8 @@ export default function EarningsScreen() {
                     ? 'Gift from profile'
                     : '';
             const avatar = gift.postThumbnail || senderAvatar;
-            const creatorUSD =
-              gift.priceCoins * RECEIVER_SHARE * COIN_VALUE_USD;
+            const creatorCoins =
+              Math.round(gift.priceCoins * RECEIVER_SHARE);
             return (
               <Pressable
                 key={gift.id}
@@ -255,143 +157,14 @@ export default function EarningsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.amount, { color: theme.closeFriend }]}>
-                  +{money(creatorUSD)}
+                  +{creatorCoins.toLocaleString()} coins
                 </Text>
               </Pressable>
             );
           })
         )}
 
-        <View style={styles.payoutLine}>
-          <Text style={[styles.fineprint, { color: theme.textMuted }]}>
-            {payoutMethod
-              ? payoutMethod.kind === 'paypal'
-                ? `Payouts are sent to ${payoutMethod.paypalEmail ?? 'PayPal'} · `
-                : `Payouts are sent to •••• ${payoutMethod.last4 ?? '----'} · `
-              : 'No payout method yet · '}
-          </Text>
-          <Pressable
-            onPress={() => go('/gift/payout')}
-            accessibilityRole="button"
-            accessibilityLabel="Change payout method">
-            <Text style={[styles.fineprint, { color: theme.accent }]}>
-              {payoutMethod ? 'Edit' : 'Add payout method'}
-            </Text>
-          </Pressable>
-        </View>
-        {payoutMethod ? (
-          <Pressable
-            onPress={() => void removePayoutMethod()}
-            accessibilityRole="button"
-            accessibilityLabel="Remove payout method"
-            style={styles.removeRow}>
-            <Text style={[styles.fineprint, { color: theme.danger }]}>Remove payout method</Text>
-          </Pressable>
-        ) : null}
       </ScrollView>
-
-      {/* Withdraw sheet */}
-      <Modal
-        visible={withdrawOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => (sending ? undefined : setWithdrawOpen(false))}>
-        <Pressable
-          style={styles.backdrop}
-          onPress={() => (sending || done !== null ? undefined : setWithdrawOpen(false))}
-        />
-        <View style={[styles.sheet, { backgroundColor: theme.background, paddingBottom: safeBottom + 18 }]}>
-          {done !== null ? (
-            <View style={styles.success}>
-              <View style={[styles.successCircle, { backgroundColor: theme.accent }]}>
-                <Ionicons name="checkmark" size={30} color={theme.onAccent} />
-              </View>
-              <Text style={[styles.successTitle, { color: theme.text }]}>Withdrawal requested</Text>
-              <Text style={[styles.successText, { color: theme.textMuted }]}>
-                {money(done)} will arrive in 2 to 5 business days.
-              </Text>
-              <Pressable
-                onPress={() => setWithdrawOpen(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Done"
-                style={[styles.confirmButton, { backgroundColor: theme.accent }]}>
-                <Text style={[styles.confirmText, { color: theme.onAccent }]}>Done</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <>
-              <Text style={[styles.sheetTitle, { color: theme.text }]}>
-                How much do you want to withdraw?
-              </Text>
-              <Text style={[styles.sheetNote, { color: theme.textMuted }]}>
-                {money(availableUSD)} available
-              </Text>
-              <View
-                style={[
-                  styles.amountField,
-                  { backgroundColor: theme.surface, borderColor: error ? theme.danger : theme.border },
-                ]}>
-                <Text style={[styles.dollar, { color: theme.text }]}>$</Text>
-                <TextInput
-                  value={amount}
-                  onChangeText={(text) => {
-                    setAmount(text);
-                    setError('');
-                  }}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  placeholderTextColor={theme.textMuted}
-                  style={[styles.amountInput, { color: theme.text }]}
-                  accessibilityLabel="Withdraw amount"
-                  editable={!sending}
-                />
-              </View>
-              {error ? (
-                <Text style={[styles.error, { color: theme.danger }]}>{error}</Text>
-              ) : null}
-
-              <View style={[styles.methodRow, { backgroundColor: theme.surface }]}>
-                <Ionicons name="business-outline" size={20} color={theme.text} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.methodTitle, { color: theme.text }]}>Payout method</Text>
-                  <Text style={[styles.methodText, { color: theme.textMuted }]}>
-                    {payoutLine}
-                  </Text>
-                </View>
-                {!payoutMethod ? (
-                  <Pressable
-                    onPress={() => {
-                      setWithdrawOpen(false);
-                      go('/gift/payout');
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Add payout method">
-                    <Text style={{ color: theme.accent, fontSize: 13, fontWeight: '700' }}>Add</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-
-              <Pressable
-                onPress={() => void confirmWithdraw()}
-                disabled={sending}
-                accessibilityRole="button"
-                accessibilityLabel="Confirm withdrawal"
-                style={[
-                  styles.confirmButton,
-                  { backgroundColor: theme.accent, opacity: sending ? 0.8 : 1 },
-                ]}>
-                {sending ? (
-                  <ActivityIndicator color={theme.onAccent} />
-                ) : (
-                  <Text style={[styles.confirmText, { color: theme.onAccent }]}>
-                    Confirm Withdraw
-                  </Text>
-                )}
-              </Pressable>
-            </>
-          )}
-        </View>
-      </Modal>
 
       {/* How earnings work */}
       <Modal
@@ -405,9 +178,8 @@ export default function EarningsScreen() {
           {[
             'People buy coins and send gifts on Reels, Live and in chats.',
             'You keep 70% of a gift. The other 30% is the app fee.',
-            'Coins become money: 100 coins is $1.00.',
-            `You can withdraw $${MIN_WITHDRAWAL} or more to your payout account.`,
-            'A payout arrives in 2 to 5 business days.',
+            'Gift coins cannot be withdrawn as cash today.',
+            'Creator payouts are not available yet.',
           ].map((line) => (
             <View key={line} style={styles.helpLine}>
               <View style={[styles.dot, { backgroundColor: theme.accent }]} />

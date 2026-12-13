@@ -336,7 +336,7 @@ export function formatSearchDate(iso: string): string {
 }
 
 /** The four recent searches a first install starts with. */
-export const SEED_SEARCH_HISTORY = ['kyoto', 'maya.films', '#travel', 'lisbon'];
+export const SEED_SEARCH_HISTORY: string[] = [];
 
 /** The https link the Share button copies. */
 export function searchLink(query: string): string {

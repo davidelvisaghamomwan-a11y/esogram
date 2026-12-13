@@ -827,3 +827,76 @@ CREATE TABLE IF NOT EXISTS story_filter_uses (
   surface TEXT NOT NULL DEFAULT 'story',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS live_activities (
+  id TEXT PRIMARY KEY,
+  live_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  options TEXT,
+  correct INTEGER,
+  answer TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_live_activities_session ON live_activities (live_id, kind, created_at);
+CREATE TABLE IF NOT EXISTS live_trivia_votes (
+  activity_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  choice INTEGER NOT NULL,
+  PRIMARY KEY (activity_id, user_id)
+);
+
+-- AI Characters: separate from the authenticated users and home feed.
+CREATE TABLE IF NOT EXISTS ai_characters (
+    id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
+  );
+CREATE TABLE IF NOT EXISTS ai_character_posts (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, created_at TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS ai_character_replies (
+    id TEXT PRIMARY KEY, post_id TEXT NOT NULL REFERENCES ai_character_posts(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES ai_characters(id), body TEXT NOT NULL, created_at TEXT NOT NULL
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_character_replies_post ON ai_character_replies(post_id, created_at, id);
+
+CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS voice_transcription_limits (user_id TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL);
+
+
+-- Stripe Premium subscription lifecycle, webhook idempotency and risk events.
+CREATE TABLE IF NOT EXISTS billing_subscriptions (
+  user_id TEXT PRIMARY KEY,
+  stripe_customer_id TEXT,
+  stripe_subscription_id TEXT UNIQUE,
+  stripe_price_id TEXT,
+  plan TEXT NOT NULL DEFAULT 'monthly',
+  status TEXT NOT NULL DEFAULT 'incomplete',
+  checkout_session_id TEXT,
+  current_period_start TEXT,
+  current_period_end TEXT,
+  cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+  canceled_at TEXT,
+  trial_end TEXT,
+  latest_invoice_id TEXT,
+  risk_status TEXT NOT NULL DEFAULT 'clear',
+  risk_event_type TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_customer ON billing_subscriptions(stripe_customer_id);
+CREATE TABLE IF NOT EXISTS stripe_events (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS billing_risk_events (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  stripe_customer_id TEXT,
+  payment_intent_id TEXT,
+  created_at TEXT NOT NULL
+);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useIdTokenAuthRequest } from 'expo-auth-session/providers/google';
+import { useWebGoogleAuth } from '@/lib/useWebGoogleAuth';
 import * as AuthSession from 'expo-auth-session';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -39,7 +39,7 @@ import {
 } from '@/lib/api';
 import { getSecureToken } from '@/lib/secureTokens';
 import { signInWithGoogleNative } from '@/lib/googleSignIn';
-import { FACEBOOK_APP_ID, GOOGLE_ANDROID_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
+import { FACEBOOK_APP_ID, isFacebookConfigured, isFirebaseConfigured, isGoogleConfigured } from '@/lib/config';
 import { isAccountDisabledError } from '@/lib/disabledApi';
 import { suspendedInfoFromError } from '@/lib/suspendedApi';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -84,18 +84,8 @@ export default function App() {
   const [profileFullName, setProfileFullName] = useState('');
   const [googleBusy, setGoogleBusy] = useState(false);
   const [facebookBusy, setFacebookBusy] = useState(false);
-  // Google accepts one redirect scheme for an Android OAuth client: the client
-  // id in reverse. Any other scheme (for example com.esogram.app) answers
-  // "Access blocked: Esogram's request is invalid".
-  const googleRedirect = (() => {
-    const id = GOOGLE_ANDROID_CLIENT_ID.replace(/\.apps\.googleusercontent\.com$/, '');
-    return id ? `com.googleusercontent.apps.${id}:/oauthredirect` : undefined;
-  })();
-  const [googleRequest, , promptGoogle] = useIdTokenAuthRequest({
-    androidClientId: GOOGLE_ANDROID_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
-    webClientId: GOOGLE_WEB_CLIENT_ID || 'not-configured.apps.googleusercontent.com',
-    selectAccount: true,
-  }, googleRedirect ? { native: googleRedirect } : undefined);
+  // Only web uses Expo's browser OAuth request; native uses Google Sign-In.
+  const [googleRequest, , promptGoogle] = useWebGoogleAuth();
   const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
     clientId: FACEBOOK_APP_ID || 'not-configured',
     responseType: AuthSession.ResponseType.Token,
@@ -227,7 +217,7 @@ export default function App() {
     if (busy || facebookBusy) return;
     setError('');
     if (!isFacebookConfigured) {
-      setError('Facebook sign-in is not configured yet. Add the Meta Facebook App ID to the Esogram Android build configuration.');
+      setError('Facebook sign-in is not configured yet. Add the Facebook App ID to the Esogram Android build configuration.');
       return;
     }
     if (!facebookRequest) {
@@ -239,7 +229,7 @@ export default function App() {
       const result = await promptFacebook();
       if (result.type !== 'success') return;
       const accessToken = result.authentication?.accessToken ?? result.params?.access_token;
-      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Meta OAuth redirect settings.');
+      if (!accessToken) throw new Error('Facebook did not return an access token. Check the Facebook OAuth redirect settings.');
       const signedIn = await signInWithFacebookAccessToken(accessToken);
       if (signedIn.profile) {
         router.replace('/home');

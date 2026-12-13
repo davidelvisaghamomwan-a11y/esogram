@@ -12,6 +12,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 /** Minimum touch target, in density-independent pixels. */
 export const TOUCH_TARGET = 48;
 
+/** Author names in feed and profile post cards. */
+export const POST_AUTHOR_FONT_SIZE = 17;
+
 export type Layout = {
   width: number;
   height: number;

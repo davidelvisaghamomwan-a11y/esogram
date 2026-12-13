@@ -98,6 +98,17 @@ export default function SettingsMainScreen() {
         contentContainerStyle={{ paddingBottom: 44 }}>
         <SettingsSearchLink onPress={() => go('/settings/search')} label="Search settings" />
 
+        <View style={{ marginTop: 14 }}>
+          <SettingsGroup>
+            <SettingsRow
+              title="Esogram Premium"
+              subtitle="Subscription, renewals and payment settings"
+              icon="card-outline"
+              onPress={() => go('/settings/subscription')}
+            />
+          </SettingsGroup>
+        </View>
+
         {/* Account Center shortcut: the photo, name and handle are the fastest
             way into personal details. */}
         <View style={{ marginTop: 14 }}>
@@ -177,7 +188,7 @@ export default function SettingsMainScreen() {
           />
           <SettingsRow
             title="Accounts Center"
-            subtitle="Meta accounts, personal details and connected experiences"
+            subtitle="Accounts, personal details and connected experiences"
             icon="people-circle-outline"
             onPress={() => go('/settings/account-center')}
           />

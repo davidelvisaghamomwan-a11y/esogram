@@ -96,7 +96,7 @@ export default function VoiceSettingsRoute() {
 
         <ListRow
           title="Auto-transcribe voice messages"
-          subtitle="Show the words under every voice message as it arrives."
+          subtitle="Send voice audio to Deepgram to show the words as messages arrive."
           right={
             <Switch
               value={settings.autoTranscribe}

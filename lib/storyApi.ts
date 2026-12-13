@@ -67,6 +67,7 @@ export type StoryFeedRow = {
   duration: number;
   filter_id: string | null;
   filter_intensity: number;
+  photo_scale?: number | null;
   music: unknown;
   background_color: string;
   audience: string;
@@ -116,6 +117,7 @@ export type StoryPayload = {
   save_to_archive?: boolean;
   filter_id?: string | null;
   filter_intensity?: number;
+  photo_scale?: number;
   music?: unknown;
   background_color?: string;
   audience?: 'EVERYONE' | 'CLOSE_FRIENDS' | 'HIDE';

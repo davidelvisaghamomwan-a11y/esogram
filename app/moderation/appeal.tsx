@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { apiRequest } from '@/lib/api';
+import { contentAppealLabel, submitContentAppeal } from '@/lib/contentAppealsApi';
 import { useTheme } from '@/lib/theme';
 
 export default function ModerationAppealScreen() {
@@ -19,11 +19,8 @@ export default function ModerationAppealScreen() {
     setBusy(true);
     setMessage('');
     try {
-      await apiRequest('/api/moderation/ai/' + encodeURIComponent(id) + '/appeal', {
-        method: 'POST',
-        body: JSON.stringify({ reason: reason.trim() }),
-      });
-      setMessage('Your appeal has been sent to the Esogram moderation team.');
+      const appeal = await submitContentAppeal(id, reason);
+      setMessage(contentAppealLabel[appeal.status]);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not submit your appeal.');
     } finally {
@@ -41,6 +38,7 @@ export default function ModerationAppealScreen() {
           value={reason}
           onChangeText={setReason}
           multiline
+          maxLength={2000}
           textAlignVertical="top"
           placeholder="Write your appeal (at least 10 characters)…"
           placeholderTextColor={theme.textMuted}

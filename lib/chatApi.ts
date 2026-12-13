@@ -18,6 +18,7 @@
  * row in charge, so the DM screens keep working.
  */
 import { ApiError, apiRequest } from '@/lib/api';
+import { Platform } from 'react-native';
 
 export type ChatPrefs = {
   threadId: string;
@@ -163,20 +164,25 @@ export function closeChatPoll(pollId: string) {
   return send<ChatPoll>(`/api/polls/${encodeURIComponent(pollId)}/close`, { method: 'POST' });
 }
 
-export function sendVoiceNote(
+export async function sendVoiceNote(
   threadId: string,
-  input: { mediaKey: string; duration: number; waveform?: number[] }
+  input: { uri: string; duration: number; requestId: string; caption?: string }
 ) {
-  return send<{ id: string; media_url: string; duration: number }>(
+  const form = new FormData();
+  form.append('duration_ms', String(Math.round(input.duration)));
+  form.append('request_id', input.requestId);
+  if (input.caption) form.append('body', input.caption.slice(0, 4000));
+  if (Platform.OS === 'web') {
+    const response = await fetch(input.uri);
+    if (!response.ok) throw new Error('Could not read the recording');
+    form.append('file', await response.blob(), 'voice');
+  } else {
+    form.append('file', { uri: input.uri, name: 'voice.m4a', type: 'audio/mp4' } as unknown as Blob);
+  }
+  return apiRequest<{ id: string; body?: string | null; media_url: string; duration: number; created_at: string }>(
     `/api/threads/${encodeURIComponent(threadId)}/voice`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        media_key: input.mediaKey,
-        duration: input.duration,
-        waveform: input.waveform,
-      }),
-    }
+    { method: 'POST', body: form },
+    60_000
   );
 }
 

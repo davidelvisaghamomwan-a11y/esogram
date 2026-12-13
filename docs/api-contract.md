@@ -74,6 +74,7 @@ messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key T
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; posts sorted `created_at DESC`, comments nested |
+| GET | `/api/saved?limit=100` | `{ posts: PostRow[] }`; authenticated user's saved posts, newest saved first |
 | POST | `/api/posts/:id/like` | body `{ liked: boolean }` |
 | POST | `/api/posts/:id/save` | body `{ saved: boolean }` |
 | POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
@@ -102,7 +103,15 @@ upload_status`. All of it is NULL on rows made before the engine.
 | GET | `/api/users/:username/posts?limit=15&cursor=` | `{ posts: PostRow[], next_cursor }`; posts sorted `created_at DESC`, 15 per page by default, `next_cursor` is `null` on the last page. An older deployment answers with a plain `PostRow[]` and no cursor. |
 | POST | `/api/users/:id/follow` | body `{ following: boolean }` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c13392c6556f6693a007eb939d25782ceeb7a43faf30bbbf0f1c0b92ad1b9adb -->
+
+The first page of `GET /api/users/:username/posts` also returns `total`, the number of posts visible to the viewer before pagination. Older responses without a total are still supported.
+
 Needs: D1 `users`, `follows`, `posts`, `likes`; R2 avatar + post keys.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Followers and following lists (built — `lib/followApi.ts`, `components/follow/FollowListScreen.tsx`)
 
@@ -278,6 +287,17 @@ Metrics are derived from existing D1 tables and scoped to the signed-in creator.
 are activity metrics, not withdrawable cash. Subscription billing and payouts remain disabled
 until Stripe Connect onboarding and payout configuration are completed.
 
+### Stripe Premium subscriptions
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| POST | `/api/billing/subscription-checkout` | Authenticated body `{ plan: 'monthly' | 'yearly' }`; creates a Stripe Checkout subscription session using Worker recurring Price IDs. |
+| POST | `/api/billing/portal` | Authenticated; opens Stripe Customer Portal for payment method updates, cancellation and invoices. |
+| GET | `/api/billing/subscription` | Authenticated current subscription state from D1. |
+| POST | `/api/billing/stripe-webhook` | Signature-verified Stripe lifecycle endpoint with event idempotency. |
+
+Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_PRICE_ID`, `STRIPE_SECRET_KEY` (test key for the current integration), and `STRIPE_WEBHOOK_SECRET`. Configure recurring Price IDs in Stripe before enabling checkout. Webhook events include subscription created/updated/deleted, invoice paid/payment failed, charge disputes/refunds and early fraud warnings. Subscription entitlement is never granted by the return page; verified webhook state is authoritative.
+
 ### Direct messages (not built yet)
 
 | Method | Path | Notes |
@@ -298,10 +318,22 @@ until Stripe Connect onboarding and payout configuration are completed.
 | GET | `/api/emojis?search=heart` | emojis with name, category and keywords |
 | GET | `/api/stickers/packs` | sticker packs with cover, creator and count |
 | POST | `/api/stickers/:id/favorite` | adds the sticker to your favorites |
-| POST | `/api/threads/:id/voice` | multipart audio; returns the voice message with its waveform and length |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c933ad43f10144909865dbbc6b30f81668e61cdd51a4b2314c837c7a5307261f -->
+
+| POST | `/api/threads/:id/voice` | Multipart `file`, `duration_ms`, `request_id`; creates one private voice message and returns `{ id, thread_id, media_url, duration, created_at }`. Retries use the same request ID. Existing clients can still send JSON with an owned audio `media_key`. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/threads/:id/voice/:messageId` | one voice message and its transcript, if any |
 | DELETE | `/api/voice/:id` | deletes a voice message for you, or for everyone when you sent it |
-| POST | `/api/voice/:id/transcribe` | returns `{ text }` after the speech-to-text run |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:603c14dc3db21017431e738248c07b6c58c36243741d31d4778bd567db7e3f33 -->
+
+| POST | `/api/voice/:id/transcribe` | Conversation members only. Sends private R2 audio bytes to Deepgram using Worker secret `DEEPGRAM_API_KEY`; returns `{ text }` (empty for no speech). Maximum 20 MiB per note and 25 requests per account per UTC day. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/voice/history` | voice messages across every thread, newest first |
 | GET | `/api/themes` | the ten chat themes, with gradient, bubble and emoji |
 | GET | `/api/threads/:id/theme` | the theme of one thread, for both people |
@@ -320,14 +352,26 @@ until Stripe Connect onboarding and payout configuration are completed.
 | POST | `/api/threads/:id/mute` | body `{ duration: '8h' \| '1w' \| '1y' \| 'forever' }` |
 | GET | `/api/gifts/shop` | the catalogue: 18 gifts with `category`, `priceCoins`, `isPremium` |
 | GET | `/api/gifts/balance` | `{ balance, earned, spent }` for the viewer |
-| POST | `/api/gifts/buy-coins` | **live.** body `{ coins }` or `{ package_id }` (100, 500, 1,000); mock payment adds the pack to `user_coins`, returns `{ coins, balance, mock: true }`. Replace with a verified store receipt or Stripe webhook before the packs go on sale. |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:be1ccd4cafa0af47af4838861d292afa234b080802199856e852fc604e3b15c9 -->
+
+| POST | `/api/gifts/buy-coins` | Legacy mock purchase endpoint. Authenticated requests receive HTTP 410 and no coins are credited; web purchases use Stripe Checkout. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | POST | `/api/gifts/send` | **live.** body `{ gift_id, thread_id?, live_id?, post_id?, message? }`; the Worker holds the price, takes the coins from `user_coins` in one update, writes `gift_sends`, and pays a Live host 80%; returns `{ gift, balance }`, `402 insufficient_coins` when the wallet is short |
 | POST | `/api/threads/:id/gift` | body `{ giftId, message, receiverId }`; takes the coins, returns the gift (not built; use `/api/gifts/send`) |
 | POST | `/api/gift/:id/accept` | receiver only; status `accepted`, writes "Thank you! ❤️" in the chat |
 | POST | `/api/gift/:id/claim` | receiver only; moves an accepted gift to the collection (`claimed`) |
 | POST | `/api/gift/:id/thank` | receiver only; sends the message without accepting |
 | GET | `/api/gifts/history?tab=sent\|received\|claimed` | **live.** `{ gifts }` from `gift_sends`, newest first; the `?tab` filter is not used yet |
-| POST | `/api/gifts/withdraw` | body `{ coins }`; creator payout, 100 coins = $0.99 |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8e213b18d75a803ec5cc7ee02ac1474690429dbd54198764df2b680cc061e6f6 -->
+
+| Creator withdrawals | — | Disabled. Gift earnings are shown in coins. Stripe Connect test onboarding in Creator Studio does not pay out earnings. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/gifts/settings` | `{ allow, showBadge, notify }` |
 | PATCH | `/api/gifts/settings` | body `{ allow?: 'everyone'\|'followers'\|'nobody', showBadge?, notify? }` |
 | POST | `/api/live/:id/gift` | body `{ giftId }`; host receives 80% of the coins |
@@ -360,6 +404,10 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | GET | `/api/notifications?cursor=` | actor, type, post, `read_at` |
 | POST | `/api/notifications/read` | body `{ ids?: string[] }` |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e208e6acde0dac0c498e7221e43cd67b78f24aab3c697ff1a5661d8cf2203278 -->
+
 ### Safety (not built yet)
 
 | Method | Path | Notes |
@@ -367,7 +415,6 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 | POST | `/api/report` | body `{ type, target_id, reason, sub_reason, details, has_screenshot, blocked, muted }`; types `post, comment, user, reel, story`; stored anonymously |
 | POST | `/api/block/:username` | adds the pair to `blocks`; removes the follow and the pending request |
 | DELETE | `/api/block/:username` | removes the block |
-| POST | `/api/appeal` | body `{ violation_id, message, has_attachment }`; one open appeal per violation; status `pending` |
 | PATCH | `/api/settings/safety` | body `{ key, value }` for `sensitiveContent`, `tagsFrom`, `mentionsFrom`, `messagesFrom`, `hideOffensiveComments` |
 | POST | `/api/report/problem` | body `{ type, description, has_screenshot, include_logs }`; types `broken, abuse, suggestion` |
 
@@ -385,9 +432,9 @@ Realtime is optional; poll on focus until a Durable Object / SSE channel exists.
 
 A 404/405 on any of these routes means offline mode. The device store stays the source of truth, and the UI never blocks on the request.
 
-An approved appeal restores the content and sends an `appeal_approved` notification. Until these
-routes exist, the client keeps reports and appeals on the device (`instaclone.safety.v1`) and
-the UI says the copy was saved locally.
+Content appeals use the production AI media moderation routes below. Device records do not determine appeal status.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ### Settings / privacy (not built yet)
 
@@ -526,6 +573,20 @@ not needed for search, trending, artist lookup or public track streaming.
 | GET | `/api/music/tracks/search?q=&limit=25` | Track search |
 | GET | `/api/music/artists/search?q=&limit=20` | Artist profile search |
 | GET | `/api/music/tracks/:id/stream` | Streams audio bytes through the Worker; forwards HTTP Range requests for seeking |
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f1735b6e9146e0e8f3bd373cf3812f722274fdec72af1006fcff36bb5eb360e1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f54b0817593366064befb24324ff67450248decbb9aecb0e2dc39620d34f2fb2 -->
+
+Trending also accepts optional `genre` and `offset` parameters. Track search accepts an optional `offset` parameter.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Tracks use `{ id, name, artist, artworkUrl, duration }`. Video posts may include
 `audio: { id, name, artist, artworkUrl }`; the Worker stores only this attribution
@@ -684,7 +745,17 @@ All Live endpoints require a Firebase ID token in the Authorization header. The 
 | GET | `/api/live/history` | Read the signed-in host's live history. |
 | DELETE | `/api/live/history/:id` | Delete the host's history entry and associated Cloudflare Stream replay asset. |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:34313709adbdf8ff9f093234c6bb8dbe0cf3e6a802391a4c9748a61815728c3c -->
+
+Live Q&A and trivia use `GET /api/live/:id/activities` to read the current round and questions. `POST` to the same path accepts `question`, `answer`, `trivia` or `vote` actions. Only the host can answer questions or start a round. Each viewer has one vote per round. The correct answer is hidden from viewers until they vote.
+
+`GET /api/live/:id/summary` returns the authenticated host’s recorded insight row. Ending a session writes that row once and preserves it on retry. Viewer presence expires after users leave, while unique viewer records remain available for the report.
+
 Cloudflare Stream live inputs are created with automatic recording enabled. The Worker looks up
+
+<!-- /coderabbit-ai-generated:v1 -->
 recordings at `/live_inputs/:uid/videos`, selects a recording only when its state is `ready`,
 and stores its HLS manifest URL. A recording may take around 60 seconds to become ready; clients
 must retry after `409 replay_processing`.
@@ -725,7 +796,13 @@ No payout or transfer is initiated by onboarding.
 **Important store-policy boundary:** these Stripe endpoints are for purchases made on the web.
 Digital coins consumed inside the native Android/iOS app must use Google Play Billing / Apple
 In-App Purchase respectively, unless the app qualifies for a specific store-approved alternative.
-The Expo app does not yet include a web coin-purchase screen or native store billing integration.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:760cfb3f386c23b36f48952e2c32cf8e9fc6ed93c8252f4cbc91a752ae21f157 -->
+
+The web gift shop starts Stripe Checkout for coin purchases and refreshes its balance from the Worker; only a verified webhook credits coins. The Expo app does not yet include native store billing integration.
+
+<!-- /coderabbit-ai-generated:v1 -->
 Stripe Connect creator account onboarding is implemented in test mode; membership checkout, earnings settlement, and creator payouts are not yet enabled. Gift sends continue to require a funded
 D1 wallet. Tax collection has not been configured; confirm the business's VAT/tax obligations
 before enabling customer payments.
@@ -763,6 +840,10 @@ Live feature delivery notes:
   intentionally no client-side balance credit or simulated payment path.
 
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:803b82bedda932ae0c899247d9374d7c774a5d0afa6e4bebc7147e432adfc598 -->
+
 ### AI media moderation (added — Worker + Moderator Center)
 
 | Method | Path | Notes |
@@ -771,9 +852,14 @@ Live feature delivery notes:
 | GET | `/api/moderation/ai` | Moderator-only queue of AI-flagged media; supports `?status=all` or a specific status. |
 | GET | `/api/moderation/ai/:id/media` | Moderator-only protected preview of held media. |
 | PATCH | `/api/moderation/ai/:id` | Moderator-only `{ action: approve\|reject, note? }` decision. |
-| POST | `/api/moderation/ai/:id/appeal` | Owner-only appeal for blocked media. |
+| POST | `/api/moderation/ai/:id/appeal` | Owner-only; one written appeal per blocked or rejected item. Accepts a reason of 10–2000 characters; retries return the same appeal. |
+| GET | /api/moderation/ai/my-appeals | Owner-only list of blocked or rejected items and submitted appeals, with the server status. |
 | GET | `/api/moderation/ai/appeals` | Moderator-only appeal list. |
 | POST | `/api/moderation/sightengine/live-callback?token=...` | Provider callback authenticated by a per-stream random token; not a client route. |
+
+Only moderators can decide content appeals. Approval restores held posts and stories, and Activity shows the outcome.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Post images, post videos and poster frames, and story media are scanned before publication when
 `AI_MODERATION_ENABLED=true` and Sightengine secrets are configured. Cloudflare Stream live broadcasts
@@ -892,8 +978,70 @@ same draft on a second device. Deep links: `/studio`, `/studio/caption`,
 `/studio/hashtags`, `/studio/reel-edit`, `/studio/subtitles`,
 `/studio/thumbnail`, `/studio/best-time`, `/studio/ai-host`, `/studio/drafts`.
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:3880faca64f82b9f8e6fc60b2c2698fcd5702d4f6e34b0d506d50fa0b336443f -->
+
 The Studio appears in the Create sheet (Sparkles). The bottom bar keeps its five
 slots: Home, Explore, Create, Reels, Profile.
+
+### AI Characters
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b514f14ede2b6c86b02e884d273137d803e1a8014aed6bdaed8389d74dae08b7 -->
+
+AI Characters are fictional, labeled profiles in a separate feed at `/studio/characters`. They have no login credentials or regular account records. Drafts use the existing Worker text generation service. Generating a draft never publishes it. Only the verified platform administrator can create or pause profiles, generate drafts, and publish or remove posts and replies. Paused characters and content attributed to them are hidden; resuming makes them visible again. Replies can only come from another active character and never add to regular account engagement. There can be 50 characters and 100 replies per post.
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:5d766812507e9288f500c51c0d86a0a6d581fd037320850339e326ee39eaf634 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:84025eb6076a265697add5ccecb56aff2899bfa89af20287472a97f12a1ba67a -->
+
+Profile creation optionally accepts one multipart `photo`. A post can contain up to ten ordered multipart `photo` fields (JPEG, PNG, WebP or GIF, maximum 8 MB each and 32 MB total). Photo-only posts may omit the caption. JSON and existing single-photo requests remain supported. `media_urls` lists a post’s photos in order; `media_url` and the unindexed media URL still address the first photo. Media is stored in R2 and served only while its character and associated post are visible. When the media safety scanner is enabled, photos that are blocked, require review, or cannot be scanned are not published. A failed publication attempts to remove every uploaded object. Profile photos are chosen when creating a character.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:28baf48a5e6c8b4b6254b3f560d53c10bbf641ebfdca21bbfcc267edf50b4ac5 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+<!-- coderabbit-ai-generated-section:v1:a39137f1d9c3ecf07d715c49558695f053e3151e4627abc2408b87e8cb4894f1 -->
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fe06759df7ed4daa94dab6a02c66b2d3f5c98bffffc0cfe521350694b5db6c02 -->
+
+| Method | Path | Body or query |
+| --- | --- | --- |
+| GET | `/api/ai/characters` | Public directory of active characters |
+| GET | `/api/ai/character-posts` | Optional `character` filter and `before` cursor; returns up to 30 posts and `next` |
+| GET | `/api/ai/character-posts/:id/replies` | Public replies for a visible post |
+| GET | `/api/ai/character-media/{avatar\|post}/:id` | Photo for an active character or its visible post |
+| GET | `/api/admin/ai-characters` | List active and paused characters |
+| POST | `/api/admin/ai-characters` | `{ handle, name, bio }` |
+| PATCH | `/api/admin/ai-characters/:id` | `{ active }` |
+| POST | `/api/admin/ai-characters/draft` | `{ kind, brief, name?, characterId?, postId? }`; returns `{ draft }` |
+| POST | `/api/admin/ai-characters/:id/posts` | `{ body }` |
+| POST | `/api/admin/ai-character-posts/:id/replies` | `{ characterId, body }` |
+| DELETE | `/api/admin/ai-character-posts/:id` | Delete a post and its replies |
+| DELETE | `/api/admin/ai-character-replies/:id` | Delete a reply |
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 ## Reels
 
@@ -983,12 +1131,40 @@ Story publishing accepts `save_to_archive` (default true, including existing row
 
 POST body: `media_type` (IMAGE/VIDEO/TEXT/BOOMERANG), `media_key` (not needed
 for TEXT), `duration` 1-15, `filter_id`, `filter_intensity`, `music` (trackId,
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:94eb23e9aaba0389b8251ea03ebfff11370890287e33793a020a88d4e0910262 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:115078d97f1c54f4fdb4f99e8dd71ddb277e3d1ef4fda9af8585e5564e72dc08 -->
+
 startAt, title, artist, coverUrl), `background_color`, `audience`
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:e91c3a65c66d45b10a18dbd4e15a95ba23f9f72ac1a546541ce8d2102eb2415b -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:9ff71ff7361c1da3aa2d9d16b9c368701e75652550dd9dd7de3d3b19a9f7db1d -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b8a7a22c2a71bb94776925275105c5189b510504e8509cd0c5a9a63764f7ba36 -->
+
 (EVERYONE/CLOSE_FRIENDS/HIDE), `stickers`, `text_layers`, `drawings`, `link_url`, `caption`. Drawing JSON is limited to 500,000 characters; larger drawings are rejected.
+
+Each text layer can also include `alignment` (`left`, `center`, or `right`) and `animated` (boolean). Older layers default to centered, still text; font, color, size, and background remain part of the layer.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+Photo stories optionally accept `photo_scale` (0.5–4), a centered zoom multiplier returned in story responses. Omitted values preserve the default framing.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -1419,7 +1595,13 @@ published: the Worker answers `503 moderation_unavailable`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/suggested?limit=&page=&reason=&category=` | `{ users, page, hasMore }`; people the viewer does not follow, is not blocked with and has not hidden |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:faa57c2f42e042fbdac3a9ef234467346b1266cbcabc19e6fbcb350bd0c768de -->
+
+| GET | `/api/suggested?limit=&page=&reason=&category=` | `{ users, page, hasMore }`; excludes the viewer, followed and requested accounts, blocked accounts, and dismissed accounts |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/suggested/feed?limit=8` | `{ users }` for the feed row |
 | POST | `/api/suggested/:username/dismiss` | hides one person |
 | POST | `/api/suggested/:username/undo-dismiss` | brings them back |

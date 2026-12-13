@@ -1,9 +1,12 @@
 /**
- * Profile posts viewer.
+ * Posts viewer — what a tap on a profile grid tile opens.
  *
- * The outer list scrolls vertically between posts. PostCard's PostMedia owns
- * the horizontal carousel gesture, so swiping left/right changes photos only
- * within the current post while scrolling up/down changes posts.
+ * Scroll vertically through the same cards the home feed draws. A post
+ * with several photos or videos swipes sideways exactly as it does at home,
+ * and the three-dot menu on the card carries Edit, Archive and Delete for your
+ * own post.
+ *
+ * Header: back arrow and "Posts". The back arrow closes the viewer.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -13,9 +16,8 @@ import {
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
+  type ViewToken,
 } from 'react-native';
-import type { ViewToken } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
@@ -28,43 +30,36 @@ type Props = {
   /** The post the tap came from. */
   startIndex: number;
   onClose: () => void;
+  onEndReached?: () => void;
+  title?: string;
+  tagged?: boolean;
 };
 
-export function PostsViewer({ posts, startIndex, onClose }: Props) {
+export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 'Posts', tagged = false }: Props) {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
-  const [index, setIndex] = useState(() =>
-    Math.max(0, Math.min(startIndex, Math.max(0, posts.length - 1)))
-  );
-  const cardWidth = Math.min(width, contentMax);
-
+  const initialIndex = Math.max(0, Math.min(startIndex, posts.length - 1));
+  const [visibleId, setVisibleId] = useState<string | null>(null);
+  const [index, setIndex] = useState(initialIndex);
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 50 }).current;
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<FeedPost>[] }) => {
+    const visible = viewableItems.find((item) => item.isViewable && typeof item.index === 'number');
+    setVisibleId(visible?.item.id ?? null);
+    if (typeof visible?.index === 'number') setIndex(visible.index);
+  }).current;
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const attempts = useRef(0);
+  const didPosition = useRef(false);
+  useEffect(() => () => clearTimeout(retry.current), []);
   useEffect(() => {
-    if (index > posts.length - 1) setIndex(Math.max(0, posts.length - 1));
-  }, [index, posts.length]);
-
-  // Scroll to the tapped grid item after the list has mounted. Post cards have
-  // variable heights, so scrollToIndex's failure callback handles unmeasured
-  // rows without imposing an incorrect fixed-height layout.
-  useEffect(() => {
-    if (!posts.length || startIndex <= 0) return;
-    const frame = requestAnimationFrame(() => {
-      listRef.current?.scrollToIndex({ index: Math.min(startIndex, posts.length - 1), animated: false });
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [startIndex, posts.length]);
-
-  const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
-      const visible = viewableItems.find((item) => item.isViewable && typeof item.index === 'number');
-      if (typeof visible?.index === 'number') setIndex(visible.index);
-    }
-  ).current;
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 35 }).current;
+    setIndex((current) => Math.max(0, Math.min(current, posts.length - 1)));
+  }, [posts.length]);
 
   const goTo = useCallback((next: number) => {
     const safe = Math.max(0, Math.min(posts.length - 1, next));
+    clearTimeout(retry.current);
+    attempts.current = 0;
     setIndex(safe);
     listRef.current?.scrollToIndex({ index: safe, animated: true, viewPosition: 0 });
   }, [posts.length]);
@@ -79,7 +74,7 @@ export function PostsViewer({ posts, startIndex, onClose }: Props) {
           accessibilityLabel="Close posts">
           <Ionicons name="arrow-back" size={24} color={theme.text} />
         </Pressable>
-        <Text style={[styles.headerTitle, { color: theme.text }]}>Posts</Text>
+        <Text style={[styles.headerTitle, { color: theme.text }]}>{title}</Text>
         <View style={styles.headerSide} />
       </View>
 
@@ -92,28 +87,35 @@ export function PostsViewer({ posts, startIndex, onClose }: Props) {
         <FlatList
           ref={listRef}
           data={posts}
-          keyExtractor={(item) => item.id}
-          horizontal={false}
-          pagingEnabled={false}
-          showsVerticalScrollIndicator={false}
           nestedScrollEnabled
-          onViewableItemsChanged={onViewableItemsChanged}
-          viewabilityConfig={viewabilityConfig}
-          onScrollToIndexFailed={({ index: failedIndex, averageItemLength }) => {
-            listRef.current?.scrollToOffset({
-              offset: Math.max(0, averageItemLength * failedIndex),
-              animated: false,
-            });
-            requestAnimationFrame(() => {
-              listRef.current?.scrollToIndex({ index: failedIndex, animated: false });
-            });
+          style={styles.list}
+          contentContainerStyle={{ width: '100%', maxWidth: contentMax, alignSelf: 'center', paddingBottom: 24 }}
+          keyExtractor={(item) => item.id}
+          onContentSizeChange={() => {
+            if (didPosition.current) return;
+            didPosition.current = true;
+            if (initialIndex > 0) {
+              listRef.current?.scrollToIndex({ index: initialIndex, animated: false });
+            }
           }}
-          contentContainerStyle={styles.posts}
-          renderItem={({ item, index: itemIndex }) => (
-            <View style={{ width: cardWidth, alignSelf: 'center' }}>
-              <PostCard post={item} isVisible={itemIndex === index} />
-            </View>
-          )}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            // Cards have different heights. Let the list measure the rows
+            // around the target, then align the tapped post using its real offset.
+            if (attempts.current++ >= 4) return;
+            if (averageItemLength > 0) {
+              listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+            }
+            clearTimeout(retry.current);
+            retry.current = setTimeout(() => {
+              listRef.current?.scrollToIndex({ index, animated: false });
+            }, 100);
+          }}
+          onScrollBeginDrag={() => clearTimeout(retry.current)}
+          viewabilityConfig={viewabilityConfig}
+          onViewableItemsChanged={onViewableItemsChanged}
+          onEndReached={onEndReached}
+          onEndReachedThreshold={0.5}
+          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} isTaggedView={tagged} />}
         />
       )}
 
@@ -154,9 +156,9 @@ const styles = StyleSheet.create({
   },
   headerSide: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   headerTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '700' },
-  posts: { paddingBottom: 24 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   emptyText: { fontSize: 14 },
+  list: { flex: 1 },
   footer: {
     flexDirection: 'row',
     alignItems: 'center',

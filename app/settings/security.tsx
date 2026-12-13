@@ -3,8 +3,7 @@
  *
  * Deep link: esogram://settings/security
  *
- * Password change (form + validation), two-factor setup (authenticator, SMS or
- * WhatsApp, with a QR block and a 6-digit check), login activity with per-device
+ * Password change, two-factor setup, login activity with per-device
  * logout, saved login info, biometric login and the email list.
  *
  * The 2FA key goes to expo-secure-store, never AsyncStorage (web falls back).
@@ -13,7 +12,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as LocalAuthentication from 'expo-local-authentication';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useSettingsPalette } from '@/lib/settingsTheme';
@@ -21,9 +20,11 @@ import {
   EMAIL_OPTIONS,
   type SettingsDevice,
 } from '@/lib/settingsData';
-import { changePassword, saveTwoFactor } from '@/lib/settingsApi';
+import { changePassword } from '@/lib/settingsApi';
+import { clearPassword } from '@/lib/passwordVault';
 import { deleteSecureToken, setSecureToken } from '@/lib/secureTokens';
-import { useSettingsStore, type TwoFactorMethod } from '@/store/settingsStore';
+import { useAccountStore } from '@/store/accountStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import {
   SectionHeader,
   SettingsButton,
@@ -34,55 +35,13 @@ import {
   SettingsScreen,
   SettingsToggleRow,
 } from '@/components/settings/ui';
-import { Notice, Sheet, useNotice } from '@/components/profile/ui';
+import { Notice, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
 
-const METHODS: { value: TwoFactorMethod; label: string; body: string }[] = [
-  { value: 'authenticator', label: 'Authenticator app', body: 'A 6-digit code from an app such as 1Password or Google Authenticator.' },
-  { value: 'sms', label: 'Text message', body: 'A code to the phone number on the account.' },
-  { value: 'whatsapp', label: 'WhatsApp', body: 'A code in a WhatsApp message.' },
-];
-
-/** A 21 × 21 block pattern: a visual stand-in for a real QR code. */
-function QrBlock({ seed }: { seed: string }) {
-  const cells = useMemo(() => {
-    let state = 7;
-    for (let index = 0; index < seed.length; index += 1) state = (state * 31 + seed.charCodeAt(index)) % 100000;
-    const out: boolean[] = [];
-    for (let index = 0; index < 21 * 21; index += 1) {
-      state = (state * 1103515245 + 12345) % 2147483648;
-      out.push(state % 100 < 48);
-    }
-    // Three finder squares, so it reads as a QR block.
-    for (let y = 0; y < 7; y += 1) {
-      for (let x = 0; x < 7; x += 1) {
-        const edge = x === 0 || y === 0 || x === 6 || y === 6;
-        const center = x >= 2 && x <= 4 && y >= 2 && y <= 4;
-        if (edge || center) {
-          out[y * 21 + x] = true;
-          out[y * 21 + (20 - x)] = true;
-          out[(20 - y) * 21 + x] = true;
-        }
-      }
-    }
-    return out;
-  }, [seed]);
-
-  return (
-    <View style={styles.qr}>
-      {cells.map((on, index) => (
-        <View
-          key={index}
-          style={{ width: 6, height: 6, backgroundColor: on ? '#000000' : '#FFFFFF' }}
-        />
-      ))}
-    </View>
-  );
-}
-
 export default function SecurityScreen() {
   const palette = useSettingsPalette();
+  const activeId = useAccountStore((state) => state.activeId);
   const settings = useSettingsStore();
   const updateSetting = useSettingsStore((state) => state.updateSetting);
   const removeDevice = useSettingsStore((state) => state.removeDevice);
@@ -95,12 +54,6 @@ export default function SecurityScreen() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
-
-  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
-  const [method, setMethod] = useState<TwoFactorMethod | null>(null);
-  const [code, setCode] = useState('');
-  const [codeError, setCodeError] = useState('');
-  const [setupSecret] = useState(() => `ESO${Math.random().toString(36).slice(2, 10).toUpperCase()}`);
 
   const savePassword = async () => {
     setPasswordError('');
@@ -121,60 +74,19 @@ export default function SecurityScreen() {
       return;
     }
     setSavingPassword(true);
-    // The Worker route is not live yet; the screen still confirms the change.
     const result = await changePassword(current, next);
     setSavingPassword(false);
+    if (!result.ok) {
+      setPasswordError(result.message);
+      return;
+    }
+    await clearPassword(activeId);
     setCurrent('');
     setNext('');
     setConfirmPassword('');
     setShowPassword(false);
     updateSetting('lastPasswordChange', new Date().toISOString());
-    show(
-      result.ok
-        ? 'Password changed.'
-        : 'Password saved on this device. The server will get it when the route is live.'
-    );
-  };
-
-  const startTwoFactor = (value: boolean) => {
-    if (!value) {
-      void (async () => {
-        const ok = await confirm({
-          title: 'Turn off two-factor authentication?',
-          message: 'Your account will be easier to access.',
-          confirmLabel: 'Turn off',
-          destructive: true,
-        });
-        if (!ok) return;
-        updateSetting('twoFactor', false);
-        updateSetting('twoFactorMethod', null);
-        await deleteSecureToken('twoFactorSecret');
-        show('Two-factor authentication is off');
-      })();
-      return;
-    }
-    setMethod(null);
-    setCode('');
-    setCodeError('');
-    setTwoFactorOpen(true);
-  };
-
-  const verifyCode = async () => {
-    if (!method) {
-      setCodeError('Choose a method first.');
-      return;
-    }
-    if (!/^\d{6}$/.test(code)) {
-      setCodeError('Enter the 6-digit code.');
-      return;
-    }
-    await setSecureToken('twoFactorSecret', setupSecret);
-    await saveTwoFactor(method, code);
-    updateSetting('twoFactor', true);
-    updateSetting('twoFactorMethod', method);
-    setTwoFactorOpen(false);
-    setCode('');
-    show('Two-factor authentication is on');
+    show('Password changed.');
   };
 
   const toggleBiometric = async (value: boolean) => {
@@ -265,9 +177,8 @@ export default function SecurityScreen() {
         />
         <SettingsRow
           title="Two-factor authentication"
-          subtitle={settings.twoFactor ? 'On for this account' : 'Off'}
+          subtitle="View or change your account protection"
           icon="shield-checkmark-outline"
-          value={settings.twoFactor ? 'On' : 'Off'}
           onPress={() => go('/settings/security/2fa')}
         />
         <SettingsRow
@@ -335,30 +246,6 @@ export default function SecurityScreen() {
         )}
       </SettingsGroup>
 
-      <SectionHeader title="Two-factor authentication" />
-      <SettingsGroup footer="A second step at login keeps your account safe even if someone learns your password.">
-        <SettingsToggleRow
-          title="Two-factor authentication"
-          subtitle={
-            settings.twoFactor
-              ? `On · ${METHODS.find((item) => item.value === settings.twoFactorMethod)?.label ?? 'App'}`
-              : 'Add a second step when you log in.'
-          }
-          icon="shield-checkmark-outline"
-          value={settings.twoFactor}
-          onChange={startTwoFactor}
-        />
-        {settings.twoFactor ? (
-          <SettingsRow
-            title="Recovery codes"
-            subtitle="Ten one-time codes for a lost phone."
-            icon="document-text-outline"
-            right={<SettingsInlineButton label="View" onPress={() => show('Recovery codes are sent by email.')} />}
-            showChevron={false}
-          />
-        ) : null}
-      </SettingsGroup>
-
       <SectionHeader title="Login activity" />
       <SettingsGroup footer="If you see a device you do not know, log it out and change your password.">
         {settings.devices.map((device) => (
@@ -423,79 +310,7 @@ export default function SecurityScreen() {
           />
         ))}
       </SettingsGroup>
-      <SettingsNote text="Two-factor keys and the saved-login token use the device keychain (SecureStore)." icon="lock-closed-outline" />
-
-      <Sheet
-        visible={twoFactorOpen}
-        onClose={() => setTwoFactorOpen(false)}
-        title="Set up two-factor authentication">
-        <Text style={[styles.sheetBody, { color: palette.secondary }]}>
-          Choose how you get the second code.
-        </Text>
-        {METHODS.map((item) => (
-          <SettingsRow
-            key={item.value}
-            title={item.label}
-            subtitle={item.body}
-            showChevron={false}
-            right={
-              method === item.value ? (
-                <Ionicons name="checkmark-circle" size={20} color={palette.accent} />
-              ) : null
-            }
-            onPress={() => {
-              setMethod(item.value);
-              setCode('');
-              setCodeError('');
-            }}
-          />
-        ))}
-
-        {method === 'authenticator' ? (
-          <View style={styles.qrWrap}>
-            <QrBlock seed={setupSecret} />
-            <Text style={[styles.qrHint, { color: palette.secondary }]}>
-              Demo QR block. Use the setup key below in your authenticator app.
-            </Text>
-            <Text style={[styles.secret, { color: palette.text }]}>{setupSecret}</Text>
-          </View>
-        ) : method ? (
-          <Text style={[styles.sheetBody, { color: palette.secondary }]}>
-            {method === 'sms'
-              ? 'A code went to the phone number ending 678.'
-              : 'A code went to WhatsApp on the number ending 678.'}
-          </Text>
-        ) : null}
-
-        {method ? (
-          <View style={styles.codeWrap}>
-            <TextInput
-              value={code}
-              onChangeText={(value) => {
-                setCode(value.replace(/\D/g, '').slice(0, 6));
-                setCodeError('');
-              }}
-              placeholder="6-digit code"
-              placeholderTextColor={palette.secondary}
-              keyboardType="number-pad"
-              maxLength={6}
-              accessibilityLabel="6-digit code"
-              style={[
-                styles.codeInput,
-                {
-                  color: palette.text,
-                  backgroundColor: palette.input,
-                  borderColor: codeError ? palette.danger : palette.border,
-                },
-              ]}
-            />
-            {codeError ? <Text style={[styles.error, { color: palette.danger }]}>{codeError}</Text> : null}
-            <View style={styles.formActions}>
-              <SettingsButton label="Verify and turn on" onPress={verifyCode} />
-            </View>
-          </View>
-        ) : null}
-      </Sheet>
+      <SettingsNote text="Manage your authenticator and recovery codes in two-factor settings." icon="lock-closed-outline" />
 
       <Notice message={notice} />
     </SettingsScreen>

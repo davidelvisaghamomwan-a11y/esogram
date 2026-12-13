@@ -48,6 +48,19 @@ const STORAGE_KEY = 'instaclone.stories.v1';
 
 /** The demo rows are fixtures, not accounts. A live feed replaces them. */
 const SEED_IDS = new Set(Object.values(seedStories()).flat().map((story) => story.id));
+/** Handles shipped only as local demo profiles in older builds. */
+const LEGACY_DEMO_USERNAMES = new Set([
+  'alex_travels',
+  'jordan_hikes',
+  'theo_wanders',
+  'lina_bakes',
+  'sam_surfs',
+  'nora_shoots',
+  'kai_eats',
+  'maya.films',
+]);
+// Keep a refresh or socket event from putting a story back while its delete is pending.
+const pendingStoryDeletes = new Set<string>();
 
 export type NewStoryInput = {
   username?: string;
@@ -61,6 +74,7 @@ export type NewStoryInput = {
   caption?: string;
   stickers?: StorySticker[];
   highlightId?: string;
+  photoScale?: number;
   texts?: StoryTextLayer[];
   drawings?: StoryDrawing[];
   filter?: string;
@@ -103,6 +117,7 @@ export type StoryState = {
   archived: Story[];
   deletedIds: string[];
   status: 'idle' | 'ready';
+  pendingDeleteIds: string[];
   /** True after GET /api/stories/feed succeeded. The demo rows are then gone. */
   serverSynced: boolean;
 
@@ -177,6 +192,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     highlightId: row.highlight_id ?? undefined,
     filter: row.filter_id ?? undefined,
     filterIntensity: row.filter_intensity,
+    photoScale: row.photo_scale ?? undefined,
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
     drawings: Array.isArray(row.drawings) ? (row.drawings as StoryDrawing[]) : undefined,
     music: music?.trackId
@@ -218,6 +234,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     duration: Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
     filter_id: story.filter ?? null,
     filter_intensity: story.filterIntensity ?? 1,
+    photo_scale: story.photoScale,
     background_color: story.background ?? '#000000',
     audience: storyAudience(story.audience),
     stickers: story.stickers ?? [],
@@ -300,6 +317,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   settings: DEFAULT_STORY_SETTINGS,
   archived: [],
   deletedIds: [],
+  pendingDeleteIds: [],
   status: 'idle',
   serverSynced: false,
 
@@ -314,7 +332,12 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     }
     const settings = { ...DEFAULT_STORY_SETTINGS, ...(data.settings ?? {}) };
     const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
-    const created = Array.isArray(data.createdStories) ? data.createdStories : [];
+    // Older builds persisted demo story fixtures under the same storage key.
+    // Keep genuine Worker-backed rows and locally-created stories for other users;
+    // discard only local-only rows belonging to the known bundled demo profiles.
+    const created = (Array.isArray(data.createdStories) ? data.createdStories : []).filter(
+      (story) => Boolean(story.remoteId) || !LEGACY_DEMO_USERNAMES.has(story.username)
+    );
     const serverSynced = Boolean(data.serverSynced);
     const stories = mergeStories(created, deletedIds, !serverSynced);
     set({
@@ -333,6 +356,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       serverSynced,
       status: 'ready',
     });
+    // Rewrite the persisted snapshot without the removed demo fixtures.
+    persist(get());
   },
 
   syncFromServer: async () => {
@@ -360,6 +385,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
         if (kept.length) stories[username] = kept;
       }
       for (const row of rows) {
+        if (pendingStoryDeletes.has(row.id) || state.deletedIds.includes(row.id)) continue;
         const remote = storyFromRow(row);
         if (row.seen) seen[remote.id] = true;
         const list = stories[remote.username] ?? [];
@@ -415,6 +441,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       highlightId: input.highlightId,
       archived: get().settings.saveToArchive ? true : undefined,
       texts: input.texts,
+      photoScale: input.photoScale,
       drawings: input.drawings,
       filter: input.filter,
       filterIntensity: input.filterIntensity,
@@ -446,7 +473,11 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   deleteStory: async (id) => {
     const story = get().storyById(id);
     if (!story) return false;
-    if (story.remoteId && !(await deleteStoryRemote(story.remoteId))) return false;
+    const viewer = useProfileStore.getState().me;
+    const remoteId = story.remoteId;
+    const originalIndex = (get().stories[story.username] ?? []).findIndex((item) => item.id === id);
+    pendingStoryDeletes.add(id);
+    if (remoteId) pendingStoryDeletes.add(remoteId);
     set((state) => {
       const stories: Record<string, Story[]> = {};
       for (const [username, list] of Object.entries(state.stories)) {
@@ -455,9 +486,35 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       return {
         stories,
         archived: collectArchived(stories),
-        deletedIds: [...new Set([...state.deletedIds, id])],
+        pendingDeleteIds: [...state.pendingDeleteIds, id, ...(remoteId ? [remoteId] : [])],
       };
     });
+    let deleted = true;
+    try {
+      if (remoteId) deleted = await deleteStoryRemote(remoteId);
+    } catch {
+      deleted = false;
+    }
+    pendingStoryDeletes.delete(id);
+    if (remoteId) pendingStoryDeletes.delete(remoteId);
+    if (!deleted) {
+      set((state) => {
+        const current = state.stories[story.username] ?? [];
+        if (useProfileStore.getState().me !== viewer || current.some((item) => item.id === id || (remoteId && item.remoteId === remoteId))) {
+          return { pendingDeleteIds: state.pendingDeleteIds.filter((item) => item !== id && item !== remoteId) };
+        }
+        const restored = [...current];
+        restored.splice(Math.max(0, Math.min(originalIndex, restored.length)), 0, story);
+        const stories = { ...state.stories, [story.username]: restored };
+        return { stories, archived: collectArchived(stories), pendingDeleteIds: state.pendingDeleteIds.filter((item) => item !== id && item !== remoteId) };
+      });
+      persist(get());
+      return false;
+    }
+    set((state) => ({
+      deletedIds: [...new Set([...state.deletedIds, id, ...(remoteId ? [remoteId] : [])])],
+      pendingDeleteIds: state.pendingDeleteIds.filter((item) => item !== id && item !== remoteId),
+    }));
     persist(get());
     return true;
   },
@@ -579,6 +636,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   },
 
   receiveStory: (story) => {
+    if (pendingStoryDeletes.has(story.id) || (story.remoteId && pendingStoryDeletes.has(story.remoteId)) ||
+      get().deletedIds.includes(story.id) || (story.remoteId && get().deletedIds.includes(story.remoteId))) return;
     set((state) => ({
       stories: {
         ...state.stories,

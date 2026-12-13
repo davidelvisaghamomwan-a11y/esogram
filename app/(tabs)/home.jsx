@@ -21,10 +21,10 @@ import {
   Roboto_700Bold,
   useFonts,
 } from '@expo-google-fonts/roboto';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
-import { followersOf, useProfileStore } from '@/store/profileStore';
+import { followersOf, profileStoreReady, useProfileStore } from '@/store/profileStore';
 import { useVerifiedStore } from '@/store/verifiedStore';
 import { useStoryStore } from '@/store/storyStore';
 import { liveStories } from '@/lib/storyNavigation';
@@ -46,8 +46,8 @@ import { NativeAdCard } from '@/components/ads/NativeAdCard';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { PLACEMENTS } from '@/config/ads';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
+import { useSuggestedStore } from '@/store/suggestedStore';
 import {
-  deletePost,
   fetchSessionUser,
   fetchLiveSessions,
   submitPlatformReport,
@@ -55,7 +55,7 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
-import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
+import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
@@ -79,9 +79,23 @@ const Home = () => {
   // A post deleted on another screen (its own page, the profile grid) adds its
   // id to this list, and the feed drops it without a reload.
   const hiddenPostIds = useFeedStore((state) => state.hiddenIds);
+  const pendingDeleteIds = useFeedStore((state) => state.pendingDeleteIds);
   const captionEdits = useFeedStore((state) => state.captions);
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
+  const suggestionOwnerId = users[me]?.id;
+  useEffect(() => {
+    let active = true;
+    if (me && suggestionOwnerId) {
+      void useSuggestedStore.getState().hydrate().then(() => {
+        const profile = useProfileStore.getState();
+        if (active && profile.me === me && profile.users[me]?.id === suggestionOwnerId) {
+          void useSuggestedStore.getState().refreshSuggested(true);
+        }
+      });
+    }
+    return () => { active = false; };
+  }, [me, suggestionOwnerId]);
   // Blocked accounts never appear in the feed. The list is live, so a block
   // from a profile removes that author's posts at once, without a reload.
   const blockedUsers = useProfileStore((state) => state.blocked);
@@ -114,6 +128,8 @@ const Home = () => {
   // The story store is local-first: merge it into the tray so a just-posted
   // story and the seeded Close Friends stories keep their green ring.
   const storyBuckets = useStoryStore((state) => state.stories);
+  const deletedStoryIds = useStoryStore((state) => state.deletedIds);
+  const pendingStoryIds = useStoryStore((state) => state.pendingDeleteIds);
   const seenStories = useStoryStore((state) => state.seen);
   const [liveSessions, setLiveSessions] = useState([]);
   const [sponsoredAds, setSponsoredAds] = useState([]);
@@ -160,10 +176,10 @@ const Home = () => {
   const trayStories = useMemo(() => {
     const byUser = new Map(localStories.map((story) => [story.author.username, story]));
     for (const story of stories) {
-      if (!byUser.has(story.author.username)) byUser.set(story.author.username, story);
+      if (!deletedStoryIds.includes(story.id) && !pendingStoryIds.includes(story.id) && !byUser.has(story.author.username)) byUser.set(story.author.username, story);
     }
     return [...byUser.values()];
-  }, [localStories, stories]);
+  }, [localStories, stories, deletedStoryIds, pendingStoryIds]);
 
   const [myId, setMyId] = useState(null);
   const noteTimer = useRef(null);
@@ -239,9 +255,13 @@ const Home = () => {
     }
   }, [feedView, hiddenPostIds, showNote]);
 
-  useEffect(() => {
-    loadFirstPage();
-  }, [loadFirstPage]);
+  // Tabs keep Home mounted while users open the post composer. Refresh
+  // whenever Home regains focus so newly published D1 posts appear immediately.
+  useFocusEffect(
+    useCallback(() => {
+      void loadFirstPage();
+    }, [loadFirstPage])
+  );
 
   useEffect(() => {
     const ad=sponsoredAds[0];
@@ -254,9 +274,20 @@ const Home = () => {
   // accounts from the Worker, never a hard-coded list.
   useEffect(() => {
     let alive = true;
-    fetchSessionUser()
-      .then((user) => {
-        if (!alive) return;
+    profileStoreReady
+      .then(() => {
+        if (!alive) return null;
+        const state = useProfileStore.getState();
+        const before = state.users[state.me];
+        return fetchSessionUser().then((user) => ({ user, before, username: state.me }));
+      })
+      .then((result) => {
+        if (!alive || !result) return;
+        const { user, before, username } = result;
+        const current = useProfileStore.getState();
+        const currentUser = current.users[current.me];
+        // A later account switch or edit must win over this older request.
+        if (current.me !== username && (!user || currentUser?.id !== user.id)) return;
         setMyId(user?.id ?? null);
         if (user) {
           setAuthenticatedProfile({
@@ -264,7 +295,8 @@ const Home = () => {
             username: user.username,
             displayName: user.displayName,
             avatar: typeof user.avatar === 'string' ? user.avatar : '',
-            bio: user.bio,
+            bio: before?.id === user.id && currentUser?.id === user.id && before.bio !== currentUser.bio
+              ? currentUser.bio : user.bio,
             website: user.website,
             gender: user.gender ?? null,
             pronouns: user.pronouns ?? null,
@@ -290,7 +322,7 @@ const Home = () => {
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await loadFirstPage();
+      await Promise.all([loadFirstPage(), useSuggestedStore.getState().refreshSuggested(true)]);
     } finally {
       setRefreshing(false);
     }
@@ -396,22 +428,13 @@ const Home = () => {
           text: t.home.deletePost,
           style: 'destructive',
           onPress: async () => {
-            const snapshot = posts;
-            setPosts((current) => current.filter((item) => item.id !== post.id));
-            try {
-              await deletePost(post.id);
-              // The profile grid and the saved list keep their own copy.
-              removePostEverywhere(post.id);
-              showNote(t.home.deleted);
-            } catch {
-              setPosts(snapshot);
-              showNote(t.home.deleteFailed);
-            }
+            const deleted = await deletePostOptimistically(post.id);
+            showNote(deleted ? t.home.deleted : t.home.deleteFailed);
           },
         },
       ]);
     },
-    [posts, showNote, t.home]
+    [showNote, t.home]
   );
 
   const handleOpenStory = useCallback(
@@ -495,7 +518,7 @@ const Home = () => {
     const shown = withEdits.filter((post) => {
       // A feed post carries its author under `author`, not at the top level.
       const author = post.author?.username ?? '';
-      if (hiddenPostIds.includes(post.id)) return false;
+      if (hiddenPostIds.includes(post.id) || pendingDeleteIds.includes(post.id)) return false;
       if (blockedUsers.includes(author)) return false;
       if (mutedPosts.has(author)) return false;
       if (goneAccounts[author]) return false;
@@ -514,6 +537,7 @@ const Home = () => {
     posts,
     captionEdits,
     hiddenPostIds,
+    pendingDeleteIds,
     blockedUsers,
     mutedPosts,
     goneAccounts,
@@ -711,6 +735,7 @@ const Home = () => {
               <PostSkeleton />
             </View>
           ) : (
+            <>
             <View style={styles.emptyWrap}>
               <Text style={[styles.empty, { color: theme.textMuted }]}>{emptyText}</Text>
               {feedView !== 'forYou' ? (
@@ -730,6 +755,8 @@ const Home = () => {
                 <Text style={[styles.emptyActionText, { color: theme.text }]}>Reload the feed</Text>
               </Pressable>
             </View>
+            <SuggestedSection variant="feed" />
+            </>
           )
         }
         viewabilityConfig={viewabilityConfig}
@@ -762,7 +789,7 @@ const Home = () => {
                 />
               </View>
             ) : null}
-            {index === 2 || (posts.length < 3 && index === posts.length - 1) ? (
+            {index === 2 || (feedPosts.length < 3 && index === feedPosts.length - 1) ? (
               <SuggestedSection variant="feed" />
             ) : null}
           </View>

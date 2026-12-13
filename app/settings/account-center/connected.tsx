@@ -2,7 +2,7 @@
  * Connected experiences — /settings/account-center/connected
  *   esogram://settings/account-center/connected
  *
- * The profile sync switch and the Meta login switch. They are local
+ * The profile sync switch and the Facebook login switch. They are local
  * preferences.
  */
 import { useState } from 'react';
@@ -36,13 +36,13 @@ export default function ConnectedExperiencesScreen() {
       <SectionHeader title="Login" />
       <SettingsGroup>
         <SettingsToggleRow
-          title="Use Facebook to log into Instagram"
-          subtitle="One password for both apps"
+          title="Facebook login preferences"
+          subtitle="Manage connected login settings"
           icon="key-outline"
           value={metaLogin}
           onChange={(value) => {
             setMetaLogin(value);
-            show(value ? 'Meta login on' : 'Meta login off');
+            show(value ? 'Facebook login on' : 'Facebook login off');
           }}
         />
       </SettingsGroup>

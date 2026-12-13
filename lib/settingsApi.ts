@@ -7,6 +7,8 @@
  * docs/api-contract.md → "Settings".
  */
 import { ApiError, apiRequest } from '@/lib/api';
+import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import type { SettingsDevice } from '@/lib/settingsData';
 
 export type RemoteResult =
@@ -120,12 +122,27 @@ export async function checkEmailCode(email: string, code: string): Promise<Remot
   }
 }
 
-/** POST /api/settings/password */
-export function changePassword(current: string, next: string): Promise<RemoteResult> {
-  return send('/api/settings/password', {
-    method: 'POST',
-    body: JSON.stringify({ current_password: current, new_password: next }),
-  });
+/** Firebase owns passwords; never send them to the Worker or store them locally. */
+export async function changePassword(current: string, next: string): Promise<RemoteResult> {
+  if (!auth) return { ok: false, offline: false, message: 'Sign-in is not configured.' };
+  try {
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (!user?.email || !user.providerData.some((provider) => provider.providerId === 'password')) {
+      return { ok: false, offline: false, message: 'Sign in with an email and password to change your password.' };
+    }
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, current));
+    await updatePassword(user, next);
+    return { ok: true };
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+    const message = code === 'auth/invalid-credential' || code === 'auth/wrong-password'
+      ? 'The current password is incorrect.'
+      : code === 'auth/weak-password'
+        ? 'The new password does not meet the password requirements.'
+        : 'Could not change your password. Check your connection and try again.';
+    return { ok: false, offline: code === 'auth/network-request-failed', message };
+  }
 }
 
 /** POST /api/settings/two-factor */

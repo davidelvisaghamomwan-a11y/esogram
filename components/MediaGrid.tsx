@@ -20,6 +20,8 @@ import { PICKER_LAYOUT, type PickerTokens } from '@/lib/mediaPickerTheme';
 
 type Props = {
   assets: PickerAsset[];
+  tileRatio?: number;
+  cameraAction?: () => void;
   columns: number;
   /** Width of the screen; the grid is full-bleed, like Instagram. */
   width: number;
@@ -45,6 +47,8 @@ type Props = {
 
 function MediaGrid({
   assets,
+  tileRatio = 1,
+  cameraAction,
   columns,
   width,
   selectedIds,
@@ -68,7 +72,7 @@ function MediaGrid({
 
   return (
     <FlatList
-      data={assets}
+      data={cameraAction ? [{ id: 'story-camera-tile' } as PickerAsset, ...assets] : assets}
       // numColumns cannot change on the fly without a new key.
       key={`grid-${columns}`}
       keyExtractor={(item) => item.id}
@@ -103,13 +107,22 @@ function MediaGrid({
         </View>
       }
       renderItem={({ item, index }) => {
+        if (cameraAction && item.id === 'story-camera-tile') return (
+          <Pressable onPress={cameraAction} accessibilityRole="button" accessibilityLabel="Camera"
+            style={{ width: tile, height: tile / tileRatio, padding: gap / 2 }}>
+            <View style={[styles.tile, { backgroundColor: tokens.surface, alignItems: 'center', justifyContent: 'center' }]}>
+              <Ionicons name="camera-outline" size={28} color={tokens.text} />
+              <Text style={{ position: 'absolute', left: 12, bottom: 12, color: tokens.text, fontWeight: '700' }}>Camera</Text>
+            </View>
+          </Pressable>
+        );
         const order = selectedIds.indexOf(item.id);
         const tooLong = !withinLimit(item, maxSeconds);
         return (
           <Pressable
             onPress={() => (tooLong ? onTooLong(item) : onSelect(item, index))}
             onLongPress={onLongPress ? () => onLongPress(item) : undefined}
-            style={{ width: tile, height: tile, padding: gap / 2 }}
+            style={{ width: tile, height: tile / tileRatio, padding: gap / 2 }}
             accessibilityRole="button"
             accessibilityLabel={`${item.type === 'video' ? 'Video' : 'Photo'}${
               order >= 0 ? `, selected ${order + 1}` : ''

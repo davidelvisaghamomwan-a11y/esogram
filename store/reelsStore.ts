@@ -17,6 +17,7 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import {
   fetchReelPage,
+  deleteReelRemote,
   formatCount,
   mapProfileReel,
   REELS_PAGE_SIZE,
@@ -27,6 +28,8 @@ import {
   type ReelComment,
 } from '@/lib/reels';
 import { useProfileStore } from '@/store/profileStore';
+import { useFeedStore } from '@/store/feedStore';
+import { removePostEverywhere } from '@/lib/postRemoval';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 export type ReelToast = {
@@ -50,15 +53,20 @@ export type ReelsState = {
   /** Global mute, remembered between launches. */
   muted: boolean;
   hiddenIds: string[];
+  pendingDeleteIds: string[];
   viewedIds: string[];
   page: number;
   loadingMore: boolean;
   toast: ReelToast | null;
   lastError: string | null;
+  /** Account whose feed is currently in memory. */
+  loadedFor: string | null;
 
   load: () => Promise<void>;
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
+  addPublished: (reel: Reel) => void;
+  addProfileReels: (viewer: string, reels: Reel[]) => void;
   setCurrentIndex: (index: number) => void;
   toggleLike: (reelId: string) => void;
   toggleSave: (reelId: string) => void;
@@ -68,7 +76,7 @@ export type ReelsState = {
   toggleMuted: () => void;
   markViewed: (reelId: string) => void;
   hideReel: (reelId: string) => void;
-  removeReel: (reelId: string) => void;
+  removeReel: (reelId: string) => Promise<boolean>;
   showToast: (text: string, savedReelId?: string) => void;
   clearToast: () => void;
 };
@@ -150,39 +158,75 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
   commentLikes: {},
   muted: false,
   hiddenIds: [],
+  pendingDeleteIds: [],
   viewedIds: [],
   page: 0,
   loadingMore: false,
   toast: null,
   lastError: null,
+  loadedFor: null,
 
   load: async () => {
-    if (get().status === 'loading') return;
-    set({ status: 'loading', lastError: null });
-
+    if (get().status === 'loading') {
+      await new Promise<void>((resolve) => {
+        const unsubscribe = useReelsStore.subscribe((state) => {
+          if (state.status !== 'loading') {
+            unsubscribe();
+            resolve();
+          }
+        });
+      });
+      return;
+    }
     const profile = useProfileStore.getState();
+    const previousAccount = get().loadedFor;
+    set({
+      status: 'loading', lastError: null,
+      ...(previousAccount !== null && previousAccount !== profile.me ? { reels: [], currentIndex: 0 } : {}),
+    });
     const likedIds: Record<string, boolean> = { ...profile.likedReels };
     const comments = initialComments();
-    const hiddenIds = get().hiddenIds;
     const savedIds = get().savedIds;
 
     let remote: Reel[] | null = null;
     try {
       remote = await fetchReelPage(1, REELS_PAGE_SIZE);
     } catch {
-      remote = null;
+      const local = localReels().filter((reel) => !get().hiddenIds.includes(reel.id) && !get().pendingDeleteIds.includes(reel.id));
+      if (useProfileStore.getState().me !== profile.me) {
+        set({ status: 'idle', reels: [], loadedFor: null });
+        return;
+      }
+      const previous = get();
+      const sameAccount = previous.loadedFor === profile.me;
+      set({
+        reels: sameAccount && previous.reels.length ? previous.reels : decorate(local, { likedIds, savedIds, comments }),
+        likedIds, comments, status: 'ready', source: sameAccount ? previous.source : 'local',
+        page: sameAccount ? previous.page : 1, loadedFor: profile.me,
+        lastError: 'Could not load reels. Check your connection and try again.',
+      });
+      return;
     }
 
-    const local = localReels().filter((reel) => !hiddenIds.includes(reel.id));
-    const list = remote && remote.length ? [...remote, ...local.filter((reel) => !remote!.some((item) => item.id === reel.id))] : local;
+    if (useProfileStore.getState().me !== profile.me) {
+      set({ status: 'idle', reels: [], loadedFor: null });
+      return;
+    }
+
+    const { hiddenIds, pendingDeleteIds } = get();
+    const local = localReels().filter((reel) => !hiddenIds.includes(reel.id) && !pendingDeleteIds.includes(reel.id));
+    const visibleRemote = remote?.filter((reel) => !hiddenIds.includes(reel.id) && !pendingDeleteIds.includes(reel.id)) ?? [];
+    const list = remote && remote.length ? [...visibleRemote, ...local.filter((reel) => !remote!.some((item) => item.id === reel.id))] : local;
 
     set({
       reels: decorate(list, { likedIds, savedIds, comments }),
+      currentIndex: Math.max(0, Math.min(get().currentIndex, list.length - 1)),
       likedIds,
       comments,
       status: 'ready',
       source: remote && remote.length ? 'd1' : 'local',
       page: 1,
+      loadedFor: profile.me,
     });
   },
 
@@ -190,17 +234,31 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     await get().load();
   },
 
+  addPublished: (reel) => set((state) => ({
+    reels: [reel, ...state.reels.filter((item) => item.id !== reel.id)],
+    currentIndex: 0,
+    status: 'ready',
+    lastError: null,
+  })),
+
+  addProfileReels: (viewer, reels) => set((state) => {
+    if (useProfileStore.getState().me !== viewer || state.loadedFor !== viewer) return state;
+    const known = new Set(state.reels.map((item) => item.id));
+    const fresh = reels.filter((item) => !known.has(item.id) && !state.hiddenIds.includes(item.id) && !state.pendingDeleteIds.includes(item.id));
+    return { reels: [...state.reels, ...decorate(fresh, state)] };
+  }),
+
   loadMore: async () => {
-    const { loadingMore, source, page, reels, likedIds, savedIds, comments } = get();
-    if (loadingMore || source !== 'd1') return;
+    const { loadingMore, source, page, loadedFor, status } = get();
+    if (loadingMore || source !== 'd1' || status !== 'ready') return;
     set({ loadingMore: true });
     try {
       const next = await fetchReelPage(page + 1, REELS_PAGE_SIZE);
       if (next?.length) {
-        const fresh = next.filter((reel) => !reels.some((item) => item.id === reel.id));
-        set({
-          reels: [...reels, ...decorate(fresh, { likedIds, savedIds, comments })],
-          page: page + 1,
+        set((state) => {
+          if (state.status !== 'ready' || state.loadedFor !== loadedFor || state.page !== page || useProfileStore.getState().me !== loadedFor) return state;
+          const fresh = next.filter((reel) => !state.hiddenIds.includes(reel.id) && !state.pendingDeleteIds.includes(reel.id) && !state.reels.some((item) => item.id === reel.id));
+          return { reels: [...state.reels, ...decorate(fresh, state)], page: page + 1 };
         });
       }
     } catch {
@@ -333,19 +391,45 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
       };
     }),
 
-  removeReel: (reelId) => {
-    const index = get().reels.findIndex((reel) => reel.id === reelId);
-    useProfileStore.setState((state) => ({
-      reels: state.reels.filter((reel) => reel.id !== reelId),
-    }));
+  removeReel: async (reelId) => {
+    const state = get();
+    const index = state.reels.findIndex((reel) => reel.id === reelId);
+    const reel = state.reels[index];
+    if (!reel || state.pendingDeleteIds.includes(reelId)) return false;
+    const viewer = useProfileStore.getState().me;
+    const localOnly = useProfileStore.getState().reels.some((item) => item.id === reelId);
+    useFeedStore.setState((feed) => ({ pendingDeleteIds: [...new Set([...feed.pendingDeleteIds, reelId])] }));
     set((state) => ({
       reels: state.reels.filter((reel) => reel.id !== reelId),
-      savedIds: state.savedIds.filter((id) => id !== reelId),
+      pendingDeleteIds: [...state.pendingDeleteIds, reelId],
       currentIndex: Math.max(0, Math.min(state.currentIndex, state.reels.length - 2)),
-      toast: { id: Date.now(), text: 'Reel deleted.' },
     }));
-    // The deleted reel is the one on screen, so step back one row.
-    if (index >= 0) set({ currentIndex: Math.max(0, index - (index === 0 ? 0 : 1)) });
+    let deleted = false;
+    try {
+      const result = await deleteReelRemote(reelId);
+      deleted = result === 'stored' || (result === 'unsupported' && localOnly);
+    } catch {
+      deleted = false;
+    }
+    if (deleted) {
+      useProfileStore.setState((profile) => ({ reels: profile.reels.filter((item) => item.id !== reelId) }));
+      removePostEverywhere(reelId);
+      set((current) => ({
+        pendingDeleteIds: current.pendingDeleteIds.filter((id) => id !== reelId),
+        hiddenIds: [...new Set([...current.hiddenIds, reelId])],
+        savedIds: current.savedIds.filter((id) => id !== reelId),
+      }));
+    } else {
+      set((current) => {
+        const reels = [...current.reels];
+        if (useProfileStore.getState().me === viewer && !reels.some((item) => item.id === reelId)) {
+          reels.splice(Math.min(index, reels.length), 0, reel);
+        }
+        return { reels, pendingDeleteIds: current.pendingDeleteIds.filter((id) => id !== reelId) };
+      });
+    }
+    useFeedStore.setState((feed) => ({ pendingDeleteIds: feed.pendingDeleteIds.filter((id) => id !== reelId) }));
+    return deleted;
   },
 
   showToast: (text, savedReelId) => set({ toast: { id: Date.now(), text, savedReelId } }),

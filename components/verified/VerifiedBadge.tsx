@@ -81,7 +81,7 @@ export function VerifiedBadge({
   }
 
   const tick = (
-    <Animated.View style={{ transform: [{ scale }], marginLeft: username ? 18 : 0 }}>
+    <Animated.View style={{ transform: [{ scale }] }}>
       <Pressable
         onPress={(event: GestureResponderEvent) => {
           event.stopPropagation?.();
