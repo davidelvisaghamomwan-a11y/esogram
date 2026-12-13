@@ -74,6 +74,7 @@ messages     (id TEXT PK, thread_id TEXT, sender_id TEXT, body TEXT, media_key T
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/home?limit=10&cursor=` | `{ posts: PostRow[], stories: StoryRow[], next_cursor }`; posts sorted `created_at DESC`, comments nested |
+| GET | `/api/saved?limit=100` | `{ posts: PostRow[] }`; authenticated user's saved posts, newest saved first |
 | POST | `/api/posts/:id/like` | body `{ liked: boolean }` |
 | POST | `/api/posts/:id/save` | body `{ saved: boolean }` |
 | POST | `/api/posts/:id/comments` | body `{ body }`, returns the created `CommentRow` |
