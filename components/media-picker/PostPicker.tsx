@@ -1,0 +1,291 @@
+/**
+ * PostPicker — the black "New post" gallery.
+ *
+ *   ┌──────────────────────────────────┐
+ *   │ [X]       New post      Select □ │
+ *   ├──────────────────────────────────┤
+ *   │ Recents ⌄                    (i) │
+ *   ├──────────────────────────────────┤
+ *   │ [camera] [photo ] [photo ]       │  3-column grid
+ *   │ [photo ] [photo ] [photo ]       │
+ *   └──────────────────────────────────┘
+ *
+ * A tap on a photo opens the Edit page with that photo. The Select box turns
+ * on the numbered multi-pick, and Next then carries every picked photo on.
+ * Story and Reel keep their own picker; this layout is Post only.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { useMemo } from 'react';
+import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { PickerAsset } from '@/lib/mediaPickerData';
+import { useLayout } from '@/lib/layout';
+
+const DARK = {
+  background: '#000000',
+  text: '#FFFFFF',
+  muted: '#8E8E8E',
+  border: '#262626',
+  surface: '#1C1C1C',
+  blue: '#0095F6',
+};
+
+type Item = { key: string; asset?: PickerAsset };
+
+/** 15 -> 0:15, 115 -> 1:55. The badge under a video tile. */
+function clock(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export function PostPicker({
+  mode = 'post',
+  assets,
+  selected,
+  multiSelect,
+  album,
+  error,
+  loadingMore,
+  onClose,
+  onSettings,
+  onAlbum,
+  onSelect,
+  onCamera,
+  onFiles,
+  onToggleSelect,
+  onNext,
+  onDismissError,
+  onEndReached,
+}: {
+  /** Post picks photos; Reel picks vertical videos. */
+  mode?: 'post' | 'reel';
+  assets: PickerAsset[];
+  selected: PickerAsset[];
+  multiSelect: boolean;
+  album: string;
+  error: string | null;
+  loadingMore: boolean;
+  onClose: () => void;
+  onSettings: () => void;
+  onAlbum: () => void;
+  onSelect: (asset: PickerAsset) => void;
+  onCamera: () => void;
+  onFiles: () => void;
+  onToggleSelect: () => void;
+  onNext: () => void;
+  onDismissError: () => void;
+  onEndReached: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const { mediaWidth } = useLayout();
+  const isReel = mode === 'reel';
+  const size = Math.floor((mediaWidth - 16 - 8) / 3);
+  const cellHeight = isReel ? Math.round(size * 1.25) : size;
+  const pickedIds = useMemo(() => selected.map((item) => item.id), [selected]);
+  const data = useMemo<Item[]>(
+    () => [{ key: '__camera__' }, ...assets.map((asset) => ({ key: asset.id, asset }))],
+    [assets]
+  );
+
+  return (
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      <View style={[styles.column, { width: mediaWidth }]}>
+        {/* X · New post · gear, or Next while several photos are picked. */}
+        <View style={styles.header}>
+          <Pressable onPress={onClose} style={styles.headerSide} accessibilityRole="button" accessibilityLabel="Close">
+            <Ionicons name="close" size={28} color={DARK.text} />
+          </Pressable>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {isReel ? 'New reel' : 'New post'}
+          </Text>
+          {multiSelect && selected.length ? (
+            <Pressable
+              onPress={onNext}
+              style={[styles.headerSide, styles.headerRight]}
+              accessibilityRole="button"
+              accessibilityLabel={`Next, ${selected.length} selected`}>
+              <Text style={styles.next}>Next</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={onToggleSelect}
+              style={[styles.headerSide, styles.headerRight, styles.selectHeader]}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: multiSelect }}
+              accessibilityLabel={isReel ? 'Select several videos' : 'Select several photos and videos'}>
+              <Text style={styles.selectText}>Select</Text>
+              <Ionicons
+                name={multiSelect ? 'checkbox' : 'square-outline'}
+                size={22}
+                color={multiSelect ? DARK.blue : DARK.text}
+              />
+            </Pressable>
+          )}
+        </View>
+
+        {/* Recents and the Select box. */}
+        <View style={styles.albumRow}>
+          <Pressable
+            onPress={onAlbum}
+            style={styles.albumButton}
+            accessibilityRole="button"
+            accessibilityLabel={`Album: ${album}. Change album`}>
+            <Text style={styles.albumText} numberOfLines={1}>
+              {album}
+            </Text>
+            <Ionicons name="chevron-down" size={16} color={DARK.text} />
+          </Pressable>
+          <Pressable
+            onPress={onSettings}
+            style={styles.infoButton}
+            accessibilityRole="button"
+            accessibilityLabel="Post settings">
+            <Ionicons name="information-circle-outline" size={24} color={DARK.muted} />
+          </Pressable>
+        </View>
+
+        {error ? (
+          <Pressable style={styles.errorBar} onPress={onDismissError} accessibilityRole="button" accessibilityLabel="Dismiss message">
+            <Text style={styles.errorText} numberOfLines={2}>
+              {error}
+            </Text>
+          </Pressable>
+        ) : null}
+
+        <FlatList
+          data={data}
+          keyExtractor={(item) => item.key}
+          numColumns={3}
+          columnWrapperStyle={styles.gridRow}
+          contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: insets.bottom + 24 }}
+          showsVerticalScrollIndicator={false}
+          onEndReached={onEndReached}
+          onEndReachedThreshold={0.6}
+          renderItem={({ item }) => {
+            if (!item.asset) {
+              return (
+                <Pressable
+                  onPress={onCamera}
+                  style={[styles.cell, styles.cameraCell, { width: size, height: cellHeight }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open camera">
+                  <Ionicons name="camera-outline" size={40} color={DARK.text} />
+                  <Text style={styles.cameraLabel}>Camera</Text>
+                </Pressable>
+              );
+            }
+            const asset = item.asset;
+            const order = pickedIds.indexOf(asset.id);
+            return (
+              <Pressable
+                onPress={() => onSelect(asset)}
+                style={[styles.cell, { width: size, height: cellHeight }]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: order >= 0 }}
+                accessibilityLabel={`${asset.type === 'video' ? 'Video' : 'Photo'}, ${asset.width} by ${asset.height}${
+                  order >= 0 ? `, selected number ${order + 1}` : ''
+                }`}>
+                <Image source={{ uri: asset.thumbnail ?? asset.uri }} style={styles.image} />
+                {asset.type === 'video' ? (
+                  <View style={styles.durationBadge}>
+                    <Ionicons name="play" size={10} color="#FFFFFF" />
+                    <Text style={styles.durationText}>{clock(asset.duration)}</Text>
+                  </View>
+                ) : null}
+                {order >= 0 ? (
+                  <View style={styles.orderBadge}>
+                    <Text style={styles.orderText}>{order + 1}</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Text style={styles.emptyText}>No photos in Recents.</Text>
+              <Pressable onPress={onFiles} style={styles.filesButton} accessibilityRole="button" accessibilityLabel="Choose photos or videos">
+                <Text style={styles.filesText}>Choose photos or videos</Text>
+              </Pressable>
+            </View>
+          }
+          ListFooterComponent={loadingMore ? <ActivityIndicator color={DARK.text} style={{ paddingVertical: 16 }} /> : null}
+        />
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: DARK.background, alignItems: 'center' },
+  column: { flex: 1 },
+  header: { flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 6 },
+  headerSide: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  headerRight: { alignItems: 'flex-end' },
+  headerTitle: { flex: 1, textAlign: 'center', color: DARK.text, fontSize: 20, fontWeight: '700' },
+  next: { color: DARK.blue, fontSize: 16, fontWeight: '700' },
+  albumRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 52,
+    marginHorizontal: 8,
+    marginBottom: 6,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: DARK.surface,
+  },
+  albumButton: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minHeight: 44 },
+  albumText: { color: DARK.text, fontSize: 20, fontWeight: '700' },
+  infoButton: { width: 40, height: 44, alignItems: 'flex-end', justifyContent: 'center' },
+  selectText: { color: DARK.text, fontSize: 15 },
+  errorBar: { marginHorizontal: 8, marginBottom: 6, padding: 10, borderRadius: 10, backgroundColor: 'rgba(255,48,64,0.9)' },
+  errorText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
+  gridRow: { gap: 4, marginBottom: 4 },
+  cell: { borderRadius: 8, overflow: 'hidden', backgroundColor: DARK.surface },
+  cameraCell: { alignItems: 'center', justifyContent: 'center', gap: 8 },
+  cameraLabel: { color: DARK.text, fontSize: 14, fontWeight: '600' },
+  selectHeader: { width: 84, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },
+  durationBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  durationText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  image: { width: '100%', height: '100%' },
+  videoBadge: {
+    position: 'absolute',
+    right: 6,
+    bottom: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orderBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: DARK.blue,
+    borderWidth: 1,
+    borderColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  orderText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  empty: { alignItems: 'center', gap: 12, paddingVertical: 40 },
+  emptyText: { color: DARK.muted, fontSize: 13 },
+  filesButton: { minHeight: 44, paddingHorizontal: 18, borderRadius: 12, backgroundColor: DARK.blue, alignItems: 'center', justifyContent: 'center' },
+  filesText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+});

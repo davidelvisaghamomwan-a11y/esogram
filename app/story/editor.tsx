@@ -18,8 +18,16 @@ import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { StoryMusicPicker, StorySoundtrack } from '@/components/story/StoryMusic';
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import {
   BackHandler,
   Dimensions,
@@ -43,6 +51,22 @@ import { StoryTextComposer, type TextDraft } from '@/components/story/StoryTextC
 import { StoryTagPicker } from '@/components/story/StoryTagPicker';
 import { StoryEffectCarousel } from '@/components/story/StoryEffectCarousel';
 import { GifSticker } from '@/components/giphy/GifSticker';
+import { PollSticker } from '@/components/PollSticker';
+import { QuestionSticker } from '@/components/QuestionSticker';
+import { takePollDraft } from '@/lib/pollDraft';
+import { takeQuestionDraft } from '@/lib/questionDraft';
+import {
+  takeCountdownDraft,
+  takeLinkDraft,
+  takeMusicDraft,
+  takeQuizDraft,
+  takeSliderDraft,
+} from '@/lib/stickerDrafts';
+import { QuizSticker } from '@/components/QuizSticker';
+import { EmojiSliderSticker } from '@/components/EmojiSliderSticker';
+import { MusicSticker } from '@/components/MusicSticker';
+import { CountdownSticker } from '@/components/CountdownSticker';
+import { LinkSticker } from '@/components/LinkSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { gifPreview, type GiphyGif } from '@/lib/giphy';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
@@ -65,14 +89,27 @@ import {
 } from '@/lib/storyData';
 import { useProfileStore } from '@/store/profileStore';
 import { useLocationStore } from '@/store/locationStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { go, goBack, goReplace } from '@/utils/navigation';
 
 const BRUSHES = ['#FFFFFF', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954'];
-// The sticker sheet the screenshot shows: place, person, tag, poll, music.
-const STICKER_SHEET_TYPES = ['location', 'mention', 'hashtag', 'poll', 'music'] as const;
+// The sticker sheet: Question and Poll first, then the five stickers with their
+// own screen, then Location, Mention and Hashtag.
+const STICKER_SHEET_TYPES = [
+  'question',
+  'poll',
+  'quiz',
+  'slider',
+  'music',
+  'countdown',
+  'link',
+  'location',
+  'mention',
+  'hashtag',
+] as const;
 
 type Tool = 'text' | 'draw' | 'sticker' | 'music' | 'filter' | 'effect' | null;
 type ConfigType = (typeof STICKER_TYPES)[number] | null;
@@ -103,7 +140,7 @@ const DEFAULTS: Record<string, StickerDefaults> = {
   hashtag: { a: 'travel', b: '', c: '', emoji: '#', correct: 0 },
   poll: { a: 'Coffee or tea?', b: 'Coffee', c: 'Tea', emoji: '📊', correct: 0 },
   quiz: { a: 'Where is this?', b: 'Kyoto', c: 'Lisbon', emoji: '❓', correct: 0 },
-  question: { a: 'Ask me anything', b: '', c: '', emoji: '💬', correct: 0 },
+  question: { a: 'Ask me anything', b: '', c: '', emoji: '❓', correct: 0 },
   slider: { a: '🔥', b: '', c: '', emoji: '🔥', correct: 0 },
   music: { a: 'Night Market', b: 'Kaito', c: '', emoji: '🎧', correct: 0 },
   countdown: { a: 'Sunrise hike', b: '', c: '', emoji: '⏳', correct: 0 },
@@ -142,6 +179,7 @@ export default function StoryEditorScreen() {
 
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
+  const closeFriends = useSettingsStore((state) => state.closeFriends);
   const settings = useStoryStore((state) => state.settings);
   const addStory = useStoryStore((state) => state.addStory);
   const addDraft = useStoryStore((state) => state.addDraft);
@@ -240,6 +278,9 @@ export default function StoryEditorScreen() {
       setPhotoScale(liveScale.current);
     }), [isVideo, tool]);
   const [music, setMusic] = useState<{ id: string; title: string; artist: string } | null>(initialMusic);
+  // The preview's mix: the video's own sound and the music attached to it.
+  const [videoVolume, setVideoVolume] = useState(1);
+  const [musicVolume, setMusicVolume] = useState(0.8);
   const [audience, setAudience] = useState<'everyone' | 'close_friends'>('everyone');
   const [busy, setBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
@@ -249,6 +290,11 @@ export default function StoryEditorScreen() {
   // Effects: the filter strip that slides along the bottom of the story.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  // Move a text layer or a sticker and this control appears, so the item can go
+  // without leaving the editor.
+  const [armed, setArmed] = useState<{ kind: 'text' | 'sticker'; id: string; name: string } | null>(null);
+  // Close Friends: the audience sheet, wired to the list in settingsStore.
+  const [closeSheet, setCloseSheet] = useState(false);
 
   const [textDraft, setTextDraft] = useState<TextDraft>({
     text: '', color: '#FFFFFF', font: 'system', size: 26, background: false, alignment: 'center', animated: false,
@@ -328,13 +374,246 @@ export default function StoryEditorScreen() {
     setEditingTextId(null);
   };
 
+  /** The delete control that a moved text layer or sticker shows. */
+  const deleteArmed = () => {
+    if (!armed) return;
+    if (armed.kind === 'text') {
+      setTexts((list) => list.filter((item) => item.id !== armed.id));
+      setSelectedTextId((current) => (current === armed.id ? null : current));
+    } else {
+      setStickers((list) => list.filter((item) => item.id !== armed.id));
+      setSelectedGifId((current) => (current === armed.id ? null : current));
+    }
+    setArmed(null);
+    flash(armed.kind === 'text' ? 'Text deleted' : 'Sticker deleted');
+  };
+
+  /**
+   * A poll is built on its own screen (Create Poll), not in this sheet. One
+   * poll per story: a second tap explains the limit instead of opening it.
+   */
+  const openPoll = () => {
+    if (stickers.some((sticker) => sticker.type === 'poll')) {
+      // Close the sheet first: the toast sits under the sheet's modal.
+      setTool(null);
+      setConfigType(null);
+      flash('You can add only 1 poll per Story');
+      return;
+    }
+    setTool(null);
+    setConfigType(null);
+    go(`/create/story/poll?uri=${encodeURIComponent(uri)}&kind=${kind}`);
+  };
+
+  /** Create Question has its own screen; one per story, as with the poll. */
+  const openQuestion = () => {
+    if (stickers.some((sticker) => sticker.type === 'question')) {
+      setTool(null);
+      setConfigType(null);
+      flash('You can add only 1 question per Story');
+      return;
+    }
+    setTool(null);
+    setConfigType(null);
+    go(`/create/story/question?uri=${encodeURIComponent(uri)}&kind=${kind}`);
+  };
+
+  /**
+   * Each of these five stickers has a create screen and a one-per-story rule,
+   * the same shape as the poll. `key` is the sticker type on the canvas.
+   */
+  const openStickerScreen = (
+    key: 'quiz' | 'slider' | 'music' | 'countdown' | 'link',
+    path: string,
+    name: string
+  ) => {
+    if (stickers.some((sticker) => sticker.type === key)) {
+      setTool(null);
+      setConfigType(null);
+      flash(`You can add only 1 ${name} per Story`);
+      return;
+    }
+    setTool(null);
+    setConfigType(null);
+    go(`/create/story/${path}?uri=${encodeURIComponent(uri)}&kind=${kind}`);
+  };
+
+  const openQuiz = () => openStickerScreen('quiz', 'quiz', 'Quiz');
+  const openSlider = () => openStickerScreen('slider', 'slider', 'Emoji Slider');
+  const openMusicSticker = () => openStickerScreen('music', 'music', 'Music');
+  const openCountdown = () => openStickerScreen('countdown', 'countdown', 'Countdown');
+  const openLink = () => openStickerScreen('link', 'link', 'Link');
+
+  // The five create screens hand their sticker back through the draft slots.
+  useFocusEffect(
+    useCallback(() => {
+      const quiz = takeQuizDraft(uri);
+      const slider = takeSliderDraft(uri);
+      const musicSticker = takeMusicDraft(uri);
+      const countdown = takeCountdownDraft(uri);
+      const link = takeLinkDraft(uri);
+      if (!quiz && !slider && !musicSticker && !countdown && !link) return;
+
+      setStickers((list) => {
+        let next = list;
+        const place = (type: StorySticker['type'], y: number) => {
+          const existing = next.find((sticker) => sticker.type === type);
+          return { x: existing?.x ?? 0.5, y: existing?.y ?? y };
+        };
+        const upsert = (sticker: StorySticker) => {
+          const existing = next.find((item) => item.type === sticker.type);
+          next = existing
+            ? next.map((item) => (item.id === existing.id ? sticker : item))
+            : [...next, sticker];
+        };
+
+        if (quiz) {
+          upsert({
+            id: quiz.quizId,
+            type: 'quiz',
+            ...place('quiz', 0.5),
+            question: quiz.question,
+            options: quiz.options,
+            correctIndex: quiz.correctIndex,
+          });
+        }
+        if (slider) {
+          upsert({
+            id: slider.sliderId,
+            type: 'slider',
+            ...place('slider', 0.62),
+            emoji: slider.emoji,
+            question: slider.question,
+            value: 50,
+          });
+        }
+        if (musicSticker) {
+          upsert({
+            id: musicSticker.musicId,
+            type: 'music',
+            ...place('music', 0.4),
+            audioId: musicSticker.songId,
+            title: musicSticker.title,
+            artist: musicSticker.artist,
+            cover: musicSticker.cover,
+            audioUrl: musicSticker.audioUrl,
+            lyrics: musicSticker.lyrics,
+            startTime: musicSticker.startTime,
+            duration: musicSticker.duration,
+            style: musicSticker.style,
+          });
+        }
+        if (countdown) {
+          upsert({
+            id: countdown.countdownId,
+            type: 'countdown',
+            ...place('countdown', 0.55),
+            title: countdown.title,
+            endsAt: countdown.targetDate,
+            color: countdown.color,
+          });
+        }
+        if (link) {
+          upsert({
+            id: link.linkId,
+            type: 'link',
+            ...place('link', 0.7),
+            url: link.url,
+            label: link.text,
+            linkId: link.linkId,
+          });
+        }
+        return next;
+      });
+      flash('Sticker added. Drag it to move, pinch to resize.');
+    }, [uri])
+  );
+
+  // Create Question puts its result in the draft slot; take it on the way back.
+  useFocusEffect(
+    useCallback(() => {
+      const draft = takeQuestionDraft(uri);
+      if (!draft) return;
+      setStickers((list) => {
+        const existing = list.find((sticker) => sticker.type === 'question');
+        const next: StorySticker = {
+          id: draft.questionId,
+          type: 'question',
+          x: existing?.x ?? 0.5,
+          y: existing?.y ?? 0.55,
+          scale: existing?.type === 'question' ? existing.scale : 1,
+          question: draft.questionText,
+          color: draft.stickerColor,
+        };
+        return existing
+          ? list.map((sticker) => (sticker.id === existing.id ? next : sticker))
+          : [...list, next];
+      });
+      flash('Question added. Drag it to move, pinch to resize.');
+    }, [uri])
+  );
+
+  // Create Poll puts its result in the draft slot; take it on the way back.
+  useFocusEffect(
+    useCallback(() => {
+      const draft = takePollDraft(uri);
+      if (!draft) return;
+      setStickers((list) => {
+        const existing = list.find((sticker) => sticker.type === 'poll');
+        const next: StorySticker = {
+          id: draft.pollId,
+          type: 'poll',
+          x: existing?.x ?? 0.5,
+          y: existing?.y ?? 0.65,
+          scale: existing?.type === 'poll' ? existing.scale : 1,
+          question: draft.question,
+          options: [
+            { id: 'yes', label: draft.option1, votes: 0 },
+            { id: 'no', label: draft.option2, votes: 0 },
+          ],
+        };
+        return existing
+          ? list.map((sticker) => (sticker.id === existing.id ? next : sticker))
+          : [...list, next];
+      });
+      flash('Poll added. Drag it to move, pinch to resize.');
+    }, [uri])
+  );
+
   const openSticker = (type: ConfigType) => {
+    if (type === 'question') {
+      openQuestion();
+      return;
+    }
+    if (type === 'poll') {
+      openPoll();
+      return;
+    }
+    if (type === 'quiz') {
+      openQuiz();
+      return;
+    }
+    if (type === 'slider') {
+      openSlider();
+      return;
+    }
+    if (type === 'music') {
+      openMusicSticker();
+      return;
+    }
+    if (type === 'countdown') {
+      openCountdown();
+      return;
+    }
+    if (type === 'link') {
+      openLink();
+      return;
+    }
     // A GIF is not an emoji tile: the picker brings a real GIPHY loop.
     if (type === 'gif') {
       setGifSheet(true);
       return;
     }
-    if (type === 'music') { setTool('music'); return; }
     setConfigType(type);
     if (type) setConfig(DEFAULTS[type]);
   };
@@ -538,6 +817,9 @@ export default function StoryEditorScreen() {
       effect: STORY_EFFECTS[effectIndex],
       music: music ?? undefined,
       photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
+      // The viewer plays the story at the mix set here.
+      videoVolume,
+      musicVolume,
     });
     if (result.status === 'failed') {
       setBusy(false);
@@ -583,6 +865,8 @@ export default function StoryEditorScreen() {
       filterIntensity,
       music: music ?? undefined,
       photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
+      videoVolume,
+      musicVolume,
     });
     setBusy(false);
     if (result.status === 'failed') {
@@ -643,7 +927,13 @@ export default function StoryEditorScreen() {
       {uri ? (
         <GestureDetector gesture={photoPinch}>
           <View style={[StyleSheet.absoluteFill, filterStyle(filterParams)]} collapsable={false}>
-            <StoryMedia story={{ ...previewStory, photoScale }} paused={tool !== null} />
+            <StoryMedia
+              story={{ ...previewStory, photoScale }}
+              paused={tool === 'text' || tool === 'draw'}
+              volume={videoVolume}
+              muted={videoVolume <= 0}
+              loop
+            />
           </View>
         </GestureDetector>
       ) : (
@@ -677,6 +967,7 @@ export default function StoryEditorScreen() {
           height={height}
           selected={selectedTextId === layer.id}
           onSelect={() => setSelectedTextId(layer.id)}
+          onArm={() => setArmed({ kind: 'text', id: layer.id, name: 'text' })}
           onEdit={() => openText(layer)}
           onChange={(patch) =>
             setTexts((list) => list.map((item) => (item.id === layer.id ? { ...item, ...patch } : item)))
@@ -686,7 +977,170 @@ export default function StoryEditorScreen() {
 
       {/* Sticker previews: drag to place. They become live in the viewer. */}
       {stickers.map((sticker) =>
-        sticker.type === 'gif' && sticker.url ? (
+        sticker.type === 'question' ? (
+          <DraggableQuestionSticker
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            onMove={(x, y) =>
+              setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))
+            }
+            onScale={(scale) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id && item.type === 'question' ? { ...item, scale } : item))
+              )
+            }
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: 'Question sticker' })}
+            onEdit={() =>
+              go(
+                `/create/story/question?uri=${encodeURIComponent(uri)}` +
+                  `&questionId=${encodeURIComponent(sticker.id)}` +
+                  `&questionText=${encodeURIComponent(sticker.question)}` +
+                  `&stickerColor=${encodeURIComponent(sticker.color ?? 'gradient')}`
+              )
+            }
+          />
+        ) : sticker.type === 'poll' ? (
+          <DraggablePollSticker
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            onMove={(x, y) =>
+              setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))
+            }
+            onScale={(scale) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id && item.type === 'poll' ? { ...item, scale } : item))
+              )
+            }
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: 'Poll sticker' })}
+            onEdit={() =>
+              go(
+                `/create/story/poll?uri=${encodeURIComponent(uri)}&pollId=${encodeURIComponent(sticker.id)}` +
+                  `&question=${encodeURIComponent(sticker.question)}` +
+                  `&option1=${encodeURIComponent(sticker.options[0]?.label ?? 'Yes')}` +
+                  `&option2=${encodeURIComponent(sticker.options[1]?.label ?? 'No')}`
+              )
+            }
+          />
+        ) : sticker.type === 'quiz' ? (
+          <DraggableStickerCard
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            label={`Quiz sticker: ${sticker.question}`}
+            onMove={(x, y) => setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))}
+            onScale={(scale) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id && item.type === 'quiz' ? { ...item, scale } : item))
+              )
+            }
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: 'Quiz sticker' })}
+            onEdit={() => openQuiz()}
+          >
+            <QuizSticker
+              question={sticker.question}
+              options={sticker.options.map((option) => option.label)}
+              correctIndex={
+                sticker.correctIndex ??
+                Math.max(0, sticker.options.findIndex((option) => option.id === sticker.answerId))
+              }
+              preview
+            />
+          </DraggableStickerCard>
+        ) : sticker.type === 'slider' ? (
+          <DraggableStickerCard
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            label={`Emoji slider: ${sticker.question ?? 'How do you like this'}`}
+            onMove={(x, y) => setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))}
+            onScale={(scale) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id && item.type === 'slider' ? { ...item, scale } : item))
+              )
+            }
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: 'Emoji Slider sticker' })}
+            onEdit={() => openSlider()}
+          >
+            <EmojiSliderSticker
+              question={sticker.question ?? 'How do you like this'}
+              emoji={sticker.emoji}
+              preview
+            />
+          </DraggableStickerCard>
+        ) : sticker.type === 'music' ? (
+          <DraggableStickerCard
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            label={`Music sticker: ${sticker.title}`}
+            onMove={(x, y) => setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))}
+            onScale={(scale) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id && item.type === 'music' ? { ...item, scale } : item))
+              )
+            }
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: 'Music sticker' })}
+            onEdit={() => openMusicSticker()}
+          >
+            <MusicSticker
+              title={sticker.title}
+              artist={sticker.artist}
+              cover={sticker.cover}
+              lyrics={sticker.lyrics}
+              startTime={sticker.startTime}
+              duration={sticker.duration}
+              preview
+            />
+          </DraggableStickerCard>
+        ) : sticker.type === 'countdown' ? (
+          <DraggableStickerCard
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            label={`Countdown sticker: ${sticker.title}`}
+            onMove={(x, y) => setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))}
+            onScale={(scale) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id && item.type === 'countdown' ? { ...item, scale } : item))
+              )
+            }
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: 'Countdown sticker' })}
+            onEdit={() => openCountdown()}
+          >
+            <CountdownSticker
+              title={sticker.title}
+              targetDate={sticker.endsAt}
+              color={sticker.color}
+              preview
+            />
+          </DraggableStickerCard>
+        ) : sticker.type === 'link' ? (
+          <DraggableStickerCard
+            key={sticker.id}
+            sticker={sticker}
+            width={width}
+            height={height}
+            label={`Link sticker: ${sticker.label}`}
+            onMove={(x, y) => setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))}
+            onScale={(scale) =>
+              setStickers((list) =>
+                list.map((item) => (item.id === sticker.id && item.type === 'link' ? { ...item, scale } : item))
+              )
+            }
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: 'Link sticker' })}
+            onEdit={() => openLink()}
+          >
+            <LinkSticker text={sticker.label} url={sticker.url} preview compact />
+          </DraggableStickerCard>
+        ) : sticker.type === 'gif' && sticker.url ? (
           <GifSticker
             key={sticker.id}
             gif={{
@@ -728,6 +1182,7 @@ export default function StoryEditorScreen() {
             sticker={sticker}
             width={width}
             height={height}
+            onArm={() => setArmed({ kind: 'sticker', id: sticker.id, name: `${sticker.type} sticker` })}
             onMove={(x, y) =>
               setStickers((list) => list.map((item) => (item.id === sticker.id ? { ...item, x, y } : item)))
             }
@@ -830,6 +1285,21 @@ export default function StoryEditorScreen() {
         </Pressable>
       ) : null}
 
+      {/* Delete: after a text layer or a sticker is moved, this chip sits under
+          the top bar. Tap it to remove the item. */}
+      {armed && tool !== 'text' && !filtersOpen ? (
+        <View style={styles.deleteBar} pointerEvents="box-none">
+          <Pressable
+            onPress={deleteArmed}
+            style={styles.deleteChip}
+            accessibilityRole="button"
+            accessibilityLabel={`Delete the ${armed.name}`}>
+            <Ionicons name="trash-outline" size={15} color="#FFFFFF" />
+            <Text style={styles.deleteChipText} numberOfLines={1}>Delete {armed.name}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {/* Effects: the filters as a strip along the bottom, over the story. */}
       {filtersOpen ? (
         <View style={styles.filtersBar}>
@@ -850,9 +1320,21 @@ export default function StoryEditorScreen() {
 
       {/* Bottom bar: Your story, Close Friends, and the white Send circle. */}
       {!filtersOpen && tool !== 'text' ? <View style={[styles.bottom, { paddingBottom: 16 }]}>
+        {audience === 'close_friends' ? (
+          <View style={styles.closeBanner}>
+            <Ionicons name="star" size={16} color="#FFFFFF" />
+            <View style={styles.closeBannerText}>
+              <Text style={styles.closeBannerTitle}>{"You're sharing this story with Close Friends only"}</Text>
+              <Text style={styles.closeBannerNote}>Stories disappear after 24 hours</Text>
+            </View>
+          </View>
+        ) : null}
         <View style={styles.bottomRow}>
           <Pressable
-            onPress={() => publish('story', 'everyone')}
+            onPress={() => {
+              setAudience('everyone');
+              publish('story', 'everyone');
+            }}
             style={styles.storyPill}
             accessibilityRole="button"
             accessibilityLabel="Post to your story">
@@ -864,13 +1346,23 @@ export default function StoryEditorScreen() {
           </Pressable>
 
           <Pressable
-            onPress={() => publish('story', 'close_friends')}
-            style={styles.storyPill}
+            onPress={() => {
+              // Before an audience is picked, the pill opens the Close Friends
+              // sheet: the real list, with a link to edit it. Once the green
+              // banner is up, the pill reads "Share" and posts to that list.
+              if (audience !== 'close_friends') {
+                setCloseSheet(true);
+                return;
+              }
+              publish('story', 'close_friends');
+            }}
+            style={[styles.storyPill, audience === 'close_friends' ? styles.storyPillClose : null]}
             accessibilityRole="button"
+            accessibilityState={{ selected: audience === 'close_friends' }}
             accessibilityLabel="Post to Close Friends only">
             <Ionicons name="star" size={16} color="#1DB954" />
-            <Text style={styles.pillText} numberOfLines={1}>
-              Close Friends
+            <Text style={[styles.pillText, audience === 'close_friends' ? styles.pillTextClose : null]} numberOfLines={1}>
+              {audience === 'close_friends' ? 'Share' : 'Close Friends'}
             </Text>
           </Pressable>
 
@@ -889,7 +1381,13 @@ export default function StoryEditorScreen() {
         onTag={(type) => { addText(); setTagPicker(type); }} showLocation={showLocationSticker}
         visibleHeight={Platform.OS === 'android' ? Math.min(height, Math.max(1, window.height - insets.top)) : undefined} /> : null}
       </View>
-      {music ? <StorySoundtrack trackId={music.id} playing={tool === null && !busy && !moreOpen && !sendOpen} /> : null}
+      {music ? (
+        <StorySoundtrack
+          trackId={music.id}
+          playing={tool === null && !busy && !moreOpen && !sendOpen}
+          volume={musicVolume}
+        />
+      ) : null}
       {tagPicker ? <StoryTagPicker type={tagPicker} onClose={() => setTagPicker(null)} onPick={(result) => {
         setStickers((list) => [...list, tagPicker === 'mention'
           ? { id: newId('mention'), type: 'mention', x: 0.5, y: 0.6, username: result.id }
@@ -965,6 +1463,29 @@ export default function StoryEditorScreen() {
           ) : null}
 
           {tool === 'music' ? (
+            <View style={styles.volumeBlock}>
+              <Text style={styles.volumeTitle}>Volume</Text>
+              {isVideo ? (
+                <IntensitySlider
+                  label="Video volume"
+                  value={videoVolume}
+                  onChange={setVideoVolume}
+                  surface="story"
+                />
+              ) : null}
+              <IntensitySlider
+                label="Music volume"
+                value={musicVolume}
+                onChange={setMusicVolume}
+                surface="story"
+              />
+              <Text style={styles.volumeHint}>
+                {isVideo ? 'Drag to lower the video sound and raise the music.' : 'Drag to set the music level.'}
+              </Text>
+            </View>
+          ) : null}
+
+          {tool === 'music' ? (
             <StoryMusicPicker selected={music?.id} onSelect={(track) => {
               setMusic(track);
               setTool(null);
@@ -1034,6 +1555,59 @@ export default function StoryEditorScreen() {
               </Pressable>
             ))}
           <Pressable onPress={() => setSendOpen(false)} style={styles.cancel}>
+            <Text style={styles.cancelText}>Cancel</Text>
+          </Pressable>
+        </View>
+      </Modal>
+
+      {/* Close Friends: the list from settings, the banner, and the share. */}
+      <Modal visible={closeSheet} transparent animationType="slide" onRequestClose={() => setCloseSheet(false)}>
+        <Pressable style={styles.sheetBackdrop} onPress={() => setCloseSheet(false)} />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={styles.handle} />
+          <View style={styles.closeSheetHead}>
+            <Ionicons name="star" size={18} color="#1DB954" />
+            <Text style={styles.sheetTitle}>Close Friends</Text>
+          </View>
+          <Text style={styles.closeSheetNote}>
+            {closeFriends.length === 0
+              ? 'Your Close Friends list is empty. Add people, then only they see this story. It stays out of your public tray and disappears after 24 hours.'
+              : `${closeFriends.length} ${closeFriends.length === 1 ? 'person sees' : 'people see'} this story. It stays out of your public tray and disappears after 24 hours.`}
+          </Text>
+          {closeFriends.length > 0 ? (
+            <ScrollView style={styles.closeSheetList} keyboardShouldPersistTaps="handled">
+              {closeFriends.map((handle) => (
+                <View key={handle} style={styles.personRow}>
+                  <Avatar source={users[handle]?.avatar} name={handle} size={36} />
+                  <Text style={styles.personName}>@{handle}</Text>
+                  <Ionicons name="star" size={14} color="#1DB954" />
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
+          <Pressable
+            onPress={() => {
+              setCloseSheet(false);
+              go('/settings/close-friends');
+            }}
+            style={styles.outline}
+            accessibilityRole="button"
+            accessibilityLabel="Edit your Close Friends list">
+            <Text style={styles.outlineText}>Edit Close Friends</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setCloseSheet(false);
+              setAudience('close_friends');
+              flash("You're sharing this story with Close Friends only");
+            }}
+            style={styles.closeShareButton}
+            accessibilityRole="button"
+            accessibilityLabel="Share with Close Friends only">
+            <Ionicons name="star" size={16} color="#FFFFFF" />
+            <Text style={styles.closeShareText}>Share with Close Friends only</Text>
+          </Pressable>
+          <Pressable onPress={() => setCloseSheet(false)} style={styles.cancel}>
             <Text style={styles.cancelText}>Cancel</Text>
           </Pressable>
         </View>
@@ -1138,6 +1712,7 @@ function DraggableText({
   height,
   selected,
   onSelect,
+  onArm,
   onEdit,
   onChange,
 }: {
@@ -1146,11 +1721,12 @@ function DraggableText({
   height: number;
   selected: boolean;
   onSelect: () => void;
+  onArm: () => void;
   onEdit: () => void;
   onChange: (patch: Partial<StoryTextLayer>) => void;
 }) {
-  const current = useRef({ layer, width, height, onSelect, onEdit, onChange });
-  current.current = { layer, width, height, onSelect, onEdit, onChange };
+  const current = useRef({ layer, width, height, onSelect, onArm, onEdit, onChange });
+  current.current = { layer, width, height, onSelect, onArm, onEdit, onChange };
   const origin = useRef({ x: layer.x, y: layer.y, size: layer.size });
   const touchStart = useRef({ x: 0, y: 0 });
   const gesture = useMemo(() => Gesture.Race(
@@ -1162,7 +1738,10 @@ function DraggableText({
         origin.current = current.current.layer;
         touchStart.current = { x: absoluteX, y: absoluteY };
       })
-      .onStart(() => current.current.onSelect())
+      .onStart(() => {
+        current.current.onSelect();
+        current.current.onArm();
+      })
       .onUpdate(({ absoluteX, absoluteY }) => {
         const { width, height, onChange } = current.current;
         onChange({
@@ -1191,20 +1770,357 @@ function DraggableText({
   );
 }
 
+/*
+ * The question card on the editor canvas: drag, pinch to resize, tap to edit.
+ * It shares the gesture code of the poll card.
+ */
+function DraggableQuestionSticker({
+  sticker,
+  width,
+  height,
+  onMove,
+  onScale,
+  onEdit,
+  onArm,
+}: {
+  sticker: Extract<StorySticker, { type: 'question' }>;
+  width: number;
+  height: number;
+  onMove: (x: number, y: number) => void;
+  onScale: (scale: number) => void;
+  onEdit: () => void;
+  onArm?: () => void;
+}) {
+  const [position, setPosition] = useState({ x: sticker.x, y: sticker.y });
+  const [scale, setScale] = useState(sticker.scale ?? 1);
+  const live = useRef({ x: sticker.x, y: sticker.y, scale: sticker.scale ?? 1 });
+  const origin = useRef({ x: sticker.x, y: sticker.y });
+  const pinch = useRef<{ distance: number; scale: number } | null>(null);
+  const moved = useRef(false);
+  const startedAt = useRef(0);
+  const callbacks = useRef({ onMove, onScale, onEdit, onArm, width, height });
+  callbacks.current = { onMove, onScale, onEdit, onArm, width, height };
+
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (event) => {
+          origin.current = { x: live.current.x, y: live.current.y };
+          moved.current = false;
+          startedAt.current = Date.now();
+          const touches = event.nativeEvent.touches;
+          pinch.current = touches.length >= 2
+            ? { distance: touchDistance(touches), scale: live.current.scale }
+            : null;
+        },
+        onPanResponderMove: (event, gesture) => {
+          const touches = event.nativeEvent.touches;
+          if (touches.length >= 2) {
+            const distance = touchDistance(touches);
+            if (!pinch.current) pinch.current = { distance, scale: live.current.scale };
+            const next = clamp(pinch.current.scale * (distance / Math.max(1, pinch.current.distance)), 0.6, 2);
+            live.current.scale = next;
+            setScale(next);
+            moved.current = true;
+            return;
+          }
+          pinch.current = null;
+          if (Math.abs(gesture.dx) + Math.abs(gesture.dy) > 3) {
+            moved.current = true;
+            callbacks.current.onArm?.();
+          }
+          const x = clamp(origin.current.x + gesture.dx / Math.max(1, callbacks.current.width), 0.15, 0.85);
+          const y = clamp(origin.current.y + gesture.dy / Math.max(1, callbacks.current.height), 0.12, 0.88);
+          live.current.x = x;
+          live.current.y = y;
+          setPosition({ x, y });
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          const tapped =
+            !moved.current &&
+            Date.now() - startedAt.current < 400 &&
+            Math.abs(gesture.dx) < 6 &&
+            Math.abs(gesture.dy) < 6;
+          callbacks.current.onMove(live.current.x, live.current.y);
+          callbacks.current.onScale(live.current.scale);
+          pinch.current = null;
+          if (tapped) callbacks.current.onEdit();
+        },
+      }),
+    []
+  );
+
+  return (
+    <View
+      style={[
+        styles.pollAnchor,
+        {
+          left: `${position.x * 100}%` as `${number}%`,
+          top: `${position.y * 100}%` as `${number}%`,
+          transform: [{ translateX: '-50%' }, { translateY: '-50%' }, { scale }],
+        },
+      ]}
+      {...pan.panHandlers}
+      accessibilityLabel={`Question sticker: ${sticker.question}`}
+    >
+      <QuestionSticker
+        title="Ask me anything"
+        question={sticker.question}
+        color={sticker.color}
+        preview
+      />
+      <View style={styles.pollEdit} pointerEvents="none">
+        <Ionicons name="create-outline" size={12} color="#000000" />
+        <Text style={styles.pollEditText}>Tap to edit</Text>
+      </View>
+    </View>
+  );
+}
+
+/*
+ * The quiz, emoji slider, music, countdown and link cards share this wrapper:
+ * drag with one finger, pinch with two to resize, tap to open its screen again.
+ */
+function DraggableStickerCard({
+  sticker,
+  width,
+  height,
+  label,
+  onMove,
+  onScale,
+  onEdit,
+  onArm,
+  children,
+}: {
+  sticker: Extract<StorySticker, { type: 'quiz' | 'slider' | 'music' | 'countdown' | 'link' }>;
+  width: number;
+  height: number;
+  label: string;
+  onMove: (x: number, y: number) => void;
+  onScale: (scale: number) => void;
+  onEdit: () => void;
+  onArm?: () => void;
+  children: ReactNode;
+}) {
+  const [position, setPosition] = useState({ x: sticker.x, y: sticker.y });
+  const [scale, setScale] = useState(sticker.scale ?? 1);
+  const live = useRef({ x: sticker.x, y: sticker.y, scale: sticker.scale ?? 1 });
+  const origin = useRef({ x: sticker.x, y: sticker.y });
+  const pinch = useRef<{ distance: number; scale: number } | null>(null);
+  const moved = useRef(false);
+  const startedAt = useRef(0);
+  const callbacks = useRef({ onMove, onScale, onEdit, onArm, width, height });
+  callbacks.current = { onMove, onScale, onEdit, onArm, width, height };
+
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (event) => {
+          origin.current = { x: live.current.x, y: live.current.y };
+          moved.current = false;
+          startedAt.current = Date.now();
+          const touches = event.nativeEvent.touches;
+          pinch.current = touches.length >= 2
+            ? { distance: touchDistance(touches), scale: live.current.scale }
+            : null;
+        },
+        onPanResponderMove: (event, gesture) => {
+          const touches = event.nativeEvent.touches;
+          if (touches.length >= 2) {
+            const distance = touchDistance(touches);
+            if (!pinch.current) pinch.current = { distance, scale: live.current.scale };
+            const next = clamp(pinch.current.scale * (distance / Math.max(1, pinch.current.distance)), 0.6, 2);
+            live.current.scale = next;
+            setScale(next);
+            moved.current = true;
+            return;
+          }
+          pinch.current = null;
+          if (Math.abs(gesture.dx) + Math.abs(gesture.dy) > 3) {
+            moved.current = true;
+            callbacks.current.onArm?.();
+          }
+          const x = clamp(origin.current.x + gesture.dx / Math.max(1, callbacks.current.width), 0.15, 0.85);
+          const y = clamp(origin.current.y + gesture.dy / Math.max(1, callbacks.current.height), 0.12, 0.88);
+          live.current.x = x;
+          live.current.y = y;
+          setPosition({ x, y });
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          const tapped =
+            !moved.current &&
+            Date.now() - startedAt.current < 400 &&
+            Math.abs(gesture.dx) < 6 &&
+            Math.abs(gesture.dy) < 6;
+          callbacks.current.onMove(live.current.x, live.current.y);
+          callbacks.current.onScale(live.current.scale);
+          pinch.current = null;
+          if (tapped) callbacks.current.onEdit();
+        },
+      }),
+    []
+  );
+
+  return (
+    <View
+      style={[
+        styles.pollAnchor,
+        {
+          left: `${position.x * 100}%` as `${number}%`,
+          top: `${position.y * 100}%` as `${number}%`,
+          transform: [{ translateX: '-50%' }, { translateY: '-50%' }, { scale }],
+        },
+      ]}
+      {...pan.panHandlers}
+      accessibilityLabel={label}
+    >
+      {children}
+      <View style={styles.pollEdit} pointerEvents="none">
+        <Ionicons name="create-outline" size={12} color="#000000" />
+        <Text style={styles.pollEditText}>Tap to edit</Text>
+      </View>
+    </View>
+  );
+}
+
+/*
+ * The poll card on the editor canvas: drag with one finger, pinch with two to
+ * resize, tap to open Create Poll again.
+ */
+function DraggablePollSticker({
+  sticker,
+  width,
+  height,
+  onMove,
+  onScale,
+  onEdit,
+  onArm,
+}: {
+  sticker: Extract<StorySticker, { type: 'poll' }>;
+  width: number;
+  height: number;
+  onMove: (x: number, y: number) => void;
+  onScale: (scale: number) => void;
+  onEdit: () => void;
+  onArm?: () => void;
+}) {
+  const [position, setPosition] = useState({ x: sticker.x, y: sticker.y });
+  const [scale, setScale] = useState(sticker.scale ?? 1);
+  const live = useRef({ x: sticker.x, y: sticker.y, scale: sticker.scale ?? 1 });
+  const origin = useRef({ x: sticker.x, y: sticker.y });
+  const pinch = useRef<{ distance: number; scale: number } | null>(null);
+  const moved = useRef(false);
+  const startedAt = useRef(0);
+  const callbacks = useRef({ onMove, onScale, onEdit, onArm, width, height });
+  callbacks.current = { onMove, onScale, onEdit, onArm, width, height };
+
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: (event) => {
+          origin.current = { x: live.current.x, y: live.current.y };
+          moved.current = false;
+          startedAt.current = Date.now();
+          const touches = event.nativeEvent.touches;
+          pinch.current = touches.length >= 2
+            ? { distance: touchDistance(touches), scale: live.current.scale }
+            : null;
+        },
+        onPanResponderMove: (event, gesture) => {
+          const touches = event.nativeEvent.touches;
+          // Two fingers: the distance between them sets the size.
+          if (touches.length >= 2) {
+            const distance = touchDistance(touches);
+            if (!pinch.current) pinch.current = { distance, scale: live.current.scale };
+            const next = clamp(pinch.current.scale * (distance / Math.max(1, pinch.current.distance)), 0.6, 2);
+            live.current.scale = next;
+            setScale(next);
+            moved.current = true;
+            return;
+          }
+          pinch.current = null;
+          if (Math.abs(gesture.dx) + Math.abs(gesture.dy) > 3) {
+            moved.current = true;
+            callbacks.current.onArm?.();
+          }
+          const x = clamp(origin.current.x + gesture.dx / Math.max(1, callbacks.current.width), 0.15, 0.85);
+          const y = clamp(origin.current.y + gesture.dy / Math.max(1, callbacks.current.height), 0.12, 0.88);
+          live.current.x = x;
+          live.current.y = y;
+          setPosition({ x, y });
+        },
+        onPanResponderRelease: (_event, gesture) => {
+          const tapped =
+            !moved.current &&
+            Date.now() - startedAt.current < 400 &&
+            Math.abs(gesture.dx) < 6 &&
+            Math.abs(gesture.dy) < 6;
+          callbacks.current.onMove(live.current.x, live.current.y);
+          callbacks.current.onScale(live.current.scale);
+          pinch.current = null;
+          if (tapped) callbacks.current.onEdit();
+        },
+      }),
+    []
+  );
+
+  return (
+    <View
+      style={[
+        styles.pollAnchor,
+        {
+          left: `${position.x * 100}%` as `${number}%`,
+          top: `${position.y * 100}%` as `${number}%`,
+          transform: [{ translateX: '-50%' }, { translateY: '-50%' }, { scale }],
+        },
+      ]}
+      {...pan.panHandlers}
+      accessibilityLabel={`Poll sticker: ${sticker.question}`}
+    >
+      <PollSticker
+        question={sticker.question}
+        option1={sticker.options[0]?.label ?? 'Yes'}
+        option2={sticker.options[1]?.label ?? 'No'}
+        preview
+      />
+      <View style={styles.pollEdit} pointerEvents="none">
+        <Ionicons name="create-outline" size={12} color="#000000" />
+        <Text style={styles.pollEditText}>Tap to edit</Text>
+      </View>
+    </View>
+  );
+}
+
+/** Distance between the first two fingers, for the pinch. */
+function touchDistance(touches: { pageX: number; pageY: number }[]): number {
+  if (touches.length < 2) return 0;
+  return Math.hypot(touches[0].pageX - touches[1].pageX, touches[0].pageY - touches[1].pageY);
+}
+
 /* A sticker placeholder in the editor; the viewer owns the live version. */
 function DraggableSticker({
   sticker,
   width,
   height,
   onMove,
+  onArm,
 }: {
   sticker: StorySticker;
   width: number;
   height: number;
   onMove: (x: number, y: number) => void;
+  onArm?: () => void;
 }) {
   const [position, setPosition] = useState({ x: sticker.x, y: sticker.y });
   const origin = useRef({ x: sticker.x, y: sticker.y });
+  const arm = useRef(onArm);
+  arm.current = onArm;
   const pan = useMemo(
     () =>
       PanResponder.create({
@@ -1214,6 +2130,7 @@ function DraggableSticker({
           origin.current = position;
         },
         onPanResponderMove: (_event, gesture) => {
+          if (Math.abs(gesture.dx) + Math.abs(gesture.dy) > 3) arm.current?.();
           setPosition({
             x: clamp(origin.current.x + gesture.dx / width, 0.04, 0.96),
             y: clamp(origin.current.y + gesture.dy / height, 0.04, 0.96),
@@ -1556,6 +2473,21 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.8)',
     borderRadius: 6,
   },
+  pollAnchor: {
+    position: 'absolute',
+    alignItems: 'center',
+  },
+  pollEdit: {
+    marginTop: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  pollEditText: { color: '#000000', fontSize: 10, fontWeight: '600' },
   stickerPreview: {
     position: 'absolute',
     backgroundColor: 'rgba(0,0,0,0.6)',
@@ -1613,6 +2545,47 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     gap: 8,
   },
+  storyPillClose: { backgroundColor: '#1DB954' },
+  pillTextClose: { color: '#FFFFFF' },
+  closeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#1DB954',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 10,
+  },
+  closeBannerText: { flex: 1 },
+  closeBannerTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  closeBannerNote: { color: 'rgba(255,255,255,0.85)', fontSize: 12 },
+  closeSheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  closeSheetNote: { color: 'rgba(255,255,255,0.75)', fontSize: 12, lineHeight: 17, textAlign: 'center' },
+  closeSheetList: { maxHeight: 200 },
+  closeShareButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    minHeight: 48,
+    borderRadius: 12,
+    backgroundColor: '#1DB954',
+    marginTop: 8,
+  },
+  closeShareText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  deleteBar: { position: 'absolute', top: 58, left: 0, right: 0, alignItems: 'center' },
+  deleteChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    maxWidth: '80%',
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255,48,64,0.92)',
+  },
+  deleteChipText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   audienceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   audience: {
     flexDirection: 'row',
@@ -1717,6 +2690,9 @@ const styles = StyleSheet.create({
   backRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4 },
   backText: { color: '#FFFFFF', fontSize: 13 },
   filterPanel: { paddingTop: 4, paddingBottom: 2 },
+  volumeBlock: { gap: 2, paddingTop: 6, paddingBottom: 8 },
+  volumeTitle: { color: STORY.text, fontSize: 13, fontWeight: '700', paddingHorizontal: 4 },
+  volumeHint: { color: STORY.muted, fontSize: 11, paddingHorizontal: 4 },
   filterRow: { gap: 12, paddingVertical: 6 },
   filterCell: { alignItems: 'center', gap: 5 },
   filterSwatch: { width: 64, height: 64, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

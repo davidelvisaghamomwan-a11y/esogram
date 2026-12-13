@@ -514,9 +514,12 @@ export default function StoryViewerScreen() {
       ]}
       {...swipe.panHandlers}>
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
+        {/* The music level set in the editor, so the mix here is the mix viewers get. */}
         {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
+          volume={story.musicVolume ?? 1}
           playing={!muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
-        <StoryMedia story={story} muted={muted} paused={paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
+        <StoryMedia story={story} muted={muted} volume={story.videoVolume ?? 1}
+          paused={paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
@@ -654,7 +657,14 @@ export default function StoryViewerScreen() {
       {/* Every sticker on the slide. */}
       <View style={styles.stickers} pointerEvents="box-none">
         {story.stickers.map((sticker) => (
-          <StoryStickerView key={sticker.id} storyId={story.id} sticker={sticker} />
+          <StoryStickerView
+            key={sticker.id}
+            storyId={story.remoteId ?? story.id}
+            sticker={sticker}
+            isOwner={isMine}
+            endsAt={new Date(new Date(story.createdAt).getTime() + 86_400_000).toISOString()}
+            onAnswerFocus={setPaused}
+          />
         ))}
       </View>
 

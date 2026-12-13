@@ -9,14 +9,16 @@ import { STORY } from '@/lib/storyTheme';
 
 type Soundtrack = { id: string; title: string; artist: string };
 
-export function StorySoundtrack({ trackId, playing }: { trackId: string; playing: boolean }) {
+export function StorySoundtrack({ trackId, playing, volume = 1 }: { trackId: string; playing: boolean; volume?: number }) {
   const focused = useIsFocused();
   const player = useAudioPlayer(isApiConfigured ? getAudiusStreamUrl(trackId) : null);
   useEffect(() => {
     player.loop = true;
+    // The editor's Music slider sets this 0 to 1; 1 is the track's own level.
+    player.volume = Math.max(0, Math.min(1, volume));
     if (playing && focused && isApiConfigured) player.play();
     else player.pause();
-  }, [player, playing, focused]);
+  }, [player, playing, focused, volume]);
   return null;
 }
 

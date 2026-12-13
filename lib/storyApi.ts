@@ -69,6 +69,9 @@ export type StoryFeedRow = {
   filter_intensity: number;
   photo_scale?: number | null;
   music: unknown;
+  /** Levels from the editor, 0 to 1. Missing means full volume. */
+  video_volume?: number | null;
+  music_volume?: number | null;
   background_color: string;
   audience: string;
   visibility_verified?: boolean;
@@ -119,6 +122,9 @@ export type StoryPayload = {
   filter_intensity?: number;
   photo_scale?: number;
   music?: unknown;
+  /** Levels from the editor, 0 to 1. */
+  video_volume?: number;
+  music_volume?: number;
   background_color?: string;
   audience?: 'EVERYONE' | 'CLOSE_FRIENDS' | 'HIDE';
   stickers?: unknown[];
@@ -126,12 +132,84 @@ export type StoryPayload = {
   drawings?: unknown[];
   link_url?: string | null;
   caption?: string | null;
+  /** The R2 public address, when the photo went up through `/api/upload-url`. */
+  media_url?: string;
+  /** One question per story; the Worker also writes `story_questions`. */
+  question?: {
+    questionId: string;
+    questionText: string;
+    stickerColor?: string;
+  } | null;
+  /** One poll per story; the Worker also writes a row in `story_polls`. */
+  poll?: {
+    pollId: string;
+    question: string;
+    option1: string;
+    option2: string;
+    option1Votes?: number;
+    option2Votes?: number;
+    createdAt?: string;
+    expiresAt?: string;
+  } | null;
+  /** One quiz per story; the Worker writes `story_quizzes`. */
+  quiz?: {
+    quizId: string;
+    question: string;
+    options: { id: string; label: string }[];
+    correctIndex: number;
+    createdAt?: string;
+    expiresAt?: string;
+  } | null;
+  /** One emoji slider per story; the Worker writes `story_sliders`. */
+  slider?: {
+    sliderId: string;
+    question: string;
+    emoji: string;
+    createdAt?: string;
+    expiresAt?: string;
+  } | null;
+  /** One music card per story; the Worker writes `story_music`. */
+  story_music?: {
+    musicId: string;
+    songId: string;
+    title: string;
+    artist: string;
+    cover?: string;
+    audioUrl: string;
+    lyrics: string;
+    startTime: number;
+    duration: number;
+    style: string;
+    createdAt?: string;
+    expiresAt?: string;
+  } | null;
+  /** One countdown per story; the Worker writes `story_countdowns`. */
+  countdown?: {
+    countdownId: string;
+    title: string;
+    targetDate: string;
+    color?: string;
+    createdAt?: string;
+    expiresAt?: string;
+  } | null;
+  /** One link per story; the Worker writes `story_links`. */
+  story_link?: {
+    linkId: string;
+    url: string;
+    text: string;
+    createdAt?: string;
+    expiresAt?: string;
+  } | null;
+  /** The Close Friends ids that may see a close story. */
+  closeFriendsIds?: string[];
 };
 
 /** POST /api/stories — answers the stored story, or null when it failed. */
-export async function createStory(payload: StoryPayload): Promise<{ id: string; moderation?: { status: string } } | null> {
+export async function createStory(
+  payload: StoryPayload
+): Promise<{ id: string; poll?: { pollId: string } | null; moderation?: { status: string } } | null> {
   try {
-    return await apiRequest<{ id: string; moderation?: { status: string } }>('/api/stories', {
+    return await apiRequest<{ id: string; poll?: { pollId: string } | null; moderation?: { status: string } }>('/api/stories', {
       method: 'POST',
       body: JSON.stringify(payload),
     }, 60000);

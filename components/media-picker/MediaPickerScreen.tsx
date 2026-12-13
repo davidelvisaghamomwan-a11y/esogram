@@ -49,6 +49,7 @@ import { MediaGrid } from '@/components/MediaGrid';
 import { MediaPreview } from '@/components/MediaPreview';
 import { TrimSlider } from '@/components/TrimSlider';
 import { PickerCamera } from '@/components/media-picker/PickerCamera';
+import { PostPicker } from '@/components/media-picker/PostPicker';
 import { PrimaryButton, Sheet } from '@/components/profile/ui';
 import {
   PICKER_CONFIG,
@@ -59,6 +60,7 @@ import {
   type PickerAlbum,
   type PickerAsset,
   type PickerKind,
+  type PickerSelection,
 } from '@/lib/mediaPickerData';
 import { PICKER_BLUE, PICKER_LAYOUT, PICKER_TOKENS } from '@/lib/mediaPickerTheme';
 import { mockAssetsForAlbum, MOCK_ALBUMS } from '@/lib/mockMedia';
@@ -180,9 +182,11 @@ export function MediaPickerScreen({ kind }: Props) {
 
   const loadLibrary = useCallback(async () => {
     if (Platform.OS === 'web') {
-      if (kind !== 'reel') {
-        if (kind === 'story') setRawAssets([]);
-        setAlbums([{ id: 'recents', title: kind === 'post' ? 'Recents' : 'Selected files', count: 0 }]);
+      // The browser has no photo library: the demo photos stand in, so the new
+      // Post grid has something to pick.
+      if (kind === 'story') {
+        setRawAssets([]);
+        setAlbums([{ id: 'recents', title: 'Selected files', count: 0 }]);
         return;
       }
       const list = mockAssetsForAlbum(selectedAlbumId);
@@ -400,16 +404,17 @@ export function MediaPickerScreen({ kind }: Props) {
   };
 
   /** Header Next: hand the pick to the editor with the media id attached. */
-  const next = () => {
-    if (!selected.length) {
+  const next = (picked?: PickerSelection[]) => {
+    const chosen = picked ?? selected;
+    if (!chosen.length) {
       setError('Pick a photo or a video to continue.');
       return;
     }
-    const primary = isPost ? selected[0] : (selected[previewIndex] ?? selected[0]);
+    const primary = isPost ? chosen[0] : (chosen[previewIndex] ?? chosen[0]);
 
     // The editors read createStore; the picker also passes mediaId in the URL.
     const create = useCreateStore.getState();
-    const nextMedia = selected.map((item) => ({
+    const nextMedia = chosen.map((item) => ({
         uri: item.uri,
         type: item.type,
         width: item.width,
@@ -417,6 +422,7 @@ export function MediaPickerScreen({ kind }: Props) {
         fileName: item.fileName,
         mimeType: item.mimeType,
         fileSize: item.fileSize,
+        thumbnail: item.thumbnail,
         cropRatio: isPost && item.type === 'image' && item.edit.cropRatio !== 'original'
           ? ({ '1:1': 1, '4:5': 4 / 5, '9:16': 9 / 16 }[item.edit.cropRatio]) : undefined,
         duration:
@@ -450,6 +456,19 @@ export function MediaPickerScreen({ kind }: Props) {
     }
 
     go(editorHrefFor(kind, primary.id, kind === 'reel' ? { seconds: Math.round(totalSeconds), templateId: templateId ?? '' } : {}));
+  };
+
+  /** Post: a photo tap opens Edit at once; Select makes it a numbered pick. */
+  const pickPost = (asset: PickerAsset) => {
+    if (multiSelect) {
+      toggleSelect(asset);
+      setError(null);
+      return;
+    }
+    setSelected([asset]);
+    setError(null);
+    // Read the store back: the local `selected` is the render before this tap.
+    next([...useMediaPickerStore.getState().selected]);
   };
 
   /**
@@ -519,7 +538,7 @@ export function MediaPickerScreen({ kind }: Props) {
         </Pressable>
       ) : (
       <Pressable
-        onPress={next}
+        onPress={() => next()}
         disabled={!selected.length}
         style={[styles.headerSide, styles.headerRight]}
         accessibilityRole="button"
@@ -747,6 +766,85 @@ export function MediaPickerScreen({ kind }: Props) {
           )}
         </View>
       </SafeAreaView>
+    );
+  }
+
+  /* ------------------------------- Post grid ------------------------------ */
+  // Post has its own black gallery: X, "New post", Recents + Select, a Camera
+  // tile and a 3-column grid. Story and Reel keep the preview-and-tabs layout.
+  if (isPost && tab !== 'camera') {
+    return (
+      <>
+        <PostPicker
+          assets={assets}
+          selected={selected}
+          multiSelect={multiSelect}
+          album={currentAlbum}
+          error={error ?? selectionError ?? null}
+          loadingMore={loadingMore}
+          onClose={() => goBack('/home')}
+          onSettings={() => go('/create/advanced-settings')}
+          onAlbum={() => (Platform.OS === 'web' ? void choosePostFiles() : setAlbumSheet(true))}
+          onSelect={pickPost}
+          onCamera={() => setTab('camera')}
+          onFiles={() => void choosePostFiles()}
+          onToggleSelect={() => setMultiSelect(!multiSelect)}
+          onNext={() => next()}
+          onDismissError={() => {
+            setError(null);
+            useMediaPickerStore.getState().setError(null);
+          }}
+          onEndReached={() => void loadMore()}
+        />
+        <AlbumSheet
+          visible={albumSheet}
+          onClose={() => setAlbumSheet(false)}
+          albums={albums}
+          selectedAlbumId={selectedAlbumId}
+          tokens={tokens}
+          onSelect={pickAlbum}
+        />
+      </>
+    );
+  }
+
+  /* ------------------------------- Reel grid ------------------------------ */
+  // Reel shares the black gallery with Post, but lists vertical videos with a
+  // duration badge, and Select sits in the header.
+  if (kind === 'reel' && tab !== 'camera') {
+    return (
+      <>
+        <PostPicker
+          mode="reel"
+          assets={assets.filter((item) => item.type === 'video')}
+          selected={selected}
+          multiSelect={multiSelect}
+          album={currentAlbum}
+          error={error ?? selectionError ?? null}
+          loadingMore={loadingMore}
+          onClose={() => goBack('/home')}
+          onSettings={() => go('/create/advanced-settings')}
+          onAlbum={() => (Platform.OS === 'web' ? void choosePostFiles() : setAlbumSheet(true))}
+          onSelect={pickPost}
+          onCamera={() => setTab('camera')}
+          onFiles={() => void choosePostFiles()}
+          onToggleSelect={() => setMultiSelect(!multiSelect)}
+          onNext={() => next()}
+          onDismissError={() => {
+            setError(null);
+            useMediaPickerStore.getState().setError(null);
+          }}
+          onEndReached={() => void loadMore()}
+        />
+        <AlbumSheet
+          visible={albumSheet}
+          onClose={() => setAlbumSheet(false)}
+          albums={albums}
+          selectedAlbumId={selectedAlbumId}
+          tokens={tokens}
+          onSelect={pickAlbum}
+        />
+      </>
     );
   }
 

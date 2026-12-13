@@ -106,11 +106,23 @@ export type SearchAudio = {
   previewUrl: string;
 };
 
+export type SearchReel = {
+  id: string;
+  caption: string;
+  image: string;
+  username: string;
+  isVerified: boolean;
+  views: number;
+  /** The hashtags in the caption, without the #. */
+  tags: string[];
+};
+
 export type SearchResults = {
   people: SearchPerson[];
   tags: SearchTag[];
   places: SearchPlace[];
   audio: SearchAudio[];
+  reels: SearchReel[];
 };
 
 export const EMPTY_SEARCH_RESULTS: SearchResults = {
@@ -118,6 +130,7 @@ export const EMPTY_SEARCH_RESULTS: SearchResults = {
   tags: [],
   places: [],
   audio: [],
+  reels: [],
 };
 
 /* -------------------------------------------------------------------------- */
@@ -428,6 +441,21 @@ export function buildPlaces(tiles: ExploreTile[]): SearchPlace[] {
   }));
 }
 
+/** Every reel on the device, as a search row: the caption says what it is. */
+export function buildReels(reels: ProfileReel[]): SearchReel[] {
+  return reels.map((reel) => ({
+    id: reel.id,
+    caption: reel.caption,
+    image: reel.image,
+    username: reel.username,
+    isVerified: Boolean(reel.isVerified),
+    views: reel.views,
+    tags: Array.from(reel.caption.matchAll(/#([a-zA-Z0-9_]+)/g)).map((match) =>
+      normalise(match[1])
+    ),
+  }));
+}
+
 export function buildAudio(reels: ProfileReel[]): SearchAudio[] {
   return trendingAudio(reels).map((item) => ({
     id: item.id,
@@ -511,6 +539,13 @@ export function searchAudioRows(audio: SearchAudio[], query: string): SearchAudi
   return rankRows(audio, (item) => [item.name, item.artist], (item) => item.uses, needle);
 }
 
+/** A reel matches on its caption or on any hashtag it carries. */
+export function searchReels(reels: SearchReel[], query: string): SearchReel[] {
+  const needle = normalise(query);
+  if (!needle) return reels;
+  return rankRows(reels, (reel) => [reel.caption, ...reel.tags], (reel) => reel.views, needle);
+}
+
 /** The full answer for one query. Every group is filtered, never re-fetched. */
 export function buildSearchResults(input: {
   query: string;
@@ -518,6 +553,8 @@ export function buildSearchResults(input: {
   tags: SearchTag[];
   places: SearchPlace[];
   audio: SearchAudio[];
+  /** Reels are optional: the older search page does not show them. */
+  reels?: SearchReel[];
 }): SearchResults {
   const query = input.query.trim();
   if (!query) return EMPTY_SEARCH_RESULTS;
@@ -526,12 +563,17 @@ export function buildSearchResults(input: {
     tags: searchTags(input.tags, query),
     places: searchPlaces(input.places, query),
     audio: searchAudioRows(input.audio, query),
+    reels: searchReels(input.reels ?? [], query),
   };
 }
 
 export function hasSearchResults(results: SearchResults): boolean {
   return Boolean(
-    results.people.length || results.tags.length || results.places.length || results.audio.length
+    results.people.length ||
+      results.tags.length ||
+      results.places.length ||
+      results.audio.length ||
+      results.reels.length
   );
 }
 

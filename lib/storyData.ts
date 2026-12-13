@@ -55,21 +55,48 @@ export type StorySticker =
       type: 'poll';
       question: string;
       options: { id: string; label: string; votes: number }[];
+      /** Editor size: 1 is the drawn card. */
+      scale?: number;
     })
   | (StickerBase & {
       type: 'quiz';
       question: string;
       options: { id: string; label: string }[];
-      answerId: string;
+      /** The right answer, 0 to 3. Older rows only carry `answerId`. */
+      correctIndex?: number;
+      answerId?: string;
+      scale?: number;
     })
-  | (StickerBase & { type: 'question'; question: string })
-  | (StickerBase & { type: 'slider'; emoji: string; value: number })
+  | (StickerBase & {
+      type: 'question';
+      question: string;
+      /** `gradient`, `white`, `black` or `green`. */
+      color?: string;
+      /** The answer the poster put back into a story. */
+      answer?: string;
+      /** Editor size: 1 is the drawn card. */
+      scale?: number;
+    })
+  | (StickerBase & { type: 'slider'; emoji: string; value: number; question?: string; scale?: number })
   | (StickerBase & { type: 'mention'; username: string })
   | (StickerBase & { type: 'location'; locationId: string; name: string })
   | (StickerBase & { type: 'hashtag'; tag: string })
-  | (StickerBase & { type: 'link'; url: string; label: string })
-  | (StickerBase & { type: 'music'; audioId: string; title: string; artist: string })
-  | (StickerBase & { type: 'countdown'; title: string; endsAt: string })
+  | (StickerBase & { type: 'link'; url: string; label: string; linkId?: string; scale?: number })
+  | (StickerBase & {
+      type: 'music';
+      audioId: string;
+      title: string;
+      artist: string;
+      cover?: string;
+      /** The clip the viewer plays (R2 or the catalogue address). */
+      audioUrl?: string;
+      lyrics?: string;
+      startTime?: number;
+      duration?: number;
+      style?: 'lyrics' | 'cover' | 'minimal';
+      scale?: number;
+    })
+  | (StickerBase & { type: 'countdown'; title: string; endsAt: string; color?: string; scale?: number })
   | (StickerBase & {
       type: 'gif';
       emoji: string;
@@ -125,6 +152,10 @@ export type Story = {
   effect?: string;
   /** Chosen track; also shown as a music pill by the editor. */
   music?: { id: string; title: string; artist: string };
+  /** Video level set in the editor, 0 to 1. Missing means full volume. */
+  videoVolume?: number;
+  /** Music level set in the editor, 0 to 1. Missing means full volume. */
+  musicVolume?: number;
 };
 
 export type StoryDraft = {
@@ -197,6 +228,7 @@ const QUIZ = (id: string, question: string, options: string[], answerIndex: numb
   y: 0.66,
   question,
   options: options.map((label, index) => ({ id: `q${index}`, label })),
+  correctIndex: answerIndex,
   answerId: `q${answerIndex}`,
 });
 
@@ -237,7 +269,7 @@ export const STICKER_LABELS: Record<StickerType, string> = {
   poll: 'Poll',
   quiz: 'Quiz',
   question: 'Question',
-  slider: 'Slider',
+  slider: 'Emoji Slider',
   music: 'Music',
   countdown: 'Countdown',
   link: 'Link',

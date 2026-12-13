@@ -153,6 +153,13 @@ export const FILTERS: Filter[] = [
   },
   {
     ...NORMAL_FILTER,
+    id: 'lofi',
+    name: 'Lofi',
+    category: 'VINTAGE',
+    params: P({ brightness: 0.98, contrast: 1.14, saturation: 0.86, fade: 0.2, tintColor: '#6B4F8A', tintIntensity: 0.14 }),
+  },
+  {
+    ...NORMAL_FILTER,
     id: 'moon',
     name: 'Moon',
     category: 'BLACK_WHITE',

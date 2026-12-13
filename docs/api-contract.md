@@ -1095,21 +1095,33 @@ device state when the route or the network is missing.
 
 The Story is a full canvas stored in D1, not only a file: media type, filter,
 music, stickers, text layers, link, audience and expiry travel together. Media
-is uploaded first with `POST /api/uploads` and `kind=story`, so the key starts
-with `story/<user id>/`.
+is uploaded first, so the key starts with `story/<user id>/`. The Story editor
+prefers the signed path: `POST /api/upload-url` then `PUT /api/upload/:ticket`.
+Servers without those two routes keep `POST /api/uploads` with `kind=story`.
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
+| POST | `/api/upload-url` | `{ extension, contentType }` | `{ uploadUrl, publicUrl, key, expiresAt }`, `201` |
+| PUT | `/api/upload/:ticket` | the file bytes | `{ key, url }`; the ticket works once, in 10 minutes |
 | GET | `/api/stories` | — | Array of story rows |
 | GET | `/api/stories/feed` | — | `{ stories, by_username }` |
 | GET | `/api/stories/:username` | — | That person's live stories |
-| POST | `/api/stories` | full canvas (below) | `{ id, story }`, `201`; `202` when moderation holds it |
+| GET | `/api/stories/:storyId` | — | `{ story, poll }`; a username still answers that person's stories |
+| POST | `/api/stories` | full canvas (below), optional `mediaUrl`, `poll` and `question` | `{ id, poll, story }`, `201`; `202` when moderation holds it |
+| POST | `/api/stories/:id/question/answer` | `{ answerText }` | `{ answerId }`, `201` |
+| GET | `/api/stories/:id/question/answers` | — | `{ answers: [{ answerId, username, avatar_url, answer_text, created_at, reply_text, reply_at }] }`, owner only, else `403` |
+| POST | `/api/stories/:id/question/answers/:answerId/reply` | `{ text }` | `{ ok: true }`, owner only |
 | DELETE | `/api/stories/:id` | — | `{ deleted: true }`, owner only |
 | POST | `/api/stories/:id/seen` or `/view` | — | `{ seen: true }` |
 | GET | `/api/stories/:id/viewers` | — | `[{ id, username, avatar_url, seen_at }]`, owner only, else `403` |
 | POST | `/api/stories/:id/react` or `/like` | `{ emoji, liked? }` | `{ reaction_count }` |
 | POST | `/api/stories/:id/reply` | `{ text }` | `{ thread_id }`; reply becomes a DM |
-| POST | `/api/stories/:id/poll/vote` | `{ optionIndex: 0\|1 }` | `{ my_option, votes }` |
+| POST | `/api/stories/:id/poll/vote` | `{ option: "Yes"\|"No" }` or `{ optionIndex: 0\|1 }` | `{ my_option, votes }`; one vote per account, a second call is `409 already_voted` |
+| GET | `/api/stories/:id/poll/voters` | — | `{ voters: [{ username, display_name, avatar_url, option, voted_at }] }`, owner only, else `403` |
+
+Tables: `stories`, `story_polls`, `story_poll_votes`, `story_questions`,
+`story_question_answers` (with `question_id`, `reply_text`, `reply_at`),
+`upload_tickets` and `story_views`.
 | POST | `/api/stories/:id/quiz` | same as poll | same as poll |
 | POST | `/api/stories/:id/question` | `{ text }` | `{ ok: true }` |
 | POST | `/api/stories/:id/slider` | `{ value: 0-100 }` | `{ ok: true }` |
@@ -1163,6 +1175,8 @@ Each text layer can also include `alignment` (`left`, `center`, or `right`) and 
 <!-- /coderabbit-ai-generated:v1 -->
 
 Photo stories optionally accept `photo_scale` (0.5–4), a centered zoom multiplier returned in story responses. Omitted values preserve the default framing.
+
+Every story accepts `video_volume` and `music_volume` (0–1), the levels set in the editor. The Worker stores them in `stories.video_volume` and `stories.music_volume` (default 1) and returns them on every story row, so the viewer plays the same mix as the editor. A missing value means full volume; 0 means muted.
 
 <!-- /coderabbit-ai-generated:v1 -->
 

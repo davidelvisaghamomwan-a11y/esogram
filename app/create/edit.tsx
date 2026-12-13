@@ -10,12 +10,18 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import * as VideoThumbnails from 'expo-video-thumbnails';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  Image,
+  PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -23,7 +29,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
-import { useCreateStore } from '@/store/createStore';
+import { useCreateStore, type CreateMedia } from '@/store/createStore';
 import { FilterOverlay } from '@/components/filters/FilteredLayer';
 import { FilterTray } from '@/components/filters/FilterTray';
 import { IntensitySlider } from '@/components/filters/IntensitySlider';
@@ -31,7 +37,7 @@ import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { filterStyle, scaleParams } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
 import { CreateMediaView } from '@/components/create/CreateMediaView';
-import { CreateHeader, Slider } from '@/components/create/ui';
+import { CreateHeader, VerticalSlider } from '@/components/create/ui';
 import { PhotoOverlay, type PhotoOverlayItem } from '@/components/create/PhotoOverlay';
 import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack, goReplace } from '@/utils/navigation';
@@ -196,6 +202,20 @@ function CreateEditBody() {
     );
   }
 
+  // A video post has its own page: cover, sound, filters and trim.
+  if (current.type === 'video') {
+    return (
+      <VideoEditBody
+        current={current}
+        theme={theme}
+        gutter={gutter}
+        mediaWidth={mediaWidth}
+        onCancel={() => goBack('/create/post/picker')}
+        onNext={() => router.push('/create/caption')}
+      />
+    );
+  }
+
   const patchText = (id: string, patch: Partial<Pick<PhotoOverlayItem, 'x' | 'y' | 'scale'>>) =>
     setTexts((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
 
@@ -275,15 +295,13 @@ function CreateEditBody() {
       <ScrollView contentContainerStyle={{ paddingBottom: 32 }} showsVerticalScrollIndicator={false}>
         {/* Preview with filter tint, slider overlays, text and stickers */}
         <View style={[styles.previewWrap, { width: previewWidth, height: previewHeight, backgroundColor: theme.mediaBackground }]}>
-          {current.type === 'video' ? <CreateMediaView asset={current} playVideo /> : (
-            <View style={[styles.imageLayer, filterStyle(postParams), {
-              width: turned ? previewHeight : previewWidth,
-              height: turned ? previewWidth : previewHeight,
-              transform: [{ rotate: `${rotation}deg` }],
-            }]}>
-              <CreateMediaView asset={current} />
-            </View>
-          )}
+          <View style={[styles.imageLayer, filterStyle(postParams), {
+            width: turned ? previewHeight : previewWidth,
+            height: turned ? previewWidth : previewHeight,
+            transform: [{ rotate: `${rotation}deg` }],
+          }]}>
+            <CreateMediaView asset={current} />
+          </View>
           {current.type === 'image' ? <FilterOverlay params={postParams} /> : null}
           {brightnessOverlay ? (
             <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: brightnessOverlay }]} />
@@ -372,68 +390,64 @@ function CreateEditBody() {
 
         {/* Video playback uses the native controls above. Photo tools are per slide. */}
         {current.type === 'image' ? <>
-        <View style={styles.toolTabs}>
-          {(['filter', 'edit'] as const).map((item) => (
-            <Pressable
-              key={item}
-              onPress={() => setToolsTab(item)}
-              style={styles.toolTab}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: toolsTab === item }}>
-              <Text
-                style={[
-                  styles.toolTabText,
-                  { color: toolsTab === item ? theme.text : theme.textMuted },
-                ]}>
-                {item === 'filter' ? 'Filter' : 'Edit'}
-              </Text>
-              <View
-                style={[
-                  styles.toolTabLine,
-                  { backgroundColor: toolsTab === item ? theme.text : 'transparent' },
-                ]}
-              />
-            </Pressable>
-          ))}
+        {/* Two pill tabs: Filters and Adjust. The filter strip is under both. */}
+        <View style={{ paddingHorizontal: gutter, paddingTop: 12 }}>
+          <View style={[styles.segment, { backgroundColor: theme.surface }]}>
+            {(['filter', 'edit'] as const).map((item) => (
+              <Pressable
+                key={item}
+                onPress={() => setToolsTab(item)}
+                style={[styles.segmentItem, toolsTab === item ? { backgroundColor: theme.accent } : null]}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: toolsTab === item }}>
+                <Text style={[styles.segmentText, { color: toolsTab === item ? '#FFFFFF' : theme.textMuted }]}>
+                  {item === 'filter' ? 'Filters' : 'Adjust'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
         </View>
 
-        {toolsTab === 'filter' ? (
-          <View style={{ paddingBottom: 6 }}>
-            {activeFilter && activeFilter.id !== 'original' ? (
-              <View style={{ paddingHorizontal: gutter }}>
-                <IntensitySlider
-                  value={filterIntensity}
-                  onChange={setFilterIntensity}
-                  surface="post"
-                />
-              </View>
-            ) : null}
-            <FilterTray
-              filters={postFilters}
-              selectedId={activeFilter?.id ?? 'original'}
-              intensity={filterIntensity}
-              thumbUri={current.uri || FILTER_SAMPLE_MEDIA}
-              surface="post"
-              onSelect={(item) => {
-                applyFilter(item.id);
-                setFilter(item.name);
-              }}
-              onLongPress={(item) => void useFilterStore.getState().toggleFavorite(item.id)}
-              onCreate={() => go(`/filters/create?uri=${encodeURIComponent(current.uri || FILTER_SAMPLE_MEDIA)}`)}
-            />
+        {toolsTab === 'edit' ? (
+          <View style={{ paddingHorizontal: gutter, paddingTop: 10 }}>
+            <View style={styles.adjustHead}>
+              <Text style={[styles.adjustTitle, { color: theme.text }]}>Adjust</Text>
+              <Pressable
+                onPress={resetAdjustments}
+                style={styles.reset}
+                accessibilityRole="button"
+                accessibilityLabel="Reset adjustments">
+                <Ionicons name="refresh" size={15} color={theme.accent} />
+                <Text style={[styles.resetText, { color: theme.accent }]}>Reset</Text>
+              </Pressable>
+            </View>
+            <View style={styles.adjustRow}>
+              <VerticalSlider label="Brightness" icon="sunny-outline" value={adjustments.brightness} onChange={(v) => setAdjustment('brightness', v)} />
+              <VerticalSlider label="Contrast" icon="contrast-outline" value={adjustments.contrast} onChange={(v) => setAdjustment('contrast', v)} />
+              <VerticalSlider label="Structure" icon="aperture-outline" value={adjustments.structure} onChange={(v) => setAdjustment('structure', v)} />
+              <VerticalSlider label="Warmth" icon="thermometer-outline" value={adjustments.warmth} onChange={(v) => setAdjustment('warmth', v)} />
+              <VerticalSlider label="Saturation" icon="water-outline" value={adjustments.saturation} onChange={(v) => setAdjustment('saturation', v)} />
+            </View>
           </View>
-        ) : (
-          <View style={{ paddingHorizontal: gutter }}>
-            <Slider label="Brightness" value={adjustments.brightness} onChange={(v) => setAdjustment('brightness', v)} />
-            <Slider label="Contrast" value={adjustments.contrast} onChange={(v) => setAdjustment('contrast', v)} />
-            <Slider label="Saturation" value={adjustments.saturation} onChange={(v) => setAdjustment('saturation', v)} />
-            <Slider label="Warmth" value={adjustments.warmth} onChange={(v) => setAdjustment('warmth', v)} />
-            <Slider label="Highlights" value={adjustments.highlights} onChange={(v) => setAdjustment('highlights', v)} />
-            <Slider label="Shadows" value={adjustments.shadows} onChange={(v) => setAdjustment('shadows', v)} />
-            <Slider label="Vignette" value={adjustments.vignette} onChange={(v) => setAdjustment('vignette', v)} />
-            <PrimaryButton label="Reset adjustments" variant="ghost" onPress={resetAdjustments} />
+        ) : activeFilter && activeFilter.id !== 'original' ? (
+          <View style={{ paddingHorizontal: gutter, paddingTop: 8 }}>
+            <IntensitySlider value={filterIntensity} onChange={setFilterIntensity} surface="post" />
           </View>
-        )}
+        ) : null}
+
+        <FilterTray
+          filters={postFilters}
+          selectedId={activeFilter?.id ?? 'original'}
+          intensity={filterIntensity}
+          thumbUri={current.uri || FILTER_SAMPLE_MEDIA}
+          surface="post"
+          onSelect={(item) => {
+            applyFilter(item.id);
+            setFilter(item.name);
+          }}
+          onLongPress={(item) => void useFilterStore.getState().toggleFavorite(item.id)}
+          onCreate={() => go(`/filters/create?uri=${encodeURIComponent(current.uri || FILTER_SAMPLE_MEDIA)}`)}
+        />
 
         {(activeFilter?.id !== 'original' || Object.values(adjustments).some(Boolean) || texts.length > 0 || stickers.length > 0) ? (
           <Text style={{ color: theme.textMuted, paddingHorizontal: gutter, marginTop: 8 }}>
@@ -568,6 +582,291 @@ function CreateEditBody() {
   );
 }
 
+/** 7 -> 00:07. */
+function clock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+// The video editor is dark, as in the brief, whatever the app theme is.
+const VIDEO = { background: '#141416', card: '#1F1F22', text: '#FFFFFF', muted: '#9A9A9E', blue: '#0A84FF', green: '#34C759', yellow: '#FFD60A' };
+
+/**
+ * The video post editor: a preview with a play button, the cover stills, the
+ * sound switch, the filter strip and the yellow trim window. A photo post keeps
+ * the Filters + Adjust page.
+ */
+function VideoEditBody({
+  current,
+  gutter,
+  mediaWidth,
+  onCancel,
+  onNext,
+}: {
+  current: CreateMedia;
+  theme: ReturnType<typeof useTheme>;
+  gutter: number;
+  mediaWidth: number;
+  onCancel: () => void;
+  onNext: () => void;
+}) {
+  const clip = Math.max(1, Number(current.duration) || 15);
+  const [paused, setPaused] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [trim, setTrim] = useState({ start: 0, end: clip });
+  const [cover, setCover] = useState(0);
+  const [frames, setFrames] = useState<string[]>([]);
+  const [now, setNow] = useState(0);
+
+  const postFilters = useFilterStore((state) => state.postFilters);
+  const selectedFilterId = useFilterStore((state) => state.selectedFilter);
+  const applyFilter = useFilterStore((state) => state.applyFilter);
+  const setFilter = useCreateStore((state) => state.setFilter);
+  const activeFilter = postFilters.find((item) => item.id === selectedFilterId) ?? postFilters[0];
+
+  const player = useVideoPlayer(current.uri, (instance) => {
+    instance.loop = true;
+    instance.muted = false;
+  });
+
+  useEffect(() => {
+    player.muted = muted;
+  }, [muted, player]);
+
+  useEffect(() => {
+    if (paused) player.pause();
+    else player.play();
+  }, [paused, player]);
+
+  // Play only the kept window, and keep the clock on screen.
+  useEffect(() => {
+    const tick = setInterval(() => {
+      const end = trim.end || clip;
+      if (!paused && player.currentTime >= end - 0.05) player.currentTime = trim.start;
+      setNow(player.currentTime);
+    }, 200);
+    return () => clearInterval(tick);
+  }, [clip, paused, player, trim]);
+
+  // Cover stills: real frames on a phone, the poster in the browser.
+  useEffect(() => {
+    let alive = true;
+    const poster = current.thumbnail ?? current.uri;
+    if (Platform.OS === 'web') {
+      setFrames(Array.from({ length: 6 }, () => poster));
+      return;
+    }
+    void (async () => {
+      const list: string[] = [];
+      for (let index = 0; index < 6; index += 1) {
+        try {
+          const frame = await VideoThumbnails.getThumbnailAsync(current.uri, {
+            time: Math.round(((clip * index) / 5) * 1000),
+            quality: 0.5,
+          });
+          list.push(frame.uri);
+        } catch {
+          // A clip the platform cannot decode keeps the frames it has.
+        }
+      }
+      if (alive) setFrames(list.length ? list : [poster]);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [clip, current]);
+
+  // The two yellow trim handles.
+  const [trackWidth, setTrackWidth] = useState(0);
+  const widthRef = useRef(0);
+  const trimRef = useRef(trim);
+  trimRef.current = trim;
+  const perSecond = () => (widthRef.current > 0 ? widthRef.current / clip : 0);
+
+  const startHandle = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderMove: (_event, gesture) => {
+        const per = perSecond();
+        if (!per) return;
+        const next = Math.max(0, Math.min(trimRef.current.start + gesture.dx / per, trimRef.current.end - 1));
+        setTrim({ start: Math.round(next * 2) / 2, end: trimRef.current.end });
+      },
+    })
+  ).current;
+
+  const endHandle = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderMove: (_event, gesture) => {
+        const per = perSecond();
+        if (!per) return;
+        const next = Math.min(clip, Math.max(trimRef.current.start + 1, trimRef.current.end + gesture.dx / per));
+        setTrim({ start: trimRef.current.start, end: Math.round(next * 2) / 2 });
+      },
+    })
+  ).current;
+
+  const left = trackWidth * (trim.start / clip);
+  const right = trackWidth * (Math.min(clip, trim.end) / clip);
+  const stills = frames.length ? frames : [current.thumbnail ?? current.uri];
+  const FILTER_NAMES = ['Normal', 'Clarendon', 'Gingham', 'Lark', 'Juno', 'Lofi'];
+  const shown = FILTER_NAMES.map((name) => postFilters.find((item) => item.name === name)).filter(
+    (item): item is (typeof postFilters)[number] => Boolean(item)
+  );
+
+  return (
+    <SafeAreaView style={styles.videoScreen} edges={['top', 'bottom']}>
+      <View style={{ width: mediaWidth, alignSelf: 'center', flex: 1 }}>
+        {/* Cancel · Edit · Next */}
+        <View style={styles.videoHeader}>
+          <Pressable onPress={onCancel} style={styles.videoCancel} accessibilityRole="button" accessibilityLabel="Cancel">
+            <Ionicons name="chevron-back" size={24} color={VIDEO.text} />
+            <Text style={styles.videoCancelText}>Cancel</Text>
+          </Pressable>
+          <Text style={styles.videoTitle}>Edit</Text>
+          <Pressable onPress={onNext} style={styles.videoNext} accessibilityRole="button" accessibilityLabel="Next">
+            <Text style={styles.videoNextText}>Next</Text>
+          </Pressable>
+        </View>
+
+        <ScrollView contentContainerStyle={{ paddingBottom: 96 }} showsVerticalScrollIndicator={false}>
+          {/* The video, with its play button and clock. */}
+          <View style={[styles.videoPreview, { marginHorizontal: gutter }]}>
+            {current.thumbnail ? (
+              <Image source={{ uri: current.thumbnail }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ) : null}
+            <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} />
+            <Pressable
+              onPress={() => setPaused((value) => !value)}
+              style={styles.videoPlay}
+              accessibilityRole="button"
+              accessibilityLabel={paused ? 'Play the video' : 'Pause the video'}>
+              <Ionicons name={paused ? 'play' : 'pause'} size={30} color="#FFFFFF" />
+            </Pressable>
+            <View style={styles.videoClock}>
+              <Text style={styles.videoClockText}>
+                {clock(now)} / {clock(clip)}
+              </Text>
+            </View>
+          </View>
+
+          {/* Cover */}
+          <View style={{ paddingHorizontal: gutter, marginTop: 14 }}>
+            <Text style={styles.videoSection}>Cover</Text>
+            <Text style={styles.videoSectionHint}>Choose cover photo</Text>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: gutter, paddingVertical: 10 }}>
+            {stills.map((uri, index) => (
+              <Pressable
+                key={`${uri}-${index}`}
+                onPress={() => setCover(index)}
+                style={[styles.coverCell, cover === index ? styles.coverCellActive : null]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: cover === index }}
+                accessibilityLabel={`Cover photo ${index + 1}`}>
+                <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                {cover === index ? (
+                  <>
+                    <View style={styles.coverCheck}>
+                      <Ionicons name="checkmark" size={14} color="#FFFFFF" />
+                    </View>
+                    <Text style={styles.coverSelected}>Selected</Text>
+                  </>
+                ) : null}
+              </Pressable>
+            ))}
+          </ScrollView>
+
+          {/* Sound */}
+          <View style={[styles.soundRow, { marginHorizontal: gutter }]}>
+            <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color={VIDEO.text} />
+            <Text style={styles.soundLabel}>Sound</Text>
+            <Text style={styles.soundState}>{muted ? 'OFF' : 'ON'}</Text>
+            <Switch
+              value={!muted}
+              onValueChange={(value) => setMuted(!value)}
+              trackColor={{ true: VIDEO.green, false: '#3A3A3C' }}
+              thumbColor={VIDEO.text}
+              accessibilityLabel="Sound"
+            />
+          </View>
+
+          {/* Filters */}
+          <Text style={[styles.videoSection, { paddingHorizontal: gutter, marginTop: 16 }]}>Filters</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingHorizontal: gutter, paddingVertical: 10 }}>
+            {shown.map((item) => {
+              const active = activeFilter?.id === item.id;
+              return (
+                <Pressable
+                  key={item.id}
+                  onPress={() => {
+                    applyFilter(item.id);
+                    setFilter(item.name);
+                  }}
+                  style={styles.filterCell}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${item.name} filter`}>
+                  <View style={[styles.videoFilterThumb, active ? styles.videoFilterThumbActive : null]}>
+                    <Image source={{ uri: current.thumbnail ?? current.uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                  </View>
+                  <Text style={[styles.videoFilterName, { color: active ? VIDEO.blue : VIDEO.muted }]} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+
+          {/* Trim */}
+          <View style={[styles.trimCard, { marginHorizontal: gutter }]}>
+            <View style={styles.trimHead}>
+              <Ionicons name="cut-outline" size={20} color={VIDEO.text} />
+              <Text style={styles.trimTitle}>Trim</Text>
+            </View>
+            <View
+              style={styles.timeline}
+              onLayout={(event) => {
+                widthRef.current = event.nativeEvent.layout.width;
+                setTrackWidth(event.nativeEvent.layout.width);
+              }}>
+              <View style={styles.frames}>
+                {stills.map((uri, index) => (
+                  <View key={`${uri}-f-${index}`} style={styles.frame}>
+                    <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+                  </View>
+                ))}
+              </View>
+              <View style={[styles.window, { left, width: Math.max(2, right - left) }]} pointerEvents="none" />
+              <View
+                style={[styles.handle, { left: Math.max(0, left - 5) }]}
+                {...startHandle.panHandlers}
+                accessibilityRole="adjustable"
+                accessibilityLabel={`Trim start ${trim.start} seconds`}
+              />
+              <View
+                style={[styles.handle, { left: Math.max(0, right - 5) }]}
+                {...endHandle.panHandlers}
+                accessibilityRole="adjustable"
+                accessibilityLabel={`Trim end ${trim.end} seconds`}
+              />
+            </View>
+          </View>
+        </ScrollView>
+
+        <View style={[styles.videoFooter, { paddingHorizontal: gutter }]}>
+          <Pressable onPress={onNext} style={styles.videoShare} accessibilityRole="button" accessibilityLabel="Next">
+            <Text style={styles.videoShareText}>Next</Text>
+          </Pressable>
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}
+
 function Tool({
   icon,
   label,
@@ -604,6 +903,14 @@ const styles = StyleSheet.create({
   },
   counterText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   thumb: { width: 56, height: 56, borderRadius: 6, borderWidth: 2, overflow: 'hidden' },
+  segment: { flexDirection: 'row', borderRadius: 999, padding: 3 },
+  segmentItem: { flex: 1, minHeight: 36, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  segmentText: { fontSize: 14, fontWeight: '700' },
+  adjustHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 },
+  adjustTitle: { fontSize: 20, fontWeight: '700' },
+  reset: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36 },
+  resetText: { fontSize: 14, fontWeight: '600' },
+  adjustRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 2, paddingBottom: 8 },
   toolTabs: { flexDirection: 'row', marginTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDDDDD' },
   toolTab: { flex: 1, alignItems: 'center', paddingTop: 12 },
   toolTabText: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
@@ -632,4 +939,86 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cropRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 52, borderBottomWidth: StyleSheet.hairlineWidth },
+  videoScreen: { flex: 1, backgroundColor: VIDEO.background },
+  videoHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 8 },
+  videoCancel: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44 },
+  videoCancelText: { color: VIDEO.text, fontSize: 17 },
+  videoTitle: { flex: 1, textAlign: 'center', color: VIDEO.text, fontSize: 20, fontWeight: '700' },
+  videoNext: { minHeight: 40, paddingHorizontal: 18, borderRadius: 20, backgroundColor: '#2C2C2E', alignItems: 'center', justifyContent: 'center' },
+  videoNextText: { color: VIDEO.text, fontSize: 15, fontWeight: '600' },
+  videoPreview: { aspectRatio: 16 / 10, borderRadius: 16, overflow: 'hidden', backgroundColor: '#000000' },
+  videoPlay: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '40%',
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  videoClock: {
+    position: 'absolute',
+    left: 10,
+    bottom: 10,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  videoClockText: { color: VIDEO.text, fontSize: 12, fontWeight: '600' },
+  videoSection: { color: VIDEO.text, fontSize: 20, fontWeight: '700' },
+  videoSectionHint: { color: VIDEO.muted, fontSize: 13, marginTop: 2 },
+  coverCell: { width: 96, height: 72, borderRadius: 10, overflow: 'hidden', backgroundColor: VIDEO.card, borderWidth: 2, borderColor: 'transparent' },
+  coverCellActive: { borderColor: VIDEO.blue },
+  coverCheck: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: VIDEO.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  coverSelected: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    color: VIDEO.text,
+    fontSize: 10,
+    fontWeight: '700',
+    backgroundColor: 'rgba(10,132,255,0.9)',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  soundRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 60,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: VIDEO.card,
+  },
+  soundLabel: { flex: 1, color: VIDEO.text, fontSize: 18, fontWeight: '700' },
+  soundState: { color: VIDEO.blue, fontSize: 14, fontWeight: '700' },
+  filterCell: { width: 76, alignItems: 'center', gap: 6 },
+  videoFilterThumb: { width: 72, height: 72, borderRadius: 12, overflow: 'hidden', borderWidth: 2, borderColor: 'transparent' },
+  videoFilterThumbActive: { borderColor: VIDEO.blue },
+  videoFilterName: { fontSize: 12, fontWeight: '600' },
+  trimCard: { borderRadius: 14, backgroundColor: VIDEO.card, padding: 12, marginTop: 8 },
+  trimHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 8 },
+  trimTitle: { color: VIDEO.text, fontSize: 18, fontWeight: '700' },
+  timeline: { height: 64, justifyContent: 'center' },
+  frames: { flexDirection: 'row', height: 64, borderRadius: 8, overflow: 'hidden', gap: 2 },
+  frame: { flex: 1, backgroundColor: '#2A2A2C' },
+  window: { position: 'absolute', top: 0, bottom: 0, borderWidth: 2, borderColor: VIDEO.yellow, borderRadius: 6 },
+  handle: { position: 'absolute', top: -4, bottom: -4, width: 10, borderRadius: 4, backgroundColor: VIDEO.yellow },
+  videoFooter: { paddingTop: 8, paddingBottom: 6 },
+  videoShare: { minHeight: 54, borderRadius: 27, backgroundColor: '#4B5BFF', alignItems: 'center', justifyContent: 'center' },
+  videoShareText: { color: VIDEO.text, fontSize: 18, fontWeight: '700' },
 });

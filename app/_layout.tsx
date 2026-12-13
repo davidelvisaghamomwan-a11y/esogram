@@ -19,6 +19,7 @@ import { startStoryRealtime } from "@/lib/story/realtime";
 import { configureNotificationHandler, registerForPushToken } from "@/lib/notificationApi";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useNotificationStore } from "@/store/notificationStore";
+import { NotificationToast } from "@/components/notifications/NotificationToast";
 import { useStoryViewersStore } from "@/store/storyViewersStore";
 import { usePrivateStore } from "@/store/privateStore";
 import { useFollowStore } from "@/store/followStore";
@@ -767,6 +768,8 @@ export default function RootLayout() {
             </AppErrorBoundary>
             {/* One host for every interstitial, so no screen draws its own. */}
             <InterstitialHost />
+            {/* The same banner on every screen: `flash` from any store. */}
+            <NotificationToast />
             {/* The daily check-in asks once a day, from one place. */}
             <DailyCheckInPrompt />
           </LanguageProvider>

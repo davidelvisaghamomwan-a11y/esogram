@@ -244,7 +244,11 @@ export const useEarnStore = create<EarnState>((set, get) => ({
       return { claimed: false, day: todayStreakDay(state.streakCount, state.lastCheckInDay), coins: 0, mystery: null };
     }
     const yesterday = todayKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
-    const streak = state.lastCheckInDay === yesterday ? state.streakCount + 1 : 1;
+    // A finished 7-day streak starts again at Day 1 on the next day: only an
+    // unfinished streak can add a day. Without this, Day 8 would land on Day 7
+    // again and pay the mystery gift a second time.
+    const continues = state.lastCheckInDay === yesterday && state.streakCount < CHECK_IN_DAYS;
+    const streak = continues ? state.streakCount + 1 : 1;
     const dayNumber = Math.min(CHECK_IN_DAYS, Math.max(1, streak));
 
     let coins = 0;

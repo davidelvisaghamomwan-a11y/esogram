@@ -28,7 +28,6 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { NotificationToast } from '@/components/notifications/NotificationToast';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import { useNotificationPalette } from '@/lib/notificationTheme';
 import { shortTimeAgo } from '@/lib/notificationData';
@@ -213,8 +212,6 @@ export default function FollowRequestsScreen() {
         />
         <ListRow title="Cancel" onPress={() => setActionRow(null)} />
       </Sheet>
-
-      <NotificationToast />
     </SafeAreaView>
   );
 }

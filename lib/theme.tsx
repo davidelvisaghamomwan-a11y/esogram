@@ -40,6 +40,8 @@ export type ThemeColors = {
   textMuted: string;
   /** Links, buttons and the active tab. */
   accent: string;
+  /** Pale accent fill: the highlighted first row of a suggestion list. */
+  accentSoft: string;
   /** Text on top of `accent`. */
   onAccent: string;
   /** Destructive actions (delete, errors). */
@@ -122,6 +124,17 @@ export type ThemeColors = {
   checkInGreen: string;
   /** Daily Check-in: text on a claimed day card. */
   checkInGreenText: string;
+  /** Story poll sticker: the white card and the words on it. */
+  pollCard: string;
+  pollText: string;
+  pollMuted: string;
+  /** Story poll sticker: the green answer dot and its check. */
+  pollYes: string;
+  /** Story poll sticker: the bar of the answer nobody picked. */
+  pollTrack: string;
+  /** Story poll sticker: the result bar, purple to pink. */
+  pollGradientStart: string;
+  pollGradientEnd: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -133,6 +146,7 @@ const LIGHT: ThemeColors = {
   text: '#121212',
   textMuted: '#737373',
   accent: '#1877F2',
+  accentSoft: '#E8F1FE',
   onAccent: '#FFFFFF',
   danger: '#ED4956',
   scrim: 'rgba(0, 0, 0, 0.45)',
@@ -178,6 +192,13 @@ const LIGHT: ThemeColors = {
   checkInOrangeSoft: '#FFE8CC',
   checkInGreen: '#E6F7E9',
   checkInGreenText: '#166534',
+  pollCard: '#FFFFFF',
+  pollText: '#111111',
+  pollMuted: '#8E8E8E',
+  pollYes: '#2ECC71',
+  pollTrack: '#D9D9D9',
+  pollGradientStart: '#7C3AED',
+  pollGradientEnd: '#F472B6',
 };
 
 const DARK: ThemeColors = {
@@ -189,6 +210,7 @@ const DARK: ThemeColors = {
   text: '#FFFFFF',
   textMuted: '#A8A8A8',
   accent: '#0095F6',
+  accentSoft: '#12293F',
   onAccent: '#FFFFFF',
   danger: '#FF453A',
   scrim: 'rgba(0, 0, 0, 0.65)',
@@ -234,6 +256,13 @@ const DARK: ThemeColors = {
   checkInOrangeSoft: 'rgba(245, 158, 11, 0.22)',
   checkInGreen: 'rgba(34, 197, 94, 0.16)',
   checkInGreenText: '#86EFAC',
+  pollCard: '#FFFFFF',
+  pollText: '#111111',
+  pollMuted: '#8E8E8E',
+  pollYes: '#2ECC71',
+  pollTrack: '#D9D9D9',
+  pollGradientStart: '#7C3AED',
+  pollGradientEnd: '#F472B6',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';

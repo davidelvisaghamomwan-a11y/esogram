@@ -28,7 +28,9 @@ import { STORY_DURATION } from '@/lib/storyTheme';
 import { liveStories } from '@/lib/storyNavigation';
 import { uploadStoryMedia } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
+import { getUploadUrl, uploadToSignedUrl } from '@/utils/cloudflareApi';
 import { useProfileStore } from '@/store/profileStore';
+import { useSettingsStore } from '@/store/settingsStore';
 import {
   answerQuestion,
   answerQuiz,
@@ -81,6 +83,9 @@ export type NewStoryInput = {
   filterIntensity?: number;
   effect?: string;
   music?: Story['music'];
+  /** Editor levels, 0 to 1; the viewer plays the story at the same mix. */
+  videoVolume?: number;
+  musicVolume?: number;
 };
 
 export type PublishStoryResult =
@@ -198,6 +203,8 @@ export function storyFromRow(row: StoryFeedRow): Story {
     music: music?.trackId
       ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '' }
       : undefined,
+    videoVolume: typeof row.video_volume === 'number' ? row.video_volume : undefined,
+    musicVolume: typeof row.music_volume === 'number' ? row.music_volume : undefined,
   };
 }
 
@@ -206,28 +213,137 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
   const isVideo = story.kind === 'video' || story.kind === 'boomerang';
   const source = isVideo ? (typeof story.video === 'string' ? story.video : undefined) : story.image;
   let mediaKey: string | undefined;
+  let mediaUrl: string | undefined;
   if (source && !/^https?:/.test(source)) {
     const suffix = source.split('?')[0].split('.').pop()?.toLowerCase();
     const extension = suffix && /^[a-z0-9]{2,5}$/.test(suffix) ? suffix : (isVideo ? 'mp4' : 'jpg');
     const mimeTypes: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', heif: 'image/heif', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
-    try {
-      const uploaded = await uploadStoryMedia({
-        uri: source,
-        kind: isVideo ? 'video' : 'image',
-        fileName: `story-${story.id}.${extension}`,
-        mimeType: mimeTypes[extension] ?? (isVideo ? 'video/mp4' : 'image/jpeg'),
-        width: 1080,
-        height: 1920,
-        fileSize: null,
-        durationMs: story.durationMs ?? null,
-      });
-      if (!uploaded.mocked) mediaKey = uploaded.key;
-    } catch {
-      return null;
+    const contentType = mimeTypes[extension] ?? (isVideo ? 'video/mp4' : 'image/jpeg');
+    /*
+     * Step 1 of the Cloudflare upload: POST /api/upload-url gives one signed
+     * R2 slot. Step 2: PUT the photo to that URL. The Worker only sees the
+     * key, so the bytes never travel through the JSON body.
+     */
+    const slot = await getUploadUrl(`story-${story.id}.${extension}`, contentType);
+    if (slot) {
+      try {
+        const bytes = await (await fetch(source)).blob();
+        if (await uploadToSignedUrl(slot, bytes, contentType)) mediaUrl = slot.publicUrl;
+      } catch {
+        // The multipart route below is the fallback.
+      }
+    }
+    // Servers without /api/upload-url keep the older multipart upload.
+    if (!mediaUrl) {
+      try {
+        const uploaded = await uploadStoryMedia({
+          uri: source,
+          kind: isVideo ? 'video' : 'image',
+          fileName: `story-${story.id}.${extension}`,
+          mimeType: contentType,
+          width: 1080,
+          height: 1920,
+          fileSize: null,
+          durationMs: story.durationMs ?? null,
+        });
+        if (!uploaded.mocked) mediaKey = uploaded.key;
+      } catch {
+        return null;
+      }
     }
   }
-  if (!mediaKey && story.kind !== 'text') return null;
+  if (!mediaKey && !mediaUrl && story.kind !== 'text') return null;
+  // The poll goes up as its own object; the Worker writes story_polls and
+  // rebuilds the sticker from it, so it is not sent twice.
+  const pollSticker = story.stickers?.find((item) => item.type === 'poll');
+  const poll = pollSticker && pollSticker.type === 'poll'
+    ? {
+        pollId: pollSticker.id,
+        question: pollSticker.question,
+        option1: pollSticker.options[0]?.label ?? 'Yes',
+        option2: pollSticker.options[1]?.label ?? 'No',
+        option1Votes: pollSticker.options[0]?.votes ?? 0,
+        option2Votes: pollSticker.options[1]?.votes ?? 0,
+      }
+    : null;
+  // Same for the question sticker: its own object, one row in story_questions.
+  const questionSticker = story.stickers?.find((item) => item.type === 'question');
+  const question = questionSticker && questionSticker.type === 'question'
+    ? {
+        questionId: questionSticker.id,
+        questionText: questionSticker.question,
+        stickerColor: questionSticker.color ?? 'gradient',
+      }
+    : null;
+  // The five new stickers also go up as their own objects, one row each.
+  const find = <T extends StorySticker['type']>(type: T) =>
+    story.stickers?.find((item) => item.type === type) as Extract<StorySticker, { type: T }> | undefined;
+  const quizSticker = find('quiz');
+  const sliderSticker = find('slider');
+  const musicSticker = find('music');
+  const countdownSticker = find('countdown');
+  const linkSticker = find('link');
+  const quiz = quizSticker
+    ? {
+        quizId: quizSticker.id,
+        question: quizSticker.question,
+        options: quizSticker.options,
+        correctIndex:
+          quizSticker.correctIndex ??
+          Math.max(0, quizSticker.options.findIndex((option) => option.id === quizSticker.answerId)),
+      }
+    : null;
+  const slider = sliderSticker
+    ? {
+        sliderId: sliderSticker.id,
+        question: sliderSticker.question ?? 'How do you like this',
+        emoji: sliderSticker.emoji,
+      }
+    : null;
+  const musicCard = musicSticker
+    ? {
+        musicId: musicSticker.id,
+        songId: musicSticker.audioId,
+        title: musicSticker.title,
+        artist: musicSticker.artist,
+        cover: musicSticker.cover,
+        audioUrl: musicSticker.audioUrl ?? '',
+        lyrics: musicSticker.lyrics ?? '',
+        startTime: musicSticker.startTime ?? 0,
+        duration: musicSticker.duration ?? 15,
+        style: musicSticker.style ?? 'lyrics',
+      }
+    : null;
+  const countdown = countdownSticker
+    ? {
+        countdownId: countdownSticker.id,
+        title: countdownSticker.title,
+        targetDate: countdownSticker.endsAt,
+        color: countdownSticker.color,
+      }
+    : null;
+  const storyLink = linkSticker
+    ? { linkId: linkSticker.id, url: linkSticker.url, text: linkSticker.label }
+    : null;
+  const canvasStickers = (story.stickers ?? []).filter(
+    (item) =>
+      item.type !== 'poll' &&
+      item.type !== 'question' &&
+      item.type !== 'quiz' &&
+      item.type !== 'slider' &&
+      item.type !== 'music' &&
+      item.type !== 'countdown' &&
+      item.type !== 'link'
+  );
   const created = await createStoryRemote({
+    media_url: mediaUrl,
+    poll,
+    question,
+    quiz,
+    slider,
+    story_music: musicCard,
+    countdown,
+    story_link: storyLink,
     media_type: storyMediaType(story.kind),
     media_key: mediaKey,
     save_to_archive: Boolean(story.archived),
@@ -237,11 +353,16 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     photo_scale: story.photoScale,
     background_color: story.background ?? '#000000',
     audience: storyAudience(story.audience),
-    stickers: story.stickers ?? [],
+    // A close story carries the handles; the Worker maps them to account ids.
+    closeFriendsIds:
+      story.audience === 'close_friends' ? useSettingsStore.getState().closeFriends : [],
+    stickers: canvasStickers,
     text_layers: story.texts ?? [],
     drawings: story.drawings ?? [],
     caption: story.caption ?? story.text ?? null,
     music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist } : null,
+    video_volume: story.videoVolume,
+    music_volume: story.musicVolume,
   });
   return created?.id ? created : null;
 }
@@ -447,6 +568,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       filterIntensity: input.filterIntensity,
       effect: input.effect,
       music: input.music,
+      videoVolume: input.videoVolume,
+      musicVolume: input.musicVolume,
     };
     if (isApiConfigured && !(await isStoryPrivacyEnforced())) {
       return { status: 'failed', message: 'Story privacy is not available on the server yet. Try again later.' };

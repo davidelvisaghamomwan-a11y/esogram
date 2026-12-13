@@ -1,5 +1,6 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Image, Platform, StyleSheet, View, type ImageStyle, type StyleProp } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from 'react-native';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import type { Story } from '@/lib/storyData';
@@ -12,16 +13,20 @@ type Props = {
   story: Story;
   paused: boolean;
   muted?: boolean;
+  /** 0 to 1: how loud the video's own sound is. */
+  volume?: number;
+  /** Keep the clip running, as on the editor page before it is posted. */
+  loop?: boolean;
 };
 
 /**
  * Photo, video, boomerang or a coloured text card, full-bleed under the UI.
  * The viewer owns the timer and sound setting; the player follows `paused`.
  */
-export function StoryMedia({ story, paused, muted = true }: Props) {
+export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false }: Props) {
   const source = useStorySource(story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image);
   if (story.kind === 'video' || story.kind === 'boomerang') {
-    return <StoryVideo story={story} paused={paused} muted={muted} source={source} />;
+    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} source={source} />;
   }
 
   if (story.kind === 'text') {
@@ -39,10 +44,11 @@ export function StoryMedia({ story, paused, muted = true }: Props) {
   );
 }
 
-function StoryVideo({ story, paused, muted = true, source }: Props & { source: VideoSource }) {
+function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, source }: Props & { source: VideoSource }) {
   const player = useVideoPlayer(source, (instance) => {
-    instance.loop = story.kind === 'boomerang';
+    instance.loop = story.kind === 'boomerang' || loop;
     instance.muted = muted;
+    instance.volume = Math.max(0, Math.min(1, volume));
   });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     source ? 'loading' : 'error'
@@ -56,7 +62,8 @@ function StoryVideo({ story, paused, muted = true, source }: Props & { source: V
 
   useEffect(() => {
     player.muted = muted;
-  }, [player, muted]);
+    player.volume = Math.max(0, Math.min(1, volume));
+  }, [player, muted, volume]);
 
   useEffect(() => {
     const subscription = player.addListener('statusChange', ({ status: next }) => {
@@ -77,6 +84,17 @@ function StoryVideo({ story, paused, muted = true, source }: Props & { source: V
   }, [paused, player]);
 
   const playingEvent = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  // A browser can refuse to start a video with sound without a tap. When the
+  // preview stays still, this button starts it and the sound is full.
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    if (paused || playingEvent.isPlaying) {
+      setBlocked(false);
+      return;
+    }
+    const timer = setTimeout(() => setBlocked(!player.playing), 900);
+    return () => clearTimeout(timer);
+  }, [paused, player, playingEvent.isPlaying]);
 
   return (
     <View style={styles.fill}>
@@ -92,6 +110,21 @@ function StoryVideo({ story, paused, muted = true, source }: Props & { source: V
       ) : null}
       {/* Keeps the poster visible until the first frame. */}
       {status === 'loading' && !playingEvent.isPlaying ? <View style={styles.black} /> : null}
+      {blocked && status !== 'error' ? (
+        <Pressable
+          style={styles.playOverlay}
+          onPress={() => {
+            setBlocked(false);
+            player.play();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Play the video">
+          <View style={styles.playCircle}>
+            <Ionicons name="play" size={26} color="#000000" />
+          </View>
+          <Text style={styles.playText}>Tap to play</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -165,4 +198,19 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: STORY.background,
   },
+  playOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  playCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
 });

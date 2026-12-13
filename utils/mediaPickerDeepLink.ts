@@ -119,7 +119,7 @@ export function editorHrefFor(
     ),
   };
 
-  const base = kind === 'story' ? '/story/editor' : kind === 'reel' ? '/create/caption' : '/create/edit';
+  const base = kind === 'story' ? '/story/editor' : kind === 'reel' ? '/create/reel/edit' : '/create/edit';
   if (kind === 'reel') query.kind = 'reel';
 
   const search = Object.entries(query)

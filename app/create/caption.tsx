@@ -30,7 +30,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateAudience } from '@/store/createStore';
@@ -51,12 +51,17 @@ import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { CreateMediaView } from '@/components/create/CreateMediaView';
+import { MentionSuggestions } from '@/components/MentionSuggestions';
+import { applyMention, findActiveMention } from '@/utils/parseMentions';
+import { placeCursorAt } from '@/utils/textCursor';
 import { CreateHeader, ProgressBar } from '@/components/create/ui';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { generatePostLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 
 const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
+// The reel caption page is dark, as in the brief, whatever the app theme is.
+const REEL = { background: '#0B0B0B', card: '#1C1C1E', text: '#FFFFFF', muted: '#9A9A9E', blue: '#0A84FF' };
 const REMINDERS = ['In 1 hour', 'Tonight', 'Tomorrow morning', 'Next week'];
 
 export default function CreateCaptionScreen() {
@@ -79,9 +84,9 @@ export default function CreateCaptionScreen() {
   const audioId = typeof params.audioId === 'string' ? params.audioId : undefined;
   const audioName = typeof params.audioName === 'string' ? params.audioName : undefined;
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const { gutter, mediaWidth } = useLayout();
   const me = useProfileStore((state) => state.me);
-  const users = useProfileStore((state) => state.users);
   const addPost = useProfileStore((state) => state.addPost);
   const addReel = useProfileStore((state) => state.addReel);
 
@@ -105,6 +110,7 @@ export default function CreateCaptionScreen() {
   const audience = useCreateStore((state) => state.audience);
   const progress = useCreateStore((state) => state.progress);
   const setCaption = useCreateStore((state) => state.setCaption);
+  const setSetting = useCreateStore((state) => state.setSetting);
   const setShareTo = useCreateStore((state) => state.setShareTo);
   const setAudience = useCreateStore((state) => state.setAudience);
   const setReminder = useCreateStore((state) => state.setReminder);
@@ -131,6 +137,8 @@ export default function CreateCaptionScreen() {
   const isReel = kind === 'reel' || flow === 'reel';
   const isStory = kind === 'story' || flow === 'story';
   const newPost = !editing && !isReel && !isStory;
+  // A video post shows one wide card above the caption rows.
+  const isVideoPost = newPost && media[0]?.type === 'video';
   const reviewWidth = (mediaWidth - 2 * gutter) * (media.length === 1 ? 0.52 : 0.36);
   usePreventRemove(!editing && !isStory && publishing, () => {});
 
@@ -138,22 +146,16 @@ export default function CreateCaptionScreen() {
     if (!publishing && publishedReelId) goReplace(`/reel/${encodeURIComponent(publishedReelId)}`);
   }, [publishedReelId, publishing]);
 
-  // "@alex" or "#travel" at the end of the caption drives the suggestion list.
+  // "#travel" at the end of the caption keeps its own short list. The @ sheet is
+  // the shared MentionSuggestions, the same one the comment field opens.
   const token = useMemo(() => {
-    const match = /(^|\s)([@#])([\w.]*)$/.exec(caption);
+    const match = /(^|\s)#(\w*)$/.exec(caption);
     if (!match) return null;
-    return { symbol: match[2], query: match[3].toLowerCase(), start: caption.length - match[3].length - 1 };
+    return { query: match[2].toLowerCase(), start: caption.length - match[2].length - 1 };
   }, [caption]);
 
-  const mentionMatches = useMemo(() => {
-    if (!token || token.symbol !== '@') return [];
-    return Object.values(users)
-      .filter((user) => user.username.includes(token.query))
-      .slice(0, 5);
-  }, [token, users]);
-
   const hashtagMatches = useMemo(() => {
-    if (!token || token.symbol !== '#') return [];
+    if (!token) return [];
     const pool = ['travel', 'food', 'gym', 'lagos', 'vibes', 'photography', 'reels', 'story'];
     const needle = token.query || '';
     return pool.filter((tag) => tag.includes(needle)).slice(0, 5);
@@ -162,8 +164,42 @@ export default function CreateCaptionScreen() {
   const insert = (value: string) => {
     if (!token) return;
     const before = caption.slice(0, token.start);
-    setCaption(`${before}${token.symbol}${value} `);
+    setCaption(`${before}#${value} `);
     inputRef.current?.focus();
+  };
+
+  /** The @ handle at the cursor, or null when the caption has none open. */
+  const [suggestion, setSuggestion] = useState<{
+    query: string;
+    startIndex: number;
+    endIndex: number;
+  } | null>(null);
+  const caretRef = useRef(0);
+  const previousRef = useRef('');
+
+  const handleCaptionChange = (value: string) => {
+    setCaption(value);
+    // Native reports the cursor on every keystroke; the web field may not, so a
+    // longer value means the letters went in at the end.
+    let at = Math.min(caretRef.current, value.length);
+    if (value.length > previousRef.current.length) {
+      const added = value.length - previousRef.current.length;
+      at = at === 0 ? value.length : Math.min(value.length, at + added);
+    }
+    previousRef.current = value;
+    caretRef.current = at;
+    setSuggestion(findActiveMention(value, at));
+  };
+
+  const selectMention = (username: string) => {
+    if (!suggestion) return;
+    const next = applyMention(caption, suggestion.startIndex, suggestion.endIndex, username);
+    setCaption(next);
+    const nextCaret = suggestion.startIndex + username.length + 2;
+    caretRef.current = nextCaret;
+    setSuggestion(null);
+    inputRef.current?.focus();
+    placeCursorAt(inputRef.current, nextCaret);
   };
 
   // Edit mode opens with the words the post has now.
@@ -452,6 +488,120 @@ export default function CreateCaptionScreen() {
     );
   }
 
+  /*
+   * Reel caption: the dark page from the brief. A video card with the caption
+   * on it, the four rows in one card, "Also share to Feed" in a second card,
+   * and the big blue Share button at the bottom.
+   */
+  if (isReel && !editing) {
+    return (
+      <SafeAreaView style={styles.reelScreen} edges={['top', 'bottom']}>
+        <View style={styles.reelHeader}>
+          <Pressable
+            onPress={() => goBack('/create/reel/edit')}
+            style={styles.reelBack}
+            accessibilityRole="button"
+            accessibilityLabel="Back">
+            <Ionicons name="chevron-back" size={26} color={REEL.text} />
+          </Pressable>
+          <Text style={styles.reelTitle}>New reel</Text>
+          <Pressable
+            onPress={() => void publish()}
+            disabled={publishing}
+            style={styles.reelShareTop}
+            accessibilityRole="button"
+            accessibilityLabel="Share">
+            <Text style={[styles.reelShareTopText, publishing ? { color: REEL.muted } : null]}>
+              {publishing ? 'Sharing…' : 'Share'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <ScrollView
+          contentContainerStyle={{ padding: gutter, paddingBottom: 96, gap: 14, width: mediaWidth, alignSelf: 'center' }}
+          keyboardShouldPersistTaps="handled">
+          <View style={styles.reelCard}>
+            {media[0]?.thumbnail ? (
+              <Image source={{ uri: media[0].thumbnail }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+            ) : media[0] ? (
+              <CreateMediaView asset={media[0]} />
+            ) : null}
+            <View style={styles.reelCaptionPill}>
+              <Ionicons name="pencil" size={18} color={REEL.text} />
+              <TextInput
+                value={caption}
+                onChangeText={handleCaptionChange}
+                placeholder="Write a caption..."
+                placeholderTextColor={REEL.text}
+                multiline
+                maxLength={2200}
+                editable={!publishing}
+                style={styles.reelCaptionInput}
+                accessibilityLabel="Write a caption"
+              />
+            </View>
+          </View>
+
+          <View style={styles.reelRows}>
+            <ReelRow icon="link-outline" title="Tag people" value={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined} onPress={() => go('/create/tag-people')} />
+            <ReelRow icon="person-outline" title="Add location" value={location?.name} onPress={() => go('/create/add-location')} />
+            <ReelRow icon="musical-notes-outline" title="Add music" value={music?.title} onPress={() => go('/create/add-music')} />
+            <ReelRow icon="globe-outline" title="Audience" value={audience} onPress={() => setAudienceSheet(true)} last />
+          </View>
+
+          <View style={styles.reelToggleRow}>
+            <Text style={styles.reelToggleLabel}>Also share to Feed</Text>
+            <Switch
+              value={!settings.hideFromFeed}
+              onValueChange={(value) => setSetting('hideFromFeed', !value)}
+              trackColor={{ true: REEL.blue, false: '#3A3A3C' }}
+              thumbColor={REEL.text}
+              accessibilityLabel="Also share to Feed"
+            />
+          </View>
+
+          {publishError ? <Text style={styles.reelError}>{publishError}</Text> : null}
+        </ScrollView>
+
+        <View style={[styles.reelFooter, { paddingBottom: insets.bottom + 10 }]}>
+          <Pressable
+            onPress={() => void publish()}
+            disabled={publishing || !media.length}
+            style={[styles.reelShare, publishing || !media.length ? { opacity: 0.6 } : null]}
+            accessibilityRole="button"
+            accessibilityLabel="Share reel">
+            <Text style={styles.reelShareText}>{publishing ? 'Sharing…' : 'Share'}</Text>
+          </Pressable>
+        </View>
+
+        <Sheet visible={audienceSheet} onClose={() => setAudienceSheet(false)} title="Who can see this">
+          {AUDIENCES.map((item) => (
+            <ListRow
+              key={item}
+              title={item}
+              onPress={() => {
+                setAudience(item);
+                setAudienceSheet(false);
+              }}
+              right={audience === item ? <Ionicons name="checkmark" size={20} color={theme.accent} /> : undefined}
+            />
+          ))}
+        </Sheet>
+
+        <Sheet visible={publishing} onClose={() => {}} title="Sharing reel">
+          <View style={styles.uploadStatus}>
+            <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{uploadLabel || 'Preparing media'}</Text>
+            <ProgressBar value={progress} />
+            {canCancel ? <PrimaryButton label="Cancel upload" variant="secondary"
+              onPress={() => { uploadController.current?.abort(); setCanCancel(false); }} /> : null}
+          </View>
+        </Sheet>
+
+        <Notice message={notice} />
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
       <KeyboardAvoidingView
@@ -461,10 +611,10 @@ export default function CreateCaptionScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 8 : 0}>
       <CreateHeader
         title={
-          editing ? 'Edit post' : isReel ? 'New Reel' : isStory ? 'New Story' : 'New Post'
+          editing ? 'Edit post' : isReel ? 'New reel' : isStory ? 'New Story' : 'New post'
         }
         onBack={() => !publishing && (editing ? goBack(`/post/${editPostId}`) : goBack('/create/edit'))}
-        right={newPost ? null : (
+        right={
           <Pressable
             onPress={() => void (editing ? saveEdit() : publish())}
             disabled={editing ? saving : publishing}
@@ -479,7 +629,7 @@ export default function CreateCaptionScreen() {
               {editing ? (saving ? 'Saving…' : 'Save') : publishing ? 'Sharing…' : 'Share'}
             </Text>
           </Pressable>
-        )}
+        }
       />
       {editing || newPost ? null : <ProgressBar value={progress} />}
 
@@ -497,7 +647,7 @@ export default function CreateCaptionScreen() {
           />
         ) : null}
 
-        {newPost && media.length ? (
+        {newPost && media.length > 1 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.reviewStrip} accessibilityLabel="Media in post order">
             {media.map((asset, index) => (
@@ -513,17 +663,38 @@ export default function CreateCaptionScreen() {
             ))}
           </ScrollView>
         ) : null}
+        {isVideoPost && media[0] ? (
+          <View style={styles.videoCard}>
+            <Image
+              source={{ uri: media[0].thumbnail ?? media[0].uri }}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+              accessibilityLabel="Your video"
+            />
+            <View style={styles.videoCardPlay}>
+              <Ionicons name="play" size={28} color="#FFFFFF" />
+            </View>
+          </View>
+        ) : null}
+
         <View style={styles.topRow}>
-          {editing || newPost ? null : media[0] ? (
-            <Image source={{ uri: media[0].uri }} style={styles.thumb} />
+          {editing || isVideoPost ? null : media[0] ? (
+            <Image
+              source={{ uri: media[0].thumbnail ?? media[0].uri }}
+              style={styles.thumb}
+              accessibilityLabel={media[0].type === 'video' ? 'Your video' : 'Your photo'}
+            />
           ) : (
             <View style={[styles.thumb, { backgroundColor: theme.skeleton }]} />
           )}
           <TextInput
             ref={inputRef}
             value={caption}
-            onChangeText={setCaption}
-            placeholder="Write a caption…"
+            onChangeText={handleCaptionChange}
+            onSelectionChange={(event) => {
+              caretRef.current = event.nativeEvent.selection.end;
+            }}
+            placeholder="Write a caption..."
             editable={!publishing}
             placeholderTextColor={theme.textMuted}
             multiline
@@ -536,18 +707,11 @@ export default function CreateCaptionScreen() {
           <Text accessibilityRole="alert" style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
         ) : null}
 
-        {mentionMatches.length ? (
-          <View style={[styles.suggest, { borderColor: theme.border }]}>
-            {mentionMatches.map((user) => (
-              <ListRow
-                key={user.username}
-                title={user.username}
-                subtitle={user.displayName}
-                onPress={() => insert(user.username)}
-              />
-            ))}
-          </View>
-        ) : null}
+        <MentionSuggestions
+          visible={suggestion !== null}
+          mentionQuery={suggestion?.query ?? ''}
+          onSelectUser={selectMention}
+        />
 
         {hashtagMatches.length ? (
           <View style={[styles.suggest, { borderColor: theme.border }]}>
@@ -560,54 +724,54 @@ export default function CreateCaptionScreen() {
         {/* Sub-links belong to a new post, not to a caption edit. */}
         {editing ? null : (
         <>
-        <View style={styles.rows}>
-          <ListRow
+        <View style={[styles.rows, { borderTopColor: theme.border }]}>
+          <CaptionRow
+            icon="person-outline"
             title="Tag people"
-            subtitle={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined}
-            icon="person-add-outline"
+            value={tags.length ? tags.map((tag) => `@${tag.username}`).join(', ') : undefined}
             onPress={() => go('/create/tag-people')}
           />
-          <ListRow
+          <CaptionRow
+            icon="location-outline"
             title="Add location"
-            subtitle={
+            value={
               location
                 ? location.name
                 : suggestedLocation
                   ? `Suggested: ${suggestedLocation.name}`
                   : undefined
             }
-            icon="location-outline"
             onPress={() => go('/create/add-location')}
           />
-          <ListRow
-            title="Add music"
-            subtitle={music ? `${music.title} · ${music.artist}` : undefined}
+          <CaptionRow
             icon="musical-notes-outline"
+            title="Add music"
+            value={music ? `${music.title} · ${music.artist}` : undefined}
             onPress={() => go('/create/add-music')}
           />
-          <ListRow
-            title="Add reminder"
-            subtitle={reminder ?? 'Get a reminder to check this post'}
+          <CaptionRow
+            icon="globe-outline"
+            title="Audience"
+            value={audience}
+            onPress={() => setAudienceSheet(true)}
+          />
+          <CaptionRow
             icon="alarm-outline"
+            title="Add reminder"
+            value={reminder ?? undefined}
             onPress={() => setReminderSheet(true)}
           />
-          <ListRow
-            title="Advanced settings"
-            subtitle={
-              settings.disableComments
-                ? 'Comments off · likes hidden'
-                : settings.hideLikes
-                  ? 'Like counts hidden'
-                  : 'Comments, likes, remixing'
-            }
+          <CaptionRow
             icon="options-outline"
+            title="Advanced settings"
+            value={
+              settings.disableComments
+                ? 'Comments off'
+                : settings.hideLikes
+                  ? 'Likes hidden'
+                  : undefined
+            }
             onPress={() => go('/create/advanced-settings')}
-          />
-          <ListRow
-            title="Audience"
-            subtitle={audience}
-            icon="people-outline"
-            onPress={() => setAudienceSheet(true)}
           />
         </View>
 
@@ -657,10 +821,15 @@ export default function CreateCaptionScreen() {
           </>
         )}
       </ScrollView>
-      {newPost ? (
+
+      {/* A video post keeps its Share button at the bottom of the page. */}
+      {newPost && media[0]?.type === 'video' ? (
         <View style={[styles.shareFooter, { paddingHorizontal: gutter, borderColor: theme.border }]}>
-          <PrimaryButton label={publishError ? 'Try sharing again' : 'Share'}
-            disabled={publishing || !media.length} onPress={() => void publish()} />
+          <PrimaryButton
+            label={publishing ? 'Sharing…' : 'Share'}
+            disabled={publishing || !media.length}
+            onPress={() => void publish()}
+          />
         </View>
       ) : null}
 
@@ -717,6 +886,75 @@ export default function CreateCaptionScreen() {
   );
 }
 
+/** One row of the dark reel caption card. */
+function ReelRow({
+  icon,
+  title,
+  value,
+  onPress,
+  last,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  value?: string;
+  onPress: () => void;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.reelRow, last ? null : styles.reelRowLine]}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${title}, ${value}` : title}>
+      <Ionicons name={icon} size={22} color={REEL.text} />
+      <Text style={styles.reelRowTitle} numberOfLines={1}>
+        {title}
+      </Text>
+      {value ? (
+        <Text style={styles.reelRowValue} numberOfLines={1}>
+          {value}
+        </Text>
+      ) : null}
+      <Ionicons name="chevron-forward" size={18} color={REEL.muted} />
+    </Pressable>
+  );
+}
+
+/** One row of the caption page: round icon, name, current value, chevron. */
+function CaptionRow({
+  icon,
+  title,
+  value,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  value?: string;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.capRow, { borderBottomColor: theme.border }]}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${title}, ${value}` : title}>
+      <View style={[styles.capIcon, { backgroundColor: theme.surface }]}>
+        <Ionicons name={icon} size={20} color={theme.text} />
+      </View>
+      <Text style={[styles.capTitle, { color: theme.text }]} numberOfLines={1}>
+        {title}
+      </Text>
+      {value ? (
+        <Text style={[styles.capValue, { color: theme.textMuted }]} numberOfLines={1}>
+          {value}
+        </Text>
+      ) : null}
+      <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   reviewStrip: { gap: 8 },
@@ -737,8 +975,98 @@ const styles = StyleSheet.create({
     marginTop: 8,
     backgroundColor: '#EFEFEF',
   },
-  thumb: { width: 84, height: 84, borderRadius: 6 },
-  captionInput: { flex: 1, minHeight: 84, fontSize: 15, textAlignVertical: 'top' },
+  thumb: { width: 96, height: 96, borderRadius: 8 },
+  videoCard: { width: '100%', aspectRatio: 16 / 10, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000000' },
+  videoCardPlay: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '40%',
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  thumbPlay: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: 34,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  captionInput: {
+    flex: 1,
+    minHeight: 96,
+    fontSize: 15,
+    textAlignVertical: 'top',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  reelScreen: { flex: 1, backgroundColor: REEL.background },
+  reelHeader: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 8 },
+  reelBack: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  reelTitle: { flex: 1, color: REEL.text, fontSize: 22, fontWeight: '700', paddingLeft: 4 },
+  reelShareTop: { minHeight: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  reelShareTopText: { color: REEL.blue, fontSize: 17, fontWeight: '700' },
+  reelCard: { borderRadius: 18, overflow: 'hidden', aspectRatio: 16 / 10, backgroundColor: '#000000' },
+  reelCaptionPill: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+  },
+  reelCaptionInput: { flex: 1, color: REEL.text, fontSize: 16, maxHeight: 90 },
+  reelRows: { borderRadius: 16, backgroundColor: REEL.card, paddingHorizontal: 14 },
+  reelRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62 },
+  reelRowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#2C2C2E' },
+  reelRowTitle: { flex: 1, color: REEL.text, fontSize: 17 },
+  reelRowValue: { maxWidth: '45%', color: REEL.muted, fontSize: 16, textAlign: 'right' },
+  reelToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 62,
+    paddingHorizontal: 16,
+    borderRadius: 16,
+    backgroundColor: REEL.card,
+  },
+  reelToggleLabel: { color: REEL.text, fontSize: 17 },
+  reelError: { color: '#FF6B6B', fontSize: 13 },
+  reelFooter: { paddingHorizontal: 16, paddingTop: 8 },
+  reelShare: {
+    minHeight: 54,
+    borderRadius: 14,
+    backgroundColor: REEL.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reelShareText: { color: REEL.text, fontSize: 18, fontWeight: '700' },
+  capRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 62,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  capIcon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  capTitle: { flex: 1, fontSize: 16 },
+  capValue: { maxWidth: '45%', fontSize: 15, textAlign: 'right' },
   suggest: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 10 },
   rows: { marginTop: 12 },
   section: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', marginTop: 18, marginBottom: 4 },

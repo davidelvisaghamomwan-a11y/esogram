@@ -16,10 +16,16 @@
  * the switch reads as a move, not a repaint.
  */
 import { useEffect, useMemo, useRef } from 'react';
-import { Animated, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, StyleSheet, Text, View } from 'react-native';
 import { useExplorePalette } from '@/lib/exploreTheme';
-import type { SearchAudio, SearchPerson, SearchPlace, SearchTag } from '@/lib/searchData';
-import { AccountRow, AudioRow, PersonCard, PlaceRow, TagRow, TagTile } from './SearchRows';
+import type {
+  SearchAudio,
+  SearchPerson,
+  SearchPlace,
+  SearchReel,
+  SearchTag,
+} from '@/lib/searchData';
+import { AccountRow, AudioRow, PlaceRow, ReelTile, TagRow } from './SearchRows';
 import { SectionHeader } from './ui';
 import type { DiscoverTab } from './SearchTabs';
 
@@ -46,6 +52,7 @@ export function SearchResultsList({
   onOpenAudio,
   onPlayAudio,
   onUseAudio,
+  onOpenReel,
   playingAudioId,
   tagSubtitleFor,
 }: {
@@ -57,6 +64,7 @@ export function SearchResultsList({
     tags: SearchTag[];
     places: SearchPlace[];
     audio: SearchAudio[];
+    reels: SearchReel[];
   };
   isMe: string;
   onSeeAll: (group: SearchGroup) => void;
@@ -72,6 +80,7 @@ export function SearchResultsList({
   onOpenAudio: (audio: SearchAudio) => void;
   onPlayAudio: (audio: SearchAudio) => void;
   onUseAudio: (audio: SearchAudio) => void;
+  onOpenReel: (reel: SearchReel) => void;
   playingAudioId: string | null;
   /** The calm second line for a tag row: who follows it, or where it trends. */
   tagSubtitleFor?: (tag: SearchTag) => string;
@@ -93,6 +102,12 @@ export function SearchResultsList({
   const tags = useMemo(() => results.tags.slice(0, limit), [limit, results.tags]);
   const places = useMemo(() => results.places.slice(0, limit), [limit, results.places]);
   const audio = useMemo(() => results.audio.slice(0, limit), [limit, results.audio]);
+  const reels = useMemo(() => results.reels.slice(0, limit), [limit, results.reels]);
+
+  const reelTiles = (rows: SearchReel[]) =>
+    rows.map((reel) => (
+      <ReelTile key={reel.id} reel={reel} onOpen={() => onOpenReel(reel)} />
+    ));
 
   const accountRows = (rows: SearchPerson[]) =>
     rows.map((person) => (
@@ -153,7 +168,9 @@ export function SearchResultsList({
           ? !results.tags.length
           : tab === 'places'
             ? !results.places.length
-            : !results.audio.length;
+            : tab === 'reels'
+              ? !results.reels.length
+              : !results.audio.length;
 
   if (isEmpty) {
     return null;
@@ -169,6 +186,11 @@ export function SearchResultsList({
       }}>
       {tab === 'top' ? (
         <>
+          {/* The line the brief asks for: what the mixed list is a top of. */}
+          <Text style={[styles.filteredLine, { color: palette.secondary }]}>
+            {`FILTERED RESULTS · TOP ${results.people.length ? 'ACCOUNTS' : 'RESULTS'}`}
+          </Text>
+
           {results.people.length ? (
             <>
               <SectionHeader
@@ -176,45 +198,39 @@ export function SearchResultsList({
                 action="See all"
                 onAction={() => onSeeAll('accounts')}
               />
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={styles.shelf}>
-                {results.people.slice(0, 3).map((person) => (
-                  <PersonCard
-                    key={person.username}
-                    person={person}
-                    onOpen={() => onOpenPerson(person)}
-                    onFollow={() => onFollowPerson(person)}
-                  />
-                ))}
-              </ScrollView>
+              {accountRows(results.people.slice(0, 2))}
             </>
           ) : null}
 
           {results.tags.length ? (
             <>
-              <SectionHeader title="Tags" action="See all" onAction={() => onSeeAll('tags')} />
-              <View style={styles.tagGrid}>
-                {results.tags.slice(0, 3).map((tag) => (
-                  <TagTile key={tag.tag} tag={tag} onOpen={() => onOpenTag(tag)} />
-                ))}
-              </View>
+              <SectionHeader
+                title="Hashtags"
+                action="See all"
+                onAction={() => onSeeAll('tags')}
+              />
+              {tagRows(results.tags.slice(0, 2))}
             </>
           ) : null}
 
           {results.places.length ? (
             <>
               <SectionHeader title="Places" action="See all" onAction={() => onSeeAll('places')} />
-              {placeRows(results.places.slice(0, 3))}
+              {placeRows(results.places.slice(0, 2))}
+            </>
+          ) : null}
+
+          {results.reels.length ? (
+            <>
+              <SectionHeader title="Reels" />
+              <View style={styles.reelGrid}>{reelTiles(results.reels.slice(0, 2))}</View>
             </>
           ) : null}
 
           {results.audio.length ? (
             <>
               <SectionHeader title="Audio" action="See all" onAction={() => onSeeAll('audio')} />
-              {audioRows(results.audio.slice(0, 3))}
+              {audioRows(results.audio.slice(0, 2))}
             </>
           ) : null}
         </>
@@ -223,12 +239,13 @@ export function SearchResultsList({
       {tab === 'accounts' ? accountRows(people) : null}
       {tab === 'tags' ? tagRows(tags) : null}
       {tab === 'places' ? placeRows(places) : null}
+      {tab === 'reels' ? <View style={styles.reelGrid}>{reelTiles(reels)}</View> : null}
       {tab === 'audio' ? audioRows(audio) : null}
 
       {/* The one quiet line at the end: it says the list is complete. */}
       {tab !== 'top' && !isEmpty ? (
         <Text style={[styles.end, { color: palette.secondary }]}>
-          {`End of ${tab === 'accounts' ? 'accounts' : tab} for “${query}”`}
+          {`End of ${tab === 'accounts' ? 'accounts' : tab === 'tags' ? 'hashtags' : tab} for “${query}”`}
         </Text>
       ) : null}
     </Animated.View>
@@ -241,6 +258,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     paddingHorizontal: 8,
     paddingBottom: 2,
+  },
+  filteredLine: {
+    fontSize: 13,
+    letterSpacing: 0.6,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 2,
+  },
+  // Three squares to a row with a hairline gutter, as the reference shows.
+  reelGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 2,
+    paddingHorizontal: 2,
+    paddingBottom: 4,
   },
   end: { fontSize: 12, textAlign: 'center', paddingVertical: 18 },
 });

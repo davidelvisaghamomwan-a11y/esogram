@@ -21,7 +21,6 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
-import { NotificationToast } from '@/components/notifications/NotificationToast';
 import { useNotificationPalette } from '@/lib/notificationTheme';
 import {
   seedNotifications,
@@ -353,8 +352,6 @@ export default function NotificationsSettingsScreen() {
           />
         ))}
       </Sheet>
-
-      <NotificationToast />
     </SafeAreaView>
   );
 }

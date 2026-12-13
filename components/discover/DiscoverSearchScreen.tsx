@@ -42,6 +42,7 @@ import {
   buildAudio,
   buildPeople,
   buildPlaces,
+  buildReels,
   buildSearchResults,
   buildTags,
   hasSearchResults,
@@ -55,6 +56,7 @@ import {
   type SearchAudio,
   type SearchPerson,
   type SearchPlace,
+  type SearchReel,
   type SearchTag,
 } from '@/lib/searchData';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
@@ -195,6 +197,7 @@ export function DiscoverSearchScreen({
   );
   const placesAll = useMemo(() => buildPlaces(pool), [pool]);
   const audioAll = useMemo(() => buildAudio(reels), [reels]);
+  const reelsAll = useMemo(() => buildReels(reels), [reels]);
 
   const results = useMemo(
     () =>
@@ -204,8 +207,9 @@ export function DiscoverSearchScreen({
         tags: tagsAll,
         places: placesAll,
         audio: audioAll,
+        reels: reelsAll,
       }),
-    [audioAll, debounced, peopleAll, placesAll, seed, tagsAll]
+    [audioAll, debounced, peopleAll, placesAll, reelsAll, seed, tagsAll]
   );
 
   const suggested = useMemo(() => suggestedPeople(peopleAll, 4), [peopleAll]);
@@ -245,6 +249,9 @@ export function DiscoverSearchScreen({
   const openAudioResult = (audio: SearchAudio) => {
     addRecent(recentFromAudio(audio));
     openAudio(audio.id);
+  };
+  const openReelResult = (reel: SearchReel) => {
+    go(`/reel/${encodeURIComponent(reel.id)}`);
   };
 
   const play = (audio: SearchAudio) => {
@@ -314,7 +321,9 @@ export function DiscoverSearchScreen({
             ? results.places.length
             : tab === 'audio'
               ? results.audio.length
-              : 0;
+              : tab === 'reels'
+                ? results.reels.length
+                : 0;
     if (shown === 0 || page * 10 >= shown) return;
     setPage((value) => value + 1);
   };
@@ -497,6 +506,7 @@ export function DiscoverSearchScreen({
               addRecent(recentFromAudio(audio));
               go(`/create/reel?audioId=${encodeURIComponent(audio.id)}`);
             }}
+            onOpenReel={openReelResult}
             playingAudioId={playingAudioId}
             tagSubtitleFor={(tag) => tagSubtitleLine(tag.tag, pool, following, me)}
           />
@@ -509,7 +519,9 @@ export function DiscoverSearchScreen({
                 ? results.places.length
                 : tab === 'audio'
                   ? results.audio.length
-                  : 0) ? (
+                  : tab === 'reels'
+                    ? results.reels.length
+                    : 0) ? (
             <View style={styles.moreLoading}>
               <ActivityIndicator size="small" color={palette.secondary} />
             </View>

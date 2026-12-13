@@ -1,24 +1,27 @@
 /**
- * The five Search tabs: Top, Accounts, Audio, Tags, Places.
+ * The six Search tabs: Top, Accounts, Hashtags, Places, Reels, Audio.
  *
- * 40 px tall, 14 px label, a 2 px black underline on the active tab. The row
- * scrolls sideways on a narrow phone, so "Places" is never cut off.
+ * The selected tab is a white pill with a black underline inside it; the others
+ * are grey pills. The row scrolls sideways on a narrow phone, so "Hashtags" and
+ * "Audio" are never cut off.
  *
- * The selected tab also lives in the URL (`/explore/search?tab=tags`), so a
- * shared link and a tab tap open the same answer.
+ * The tab id stays `tags`, because `?tab=tags` links are already shared; the
+ * label is what the person reads, and that says Hashtags. `audio` stays last so
+ * the footer keeps its place at the end of the row.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useExplorePalette } from '@/lib/exploreTheme';
 
-export type DiscoverTab = 'top' | 'accounts' | 'audio' | 'tags' | 'places';
+export type DiscoverTab = 'top' | 'accounts' | 'audio' | 'tags' | 'places' | 'reels';
 
 export const DISCOVER_TABS: { id: DiscoverTab; label: string }[] = [
   { id: 'top', label: 'Top' },
   { id: 'accounts', label: 'Accounts' },
-  { id: 'audio', label: 'Audio' },
-  { id: 'tags', label: 'Tags' },
+  { id: 'tags', label: 'Hashtags' },
   { id: 'places', label: 'Places' },
+  { id: 'reels', label: 'Reels' },
+  { id: 'audio', label: 'Audio' },
 ];
 
 export function isDiscoverTab(value: unknown): value is DiscoverTab {
@@ -46,7 +49,11 @@ export function SearchTabs({
             <Pressable
               key={tab.id}
               onPress={() => onSelect(tab.id)}
-              style={styles.tab}
+              style={[
+                styles.tab,
+                { backgroundColor: selected ? palette.background : palette.searchBg },
+                selected ? { borderColor: palette.border } : null,
+              ]}
               accessibilityRole="tab"
               accessibilityState={{ selected }}
               accessibilityLabel={`${tab.label} results`}>
@@ -77,15 +84,18 @@ export function SearchTabs({
 
 const styles = StyleSheet.create({
   wrap: { borderBottomWidth: StyleSheet.hairlineWidth },
-  row: { alignItems: 'stretch', paddingHorizontal: 2 },
+  row: { alignItems: 'center', paddingHorizontal: 10, paddingVertical: 8, gap: 8 },
   tab: {
-    minHeight: 40,
+    minHeight: 38,
     paddingHorizontal: 14,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
   },
-  label: { fontSize: 14, paddingBottom: 9 },
+  label: { fontSize: 15, fontWeight: '600' },
   labelActive: { fontWeight: '700' },
-  underline: { height: 2, width: '100%', borderRadius: 1 },
-  spacer: { flex: 1, minWidth: 40, alignItems: 'center', justifyContent: 'center' },
+  underline: { height: 2, width: '74%', borderRadius: 1, marginTop: 3, marginBottom: 1 },
+  spacer: { minWidth: 36, alignItems: 'center', justifyContent: 'center' },
 });

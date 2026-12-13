@@ -80,7 +80,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
     <SafeAreaView style={styles.screen}>
       <View style={styles.canvas} onLayout={({ nativeEvent }) => setFrame(nativeEvent.layout)}>
         <View style={[StyleSheet.absoluteFill, params && filterStyle(params)]}>
-          <StoryMedia key={story.id} story={story} paused={paused} muted={muted} />
+          <StoryMedia key={story.id} story={story} paused={paused} muted={muted} volume={story.videoVolume ?? 1} />
         </View>
         {params && <FilterOverlay params={params} />}
         <View style={StyleSheet.absoluteFill} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

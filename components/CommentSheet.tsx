@@ -200,6 +200,7 @@ export function CommentSheet({
             setDraft('');
           }}
           onMenu={() => openMenu(item)}
+          onLongPress={() => openMenu(item)}
           onOpenReplies={() => go(`/post/${postId}/comments/${item.id}/replies`)}
           onOpenLikes={() => go(`/comments/${item.id}/likes`)}
         />
@@ -305,6 +306,16 @@ export function CommentSheet({
       <Sheet visible={menuFor !== null} onClose={() => setMenuFor(null)} title="Comment options">
         {menuFor ? (
           <>
+            <MenuRow
+              icon="return-down-back-outline"
+              label="Reply"
+              onPress={() => {
+                const target = menuFor;
+                setMenuFor(null);
+                setReplyTo(target);
+                setDraft('');
+              }}
+            />
             {menuFor.username !== me ? (
               <>
                 <MenuRow

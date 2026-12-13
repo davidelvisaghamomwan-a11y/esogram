@@ -38,19 +38,27 @@ const DEMOS: Demo[] = [
 const url = (seed: string, width = 600, height = 600) =>
   `https://picsum.photos/seed/${seed}/${width}/${height}`;
 
-export const MOCK_MEDIA: PickerAsset[] = DEMOS.map((demo) => ({
-  id: demo.id,
-  // Images and videos both point at a still on web: the browser has no
-  // gallery thumbnailer and the picker only needs a tile and a preview.
-  uri: url(demo.seed, 900, 1200),
-  thumbnail: url(demo.seed, 300, 300),
-  type: demo.type,
-  width: demo.width,
-  height: demo.height,
-  duration: demo.duration,
-  albumId: demo.albumId,
-  creationTime: Date.now() - DEMOS.indexOf(demo) * 60000,
-}));
+/** Public sample clips, so the browser can play a demo video. */
+const SAMPLE_VIDEOS = [
+  'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+  'https://media.w3.org/2010/05/sintel/trailer.mp4',
+];
+
+export const MOCK_MEDIA: PickerAsset[] = DEMOS.map((demo) => {
+  const clip = DEMOS.filter((item) => item.type === 'video').indexOf(demo);
+  return {
+    id: demo.id,
+    // A video points at a sample clip; its tile still comes from the photo.
+    uri: demo.type === 'video' ? SAMPLE_VIDEOS[clip % SAMPLE_VIDEOS.length] : url(demo.seed, 900, 1200),
+    thumbnail: url(demo.seed, 300, 300),
+    type: demo.type,
+    width: demo.width,
+    height: demo.height,
+    duration: demo.duration,
+    albumId: demo.albumId,
+    creationTime: Date.now() - DEMOS.indexOf(demo) * 60000,
+  };
+});
 
 export const MOCK_ALBUMS: PickerAlbum[] = [
   { id: 'recents', title: 'Recents', count: MOCK_MEDIA.length, cover: MOCK_MEDIA[0]?.thumbnail },

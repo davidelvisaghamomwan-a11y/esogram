@@ -123,6 +123,36 @@ export function AccountRow({
   );
 }
 
+/**
+ * One reel in the Reels grid: a square cover with a play mark in the corner.
+ * Two tiles to a row on the Top tab, three on the Reels tab.
+ */
+export function ReelTile({
+  reel,
+  onOpen,
+}: {
+  reel: { id: string; image: string; caption: string; views: number };
+  onOpen: () => void;
+}) {
+  const palette = useExplorePalette();
+  return (
+    <Pressable
+      onPress={onOpen}
+      style={styles.reelTile}
+      accessibilityRole="button"
+      accessibilityLabel={`Open reel ${reel.caption || reel.id}`}>
+      {reel.image ? (
+        <Image source={{ uri: reel.image }} style={styles.reelImage} resizeMode="cover" />
+      ) : (
+        <View style={[styles.reelImage, { backgroundColor: palette.searchBg }]} />
+      )}
+      <View style={styles.reelPlay}>
+        <Ionicons name="play" size={16} color="#FFFFFF" />
+      </View>
+    </Pressable>
+  );
+}
+
 /** Top tab shelf: the three closest accounts, side by side. */
 export function PersonCard({
   person,
@@ -450,6 +480,19 @@ export function RecentChip({
 }
 
 const styles = StyleSheet.create({
+  reelTile: { width: '32.4%', aspectRatio: 1, borderRadius: 4, overflow: 'hidden' },
+  reelImage: { width: '100%', height: '100%' },
+  reelPlay: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -16,17 +16,36 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Linking,
-  Modal,
-  PanResponder,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { PollSticker } from '@/components/PollSticker';
+import { QuestionSticker } from '@/components/QuestionSticker';
+import { QuizSticker } from '@/components/QuizSticker';
+import { EmojiSliderSticker } from '@/components/EmojiSliderSticker';
+import { MusicSticker } from '@/components/MusicSticker';
+import { CountdownSticker } from '@/components/CountdownSticker';
+import { LinkSticker } from '@/components/LinkSticker';
+import {
+  answerQuestion as answerQuestionRemote,
+  getLinkClicks,
+  getQuizResults,
+  getSliderResults,
+  setCountdownReminder,
+  trackLinkClick,
+  voteQuiz,
+  voteSlider,
+  type QuizResults,
+  type SliderResults,
+} from '@/utils/cloudflareApi';
+import { pollEndsLabel } from '@/lib/pollDraft';
 import { STORY } from '@/lib/storyTheme';
 import type { StorySticker } from '@/lib/storyData';
 import { useStoryStore } from '@/store/storyStore';
@@ -36,6 +55,12 @@ import { go } from '@/utils/navigation';
 type Props = {
   storyId: string;
   sticker: StorySticker;
+  /** True when the signed-in account posted this story. */
+  isOwner?: boolean;
+  /** When the story leaves the ring: the poll ends at the same moment. */
+  endsAt?: string;
+  /** The viewer started or stopped typing an answer: pause the story bar. */
+  onAnswerFocus?: (focused: boolean) => void;
 };
 
 const EMPTY_ANSWERS: string[] = [];
@@ -44,7 +69,7 @@ function flash(text: string) {
   useNotificationStore.getState().flash(text);
 }
 
-export function StoryStickerView({ storyId, sticker }: Props) {
+export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, onAnswerFocus }: Props) {
   const pollVote = useStoryStore((state) => state.pollVotes[storyId]);
   const quizChoice = useStoryStore((state) => state.quizChoices[storyId]);
   const sliderValue = useStoryStore((state) => state.sliders[storyId]);
@@ -56,45 +81,48 @@ export function StoryStickerView({ storyId, sticker }: Props) {
   const reminded = useStoryStore((state) => state.reminders.includes(storyId));
   const storedAnswers = useStoryStore((state) => state.answers[storyId]);
   const answers = storedAnswers ?? EMPTY_ANSWERS;
-  const [asking, setAsking] = useState(false);
   const [draft, setDraft] = useState('');
-  const [trackWidth, setTrackWidth] = useState(220);
-  const [dragValue, setDragValue] = useState<number | null>(null);
-  const dragRef = useRef<number | null>(null);
+  const [quizResults, setQuizResults] = useState<QuizResults | null>(null);
+  const [sliderResults, setSliderResults] = useState<SliderResults | null>(null);
+  const [linkClicks, setLinkClicks] = useState<number | null>(null);
 
-  const slider = useMemo(
-    () => {
-      if (sticker.type !== 'slider') return null;
-      const commit = (value: number) => {
-        dragRef.current = null;
-        setDragValue(null);
-        setSlider(storyId, sticker.id, Math.round(value));
-        flash('Slider sent');
-      };
-      const responder = PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: () => true,
-        onPanResponderGrant: (event) => {
-          const next = Math.max(0, Math.min(100, (event.nativeEvent.locationX / trackWidth) * 100));
-          dragRef.current = next;
-          setDragValue(next);
-        },
-        onPanResponderMove: (event) => {
-          const next = Math.max(
-            0,
-            Math.min(100, (event.nativeEvent.locationX / trackWidth) * 100)
-          );
-          dragRef.current = next;
-          setDragValue(next);
-        },
-        onPanResponderRelease: () => {
-          commit(dragRef.current ?? sticker.value);
-        },
+  // The Worker holds the counts: read them once for this sticker.
+  useEffect(() => {
+    let alive = true;
+    if (sticker.type === 'quiz') {
+      void getQuizResults(storyId).then((result) => {
+        if (alive && result) setQuizResults(result);
       });
-      return { responder };
-    },
-    [setSlider, storyId, sticker, trackWidth]
-  );
+    }
+    if (sticker.type === 'slider') {
+      void getSliderResults(storyId).then((result) => {
+        if (alive && result) setSliderResults(result);
+      });
+    }
+    if (sticker.type === 'link' && isOwner) {
+      void getLinkClicks(storyId).then((rows) => {
+        if (alive && rows) setLinkClicks(rows.length);
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [isOwner, storyId, sticker.type]);
+
+  // Music: the clip plays here while the card is on screen.
+  const audioSource = sticker.type === 'music' && sticker.audioUrl ? sticker.audioUrl : null;
+  const player = useAudioPlayer(audioSource);
+  const audioStatus = useAudioPlayerStatus(player);
+  const musicDuration = sticker.type === 'music' ? Math.max(1, sticker.duration ?? 15) : 1;
+  const musicProgress = Math.min(1, Math.max(0, (audioStatus.currentTime ?? 0) / musicDuration));
+  const toggleMusic = () => {
+    try {
+      if (audioStatus.playing) player.pause();
+      else player.play();
+    } catch {
+      flash('The song is unavailable right now');
+    }
+  };
 
   const base = {
     left: `${sticker.x * 100}%` as `${number}%`,
@@ -102,155 +130,139 @@ export function StoryStickerView({ storyId, sticker }: Props) {
   };
 
   if (sticker.type === 'poll') {
-    const total = sticker.options.reduce((sum, option) => sum + option.votes, 0);
+    const votes: [number, number] = [sticker.options[0]?.votes ?? 0, sticker.options[1]?.votes ?? 0];
+    const answer = pollVote === 'no' ? 'No' : pollVote === 'yes' ? 'Yes' : null;
     return (
       <View style={[styles.anchor, base]}>
-        <View style={styles.card}>
-          <Text style={styles.question}>{sticker.question}</Text>
-          {sticker.options.map((option) => {
-            const pct = total ? Math.round((option.votes / total) * 100) : 0;
-            const picked = pollVote === option.id;
-            return (
-              <Pressable
-                key={option.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Vote ${option.label}`}
-                onPress={() => {
-                  if (pollVote) return;
-                  vote(storyId, sticker.id, option.id);
-                  flash('Vote sent');
-                }}
-                style={[styles.pollOption, picked && styles.picked]}
-              >
-                {pollVote ? (
-                  <View style={[styles.pollFill, { width: `${pct}%` as `${number}%` }]} />
-                ) : null}
-                <Text style={[styles.optionText, picked && styles.bold]}>
-                  {option.label}
-                  {pollVote ? `  ${pct}%` : ''}
-                </Text>
-                {picked ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
-              </Pressable>
-            );
-          })}
-          <Text style={styles.small}>{total} votes</Text>
-        </View>
+        <PollSticker
+          question={sticker.question}
+          option1={sticker.options[0]?.label ?? 'Yes'}
+          option2={sticker.options[1]?.label ?? 'No'}
+          votes={votes}
+          myVote={answer}
+          endsLabel={pollEndsLabel(endsAt)}
+          onVote={(next) => {
+            // One vote per account. A second tap explains why nothing moved.
+            if (answer) {
+              flash('You already voted');
+              return;
+            }
+            const option = sticker.options.find((item) => item.label === next) ?? sticker.options[next === 'Yes' ? 0 : 1];
+            vote(storyId, sticker.id, option?.id ?? (next === 'Yes' ? 'yes' : 'no'));
+            flash('Vote sent');
+          }}
+          onSeeVoters={isOwner ? () => go(`/story/poll/${encodeURIComponent(storyId)}/voters`) : undefined}
+        />
       </View>
     );
   }
 
   if (sticker.type === 'quiz') {
-    const right = sticker.answerId;
+    const correctFromSticker =
+      sticker.correctIndex ?? Math.max(0, sticker.options.findIndex((option) => option.id === sticker.answerId));
+    const correctIndex = quizResults?.correctIndex ?? correctFromSticker;
+    const myVote = quizChoice ? sticker.options.findIndex((option) => option.id === quizChoice) : null;
     return (
       <View style={[styles.anchor, base]}>
-        <View style={styles.card}>
-          <View style={styles.quizTag}>
-            <Text style={styles.quizTagText}>QUIZ</Text>
-          </View>
-          <Text style={styles.question}>{sticker.question}</Text>
-          {sticker.options.map((option) => {
-            const picked = quizChoice === option.id;
-            const correct = option.id === right;
-            const show = Boolean(quizChoice);
-            return (
-              <Pressable
-                key={option.id}
-                accessibilityRole="button"
-                accessibilityLabel={`Answer ${option.label}`}
-                onPress={() => {
-                  if (quizChoice) return;
-                  answerQuiz(storyId, sticker.id, option.id);
-                  flash(option.id === right ? 'Correct!' : 'Not this time');
-                }}
-                style={[
-                  styles.pollOption,
-                  show && correct && styles.correct,
-                  show && picked && !correct && styles.wrong,
-                ]}
-              >
-                <Text style={[styles.optionText, show && (correct || picked) && styles.bold]}>
-                  {option.label}
-                </Text>
-                {show && correct ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
-                {show && picked && !correct ? <Ionicons name="close" size={14} color="#FFFFFF" /> : null}
-              </Pressable>
-            );
-          })}
-        </View>
+        <QuizSticker
+          question={sticker.question}
+          options={sticker.options.map((option) => option.label)}
+          correctIndex={correctIndex}
+          votes={quizResults?.votes ?? sticker.options.map(() => 0)}
+          myVote={myVote}
+          onVote={(index) => {
+            if (myVote !== null) {
+              flash('You already voted');
+              return;
+            }
+            const option = sticker.options[index];
+            if (!option) return;
+            // The device shows the answer at once; the Worker counts it.
+            answerQuiz(storyId, sticker.id, option.id);
+            void voteQuiz(storyId, index).then((result) => {
+              if (result) setQuizResults(result);
+            });
+            flash(index === correctIndex ? 'Correct!' : 'Not this time');
+          }}
+          onSeeResults={isOwner ? () => go(`/story/quiz/${encodeURIComponent(storyId)}/results`) : undefined}
+        />
       </View>
     );
   }
 
   if (sticker.type === 'question') {
+    const send = () => {
+      const text = draft.trim();
+      if (!text) return;
+      // The device keeps the answer at once; the Worker stores it too.
+      answerQuestion(storyId, sticker.id, text);
+      void answerQuestionRemote(storyId, text);
+      setDraft('');
+      flash('Answer sent');
+    };
     return (
       <View style={[styles.anchor, base]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Answer the question sticker"
-          onPress={() => setAsking(true)}
-          style={[styles.card, styles.questionCard]}
-        >
-          <Text style={styles.question}>{sticker.question}</Text>
-          <View style={styles.answerBox}>
-            <Text style={styles.answerHint}>Type something…</Text>
-            <Ionicons name="paper-plane" size={16} color="#FFFFFF" />
+        <QuestionSticker
+          title="Ask me anything"
+          question={sticker.question}
+          color={sticker.color}
+          onPress={
+            isOwner
+              ? () => go(`/story/question/${encodeURIComponent(storyId)}/responses`)
+              : undefined
+          }
+        />
+        {isOwner ? (
+          <Text style={styles.small}>
+            {answers.length > 0 ? `${answers.length} answer(s)` : 'Tap to see the answers'}
+          </Text>
+        ) : (
+          <View style={styles.answerRow}>
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              placeholder="Type your answer…"
+              placeholderTextColor="rgba(255,255,255,0.8)"
+              style={styles.answerInput}
+              accessibilityLabel="Your answer"
+              returnKeyType="send"
+              onSubmitEditing={send}
+              onFocus={() => onAnswerFocus?.(true)}
+              onBlur={() => onAnswerFocus?.(false)}
+            />
+            <Pressable
+              onPress={send}
+              style={styles.sendButton}
+              accessibilityRole="button"
+              accessibilityLabel="Send answer"
+            >
+              <Ionicons name="paper-plane" size={16} color="#FFFFFF" />
+            </Pressable>
           </View>
-          {answers.length > 0 ? <Text style={styles.small}>{answers.length} answer(s) sent</Text> : null}
-        </Pressable>
-
-        <Modal visible={asking} transparent animationType="fade" onRequestClose={() => setAsking(false)}>
-          <View style={styles.modalBackdrop}>
-            <View style={styles.modalCard}>
-              <Text style={styles.modalTitle}>{sticker.question}</Text>
-              <TextInput
-                value={draft}
-                onChangeText={setDraft}
-                placeholder="Your answer"
-                placeholderTextColor="#8E8E8E"
-                style={styles.input}
-                autoFocus
-                multiline
-              />
-              <View style={styles.modalRow}>
-                <Pressable onPress={() => setAsking(false)} style={styles.modalButton}>
-                  <Text style={styles.modalButtonText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    answerQuestion(storyId, sticker.id, draft);
-                    setDraft('');
-                    setAsking(false);
-                    flash('Answer sent');
-                  }}
-                  style={[styles.modalButton, styles.modalPrimary]}
-                >
-                  <Text style={[styles.modalButtonText, styles.bold]}>Send</Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        </Modal>
+        )}
       </View>
     );
   }
 
   if (sticker.type === 'slider') {
-    const value = Math.round(dragValue ?? sliderValue ?? sticker.value);
+    const myValue = sliderValue ?? sliderResults?.myValue ?? null;
     return (
       <View style={[styles.anchor, base]}>
-        <View style={styles.sliderCard}>
-          <Text style={styles.sliderEmoji}>{sticker.emoji}</Text>
-          <View
-            style={styles.sliderTrack}
-            onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
-            {...(slider?.responder.panHandlers ?? {})}
-          >
-            <View style={[styles.sliderFill, { width: `${value}%` as `${number}%` }]} />
-            <View style={[styles.sliderThumb, { left: `${value}%` as `${number}%` }]}>
-              <Text style={styles.sliderThumbText}>{sticker.emoji}</Text>
-            </View>
-          </View>
-        </View>
+        <EmojiSliderSticker
+          question={sticker.question ?? 'How do you like this'}
+          emoji={sticker.emoji}
+          myValue={myValue}
+          average={sliderResults?.average ?? myValue ?? 0}
+          votes={sliderResults?.votes ?? (myValue !== null ? 1 : 0)}
+          onVote={(value) => {
+            setSlider(storyId, sticker.id, value);
+            flash('Slider sent');
+            void voteSlider(storyId, value).then((result) => {
+              if (result) setSliderResults(result);
+            });
+          }}
+          onSeeVoters={isOwner ? () => go(`/story/slider/${encodeURIComponent(storyId)}/voters`) : undefined}
+        />
       </View>
     );
   }
@@ -302,19 +314,22 @@ export function StoryStickerView({ storyId, sticker }: Props) {
   }
 
   if (sticker.type === 'link') {
+    const open = () => {
+      // Record the tap in D1 first, then open the page.
+      void trackLinkClick(storyId);
+      Linking.openURL(sticker.url).catch(() => flash('Could not open the link'));
+      flash('Opening link');
+    };
     return (
       <View style={[styles.anchor, base]}>
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={`Open link ${sticker.label}`}
-          onPress={() => Linking.openURL(sticker.url).catch(() => flash('Could not open the link'))}
-          style={styles.pill}
-        >
-          <Ionicons name="link" size={14} color="#FFFFFF" />
-          <Text style={styles.pillText}>{sticker.label}</Text>
-          <Ionicons name="chevron-up" size={14} color="#FFFFFF" />
-        </Pressable>
-        <Text style={styles.swipeHint}>Swipe up</Text>
+        <LinkSticker
+          text={sticker.label}
+          url={sticker.url}
+          clicks={linkClicks ?? 0}
+          onPress={open}
+          onSeeClicks={isOwner ? () => go(`/story/link/${encodeURIComponent(storyId)}/clicks`) : undefined}
+        />
+        <Text style={styles.small}>Links open in browser</Text>
       </View>
     );
   }
@@ -322,46 +337,41 @@ export function StoryStickerView({ storyId, sticker }: Props) {
   if (sticker.type === 'music') {
     return (
       <View style={[styles.anchor, base]}>
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={`Open audio ${sticker.title}`}
-          onPress={() => go(`/reels/audio/${sticker.audioId}`)}
-          style={styles.pill}
-        >
-          <Ionicons name="musical-notes" size={14} color="#FFFFFF" />
-          <View>
-            <Text style={styles.pillText}>{sticker.title}</Text>
-            <Text style={styles.tiny}>{sticker.artist}</Text>
-          </View>
-        </Pressable>
+        <MusicSticker
+          title={sticker.title}
+          artist={sticker.artist}
+          cover={sticker.cover}
+          lyrics={sticker.lyrics}
+          startTime={sticker.startTime}
+          duration={sticker.duration}
+          progress={musicProgress}
+          playing={audioStatus.playing ?? false}
+          onTogglePlay={toggleMusic}
+          onOpenSong={() => go(`/reels/audio/${encodeURIComponent(sticker.audioId)}`)}
+        />
       </View>
     );
   }
 
   if (sticker.type === 'countdown') {
-    const remaining = Math.max(0, new Date(sticker.endsAt).getTime() - Date.now());
-    const hours = Math.floor(remaining / 3_600_000);
-    const minutes = Math.floor((remaining % 3_600_000) / 60_000);
     return (
       <View style={[styles.anchor, base]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Set a reminder for ${sticker.title}`}
-          onPress={() => {
+        <CountdownSticker
+          title={sticker.title}
+          targetDate={sticker.endsAt}
+          color={sticker.color}
+          reminded={reminded}
+          onSetReminder={() => {
+            if (reminded) {
+              flash('Reminder is on');
+              return;
+            }
             setReminder(storyId);
-            flash('Reminder set');
+            void setCountdownReminder(storyId, true);
+            flash("We'll notify you when the countdown ends");
           }}
-          style={[styles.card, styles.countdown]}
-        >
-          <Text style={styles.small}>{sticker.title}</Text>
-          <Text style={styles.countdownTime}>
-            {hours}h {minutes}m
-          </Text>
-          <View style={[styles.pill, styles.reminderPill]}>
-            <Ionicons name={reminded ? 'notifications' : 'notifications-outline'} size={12} color="#FFFFFF" />
-            <Text style={styles.tiny}>{reminded ? 'Reminder set' : 'Set reminder'}</Text>
-          </View>
-        </Pressable>
+        />
+        <Text style={styles.small}>{"We'll notify you when the countdown ends"}</Text>
       </View>
     );
   }
@@ -507,6 +517,32 @@ const styles = StyleSheet.create({
   answerHint: {
     color: '#FFFFFF',
     fontSize: 13,
+  },
+  answerRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    maxWidth: 300,
+  },
+  answerInput: {
+    flex: 1,
+    minWidth: 180,
+    minHeight: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    color: '#FFFFFF',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    fontSize: 15,
+  },
+  sendButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: STORY.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sliderCard: {
     minWidth: 240,

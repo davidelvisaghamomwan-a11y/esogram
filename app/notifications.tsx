@@ -24,7 +24,6 @@ import {
   NotificationSkeleton,
   NotificationTabs,
 } from '@/components/notifications/NotificationBits';
-import { NotificationToast } from '@/components/notifications/NotificationToast';
 import { useNotificationPalette } from '@/lib/notificationTheme';
 import {
   groupNotifications,
@@ -317,8 +316,6 @@ export default function NotificationsScreen() {
           setSheetFor(null);
         }}
       />
-
-      <NotificationToast />
     </SafeAreaView>
   );
 }

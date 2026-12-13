@@ -24,6 +24,8 @@ export type CreateMedia = {
   width: number;
   height: number;
   duration?: number;
+  /** Still frame of a video, for the trim preview and the timeline. */
+  thumbnail?: string;
 };
 
 export type CreateTag = { id: string; username: string; x: number; y: number };
@@ -42,6 +44,7 @@ export type CreateMusic = { id: string; title: string; artist: string };
 export type Adjustments = {
   brightness: number;
   contrast: number;
+  structure: number;
   saturation: number;
   warmth: number;
   highlights: number;
@@ -80,6 +83,7 @@ export type CreateDraft = {
 export const DEFAULT_ADJUSTMENTS: Adjustments = {
   brightness: 0,
   contrast: 0,
+  structure: 0,
   saturation: 0,
   warmth: 0,
   highlights: 0,

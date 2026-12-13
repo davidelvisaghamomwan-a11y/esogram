@@ -17,6 +17,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useTheme } from '@/lib/theme';
@@ -35,6 +36,7 @@ export function CommentRow({
   onLike,
   onReply,
   onMenu,
+  onLongPress,
   onOpenReplies,
   dense = false,
 }: {
@@ -48,12 +50,22 @@ export function CommentRow({
   onLike: () => void;
   onReply: () => void;
   onMenu: () => void;
+  /** A long press opens the same menu, the way a finger expects. */
+  onLongPress?: () => void;
   onOpenReplies: () => void;
   /** Kept for the callers that pass it; the likes screen opens from the name. */
   onOpenLikes?: () => void;
   dense?: boolean;
 }) {
   const theme = useTheme();
+
+  const longPress = Gesture.LongPress()
+    .minDuration(400)
+    .runOnJS(true)
+    .onStart(() => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      onLongPress?.();
+    });
 
   return (
     <View style={[styles.row, dense ? styles.rowDense : null]}>
@@ -64,6 +76,7 @@ export function CommentRow({
         <EsogramAvatar imageUrl={avatar} username={comment.username} size={dense ? 32 : 40} />
       </Pressable>
 
+      <GestureDetector gesture={longPress}>
       <View style={styles.body}>
         {comment.pinned ? (
           <View style={styles.pinRow}>
@@ -129,6 +142,7 @@ export function CommentRow({
           </Pressable>
         ) : null}
       </View>
+      </GestureDetector>
 
       <Pressable
         onPress={() => {

@@ -12,7 +12,6 @@ import { useEffect, useMemo } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
-import { NotificationToast } from '@/components/notifications/NotificationToast';
 import { useNotificationPalette } from '@/lib/notificationTheme';
 import { toImageSource } from '@/lib/feed';
 import {
@@ -170,7 +169,6 @@ export default function NotificationDetailScreen() {
           <Text style={[styles.allLinkText, { color: palette.blue }]}>See all notifications</Text>
         </Pressable>
       </ScrollView>
-      <NotificationToast />
     </SafeAreaView>
   );
 }

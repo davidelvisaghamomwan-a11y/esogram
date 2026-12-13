@@ -153,6 +153,98 @@ export function Slider({
   );
 }
 
+/**
+ * Vertical slider for the Adjust row: 0 sits in the middle, -100 at the bottom
+ * and 100 at the top. Height is set by the parent style (`height: 132`).
+ */
+export function VerticalSlider({
+  label,
+  icon,
+  value,
+  onChange,
+  min = -100,
+  max = 100,
+}: {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  value: number;
+  onChange: (value: number) => void;
+  min?: number;
+  max?: number;
+}) {
+  const theme = useTheme();
+  const [track, setTrack] = useState(0);
+  const trackRef = useRef(0);
+
+  const update = (y: number) => {
+    const height = trackRef.current;
+    if (!height) return;
+    const ratio = 1 - Math.max(0, Math.min(1, y / height));
+    onChange(Math.round(min + ratio * (max - min)));
+  };
+  const updateRef = useRef(update);
+  updateRef.current = update;
+
+  const responder = useMemo(
+    () =>
+      PanResponder.create({
+        // Capture: the Adjust row sits in a ScrollView, so the slider, not the
+        // scroll, must own the finger.
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onStartShouldSetPanResponderCapture: () => true,
+        onMoveShouldSetPanResponderCapture: () => true,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: (event) => updateRef.current(event.nativeEvent.locationY),
+        onPanResponderMove: (event) => updateRef.current(event.nativeEvent.locationY),
+      }),
+    []
+  );
+
+  const ratio = (value - min) / (max - min);
+  const clamped = Math.max(0, Math.min(1, ratio));
+
+  return (
+    <View
+      style={styles.vertical}
+      accessibilityRole="adjustable"
+      accessibilityLabel={`${label} ${Math.round(value)}`}
+      accessibilityValue={{ min, max, now: Math.round(value) }}>
+      <View
+        style={styles.verticalTrackArea}
+        onLayout={(event: LayoutChangeEvent) => {
+          trackRef.current = event.nativeEvent.layout.height;
+          setTrack(event.nativeEvent.layout.height);
+        }}
+        {...responder.panHandlers}>
+        <View style={[styles.verticalTrack, { backgroundColor: theme.border }]} />
+        <View
+          style={[
+            styles.verticalFill,
+            {
+              height: Math.max(0, track * clamped),
+              backgroundColor: theme.accent,
+            },
+          ]}
+        />
+        <View
+          style={[
+            styles.verticalKnob,
+            {
+              top: Math.max(0, track - 18) * (1 - clamped),
+              backgroundColor: theme.accent,
+            },
+          ]}
+        />
+      </View>
+      <Ionicons name={icon} size={17} color={theme.textMuted} style={styles.verticalIcon} />
+      <Text style={[styles.verticalLabel, { color: theme.text }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
 /** 0-100 upload bar. Hidden until a publish starts. */
 export function ProgressBar({ value }: { value: number }) {
   const theme = useTheme();
@@ -194,6 +286,13 @@ const styles = StyleSheet.create({
     borderWidth: 2,
   },
   sliderValue: { width: 34, textAlign: 'right', fontSize: 12, fontWeight: '600' },
+  vertical: { flex: 1, alignItems: 'center', gap: 6 },
+  verticalTrackArea: { width: 30, height: 140, alignItems: 'center', justifyContent: 'center' },
+  verticalTrack: { position: 'absolute', width: 4, height: '100%', borderRadius: 2 },
+  verticalFill: { position: 'absolute', bottom: 0, width: 4, borderRadius: 2 },
+  verticalKnob: { position: 'absolute', width: 18, height: 18, borderRadius: 9, borderWidth: 2, borderColor: '#FFFFFF' },
+  verticalIcon: { marginTop: 2 },
+  verticalLabel: { fontSize: 10, fontWeight: '600', textAlign: 'center' },
   progressWrap: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10 },
   progressTrack: { flex: 1, height: 4, borderRadius: 2, overflow: 'hidden' },
   progressFill: { height: 4 },

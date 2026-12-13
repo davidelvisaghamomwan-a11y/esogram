@@ -55,6 +55,7 @@ export async function searchRequest(input: {
     tags: Array.isArray(data.tags) ? data.tags : [],
     places: Array.isArray(data.places) ? data.places : [],
     audio: Array.isArray(data.audio) ? data.audio : [],
+    reels: Array.isArray(data.reels) ? data.reels : [],
   };
 }
 
