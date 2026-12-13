@@ -1265,6 +1265,7 @@ export function ProfileScreen() {
             onClose={() => setViewerIndex(null)}
             onEndReached={loadNextGridPage}
             title={tab === 'tagged' ? 'Tagged' : 'Posts'}
+            tagged={tab === 'tagged'}
           />
         ) : null}
       </Modal>
