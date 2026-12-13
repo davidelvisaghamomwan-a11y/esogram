@@ -166,11 +166,12 @@ export function closeChatPoll(pollId: string) {
 
 export async function sendVoiceNote(
   threadId: string,
-  input: { uri: string; duration: number; requestId: string }
+  input: { uri: string; duration: number; requestId: string; caption?: string }
 ) {
   const form = new FormData();
   form.append('duration_ms', String(Math.round(input.duration)));
   form.append('request_id', input.requestId);
+  if (input.caption) form.append('body', input.caption.slice(0, 4000));
   if (Platform.OS === 'web') {
     const response = await fetch(input.uri);
     if (!response.ok) throw new Error('Could not read the recording');
@@ -178,7 +179,7 @@ export async function sendVoiceNote(
   } else {
     form.append('file', { uri: input.uri, name: 'voice.m4a', type: 'audio/mp4' } as unknown as Blob);
   }
-  return apiRequest<{ id: string; media_url: string; duration: number; created_at: string }>(
+  return apiRequest<{ id: string; body?: string | null; media_url: string; duration: number; created_at: string }>(
     `/api/threads/${encodeURIComponent(threadId)}/voice`,
     { method: 'POST', body: form },
     60_000
