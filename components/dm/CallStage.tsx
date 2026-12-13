@@ -142,15 +142,12 @@ export function CallStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, mode]);
 
-  /* Demo connection: an outgoing call is answered after two rings. */
-  useEffect(() => {
-    if (!call || call.status !== 'calling') return;
-    const timer = setTimeout(() => {
-      const current = useCallStore.getState().currentCall;
-      if (current?.id === call.id && current.status === 'calling') acceptCall(call.id);
-    }, 2300);
-    return () => clearTimeout(timer);
-  }, [acceptCall, call]);
+  /*
+   * Do not auto-answer outgoing calls. A call may become connected only after
+   * the remote participant accepts and WebRTC media negotiation succeeds.
+   * The previous timer falsely marked every outgoing call connected after
+   * 2.3 seconds, even when nobody answered.
+   */
 
   useEffect(() => {
     if (call?.status !== 'connected') return;
