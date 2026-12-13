@@ -734,7 +734,6 @@ async function profilePayload(request, env, userId, viewerId) {
   const row = await one(
     env,
     `SELECT u.*,
-       (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id AND p.deleted_at IS NULL) AS post_count,
        (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS follower_count,
        (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id) AS following_count,
        EXISTS(SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id) AS is_following,
@@ -745,9 +744,11 @@ async function profilePayload(request, env, userId, viewerId) {
     userId
   );
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
+  // The count matches the grid: a post this viewer may not see is not counted.
+  const posts = await one(env, `SELECT COUNT(*) AS total ${VISIBLE_POSTS} AND p.user_id = ?`, ...visiblePostParams(viewerId), userId);
   return {
     ...mapUser(request, row),
-    post_count: Number(row.post_count ?? 0),
+    post_count: Number(posts?.total ?? 0),
     follower_count: Number(row.follower_count ?? 0),
     following_count: Number(row.following_count ?? 0),
     is_following: Boolean(row.is_following),
@@ -767,13 +768,44 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
          EXISTS(SELECT 1 FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) AS saved_by_me`;
+// Each post carries its own audience. The author always sees their own post;
+// EVERYONE is public, FOLLOWERS_ONLY needs a follow, and CLOSE_FRIENDS reads
+// the author's saved list. Five ? binds, all the viewer id.
+const POST_AUDIENCE_VISIBILITY = `(
+  p.user_id = ? OR COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
+  OR (p.audience = 'FOLLOWERS_ONLY' AND ? != ''
+    AND EXISTS (SELECT 1 FROM follows pf WHERE pf.follower_id = ? AND pf.following_id = p.user_id))
+  OR (p.audience = 'CLOSE_FRIENDS' AND ? != '' AND EXISTS (
+    SELECT 1 FROM user_settings pref,
+      json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) member
+    WHERE pref.user_id = p.user_id AND pref.key = 'closeFriends'
+      AND lower(CAST(member.value AS TEXT)) = lower(COALESCE((SELECT username FROM users WHERE id = ?), ''))
+  ))
+)`;
 const VISIBLE_POSTS = `
     FROM posts p JOIN users u ON u.id = p.user_id
    WHERE p.deleted_at IS NULL
      AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
      AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
-       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
+       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+     AND ${POST_AUDIENCE_VISIBILITY}`;
 const POST_SELECT = `SELECT ${POST_COLUMNS} ${VISIBLE_POSTS}`;
+/**
+ * Binds for POST_SELECT, in order: liked_by_me, saved_by_me, then the seven
+ * VISIBLE_POSTS needs (two for a private account, five for the audience).
+ * Every bind is the viewer id, so a list cannot come back short by mistake.
+ */
+function audienceParams(viewerId) {
+  return Array(5).fill(viewerId ?? '');
+}
+function visiblePostParams(viewerId) {
+  const id = viewerId ?? '';
+  return [id, id, ...audienceParams(id)];
+}
+function postSelectParams(viewerId) {
+  const id = viewerId ?? '';
+  return [id, id, ...visiblePostParams(id)];
+}
 
 async function canViewPrivateAccount(env, ownerId, viewerId) {
   if (!ownerId) return false;
@@ -865,50 +897,10 @@ async function setStoryAudienceMember(request, env, params, included) {
 }
 
 async function assertCanViewPost(env, postId, viewerId) {
-  const post = await one(env, "SELECT p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience FROM posts p WHERE p.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')", postId);
-  if (!post || !(await canViewPrivateAccount(env, post.user_id, viewerId))) {
-    throw new HttpError(404, 'not_found', 'No such post');
-  }
-  // Liking, saving or commenting follows the same audience rule as the feed.
-  if (post.audience !== 'EVERYONE' && !(await postsSeenBy(env, [{ id: postId, user_id: post.user_id, audience: post.audience }], viewerId)).length) {
-    throw new HttpError(404, 'not_found', 'No such post');
-  }
+  // Liking, saving or commenting follows the same rule as the feed.
+  const post = await one(env, `SELECT p.user_id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewerId), postId);
+  if (!post) throw new HttpError(404, 'not_found', 'No such post');
   return post;
-}
-
-/**
- * The rows this viewer may see, under each post's own audience.
- * EVERYONE is public. FOLLOWERS_ONLY needs a follow. CLOSE_FRIENDS uses the
- * author's saved Close Friends list, never a list from the viewer. The author
- * always sees their own post.
- */
-async function postsSeenBy(env, rows, viewerId) {
-  const restricted = rows.filter((row) => (row.audience ?? 'EVERYONE') !== 'EVERYONE');
-  if (!restricted.length) return rows;
-  const authors = [...new Set(restricted.map((row) => row.user_id))].filter((id) => id && id !== viewerId);
-  const allowed = new Set();
-  if (viewerId && authors.length) {
-    const viewer = await one(env, 'SELECT username FROM users WHERE id = ?', viewerId);
-    const username = String(viewer?.username ?? '').toLowerCase();
-    const marks = authors.map(() => '?').join(',');
-    const following = await all(env, `SELECT following_id FROM follows WHERE follower_id = ? AND following_id IN (${marks})`, viewerId, ...authors);
-    for (const row of following) allowed.add(`followers:${row.following_id}`);
-    if (username) {
-      const lists = await all(env, `SELECT user_id, value FROM user_settings WHERE key = 'closeFriends' AND user_id IN (${marks})`, ...authors);
-      for (const row of lists) {
-        const members = parseStoryList(row.value).map((name) => String(name).toLowerCase());
-        if (members.includes(username)) allowed.add(`close:${row.user_id}`);
-      }
-    }
-  }
-  return rows.filter((row) => {
-    if (row.user_id === viewerId) return true;
-    const audience = row.audience ?? 'EVERYONE';
-    if (audience === 'EVERYONE') return true;
-    if (audience === 'FOLLOWERS_ONLY') return allowed.has(`followers:${row.user_id}`);
-    if (audience === 'CLOSE_FRIENDS') return allowed.has(`close:${row.user_id}`);
-    return true;
-  });
 }
 
 async function commentsFor(env, postIds) {
@@ -939,9 +931,6 @@ async function commentsFor(env, postIds) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
-  // A close-friends or followers-only post is dropped for anyone who may not
-  // see it, so no screen can show it by asking for it directly.
-  rows = await postsSeenBy(env, rows, viewerId);
   const ids = rows.map((row) => row.id);
   const comments = await commentsFor(env, ids);
   // The extra slides of a carousel, in the order they were picked.
@@ -1021,7 +1010,7 @@ async function mapPosts(request, env, rows, viewerId) {
 }
 
 async function postPayload(request, env, postId, viewerId) {
-  const row = await one(env, `${POST_SELECT} AND p.id = ?`, viewerId ?? '', viewerId ?? '', viewerId ?? '', viewerId ?? '', postId);
+  const row = await one(env, `${POST_SELECT} AND p.id = ?`, ...postSelectParams(viewerId), postId);
   if (!row) throw new HttpError(404, 'not_found', 'No such post');
   return (await mapPosts(request, env, [row], viewerId))[0];
 }
@@ -1795,7 +1784,7 @@ async function getMyPosts(request, env) {
   const rows = await all(
     env,
     `${POST_SELECT} AND p.user_id = ? ORDER BY p.created_at DESC LIMIT ?`,
-    viewer.id, viewer.id, viewer.id, viewer.id, viewer.id, limit
+    ...postSelectParams(viewer.id), viewer.id, limit
   );
   return json(await mapPosts(request, env, rows, viewer.id));
 }
@@ -1846,13 +1835,13 @@ async function getUserPosts(request, env, params) {
     ? await all(
         env,
         `${POST_SELECT} AND p.user_id = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        viewerId, viewerId, viewerId, viewerId, row.id,
+        ...postSelectParams(viewerId), row.id,
         cursor.createdAt, cursor.createdAt, cursor.id, limit
       )
     : await all(
         env,
         `SELECT COUNT(*) OVER () AS profile_total, ${POST_COLUMNS} ${VISIBLE_POSTS} AND p.user_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        viewerId, viewerId, viewerId, viewerId, row.id, limit
+        ...postSelectParams(viewerId), row.id, limit
       );
   const last = rows[rows.length - 1];
   return json({
@@ -1921,7 +1910,8 @@ async function mixedHomeRows(env, viewer, cursorValue, limit) {
   const followed = JSON.stringify((prefs.followedHashtags ?? []).filter((tag) => typeof tag === 'string'));
   const muted = JSON.stringify((prefs.mutedHashtags ?? []).filter((tag) => typeof tag === 'string'));
   const cursor = decodeMixedCursor(cursorValue);
-  const common = ` AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id))
+  const common = ` AND (p.user_id=? OR COALESCE(p.hide_from_feed,0)=0)
+    AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id))
     AND NOT EXISTS (SELECT 1 FROM user_mutes m WHERE m.muter_id=? AND m.muted_id=p.user_id AND m.mute_posts=1)
     AND NOT EXISTS (SELECT 1 FROM json_each(?) muted WHERE instr(',' || lower(COALESCE(p.tags,'')) || ',', ',' || lower(CAST(muted.value AS TEXT)) || ',') > 0)`;
   const query = async (type) => {
@@ -1932,7 +1922,7 @@ async function mixedHomeRows(env, viewer, cursorValue, limit) {
       : ` AND p.user_id!=? AND p.user_id NOT IN (SELECT following_id FROM follows WHERE follower_id=?)
           AND EXISTS (SELECT 1 FROM json_each(?) followed WHERE instr(',' || lower(COALESCE(p.tags,'')) || ',', ',' || lower(CAST(followed.value AS TEXT)) || ',') > 0)`;
     const sourceParams = type === 'following' ? [viewer.id,viewer.id] : [viewer.id,viewer.id,followed];
-    return all(env, `${POST_SELECT}${common}${source}${after} ORDER BY p.created_at DESC,p.id DESC LIMIT ?`, viewer.id,viewer.id,viewer.id,viewer.id,viewer.id,viewer.id,viewer.id,muted,...sourceParams,...(after ? [at.createdAt,at.createdAt,at.id] : []),limit);
+    return all(env, `${POST_SELECT}${common}${source}${after} ORDER BY p.created_at DESC,p.id DESC LIMIT ?`, ...postSelectParams(viewer.id),viewer.id,viewer.id,viewer.id,viewer.id,muted,...sourceParams,...(after ? [at.createdAt,at.createdAt,at.id] : []),limit);
   };
   const [following, hashtag] = await Promise.all([query('following'),query('hashtag')]);
   const lists = { following, hashtag }, used = { following:0, hashtag:0 }, result = [];
@@ -1964,17 +1954,20 @@ async function home(request, env) {
   // The dropdown at the top of Home asks for one of four feeds. Each one is a
   // real server filter now, so Following is not limited to the first page.
   const view = String(url.searchParams.get('view') ?? 'for_you');
-  let filterSql = '';
-  const filterParams = [];
+  // A reel shared without "Also share to Feed" stays off the home feed. This
+  // runs in SQL and for every viewer, signed in or not, so a page of the feed
+  // is never left short.
+  let filterSql = ' AND (p.user_id = ? OR COALESCE(p.hide_from_feed, 0) = 0)';
+  const filterParams = [viewer?.id ?? ''];
   if (viewer) {
     if (view === 'following') {
-      filterSql = ' AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))';
+      filterSql += ' AND (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))';
       filterParams.push(viewer.id, viewer.id);
     } else if (view === 'followers') {
-      filterSql = ' AND (p.user_id = ? OR p.user_id IN (SELECT follower_id FROM follows WHERE following_id = ?))';
+      filterSql += ' AND (p.user_id = ? OR p.user_id IN (SELECT follower_id FROM follows WHERE following_id = ?))';
       filterParams.push(viewer.id, viewer.id);
     } else if (view === 'favorites') {
-      filterSql = ' AND p.user_id IN (SELECT favorite_id FROM favorite_accounts WHERE user_id = ?)';
+      filterSql += ' AND p.user_id IN (SELECT favorite_id FROM favorite_accounts WHERE user_id = ?)';
       filterParams.push(viewer.id);
     }
   }
@@ -1984,10 +1977,7 @@ async function home(request, env) {
     ? await all(
         env,
         `${POST_SELECT}${filterSql} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        viewer?.id ?? '',
-        viewer?.id ?? '',
-        viewer?.id ?? '',
-        viewer?.id ?? '',
+        ...postSelectParams(viewer?.id),
         ...filterParams,
         cursor.createdAt,
         cursor.createdAt,
@@ -1997,10 +1987,7 @@ async function home(request, env) {
     : await all(
         env,
         `${POST_SELECT}${filterSql} ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
-        viewer?.id ?? '',
-        viewer?.id ?? '',
-        viewer?.id ?? '',
-        viewer?.id ?? '',
+        ...postSelectParams(viewer?.id),
         ...filterParams,
         limit
       );
@@ -2019,9 +2006,7 @@ async function home(request, env) {
       viewer.id
     );
     const gone = new Set(hidden.map((row) => row.id));
-    // A reel shared without "Also share to Feed" keeps off the home feed.
-    visible = rows.filter((row) => !gone.has(row.user_id)
-      && (row.user_id === viewer.id || !Number(row.hide_from_feed ?? 0)));
+    visible = rows.filter((row) => !gone.has(row.user_id));
   }
 
   const stories = await all(
@@ -2112,7 +2097,7 @@ async function listSavedPosts(request, env) {
       AND p.id IN (SELECT post_id FROM saves WHERE user_id = ?)
       ORDER BY (SELECT s.created_at FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) DESC
       LIMIT ?`,
-    user.id, user.id, user.id, user.id, user.id, user.id, limit
+    ...postSelectParams(user.id), user.id, user.id, limit
   );
   return json({ posts: await mapPosts(request, env, rows, user.id) });
 }
@@ -2780,10 +2765,7 @@ async function explore(request, env) {
   const rows = await all(
     env,
     `${POST_SELECT} AND (? IS NULL OR p.user_id != ?) ORDER BY like_count DESC, p.created_at DESC LIMIT ?`,
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
+    ...postSelectParams(viewer?.id),
     viewer?.id ?? null,
     viewer?.id ?? '',
     limit
@@ -2808,7 +2790,7 @@ async function hashtagSuggestions(request, env) {
       SELECT id,tags || ',', '' FROM visible
       UNION ALL SELECT post_id,substr(rest,instr(rest,',')+1),trim(substr(rest,1,instr(rest,',')-1)) FROM split WHERE rest != ''
     ) SELECT tag AS name,COUNT(DISTINCT post_id) AS postsCount FROM split WHERE tag != '' AND instr(tag,?) > 0 GROUP BY tag ORDER BY postsCount DESC,tag LIMIT 20`,
-    viewerId,viewerId,viewerId,viewerId,query);
+    ...visiblePostParams(viewerId),viewerId,viewerId,query);
   return json({ hashtags: rows.map((row) => ({ name:row.name, postsCount:Number(row.postsCount) })) });
 }
 
@@ -2818,8 +2800,8 @@ async function hashtagFeed(request, env, params) {
   const filter = ` AND instr(',' || lower(COALESCE(p.tags,'')) || ',', ',' || ? || ',') > 0
     AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id))`;
   const order = new URL(request.url).searchParams.get('sort') === 'top' ? 'like_count DESC, p.created_at DESC' : 'p.created_at DESC';
-  const rows = await all(env, `${POST_SELECT}${filter} ORDER BY ${order} LIMIT 60`, viewerId,viewerId,viewerId,viewerId,tag,viewerId,viewerId);
-  const total = await one(env, `SELECT COUNT(*) AS total ${VISIBLE_POSTS}${filter}`, viewerId,viewerId,tag,viewerId,viewerId);
+  const rows = await all(env, `${POST_SELECT}${filter} ORDER BY ${order} LIMIT 60`,     ...postSelectParams(viewerId),tag,viewerId,viewerId);
+  const total = await one(env, `SELECT COUNT(*) AS total ${VISIBLE_POSTS}${filter}`, ...visiblePostParams(viewerId),tag,viewerId,viewerId);
   const setting = viewer ? await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='followedHashtags'", viewer.id) : null;
   const muted = viewer ? await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='mutedHashtags'", viewer.id) : null;
   const followers = await hashtagFollowerCount(env, tag);
@@ -2883,7 +2865,7 @@ async function discoverExplore(request, env) {
     AND p.user_id != ?
     AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id)
     ORDER BY like_count DESC, p.created_at DESC, p.id DESC LIMIT 30`,
-    id, id, id, id, ...discoverViewerArgs(viewer), id, id);
+    ...postSelectParams(viewer?.id), ...discoverViewerArgs(viewer), id, id);
   return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
 }
 
@@ -2905,7 +2887,7 @@ async function discoverSearch(request, env) {
   const tags = await all(env, `
     WITH RECURSIVE visible(id, tags) AS (
       SELECT p.id, p.tags FROM posts p JOIN users u ON u.id = p.user_id
-      WHERE p.tags IS NOT NULL AND ${DISCOVER_VISIBILITY}
+      WHERE p.tags IS NOT NULL AND ${DISCOVER_VISIBILITY} AND ${POST_AUDIENCE_VISIBILITY}
     ), parts(id, tag, rest) AS (
       SELECT id, '', replace(replace(replace(COALESCE(tags, ''), char(10), ','), char(9), ','), ' ', ',') || ',' FROM visible
       UNION ALL
@@ -2918,7 +2900,7 @@ async function discoverSearch(request, env) {
     SELECT name, COUNT(*) AS post_count FROM normalized
     WHERE name != '' AND substr(name, 1, length(?)) = ?
     GROUP BY name ORDER BY post_count DESC, name ASC LIMIT 10`,
-    ...discoverViewerArgs(viewer), query, query);
+    ...discoverViewerArgs(viewer),     ...audienceParams(viewer?.id), query, query);
   return json({
     users: users.map((row) => mapUser(request, row)),
     hashtags: tags.map((row) => ({ name: row.name, postsCount: Number(row.post_count), categories: [] })),
@@ -2949,7 +2931,7 @@ async function discoverHashtag(request, env, params) {
       AND p.id IN (SELECT id FROM parts WHERE lower(ltrim(tag, '#')) = ?)
       ${reelFilter}
       ORDER BY ${order} LIMIT 30`,
-    id, id, id, id, ...discoverViewerArgs(viewer), tag);
+    ...postSelectParams(viewer?.id), ...discoverViewerArgs(viewer), tag);
   return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
 }
 
@@ -2961,7 +2943,7 @@ async function discoverLocation(request, env, params) {
   if (!locationId || locationId.length > 200) throw new HttpError(400, 'invalid_location', 'Invalid location');
   const rows = await all(env, `${POST_SELECT} AND ${DISCOVER_VISIBILITY}
     AND p.location_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT 30`,
-    id, id, id, id, ...discoverViewerArgs(viewer), locationId);
+    ...postSelectParams(viewer?.id), ...discoverViewerArgs(viewer), locationId);
   return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
 }
 
@@ -2981,10 +2963,7 @@ async function search(request, env) {
     env,
     `${POST_SELECT} AND (lower(COALESCE(p.tags,'')) LIKE ? OR lower(COALESCE(p.caption,'')) LIKE ?)
      ORDER BY p.created_at DESC LIMIT 30`,
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
+    ...postSelectParams(viewer?.id),
     like,
     like
   );
@@ -7510,7 +7489,8 @@ const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.captio
      AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')
      AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
      AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
-       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))`;
+       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+     AND ${POST_AUDIENCE_VISIBILITY}`;
 
 function mapReel(request, row) {
   return {
@@ -7543,16 +7523,13 @@ async function listReels(request, env) {
   const page = Math.max(1, Math.min(500, Number(url.searchParams.get('page') ?? 1) || 1));
   const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 5) || 5));
   const viewerId = viewer?.id ?? '';
-  const rows = await postsSeenBy(env, await all(
+  const rows = await all(
     env,
     `${REEL_SELECT} ORDER BY p.created_at DESC LIMIT ? OFFSET ?`,
-    viewerId,
-    viewerId,
-    viewerId,
-    viewerId,
+    ...postSelectParams(viewerId),
     limit,
     (page - 1) * limit
-  ), viewerId);
+  );
   return json({ reels: rows.map((row) => mapReel(request, row)), page, next_cursor: rows.length === limit ? String(page + 1) : null });
 }
 
@@ -8617,10 +8594,7 @@ async function taggedPosts(request, env, params) {
     env,
     `${POST_SELECT} AND p.id IN (SELECT t.post_id FROM post_tags t WHERE t.user_id = ? AND t.status = 'approved')
       ORDER BY p.created_at DESC LIMIT 60`,
-    viewerId,
-    viewerId,
-    viewerId,
-    viewerId,
+    ...postSelectParams(viewerId),
     row.id
   );
   return json(await mapPosts(request, env, rows, viewer?.id ?? null));
@@ -9306,11 +9280,18 @@ function locationPayload(request, row) {
 
 const LOCATION_POST_VISIBLE = `p.location_id = l.id AND p.deleted_at IS NULL AND COALESCE(p.moderation_status,'approved') IN ('approved','sensitive')
   AND (COALESCE(pu.is_private,0)=0 OR pu.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=pu.id))
-  AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=pu.id) OR (b.blocked_id=? AND b.blocker_id=pu.id))`;
+  AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=pu.id) OR (b.blocker_id=? AND b.blocker_id=pu.id))
+  AND (p.user_id=? OR COALESCE(p.audience,'EVERYONE')='EVERYONE'
+    OR (p.audience='FOLLOWERS_ONLY' AND ?!='' AND EXISTS(SELECT 1 FROM follows pf WHERE pf.follower_id=? AND pf.following_id=p.user_id))
+    OR (p.audience='CLOSE_FRIENDS' AND ?!='' AND EXISTS(
+      SELECT 1 FROM user_settings pref, json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) member
+      WHERE pref.user_id=p.user_id AND pref.key='closeFriends'
+        AND lower(CAST(member.value AS TEXT))=lower(COALESCE((SELECT username FROM users WHERE id=?),'')))))`;
 const LOCATION_SELECT = `SELECT l.*, (SELECT COUNT(*) FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE}) AS posts_count,
   (SELECT p.image_key FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE} AND COALESCE(p.moderation_status,'approved')='approved' ORDER BY p.created_at DESC LIMIT 1) AS thumbnail_key
   FROM locations l`;
-const locationParams = (user) => Array(8).fill(user?.id ?? '');
+// Two uses of LOCATION_POST_VISIBLE, nine binds each.
+const locationParams = (user) => Array(18).fill(user?.id ?? '');
 
 async function searchLocations(request, env) {
   const user = await requireUser(request, env);
@@ -9381,10 +9362,7 @@ async function locationPosts(request, env, params) {
   const rows = await all(
     env,
     `${POST_SELECT} AND p.location_id = ? AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id)) ORDER BY ${sort} LIMIT 60`,
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
-    viewer?.id ?? '',
+    ...postSelectParams(viewer?.id),
     params.id,
     viewer?.id ?? '', viewer?.id ?? ''
   );
