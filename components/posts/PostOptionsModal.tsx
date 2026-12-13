@@ -94,6 +94,8 @@ export function PostOptionsModal({
               <Row label={labels.deletePost} onPress={onDelete} destructive />
               <Row label="Share to…" onPress={onShare} />
               <Row label="Copy link" onPress={onCopyLink} />
+              {canHideFromProfile && onHideFromProfile ? <Row label="Hide from profile" onPress={onHideFromProfile} /> : null}
+              {canRemoveMe && onRemoveMe ? <Row label="Remove me from post" onPress={onRemoveMe} destructive /> : null}
             </>
           ) : (
             <>
