@@ -14,10 +14,10 @@
  * the outer ScrollView does the scrolling, so there is no second scroll area.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -108,7 +108,7 @@ export function ProfileGrid({
           style={{ width: tileWidth, aspectRatio: 1 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
-          <Image source={{ uri: item.image }} style={[styles.tile, { backgroundColor: theme.skeleton }]} />
+          <Image source={{ uri: item.image }} contentFit="cover" style={[styles.tile, { backgroundColor: theme.skeleton }]} />
           {item.type === 'reel' ? (
             <View style={styles.badge}>
               <Ionicons name="play" size={13} color="#FFFFFF" />
