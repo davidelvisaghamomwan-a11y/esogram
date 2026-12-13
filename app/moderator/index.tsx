@@ -6,6 +6,7 @@ import { apiRequest } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 
 const links = [
+  { title: 'AI Characters', subtitle: 'View characters; the administrator manages profiles and posts', icon: '◉', route: '/studio/characters' },
   { title: 'AI content moderation', subtitle: 'Review sensitive photos and videos flagged by AI', icon: '✦', route: '/moderator/ai' },
   { title: 'Reports inbox', subtitle: 'Review reports and evidence', icon: '⚑', route: '/moderator/reports', key: 'open' },
   { title: 'User investigations', subtitle: 'Account profiles and report history', icon: '◉', route: '/moderator/users' },
