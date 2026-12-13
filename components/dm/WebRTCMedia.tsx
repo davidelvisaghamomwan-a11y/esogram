@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { RTCPeerConnection, RTCView, mediaDevices } from '@/lib/webrtc';
+import type { MediaStream as NativeMediaStream, RTCIceCandidate, MediaStreamTrackEvent } from 'react-native-webrtc';
 import { acknowledgeCallSignals, fetchCallSignals, postCallSignal } from '@/lib/callApi';
 import type { Call } from '@/lib/mockCalls';
 
@@ -25,7 +26,7 @@ const ICE_SERVERS = [
 
 export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRemoteHangup, hidden = false }: Props) {
   const pcRef = useRef<RTCPeerConnection | null>(null);
-  const localRef = useRef<MediaStream | null>(null);
+  const localRef = useRef<NativeMediaStream | null>(null);
   const remoteRef = useRef<MediaStream | null>(null);
   const seenRef = useRef(new Set<string>());
   const remoteDescriptionSet = useRef(false);
@@ -44,8 +45,8 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRe
     const run = async () => {
       try {
         const stream = await mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: call.type === 'audio' ? false : { facingMode: 'user', width: 640, height: 480, frameRate: 24 },
+          audio: true,
+          video: call.type === 'audio' ? false : true,
         });
         if (!alive) { stream.getTracks().forEach(track => track.stop()); return; }
         localRef.current = stream;
@@ -53,30 +54,31 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRe
         const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         pcRef.current = pc;
         stream.getTracks().forEach(track => pc.addTrack(track, stream));
-        pc.ontrack = event => {
+        pc.addEventListener('track', (event: MediaStreamTrackEvent) => {
           const incoming = event.streams?.[0];
           if (incoming && alive) {
             remoteRef.current = incoming;
             setRemoteUrl(incoming.toURL());
           }
-        };
-        pc.onicecandidate = event => {
-          if (event.candidate) {
-            void postCallSignal(call.id, 'ice', event.candidate.toJSON() as unknown as Record<string, unknown>);
+        });
+        pc.addEventListener('icecandidate', (event) => {
+          const candidate = (event as unknown as { candidate: RTCIceCandidate | null }).candidate;
+          if (candidate) {
+            void postCallSignal(call.id, 'ice', candidate.toJSON() as unknown as Record<string, unknown>);
           }
-        };
-        pc.onconnectionstatechange = () => {
+        });
+        pc.addEventListener('connectionstatechange', () => {
           const connection = pc.connectionState;
           if (!alive) return;
           setState(connection === 'connected' ? 'Connected' : connection === 'connecting' ? 'Connecting…' : connection === 'failed' ? 'Connection failed' : connection === 'disconnected' ? 'Reconnecting…' : 'Calling…');
           if (connection === 'connected') onConnected();
           if (connection === 'failed') onError('Could not establish a peer-to-peer call. Check both devices’ internet connections and retry.');
-        };
-        pc.oniceconnectionstatechange = () => {
+        });
+        pc.addEventListener('iceconnectionstatechange', () => {
           if (pc.iceConnectionState === 'failed') {
             void pc.restartIce();
           }
-        };
+        });
 
         if (call.direction === 'outgoing') {
           // The Worker first creates the call row; allow that authenticated write to finish before signalling.
@@ -136,9 +138,6 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRe
       if (poll) clearInterval(poll);
       const pc = pcRef.current;
       if (pc) {
-        pc.ontrack = null;
-        pc.onicecandidate = null;
-        pc.onconnectionstatechange = null;
         pc.close();
       }
       localRef.current?.getTracks().forEach(track => track.stop());
