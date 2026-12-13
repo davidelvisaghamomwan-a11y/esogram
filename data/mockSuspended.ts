@@ -134,7 +134,7 @@ function safeFuture(value: string, days: number): string {
 
 export function demoSuspendedInfo(
   type: SuspensionType = 'temporary',
-  username = 'alex_travels'
+  username = ''
 ): SuspendedInfo {
   const reason: SuspensionReason = type === 'permanent' ? 'Community Guidelines' : 'Spam';
   return {
@@ -165,53 +165,11 @@ export function demoRestrictedInfo(): RestrictedInfo {
 }
 
 export function demoViolations(): Violation[] {
-  return [
-    {
-      id: 'violation-1',
-      date: SEED_SUSPENDED_AT,
-      reason: 'Spam - automated behavior',
-      actionTaken: 'suspended',
-      durationDays: 3,
-      contentLabel: 'Comment on @maya.films’ reel',
-      contentRoute: '/reel/reel-kyoto',
-      appealDeadline: safeFuture(SEED_APPEAL_DEADLINE, 30),
-      appealStatus: 'none',
-    },
-    {
-      id: 'violation-2',
-      date: '2026-11-20T14:10:00.000Z',
-      reason: 'Hate Speech',
-      actionTaken: 'restricted',
-      durationDays: 3,
-      contentLabel: 'Comment on @jordan_hikes’ post',
-      contentRoute: '/post/123',
-      appealDeadline: safeFuture('2026-12-20T14:10:00.000Z', 10),
-      appealStatus: 'none',
-    },
-    {
-      id: 'violation-3',
-      date: '2026-10-02T08:40:00.000Z',
-      reason: 'Spam',
-      actionTaken: 'warning',
-      contentLabel: 'Direct message to @sam_surfs',
-      appealDeadline: safeFuture('2026-11-01T08:40:00.000Z', 0),
-      appealStatus: 'none',
-    },
-  ];
+  return [];
 }
 
-/**
- * Public status used by other people's screens in the demo.
- * `theo_wanders` shows the visitor view without suspending the signed-in user.
- * The Worker can replace this map through GET /account/restrictions later.
- */
-export const DEMO_PUBLIC_STATUSES: Record<string, PublicAccountStanding> = {
-  theo_wanders: {
-    status: 'suspended',
-    reason: 'Spam - automated behavior',
-    until: SEED_RESTORE_AT,
-  },
-};
+/** Public account standing is populated from the Worker; no sample accounts are bundled. */
+export const DEMO_PUBLIC_STATUSES: Record<string, PublicAccountStanding> = {};
 
 export function formatStatusDate(value: string | null | undefined): string {
   if (!value) return 'Not set';

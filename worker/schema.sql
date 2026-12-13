@@ -865,3 +865,38 @@ CREATE INDEX IF NOT EXISTS idx_ai_character_replies_post ON ai_character_replies
 
 CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS voice_transcription_limits (user_id TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL);
+
+
+-- Stripe Premium subscription lifecycle, webhook idempotency and risk events.
+CREATE TABLE IF NOT EXISTS billing_subscriptions (
+  user_id TEXT PRIMARY KEY,
+  stripe_customer_id TEXT,
+  stripe_subscription_id TEXT UNIQUE,
+  stripe_price_id TEXT,
+  plan TEXT NOT NULL DEFAULT 'monthly',
+  status TEXT NOT NULL DEFAULT 'incomplete',
+  checkout_session_id TEXT,
+  current_period_start TEXT,
+  current_period_end TEXT,
+  cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+  canceled_at TEXT,
+  trial_end TEXT,
+  latest_invoice_id TEXT,
+  risk_status TEXT NOT NULL DEFAULT 'clear',
+  risk_event_type TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_billing_subscriptions_customer ON billing_subscriptions(stripe_customer_id);
+CREATE TABLE IF NOT EXISTS stripe_events (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS billing_risk_events (
+  event_id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL,
+  stripe_customer_id TEXT,
+  payment_intent_id TEXT,
+  created_at TEXT NOT NULL
+);
