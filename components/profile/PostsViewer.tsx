@@ -31,9 +31,10 @@ type Props = {
   startIndex: number;
   onClose: () => void;
   onEndReached?: () => void;
+  title?: string;
 };
 
-export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props) {
+export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 'Posts' }: Props) {
   const theme = useTheme();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
@@ -72,7 +73,7 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props)
           accessibilityLabel="Close posts">
           <Ionicons name="arrow-back" size={24} color={theme.text} />
         </Pressable>
-        <Text style={[styles.headerTitle, { color: theme.text }]}>Posts</Text>
+        <Text style={[styles.headerTitle, { color: theme.text }]}>{title}</Text>
         <View style={styles.headerSide} />
       </View>
 
