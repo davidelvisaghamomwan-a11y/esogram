@@ -405,13 +405,14 @@ export const useDmStore = create<DmState>()((set, get) => ({
       if (!isLocal) {
         settle('failed');
       } else {
-        const fallbackMime = message.kind === 'video' ? 'video/mp4' : 'image/jpeg';
-        const mime = normalizeMessageMime(message.mediaMimeType, message.kind) ?? fallbackMime;
+        const mediaKind: 'photo' | 'video' = message.kind;
+        const fallbackMime = mediaKind === 'video' ? 'video/mp4' : 'image/jpeg';
+        const mime = normalizeMessageMime(message.mediaMimeType, mediaKind) ?? fallbackMime;
         const extension = messageExtension(mime);
         const fileName = `dm-${id}.${extension}`;
         void uploadMessageFile(uri, fileName, mime)
           .then(async (uploaded) => {
-            const saved = await postThreadMedia(threadId, uploaded.key, message.kind, message.durationMs, message.text);
+            const saved = await postThreadMedia(threadId, uploaded.key, mediaKind, message.durationMs, message.text);
             if (!saved) {
               settle('failed');
               return;
@@ -527,12 +528,13 @@ export const useDmStore = create<DmState>()((set, get) => ({
       const uri = target.media;
       const isLocal = uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('blob:');
       if (!isLocal) { settle('failed'); return; }
-      const fallbackMime = target.kind === 'video' ? 'video/mp4' : 'image/jpeg';
-      const mime = normalizeMessageMime(target.mediaMimeType, target.kind) ?? fallbackMime;
+      const mediaKind: 'photo' | 'video' = target.kind;
+      const fallbackMime = mediaKind === 'video' ? 'video/mp4' : 'image/jpeg';
+      const mime = normalizeMessageMime(target.mediaMimeType, mediaKind) ?? fallbackMime;
       const extension = messageExtension(mime);
       void uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime)
         .then(async (uploaded) => {
-          const saved = await postThreadMedia(threadId, uploaded.key, target.kind, target.durationMs, target.text);
+          const saved = await postThreadMedia(threadId, uploaded.key, mediaKind, target.durationMs, target.text);
           if (!saved) { settle('failed'); return; }
           settle('sent');
           set((state) => ({
