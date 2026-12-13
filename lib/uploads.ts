@@ -356,7 +356,7 @@ export async function uploadMessageFile(
   const data = JSON.parse(response.body) as { key: string; url?: string };
   return {
     key: data.key,
-    url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\\/+/, '')}`,
+    url: data.url ?? `${API_BASE}/media/${data.key.replace(/^\/+/, '')}`,
     mocked: false,
   };
 }
