@@ -201,8 +201,8 @@ const QUIZ = (id: string, question: string, options: string[], answerIndex: numb
 });
 
 /**
- * Seven accounts with 1–3 live stories each: every kind and every sticker
- * appears at least once, so a reviewer can tap all of them.
+ * No bundled story accounts. Story rows are supplied by the authenticated
+ * Worker feed; this export remains empty for legacy callers.
  */
 export const SEED_STORY_USERS = [] as const;
 
