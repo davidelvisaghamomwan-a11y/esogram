@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { RTCPeerConnection, RTCView, mediaDevices } from '@/lib/webrtc';
-import type { MediaStream as NativeMediaStream, RTCIceCandidate, MediaStreamTrackEvent } from 'react-native-webrtc';
+import type { MediaStream as NativeMediaStream } from 'react-native-webrtc';
 import { acknowledgeCallSignals, fetchCallSignals, postCallSignal } from '@/lib/callApi';
 import type { Call } from '@/lib/mockCalls';
 
@@ -54,15 +54,15 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRe
         const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         pcRef.current = pc;
         stream.getTracks().forEach(track => pc.addTrack(track, stream));
-        pc.addEventListener('track', (event: MediaStreamTrackEvent) => {
-          const incoming = event.streams?.[0];
+        pc.addEventListener('track', (event: unknown) => {
+          const incoming = (event as { streams?: NativeMediaStream[] }).streams?.[0];
           if (incoming && alive) {
             remoteRef.current = incoming;
             setRemoteUrl(incoming.toURL());
           }
         });
-        pc.addEventListener('icecandidate', (event) => {
-          const candidate = (event as unknown as { candidate: RTCIceCandidate | null }).candidate;
+        pc.addEventListener('icecandidate', (event: unknown) => {
+          const candidate = (event as { candidate?: { toJSON: () => RTCIceCandidateInit } | null }).candidate;
           if (candidate) {
             void postCallSignal(call.id, 'ice', candidate.toJSON() as unknown as Record<string, unknown>);
           }
