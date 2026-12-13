@@ -10,11 +10,12 @@ type Props = {
   cameraOff: boolean;
   onConnected: () => void;
   onError: (message: string) => void;
+  hidden?: boolean;
 };
 
 const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
 
-export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError }: Props) {
+export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, hidden = false }: Props) {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localRef = useRef<MediaStream | null>(null);
   const remoteRef = useRef<MediaStream | null>(null);
@@ -144,6 +145,8 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError }: Pr
     localRef.current?.getVideoTracks().forEach(track => { track.enabled = !cameraOff; });
   }, [muted, cameraOff]);
 
+  if (hidden) return <View pointerEvents="none" style={styles.hidden}>{remoteUrl && call.type === 'audio' ? <RTCView streamURL={remoteUrl} style={styles.audioSink} /> : null}</View>;
+
   if (Platform.OS === 'web') {
     return <View style={styles.notice}><Text style={styles.text}>Live calls require the Esogram Android or iOS app.</Text></View>;
   }
@@ -175,4 +178,5 @@ const styles = StyleSheet.create({
   text: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
   notice: { padding: 16, alignItems: 'center' },
   audioSink: { position: 'absolute', width: 1, height: 1, opacity: 0 },
+  hidden: { position: 'absolute', width: 1, height: 1, opacity: 0 },
 });
