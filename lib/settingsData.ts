@@ -410,52 +410,7 @@ export type SettingsDevice = {
   platform: 'phone' | 'tablet' | 'laptop';
 };
 
-export const SEED_DEVICES: SettingsDevice[] = [
-  {
-    id: 'device-iphone',
-    name: 'iPhone 15 Pro',
-    meta: 'iOS 18 · Expo Go',
-    client: 'Instagram for iOS 349.0',
-    location: 'Lisbon, Portugal',
-    ip: '188.250.14.32',
-    lastActive: 'Active now',
-    current: true,
-    platform: 'phone',
-  },
-  {
-    id: 'device-mac',
-    name: 'MacBook Pro',
-    meta: 'Safari · web',
-    client: 'Safari 18.1 · web',
-    location: 'Lisbon, Portugal',
-    ip: '188.250.14.32',
-    lastActive: '2 hours ago',
-    current: false,
-    platform: 'laptop',
-  },
-  {
-    id: 'device-pixel',
-    name: 'Pixel 8',
-    meta: 'Android 15',
-    client: 'Instagram for Android 350.0',
-    location: 'Porto, Portugal',
-    ip: '94.132.77.10',
-    lastActive: '3 days ago',
-    current: false,
-    platform: 'phone',
-  },
-  {
-    id: 'device-ipad',
-    name: 'iPad Air',
-    meta: 'iPadOS 18',
-    client: 'Instagram for iPad 340.1',
-    location: 'Madrid, Spain',
-    ip: '88.17.203.44',
-    lastActive: 'Last week',
-    current: false,
-    platform: 'tablet',
-  },
-];
+export const SEED_DEVICES: SettingsDevice[] = [];
 
 export const MAX_LOGIN_ACTIVITY = 8;
 
@@ -474,26 +429,7 @@ export type DeletedPost = {
 /** 30 days, the window Instagram keeps a deleted post. */
 export const DELETED_POST_DAYS = 30;
 
-export const SEED_DELETED_POSTS: DeletedPost[] = [
-  {
-    id: 'deleted-1',
-    image: DEMO_POSTS[2].image,
-    caption: 'Blurry coast shot. Not the one.',
-    deletedAt: daysAgo(2),
-  },
-  {
-    id: 'deleted-2',
-    image: DEMO_ARCHIVE_POSTS[0].image,
-    caption: 'Wrong airport, right photo.',
-    deletedAt: daysAgo(9),
-  },
-  {
-    id: 'deleted-3',
-    image: DEMO_ARCHIVE_POSTS[1].image,
-    caption: 'Rainy day in Porto.',
-    deletedAt: daysAgo(21),
-  },
-];
+export const SEED_DELETED_POSTS: DeletedPost[] = [];
 
 /** Days left before the post is gone for good. */
 export function daysLeftToDelete(deletedAt: string): number {
