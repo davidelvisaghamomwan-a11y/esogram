@@ -19,7 +19,6 @@ import {
   SEED_ARCHIVE,
   SEED_COMMENTS,
   SEED_LIVE,
-  SEED_SCHEDULED,
   giftById,
   makeId,
   type LiveArchiveItem,
@@ -74,7 +73,7 @@ type LiveState = Persisted & {
   sendGift: (giftId: string) => LiveGiftItem | null;
   clearGift: () => void;
   setViewers: (count: number) => void;
-  scheduleLive: (input: { title: string; topic: LiveTopic | null; startsAt: string; audience: LiveAudience }) => ScheduledLive;
+  scheduleLive: (input: { title: string; topic: LiveTopic | null; startsAt: string; audience: LiveAudience }) => ScheduledLive | null;
   cancelScheduled: (id: string) => void;
   deleteArchive: (id: string) => void;
   /** "Share as Reel" — links an archive row to the reel it made. */
@@ -85,7 +84,7 @@ type LiveState = Persisted & {
 
 function seed(): Persisted {
   return {
-    scheduled: SEED_SCHEDULED.map((item) => ({ ...item })),
+    scheduled: [],
     archive: SEED_ARCHIVE.map((item) => ({ ...item })),
   };
 }
@@ -118,7 +117,9 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       if (raw) {
         const saved = JSON.parse(raw) as Partial<Persisted>;
         data = {
-          scheduled: Array.isArray(saved.scheduled) ? saved.scheduled : data.scheduled,
+          scheduled: Array.isArray(saved.scheduled)
+            ? saved.scheduled.filter((item) => item && item.id !== 'sched-1')
+            : data.scheduled,
           archive: Array.isArray(saved.archive) ? saved.archive : data.archive,
         };
       }
@@ -149,6 +150,7 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       totalViews: 0,
       giftsEarned: 0,
       commentsCount: 0,
+      hearts: 0,
     };
     set({
       session,
@@ -323,10 +325,25 @@ export const useLiveStore = create<LiveState>((set, get) => ({
       price: gift.price,
       createdAt: new Date().toISOString(),
     };
+    // Everyone in the live sees the same system row in the chat.
+    const announcement: LiveComment = {
+      id: makeId('comment'),
+      username: profile.me,
+      avatar: me?.avatar ?? '',
+      text: `@${profile.me} sent a ${gift.name} gift`,
+      createdAt: new Date().toISOString(),
+      kind: 'gift',
+      giftEmoji: gift.emoji,
+    };
     set({
       gifts: [...get().gifts, item],
       lastGift: item,
-      session: { ...session, giftsEarned: session.giftsEarned + gift.price },
+      comments: [...get().comments, announcement].slice(-120),
+      session: {
+        ...session,
+        giftsEarned: session.giftsEarned + gift.price,
+        commentsCount: session.commentsCount + 1,
+      },
     });
     fire(postLiveGift(session.id, gift.id, gift.price));
     return item;
@@ -345,7 +362,11 @@ export const useLiveStore = create<LiveState>((set, get) => ({
   },
 
   scheduleLive: (input) => {
+    const profile = useProfileStore.getState();
+    const ownerId = profile.users[profile.me]?.id;
+    if (!ownerId) return null;
     const item: ScheduledLive = {
+      ownerId,
       id: makeId('sched'),
       title: input.title.trim() || 'Live',
       topic: input.topic,
@@ -371,7 +392,12 @@ export const useLiveStore = create<LiveState>((set, get) => ({
   },
 
   cancelScheduled: (id) => {
-    const scheduled = get().scheduled.filter((item) => item.id !== id);
+    const profile = useProfileStore.getState();
+    const ownerId = profile.users[profile.me]?.id;
+    if (!ownerId) return;
+    const current = get().scheduled;
+    const scheduled = current.filter((item) => item.id !== id || item.ownerId !== ownerId);
+    if (scheduled.length === current.length) return;
     set({ scheduled });
     save({ scheduled, archive: get().archive });
     fire(cancelScheduledRequest(id));

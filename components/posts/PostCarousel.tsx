@@ -45,8 +45,18 @@ export function PostCarousel({
 }: Props) {
   const theme = useTheme();
   const [page, setPage] = useState(0);
+  const pageRef = useRef(0);
   const lastTap = useRef(0);
   const media = post.media;
+
+  const updatePage = (offset: number) => {
+    if (width <= 0) return;
+    const next = Math.max(0, Math.min(media.length - 1, Math.round(offset / width)));
+    if (next === pageRef.current) return;
+    pageRef.current = next;
+    setPage(next);
+    onPageChange(next);
+  };
 
   const tapPhoto = () => {
     const now = Date.now();
@@ -64,12 +74,13 @@ export function PostCarousel({
       <ScrollView
         horizontal
         pagingEnabled
+        nestedScrollEnabled
+        directionalLockEnabled
         showsHorizontalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={(event) => updatePage(event.nativeEvent.contentOffset.x)}
         onMomentumScrollEnd={(event) => {
-          const next = Math.round(event.nativeEvent.contentOffset.x / width);
-          const safe = Math.max(0, Math.min(media.length - 1, next));
-          setPage(safe);
-          onPageChange(safe);
+          updatePage(event.nativeEvent.contentOffset.x);
         }}>
         {media.map((item, index) => {
           const ratio = mediaAspectRatio(item.width, item.height);

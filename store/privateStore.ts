@@ -62,6 +62,8 @@ type PrivateState = {
   togglePrivate: (next: boolean) => Promise<{ autoAccepted: number }>;
   /** POST /follow/:username/request, or a direct follow for a public account. */
   sendFollowRequest: (username: string) => Promise<void>;
+  /** Record a request already accepted by the server. */
+  markRequested: (username: string) => void;
   /** DELETE /follow/request/:id/cancel. */
   cancelRequest: (username: string) => Promise<void>;
   /** POST /follow/request/:id/accept. */
@@ -141,6 +143,12 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
     }
     get().refreshRequests();
     return { autoAccepted };
+  },
+
+  markRequested: (username) => {
+    if (get().requested.includes(username)) return;
+    set({ requested: [...get().requested, username] });
+    persist(get());
   },
 
   sendFollowRequest: async (username) => {

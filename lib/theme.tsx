@@ -71,6 +71,10 @@ export type ThemeColors = {
   giftAccent: string;
   giftSurface: string;
   giftText: string;
+  /** Top gifter badges in a live: first, second and third. */
+  rankGold: string;
+  rankSilver: string;
+  rankBronze: string;
   heartAccent: string;
   replayBadge: string;
   guestBadge: string;
@@ -126,6 +130,9 @@ const LIGHT: ThemeColors = {
   giftAccent: '#D69A00',
   giftSurface: '#7A4A00',
   giftText: '#FFE7A0',
+  rankGold: '#D4A017',
+  rankSilver: '#9AA0A6',
+  rankBronze: '#A9713A',
   heartAccent: '#FF3040',
   replayBadge: '#737373',
   guestBadge: '#7C3AED',
@@ -169,6 +176,9 @@ const DARK: ThemeColors = {
   giftAccent: '#FFC107',
   giftSurface: '#5C3900',
   giftText: '#FFE7A0',
+  rankGold: '#E0B341',
+  rankSilver: '#B9BEC4',
+  rankBronze: '#C08552',
   heartAccent: '#FF3040',
   replayBadge: '#737373',
   guestBadge: '#7C3AED',

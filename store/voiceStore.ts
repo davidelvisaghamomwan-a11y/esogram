@@ -5,7 +5,7 @@
  * DM message with `kind: 'voice'`. This store keeps what is personal to you:
  *
  *   transcriptions  message id -> text ("Transcribe" or Auto-transcribe)
- *   transcribing    message id -> true while the mock request runs
+ *   transcribing    message id -> true while the request runs
  *   played          message id -> true once you heard it to the end
  *   speeds          message id -> 1 | 1.5 | 2 (the 1x chip cycles)
  *   settings        allow, auto-transcribe, quality, auto-play
@@ -15,9 +15,9 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { ApiError, apiRequest } from '@/lib/api';
 import {
   DEFAULT_VOICE_SETTINGS,
-  mockTranscript,
   type VoiceSettings,
 } from '@/data/mockVoice';
 
@@ -26,13 +26,14 @@ export type VoiceSpeed = 1 | 1.5 | 2;
 type VoiceState = {
   transcriptions: Record<string, string>;
   transcribing: Record<string, boolean>;
+  transcriptionErrors: Record<string, string>;
   played: Record<string, boolean>;
   speeds: Record<string, VoiceSpeed>;
   settings: VoiceSettings;
   /** The message that is playing right now, in the chat or the history list. */
   playingId: string | null;
 
-  /** POST /api/voice/:id/transcribe — two seconds, then the text. */
+  /** POST /api/voice/:id/transcribe. */
   requestTranscription: (messageId: string) => void;
   hideTranscription: (messageId: string) => void;
   markPlayed: (messageId: string) => void;
@@ -44,10 +45,12 @@ type VoiceState = {
 };
 
 const STORAGE_KEY = 'instaclone.voice.v1';
+let historyGeneration = 0;
 
 export const useVoiceStore = create<VoiceState>((set, get) => ({
   transcriptions: {},
   transcribing: {},
+  transcriptionErrors: {},
   played: {},
   speeds: {},
   settings: DEFAULT_VOICE_SETTINGS,
@@ -55,13 +58,32 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
 
   requestTranscription: (messageId) => {
     if (get().transcriptions[messageId] || get().transcribing[messageId]) return;
-    set((state) => ({ transcribing: { ...state.transcribing, [messageId]: true } }));
-    setTimeout(() => {
-      set((state) => ({
-        transcribing: { ...state.transcribing, [messageId]: false },
-        transcriptions: { ...state.transcriptions, [messageId]: mockTranscript(messageId) },
-      }));
-    }, 2000);
+    set((state) => ({
+      transcribing: { ...state.transcribing, [messageId]: true },
+      transcriptionErrors: { ...state.transcriptionErrors, [messageId]: '' },
+    }));
+    const generation = historyGeneration;
+    void apiRequest<{ text?: string }>(`/api/voice/${encodeURIComponent(messageId)}/transcribe`, { method: 'POST' }, 60000)
+      .then((result) => {
+        if (generation !== historyGeneration) return;
+        if (typeof result.text !== 'string') throw new Error('Invalid transcription');
+        if (!result.text.trim()) {
+          set((state) => ({ transcriptionErrors: { ...state.transcriptionErrors, [messageId]: 'No speech was detected.' } }));
+          return;
+        }
+        set((state) => ({ transcriptions: { ...state.transcriptions, [messageId]: result.text!.trim() } }));
+      })
+      .catch((error: unknown) => {
+        if (generation !== historyGeneration) return;
+        const message = error instanceof ApiError && error.status === 429
+          ? 'Daily voice transcription limit reached.'
+          : 'Transcription is unavailable. Please try again later.';
+        set((state) => ({ transcriptionErrors: { ...state.transcriptionErrors, [messageId]: message } }));
+      })
+      .finally(() => {
+        if (generation !== historyGeneration) return;
+        set((state) => ({ transcribing: { ...state.transcribing, [messageId]: false } }));
+      });
   },
 
   hideTranscription: (messageId) =>
@@ -86,17 +108,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => ({
   setSetting: (key, value) =>
     set((state) => ({ settings: { ...state.settings, [key]: value } })),
 
-  clearHistory: () =>
-    set({ transcriptions: {}, transcribing: {}, played: {}, speeds: {}, playingId: null }),
+  clearHistory: () => {
+    historyGeneration += 1;
+    set({ transcriptions: {}, transcribing: {}, transcriptionErrors: {}, played: {}, speeds: {}, playingId: null });
+  },
 }));
 
 /* AsyncStorage persistence                                                   */
 
-type Persisted = Pick<VoiceState, 'transcriptions' | 'played' | 'speeds' | 'settings'>;
+type Persisted = Pick<VoiceState, 'transcriptions' | 'played' | 'speeds' | 'settings'> & { transcriptionsVersion: 2 };
 
 function persistedFields(state: VoiceState): Persisted {
   return {
     transcriptions: state.transcriptions,
+    transcriptionsVersion: 2,
     played: state.played,
     speeds: state.speeds,
     settings: state.settings,
@@ -109,10 +134,14 @@ export async function hydrateVoiceStore(): Promise<void> {
     if (!raw) return;
     const saved = JSON.parse(raw) as Partial<Persisted>;
     useVoiceStore.setState({
-      transcriptions: saved.transcriptions ?? {},
+      transcriptions: saved.transcriptionsVersion === 2 ? (saved.transcriptions ?? {}) : {},
       played: saved.played ?? {},
       speeds: saved.speeds ?? {},
-      settings: { ...DEFAULT_VOICE_SETTINGS, ...(saved.settings ?? {}) },
+      settings: {
+        ...DEFAULT_VOICE_SETTINGS,
+        ...(saved.settings ?? {}),
+        autoTranscribe: saved.transcriptionsVersion === 2 && Boolean(saved.settings?.autoTranscribe),
+      },
     });
   } catch {
     // A bad record starts fresh.

@@ -25,6 +25,7 @@ import { useLayout } from '@/lib/layout';
 import { useSuggestedPalette } from '@/lib/suggestedTheme';
 import { useFollowStore } from '@/store/followStore';
 import { useSuggestedStore } from '@/store/suggestedStore';
+import { useProfileStore } from '@/store/profileStore';
 import { go } from '@/utils/navigation';
 import { SuggestedCard } from './SuggestedCard';
 import { SuggestedUndoSnackbar } from './SuggestedUndoSnackbar';
@@ -46,8 +47,16 @@ export function SuggestedSection({
   const palette = useSuggestedPalette();
   const { gutter } = useLayout();
   const suggested = useSuggestedStore((state) => state.suggested);
+  const lastDismissed = useSuggestedStore((state) => state.lastDismissed);
   const preferences = useSuggestedStore((state) => state.preferences);
   const followPreferences = useFollowStore((state) => state.preferences);
+  const me = useProfileStore((state) => state.me);
+  const viewerId = useProfileStore((state) => state.users[state.me]?.id);
+  const following = useProfileStore((state) => state.following[state.me]);
+  const loadedFor = useSuggestedStore((state) => state.loadedFor);
+  const loadedForId = useSuggestedStore((state) => state.loadedForId);
+  const [busy, setBusy] = useState<string[]>([]);
+  const [error, setError] = useState('');
   const [leaving, setLeaving] = useState<string[]>([]);
   const [pending, setPending] = useState<Record<string, 'following' | 'requested'>>({});
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -60,11 +69,14 @@ export function SuggestedSection({
   );
 
   if (variant === 'feed' && !preferences.showInFeed) return null;
+  if (variant === 'feed' && (!me || !viewerId || loadedFor !== me || loadedForId !== viewerId)) return null;
   if (variant === 'profile' && !preferences.showInProfile) return null;
   if (variant === 'followers' && !followPreferences.showSuggestedPeople) return null;
 
+  const followed = new Set((following ?? []).map((name) => name.toLowerCase()));
   const rows = suggested
     .filter((user) => !leaving.includes(user.username))
+    .filter((user) => variant !== 'feed' || (user.username.toLowerCase() !== me.toLowerCase() && !followed.has(user.username.toLowerCase())))
     .filter((user) => {
       if (!preferences.useContacts && user.reason === 'contacts') return false;
       if (!preferences.useLocation && user.nearby) return false;
@@ -76,7 +88,7 @@ export function SuggestedSection({
     .filter((user) => (!user.isFollowing && !user.isRequested) || Boolean(pending[user.username]))
     .slice(0, 8);
 
-  if (!rows.length) return null;
+  if (!rows.length && !lastDismissed) return null;
 
   const title = variant === 'profile' ? 'Suggested' : 'Suggested for you';
   const seeAll =
@@ -97,6 +109,15 @@ export function SuggestedSection({
   };
 
   const onFollow = (user: SuggestedUser) => {
+    if (variant === 'feed') {
+      if (busy.includes(user.username)) return;
+      setError('');
+      setBusy((current) => [...current, user.username]);
+      void useSuggestedStore.getState().followFromFeed(user.username).then((result) => {
+        if (result === 'failed') setError('Could not follow. Check your connection and try again.');
+      }).finally(() => setBusy((current) => current.filter((name) => name !== user.username)));
+      return;
+    }
     const result = useSuggestedStore.getState().followUser(user.username);
     if (result === 'none') return;
     setPending((current) => ({ ...current, [user.username]: result }));
@@ -112,8 +133,8 @@ export function SuggestedSection({
   };
 
   return (
-    <View style={styles.wrap}>
-      <View style={[styles.head, { paddingHorizontal: gutter }]}>
+    <View style={[styles.wrap, variant === 'feed' && { backgroundColor: palette.card }, !rows.length && { minHeight: 110 }]}>
+      <View style={[styles.head, { paddingHorizontal: gutter }, variant === 'feed' && styles.feedHead]}>
         <Text style={[styles.title, { color: palette.text }]}>{title}</Text>
         <Pressable
           onPress={() => go(seeAll)}
@@ -123,6 +144,7 @@ export function SuggestedSection({
           <Text style={[styles.seeAll, { color: palette.follow }]}>See All</Text>
         </Pressable>
       </View>
+      {error ? <Text accessibilityRole="alert" style={[styles.error, { color: palette.secondary, marginHorizontal: gutter }]}>{error}</Text> : null}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -136,6 +158,8 @@ export function SuggestedSection({
             onDismiss={() => onDismiss(user)}
             stateOverride={pending[user.username]}
             reasonOverride={reasonOverride}
+            feed={variant === 'feed'}
+            busy={busy.includes(user.username)}
           />
         ))}
       </ScrollView>
@@ -155,4 +179,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 15, fontWeight: '700' },
   seeAll: { fontSize: 14, fontWeight: '700' },
   row: { gap: 12 },
+  feedHead: { justifyContent: 'flex-start', gap: 10 },
+  error: { marginBottom: 8 },
 });

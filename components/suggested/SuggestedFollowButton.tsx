@@ -18,6 +18,8 @@ export function SuggestedFollowButton({
   onFollow,
   onUnfollow,
   fullWidth = false,
+  busy = false,
+  large = false,
 }: {
   user: SuggestedUser;
   /** The section keeps Following on screen for one second before the card leaves. */
@@ -25,11 +27,13 @@ export function SuggestedFollowButton({
   onFollow?: () => void;
   onUnfollow?: () => void;
   fullWidth?: boolean;
+  busy?: boolean;
+  large?: boolean;
 }) {
   const palette = useSuggestedPalette();
   const state =
     stateOverride ?? (user.isFollowing ? 'following' : user.isRequested ? 'requested' : 'follow');
-  const label =
+  const label = busy ? 'Following…' :
     state === 'following'
       ? 'Following'
       : state === 'requested'
@@ -69,6 +73,7 @@ export function SuggestedFollowButton({
   return (
     <Pressable
       onPress={() => void press()}
+      disabled={busy}
       accessibilityRole="button"
       accessibilityLabel={`${label} ${user.username}`}
       style={({ pressed }) => [
@@ -78,6 +83,7 @@ export function SuggestedFollowButton({
           opacity: pressed ? 0.72 : 1,
         },
         fullWidth && styles.fullWidth,
+        large && styles.large,
       ]}>
       <Text style={[styles.label, { color: primary ? palette.followText : palette.followingText }]}>
         {label}
@@ -96,5 +102,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   fullWidth: { alignSelf: 'stretch', width: '100%' },
+  large: { minHeight: 48 },
   label: { fontSize: 14, fontWeight: '700' },
 });

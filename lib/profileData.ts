@@ -56,11 +56,15 @@ export type ProfilePost = {
   hashtags: string[];
   tagged: string[];
   likes: number;
+  /** Whether the signed-in user has saved this profile post. */
+  savedByMe?: boolean;
   createdAt: string;
   /** Ordered media for device posts; older posts keep their single cover. */
   media?: Omit<PostMediaItem, 'id'>[];
   /** Missing means everyone, which keeps older rows valid. */
   audience?: PostAudience;
+  /** Gifts already sent on this post, under the gift icon in the feed. */
+  gifts?: number;
 };
 
 export type ProfileReel = {
@@ -75,6 +79,8 @@ export type ProfileReel = {
   comments: number;
   /** Play count, shown on the Reels tab tile. */
   views: number;
+  /** Gifts already sent on this reel, under the gold gift icon. */
+  gifts?: number;
   /** Bundled video asset or a URL. A photo reel leaves it empty. */
   video?: number | string;
   /** Camera effects behind `/reels/effects/:effectId`. */
@@ -282,6 +288,7 @@ export const DEMO_POSTS: ProfilePost[] = [
     hashtags: ['kyoto', 'japan', 'travel'],
     tagged: ['jordan_hikes', 'maya.films'],
     likes: 1284,
+    gifts: 125,
     createdAt: '2026-12-08T18:20:00.000Z',
   },
   {
@@ -318,6 +325,7 @@ export const DEMO_POSTS: ProfilePost[] = [
     hashtags: ['lisbon', 'food'],
     tagged: ['lina_bakes'],
     likes: 655,
+    gifts: 42,
     createdAt: '2026-11-27T09:32:00.000Z',
   },
   {
@@ -457,6 +465,7 @@ export const DEMO_REELS: ProfileReel[] = [
     comments: 128,
     shares: 214,
     views: 12400,
+    gifts: 125,
   },
   {
     id: '457',
@@ -474,6 +483,7 @@ export const DEMO_REELS: ProfileReel[] = [
     comments: 94,
     shares: 141,
     views: 8900,
+    gifts: 48,
   },
   {
     id: '458',
@@ -491,6 +501,7 @@ export const DEMO_REELS: ProfileReel[] = [
     comments: 61,
     shares: 88,
     views: 5600,
+    gifts: 312,
   },
 ];
 

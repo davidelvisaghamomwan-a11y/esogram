@@ -3,11 +3,13 @@
  * Follow. Used by the Feed section, the Profile section and the followers list.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { categoryLabel, reasonLabel, type SuggestedUser } from '@/data/mockSuggested';
 import { useSuggestedPalette } from '@/lib/suggestedTheme';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { SuggestedFollowButton } from './SuggestedFollowButton';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { useLayout } from '@/lib/layout';
 
 export function SuggestedCard({
   user,
@@ -17,6 +19,8 @@ export function SuggestedCard({
   onUnfollow,
   stateOverride,
   reasonOverride,
+  feed = false,
+  busy = false,
 }: {
   user: SuggestedUser;
   onOpen: () => void;
@@ -26,10 +30,15 @@ export function SuggestedCard({
   stateOverride?: 'follow' | 'following' | 'requested';
   /** The followers list says "Because you follow @alex". */
   reasonOverride?: string;
+  feed?: boolean;
+  busy?: boolean;
 }) {
   const palette = useSuggestedPalette();
+  const { mediaWidth } = useLayout();
+  const cardWidth = mediaWidth * 0.58;
+  const avatarSize = feed ? cardWidth * 0.7 : 80;
   return (
-    <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+    <View style={[styles.card, { backgroundColor: feed ? palette.background : palette.card, borderColor: palette.border }, feed && { width: cardWidth }]}>
       <Pressable
         onPress={onDismiss}
         accessibilityRole="button"
@@ -44,10 +53,10 @@ export function SuggestedCard({
         accessibilityRole="button"
         accessibilityLabel={`Open ${user.username}`}
         style={styles.identity}>
-        <Image source={{ uri: user.avatarUrl }} style={[styles.avatar, { backgroundColor: palette.skeleton }]} />
+        <EsogramAvatar imageUrl={user.avatarUrl} username={user.username} size={avatarSize} />
         <View style={styles.nameRow}>
           <Text style={[styles.username, { color: palette.text }]} numberOfLines={1}>
-            {user.username}
+            {feed ? user.name || user.username : user.username}
           </Text>
           <VerifiedBadge
             username={user.username}
@@ -57,16 +66,16 @@ export function SuggestedCard({
           />
         </View>
         <Text style={[styles.name, { color: palette.secondary }]} numberOfLines={1}>
-          {user.name}
+          {feed ? `@${user.username}` : user.name}
         </Text>
       </Pressable>
 
       <Text style={[styles.reason, { color: palette.secondary }]} numberOfLines={2}>
-        {reasonOverride ?? reasonLabel(user)}
+        {reasonOverride ?? (feed && user.reason === 'popular' && !user.followsYou ? 'Suggested for you' : reasonLabel(user))}
       </Text>
-      <Text style={[styles.category, { color: palette.secondary }]} numberOfLines={1}>
+      {!feed ? <Text style={[styles.category, { color: palette.secondary }]} numberOfLines={1}>
         {categoryLabel(user)}
-      </Text>
+      </Text> : null}
 
       <View style={styles.spacer} />
       <SuggestedFollowButton
@@ -75,6 +84,8 @@ export function SuggestedCard({
         onFollow={onFollow}
         onUnfollow={onUnfollow}
         fullWidth
+        busy={busy}
+        large={feed}
       />
     </View>
   );
@@ -100,7 +111,6 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   identity: { alignItems: 'center', alignSelf: 'stretch' },
-  avatar: { width: 80, height: 80, borderRadius: 40 },
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',

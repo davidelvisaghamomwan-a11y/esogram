@@ -170,7 +170,8 @@ function persistedFields(state: SettingsState): SettingsData {
     removeTrustedDevice, restoreDeleted, deleteForever, clearCache, reset,
     ...data
   } = state;
-  return data;
+  // Backup codes are shown once after the server issues them, not persisted.
+  return { ...data, backupCodes: [] };
 }
 
 const canPersist = typeof window !== 'undefined';
@@ -226,7 +227,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       hideStoryFrom: Array.isArray(saved.hideStoryFrom) ? saved.hideStoryFrom : seeded.hideStoryFrom,
       restricted: Array.isArray(saved.restricted) ? saved.restricted : seeded.restricted,
       commentKeywords: Array.isArray(saved.commentKeywords) ? saved.commentKeywords : seeded.commentKeywords,
-      backupCodes: Array.isArray(saved.backupCodes) ? saved.backupCodes : seeded.backupCodes,
+      backupCodes: [],
       trustedDevices: Array.isArray(saved.trustedDevices) ? saved.trustedDevices : seeded.trustedDevices,
     };
 
@@ -234,6 +235,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (remote) data = mergeRemote(data, remote);
     set({ ...data, status: 'ready' });
     hydrated = true;
+    if (Array.isArray(saved.backupCodes) && saved.backupCodes.length) {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    }
   },
 
   updateSetting: (key, value) => {

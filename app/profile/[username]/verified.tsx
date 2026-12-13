@@ -55,7 +55,7 @@ export default function VerifiedProfileScreen() {
             <Text style={styles.heroKicker}>VERIFIED ACCOUNT</Text>
             <Text style={styles.heroTitle}>@{badge.username}</Text>
             <Text style={styles.heroBody}>
-              {badge.verifiedType === 'meta' ? 'Meta Verified subscription' : 'Verified account'}
+              {badge.verifiedType === 'meta' ? 'Esogram Verified subscription' : 'Verified account'}
             </Text>
           </BlueGradient>
 
@@ -63,7 +63,7 @@ export default function VerifiedProfileScreen() {
             <Row label="Account" value={account?.displayName ?? `@${username}`} />
             <Row
               label="Badge type"
-              value={badge.verifiedType === 'meta' ? 'Meta Verified' : 'Legacy verified'}
+              value={badge.verifiedType === 'meta' ? 'Esogram Verified' : 'Legacy verified'}
             />
             {badge.verifiedAt ? (
               <Row label="Verified on" value={formatVerifiedDate(badge.verifiedAt)} />
@@ -108,7 +108,7 @@ export default function VerifiedProfileScreen() {
           {isMe ? (
             <View style={styles.actions}>
               <VerifiedButton
-                label="Get Meta Verified"
+                label="Get Esogram Verified"
                 onPress={() => go('/settings/verified')}
               />
             </View>

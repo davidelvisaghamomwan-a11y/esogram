@@ -76,6 +76,7 @@ type FilterState = {
 };
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+const hiddenDeletedFilters = new Set<string>();
 
 function save(state: Pick<FilterState, 'customFilters' | 'favorites' | 'recentFilters' | 'selectedFilter'>) {
   if (persistTimer) clearTimeout(persistTimer);
@@ -173,14 +174,14 @@ export const useFilterStore = create<FilterState>((set, get) => ({
     ]);
     const base = remote.length ? remote : FILTERS;
     // The built-in config list keeps the tray whole when the Worker has no rows yet.
-    const merged = uniqueById([...FILTERS, ...base, ...mine, ...get().customFilters]);
+    const merged = uniqueById([...FILTERS, ...base, ...mine, ...get().customFilters]).filter((filter) => !hiddenDeletedFilters.has(filter.id));
     const favoriteIds = uniqueById([...favorites, ...get().customFilters.filter((f) => f.isFavorite)])
       .map((f) => f.id)
       .concat(get().favorites);
-    const favoritesList = Array.from(new Set(favoriteIds));
+    const favoritesList = Array.from(new Set(favoriteIds)).filter((id) => !hiddenDeletedFilters.has(id));
     set((state) => ({
       allFilters: merged,
-      customFilters: uniqueById([...state.customFilters, ...mine]),
+      customFilters: uniqueById([...state.customFilters, ...mine]).filter((filter) => !hiddenDeletedFilters.has(filter.id)),
       favorites: favoritesList,
       storyFilters: trayOrder(merged, favoritesList, state.recentFilters),
       postFilters: trayOrder(merged, favoritesList, state.recentFilters),
@@ -282,19 +283,32 @@ export const useFilterStore = create<FilterState>((set, get) => ({
 
   deleteCustomFilter: async (filterId) => {
     const filter = get().customFilters.find((item) => item.id === filterId);
-    if (!filter) return false;
-    if (!filter.id.startsWith('custom-')) await deleteFilterRemote(filterId);
-    const custom = get().customFilters.filter((item) => item.id !== filterId);
-    const merged = get().allFilters.filter((item) => item.id !== filterId);
-    set((state) => ({
-      customFilters: custom,
-      allFilters: merged,
-      favorites: state.favorites.filter((id) => id !== filterId),
-      storyFilters: trayOrder(merged, state.favorites, state.recentFilters),
-      postFilters: trayOrder(merged, state.favorites, state.recentFilters),
-    }));
+    if (!filter || hiddenDeletedFilters.has(filterId)) return false;
+    const wasFavorite = get().favorites.includes(filterId);
+    hiddenDeletedFilters.add(filterId);
+    set((state) => {
+      const merged = state.allFilters.filter((item) => item.id !== filterId);
+      const favorites = state.favorites.filter((id) => id !== filterId);
+      return { customFilters: state.customFilters.filter((item) => item.id !== filterId), allFilters: merged, favorites,
+        storyFilters: trayOrder(merged, favorites, state.recentFilters), postFilters: trayOrder(merged, favorites, state.recentFilters) };
+    });
+    let deleted = true;
+    try {
+      if (!filter.id.startsWith('custom-')) deleted = await deleteFilterRemote(filterId);
+    } catch {
+      deleted = false;
+    }
+    if (!deleted) {
+      hiddenDeletedFilters.delete(filterId);
+      set((state) => {
+        const merged = uniqueById([...state.allFilters, filter]);
+        const favorites = wasFavorite ? [...new Set([...state.favorites, filterId])] : state.favorites;
+        return { customFilters: uniqueById([...state.customFilters, filter]), allFilters: merged, favorites,
+          storyFilters: trayOrder(merged, favorites, state.recentFilters), postFilters: trayOrder(merged, favorites, state.recentFilters) };
+      });
+    }
     save(get());
-    return true;
+    return deleted;
   },
 
   getFilterById: (filterId) =>

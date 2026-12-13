@@ -129,59 +129,6 @@ export type SafetyReport = {
 export const SEED_REPORTS: SafetyReport[] = [];
 
 /* -------------------------------------------------------------------------- */
-/* Violations and appeals                                                     */
-/* -------------------------------------------------------------------------- */
-
-export type Violation = {
-  id: string;
-  /** What was removed: a post, comment, reel or story. */
-  kind: 'post' | 'comment' | 'reel' | 'story';
-  /** Small preview text, so the list needs no fetch. */
-  contentLabel: string;
-  image?: string;
-  reason: string;
-  date: string;
-  status: 'removed' | 'restored';
-};
-
-export const SEED_VIOLATIONS: Violation[] = [
-  {
-    id: 'vln-1',
-    kind: 'post',
-    contentLabel: 'Beach day',
-    image: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=400',
-    reason: 'Nudity or sexual content',
-    date: '2026-11-02',
-    status: 'removed',
-  },
-  {
-    id: 'vln-2',
-    kind: 'comment',
-    contentLabel: '"free followers at the link in my bio"',
-    reason: 'Spam',
-    date: '2026-10-18',
-    status: 'removed',
-  },
-];
-
-export type AppealStatus = 'pending' | 'approved' | 'rejected';
-
-export type Appeal = {
-  id: string;
-  violationId: string;
-  message: string;
-  hasAttachment: boolean;
-  status: AppealStatus;
-  createdAt: string;
-};
-
-export const APPEAL_STATUS_LABEL: Record<AppealStatus, string> = {
-  pending: 'Pending review',
-  approved: 'Approved',
-  rejected: 'Not approved',
-};
-
-/* -------------------------------------------------------------------------- */
 /* Safety settings                                                            */
 /* -------------------------------------------------------------------------- */
 

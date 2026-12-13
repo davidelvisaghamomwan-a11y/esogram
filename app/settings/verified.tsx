@@ -1,5 +1,5 @@
 /**
- * Meta Verified — /settings/verified
+ * Esogram Verified — /settings/verified
  *
  * Deep links: esogram://settings/verified
  *             https://esogram.app/settings/verified
@@ -43,7 +43,7 @@ import { Notice, useNotice } from '@/components/profile/ui';
 import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
 
-export default function MetaVerifiedScreen() {
+export default function EsogramVerifiedScreen() {
   const theme = useTheme();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
@@ -75,7 +75,7 @@ export default function MetaVerifiedScreen() {
 
   const askCancelSubscription = async () => {
     const ok = await confirm({
-      title: 'Cancel Meta Verified?',
+      title: 'Cancel Esogram Verified?',
       message: 'The blue tick is removed at once. You can subscribe again later.',
       confirmLabel: 'Cancel subscription',
       cancelLabel: 'Keep it',
@@ -88,7 +88,7 @@ export default function MetaVerifiedScreen() {
   };
 
   return (
-    <VerifiedScreen title="Meta Verified">
+    <VerifiedScreen title="Esogram Verified">
       {/* ---------------------------------------------------------------- */}
       {/* Not verified                                                      */}
       {/* ---------------------------------------------------------------- */}
@@ -99,9 +99,9 @@ export default function MetaVerifiedScreen() {
               <View style={styles.heroBadge}>
                 <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
               </View>
-              <Text style={styles.heroKicker}>META VERIFIED</Text>
+              <Text style={styles.heroKicker}>ESOGRAM VERIFIED</Text>
             </View>
-            <Text style={styles.heroTitle}>Get Meta Verified</Text>
+            <Text style={styles.heroTitle}>Get Esogram Verified</Text>
             <Text style={styles.heroBody}>
               A blue badge, stronger account protection and a direct line to support.
             </Text>
@@ -155,7 +155,7 @@ export default function MetaVerifiedScreen() {
           </View>
 
           <VerifiedNote
-            text="Meta Verified is a paid subscription for this account only. The free request is reviewed by a person and has no charge."
+            text="Esogram Verified is a paid subscription for this account only. The free request is reviewed by a person and has no charge."
             icon="shield-checkmark-outline"
           />
         </>
@@ -242,7 +242,7 @@ export default function MetaVerifiedScreen() {
               <View style={styles.heroBadge}>
                 <Ionicons name="checkmark-circle" size={40} color="#FFFFFF" />
               </View>
-              <Text style={styles.heroKicker}>META VERIFIED</Text>
+              <Text style={styles.heroKicker}>ESOGRAM VERIFIED</Text>
             </View>
             <Text style={styles.heroTitle}>You&apos;re Verified</Text>
             <Text style={styles.heroBody}>
@@ -346,7 +346,7 @@ export default function MetaVerifiedScreen() {
           </VerifiedCard>
 
           <VerifiedNote
-            text={`Signed in as @${me}. You can also subscribe to Meta Verified and skip the review.`}
+            text={`Signed in as @${me}. You can also subscribe to Esogram Verified and skip the review.`}
           />
         </>
       ) : null}
@@ -366,12 +366,12 @@ export default function MetaVerifiedScreen() {
             </Text>
           </BlueGradient>
           <VerifiedNote
-            text="Your free review was approved. The blue tick is on your account. You can add Meta Verified benefits at any time."
+            text="Your free review was approved. The blue tick is on your account. You can add Esogram Verified benefits at any time."
             icon="checkmark-circle-outline"
           />
           <View style={styles.stack}>
             <VerifiedButton
-              label="See what Meta Verified adds"
+              label="See what Esogram Verified adds"
               onPress={() => go('/settings/verified/subscribe')}
             />
             <VerifiedButton

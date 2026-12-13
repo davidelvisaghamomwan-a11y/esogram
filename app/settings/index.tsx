@@ -177,7 +177,7 @@ export default function SettingsMainScreen() {
           />
           <SettingsRow
             title="Accounts Center"
-            subtitle="Meta accounts, personal details and connected experiences"
+            subtitle="Accounts, personal details and connected experiences"
             icon="people-circle-outline"
             onPress={() => go('/settings/account-center')}
           />

@@ -29,9 +29,10 @@ import { useLayout } from '@/lib/layout';
 import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { useFeedStore } from '@/store/feedStore';
 import { loadHomeFeed } from '@/lib/feed';
-import { deletePost } from '@/lib/api';
-import { archivePostEverywhere, removePostEverywhere } from '@/lib/postRemoval';
+import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
+import { showDeleteError } from '@/utils/deleteError';
 import { FeedPhotoDetail } from '@/components/posts/FeedPhotoDetail';
 import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { usePrivateStore } from '@/store/privateStore';
@@ -56,9 +57,9 @@ export default function PostDetailScreen() {
   const users = useProfileStore((state) => state.users);
   const comments = useProfileStore((state) => state.comments);
   const likedPosts = useProfileStore((state) => state.likedPosts);
-  const savedPostIds = useProfileStore((state) => state.savedPostIds);
+  const savedPostIds = useFeedStore((state) => state.savedIds);
+  const toggleSave = useFeedStore((state) => state.toggleSave);
   const toggleLikePost = useProfileStore((state) => state.toggleLikePost);
-  const toggleSave = useProfileStore((state) => state.toggleSave);
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
   const requestedAccounts = usePrivateStore((state) => state.requested);
@@ -73,7 +74,7 @@ export default function PostDetailScreen() {
   const post = useMemo(() => posts.find((item) => item.id === postId), [posts, postId]);
   const author = post ? users[post.username] : undefined;
   const liked = Boolean(likedPosts[postId]);
-  const saved = savedPostIds.includes(postId);
+  const saved = savedPostIds.includes(postId) || Boolean(post?.savedByMe);
   const commentCount = (comments[postId] ?? []).length;
 
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -263,15 +264,8 @@ export default function PostDetailScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await deletePost(post.id);
-            } catch {
-              show('Could not delete the post. Try again.');
-              return;
-            }
-            removePostEverywhere(post.id);
-            show('Post deleted by moderator');
+          onPress: () => {
+            void deletePostOptimistically(post.id).then((deleted) => { if (!deleted) showDeleteError('post'); });
             goBack('/home');
           },
         },
@@ -294,15 +288,8 @@ export default function PostDetailScreen() {
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: async () => {
-          try {
-            await deletePost(post.id);
-          } catch {
-            show('Could not delete the post. Try again.');
-            return;
-          }
-          removePostEverywhere(post.id);
-          show('Post deleted');
+        onPress: () => {
+          void deletePostOptimistically(post.id).then((deleted) => { if (!deleted) showDeleteError('post'); });
           goBack('/profile');
         },
       },

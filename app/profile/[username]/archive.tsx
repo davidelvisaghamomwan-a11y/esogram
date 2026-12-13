@@ -19,6 +19,7 @@ import { toImageSource } from '@/lib/feed';
 import { Empty, Notice, ScreenHeader, Sheet, useNotice } from '@/components/profile/ui';
 import { restorePostEverywhere } from '@/lib/postRemoval';
 import { go } from '@/utils/navigation';
+import { showDeleteError } from '@/utils/deleteError';
 
 export default function ArchiveScreen() {
   const { username: raw } = useLocalSearchParams<{ username?: string }>();
@@ -29,12 +30,13 @@ export default function ArchiveScreen() {
   const deleteArchivePost = useProfileStore((state) => state.deleteArchivePost);
   const { notice, show } = useNotice();
   const [selected, setSelected] = useState<ArchivePost | null>(null);
+  const [pendingDeletes, setPendingDeletes] = useState<string[]>([]);
 
   const username = typeof raw === 'string' && raw ? raw : me;
   const isMe = username === me;
   const myPosts = useMemo(
-    () => archivePosts.filter((post) => post.username === username),
-    [archivePosts, username]
+    () => archivePosts.filter((post) => post.username === username && !pendingDeletes.includes(post.id)),
+    [archivePosts, username, pendingDeletes]
   );
   const tile = Math.floor((width - 2) / 3);
 
@@ -55,19 +57,20 @@ export default function ArchiveScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            // The Worker deletes the row and its R2 file. The device copy goes
-            // only after that succeeds, so the two never disagree.
+            setSelected(null);
+            setPendingDeletes((current) => [...current, post.id]);
             try {
               await deletePost(post.id);
             } catch (error) {
               // A post that exists only on this device still goes.
               if (!(error instanceof ApiError && error.status === 404)) {
-                show('Could not delete. Check your connection and try again.');
+                setPendingDeletes((current) => current.filter((id) => id !== post.id));
+                showDeleteError('post');
                 return;
               }
             }
             deleteArchivePost(post.id);
-            setSelected(null);
+            setPendingDeletes((current) => current.filter((id) => id !== post.id));
             show('Post deleted from your profile and from storage');
           },
         },

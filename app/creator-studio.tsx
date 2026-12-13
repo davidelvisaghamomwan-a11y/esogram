@@ -112,7 +112,7 @@ export default function CreatorStudioScreen() {
         <View style={[styles.info, { backgroundColor: theme.surface, borderColor: theme.border }]}>
           <Text style={[styles.infoTitle, { color: theme.text }]}>Creator payouts</Text>
           {payout?.onboarding_complete ? (
-            <Text style={[styles.infoText, { color: theme.textMuted }]}>Stripe account verified. Payouts are enabled for your connected account.</Text>
+            <Text style={[styles.infoText, { color: theme.textMuted }]}>Stripe test account verified. Esogram withdrawals are unavailable.</Text>
           ) : payout?.connected ? (
             <>
               <Text style={[styles.infoText, { color: theme.textMuted }]}>Your Stripe account is created, but verification is not complete yet.</Text>
@@ -123,7 +123,7 @@ export default function CreatorStudioScreen() {
             </>
           ) : (
             <>
-              <Text style={[styles.infoText, { color: theme.textMuted }]}>Set up a secure Stripe Express account to prepare for creator payouts. Enter the country where you are legally resident or registered.</Text>
+              <Text style={[styles.infoText, { color: theme.textMuted }]}>Set up a Stripe Express test account to prepare for creator payouts. Enter the country where you are legally resident or registered.</Text>
               <TextInput value={country} onChangeText={(value) => setCountry(value.toUpperCase().slice(0, 2))}
                 autoCapitalize="characters" autoCorrect={false} maxLength={2} placeholder="Country code (e.g. IT)"
                 placeholderTextColor={theme.textMuted} accessibilityLabel="Legal country two-letter code"

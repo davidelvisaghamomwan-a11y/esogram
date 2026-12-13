@@ -30,6 +30,8 @@ import {
 import { useFollowStore } from '@/store/followStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { useProfileStore } from '@/store/profileStore';
+import { followRemote } from '@/lib/followApi';
+import { isApiConfigured } from '@/lib/config';
 
 const STORAGE_KEY = 'instaclone.suggested.v1';
 const DAY_MS = 86_400_000;
@@ -65,13 +67,16 @@ type SuggestedState = {
   lastDismissed: LastDismissed | null;
   hydrated: boolean;
   refreshing: boolean;
+  loadedFor: string | null;
+  loadedForId: string | null;
 
   hydrate: () => Promise<void>;
-  refreshSuggested: () => Promise<void>;
+  refreshSuggested: (silent?: boolean) => Promise<void>;
   dismissUser: (username: string) => void;
   undoDismiss: () => void;
   clearLastDismissed: () => void;
   followUser: (username: string) => 'following' | 'requested' | 'none';
+  followFromFeed: (username: string) => Promise<'following' | 'requested' | 'failed'>;
   unfollowUser: (username: string) => void;
   setPreference: <K extends keyof SuggestedPreferences>(
     key: K,
@@ -130,6 +135,10 @@ function withFlags(user: SuggestedUser): SuggestedUser {
   return { ...user, isFollowing: flags.isFollowing, isRequested: flags.isRequested };
 }
 
+const handle = (value: string) => value.trim().toLowerCase();
+let requestVersion = 0;
+let hydration: Promise<void> | null = null;
+
 /** Seeds that are not blocked, not dismissed and not already followed. */
 function availableSeeds(dismissedAt: Record<string, string>): SuggestedUser[] {
   const profile = useProfileStore.getState();
@@ -182,9 +191,13 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
   lastDismissed: null,
   hydrated: false,
   refreshing: false,
+  loadedFor: null,
+  loadedForId: null,
 
   hydrate: async () => {
     if (get().hydrated) return;
+    if (hydration) return hydration;
+    hydration = (async () => {
     let dismissedAt: Record<string, string> = {};
     let preferences = DEFAULT_SUGGESTED_PREFERENCES;
     try {
@@ -205,29 +218,48 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
       hydrated: true,
     });
     save(get());
+    })();
+    try { await hydration; } finally { hydration = null; }
   },
 
-  refreshSuggested: async () => {
-    if (get().refreshing) return;
-    set({ refreshing: true });
-    const { users } = await fetchSuggested({ limit: 20, page: 1 });
+  refreshSuggested: async (silent = false) => {
+    const initial = useProfileStore.getState();
+    const viewer = initial.me;
+    const viewerId = initial.users[viewer]?.id;
+    if (!viewer || !viewerId) {
+      requestVersion += 1;
+      set({ suggested: [], loadedFor: null, loadedForId: null, refreshing: false });
+      return;
+    }
+    if (get().refreshing && get().loadedFor === viewer && get().loadedForId === viewerId) return;
+    const version = ++requestVersion;
+    set((state) => ({ refreshing: true, loadedFor: viewer, loadedForId: viewerId, suggested: state.loadedFor === viewer && state.loadedForId === viewerId ? state.suggested : [] }));
+    const { users } = await fetchSuggested({ limit: 20, page: 1, requireSession: true })
+      .catch(() => ({ users: [] as SuggestedUser[] }));
     const profile = useProfileStore.getState();
+    if (version !== requestVersion) return;
+    if (profile.me !== viewer || profile.users[viewer]?.id !== viewerId) {
+      set({ suggested: [], loadedFor: null, loadedForId: null, refreshing: false });
+      return;
+    }
     const me = profile.me;
-    const following = new Set(profile.following[me] ?? []);
-    const requested = new Set(usePrivateStore.getState().requested);
-    const blocked = new Set(profile.blocked);
+    const following = new Set((profile.following[me] ?? []).map(handle));
+    const requested = new Set(usePrivateStore.getState().requested.map(handle));
+    const blocked = new Set(profile.blocked.map(handle));
     const dismissedAt = get().dismissedAt;
     const next = shuffleSuggested(
       users.filter(
         (user) =>
-          !dismissedAt[user.username] &&
-          !blocked.has(user.username) &&
-          !following.has(user.username) &&
-          !requested.has(user.username)
+          user && typeof user.id === 'string' && typeof user.username === 'string' && Boolean(user.username) &&
+          handle(user.username) !== handle(me) && user.id !== viewerId &&
+          !user.isFollowing && !user.isRequested && !dismissedAt[user.username] &&
+          !blocked.has(handle(user.username)) &&
+          !following.has(handle(user.username)) &&
+          !requested.has(handle(user.username))
       )
     ).map(withFlags);
     set({ suggested: next, refreshing: false });
-    haptic();
+    if (!silent) haptic();
   },
 
   dismissUser: (username) => {
@@ -279,6 +311,30 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
     return result;
   },
 
+  followFromFeed: async (username) => {
+    const before = useProfileStore.getState();
+    const viewer = before.me;
+    const viewerId = before.users[viewer]?.id;
+    const user = get().suggested.find((row) => row.username === username);
+    if (!viewer || !viewerId || !user || get().loadedFor !== viewer || get().loadedForId !== viewerId || handle(username) === handle(viewer)) return 'failed';
+    if (!isApiConfigured) {
+      const result = get().followUser(username);
+      return result === 'none' ? 'failed' : result;
+    }
+    const result = await followRemote(username);
+    const profile = useProfileStore.getState();
+    if (!result || (!result.following && !result.requested) || profile.me !== viewer || profile.users[viewer]?.id !== viewerId) return 'failed';
+    useProfileStore.setState((state) => ({
+      users: state.users[username] ? state.users : { ...state.users, [username]: toProfileUser(user) },
+      following: result.following && !(state.following[viewer] ?? []).includes(username)
+        ? { ...state.following, [viewer]: [...(state.following[viewer] ?? []), username] }
+        : state.following,
+    }));
+    if (result.requested) usePrivateStore.getState().markRequested(username);
+    set((state) => ({ suggested: state.suggested.filter((row) => row.username !== username) }));
+    return result.following ? 'following' : 'requested';
+  },
+
   unfollowUser: (username) => {
     if (usePrivateStore.getState().requested.includes(username)) {
       void usePrivateStore.getState().cancelRequest(username);
@@ -306,6 +362,7 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
   },
 
   reset: () => {
+    requestVersion += 1;
     set({
       suggested: [],
       dismissedAt: {},
@@ -313,6 +370,8 @@ export const useSuggestedStore = create<SuggestedState>((set, get) => ({
       lastDismissed: null,
       hydrated: false,
       refreshing: false,
+      loadedFor: null,
+      loadedForId: null,
     });
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
   },

@@ -17,9 +17,9 @@
  * never flips back on an older Worker that does not know the endpoint yet.
  * A real failure (401, 500, offline) rejects, and the store reverts.
  */
-import { ApiError, apiRequest } from './api';
+import { ApiError, apiRequest, mediaUrl } from './api';
 import { isApiConfigured } from './config';
-import type { MediaSource } from './feed';
+import type { FeedPost, MediaSource, PostRow } from './feed';
 import type { ProfileReel } from './profileData';
 
 /** How many reels the first load and every "load more" asks for. */
@@ -41,6 +41,7 @@ export type Reel = {
   username: string;
   avatar: MediaSource;
   isVerified?: boolean;
+  sensitive?: boolean;
   /** Bundled asset or a URL. Absent means a photo reel: the poster still shows. */
   video?: number | string;
   poster: MediaSource;
@@ -56,6 +57,8 @@ export type Reel = {
   comments: number;
   shares: number;
   views: number;
+  /** Gifts already sent on this reel, shown under the gold gift icon. */
+  gifts?: number;
   duration: number;
   likedByMe: boolean;
   savedByMe: boolean;
@@ -208,6 +211,7 @@ export function mapProfileReel(
     comments: Number(reel.comments ?? 0),
     shares: Number(reel.shares ?? 0),
     views: Number(reel.views ?? 0),
+    gifts: Number(reel.gifts ?? 0),
     duration: DEFAULT_REEL_DURATION,
     likedByMe: context.liked,
     savedByMe: context.saved,
@@ -241,10 +245,12 @@ type ReelRow = {
   comments?: number;
   shares?: number;
   views?: number;
+  gifts_count?: number;
   effects?: string | string[] | null;
   created_at?: string;
   liked_by_me?: number;
   saved_by_me?: number;
+  sensitive?: boolean;
 };
 
 function mapRow(row: ReelRow): Reel {
@@ -258,6 +264,7 @@ function mapRow(row: ReelRow): Reel {
     username: row.username,
     avatar: row.avatar_url ?? '',
     isVerified: Boolean(row.is_verified),
+    sensitive: Boolean(row.sensitive),
     video: row.video_url ?? undefined,
     poster: row.poster_url ?? row.video_url ?? '',
     caption,
@@ -276,10 +283,51 @@ function mapRow(row: ReelRow): Reel {
     comments: Number(row.comments ?? 0),
     shares: Number(row.shares ?? 0),
     views: Number(row.views ?? 0),
+    gifts: Number(row.gifts_count ?? 0),
     duration: DEFAULT_REEL_DURATION,
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
   };
+}
+
+/** Shape a newly published post for the player without waiting for a refresh. */
+export function reelFromPostRow(row: PostRow): Reel {
+  return mapRow({
+    id: row.id,
+    username: row.username,
+    avatar_url: mediaUrl(row.avatar_key),
+    is_verified: row.is_verified,
+    video_url: row.image_url || mediaUrl(row.image_key),
+    poster_url: row.poster_url || mediaUrl(row.poster_key),
+    caption: row.caption,
+    audio_id: row.audio?.id,
+    audio_name: row.audio?.name,
+    audio_artist: row.audio?.artist,
+    created_at: row.created_at,
+    likes: row.like_count,
+    comments: row.comments?.length,
+    liked_by_me: row.liked_by_me,
+    saved_by_me: row.saved_by_me,
+    sensitive: row.sensitive,
+  });
+}
+
+/** A profile post page can contain video posts that are outside the main feed page. */
+export function reelFromFeedPost(post: FeedPost): Reel | null {
+  const media = post.media[0];
+  if (media?.type !== 'video') return null;
+  const uri = (source: MediaSource | undefined) =>
+    typeof source === 'string' ? source : typeof source === 'object' && source !== null ? source.uri : undefined;
+  const video = uri(media.url);
+  if (!video) return null;
+  return mapRow({
+    id: post.id, username: post.author.username, avatar_url: uri(post.author.avatar),
+    is_verified: post.author.isVerified, video_url: video, poster_url: uri(media.thumbnail),
+    caption: post.caption, audio_id: post.audio?.id, audio_name: post.audio?.name,
+    audio_artist: post.audio?.artist, created_at: post.createdAt, likes: post.likes,
+    comments: post.comments.length, liked_by_me: Number(post.likedByMe),
+    saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
+  });
 }
 
 /** Raises for a real fault; resolves for "the Worker has no reel routes". */
@@ -303,10 +351,11 @@ export async function fetchReelPage(page: number, limit = REELS_PAGE_SIZE): Prom
     const data = await apiRequest<{ reels?: ReelRow[] }>(
       `/api/reels?page=${page}&limit=${limit}`
     );
-    if (!Array.isArray(data.reels) || data.reels.length === 0) return null;
+    if (!Array.isArray(data.reels)) throw new Error('Invalid reel response');
     return data.reels.map(mapRow);
-  } catch {
-    return null;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 405)) return null;
+    throw error;
   }
 }
 

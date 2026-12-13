@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { fetchLiveHistory, saveLiveReplay, type LiveHistoryEntry } from '@/lib/api';
+import { apiRequest, saveLiveReplay, type LiveHistoryEntry } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { useAdStore } from '@/store/adStore';
+import { goBack } from '@/utils/navigation';
 import { useLayout, TOUCH_TARGET } from '@/lib/layout';
 
 export default function LiveSummaryScreen() {
@@ -15,11 +16,24 @@ export default function LiveSummaryScreen() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
-  const load = async () => {
-    try { const items = await fetchLiveHistory(); setEntry(items.find((item) => item.live_id === liveId) ?? null); }
-    finally { setLoading(false); }
-  };
-  useEffect(() => { load(); }, [liveId]);
+  const [loadError, setLoadError] = useState(false);
+  const load = useCallback(async (active: () => boolean = () => true) => {
+    setLoading(true);
+    setLoadError(false);
+    try {
+      const result = await apiRequest<{ summary: LiveHistoryEntry }>(`/api/live/${encodeURIComponent(liveId)}/summary`);
+      if (active()) setEntry(result.summary);
+    } catch {
+      if (active()) { setEntry(null); setLoadError(true); }
+    } finally {
+      if (active()) setLoading(false);
+    }
+  }, [liveId]);
+  useEffect(() => {
+    let active = true;
+    void load(() => active);
+    return () => { active = false; };
+  }, [load]);
   // Interstitial after the broadcast ends, not during it.
   useEffect(() => {
     useAdStore.getState().showInterstitial('live_end');
@@ -41,18 +55,19 @@ export default function LiveSummaryScreen() {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]}>
       <View style={[styles.header, { paddingHorizontal: layout.gutter, borderColor: theme.border }]}>
-        <Pressable onPress={() => router.back()} style={styles.back}><Text style={{ color: theme.text, fontSize: 24 }}>‹</Text></Pressable>
+        <Pressable onPress={() => goBack('/live')} style={styles.back}><Text style={{ color: theme.text, fontSize: 24 }}>‹</Text></Pressable>
         <Text style={[styles.title, { color: theme.text }]}>Live ended</Text><View style={styles.back} />
       </View>
       {loading ? <ActivityIndicator style={{ marginTop: 32 }} /> : <ScrollView contentContainerStyle={{ padding: layout.gutter, gap: 16 }}>
         <Text style={[styles.heading, { color: theme.text }]}>{entry?.title ?? 'Your Live broadcast'}</Text>
-        <Text style={[styles.subheading, { color: theme.textMuted }]}>Your broadcast has ended. Here are the available insights.</Text>
+        <Text style={[styles.subheading, { color: theme.textMuted }]}>{loadError ? 'Live insights are unavailable right now.' : 'Insights recorded during your broadcast.'}</Text>
         <View style={styles.grid}>{metrics.map(([label, value]) => <View key={label} style={[styles.metric, { backgroundColor: theme.surface, borderColor: theme.border }]}><Text style={[styles.value, { color: theme.text }]}>{value}</Text><Text style={[styles.label, { color: theme.textMuted }]}>{label}</Text></View>)}</View>
+        {loadError && <Pressable onPress={() => void load()} style={[styles.button, { backgroundColor: theme.surface }]} accessibilityRole="button"><Text style={{ color: theme.text }}>Retry insights</Text></Pressable>}
         {entry?.replay_url ? (
           <Pressable onPress={() => router.push(`/live/${liveId}/replay`)} style={[styles.button, { backgroundColor: theme.accent }]}><Text style={{ color: theme.onAccent, fontWeight: '800' }}>Watch replay</Text></Pressable>
-        ) : (
+        ) : entry ? (
           <Pressable disabled={saving} onPress={saveReplay} style={[styles.button, { backgroundColor: theme.accent, opacity: saving ? 0.6 : 1 }]}><Text style={{ color: theme.onAccent, fontWeight: '800' }}>{saving ? 'Checking recording…' : 'Save replay'}</Text></Pressable>
-        )}
+        ) : null}
         {!!message && <Text accessibilityLiveRegion="polite" style={{ color: theme.textMuted }}>{message}</Text>}
         <Pressable onPress={() => router.replace('/live/history')} style={[styles.button, { backgroundColor: theme.surface }]}><Text style={{ color: theme.text, fontWeight: '800' }}>Done · Live history</Text></Pressable>
       </ScrollView>}

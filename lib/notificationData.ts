@@ -406,12 +406,16 @@ const SERVER_TEXT: Partial<Record<NotificationKind, string>> = {
 
 /** A Worker row as the Activity list and the badge read it. */
 export function notificationFromRow(row: NotificationRow): AppNotification {
-  const kind = SERVER_KIND[String(row.type ?? '').toLowerCase()] ?? 'system';
+  const type = String(row.type ?? '').toLowerCase();
+  const kind = SERVER_KIND[type] ?? 'system';
+  const appealText = type === 'appeal_approved' ? 'Your content appeal was approved'
+    : type === 'appeal_rejected' ? 'Your content appeal was not approved' : undefined;
   return {
     id: String(row.id),
     kind,
-    actor: row.actor?.username || undefined,
-    text: SERVER_TEXT[kind] ?? 'sent you an update',
+    actor: appealText ? undefined : row.actor?.username || undefined,
+    text: appealText ?? SERVER_TEXT[kind] ?? 'sent you an update',
+    systemTarget: appealText ? '/settings/appeal' : undefined,
     at: row.created_at,
     read: Boolean(row.read_at),
     postId: row.post_id ?? undefined,

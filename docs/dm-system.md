@@ -114,8 +114,12 @@ on SDK 54). A notification tap routes through `utils/deepLink.ts`.
 
 - Camera, microphone, notifications and Socket.io need a device or a development
   build; the web preview shows the UI and the storage flow.
-- The call stages simulate ringing and a timer. They write a real call message
-  into the thread; a WebRTC backend is not part of this change.
+- Native calls use `react-native-webrtc` for peer audio/video, with offer/answer
+  and ICE exchange carried through authenticated D1 signaling endpoints.
+  Calls become connected only after the peer connection reports `connected`.
+  Configure `EXPO_PUBLIC_TURN_URL`, `EXPO_PUBLIC_TURN_USERNAME`, and
+  `EXPO_PUBLIC_TURN_CREDENTIAL` for relay fallback on restrictive mobile NATs.
+  A successful CI build is not a substitute for two-device audio/video testing.
 - `expo-av` is replaced by `expo-audio`, which is what SDK 54 ships. Voice notes
   record and play with `expo-audio`.
 - Dark mode follows the app theme (black background, own bubble stays

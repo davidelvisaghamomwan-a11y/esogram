@@ -3,9 +3,11 @@
  * screen. Each screen keeps its own copy of the row, so one delete must clear
  * all of them at once. Otherwise the post stays on the profile until a reload.
  *
- * The Worker is the source of truth: call `deletePost(id)` first, then this.
+ * The Worker is the source of truth. Pending deletions are hidden temporarily;
+ * permanent local removal happens only after the Worker confirms deletion.
  */
 import type { MediaSource } from '@/lib/feed';
+import { deletePost } from '@/lib/api';
 import { useFeedStore } from '@/store/feedStore';
 import { useProfileStore } from '@/store/profileStore';
 
@@ -55,6 +57,21 @@ export function removePostEverywhere(postId: string): void {
     posts: state.posts.filter((post) => post.id !== postId),
     savedPostIds: state.savedPostIds.filter((id) => id !== postId),
   }));
+}
+
+/** Hide immediately, then commit the removal or reveal it again on failure. */
+export async function deletePostOptimistically(postId: string): Promise<boolean> {
+  if (useFeedStore.getState().pendingDeleteIds.includes(postId)) return false;
+  useFeedStore.setState((state) => ({ pendingDeleteIds: [...state.pendingDeleteIds, postId] }));
+  try {
+    await deletePost(postId);
+    removePostEverywhere(postId);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    useFeedStore.setState((state) => ({ pendingDeleteIds: state.pendingDeleteIds.filter((id) => id !== postId) }));
+  }
 }
 
 /**
