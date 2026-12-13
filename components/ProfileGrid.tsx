@@ -18,7 +18,7 @@ import { Image } from 'expo-image';
 import {
   ActivityIndicator,
   FlatList,
-  Pressable,
+  TouchableOpacity,
   StyleSheet,
   Text,
   View,
@@ -124,7 +124,8 @@ export function ProfileGrid({
         ) : null
       }
       renderItem={({ item }) => (
-        <Pressable
+        <TouchableOpacity
+          activeOpacity={0.88}
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
           style={{ width: tileWidth, aspectRatio: tagged ? 1 : item.type === 'reel' ? 9 / 16 : 4 / 5 }}
           accessibilityRole="button"
