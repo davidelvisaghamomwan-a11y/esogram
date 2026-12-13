@@ -54,27 +54,28 @@ export function WebRTCMedia({ call, muted, cameraOff, onConnected, onError, onRe
         const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         pcRef.current = pc;
         stream.getTracks().forEach(track => pc.addTrack(track, stream));
-        pc.addEventListener('track', (event: unknown) => {
+        const peerEvents = pc as unknown as { addEventListener: (type: string, listener: (event: unknown) => void) => void };
+        peerEvents.addEventListener('track', (event: unknown) => {
           const incoming = (event as { streams?: NativeMediaStream[] }).streams?.[0];
           if (incoming && alive) {
             remoteRef.current = incoming;
             setRemoteUrl(incoming.toURL());
           }
         });
-        pc.addEventListener('icecandidate', (event: unknown) => {
+        peerEvents.addEventListener('icecandidate', (event: unknown) => {
           const candidate = (event as { candidate?: { toJSON: () => RTCIceCandidateInit } | null }).candidate;
           if (candidate) {
             void postCallSignal(call.id, 'ice', candidate.toJSON() as unknown as Record<string, unknown>);
           }
         });
-        pc.addEventListener('connectionstatechange', () => {
+        peerEvents.addEventListener('connectionstatechange', () => {
           const connection = pc.connectionState;
           if (!alive) return;
           setState(connection === 'connected' ? 'Connected' : connection === 'connecting' ? 'Connecting…' : connection === 'failed' ? 'Connection failed' : connection === 'disconnected' ? 'Reconnecting…' : 'Calling…');
           if (connection === 'connected') onConnected();
           if (connection === 'failed') onError('Could not establish a peer-to-peer call. Check both devices’ internet connections and retry.');
         });
-        pc.addEventListener('iceconnectionstatechange', () => {
+        peerEvents.addEventListener('iceconnectionstatechange', () => {
           if (pc.iceConnectionState === 'failed') {
             void pc.restartIce();
           }
