@@ -204,29 +204,14 @@ const QUIZ = (id: string, question: string, options: string[], answerIndex: numb
  * Seven accounts with 1–3 live stories each: every kind and every sticker
  * appears at least once, so a reviewer can tap all of them.
  */
-export const SEED_STORY_USERS = [
-  'alex_travels',
-  'jordan_hikes',
-  'maya.films',
-  'lina_bakes',
-  'nora_shoots',
-  'theo_wanders',
-  'kai_eats',
-] as const;
+export const SEED_STORY_USERS = [] as const as const;
 
 export function seedStories(): Record<string, Story[]> {
   // No fixtures: the tray shows only stories that exist on the API.
   return {};
 }
 
-export const STORY_PEOPLE = [
-  'jordan_hikes',
-  'maya.films',
-  'lina_bakes',
-  'nora_shoots',
-  'theo_wanders',
-  'kai_eats',
-] as const;
+export const STORY_PEOPLE = [] as const as const;
 
 /** The reasons offered in the editor's sticker sheet, in order. */
 export const STICKER_TYPES = [
