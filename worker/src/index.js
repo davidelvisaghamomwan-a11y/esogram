@@ -9183,6 +9183,7 @@ async function sendVoiceMessage(request, env, params) {
   const multipart = request.headers.get('content-type')?.startsWith('multipart/form-data');
   const form = multipart ? await request.formData() : null;
   const body = form ? {} : await request.json().catch(() => ({}));
+  const caption = String(form?.get('body') ?? body.body ?? '').trim().slice(0, 4000);
   const duration = Math.round(Number(form?.get('duration_ms') ?? body.duration ?? body.duration_ms ?? 0));
   if (!Number.isFinite(duration) || duration < 0 || duration > 15 * 60 * 1000) {
     throw new HttpError(400, 'invalid_duration', 'A voice note is 15 minutes at most');
@@ -9195,7 +9196,7 @@ async function sendVoiceMessage(request, env, params) {
     ? await sha256Hex(JSON.stringify([user.id, params.id, requestId]))
     : crypto.randomUUID();
   const payload = (row) => ({
-    id, thread_id: params.id, media_url: mediaUrl(request, row.media_key),
+    id, thread_id: params.id, body: caption || null, media_url: mediaUrl(request, row.media_key),
     duration: row.duration_ms, created_at: row.created_at,
   });
   if (form) {
@@ -9228,7 +9229,7 @@ async function sendVoiceMessage(request, env, params) {
       env.DB.prepare('INSERT INTO voice_messages (id, thread_id, sender_id, media_key, duration_ms, waveform_json, created_at) VALUES (?,?,?,?,?,?,?)')
         .bind(id, params.id, user.id, mediaKey, duration, body.waveform ? JSON.stringify(body.waveform) : null, createdAt),
       env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)')
-        .bind(id, params.id, user.id, null, mediaKey, createdAt, 'voice', duration),
+        .bind(id, params.id, user.id, caption || null, mediaKey, createdAt, 'voice', duration),
     ]);
   } catch (error) {
     if (form) {
