@@ -3348,13 +3348,34 @@ async function sendMessage(request, env, params) {
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
   const kind = ['text', 'photo', 'video'].includes(body.kind) ? String(body.kind) : 'text';
   const duration = Math.max(0, Math.min(60 * 60 * 1000, Math.round(Number(body.duration_ms ?? 0) || 0)));
+  const clientMessageId = String(body.client_message_id ?? '').trim();
+  if (clientMessageId && !/^[a-zA-Z0-9_-]{8,100}$/.test(clientMessageId)) {
+    throw new HttpError(400, 'invalid_message_id', 'Invalid client message ID');
+  }
   if (!text && !mediaKey) throw new HttpError(400, 'empty_message', 'Write something or attach media first');
   if (mediaKey && (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey)))) {
     throw new HttpError(400, 'invalid_media', 'Message attachments must be uploaded by the sender');
   }
   if (kind === 'text' && !text) throw new HttpError(400, 'missing_text', 'Text message is empty');
   if (kind !== 'text' && !mediaKey) throw new HttpError(400, 'missing_media', 'Upload the attachment first');
-  const id = crypto.randomUUID();
+  const mediaObject = mediaKey ? await env.FILES.head(mediaKey) : null;
+  if (mediaObject && (kind === 'photo' ? !/^image\\//.test(mediaObject.httpMetadata?.contentType ?? '') : kind === 'video' ? !/^video\\//.test(mediaObject.httpMetadata?.contentType ?? '') : false)) {
+    throw new HttpError(415, 'media_kind_mismatch', 'The attachment type does not match the message');
+  }
+  const id = clientMessageId
+    ? await sha256Hex(JSON.stringify([user.id, params.id, clientMessageId]))
+    : crypto.randomUUID();
+  const existing = clientMessageId ? await one(env, 'SELECT * FROM messages WHERE id = ?', id) : null;
+  if (existing) {
+    if (existing.thread_id !== params.id || existing.sender_id !== user.id) {
+      throw new HttpError(409, 'message_id_conflict', 'This message ID is already in use');
+    }
+    if (mediaKey && existing.media_key !== mediaKey) await env.FILES.delete(mediaKey).catch(() => {});
+    return json({
+      id, body: existing.body, media_url: existing.media_key ? mediaUrl(request, existing.media_key) : null,
+      kind: existing.kind, duration_ms: existing.duration_ms, created_at: existing.created_at,
+    });
+  }
   const createdAt = now();
   await run(
     env,
