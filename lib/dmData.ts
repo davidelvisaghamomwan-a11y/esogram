@@ -43,6 +43,8 @@ export type DmMessage = {
   text?: string;
   /** Local file uri or remote URL for photo, video and voice. */
   media?: string;
+  /** Original picker MIME type, needed to upload the correct container. */
+  mediaMimeType?: string;
   /** GIPHY MP4 for a `gif` message; empty means the GIF image. */
   gifMp4?: string;
   /** Voice length, or video length. */
