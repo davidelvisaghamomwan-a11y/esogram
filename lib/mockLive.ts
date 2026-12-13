@@ -23,6 +23,7 @@ export const LIVE = {
   chip: 'rgba(0,0,0,0.55)',
   sheet: '#121212',
   green: '#2ECC71',
+  gold: '#F2C14E',
 } as const;
 
 /* -------------------------------------------------------------------------- */
@@ -42,8 +43,8 @@ export type LiveComment = {
   createdAt: string;
   /** The host's own comments carry a HOST tag. */
   fromHost?: boolean;
-  /** A gift row: "@alex sent a Rose gift", drawn with a small gift icon. */
-  kind?: 'gift';
+  /** A gift row, or the crown row for a new top gifter. */
+  kind?: 'gift' | 'top';
   /** Emoji of the gift, for the gift row. */
   giftEmoji?: string;
 };
@@ -56,6 +57,8 @@ export type LiveGiftItem = {
   giftName: string;
   emoji: string;
   price: number;
+  /** How many of the same gift in one send, shown as "x50". */
+  quantity?: number;
   createdAt: string;
 };
 
@@ -107,6 +110,10 @@ export type LiveArchiveItem = {
   /** A replay reel made from the live, once "Share as Reel" is used. */
   reelId: string | null;
   saved: boolean;
+  /** How many gifts were sent during the live, not the coins. */
+  giftCount?: number;
+  /** The ranking of the live, kept so the host can see it later. */
+  topGifters?: { username: string; avatar: string; coins: number; gifts?: number }[];
 };
 
 /* -------------------------------------------------------------------------- */

@@ -164,7 +164,13 @@ export default function LiveArchiveScreen() {
                       <Ionicons name="time-outline" size={13} color={LIVE.muted} />
                       <Text style={styles.metaText}>{formatLiveDuration(item.durationSec)}</Text>
                     </View>
-                    <Text style={styles.cardMoney}>${item.giftsEarned} in gifts</Text>
+                    <Text style={styles.cardMoney}>{item.giftsEarned} coins in gifts</Text>
+                    {item.topGifters?.[0] ? (
+                      <Text style={styles.cardTopGifter} numberOfLines={1}>
+                        👑 Top gifter @{item.topGifters[0].username} ·{' '}
+                        {item.topGifters[0].coins.toLocaleString('en-US')} coins
+                      </Text>
+                    ) : null}
                   </View>
                 </Pressable>
 
@@ -280,6 +286,7 @@ const styles = StyleSheet.create({
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
   metaText: { color: LIVE.muted, fontSize: 12, marginRight: 6 },
   cardMoney: { color: LIVE.green, fontSize: 12, fontWeight: '600', marginTop: 2 },
+  cardTopGifter: { color: LIVE.gold, fontSize: 12, fontWeight: '600', marginTop: 2 },
   actions: {
     flexDirection: 'row',
     borderTopWidth: StyleSheet.hairlineWidth,

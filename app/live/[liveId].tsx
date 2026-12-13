@@ -48,19 +48,24 @@ import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { gifPreview, isGifUrl } from '@/lib/giphy';
 import { GiftPicker } from '@/components/live/GiftPicker';
 import { LiveGiftSheet } from '@/components/live/LiveGiftSheet';
+import { TopGiftersSheet } from '@/components/live/TopGiftersSheet';
+import {
+  EarningsPill,
+  GiftPopupStack,
+  TopViewersCard,
+} from '@/components/live/CreatorLiveOverlay';
 import { TranslatedText } from '@/components/live/TranslatedText';
 import { Notice, Sheet, useNotice } from '@/components/profile/ui';
 import {
   LIVE,
   LIVE_CHATTER,
-  formatLiveDuration,
   formatViewers,
   type Gift,
   type LiveComment,
 } from '@/lib/mockLive';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useTheme } from '@/lib/theme';
-import { COIN_VALUE_USD } from '@/data/mockGifts';
+import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
 import { useGiftStore } from '@/store/giftStore';
 import { useLiveStore } from '@/store/liveStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -84,18 +89,20 @@ export default function LiveRoomScreen() {
   const addIncoming = useLiveStore((state) => state.addIncoming);
   const syncComments = useLiveStore((state) => state.syncComments);
   const sendGift = useLiveStore((state) => state.sendGift);
+  const announceTopGifter = useLiveStore((state) => state.announceTopGifter);
+  const receiveGift = useLiveStore((state) => state.receiveGift);
+  const removeComment = useLiveStore((state) => state.removeComment);
+  const storeGifts = useLiveStore((state) => state.gifts);
   const clearGift = useLiveStore((state) => state.clearGift);
   const endLive = useLiveStore((state) => state.endLive);
+  const leaveLive = useLiveStore((state) => state.leaveLive);
   const setViewers = useLiveStore((state) => state.setViewers);
-  const deleteArchive = useLiveStore((state) => state.deleteArchive);
-  const attachReel = useLiveStore((state) => state.attachReel);
   const toggleSaved = useLiveStore((state) => state.toggleSaved);
 
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const following = useProfileStore((state) => state.following);
   const toggleFollow = useProfileStore((state) => state.toggleFollow);
-  const addReel = useProfileStore((state) => state.addReel);
 
   const theme = useTheme();
   const { notice, show } = useNotice();
@@ -103,6 +110,18 @@ export default function LiveRoomScreen() {
   const [gifOpen, setGifOpen] = useState(false);
   // The gold gift icon and the small one in the bar open this one sheet.
   const [liveGiftOpen, setLiveGiftOpen] = useState(false);
+  const [giftersOpen, setGiftersOpen] = useState(false);
+  // Creator view: its menu, the end confirm, and what the host turned off.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [commentTarget, setCommentTarget] = useState<LiveComment | null>(null);
+  const [pinned, setPinned] = useState<LiveComment | null>(null);
+  const [blocked, setBlocked] = useState<string[]>([]);
+  const [commentsOff, setCommentsOff] = useState(false);
+  const [giftsOff, setGiftsOff] = useState(false);
+  const [hideViewers, setHideViewers] = useState(false);
+  const [filter, setFilter] = useState<'none' | 'warm' | 'cool' | 'bright'>('none');
   const [heartsSent, setHeartsSent] = useState(0);
   const liveGifts = useGiftStore((state) => state.gifts);
   const [cameraPermission, requestCamera] = useCameraPermissions();
@@ -210,6 +229,29 @@ export default function LiveRoomScreen() {
     return () => clearTimeout(timer);
   }, [lastGift, clearGift]);
 
+  /* Creator view demo: viewers send gifts while the host streams. The store
+     keeps the rows, so the popups, the ranking and the earnings all follow. */
+  useEffect(() => {
+    if (!sessionId || !isHost || giftsOff) return;
+    const people = ['sophia_k', 'jaydan', 'maya.art', 'leo_m', 'sunny_days'];
+    const giftIds = ['heart', 'rose', 'fire', 'panda'];
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const handle = people[Math.floor(Math.random() * people.length)];
+      const giftId = giftIds[Math.floor(Math.random() * giftIds.length)];
+      const profile = useProfileStore.getState();
+      receiveGift({
+        username: handle,
+        avatar: profile.users[handle]?.avatar ?? `https://picsum.photos/seed/${handle}/100/100`,
+        giftId,
+        quantity: Math.random() > 0.6 ? 50 : 1,
+      });
+      timer = setTimeout(tick, 7000 + Math.random() * 5000);
+    };
+    timer = setTimeout(tick, 4500);
+    return () => clearTimeout(timer);
+  }, [giftsOff, isHost, receiveGift, sessionId]);
+
   const host = session ? users[session.hostUsername] : undefined;
   const hostFollowed = Boolean(following[me]?.includes(session?.hostUsername ?? ''));
   const recentComments = useMemo(() => comments.slice(-5), [comments]);
@@ -262,6 +304,7 @@ export default function LiveRoomScreen() {
       go('/gift/shop');
       return;
     }
+    const leaderBefore = gifterRows[0]?.username ?? null;
     const paid = useGiftStore.getState().sendGift({
       item: {
         id: `live-${gift.id}`,
@@ -286,10 +329,21 @@ export default function LiveRoomScreen() {
     if (item) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
+    // A new name at the top gets the crown row in the chat.
+    const totals = new Map<string, number>();
+    for (const sent of useGiftStore.getState().gifts) {
+      if (sent.liveId !== session.id) continue;
+      const name = sent.senderUsername || sent.senderId;
+      totals.set(name, (totals.get(name) ?? 0) + sent.priceCoins);
+    }
+    const leaderAfter = [...totals.entries()].sort((left, right) => right[1] - left[1])[0]?.[0] ?? null;
+    if (leaderAfter && leaderAfter !== leaderBefore) {
+      announceTopGifter(leaderAfter, users[leaderAfter]?.avatar ?? '');
+    }
   };
 
-  /* The top three gifters of this live, by coins sent. */
-  const topGifters = useMemo(() => {
+  /* The ranking of this live: top ten by coins sent. */
+  const gifterRows = useMemo(() => {
     const totals = new Map<string, number>();
     for (const gift of liveGifts) {
       if (gift.liveId !== session?.id) continue;
@@ -298,9 +352,53 @@ export default function LiveRoomScreen() {
     }
     return [...totals.entries()]
       .sort((left, right) => right[1] - left[1])
+      .slice(0, 10)
+      .map(([name, coins]) => ({
+        username: name,
+        avatar: users[name]?.avatar ?? `https://picsum.photos/seed/${name}/80/80`,
+        coins,
+      }));
+  }, [liveGifts, session?.id, users]);
+
+  const topGifters = useMemo(() => gifterRows.map((row) => row.username), [gifterRows]);
+
+  /* A big gift puts the gold crown beside the viewer count. */
+  const hasBigGifter = gifterRows.some((row) => row.coins >= 50);
+
+  /* The host keeps 70% of the coins, as the earnings page does. */
+  const hostEarnings = (session?.giftsEarned ?? 0) * RECEIVER_SHARE * COIN_VALUE_USD;
+
+  /* Top Viewers: comments plus gifts, per person. */
+  const topViewers = useMemo(() => {
+    const score = new Map<string, number>();
+    for (const comment of comments) {
+      if (comment.kind) continue;
+      score.set(comment.username, (score.get(comment.username) ?? 0) + 1);
+    }
+    for (const gift of storeGifts) {
+      if (gift.username === session?.hostUsername) continue;
+      score.set(gift.username, (score.get(gift.username) ?? 0) + 2);
+    }
+    return [...score.entries()]
+      .filter(([name]) => Boolean(name) && name !== session?.hostUsername)
+      .sort((left, right) => right[1] - left[1])
       .slice(0, 3)
-      .map(([name]) => name);
-  }, [liveGifts, session?.id]);
+      .map(([name]) => ({
+        username: name,
+        avatar: users[name]?.avatar ?? `https://picsum.photos/seed/${name}/80/80`,
+      }));
+  }, [comments, session?.hostUsername, storeGifts, users]);
+
+  /* Blocked people leave the host's chat. */
+  const visibleComments = useMemo(
+    () => recentComments.filter((comment) => !blocked.includes(comment.username)),
+    [blocked, recentComments]
+  );
+
+  const flipCamera = () => {
+    if (cameraPermission?.granted) setFacing((value) => (value === 'back' ? 'front' : 'back'));
+    else void requestCamera();
+  };
 
   const rankColor = (username: string) => {
     const index = topGifters.indexOf(username);
@@ -318,24 +416,19 @@ export default function LiveRoomScreen() {
     }
   };
 
-  const shareAsReel = () => {
-    if (!session || !ended) return;
-    if (!guardRestrictedAction('post')) return;
-    const reelId = addReel(
-      session.poster || `https://picsum.photos/seed/${session.id}/900/1600`,
-      `${session.title} · Live replay`,
-      { video: session.streamUrl ?? undefined, location: '', tagged: [] }
-    );
-    attachReel(ended.id, reelId);
-    show('Saved as a reel');
-    goReplace(`/reel/${reelId}`);
-  };
-
-  const deleteLive = () => {
+  /** Shares the summary card as text: Live Ended, earnings, viewers, link. */
+  const shareSummary = async () => {
     if (!ended) return;
-    deleteArchive(ended.id);
-    show('Live deleted');
-    goReplace('/live/archive');
+    const usd = ended.giftsEarned * RECEIVER_SHARE * COIN_VALUE_USD;
+    const url = shareLiveLink(ended.id);
+    const message = `Live Ended · I earned ${money(usd)} with ${formatViewers(
+      ended.views
+    )} viewers. Watch my replay on Instagram · ${url}`;
+    try {
+      await Share.share({ message, url });
+    } catch {
+      show('Could not open the share sheet.');
+    }
   };
 
   /* ------------------------------------------------------------------------ */
@@ -389,64 +482,120 @@ export default function LiveRoomScreen() {
   /* ------------------------------------------------------------------------ */
 
   if (ended) {
+    const earningsUSD = ended.giftsEarned * RECEIVER_SHARE * COIN_VALUE_USD;
+    // The summary counts gifts, so it ranks by gift count, not by coins.
+    const topThree = [...(ended.topGifters ?? [])]
+      .sort((left, right) => (right.gifts ?? 0) - (left.gifts ?? 0))
+      .slice(0, 3);
+    const hostAvatar = users[session.hostUsername]?.avatar || session.poster;
     return (
-      <View style={styles.screen}>
-        <StatusBar style="light" />
-        <SafeAreaView style={styles.endedSafe} edges={['top', 'bottom']}>
-          <ScrollView contentContainerStyle={styles.endedScroll}>
-            <Text style={styles.eyebrow}>LIVE ENDED</Text>
-            <Text style={styles.endedTitle}>{ended.title}</Text>
-            <Text style={styles.endedBody}>{formatLiveDuration(ended.durationSec)} · @{session.hostUsername}</Text>
-
-            <View style={styles.statsGrid}>
-              <Stat label="Views" value={formatViewers(ended.views)} />
-              <Stat label="Peak" value={formatViewers(ended.peakViewers)} />
-              <Stat label="Comments" value={`${ended.comments}`} />
-              <Stat label="Gifts" value={`${ended.giftsEarned} coins`} />
+      <View style={[styles.screen, { backgroundColor: theme.background }]}>
+        <StatusBar style={theme.isDark ? 'light' : 'dark'} />
+        <SafeAreaView style={styles.summarySafe} edges={['top', 'bottom']}>
+          <ScrollView contentContainerStyle={styles.summaryScroll} showsVerticalScrollIndicator={false}>
+            <View style={styles.summaryTitleRow}>
+              <Ionicons name="checkmark-circle" size={26} color={theme.textMuted} />
+              <Text style={[styles.summaryTitle, { color: theme.text }]}>Live Ended</Text>
             </View>
 
-            <View style={styles.endedActions}>
-              <Pressable
-                onPress={() =>
-                  ended.reelId ? go(`/reel/${ended.reelId}`) : go(`/live/${ended.id}`)
-                }
-                style={styles.primaryButton}
-                accessibilityRole="button"
-                accessibilityLabel="Watch replay">
-                <Ionicons name="play" size={16} color={LIVE.text} />
-                <Text style={styles.primaryText}>Watch Replay</Text>
-              </Pressable>
-              <Pressable
-                onPress={shareAsReel}
-                style={styles.secondaryButton}
-                accessibilityRole="button"
-                accessibilityLabel="Share as Reel">
-                <Ionicons name="film-outline" size={16} color={LIVE.text} />
-                <Text style={styles.secondaryText}>
-                  {ended.reelId ? 'Open the reel' : 'Share as Reel'}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  toggleSaved(ended.id);
-                  show(ended.saved ? 'Removed from the archive' : 'Saved to the archive');
-                }}
-                style={styles.secondaryButton}
-                accessibilityRole="button"
-                accessibilityLabel="Save to archive">
-                <Ionicons name="archive-outline" size={16} color={LIVE.text} />
-                <Text style={styles.secondaryText}>{ended.saved ? 'In the archive' : 'Save to Archive'}</Text>
-              </Pressable>
-              <Pressable
-                onPress={deleteLive}
-                style={styles.dangerButton}
-                accessibilityRole="button"
-                accessibilityLabel="Delete this live">
-                <Ionicons name="trash-outline" size={16} color={LIVE.text} />
-                <Text style={styles.secondaryText}>Delete</Text>
-              </Pressable>
+            {/* No gradient library: a pink disc with a purple half over it. */}
+            <View style={styles.summaryRing}>
+              <View style={[styles.summaryRingBase, { backgroundColor: theme.aiGradientEnd }]} />
+              <View style={[styles.summaryRingTint, { backgroundColor: theme.ai }]} />
+              <View style={[styles.summaryRingInner, { backgroundColor: theme.background }]}>
+                <Image source={{ uri: hostAvatar }} style={styles.summaryAvatar} />
+              </View>
             </View>
+            <Text style={[styles.summaryHandle, { color: theme.textMuted }]}>@{session.hostUsername}</Text>
+            <Text style={[styles.summaryEarned, { color: theme.text }]}>
+              You earned {money(earningsUSD)}
+            </Text>
+
+            <View style={styles.summaryGrid}>
+              <SummaryCard
+                icon="time-outline"
+                label="Duration"
+                value={summaryDuration(ended.durationSec)}
+              />
+              <SummaryCard icon="eye-outline" label="Viewers" value={formatViewers(ended.views)} />
+              <SummaryCard icon="gift-outline" label="Gifts" value={`${ended.giftCount ?? 0}`} />
+              <SummaryCard icon="cash-outline" label="Earnings" value={money(earningsUSD)} />
+            </View>
+
+            <Text style={[styles.summarySection, { color: theme.text }]}>Top gifters</Text>
+            {topThree.length === 0 ? (
+              <Text style={[styles.summaryEmpty, { color: theme.textMuted }]}>No gifts this time.</Text>
+            ) : (
+              topThree.map((row) => (
+                <Pressable
+                  key={row.username}
+                  onPress={() => go(`/profile/${row.username}`)}
+                  style={styles.summaryGifterRow}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${row.username}`}>
+                  <Image
+                    source={{ uri: row.avatar || `https://picsum.photos/seed/${row.username}/80/80` }}
+                    style={styles.summaryGifterAvatar}
+                  />
+                  <Text
+                    style={[styles.summaryGifterName, { color: theme.text }]}
+                    numberOfLines={1}>
+                    {row.username}
+                  </Text>
+                  <Ionicons name="gift-outline" size={20} color={theme.danger} />
+                  <Text style={[styles.summaryGifterCount, { color: theme.text }]}>
+                    {row.gifts ?? 0}
+                  </Text>
+                </Pressable>
+              ))
+            )}
           </ScrollView>
+
+          <View style={[styles.summaryFooter, { borderTopColor: theme.border }]}>
+            <Pressable
+              onPress={() => {
+                toggleSaved(ended.id);
+                show(ended.saved ? 'Replay removed from your profile' : 'Replay saved');
+              }}
+              style={[
+                styles.summaryOutlineButton,
+                { backgroundColor: theme.elevated, borderColor: theme.border },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Save replay">
+              <Ionicons name="download-outline" size={18} color={theme.text} />
+              <Text
+                style={[styles.summaryOutlineText, { color: theme.text }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.7}>
+                {ended.saved ? 'Saved' : 'Save Replay'}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={shareSummary}
+              style={[
+                styles.summaryOutlineButton,
+                { backgroundColor: theme.elevated, borderColor: theme.border },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Share live summary">
+              <Ionicons name="share-outline" size={18} color={theme.text} />
+              <Text style={[styles.summaryOutlineText, { color: theme.text }]} numberOfLines={1}>
+                Share
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                goReplace('/home');
+                leaveLive();
+              }}
+              style={[styles.summaryDoneButton, { backgroundColor: theme.text }]}
+              accessibilityRole="button"
+              accessibilityLabel="Done">
+              <Text style={[styles.summaryDoneText, { color: theme.background }]}>Done</Text>
+            </Pressable>
+          </View>
         </SafeAreaView>
         <Notice message={notice} />
       </View>
@@ -525,6 +674,23 @@ export default function LiveRoomScreen() {
       <View pointerEvents="none" style={styles.bottomScrim} />
       <FloatingHearts hearts={hearts} onDone={remove} />
 
+      {/* A filter is a tint over the video. Theme colours only. */}
+      {isHost && filter !== 'none' ? (
+        <View pointerEvents="none" style={[styles.filterTint, filterTintStyle(filter)]} />
+      ) : null}
+
+      {/* Creator: gift popups on the right, with the ding. */}
+      {isHost ? (
+        <GiftPopupStack
+          gift={lastGift}
+          enabled={!giftsOff}
+          nameOf={(username) =>
+            (users[username]?.displayName ?? username).split(' ')[0] || username
+          }
+          onOpen={(username) => go(`/profile/${username}`)}
+        />
+      ) : null}
+
       {/* GIF picker for the chat: one tap sends it as a comment. */}
       <GiphyPickerSheet
         visible={gifOpen}
@@ -539,9 +705,14 @@ export default function LiveRoomScreen() {
       {/* Gift animation: full-screen, above the video, below the controls. */}
       {giftBurst ? (
         <View pointerEvents="none" style={styles.giftBurst}>
-          <Text style={styles.giftBurstEmoji}>{giftBurst.emoji}</Text>
+          {/* The creator sees the same gift animation, bigger. */}
+          <Text style={[styles.giftBurstEmoji, isHost ? styles.giftBurstEmojiHost : null]}>
+            {giftBurst.emoji}
+          </Text>
           <Text style={styles.giftBurstText}>
-            {(users[me]?.displayName ?? me)} sent {giftBurst.name}
+            {lastGift
+              ? `${users[lastGift.username]?.displayName ?? lastGift.username} sent ${giftBurst.name}`
+              : `${users[me]?.displayName ?? me} sent ${giftBurst.name}`}
           </Text>
         </View>
       ) : null}
@@ -553,26 +724,54 @@ export default function LiveRoomScreen() {
             <View style={styles.liveDot} />
             <Text style={styles.liveBadgeText}>LIVE</Text>
           </View>
-          <Pressable
-            onPress={() => setViewersOpen(true)}
-            style={styles.viewerChip}
-            accessibilityRole="button"
-            accessibilityLabel={`${viewers} viewers`}>
-            <Ionicons name="eye-outline" size={14} color={LIVE.text} />
-            <Text style={styles.viewerText}>{formatViewers(viewers)}</Text>
-          </Pressable>
+          {!hideViewers ? (
+            <Pressable
+              onPress={() => setViewersOpen(true)}
+              style={styles.viewerChip}
+              accessibilityRole="button"
+              accessibilityLabel={`${viewers} viewers`}>
+              <Ionicons name="eye-outline" size={14} color={LIVE.text} />
+              <Text style={styles.viewerText}>{formatViewers(viewers)}</Text>
+            </Pressable>
+          ) : null}
+          {/* The crown appears once a big gift lands: a shortcut to the ranking. */}
+          {!isHost && hasBigGifter ? (
+            <Pressable
+              onPress={() => setGiftersOpen(true)}
+              style={[styles.crownChip, { backgroundColor: theme.giftAccent }]}
+              accessibilityRole="button"
+              accessibilityLabel="Top gifters">
+              <Text style={styles.crownChipText}>👑</Text>
+            </Pressable>
+          ) : null}
 
           {isHost ? (
-            <View style={styles.hostTopRow}>
-              <Text style={styles.hostTimer}>{formatLiveDuration(seconds)}</Text>
+            <>
+              {/* The creator's clock beside the badge, as the reference shows. */}
+              <Text style={styles.hostTimer}>{clockLabel(seconds)}</Text>
+              <View style={styles.topSpacer} />
               <Pressable
-                onPress={finish}
-                style={styles.endButton}
+                onPress={() => setSettingsOpen(true)}
+                style={styles.roundButton}
                 accessibilityRole="button"
-                accessibilityLabel="End live">
-                <Text style={styles.endText}>End Live</Text>
+                accessibilityLabel="Live settings">
+                <Ionicons name="ellipsis-horizontal" size={20} color={LIVE.text} />
               </Pressable>
-            </View>
+              <Pressable
+                onPress={() => setFilterOpen(true)}
+                style={styles.roundButton}
+                accessibilityRole="button"
+                accessibilityLabel="Filters">
+                <Ionicons name="sparkles-outline" size={20} color={LIVE.text} />
+              </Pressable>
+              <Pressable
+                onPress={flipCamera}
+                style={styles.roundButton}
+                accessibilityRole="button"
+                accessibilityLabel="Flip camera">
+                <Ionicons name="camera-reverse-outline" size={20} color={LIVE.text} />
+              </Pressable>
+            </>
           ) : (
             <View style={styles.hostTopRow}>
               <Image source={{ uri: host?.avatar ?? session.hostAvatar }} style={styles.hostAvatar} />
@@ -591,27 +790,37 @@ export default function LiveRoomScreen() {
             </View>
           )}
 
-          <Pressable
-            onPress={() => {
-              useLiveStore.getState().leaveLive();
-              goBack('/home');
-            }}
-            style={styles.roundButton}
-            accessibilityRole="button"
-            accessibilityLabel="Close live">
-            <Ionicons name="close" size={20} color={LIVE.text} />
-          </Pressable>
+          {!isHost ? (
+            <Pressable
+              onPress={() => {
+                useLiveStore.getState().leaveLive();
+                goBack('/home');
+              }}
+              style={styles.roundButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close live">
+              <Ionicons name="close" size={20} color={LIVE.text} />
+            </Pressable>
+          ) : null}
         </View>
+
+        {/* Creator: the three most active people, top left. */}
+        {isHost ? (
+          <View style={styles.topViewersWrap}>
+            <TopViewersCard rows={topViewers} />
+          </View>
+        ) : null}
+
 
         {/* Right rail: the gold gift at the very top, then heart, comment and
             share, as the reference shows. */}
         {!isHost ? (
           <View style={styles.rail}>
             <Pressable
-              onPress={() => setLiveGiftOpen(true)}
+              onPress={() => setGiftersOpen(true)}
               style={styles.railItem}
               accessibilityRole="button"
-              accessibilityLabel="Gifts">
+              accessibilityLabel="Gifts, top gifters">
               <Ionicons name="gift" size={30} color={theme.giftAccent} />
               <Text style={styles.railGoldLabel}>Gifts</Text>
             </Pressable>
@@ -686,24 +895,62 @@ export default function LiveRoomScreen() {
           </View>
         ) : null}
 
+        {/* Creator: what this live earned so far, above the chat. */}
+        {isHost ? (
+          <View style={styles.earningsWrap}>
+            <EarningsPill usd={hostEarnings} onPress={() => go('/gift/earnings')} />
+          </View>
+        ) : null}
+
         {/* Comments, bottom-left */}
         <View style={styles.commentOverlay} pointerEvents="box-none">
-          {recentComments.map((comment, index) => (
+          {isHost && commentsOff ? (
+            <View style={styles.commentsOffChip}>
+              <Ionicons name="chatbubble-ellipses-outline" size={13} color={LIVE.text} />
+              <Text style={styles.commentsOffText}>Comments are off</Text>
+            </View>
+          ) : null}
+          {isHost && pinned ? (
+            <View style={styles.pinnedCard}>
+              <View style={styles.pinnedHeader}>
+                <Ionicons name="pin" size={12} color={theme.rankGold} />
+                <Text style={[styles.pinnedLabel, { color: theme.rankGold }]}>Pinned</Text>
+                <Pressable
+                  onPress={() => setPinned(null)}
+                  style={styles.pinnedClose}
+                  accessibilityRole="button"
+                  accessibilityLabel="Unpin comment">
+                  <Ionicons name="close" size={14} color={LIVE.text} />
+                </Pressable>
+              </View>
+              <Text style={styles.pinnedUser}>@{pinned.username}</Text>
+              <Text style={styles.pinnedText} numberOfLines={2}>
+                {pinned.text}
+              </Text>
+            </View>
+          ) : null}
+          {(isHost && commentsOff ? [] : visibleComments).map((comment, index) => (
             <Pressable
               key={comment.id}
-              onPress={() => go(`/profile/${comment.username}`)}
+              onPress={() =>
+                isHost ? setCommentTarget(comment) : go(`/profile/${comment.username}`)
+              }
               style={styles.commentRow}
               accessibilityRole="button"
               accessibilityLabel={`Open ${comment.username}`}>
-              {comment.kind === 'gift' ? (
+              {comment.kind === 'gift' || comment.kind === 'top' ? (
                 <View style={[styles.giftCommentIcon, { backgroundColor: theme.giftAccent }]}>
-                  <Ionicons name="gift" size={11} color={LIVE.text} />
+                  {comment.kind === 'top' ? (
+                    <Text style={styles.giftCommentCrown}>👑</Text>
+                  ) : (
+                    <Ionicons name="gift" size={11} color={LIVE.text} />
+                  )}
                 </View>
               ) : (
                 <Image source={{ uri: comment.avatar }} style={styles.commentAvatar} />
               )}
               <View style={styles.commentBody}>
-                {comment.kind === 'gift' ? (
+                {comment.kind === 'gift' || comment.kind === 'top' ? (
                   <View style={styles.userRow}>
                     {rankColor(comment.username) ? (
                       <View
@@ -750,7 +997,7 @@ export default function LiveRoomScreen() {
                         text={comment.text}
                         style={styles.commentText}
                         numberOfLines={2}
-                        translate={index >= recentComments.length - 3}
+                        translate={index >= visibleComments.length - 3}
                       />
                     )}
                   </>
@@ -776,7 +1023,8 @@ export default function LiveRoomScreen() {
               <TextInput
                 value={draft}
                 onChangeText={setDraft}
-                placeholder="Add a comment…"
+                editable={!commentsOff}
+                placeholder={commentsOff ? 'Comments are off' : 'Add a comment…'}
                 placeholderTextColor="rgba(255,255,255,0.6)"
                 maxLength={200}
                 onSubmitEditing={send}
@@ -794,13 +1042,23 @@ export default function LiveRoomScreen() {
             </Pressable>
             {/* The second way to send a gift: the gold gift in the bar. */}
             {isHost ? (
-              <Pressable
-                onPress={() => setGiftsOpen(true)}
-                style={styles.roundButton}
-                accessibilityRole="button"
-                accessibilityLabel="Gifts received">
-                <Ionicons name="gift" size={22} color={theme.giftAccent} />
-              </Pressable>
+              <>
+                {/* The creator's own gift history: one red icon, one purple. */}
+                <Pressable
+                  onPress={() => setGiftsOpen(true)}
+                  style={styles.roundButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Your gift history, red">
+                  <Ionicons name="gift" size={22} color={LIVE.red} />
+                </Pressable>
+                <Pressable
+                  onPress={() => setGiftsOpen(true)}
+                  style={styles.roundButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Your gift history, purple">
+                  <Ionicons name="gift" size={22} color={theme.aiGradientEnd} />
+                </Pressable>
+              </>
             ) : (
               <Pressable
                 onPress={() => setLiveGiftOpen(true)}
@@ -811,6 +1069,17 @@ export default function LiveRoomScreen() {
               </Pressable>
             )}
           </View>
+          {isHost ? (
+            <View style={styles.hostEndRow}>
+              <Pressable
+                onPress={() => setConfirmEnd(true)}
+                style={styles.endLiveButton}
+                accessibilityRole="button"
+                accessibilityLabel="End Live">
+                <Text style={styles.endLiveText}>End Live</Text>
+              </Pressable>
+            </View>
+          ) : null}
         </KeyboardAvoidingView>
       </SafeAreaView>
 
@@ -820,6 +1089,21 @@ export default function LiveRoomScreen() {
         onClose={() => setLiveGiftOpen(false)}
         onSend={sendLiveGift}
         disabled={isHost}
+      />
+
+      {/* The ranking: the gold Gifts icon and the crown chip both open it. */}
+      <TopGiftersSheet
+        visible={giftersOpen}
+        onClose={() => setGiftersOpen(false)}
+        rows={gifterRows}
+        onOpenProfile={(username) => {
+          setGiftersOpen(false);
+          go(`/profile/${username}`);
+        }}
+        onSendGift={() => {
+          setGiftersOpen(false);
+          setLiveGiftOpen(true);
+        }}
       />
 
       {/* Gifts received by the host */}
@@ -909,9 +1193,178 @@ export default function LiveRoomScreen() {
         ) : null}
       </Sheet>
 
+      {/* Creator settings: the three switches and End Live. */}
+      <Sheet
+        visible={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        title="Live settings">
+        <MenuRow
+          icon="chatbubble-outline"
+          label={commentsOff ? 'Turn on comments' : 'Turn off comments'}
+          detail={commentsOff ? 'Comments are off' : 'On'}
+          onPress={() => {
+            setCommentsOff((value) => !value);
+            setSettingsOpen(false);
+            show(commentsOff ? 'Comments are on' : 'Comments are off');
+          }}
+        />
+        <MenuRow
+          icon="gift-outline"
+          label={giftsOff ? 'Turn on gifts' : 'Turn off gifts'}
+          detail={giftsOff ? 'Gifts are off' : 'On'}
+          onPress={() => {
+            setGiftsOff((value) => !value);
+            setSettingsOpen(false);
+            show(giftsOff ? 'Gifts are on' : 'Gifts are off');
+          }}
+        />
+        <MenuRow
+          icon="eye-off-outline"
+          label={hideViewers ? 'Show viewer count' : 'Hide viewer count'}
+          detail={hideViewers ? 'Hidden' : 'Shown'}
+          onPress={() => {
+            setHideViewers((value) => !value);
+            setSettingsOpen(false);
+            show(hideViewers ? 'Viewer count is shown' : 'Viewer count is hidden');
+          }}
+        />
+        <MenuRow
+          icon="stop-circle-outline"
+          label="End Live"
+          destructive
+          onPress={() => {
+            setSettingsOpen(false);
+            setConfirmEnd(true);
+          }}
+        />
+      </Sheet>
+
+      {/* Filters: a tint over the video. */}
+      <Sheet visible={filterOpen} onClose={() => setFilterOpen(false)} title="Filters">
+        {(
+          [
+            ['none', 'None'],
+            ['warm', 'Warm'],
+            ['cool', 'Cool'],
+            ['bright', 'Bright'],
+          ] as const
+        ).map(([value, label]) => (
+          <MenuRow
+            key={value}
+            icon={filter === value ? 'radio-button-on' : 'radio-button-off'}
+            label={label}
+            onPress={() => {
+              setFilter(value);
+              setFilterOpen(false);
+            }}
+          />
+        ))}
+      </Sheet>
+
+      {/* End Live asks first, as the reference does. */}
+      <Sheet visible={confirmEnd} onClose={() => setConfirmEnd(false)} title="End Live">
+        <Text style={styles.sheetNote}>Are you sure you want to end Live?</Text>
+        <View style={styles.confirmRow}>
+          <Pressable
+            onPress={() => setConfirmEnd(false)}
+            style={styles.confirmCancel}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel">
+            <Text style={styles.secondaryText}>Cancel</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              setConfirmEnd(false);
+              finish();
+            }}
+            style={styles.confirmEnd}
+            accessibilityRole="button"
+            accessibilityLabel="End Live">
+            <Text style={styles.endLiveText}>End Live</Text>
+          </Pressable>
+        </View>
+      </Sheet>
+
+      {/* A tapped comment: pin it, delete it, or block that person. */}
+      <Sheet
+        visible={Boolean(commentTarget)}
+        onClose={() => setCommentTarget(null)}
+        title={commentTarget ? `@${commentTarget.username}` : 'Comment'}>
+        {commentTarget ? (
+          <Text style={styles.sheetNote} numberOfLines={3}>
+            {commentTarget.text}
+          </Text>
+        ) : null}
+        <MenuRow
+          icon="pin-outline"
+          label="Pin this comment"
+          onPress={() => {
+            setPinned(commentTarget);
+            setCommentTarget(null);
+            show('Comment pinned');
+          }}
+        />
+        <MenuRow
+          icon="trash-outline"
+          label="Delete"
+          destructive
+          onPress={() => {
+            if (commentTarget) removeComment(commentTarget.id);
+            setCommentTarget(null);
+            show('Comment deleted');
+          }}
+        />
+        <MenuRow
+          icon="ban-outline"
+          label="Block this person"
+          destructive
+          onPress={() => {
+            if (commentTarget) {
+              setBlocked((list) => [...list, commentTarget.username]);
+              show(`@${commentTarget.username} is blocked`);
+            }
+            setCommentTarget(null);
+          }}
+        />
+      </Sheet>
+
       <Notice message={notice} />
     </View>
   );
+}
+
+/** One row of a creator menu sheet. */
+function MenuRow({
+  icon,
+  label,
+  detail,
+  onPress,
+  destructive = false,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  detail?: string;
+  onPress: () => void;
+  destructive?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={styles.menuRow}
+      accessibilityRole="button"
+      accessibilityLabel={label}>
+      <Ionicons name={icon} size={19} color={destructive ? LIVE.red : LIVE.text} />
+      <Text style={[styles.menuLabel, destructive ? { color: LIVE.red } : null]}>{label}</Text>
+      {detail ? <Text style={styles.menuDetail}>{detail}</Text> : null}
+    </Pressable>
+  );
+}
+
+/** The tint a filter paints over the video. */
+function filterTintStyle(filter: 'none' | 'warm' | 'cool' | 'bright') {
+  if (filter === 'warm') return { backgroundColor: 'rgba(255,140,40,0.16)' };
+  if (filter === 'cool') return { backgroundColor: 'rgba(70,150,255,0.16)' };
+  return { backgroundColor: 'rgba(255,255,255,0.10)' };
 }
 
 /** A GIF comment: 80×80, floats up for one second, then sits with the chat. */
@@ -928,13 +1381,49 @@ function LiveCommentGif({ url }: { url: string }) {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+/** One of the four summary cards: icon, grey label, bold value. */
+function SummaryCard({
+  icon,
+  label,
+  value,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  value: string;
+}) {
+  const theme = useTheme();
   return (
-    <View style={styles.stat}>
-      <Text style={styles.statValue}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
+    <View style={[styles.summaryCard, { backgroundColor: theme.surface }]}>
+      <Ionicons name={icon} size={22} color={theme.text} />
+      <View style={styles.summaryCardText}>
+        <Text style={[styles.summaryCardLabel, { color: theme.textMuted }]}>{label}</Text>
+        <Text style={[styles.summaryCardValue, { color: theme.text }]}>{value}</Text>
+      </View>
     </View>
   );
+}
+
+/** 2700 -> "45 min"; 4800 -> "1h 20m". */
+function summaryDuration(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  if (safe < 3600) return `${Math.max(1, Math.round(safe / 60))} min`;
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.round((safe % 3600) / 60);
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+}
+
+/** 250 -> "$250"; 1.34 -> "$1.34". */
+function money(usd: number): string {
+  const rounded = Math.round((Number.isFinite(usd) ? usd : 0) * 100) / 100;
+  return rounded % 1 === 0 ? `$${rounded}` : `$${rounded.toFixed(2)}`;
+}
+
+/** The creator's clock: 00:12:34. */
+function clockLabel(totalSeconds: number): string {
+  const secs = Math.max(0, Math.floor(totalSeconds));
+  return [Math.floor(secs / 3600), Math.floor((secs % 3600) / 60), secs % 60]
+    .map((part) => String(part).padStart(2, '0'))
+    .join(':');
 }
 
 /** A handle for the demo chat: never the signed-in account. */
@@ -980,7 +1469,7 @@ const styles = StyleSheet.create({
   hostTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 },
   hostAvatar: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: LIVE.text },
   hostName: { color: LIVE.text, fontSize: 13, fontWeight: '700', maxWidth: 120 },
-  hostTimer: { color: LIVE.text, fontSize: 12, fontWeight: '700', marginLeft: 'auto' },
+  hostTimer: { color: LIVE.text, fontSize: 14, fontWeight: '700' },
   followButton: {
     minHeight: 28,
     paddingHorizontal: 10,
@@ -1029,6 +1518,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   giftCommentText: { fontSize: 14, fontWeight: '700', lineHeight: 19 },
+  giftCommentCrown: { fontSize: 11 },
+  crownChip: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  crownChipText: { fontSize: 14 },
   endButton: {
     minHeight: 34,
     paddingHorizontal: 14,
@@ -1081,6 +1579,75 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   giftBurstEmoji: { fontSize: 120 },
+  giftBurstEmojiHost: { fontSize: 170 },
+  filterTint: { ...StyleSheet.absoluteFillObject, zIndex: 2 },
+  topSpacer: { flex: 1, minWidth: 4 },
+  topViewersWrap: { position: 'absolute', left: 12, top: 58, zIndex: 3 },
+  earningsWrap: { paddingHorizontal: 12, paddingBottom: 8 },
+  commentsOffChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  commentsOffText: { color: LIVE.text, fontSize: 12, fontWeight: '600' },
+  pinnedCard: {
+    gap: 2,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.35)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  pinnedHeader: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  pinnedLabel: { fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
+  pinnedClose: { marginLeft: 'auto', padding: 2 },
+  pinnedUser: { color: LIVE.text, fontSize: 15, fontWeight: '700' },
+  pinnedText: { color: LIVE.text, fontSize: 15, lineHeight: 20 },
+  hostEndRow: { paddingHorizontal: 12, paddingTop: 8, alignItems: 'flex-start' },
+  endLiveButton: {
+    minHeight: 40,
+    paddingHorizontal: 22,
+    borderRadius: 20,
+    backgroundColor: LIVE.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  endLiveText: { color: LIVE.text, fontSize: 16, fontWeight: '700' },
+  confirmRow: { flexDirection: 'row', gap: 10, paddingTop: 12 },
+  confirmCancel: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: LIVE.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmEnd: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 10,
+    backgroundColor: LIVE.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 48,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LIVE.border,
+  },
+  menuLabel: { color: LIVE.text, fontSize: 15, fontWeight: '600', flex: 1 },
+  menuDetail: { color: LIVE.muted, fontSize: 12 },
   giftBurstText: { color: LIVE.text, fontSize: 15, fontWeight: '700' },
   splitTop: { position: 'absolute', top: 0, left: 0, right: 0, bottom: '50%' },
   splitBottom: { position: 'absolute', top: '50%', left: 0, right: 0, bottom: 0 },
@@ -1115,21 +1682,87 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 6,
   },
-  eyebrow: { color: LIVE.red, fontSize: 11, fontWeight: '800', letterSpacing: 1 },
   endedTitle: { color: LIVE.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
   endedBody: { color: LIVE.muted, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   endedActions: { gap: 10, paddingHorizontal: 0, paddingBottom: 12 },
-  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingVertical: 16 },
-  stat: {
-    width: '47%',
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LIVE.border,
-    padding: 14,
-    gap: 4,
+  summarySafe: { flex: 1 },
+  summaryScroll: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 20 },
+  summaryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingBottom: 14,
   },
-  statValue: { color: LIVE.text, fontSize: 20, fontWeight: '800' },
-  statLabel: { color: LIVE.muted, fontSize: 12 },
+  summaryTitle: { fontSize: 28, fontWeight: '800', letterSpacing: -0.3 },
+  summaryRing: {
+    alignSelf: 'center',
+    width: 122,
+    height: 122,
+    borderRadius: 61,
+    overflow: 'hidden',
+  },
+  summaryRingBase: { ...StyleSheet.absoluteFillObject },
+  summaryRingTint: { position: 'absolute', top: -20, bottom: -20, right: -20, width: '62%' },
+  summaryRingInner: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    right: 4,
+    bottom: 4,
+    borderRadius: 57,
+  },
+  summaryAvatar: { width: '100%', height: '100%', borderRadius: 57 },
+  summaryHandle: { fontSize: 14, textAlign: 'center', paddingTop: 10 },
+  summaryEarned: { fontSize: 26, fontWeight: '800', textAlign: 'center', paddingTop: 10 },
+  summaryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingTop: 16 },
+  summaryCard: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 16,
+    paddingVertical: 16,
+    paddingHorizontal: 16,
+    minHeight: 84,
+  },
+  summaryCardText: { flex: 1, gap: 2 },
+  summaryCardLabel: { fontSize: 14 },
+  summaryCardValue: { fontSize: 20, fontWeight: '800' },
+  summarySection: { fontSize: 22, fontWeight: '800', paddingTop: 20, paddingBottom: 4 },
+  summaryEmpty: { fontSize: 14, paddingVertical: 20 },
+  summaryGifterRow: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 64 },
+  summaryGifterAvatar: { width: 52, height: 52, borderRadius: 26 },
+  summaryGifterName: { flex: 1, fontSize: 18, fontWeight: '700' },
+  summaryGifterCount: { fontSize: 18, fontWeight: '700', minWidth: 28, textAlign: 'right' },
+  summaryFooter: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  summaryOutlineButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 48,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 8,
+  },
+  summaryOutlineText: { fontSize: 17, fontWeight: '700', flexShrink: 1 },
+  summaryDoneButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    borderRadius: 10,
+  },
+  summaryDoneText: { fontSize: 17, fontWeight: '700' },
   primaryButton: {
     flexDirection: 'row',
     gap: 8,
@@ -1151,16 +1784,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   secondaryText: { color: LIVE.text, fontSize: 15, fontWeight: '600' },
-  dangerButton: {
-    flexDirection: 'row',
-    gap: 8,
-    minHeight: 48,
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LIVE.red,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   ghostButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   ghostText: { color: LIVE.muted, fontSize: 14 },
 });
