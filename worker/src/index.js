@@ -5968,6 +5968,19 @@ async function createPlatformAd(request, env) {
   if (endAt && (!Number.isFinite(Date.parse(endAt)) || Date.parse(endAt) <= Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'End date must be after the start date');
   if (!Number.isFinite(Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'Start date is invalid');
   const id = growthId('ad');
+  const moderation = await inspectR2Media(env, mediaKey, mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg');
+  if (moderation.decision !== 'approved') {
+    await saveAiModerationItem(env, {
+      userId: admin.id,
+      contentType: 'sponsored_ad',
+      contentId: id,
+      mediaKey,
+      previewKey: null,
+      mediaType: mediaType === 'VIDEO' ? 'video' : 'image',
+      result: moderation,
+    });
+    throw new HttpError(422, 'ad_media_moderation', 'Sponsored media must pass AI moderation before it can be delivered.');
+  }
   const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
   const createdAt = now();
   await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', 'Esogram', mediaKey);
