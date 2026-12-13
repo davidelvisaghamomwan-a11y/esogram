@@ -244,9 +244,12 @@ export function CallStage({
 
   const hangUp = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-    if (call) void postCallSignal(call.id, 'hangup');
-    endCall('ended');
-    revealChrome();
+    const finish = async () => {
+      if (call) await postCallSignal(call.id, 'hangup');
+      endCall('ended');
+      revealChrome();
+    };
+    void finish();
   };
 
   const backToChat = () => {
