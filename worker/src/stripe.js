@@ -277,6 +277,15 @@ export async function createSubscriptionCheckout(request, env, user) {
     return json({ error: { code: 'subscription_price_not_configured', message: 'Configure the Esogram Premium monthly and yearly Stripe Price IDs on the Worker.' } }, 503);
   }
   const current = await env.DB.prepare('SELECT * FROM billing_subscriptions WHERE user_id = ?').bind(user.id).first();
+  if (current && current.status === 'incomplete' && current.checkout_session_id) {
+    const pending = await stripeGet(env, 'checkout/sessions/' + encodeURIComponent(current.checkout_session_id));
+    if (pending.status === 'open' && pending.url) {
+      return json({ checkout_url: pending.url, session_id: pending.id, plan: current.plan });
+    }
+    if (pending.status === 'complete') {
+      return json({ error: { code: 'subscription_processing', message: 'Your payment is processing. Refresh your subscription status in a moment.' } }, 409);
+    }
+  }
   if (current && ['active', 'trialing', 'past_due', 'unpaid'].includes(current.status)) {
     return json({ error: { code: 'subscription_exists', message: 'Manage your existing Esogram Premium subscription in billing settings.' } }, 409);
   }
