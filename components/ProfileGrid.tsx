@@ -1,23 +1,15 @@
 /**
- * Three-column square grid for the profile, saved and tagged tabs.
+ * Three-column profile grid for Posts, Reels and Tagged.
  *
- * Layout rules:
- *   - `FlatList numColumns={3}` keeps the Instagram-style three-column layout.
- *   - Each tile uses `aspectRatio: 4 / 5`, the portrait frame of the feed.
- *   - The list is at most 600 wide and centred, so a tablet does not stretch
- *     the three photo columns across a huge row.
- *   - `useWindowDimensions()` reads the live width; a rotation or an unfolded
- *     device re-renders with new tiles.
- *
- * The profile screen keeps its own ScrollView so the tabs can stay stuck to the
- * top. This list therefore has `scrollEnabled={false}`: it draws all rows and
- * the outer ScrollView does the scrolling, so there is no second scroll area.
+ * The nested FlatList never scrolls: ProfileScreen's ScrollView owns vertical
+ * movement, preserving one continuous profile scroll position. Reel tiles use
+ * portrait covers and the Instagram-style play/count/author overlay.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -31,9 +23,9 @@ export type GridItem = {
   id: string;
   type: 'post' | 'reel';
   image: string;
-  /** Reels show a play icon and the view count. */
   views?: number;
-  /** A carousel shows the stacked-squares mark in the top-right corner. */
+  username?: string;
+  createdAt?: string;
   carousel?: boolean;
 };
 
@@ -46,6 +38,19 @@ function compact(value: number): string {
   return String(value);
 }
 
+function timeAgo(value?: string): string {
+  if (!value) return '';
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return '';
+  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+  return `${Math.floor(days / 7)}w`;
+}
+
 export function ProfileGrid({
   items,
   emptyText,
@@ -56,27 +61,22 @@ export function ProfileGrid({
 }: {
   items: GridItem[];
   emptyText: string;
-  /** Icon under the empty text: the grid, a Reels camera or a tag. */
   emptyIcon?: keyof typeof Ionicons.glyphMap;
-  /** True while the next 15-tile page is on its way. */
   loading?: boolean;
   onPressPost: (postId: string) => void;
   onPressReel?: (reelId: string) => void;
 }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  // Instagram-style profile grids stay three columns on every device.
-  const columns = 3;
-  // Two 1px gutters between three columns; the same on every device.
   const gridWidth = Math.min(width, MAX_WIDTH);
-  // 3 columns on a phone, 4 on a tablet or an open fold.
-  const tileWidth = Math.floor((gridWidth - (columns + 1)) / columns);
+  const tileWidth = Math.floor((gridWidth - 4) / 3);
 
   if (items.length === 0) {
     return (
       <View style={[styles.empty, { maxWidth: MAX_WIDTH, alignSelf: 'center' }]}>
         <Ionicons name={emptyIcon} size={38} color={theme.textMuted} />
         <Text style={[styles.emptyText, { color: theme.textMuted }]}>{emptyText}</Text>
+        {loading ? <ActivityIndicator color={theme.textMuted} /> : null}
       </View>
     );
   }
@@ -85,65 +85,95 @@ export function ProfileGrid({
     <FlatList
       data={items}
       keyExtractor={(item) => item.key}
-      // A new column count remounts the rows, so the measure stays correct.
-      key={`grid-${columns}`}
-      numColumns={columns}
+      numColumns={3}
       scrollEnabled={false}
-      // The outer ScrollView owns the scroll, so every tile is rendered now.
       initialNumToRender={items.length}
       removeClippedSubviews={false}
       style={{ width: gridWidth, alignSelf: 'center' }}
       contentContainerStyle={styles.grid}
       columnWrapperStyle={styles.row}
-      ListFooterComponent={
-        loading ? (
-          <View style={styles.footer}>
-            <ActivityIndicator color={theme.textMuted} />
-          </View>
-        ) : null
-      }
-      renderItem={({ item }) => (
-        <Pressable
-          onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: 4 / 5, padding: 1 }}
-          accessibilityRole="button"
-          accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
-          <Image source={{ uri: item.image }} style={[styles.tile, { backgroundColor: theme.skeleton }]} />
-          {item.type === 'reel' ? (
-            <View style={styles.badge}>
-              <Ionicons name="play" size={13} color="#FFFFFF" />
-              {typeof item.views === 'number' ? (
-                <Text style={styles.badgeText}>{compact(item.views)}</Text>
+      ListFooterComponent={loading ? (
+        <View style={styles.footer}><ActivityIndicator color={theme.textMuted} /></View>
+      ) : null}
+      renderItem={({ item }) => {
+        const isReel = item.type === 'reel';
+        return (
+          <Pressable
+            onPress={() => (isReel ? onPressReel?.(item.id) : onPressPost(item.id))}
+            style={{ width: tileWidth, aspectRatio: isReel ? 9 / 16 : 4 / 5, padding: 1 }}
+            accessibilityRole="button"
+            accessibilityLabel={isReel ? `Play reel by @${item.username ?? 'user'}` : `Open post ${item.id}`}>
+            <View style={styles.tileFrame}>
+              <Image
+                source={item.image ? { uri: item.image } : undefined}
+                style={[styles.tile, { backgroundColor: theme.skeleton }]}
+                contentFit="cover"
+                transition={120}
+              />
+              {isReel ? (
+                <>
+                  <View style={styles.playCircle}>
+                    <Ionicons name="play" size={19} color="#FFFFFF" />
+                  </View>
+                  <View style={styles.reelMeta}>
+                    <View style={styles.viewsRow}>
+                      <Ionicons name="play" size={12} color="#FFFFFF" />
+                      <Text style={styles.viewsText}>{compact(item.views ?? 0)}</Text>
+                    </View>
+                    <Text style={styles.authorText} numberOfLines={1}>
+                      @{item.username ?? 'user'}{timeAgo(item.createdAt) ? ` · ${timeAgo(item.createdAt)}` : ''}
+                    </Text>
+                  </View>
+                </>
+              ) : null}
+              {item.carousel ? (
+                <View style={styles.carouselBadge}>
+                  <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
+                </View>
               ) : null}
             </View>
-          ) : null}
-          {item.carousel ? (
-            <View style={styles.carouselBadge}>
-              <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
-            </View>
-          ) : null}
-        </Pressable>
-      )}
+          </Pressable>
+        );
+      }}
     />
   );
 }
 
 const styles = StyleSheet.create({
-  // No outer padding: the grid starts flush, with a 2 px gap between tiles.
   grid: { paddingVertical: 0 },
   row: { justifyContent: 'flex-start' },
+  tileFrame: { flex: 1, overflow: 'hidden', backgroundColor: '#171717' },
   tile: { width: '100%', height: '100%' },
-  badge: {
+  playCircle: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    width: 43,
+    height: 43,
+    marginLeft: -21.5,
+    marginTop: -21.5,
+    borderRadius: 22,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    backgroundColor: 'rgba(0,0,0,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 2,
+  },
+  reelMeta: {
     position: 'absolute',
     left: 7,
-    bottom: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
+    right: 5,
+    bottom: 7,
     gap: 3,
+    paddingTop: 24,
+    paddingBottom: 2,
   },
-  badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  viewsRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  viewsText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  authorText: { color: '#FFFFFF', fontSize: 11, fontWeight: '500' },
   carouselBadge: { position: 'absolute', right: 7, top: 6 },
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
-  footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
   emptyText: { fontSize: 14, textAlign: 'center' },
+  footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
 });
