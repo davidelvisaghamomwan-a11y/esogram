@@ -100,7 +100,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
 
   return (
     <View style={{ width: mediaWidth, aspectRatio: ratio, maxWidth: '100%' }}>
-      {isCarousel ? (
+      {isCarousel && post.media.length <= 10 ? (
         <PostCarousel
           post={post}
           width={mediaWidth}
