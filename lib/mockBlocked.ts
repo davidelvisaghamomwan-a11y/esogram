@@ -25,7 +25,7 @@ export type BlockedUser = {
   blockAndUnfollow: boolean;
 };
 
-/** Demo block records. `sam_surfs` is also in `DEMO_BLOCKED`. */
+/** No bundled block records; the block list is loaded from the Worker. */
 export const DEMO_BLOCKED_USERS: BlockedUser[] = [];
 
 /**
