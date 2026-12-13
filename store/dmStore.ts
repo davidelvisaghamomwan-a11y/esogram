@@ -277,7 +277,11 @@ export const useDmStore = create<DmState>()((set, get) => ({
         id: row.id,
         threadId,
         senderId: row.username,
-        kind: (row.kind as DmMessageKind | undefined) ?? (row.media_url ? 'photo' : 'text'),
+        kind: row.kind && row.kind !== 'text'
+          ? row.kind as DmMessageKind
+          : row.media_url
+            ? 'photo'
+            : 'text',
         text: row.body ?? undefined,
         media: row.media_url ?? undefined,
         durationMs: row.duration_ms ? Number(row.duration_ms) : undefined,
