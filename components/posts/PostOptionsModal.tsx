@@ -28,6 +28,8 @@ type Props = {
   /** The signed-in account is tagged in this post and may take the tag off. */
   canRemoveMe?: boolean;
   onRemoveMe?: () => void;
+  canHideFromProfile?: boolean;
+  onHideFromProfile?: () => void;
   /** The author is in the Home > Favorites feed. */
   isFavorite: boolean;
   onToggleFavorite: () => void;
@@ -63,6 +65,8 @@ export function PostOptionsModal({
   canModerate = false,
   canRemoveMe = false,
   onRemoveMe,
+  canHideFromProfile = false,
+  onHideFromProfile,
 }: Props) {
   const theme = useTheme();
   const { safeBottom, contentMax } = useLayout();
@@ -90,6 +94,8 @@ export function PostOptionsModal({
               <Row label={labels.deletePost} onPress={onDelete} destructive />
               <Row label="Share to…" onPress={onShare} />
               <Row label="Copy link" onPress={onCopyLink} />
+              {canHideFromProfile && onHideFromProfile ? <Row label="Hide from profile" onPress={onHideFromProfile} /> : null}
+              {canRemoveMe && onRemoveMe ? <Row label="Remove me from post" onPress={onRemoveMe} destructive /> : null}
             </>
           ) : (
             <>
@@ -99,6 +105,9 @@ export function PostOptionsModal({
                 <Row label="Delete post as moderator" onPress={onDelete} destructive />
               ) : null}
               {/* The tagged person can leave the photo. The post stays. */}
+              {canHideFromProfile && onHideFromProfile ? (
+                <Row label="Hide from profile" onPress={onHideFromProfile} />
+              ) : null}
               {canRemoveMe && onRemoveMe ? (
                 <Row label="Remove me from post" onPress={onRemoveMe} destructive />
               ) : null}

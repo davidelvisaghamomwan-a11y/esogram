@@ -31,9 +31,11 @@ type Props = {
   startIndex: number;
   onClose: () => void;
   onEndReached?: () => void;
+  title?: string;
+  tagged?: boolean;
 };
 
-export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props) {
+export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 'Posts', tagged = false }: Props) {
   const theme = useTheme();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
@@ -72,7 +74,7 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props)
           accessibilityLabel="Close posts">
           <Ionicons name="arrow-back" size={24} color={theme.text} />
         </Pressable>
-        <Text style={[styles.headerTitle, { color: theme.text }]}>Posts</Text>
+        <Text style={[styles.headerTitle, { color: theme.text }]}>{title}</Text>
         <View style={styles.headerSide} />
       </View>
 
@@ -113,7 +115,7 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props)
           onViewableItemsChanged={onViewableItemsChanged}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.5}
-          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} />}
+          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} isTaggedView={tagged} />}
         />
       )}
 
