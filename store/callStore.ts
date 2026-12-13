@@ -58,6 +58,7 @@ type CallState = {
   hydrate: () => Promise<void>;
   startCall: (input: StartInput) => Call | null;
   acceptCall: (id?: string) => void;
+  markMediaConnected: (id: string) => void;
   declineCall: (id?: string) => void;
   endCall: (reason?: 'ended' | 'missed' | 'declined') => Call | null;
   markMissed: (id?: string) => void;
@@ -198,7 +199,7 @@ export const useCallStore = create<CallState>((set, get) => ({
       beauty: false,
       screenSharing: false,
     });
-    void startCallRemote(call).catch(() => {});
+    if (!incoming) void startCallRemote(call).catch(() => {});
 
     if (!incoming) {
       // Outgoing calls that nobody answers become a missed call after 30s.
@@ -218,13 +219,19 @@ export const useCallStore = create<CallState>((set, get) => ({
     clearNoAnswer();
     const next: Call = {
       ...call,
-      status: 'connected',
-      startedAt: call.startedAt ?? new Date().toISOString(),
+      status: 'ringing',
+      startedAt: null,
       endedAt: null,
       duration: 0,
     };
     set({ currentCall: next });
     void acceptCallRemote(next.id).catch(() => {});
+  },
+
+  markMediaConnected: (id) => {
+    const call = get().currentCall;
+    if (!call || call.id !== id || !['calling', 'ringing'].includes(call.status)) return;
+    set({ currentCall: { ...call, status: 'connected', startedAt: new Date().toISOString() } });
   },
 
   declineCall: (id) => {
