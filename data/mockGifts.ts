@@ -1,8 +1,8 @@
 /**
  * The gift catalogue, coin packs and demo gifts.
  *
- * A gift is bought with coins. Coins are bought with money (mock payment in
- * this build). A live host keeps 80% of a gift's coins; the platform keeps 20%.
+ * A gift is bought with coins. Web coin purchases use Stripe test checkout.
+ * A live host keeps 80% of a gift's coins; the platform keeps 20%.
  *
  * Premium gifts are gold; every other gift is pink.
  */
@@ -101,42 +101,11 @@ export const GIFT_SHEET_ITEMS: GiftItem[] = [
   { id: 'gift-reel-hot', name: 'Hot', emoji: '🔥', priceCoins: 300, priceUSD: 3, category: 'luxury', isPremium: false },
 ];
 
-/** The four coin packs, in the order the shop shows them. */
-export const COIN_PACKS: {
-  id: string;
-  coins: number;
-  priceUSD: number;
-  description: string;
-  popular: boolean;
-}[] = [
-  {
-    id: 'coins-100',
-    coins: 100,
-    priceUSD: 0.99,
-    description: 'Best for trying out gifts',
-    popular: false,
-  },
-  {
-    id: 'coins-500',
-    coins: 500,
-    priceUSD: 4.99,
-    description: 'Most value for creators',
-    popular: true,
-  },
-  {
-    id: 'coins-1000',
-    coins: 1000,
-    priceUSD: 9.99,
-    description: 'Great for regular supporters',
-    popular: false,
-  },
-  {
-    id: 'coins-5000',
-    coins: 5000,
-    priceUSD: 49.99,
-    description: 'Best value · 20% bonus savings',
-    popular: false,
-  },
+/** The Stripe test packages, in the order the shop shows them. */
+export const COIN_PACKS = [
+  { id: 'coins-100', coins: 100, priceUSD: 0.99, description: 'Best for trying out gifts', popular: false },
+  { id: 'coins-550', coins: 550, priceUSD: 4.99, description: 'For regular supporters', popular: true },
+  { id: 'coins-1200', coins: 1200, priceUSD: 9.99, description: 'For more gifts', popular: false },
 ];
 
 /** 1000 coins = $10 when a creator withdraws. */

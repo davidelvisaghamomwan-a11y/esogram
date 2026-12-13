@@ -3,9 +3,9 @@
  *
  * Deep link: esogram://settings/language
  *
- * 20 languages. Four have real strings in lib/i18n.tsx; the rest are selectable
- * and read in English until their table lands. The choice is stored in
- * AsyncStorage by the LanguageProvider and mirrored in the settings store.
+ * 20 languages. Four use bundled strings; the rest are translated on demand
+ * through the Worker and cached on-device. The choice is stored by the
+ * LanguageProvider and mirrored in the settings store.
  */
 import { useMemo, useState } from 'react';
 import { ScrollView } from 'react-native';
@@ -47,11 +47,7 @@ export default function LanguageScreen() {
     const match = LANGUAGES.find((candidate) => candidate.code === item.code);
     if (match) setLanguage(match);
     updateSetting('language', item.code);
-    show(
-      item.translated
-        ? `App language: ${item.label}`
-        : `${item.label} selected. Text stays in English until the translation is ready.`
-    );
+    show(`App language: ${item.label}. Translation loads in the background when available.`);
   };
 
   return (
@@ -59,7 +55,7 @@ export default function LanguageScreen() {
       <SettingsSearchField value={query} onChangeText={setQuery} placeholder="Search languages" />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
         <SectionHeader title={`${SETTINGS_LANGUAGES.length} languages`} />
-        <SettingsGroup footer="The app restarts the text on this screen as soon as you choose.">
+        <SettingsGroup footer="Translations load in the background when the provider is configured. English remains available if a translation cannot be loaded.">
           {rows.length === 0 ? (
             <SettingsEmpty text="No language matches that search." icon="language-outline" />
           ) : (
@@ -70,9 +66,7 @@ export default function LanguageScreen() {
                 subtitle={
                   item.code === stored
                     ? `Current · ${item.english}`
-                    : item.translated
-                      ? item.english
-                      : `${item.english} · English text for now`
+                    : item.english
                 }
                 selected={item.code === stored}
                 onPress={() => choose(item.code)}

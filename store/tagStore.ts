@@ -47,7 +47,7 @@ type TagState = {
   /** Tags where the signed-in account is the tagged person. */
   tagsOfMe: () => { postId: string; tag: Tag }[];
   approveTag: (postId: string, tagId: string) => void;
-  removeMeFromTag: (postId: string, tagId: string) => void;
+  removeMeFromTag: (postId: string, tagId: string, remoteAlreadyDone?: boolean) => void;
   hydrate: () => Promise<void>;
   reset: () => void;
 };
@@ -172,13 +172,13 @@ export const useTagStore = create<TagState>((set, get) => ({
     }
   },
 
-  removeMeFromTag: (postId, tagId) => {
+  removeMeFromTag: (postId, tagId, remoteAlreadyDone = false) => {
     const me = useProfileStore.getState().me;
     set((state) => ({
       tags: { ...state.tags, [postId]: (state.tags[postId] ?? []).filter((tag) => tag.id !== tagId) },
     }));
     save(get());
-    void removeMeRemote(tagId).catch(() => {});
+    if (!remoteAlreadyDone) void removeMeRemote(tagId).catch(() => {});
     useProfileStore.getState().removeTagFromPost(postId, me);
     haptic();
   },

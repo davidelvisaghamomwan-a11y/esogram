@@ -1,12 +1,8 @@
 /**
- * Settings data: the menu registry, the 20 languages, demo devices, help
- * topics and the seeds for recently deleted posts.
- *
- * This is mock/fixture data, so it lives in `lib/` next to `profileData.ts`.
- * The screens read the store, and the store is seeded from here.
+ * Settings menu registry, supported languages, help topics and account settings.
+ * Account devices and deleted items are loaded from authenticated server data.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { DEMO_ARCHIVE_POSTS, DEMO_POSTS } from '@/lib/profileData';
 
 export type SettingsIcon = keyof typeof Ionicons.glyphMap;
 
@@ -365,36 +361,35 @@ export type SettingsLanguage = {
   label: string;
   /** English name, for screen readers and the search. */
   english: string;
-  /** Four languages have real strings in lib/i18n.tsx. */
+  /** Static or cached on-demand UI translation is supported for this language. */
   translated: boolean;
 };
 
 /**
- * 20 languages. English, Spanish, French and German have full strings; the
- * rest are listed so the choice exists, and fall back to English text until a
- * translation table lands. The screen says so in one line.
+ * 20 supported languages. English, Spanish, French and German use bundled
+ * strings; the other languages use the authenticated Worker translation cache.
  */
 export const SETTINGS_LANGUAGES: SettingsLanguage[] = [
   { code: 'en', label: 'English (US)', english: 'English', translated: true },
   { code: 'es', label: 'Español (España)', english: 'Spanish', translated: true },
   { code: 'fr', label: 'Français (France)', english: 'French', translated: true },
   { code: 'de', label: 'Deutsch', english: 'German', translated: true },
-  { code: 'pt', label: 'Português (Brasil)', english: 'Portuguese', translated: false },
-  { code: 'it', label: 'Italiano', english: 'Italian', translated: false },
-  { code: 'nl', label: 'Nederlands', english: 'Dutch', translated: false },
-  { code: 'tr', label: 'Türkçe', english: 'Turkish', translated: false },
-  { code: 'pl', label: 'Polski', english: 'Polish', translated: false },
-  { code: 'sv', label: 'Svenska', english: 'Swedish', translated: false },
-  { code: 'no', label: 'Norsk', english: 'Norwegian', translated: false },
-  { code: 'da', label: 'Dansk', english: 'Danish', translated: false },
-  { code: 'fi', label: 'Suomi', english: 'Finnish', translated: false },
-  { code: 'ru', label: 'Русский', english: 'Russian', translated: false },
-  { code: 'uk', label: 'Українська', english: 'Ukrainian', translated: false },
-  { code: 'ar', label: 'العربية', english: 'Arabic', translated: false },
-  { code: 'hi', label: 'हिन्दी', english: 'Hindi', translated: false },
-  { code: 'ja', label: '日本語', english: 'Japanese', translated: false },
-  { code: 'ko', label: '한국어', english: 'Korean', translated: false },
-  { code: 'zh', label: '中文 (简体)', english: 'Chinese', translated: false },
+  { code: 'pt', label: 'Português (Brasil)', english: 'Portuguese', translated: true },
+  { code: 'it', label: 'Italiano', english: 'Italian', translated: true },
+  { code: 'nl', label: 'Nederlands', english: 'Dutch', translated: true },
+  { code: 'tr', label: 'Türkçe', english: 'Turkish', translated: true },
+  { code: 'pl', label: 'Polski', english: 'Polish', translated: true },
+  { code: 'sv', label: 'Svenska', english: 'Swedish', translated: true },
+  { code: 'no', label: 'Norsk', english: 'Norwegian', translated: true },
+  { code: 'da', label: 'Dansk', english: 'Danish', translated: true },
+  { code: 'fi', label: 'Suomi', english: 'Finnish', translated: true },
+  { code: 'ru', label: 'Русский', english: 'Russian', translated: true },
+  { code: 'uk', label: 'Українська', english: 'Ukrainian', translated: true },
+  { code: 'ar', label: 'العربية', english: 'Arabic', translated: true },
+  { code: 'hi', label: 'हिन्दी', english: 'Hindi', translated: true },
+  { code: 'ja', label: '日本語', english: 'Japanese', translated: true },
+  { code: 'ko', label: '한국어', english: 'Korean', translated: true },
+  { code: 'zh', label: '中文 (简体)', english: 'Chinese', translated: true },
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -415,52 +410,7 @@ export type SettingsDevice = {
   platform: 'phone' | 'tablet' | 'laptop';
 };
 
-export const SEED_DEVICES: SettingsDevice[] = [
-  {
-    id: 'device-iphone',
-    name: 'iPhone 15 Pro',
-    meta: 'iOS 18 · Expo Go',
-    client: 'Instagram for iOS 349.0',
-    location: 'Lisbon, Portugal',
-    ip: '188.250.14.32',
-    lastActive: 'Active now',
-    current: true,
-    platform: 'phone',
-  },
-  {
-    id: 'device-mac',
-    name: 'MacBook Pro',
-    meta: 'Safari · web',
-    client: 'Safari 18.1 · web',
-    location: 'Lisbon, Portugal',
-    ip: '188.250.14.32',
-    lastActive: '2 hours ago',
-    current: false,
-    platform: 'laptop',
-  },
-  {
-    id: 'device-pixel',
-    name: 'Pixel 8',
-    meta: 'Android 15',
-    client: 'Instagram for Android 350.0',
-    location: 'Porto, Portugal',
-    ip: '94.132.77.10',
-    lastActive: '3 days ago',
-    current: false,
-    platform: 'phone',
-  },
-  {
-    id: 'device-ipad',
-    name: 'iPad Air',
-    meta: 'iPadOS 18',
-    client: 'Instagram for iPad 340.1',
-    location: 'Madrid, Spain',
-    ip: '88.17.203.44',
-    lastActive: 'Last week',
-    current: false,
-    platform: 'tablet',
-  },
-];
+export const SEED_DEVICES: SettingsDevice[] = [];
 
 export const MAX_LOGIN_ACTIVITY = 8;
 
@@ -479,30 +429,7 @@ export type DeletedPost = {
 /** 30 days, the window Instagram keeps a deleted post. */
 export const DELETED_POST_DAYS = 30;
 
-function daysAgo(days: number): string {
-  return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-}
-
-export const SEED_DELETED_POSTS: DeletedPost[] = [
-  {
-    id: 'deleted-1',
-    image: DEMO_POSTS[2].image,
-    caption: 'Blurry coast shot. Not the one.',
-    deletedAt: daysAgo(2),
-  },
-  {
-    id: 'deleted-2',
-    image: DEMO_ARCHIVE_POSTS[0].image,
-    caption: 'Wrong airport, right photo.',
-    deletedAt: daysAgo(9),
-  },
-  {
-    id: 'deleted-3',
-    image: DEMO_ARCHIVE_POSTS[1].image,
-    caption: 'Rainy day in Porto.',
-    deletedAt: daysAgo(21),
-  },
-];
+export const SEED_DELETED_POSTS: DeletedPost[] = [];
 
 /** Days left before the post is gone for good. */
 export function daysLeftToDelete(deletedAt: string): number {

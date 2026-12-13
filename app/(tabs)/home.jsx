@@ -262,7 +262,13 @@ const Home = () => {
     }
   }, [feedView, hiddenPostIds, showNote]);
 
-  useFocusEffect(useCallback(() => { void loadFirstPage(); }, [loadFirstPage]));
+  // Tabs keep Home mounted while users open the post composer. Refresh
+  // whenever Home regains focus so newly published D1 posts appear immediately.
+  useFocusEffect(
+    useCallback(() => {
+      void loadFirstPage();
+    }, [loadFirstPage])
+  );
 
   useEffect(() => {
     const ad=sponsoredAds[0];

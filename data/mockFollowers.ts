@@ -75,57 +75,7 @@ function daysAgo(days: number): string {
  * Seeded relationship facts. A missing account falls back to a neutral row in
  * `followMetaFor`, so a newly created profile still works.
  */
-export const FOLLOW_META: Record<string, FollowMeta> = {
-  jordan_hikes: {
-    followedAt: daysAgo(420),
-    lastInteractionAt: daysAgo(2),
-    feedWeight: 94,
-    mutualFollowers: 'Followed by maya.films + 2 others',
-    closeFriend: false,
-  },
-  'maya.films': {
-    followedAt: daysAgo(310),
-    lastInteractionAt: daysAgo(1),
-    feedWeight: 88,
-    mutualFollowers: 'Follows you',
-    closeFriend: true,
-  },
-  lina_bakes: {
-    followedAt: daysAgo(180),
-    lastInteractionAt: daysAgo(112),
-    feedWeight: 52,
-    mutualFollowers: 'Followed by jordan_hikes',
-    closeFriend: true,
-  },
-  theo_wanders: {
-    followedAt: daysAgo(140),
-    lastInteractionAt: daysAgo(102),
-    feedWeight: 34,
-    mutualFollowers: 'Followed by jordan_hikes',
-    closeFriend: false,
-  },
-  sam_surfs: {
-    followedAt: daysAgo(95),
-    lastInteractionAt: daysAgo(96),
-    feedWeight: 29,
-    mutualFollowers: 'Followed by jordan_hikes',
-    closeFriend: false,
-  },
-  nora_shoots: {
-    followedAt: daysAgo(70),
-    lastInteractionAt: daysAgo(118),
-    feedWeight: 18,
-    mutualFollowers: 'Followed by maya.films',
-    closeFriend: false,
-  },
-  kai_eats: {
-    followedAt: daysAgo(31),
-    lastInteractionAt: daysAgo(140),
-    feedWeight: 12,
-    mutualFollowers: 'Followed by lina_bakes',
-    closeFriend: false,
-  },
-};
+export const FOLLOW_META: Record<string, FollowMeta> = {};
 
 export const FOLLOW_CATEGORIES: FollowCategoryMeta[] = [
   {

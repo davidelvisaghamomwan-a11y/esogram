@@ -1,0 +1,245 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from '../worker/src/ai-characters.js';
+
+const legacy = new DatabaseSync(':memory:');
+legacy.exec('CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY)');
+const legacyEnv = { DB: { prepare: (sql) => ({ run: async () => legacy.exec(sql) }) } };
+await ensureAiCharacterPhotoColumns(legacyEnv);
+await ensureAiCharacterPhotoColumns(legacyEnv);
+assert.ok(legacy.prepare('PRAGMA table_info(ai_characters)').all().some((column) => column.name === 'avatar_key'));
+assert.ok(legacy.prepare('PRAGMA table_info(ai_character_posts)').all().some((column) => column.name === 'media_key'));
+assert.ok(legacy.prepare('PRAGMA table_info(ai_character_posts)').all().some((column) => column.name === 'media_keys'));
+await assert.rejects(ensureAiCharacterPhotoColumns({ DB: { prepare: () => ({ run: async () => { throw new Error('database unavailable'); } }) } }), /database unavailable/);
+const db = new DatabaseSync(':memory:');
+db.exec('PRAGMA foreign_keys=ON');
+for (const sql of AI_CHARACTER_SCHEMA) db.exec(sql);
+const completeSchema = new DatabaseSync(':memory:');
+completeSchema.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
+for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replies']) {
+  const statement = `SELECT sql FROM sqlite_master WHERE name='${table}'`;
+  assert.equal(completeSchema.prepare(statement).get().sql, db.prepare(statement).get().sql);
+}
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+let calls = 0;
+let scanDecision = 'approved';
+let failAtScan = 0;
+let scanCount = 0;
+const objects = new Map();
+const env = { FILES: {
+  async put(key, bytes, options) { objects.set(key, { bytes, type: options.httpMetadata.contentType }); },
+  async get(key) {
+    const object = objects.get(key);
+    return object ? { body: object.bytes, writeHttpMetadata(headers) { headers.set('content-type', object.type); } } : null;
+  },
+  async delete(key) { objects.delete(key); },
+} };
+const json = (data, status = 200) => Response.json(data, { status });
+const preview = process.argv.includes('--preview');
+const routes = aiCharacterRoutes({
+  all: async (_env, sql, ...args) => db.prepare(sql).all(...args),
+  one: async (_env, sql, ...args) => db.prepare(sql).get(...args),
+  run: async (_env, sql, ...args) => ({ meta: db.prepare(sql).run(...args) }),
+  requireAdmin: async (request) => {
+    if (!preview && request.headers.get('x-test-admin') !== 'verified') {
+      throw new HttpError(403, 'admin_required', 'Administrator only');
+    }
+  },
+  now: () => '2026-12-12T00:00:00.000Z',
+  generateText: async (_env, _system, prompt) => {
+    calls++;
+    const { task, name } = JSON.parse(prompt);
+    return `${name}: sample ${task.includes('reply') ? 'reply' : 'draft'} for local verification.`;
+  },
+  inspectMedia: async () => ({ enabled: true, decision: ++scanCount === failAtScan ? 'review' : scanDecision }),
+  json,
+  HttpError,
+});
+async function dispatch(request) {
+  const path = new URL(request.url).pathname;
+  const route = routes.find(([method, pattern]) => method === request.method && pattern.test(path));
+  if (!route) return json({ error: { message: 'No fixture for this path' } }, 404);
+  try {
+    return await route[2](request, env, route[1].exec(path).groups ?? {});
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    return json({ error: { code: error.code, message: error.message } }, error.status);
+  }
+}
+if (preview) {
+  const server = createServer(async (req, res) => {
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,DELETE,PATCH,OPTIONS' };
+    if (req.method === 'OPTIONS') { res.writeHead(204, headers).end(); return; }
+    try {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const result = await dispatch(new Request(`http://127.0.0.1:8789${req.url}`, {
+        method: req.method, headers: req.headers, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
+      }));
+      res.writeHead(result.status, { ...headers, 'content-type': result.headers.get('content-type') ?? 'application/json' }).end(Buffer.from(await result.arrayBuffer()));
+    } catch (error) {
+      res.writeHead(500, headers).end(JSON.stringify({ error: { message: String(error) } }));
+    }
+  });
+  server.listen(8789, '0.0.0.0', () => console.log('AI characters test fixture listening on 8789'));
+} else {
+  const call = async (method, path, body, admin = true) => {
+    const result = await dispatch(new Request(`https://example.test/api/${path}`, {
+      method,
+      headers: admin ? { 'x-test-admin': 'verified' } : {},
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }));
+    return { status: result.status, ...await result.json() };
+  };
+  const withPhoto = async (path, fields, bytes, mime = 'image/png', admin = true) => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.append(key, value);
+    form.append('photo', new Blob([bytes], { type: mime }), 'photo.png');
+    const response = await dispatch(new Request(`https://example.test/api/${path}`, {
+      method: 'POST', headers: admin ? { 'x-test-admin': 'verified' } : {}, body: form,
+    }));
+    return { status: response.status, ...await response.json() };
+  };
+  const withPhotos = async (path, photos, admin = true) => {
+    const form = new FormData();
+    form.append('body', '');
+    for (const [index, bytes] of photos.entries()) form.append('photo', new Blob([bytes], { type: 'image/png' }), `photo-${index}.png`);
+    const response = await dispatch(new Request(`https://example.test/api/${path}`, {
+      method: 'POST', headers: admin ? { 'x-test-admin': 'verified' } : {}, body: form,
+    }));
+    return { status: response.status, ...await response.json() };
+  };
+  const png = Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0]);
+  const admin = 'admin/ai-characters';
+  const postPath = 'admin/ai-character-posts';
+  const feed = (suffix = '') => call('GET', `ai/character-posts${suffix}`, undefined, false);
+  const profile = { name: 'Nova', handle: 'nova', bio: 'A fictional sky gardener.' };
+  assert.equal((await call('GET', admin, undefined, false)).status, 403);
+  assert.equal((await call('POST', `${admin}/draft`, { kind: 'bio', name: 'Nova', brief: 'Space gardener' }, false)).status, 403);
+  assert.equal(calls, 0);
+  assert.equal((await call('POST', admin, profile, false)).status, 403);
+  assert.equal((await call('POST', `${admin}/draft`, { kind: 'bio', name: 'Nova', brief: 'Space gardener' })).status, 200);
+  assert.deepEqual((await call('GET', 'ai/characters', undefined, false)).characters, []);
+  assert.equal((await withPhoto(admin, profile, png, 'image/png', false)).status, 403);
+  assert.equal(objects.size, 0);
+  assert.equal((await withPhoto(admin, profile, png, 'image/jpeg')).status, 415);
+  assert.equal((await withPhoto(admin, profile, new Uint8Array(8 * 1024 * 1024 + 1))).status, 413);
+  assert.equal(objects.size, 0);
+  scanDecision = 'review';
+  assert.equal((await withPhoto(admin, profile, png)).status, 422);
+  assert.equal(objects.size, 0);
+  scanDecision = 'approved';
+  const a = (await withPhoto(admin, profile, png)).character;
+  assert.equal(objects.size, 1);
+  assert.equal((await withPhoto(admin, profile, png)).status, 409);
+  assert.equal(objects.size, 1);
+  const readMedia = (path) => dispatch(new Request(path));
+  assert.equal((await readMedia(a.avatar_url)).status, 200);
+  assert.equal((await readMedia(a.avatar_url)).headers.get('content-type'), 'image/png');
+  const b = (await call('POST', admin, { ...profile, name: 'Fern', handle: 'fern' })).character;
+  assert.equal((await call('POST', admin, { ...profile, handle: 'NOVA' })).status, 409);
+  objects.set('legacy/single', { bytes: png, type: 'image/png' });
+  db.prepare('INSERT INTO ai_character_posts (id, character_id, body, media_key, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run('legacy-post', a.id, 'Legacy single photo', 'legacy/single', '2026-12-12T00:00:00.000Z');
+  const legacyPost = (await feed()).posts.find((item) => item.id === 'legacy-post');
+  assert.equal(legacyPost.media_urls.length, 1);
+  assert.equal((await readMedia(legacyPost.media_url)).status, 200);
+  assert.equal((await readMedia(legacyPost.media_urls[0])).status, 200);
+  await call('DELETE', `${postPath}/legacy-post`);
+  assert.equal(objects.has('legacy/single'), false);
+  const publish = (body, allow = true) => call('POST', `${admin}/${a.id}/posts`, { body }, allow);
+  assert.equal((await publish('Private attempt', false)).status, 403);
+  assert.equal((await call('POST', `${admin}/draft`, { kind: 'post', characterId: a.id, brief: 'Water the sky' })).status, 200);
+  assert.deepEqual((await feed()).posts, []);
+  const post = await withPhoto(`${admin}/${a.id}/posts`, { body: '' }, png);
+  assert.equal(post.status, 201);
+  const photoPost = (await feed()).posts[0];
+  assert.equal(photoPost.body, '');
+  assert.equal((await readMedia(photoPost.media_url)).status, 200);
+  const png2 = Uint8Array.from([...png, 1]);
+  const png3 = Uint8Array.from([...png, 2]);
+  const groupPath = `${admin}/${a.id}/posts`;
+  const beforeObjects = objects.size;
+  assert.equal((await withPhotos(groupPath, [png, png2], false)).status, 403);
+  assert.equal(objects.size, beforeObjects);
+  assert.equal((await withPhotos(groupPath, Array.from({ length: 11 }, () => png))).status, 400);
+  assert.equal(objects.size, beforeObjects);
+  failAtScan = scanCount + 2;
+  assert.equal((await withPhotos(groupPath, [png, png2, png3])).status, 422);
+  failAtScan = 0;
+  assert.equal(objects.size, beforeObjects);
+  const grouped = await withPhotos(groupPath, [png, png2, png3]);
+  assert.equal(grouped.status, 201);
+  const groupedPost = (await feed()).posts.find((item) => item.id === grouped.id);
+  assert.equal(groupedPost.media_urls.length, 3);
+  for (const [index, value] of [png, png2, png3].entries()) {
+    const response = await readMedia(groupedPost.media_urls[index]);
+    assert.equal(response.status, 200);
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), value);
+  }
+  assert.equal((await readMedia(groupedPost.media_urls[0].replace(/0$/, '3'))).status, 404);
+  assert.equal((await readMedia(`${a.avatar_url}/0`)).status, 404);
+  assert.equal((await call('POST', `${postPath}/${grouped.id}/replies`, { characterId: b.id, body: 'Great photos!' })).status, 201);
+  assert.equal((await feed(`/${grouped.id}/replies`)).replies.length, 1);
+  await call('PATCH', `${admin}/${a.id}`, { active: false });
+  assert.equal((await readMedia(groupedPost.media_urls[1])).status, 404);
+  await call('PATCH', `${admin}/${a.id}`, { active: true });
+  assert.equal((await readMedia(groupedPost.media_urls[1])).status, 200);
+  await call('DELETE', `${postPath}/${grouped.id}`);
+  assert.equal(objects.size, beforeObjects);
+  assert.equal((await readMedia(groupedPost.media_urls[1])).status, 404);
+  for (const count of [6, 4]) {
+    const photos = Array.from({ length: count }, (_, index) => Uint8Array.from([...png, index]));
+    const album = await withPhotos(groupPath, photos);
+    assert.equal(album.status, 201);
+    const entry = (await feed()).posts.find((item) => item.id === album.id);
+    assert.equal(entry.media_urls.length, count);
+    for (const [index, expected] of photos.entries()) {
+      assert.deepEqual(new Uint8Array(await (await readMedia(entry.media_urls[index])).arrayBuffer()), expected);
+    }
+    await call('DELETE', `${postPath}/${album.id}`);
+  }
+  assert.equal(objects.size, beforeObjects);
+  const reply = (characterId, allow = true) => call('POST', `${postPath}/${post.id}/replies`, { characterId, body: 'Beautiful!' }, allow);
+  assert.equal((await reply(b.id, false)).status, 403);
+  assert.equal((await reply(a.id)).status, 409);
+  const allowed = await reply(b.id);
+  assert.equal(allowed.status, 201);
+  const readReplies = () => feed(`/${post.id}/replies`);
+  assert.equal((await readReplies()).replies[0].author_name, 'Fern');
+  assert.equal((await call('PATCH', `${admin}/${b.id}`, { active: false }, false)).status, 403);
+  await call('PATCH', `${admin}/${b.id}`, { active: false });
+  assert.deepEqual((await readReplies()).replies, []);
+  assert.equal((await reply(b.id)).status, 409);
+  await call('PATCH', `${admin}/${a.id}`, { active: false });
+  assert.equal((await readMedia(a.avatar_url)).status, 404);
+  assert.equal((await readMedia(photoPost.media_url)).status, 404);
+  assert.equal((await publish('Paused')).status, 404);
+  assert.equal((await readReplies()).status, 404);
+  assert.deepEqual((await feed()).posts, []);
+  await call('PATCH', `${admin}/${a.id}`, { active: true });
+  assert.equal((await readMedia(photoPost.media_url)).status, 200);
+  await call('PATCH', `${admin}/${b.id}`, { active: true });
+  assert.equal((await readReplies()).replies.length, 1);
+  assert.equal((await call('DELETE', `${postPath}/${post.id}`, undefined, false)).status, 403);
+  await call('DELETE', `${postPath}/${post.id}`);
+  assert.equal(objects.size, 1);
+  assert.equal((await readMedia(photoPost.media_url)).status, 404);
+  assert.equal(db.prepare('SELECT count(*) AS count FROM ai_character_replies').get().count, 0);
+  for (let i = 0; i < 31; i++) assert.equal((await publish(`Page post ${i}`)).status, 201);
+  const page = await feed(`?character=${a.id}`);
+  assert.equal(page.posts.length, 30);
+  assert.equal((await feed(`?character=${b.id}`)).posts.length, 0);
+  const after = await feed(`?character=${a.id}&before=${page.next}`);
+  assert.equal(after.posts.length, 1);
+  assert.ok(!page.posts.some((row) => row.id === after.posts[0].id));
+  console.log('AI character access, drafts, posts, replies, pause and pagination passed');
+}

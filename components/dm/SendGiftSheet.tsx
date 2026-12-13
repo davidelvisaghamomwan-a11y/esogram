@@ -5,14 +5,15 @@
  * one big Send Gift button. A gift card that is chosen gets a blue edge and a
  * blue tick. A send asks once, then writes a gift message in the chat.
  *
- * Not enough coins opens the Buy Coins view in the same sheet: 100, 500 or
- * 1000 coins, paid with the store's payment (mock until billing is connected).
+ * Not enough coins opens the Buy Coins view in the same sheet. Web checkout
+ * uses Stripe test mode; native store billing is not available yet.
  * Every colour comes from `useTheme()`.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -28,6 +29,7 @@ import {
   type GiftItem,
 } from '@/data/mockGifts';
 import { useGiftStore } from '@/store/giftStore';
+import { createCoinCheckout } from '@/lib/giftApi';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { go } from '@/utils/navigation';
@@ -53,13 +55,13 @@ export function SendGiftSheet({
   const me = useProfileStore((state) => state.me);
   const balance = useGiftStore((state) => state.balance);
   const sendGift = useGiftStore((state) => state.sendGift);
-  const buyCoins = useGiftStore((state) => state.buyCoins);
 
   const [selected, setSelected] = useState<GiftItem>(SEND_GIFT_ITEMS[2]);
   const [message, setMessage] = useState('');
   const [stage, setStage] = useState<'gifts' | 'coins'>('gifts');
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const checkoutLock = useRef(false);
 
   // Each open starts on the gifts, with nothing typed.
   useEffect(() => {
@@ -105,16 +107,23 @@ export function SendGiftSheet({
   };
 
   const buy = async (pack: number) => {
-    if (busy) return;
-    setBusy(true);
-    const done = await buyCoins(pack);
-    setBusy(false);
-    if (done) {
-      onNotice(`${pack.toLocaleString('en-US')} coins added`);
-      setStage('gifts');
+    if (Platform.OS !== 'web') {
+      onNotice('Coin purchases are not available on this device yet.');
       return;
     }
-    onNotice('The purchase did not go through. Try again.');
+    if (checkoutLock.current) return;
+    checkoutLock.current = true;
+    setBusy(true);
+    try {
+      const url = await createCoinCheckout(pack);
+      if (!url) { onNotice('Could not start checkout. Try again.'); return; }
+      window.location.assign(url);
+    } catch {
+      onNotice('Could not start checkout. Try again.');
+    } finally {
+      checkoutLock.current = false;
+      setBusy(false);
+    }
   };
 
   return (
@@ -269,7 +278,7 @@ export function SendGiftSheet({
               </View>
 
               <Text style={[styles.fineprint, { color: theme.textMuted }]}>
-                Paid with Apple Pay or Google Pay. Coins never expire.
+                {Platform.OS === 'web' ? 'Checkout opens in Stripe test mode.' : 'Coin purchases are not available on this device yet.'}
               </Text>
 
               <Pressable

@@ -1,4 +1,5 @@
-import { createCoinCheckout, createAdvertiserCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from './ai-characters.js';
+import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
@@ -72,6 +73,7 @@ async function run(env, sql, ...args) {
 /* -------------------------------------------------------------------------- */
 
 const SCHEMA = [
+  ...AI_CHARACTER_SCHEMA,
   `CREATE TABLE IF NOT EXISTS ads (id TEXT PRIMARY KEY, advertiser_id TEXT NOT NULL, title TEXT NOT NULL, description TEXT, media_url TEXT NOT NULL, media_type TEXT NOT NULL CHECK(media_type IN ('IMAGE','VIDEO')), cta_type TEXT NOT NULL CHECK(cta_type IN ('LEARN_MORE','SHOP_NOW','INSTALL_APP','SIGN_UP','WATCH_MORE')), cta_url TEXT NOT NULL, target_audience_json TEXT NOT NULL DEFAULT '{}', budget_cents INTEGER NOT NULL CHECK(budget_cents > 0), spent_cents INTEGER NOT NULL DEFAULT 0, bid_cents INTEGER NOT NULL CHECK(bid_cents > 0), pricing TEXT NOT NULL CHECK(pricing IN ('CPM','CPC')), placement TEXT NOT NULL CHECK(placement IN ('FEED','REELS','STORY','EXPLORE')), status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(status IN ('DRAFT','PENDING_REVIEW','ACTIVE','PAUSED','ENDED','REJECTED')), start_at TEXT, end_at TEXT, impressions INTEGER NOT NULL DEFAULT 0, clicks INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_delivery ON ads(status, placement, start_at, end_at)`,
   `CREATE INDEX IF NOT EXISTS idx_ads_owner ON ads(advertiser_id, created_at DESC)`,
@@ -109,6 +111,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS translation_cache (cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL, translated_text TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS advertiser_payments (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'eur', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_advertiser_payments_ad ON advertiser_payments(ad_id,status)`,
+  `CREATE TABLE IF NOT EXISTS billing_subscriptions (user_id TEXT PRIMARY KEY, stripe_customer_id TEXT, stripe_subscription_id TEXT UNIQUE, stripe_price_id TEXT, plan TEXT NOT NULL DEFAULT 'monthly', status TEXT NOT NULL DEFAULT 'incomplete', checkout_session_id TEXT, current_period_start TEXT, current_period_end TEXT, cancel_at_period_end INTEGER NOT NULL DEFAULT 0, canceled_at TEXT, trial_end TEXT, latest_invoice_id TEXT, risk_status TEXT NOT NULL DEFAULT 'clear', risk_event_type TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS stripe_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, received_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS billing_risk_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, stripe_customer_id TEXT, payment_intent_id TEXT, created_at TEXT NOT NULL)`,
+
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -156,6 +162,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_comments (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments (live_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_viewers (live_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, PRIMARY KEY (live_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS live_activities (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL, prompt TEXT NOT NULL, options TEXT, correct INTEGER, answer TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_live_activities_session ON live_activities (live_id, kind, created_at)`,
+  `CREATE TABLE IF NOT EXISTS live_trivia_votes (activity_id TEXT NOT NULL, user_id TEXT NOT NULL, choice INTEGER NOT NULL, PRIMARY KEY (activity_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS live_stats (live_id TEXT PRIMARY KEY, peak_viewers INTEGER NOT NULL DEFAULT 0, total_viewers INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers (live_id, last_seen_at)`,
   `CREATE TABLE IF NOT EXISTS live_hearts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
@@ -226,7 +235,9 @@ const SCHEMA = [
   // Discover People: who hid a suggestion.
   `CREATE TABLE IF NOT EXISTS suggested_dismissals (user_id TEXT NOT NULL, dismissed_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, dismissed_id))`,
   // Calls: one row per call. The history reads the same row.
-  `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, thread_id TEXT, user_id TEXT NOT NULL, recipient_id TEXT, peer_username TEXT, peer_avatar TEXT, type TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT, ended_at TEXT, duration INTEGER NOT NULL DEFAULT 0, direction TEXT NOT NULL, participants TEXT, created_by_me INTEGER NOT NULL DEFAULT 1, thumbnail TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS call_signals (id TEXT PRIMARY KEY, call_id TEXT NOT NULL, sender_id TEXT NOT NULL, recipient_id TEXT NOT NULL, signal_type TEXT NOT NULL, payload_json TEXT NOT NULL, created_at TEXT NOT NULL, consumed_at TEXT)`,
+  `CREATE INDEX IF NOT EXISTS idx_call_signals_recipient ON call_signals (recipient_id, call_id, created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_calls_user ON calls (user_id, created_at DESC)`,
   // Places: a post may point at one row here.
   `CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, city TEXT, country TEXT, lat REAL, lng REAL, created_by TEXT, custom INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
@@ -250,6 +261,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sticker_items (id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, name TEXT NOT NULL, glyph TEXT NOT NULL, category TEXT, keywords TEXT)`,
   `CREATE TABLE IF NOT EXISTS sticker_installs (user_id TEXT NOT NULL, pack_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, pack_id))`,
   // Voice messages.
+  `CREATE TABLE IF NOT EXISTS voice_transcription_limits (user_id TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   // Extra photos and videos of one post: a carousel (album) keeps them here in
   // order, so a multi-photo upload stays one post and not many.
@@ -262,6 +274,8 @@ let schemaReady = false;
 async function ensureSchema(env) {
   if (schemaReady) return;
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  // Existing AI character tables may predate optional photo support.
+  await ensureAiCharacterPhotoColumns(env);
   await env.DB.prepare("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'").run().catch(() => {});
   await env.DB.prepare('ALTER TABLE ads ADD COLUMN advertiser_label TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE ads ADD COLUMN media_key TEXT').run().catch(() => {});
@@ -277,6 +291,7 @@ async function ensureSchema(env) {
   // Staff accounts (the administrator and every platform moderator) carry the
   // badge: this flag gives it to them and is revoked when access is removed.
   await env.DB.prepare('ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE calls ADD COLUMN recipient_id TEXT').run().catch(() => {});
   // A post can name one place; chat rows can say what kind of message they are.
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN location_id TEXT').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'").run().catch(() => {});
@@ -2023,6 +2038,21 @@ async function savePost(request, env, params) {
   return json({ saved: Boolean(body.saved) });
 }
 
+async function listSavedPosts(request, env) {
+  const user = await requireUser(request, env);
+  const url = new URL(request.url);
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') ?? 100) || 100));
+  const rows = await all(
+    env,
+    `${POST_SELECT}
+      AND p.id IN (SELECT post_id FROM saves WHERE user_id = ?)
+      ORDER BY (SELECT s.created_at FROM saves s WHERE s.post_id = p.id AND s.user_id = ?) DESC
+      LIMIT ?`,
+    user.id, user.id, user.id, user.id, user.id, user.id, limit
+  );
+  return json({ posts: await mapPosts(request, env, rows, user.id) });
+}
+
 async function listComments(request, env, params) {
   const viewer = await currentUser(request, env);
   await assertCanViewPost(env, params.id, viewer?.id ?? null);
@@ -3653,16 +3683,20 @@ async function sendMessage(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const text = String(body.body ?? '').trim();
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  const kind = ['text', 'photo', 'video'].includes(body.kind) ? String(body.kind) : 'text';
+  const duration = Math.max(0, Math.min(60 * 60 * 1000, Math.round(Number(body.duration_ms ?? 0) || 0)));
   if (!text && !mediaKey) throw new HttpError(400, 'empty_message', 'Write something or attach media first');
   if (mediaKey && (!mediaKey.startsWith(`message/${user.id}/`) || !(await env.FILES.head(mediaKey)))) {
     throw new HttpError(400, 'invalid_media', 'Message attachments must be uploaded by the sender');
   }
+  if (kind === 'text' && !text) throw new HttpError(400, 'missing_text', 'Text message is empty');
+  if (kind !== 'text' && !mediaKey) throw new HttpError(400, 'missing_media', 'Upload the attachment first');
   const id = crypto.randomUUID();
   const createdAt = now();
   await run(
     env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at) VALUES (?,?,?,?,?,?)',
-    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt
+    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
+    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt, kind, duration
   );
   const recipient = await one(
     env,
@@ -3671,7 +3705,7 @@ async function sendMessage(request, env, params) {
     user.id
   );
   if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
-  return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, created_at: createdAt }, 201);
+  return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, kind, duration_ms: duration, created_at: createdAt }, 201);
 }
 
 async function createThread(request, env) {
@@ -3729,12 +3763,19 @@ async function upload(request, env) {
   // HEIC arrives only when the device could not convert it to WebP.
   const isImage = /^image\/(jpeg|png|webp|gif|heic|heif)$/.test(type);
   const isVideo = /^video\/(mp4|quicktime|webm)$/.test(type);
-  if (!isImage && !isVideo) throw new HttpError(415, 'unsupported_type', 'Images and videos only');
+  const isAudio = kind === 'message' && /^audio\/(mpeg|mp4|m4a|aac|wav|webm|ogg|3gpp)$/.test(type);
+  if (!isImage && !isVideo && !isAudio) {
+    throw new HttpError(415, 'unsupported_type', 'Unsupported message attachment type');
+  }
   const bytes = await file.arrayBuffer();
-  const max = isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
+  const max = isAudio ? 25 * 1024 * 1024 : isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
   if (bytes.byteLength > max) throw new HttpError(413, 'too_large', 'File is too big');
 
-  const ext = (type.split('/')[1] ?? 'bin').replace('jpeg', 'jpg').replace('quicktime', 'mov');
+  const subtype = (type.split('/')[1] ?? 'bin')
+    .replace('jpeg', 'jpg').replace('quicktime', 'mov')
+    .replace('mpeg', 'mp3').replace('3gpp', '3gp');
+  // audio/mp4 is an M4A container; video/mp4 must remain .mp4.
+  const ext = isAudio && subtype === 'mp4' ? 'm4a' : subtype;
   const key = `${kind}/${user.id}/${crypto.randomUUID()}.${ext}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
   return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
@@ -4073,6 +4114,7 @@ async function getLivePresence(request, env, params) {
 
 async function joinLiveSession(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
+  if (user.id === live.owner_id) return getLivePresence(request, env, params);
   const timestamp = now();
   await run(env,
     `INSERT INTO live_viewers (live_id, user_id, joined_at, last_seen_at) VALUES (?, ?, ?, ?)
@@ -4083,14 +4125,14 @@ async function joinLiveSession(request, env, params) {
     live.id, new Date(Date.now() - 45000).toISOString());
   const total = await one(env, 'SELECT COUNT(DISTINCT user_id) AS count FROM live_viewers WHERE live_id = ?', live.id);
   await run(env, 'INSERT OR IGNORE INTO live_stats (live_id, peak_viewers, total_viewers) VALUES (?, 0, 0)', live.id);
-  await run(env, 'UPDATE live_stats SET peak_viewers = MAX(peak_viewers, ?), total_viewers = ? WHERE live_id = ?',
+  await run(env, 'UPDATE live_stats SET peak_viewers = MAX(peak_viewers, ?), total_viewers = MAX(total_viewers, ?) WHERE live_id = ?',
     Number(count?.count ?? 0), Number(total?.count ?? 0), live.id);
   return json({ joined: true, viewer_count: Number(count?.count ?? 0) });
 }
 
 async function leaveLiveSession(request, env, params) {
   const user = await requireUser(request, env);
-  await run(env, 'DELETE FROM live_viewers WHERE live_id = ? AND user_id = ?', params.id, user.id);
+  await run(env, 'UPDATE live_viewers SET last_seen_at = ? WHERE live_id = ? AND user_id = ?', '1970-01-01T00:00:00.000Z', params.id, user.id);
   const count = await one(env,
     'SELECT COUNT(*) AS count FROM live_viewers WHERE live_id = ? AND last_seen_at >= ?',
     params.id, new Date(Date.now() - 45000).toISOString());
@@ -4098,29 +4140,94 @@ async function leaveLiveSession(request, env, params) {
 }
 
 
+async function getLiveActivities(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  const [questions, round] = await Promise.all([
+    all(env, `SELECT a.id, a.prompt, a.answer, u.username FROM live_activities a
+      JOIN users u ON u.id = a.user_id WHERE a.live_id = ? AND a.kind = 'question'
+      ORDER BY a.created_at DESC, a.id DESC LIMIT 30`, live.id),
+    one(env, `SELECT * FROM live_activities WHERE live_id = ? AND kind = 'trivia'
+      ORDER BY created_at DESC, id DESC LIMIT 1`, live.id),
+  ]);
+  if (!round) return json({ questions, trivia: null });
+  const [vote, tallies] = await Promise.all([
+    one(env, 'SELECT choice FROM live_trivia_votes WHERE activity_id = ? AND user_id = ?', round.id, user.id),
+    all(env, 'SELECT choice, COUNT(*) AS count FROM live_trivia_votes WHERE activity_id = ? GROUP BY choice', round.id),
+  ]);
+  const canSeeResults = Boolean(vote) || live.owner_id === user.id;
+  return json({ questions, trivia: { id: round.id, prompt: round.prompt, options: JSON.parse(round.options),
+    choice: vote?.choice ?? null, correct: canSeeResults ? round.correct : null,
+    tallies: canSeeResults ? tallies : [] } });
+}
+
+async function updateLiveActivities(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  if (!['live', 'reconnecting'].includes(live.status)) throw new HttpError(409, 'live_not_active', 'Activities are available once Live connects');
+  const body = await request.json().catch(() => ({}));
+  const host = user.id === live.owner_id;
+  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 300) : '';
+  const id = typeof body.id === 'string' ? body.id : '';
+  if (body.action === 'question' && text) {
+    const muted = await one(env, 'SELECT user_id FROM live_mutes WHERE live_id = ? AND user_id = ?', live.id, user.id);
+    if (muted) throw new HttpError(403, 'live_muted', 'You are muted in this live');
+    await run(env, "INSERT INTO live_activities (id, live_id, user_id, kind, prompt, created_at) VALUES (?, ?, ?, 'question', ?, ?)",
+      crypto.randomUUID(), live.id, user.id, text, now());
+  } else if (body.action === 'answer' && text && id) {
+    if (!host) throw new HttpError(403, 'forbidden', 'Only the host can answer questions');
+    const question = await one(env, "SELECT id FROM live_activities WHERE id = ? AND live_id = ? AND kind = 'question'", id, live.id);
+    if (!question) throw new HttpError(404, 'not_found', 'Question not found');
+    await run(env, "UPDATE live_activities SET answer = ? WHERE id = ? AND live_id = ?", text, id, live.id);
+  } else if (body.action === 'trivia' && text) {
+    if (!host) throw new HttpError(403, 'forbidden', 'Only the host can start trivia');
+    const options = Array.isArray(body.options) ? body.options.map(option => typeof option === 'string' ? option.trim().slice(0, 100) : '') : [];
+    if (options.length !== 2 || options.some(option => !option) || options[0].toLowerCase() === options[1].toLowerCase() || ![0, 1].includes(body.correct)) {
+      throw new HttpError(400, 'invalid_trivia', 'Add two different answers and choose the correct one');
+    }
+    await run(env, "INSERT INTO live_activities (id, live_id, user_id, kind, prompt, options, correct, created_at) VALUES (?, ?, ?, 'trivia', ?, ?, ?, ?)",
+      crypto.randomUUID(), live.id, user.id, text, JSON.stringify(options), body.correct, now());
+  } else if (body.action === 'vote' && id && [0, 1].includes(body.choice)) {
+    if (host) throw new HttpError(403, 'forbidden', 'Only viewers can vote');
+    const round = await one(env, "SELECT id FROM live_activities WHERE live_id = ? AND kind = 'trivia' ORDER BY created_at DESC, id DESC LIMIT 1", live.id);
+    if (round?.id !== id) throw new HttpError(409, 'trivia_changed', 'The trivia round changed. Refresh and try again');
+    await run(env, 'INSERT OR IGNORE INTO live_trivia_votes (activity_id, user_id, choice) VALUES (?, ?, ?)', id, user.id, body.choice);
+  } else {
+    throw new HttpError(400, 'invalid_activity', 'Check the activity details and try again');
+  }
+  return getLiveActivities(request, env, params);
+}
+
+async function getLiveSummary(request, env, params) {
+  const user = await requireUser(request, env);
+  const summary = await one(env, 'SELECT * FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
+  if (!summary) throw new HttpError(404, 'not_found', 'Live insights are not available');
+  return json({ summary });
+}
+
 async function endLiveSession(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No live session found');
   if (row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the broadcaster can end this live session');
   if (row.status !== 'ended') {
-    const endedAt = now();
     await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
-    await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = ? WHERE id = ?", endedAt, row.id);
-    const [viewers, comments, gifts] = await Promise.all([
-      one(env, 'SELECT COUNT(DISTINCT user_id) AS count FROM live_viewers WHERE live_id = ?', row.id),
-      one(env, 'SELECT COUNT(*) AS count FROM live_comments WHERE live_id = ?', row.id),
-      one(env, 'SELECT COUNT(*) AS count, COALESCE(SUM(coins), 0) AS coins FROM live_gifts WHERE live_id = ?', row.id),
-    ]);
-    const duration = Math.max(0, Math.floor((new Date(endedAt).getTime() - new Date(row.created_at).getTime()) / 1000));
-    const stats = await one(env, 'SELECT peak_viewers, total_viewers FROM live_stats WHERE live_id = ?', row.id);
-    await run(env, `INSERT OR REPLACE INTO live_history
-      (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      crypto.randomUUID(), row.id, row.owner_id, row.title, duration, Number(stats?.total_viewers ?? viewers?.count ?? 0),
-      Number(stats?.peak_viewers ?? 0), Number(comments?.count ?? 0), Number(gifts?.count ?? 0), Number(gifts?.coins ?? 0), endedAt);
   }
-  return json({ ended: true, id: row.id });
+  const endedAt = row.ended_at ?? now();
+  const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(row.created_at)) / 1000));
+  await env.DB.batch([
+    env.DB.prepare("UPDATE live_sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE id = ?").bind(endedAt, row.id),
+    env.DB.prepare(`INSERT OR IGNORE INTO live_history
+      (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
+      SELECT ?, l.id, l.owner_id, l.title, ?,
+        MAX(COALESCE(s.total_viewers, 0), (SELECT COUNT(*) FROM live_viewers WHERE live_id = l.id AND user_id <> l.owner_id)),
+        COALESCE(s.peak_viewers, 0),
+        (SELECT COUNT(*) FROM live_comments WHERE live_id = l.id),
+        (SELECT COUNT(*) FROM live_gifts WHERE live_id = l.id),
+        (SELECT COALESCE(SUM(coins), 0) FROM live_gifts WHERE live_id = l.id), l.ended_at, NULL
+      FROM live_sessions l LEFT JOIN live_stats s ON s.live_id = l.id WHERE l.id = ?`)
+      .bind(crypto.randomUUID(), duration, row.id),
+  ]);
+  const summary = await one(env, 'SELECT * FROM live_history WHERE live_id = ?', row.id);
+  return json({ ended: true, id: row.id, summary });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -4225,34 +4332,10 @@ async function giftHistory(request, env) {
   });
 }
 
-/** The coin packs the app sells. The Worker holds the amounts. */
-const COIN_PACKAGES = { 'coins-100': 100, 'coins-500': 500, 'coins-1000': 1000 };
-
-/**
- * POST /api/gifts/buy-coins — a mock purchase, as the contract says.
- *
- * The app has no Google Play or Stripe key yet, so this route adds the pack to
- * the wallet without money moving. Replace it with a verified store receipt or
- * a Stripe webhook before the packs go on sale.
- */
+/** Legacy mock purchases cannot credit real wallets. */
 async function giftBuyCoins(request, env) {
-  const user = await requireUser(request, env);
-  const body = await request.json().catch(() => ({}));
-  const coins = COIN_PACKAGES[String(body.package_id ?? '')] ?? Number(body.coins);
-  if (![100, 500, 1000].includes(coins)) {
-    throw new HttpError(400, 'invalid_package', 'Choose the 100, 500 or 1,000 coin pack');
-  }
-  await coinsFor(env, user.id);
-  const updatedAt = now();
-  await run(
-    env,
-    'UPDATE user_coins SET balance = balance + ?, updated_at = ? WHERE user_id = ?',
-    coins,
-    updatedAt,
-    user.id
-  );
-  const wallet = await one(env, 'SELECT balance FROM user_coins WHERE user_id = ?', user.id);
-  return json({ coins, balance: Number(wallet?.balance ?? 0), mock: true }, 201);
+  await requireUser(request, env);
+  throw new HttpError(410, 'mock_purchase_disabled', 'Use Stripe Checkout for coin purchases.');
 }
 
 /** The gift catalogue the app shows. Prices are the Worker's rule, not the client's. */
@@ -4417,7 +4500,7 @@ async function moderateLive(request, env, params) {
     if (!target || target === live.owner_id || target === user.id) throw new HttpError(400, 'invalid_target', 'Choose a valid user');
     const targetMod = await one(env, 'SELECT user_id FROM live_moderators WHERE live_id = ? AND user_id = ?', live.id, target);
     if (targetMod && user.id !== live.owner_id) throw new HttpError(403, 'moderator_protected', 'Only the host can manage moderators');
-    if (action === 'block') { await run(env, 'INSERT OR REPLACE INTO live_blocks VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp); await run(env, 'DELETE FROM live_viewers WHERE live_id = ? AND user_id = ?', live.id, target); }
+    if (action === 'block') { await run(env, 'INSERT OR REPLACE INTO live_blocks VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp); await run(env, 'UPDATE live_viewers SET last_seen_at = ? WHERE live_id = ? AND user_id = ?', '1970-01-01T00:00:00.000Z', live.id, target); }
     if (action === 'unblock') await run(env, 'DELETE FROM live_blocks WHERE live_id = ? AND user_id = ?', live.id, target);
     if (action === 'mute') await run(env, 'INSERT OR REPLACE INTO live_mutes VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp);
     if (action === 'unmute') await run(env, 'DELETE FROM live_mutes WHERE live_id = ? AND user_id = ?', live.id, target);
@@ -5201,6 +5284,19 @@ async function createCoinCheckoutRoute(request, env) {
   return createCoinCheckout(request, env, user);
 }
 
+async function createSubscriptionCheckoutRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createSubscriptionCheckout(request, env, user);
+}
+async function createSubscriptionPortalRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createSubscriptionPortal(request, env, user);
+}
+async function subscriptionStatusRoute(request, env) {
+  const user = await requireUser(request, env);
+  return getSubscriptionStatus(request, env, user);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Settings (saved on the account)                                            */
 /* -------------------------------------------------------------------------- */
@@ -5982,6 +6078,51 @@ async function translateText(request,env) {
   await run(env,'INSERT OR REPLACE INTO translation_cache (cache_key,source_language,target_language,translated_text,created_at) VALUES (?,?,?,?,?)',cacheKey,source,target,translated,now());
   return json({translatedText:translated,sourceLanguage:result.data.translations[0].detectedSourceLanguage??source,targetLanguage:target,cached:false});
 }
+async function translateTextBatch(request, env) {
+  await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const texts = Array.isArray(body.texts) ? body.texts.map((value) => String(value ?? '').trim()) : [];
+  const target = String(body.targetLanguage ?? '').trim().toLowerCase();
+  const source = String(body.sourceLanguage ?? 'en').trim().toLowerCase();
+  if (!texts.length || texts.length > 40 || texts.some((value) => !value || value.length > 1200) ||
+      texts.reduce((sum, value) => sum + value.length, 0) > 5000 ||
+      !LANG_CODE.test(target) || !LANG_CODE.test(source)) {
+    throw new HttpError(400, 'invalid_translation_batch', 'Send 1–40 short texts and valid source and target language codes.');
+  }
+  const keys = await Promise.all(texts.map(async (value) => {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source + '|' + target + '|' + value));
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  }));
+  const cached = await Promise.all(keys.map((key) => one(env, 'SELECT translated_text FROM translation_cache WHERE cache_key=?', key)));
+  const missingIndexes = cached.map((row, index) => row ? -1 : index).filter((index) => index >= 0);
+  const translated = cached.map((row) => row?.translated_text ?? '');
+  if (missingIndexes.length) {
+    if (!env.GOOGLE_TRANSLATE_API_KEY) throw new HttpError(503, 'translation_unconfigured', 'Translation provider is not configured');
+    const response = await fetch('https://translation.googleapis.com/language/translate/v2?key=' + encodeURIComponent(env.GOOGLE_TRANSLATE_API_KEY), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ q: missingIndexes.map((index) => texts[index]), source, target, format: 'text' }),
+    });
+    const result = await response.json().catch(() => null);
+    const rows = result?.data?.translations;
+    if (!response.ok || !Array.isArray(rows) || rows.length !== missingIndexes.length) {
+      throw new HttpError(502, 'translation_failed', 'Translation provider could not complete this batch');
+    }
+    const createdAt = now();
+    const writes = [];
+    rows.forEach((row, offset) => {
+      const index = missingIndexes[offset];
+      const value = String(row?.translatedText ?? '');
+      if (!value) throw new HttpError(502, 'translation_failed', 'Translation provider returned an empty translation');
+      translated[index] = value;
+      writes.push(env.DB.prepare('INSERT OR REPLACE INTO translation_cache (cache_key,source_language,target_language,translated_text,created_at) VALUES (?,?,?,?,?)')
+        .bind(keys[index], source, target, value, createdAt));
+    });
+    if (writes.length) await env.DB.batch(writes);
+  }
+  return json({ translations: translated, targetLanguage: target, cached: missingIndexes.length === 0 });
+}
+
 async function listAdInsights(request,env,params) {
   const user=await requireUser(request,env);
   const ad=await one(env,'SELECT id,title,status,budget_cents,spent_cents,impressions,clicks,created_at FROM ads WHERE id=? AND advertiser_id=?',params.id,user.id);
@@ -6178,6 +6319,19 @@ async function createPlatformAd(request, env) {
   if (endAt && (!Number.isFinite(Date.parse(endAt)) || Date.parse(endAt) <= Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'End date must be after the start date');
   if (!Number.isFinite(Date.parse(startAt))) throw new HttpError(400, 'invalid_schedule', 'Start date is invalid');
   const id = growthId('ad');
+  const moderation = await inspectR2Media(env, mediaKey, mediaType === 'VIDEO' ? 'video/mp4' : 'image/jpeg');
+  if (moderation.decision !== 'approved') {
+    await saveAiModerationItem(env, {
+      userId: admin.id,
+      contentType: 'sponsored_ad',
+      contentId: id,
+      mediaKey,
+      previewKey: null,
+      mediaType: mediaType === 'VIDEO' ? 'video' : 'image',
+      result: moderation,
+    });
+    throw new HttpError(422, 'ad_media_moderation', 'Sponsored media must pass AI moderation before it can be delivered.');
+  }
   const mediaUrl = new URL('/media/'+mediaKey, new URL(request.url).origin).toString();
   const createdAt = now();
   await run(env, "INSERT INTO ads (id,advertiser_id,title,description,media_url,media_type,cta_type,cta_url,target_audience_json,budget_cents,bid_cents,pricing,placement,status,start_at,end_at,created_at,updated_at,source,advertiser_label,media_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, admin.id, title, description, mediaUrl, mediaType, ctaType, ctaUrl, JSON.stringify({type:'ALL_ADULTS',ageMin:18}), 1000000000, 1, 'CPM', placement, 'ACTIVE', startAt, endAt, createdAt, createdAt, 'PLATFORM', 'Esogram', mediaKey);
@@ -8647,7 +8801,21 @@ function callPayload(row) {
 async function startCall(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+  const threadId = String(body.threadId ?? body.thread_id ?? '').trim();
+  if (!threadId) throw new HttpError(400, 'missing_thread', 'A call must belong to a conversation');
+  await ensureThreadMember(env, threadId, user.id);
+  const peer = await one(env, 'SELECT tm.user_id, u.username, u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id WHERE tm.thread_id = ? AND tm.user_id != ? LIMIT 1', threadId, user.id);
+  if (!peer) throw new HttpError(400, 'missing_recipient', 'No other call participant was found');
   const id = String(body.id ?? '').trim() || crypto.randomUUID();
+  // Never let a client-supplied call ID overwrite another call's participants
+  // or revive an unrelated invitation after a collision.
+  const existing = await one(env, 'SELECT * FROM calls WHERE id = ?', id);
+  if (existing) {
+    if (existing.user_id !== user.id || existing.thread_id !== threadId || existing.recipient_id !== peer.user_id) {
+      throw new HttpError(409, 'call_id_conflict', 'This call identifier is already in use');
+    }
+    return json(callPayload(existing));
+  }
   const type = ['audio', 'video', 'group'].includes(body.type) ? body.type : 'audio';
   const status = ['calling', 'ringing', 'connected'].includes(body.status) ? body.status : 'calling';
   const direction = body.direction === 'incoming' ? 'incoming' : 'outgoing';
@@ -8655,14 +8823,15 @@ async function startCall(request, env) {
   const ts = now();
   await run(
     env,
-    `INSERT INTO calls (id, thread_id, user_id, peer_username, peer_avatar, type, status, started_at, ended_at, duration, direction, participants, created_by_me, thumbnail, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO calls (id, thread_id, user_id, recipient_id, peer_username, peer_avatar, type, status, started_at, ended_at, duration, direction, participants, created_by_me, thumbnail, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`,
     id,
-    String(body.threadId ?? body.thread_id ?? '') || null,
+    threadId,
     user.id,
-    String(body.username ?? '') || null,
-    String(body.avatarUrl ?? body.avatar_url ?? '') || null,
+    peer.user_id,
+    peer.username,
+    peer.avatar_key ?? null,
     type,
     status,
     body.startedAt ?? body.started_at ?? null,
@@ -8679,12 +8848,71 @@ async function startCall(request, env) {
   return json(callPayload(row), 201);
 }
 
+/** Pending incoming call invitations for the signed-in user. */
+async function incomingCalls(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env,
+    `SELECT c.*, u.username AS peer_username, u.avatar_key AS peer_avatar
+       FROM calls c JOIN users u ON u.id = c.user_id
+      WHERE c.recipient_id = ? AND c.status IN ('calling','ringing')
+      ORDER BY c.created_at DESC LIMIT 10`, user.id);
+  return json(rows.map((row) => ({ ...callPayload(row), direction: 'incoming', status: 'ringing', createdByMe: false })));
+}
+
+/** WebRTC offer/answer/ICE messages are private to the two call participants. */
+async function postCallSignal(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  if (!['calling','ringing','connected'].includes(call.status)) throw new HttpError(409, 'call_ended', 'This call has ended');
+  const body = await request.json().catch(() => ({}));
+  const signalType = String(body.type ?? '');
+  if (!['offer','answer','ice','hangup'].includes(signalType)) throw new HttpError(400, 'invalid_signal', 'Unsupported call signal');
+  const payload = JSON.stringify(body.payload ?? {});
+  if (payload.length > 64 * 1024) throw new HttpError(413, 'signal_too_large', 'Call signal is too large');
+  const recipientId = call.user_id === user.id ? call.recipient_id : call.user_id;
+  const id = crypto.randomUUID();
+  await run(env, 'INSERT INTO call_signals (id, call_id, sender_id, recipient_id, signal_type, payload_json, created_at) VALUES (?,?,?,?,?,?,?)',
+    id, call.id, user.id, recipientId, signalType, payload, now());
+  return json({ id, accepted: true }, 201);
+}
+
+async function getCallSignals(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  const rows = await all(env,
+    `SELECT id, sender_id, signal_type, payload_json, created_at FROM call_signals
+      WHERE call_id = ? AND recipient_id = ? AND consumed_at IS NULL
+      ORDER BY created_at ASC LIMIT 100`, call.id, user.id);
+  // Delivery is at-least-once: acknowledge only after applying SDP/ICE data.
+  return json(rows.map((row) => {
+    let payload = {};
+    try { payload = JSON.parse(row.payload_json); } catch { payload = {}; }
+    return { id: row.id, senderId: row.sender_id, type: row.signal_type, payload, createdAt: row.created_at };
+  }));
+}
+
+async function ackCallSignals(request, env, params) {
+  const user = await requireUser(request, env);
+  const call = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
+  if (!call || (call.user_id !== user.id && call.recipient_id !== user.id)) throw new HttpError(404, 'not_found', 'No such call');
+  const body = await request.json().catch(() => ({}));
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.map(String))].slice(0, 100) : [];
+  if (!ids.length) return json({ acknowledged: 0 });
+  const placeholders = ids.map(() => '?').join(',');
+  const result = await run(env,
+    `UPDATE call_signals SET consumed_at = ? WHERE call_id = ? AND recipient_id = ? AND id IN (${placeholders}) AND consumed_at IS NULL`,
+    now(), call.id, user.id, ...ids);
+  return json({ acknowledged: Number(result.meta?.changes ?? 0) });
+}
+
 /** Accept, decline, miss and end all change one call row. */
 async function patchCall(request, env, params, nextStatus) {
   const user = await requireUser(request, env);
   const row = await one(env, 'SELECT * FROM calls WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No such call');
-  if (row.user_id !== user.id) throw new HttpError(403, 'not_owner', 'This call is not yours');
+  if (row.user_id !== user.id && row.recipient_id !== user.id) throw new HttpError(403, 'not_participant', 'You are not part of this call');
   const body = await request.json().catch(() => ({}));
   const ts = now();
   const duration = nextStatus === 'ended' ? Math.max(0, Math.round(Number(body.duration ?? row.duration ?? 0))) : Number(row.duration ?? 0);
@@ -9454,42 +9682,106 @@ async function searchStickers(request, env) {
 async function sendVoiceMessage(request, env, params) {
   const user = await requireUser(request, env);
   await ensureThreadMember(env, params.id, user.id);
-  const body = await request.json().catch(() => ({}));
-  const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
-  if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload the recording first');
-  if (!mediaKey.startsWith(`message/${user.id}/`)) {
-    throw new HttpError(400, 'invalid_media', 'Voice notes must be uploaded by the sender');
+  const multipart = request.headers.get('content-type')?.startsWith('multipart/form-data');
+  const form = multipart ? await request.formData() : null;
+  const body = form ? {} : await request.json().catch(() => ({}));
+  const caption = String(form?.get('body') ?? body.body ?? '').trim().slice(0, 4000);
+  const duration = Math.round(Number(form?.get('duration_ms') ?? body.duration ?? body.duration_ms ?? 0));
+  if (!Number.isFinite(duration) || duration < 0 || duration > 15 * 60 * 1000) {
+    throw new HttpError(400, 'invalid_duration', 'A voice note is 15 minutes at most');
   }
-  const duration = Math.max(0, Math.round(Number(body.duration ?? body.duration_ms ?? 0)));
-  if (duration > 15 * 60 * 1000) throw new HttpError(400, 'too_long', 'A voice note is 15 minutes at most');
-  const id = crypto.randomUUID();
+  const requestId = form ? String(form.get('request_id') ?? '') : '';
+  if (form && !/^[a-zA-Z0-9_-]{8,80}$/.test(requestId)) {
+    throw new HttpError(400, 'invalid_request_id', 'Missing recording ID');
+  }
+  const id = form
+    ? await sha256Hex(JSON.stringify([user.id, params.id, requestId]))
+    : crypto.randomUUID();
+  const payload = (row) => ({
+    id, thread_id: params.id, body: caption || null, media_url: mediaUrl(request, row.media_key),
+    duration: row.duration_ms, created_at: row.created_at,
+  });
+  if (form) {
+    const existing = await one(env, 'SELECT * FROM voice_messages WHERE id = ?', id);
+    if (existing?.deleted_at) throw new HttpError(410, 'voice_deleted', 'This recording was deleted');
+    if (existing) return json(payload(existing));
+  }
+  let mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  if (form) {
+    const file = form.get('file');
+    const type = typeof file !== 'string' ? file?.type?.split(';')[0]?.toLowerCase() : '';
+    if (!file || typeof file === 'string' || !isVoiceAudio(type)) {
+      throw new HttpError(415, 'unsupported_type', 'Upload an audio recording');
+    }
+    if (!file.size || file.size > MAX_VOICE_BYTES) throw new HttpError(413, 'invalid_size', 'The recording must be between 1 byte and 20 MB');
+    mediaKey = `message/${user.id}/${crypto.randomUUID()}.${type.split('/')[1].replace(/^x-/, '').replace(/^mp4$/, 'm4a')}`;
+    await env.FILES.put(mediaKey, file.stream(), { httpMetadata: { contentType: type } });
+  } else {
+    if (!mediaKey.startsWith(`message/${user.id}/`)) {
+      throw new HttpError(400, 'invalid_media', 'Voice notes must be uploaded by the sender');
+    }
+    const object = await env.FILES.head(mediaKey);
+    if (!object || !isVoiceAudio(object.httpMetadata?.contentType) || !object.size || object.size > MAX_VOICE_BYTES) {
+      throw new HttpError(415, 'unsupported_type', 'Upload an audio recording');
+    }
+  }
   const createdAt = now();
-  await run(
-    env,
-    'INSERT INTO voice_messages (id, thread_id, sender_id, media_key, duration_ms, waveform_json, created_at) VALUES (?,?,?,?,?,?,?)',
-    id,
-    params.id,
-    user.id,
-    mediaKey,
-    duration,
-    body.waveform ? JSON.stringify(body.waveform) : null,
-    createdAt
-  );
-  await run(
-    env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
-    id,
-    params.id,
-    user.id,
-    null,
-    mediaKey,
-    createdAt,
-    'voice',
-    duration
-  );
+  try {
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO voice_messages (id, thread_id, sender_id, media_key, duration_ms, waveform_json, created_at) VALUES (?,?,?,?,?,?,?)')
+        .bind(id, params.id, user.id, mediaKey, duration, body.waveform ? JSON.stringify(body.waveform) : null, createdAt),
+      env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(id, params.id, user.id, caption || null, mediaKey, createdAt, 'voice', duration),
+    ]);
+  } catch (error) {
+    if (form) {
+      const existing = await one(env, 'SELECT * FROM voice_messages WHERE id = ?', id);
+      if (existing?.media_key !== mediaKey) await env.FILES.delete(mediaKey).catch(() => {});
+      if (existing && !existing.deleted_at) return json(payload(existing));
+    }
+    throw error;
+  }
   const recipient = await one(env, 'SELECT user_id FROM thread_members WHERE thread_id = ? AND user_id != ? LIMIT 1', params.id, user.id);
-  if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
-  return json({ id, thread_id: params.id, media_url: mediaUrl(request, mediaKey), duration, created_at: createdAt }, 201);
+  if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id }).catch(() => {});
+  return json(payload({ media_key: mediaKey, duration_ms: duration, created_at: createdAt }), 201);
+}
+
+const MAX_VOICE_BYTES = 20 * 1024 * 1024;
+function isVoiceAudio(type) {
+  return /^audio\/(mp4|m4a|x-m4a|aac|mpeg|webm|ogg|wav|x-wav)$/.test(type ?? '');
+}
+
+async function transcribeVoiceMessage(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, `SELECT v.media_key FROM voice_messages v
+    JOIN thread_members tm ON tm.thread_id = v.thread_id AND tm.user_id = ?
+    JOIN messages m ON m.id = v.id AND m.thread_id = v.thread_id
+    WHERE v.id = ? AND v.deleted_at IS NULL`, user.id, params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such voice note');
+  if (!env.DEEPGRAM_API_KEY) throw new HttpError(503, 'transcription_unconfigured', 'Voice transcription is unavailable');
+  const object = await env.FILES.get(row.media_key);
+  const type = object?.httpMetadata?.contentType;
+  if (!object || !isVoiceAudio(type) || !object.size || object.size > MAX_VOICE_BYTES) {
+    throw new HttpError(415, 'unsupported_type', 'The recording cannot be transcribed');
+  }
+  const allowance = await one(env, `INSERT INTO voice_transcription_limits (user_id, day, requests)
+    VALUES (?, ?, 1) ON CONFLICT(user_id) DO UPDATE SET
+    requests = CASE WHEN day = excluded.day THEN requests + 1 ELSE 1 END,
+    day = excluded.day WHERE day != excluded.day OR requests < 25 RETURNING requests`,
+    user.id, now().slice(0, 10));
+  if (!allowance) throw new HttpError(429, 'transcription_limit', 'Daily voice transcription limit reached');
+  const upstream = await fetch('https://api.deepgram.com/v1/listen?model=nova-3&detect_language=true&smart_format=true', {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: `Token ${env.DEEPGRAM_API_KEY}`, 'content-type': type },
+    body: object.body,
+    signal: AbortSignal.timeout(45_000),
+  }).catch(() => null);
+  if (!upstream?.ok) throw new HttpError(502, 'transcription_failed', 'Could not transcribe this recording');
+  const data = await upstream.json().catch(() => null);
+  const text = data?.results?.channels?.[0]?.alternatives?.[0]?.transcript;
+  if (typeof text !== 'string') throw new HttpError(502, 'transcription_failed', 'Could not transcribe this recording');
+  return json({ text: text.trim() });
 }
 
 async function voiceHistory(request, env) {
@@ -9529,7 +9821,16 @@ async function deleteVoiceMessage(request, env, params) {
   return json({ deleted: true });
 }
 
+async function requireAiCharacterAdmin(request, env) {
+  const claims = await requestClaims(request, env);
+  if (claims?.email_verified !== true || normalizedEmail(claims.email) !== ADMIN_EMAIL) {
+    throw new HttpError(claims ? 403 : 401, 'admin_required', 'Sign in as the verified Esogram administrator.');
+  }
+  return requireAdmin(request, env);
+}
+
 const ROUTES = [
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, all, one, run, json, HttpError, now, generateText: openaiText, inspectMedia: inspectR2Media }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],
@@ -9575,12 +9876,16 @@ const ROUTES = [
   ['GET', /^\/api\/ads\/(?<id>[^/]+)\/insights$/, listAdInsights],
   ['POST', /^\/api\/boosts$/, createBoost],
   ['POST', /^\/api\/translate$/, translateText],
+  ['POST', /^\/api\/translate\/batch$/, translateTextBatch],
 
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
   ['GET', /^\/api\/creator\/payouts\/return$/, creatorPayoutReturn],
   ['GET', /^\/api\/creator\/payouts\/refresh$/, creatorPayoutReturn],
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
+  ['POST', /^\/api\/billing\/subscription-checkout$/, createSubscriptionCheckoutRoute],
+  ['POST', /^\/api\/billing\/portal$/, createSubscriptionPortalRoute],
+  ['GET', /^\/api\/billing\/subscription$/, subscriptionStatusRoute],
   ['GET', /^\/api\/admin\/moderators$/, listPlatformModerators],
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
   ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
@@ -9633,6 +9938,7 @@ const ROUTES = [
   ['GET', /^\/api\/moderation\/login-activity$/, moderationLoginActivity],
   ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
   ['GET', /^\/api\/billing\/return$/, checkoutReturn],
+  ['GET', /^\/api\/billing\/subscription-return$/, subscriptionReturn],
   ['GET', /^\/api\/billing\/cancel$/, checkoutCancel],
   ['GET', /^\/api\/health$/, health],
   ['GET', /^\/api\/live$/, listLiveSessions],
@@ -9641,6 +9947,9 @@ const ROUTES = [
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/translation-token$/, liveTranslationToken],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/summary$/, getLiveSummary],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/activities$/, getLiveActivities],
+  ['POST', /^\/api\/live\/(?<id>[^/]+)\/activities$/, updateLiveActivities],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/comments$/, listLiveComments],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
@@ -9723,6 +10032,7 @@ const ROUTES = [
   ['DELETE', /^\/api\/hashtags\/(?<tag>[^/]+)\/follow$/, followHashtag],
   ['POST', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['DELETE', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
+  ['GET', /^\/api\/saved$/, listSavedPosts],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
@@ -9833,8 +10143,13 @@ const ROUTES = [
   ['POST', /^\/api\/polls\/(?<id>[^/]+)\/close$/, closeThreadPoll],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/voice$/, sendVoiceMessage],
   ['GET', /^\/api\/voice\/history$/, voiceHistory],
+  ['POST', /^\/api\/voice\/(?<id>[^/]+)\/transcribe$/, transcribeVoiceMessage],
   ['DELETE', /^\/api\/voice\/(?<id>[^/]+)$/, deleteVoiceMessage],
   ['GET', /^\/api\/calls\/history$/, callHistory],
+  ['GET', /^\/api\/calls\/incoming$/, incomingCalls],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, postCallSignal],
+  ['GET', /^\/api\/calls\/(?<id>[^/]+)\/signals$/, getCallSignals],
+  ['POST', /^\/api\/calls\/(?<id>[^/]+)\/signals\/ack$/, ackCallSignals],
   ['POST', /^\/api\/calls\/start$/, startCall],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/accept$/, (r, e, p) => patchCall(r, e, p, 'connected')],
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/decline$/, (r, e, p) => patchCall(r, e, p, 'declined')],

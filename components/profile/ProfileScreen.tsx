@@ -608,6 +608,8 @@ export function ProfileScreen() {
           type: 'reel' as const,
           image: reel.image,
           views: reel.views,
+          username: account.username,
+          createdAt: reel.createdAt,
         }))
       : tab === 'tagged'
         ? taggedLoaded && taggedTiles.length
@@ -820,6 +822,11 @@ export function ProfileScreen() {
         {/* Child 1: sticky tabs */}
         <ProfileTabs active={tab} onChange={changeTab} />
 
+        {/* Tagged tab follows the Instagram reference: a quiet helper line above square thumbnails. */}
+        {tab === 'tagged' ? (
+          <Text style={[styles.taggedDescription, { color: theme.textMuted }]}>Photos and videos you’re tagged in</Text>
+        ) : null}
+
         {/* Child 2: grid */}
         <ProfileGrid
           items={visibleGridItems}
@@ -832,6 +839,8 @@ export function ProfileScreen() {
                 : 'images-outline'
           }
           loading={(tab === 'posts' && gridLoading) || (tab === 'tagged' && taggedLoading) || (tab === 'reels' && profileReelsLoading)}
+          tagged={tab === 'tagged'}
+          emptyDescription={tab === 'tagged' ? 'When someone tags you in a photo or video, it will show here.' : undefined}
           onPressPost={(postId) => {
             const index = viewerPosts.findIndex((post) => post.id === postId);
             if (index >= 0) setViewerIndex(index);
@@ -1243,6 +1252,8 @@ export function ProfileScreen() {
             startIndex={viewerIndex}
             onClose={() => setViewerIndex(null)}
             onEndReached={loadNextGridPage}
+            title={tab === 'tagged' ? 'Tagged' : 'Posts'}
+            tagged={tab === 'tagged'}
           />
         ) : null}
       </Modal>
@@ -1267,6 +1278,7 @@ export function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
+  taggedDescription: { textAlign: 'center', fontSize: 14, paddingTop: 13, paddingBottom: 12 },
   moderatorBanner: {
     flexDirection: 'row',
     alignItems: 'center',

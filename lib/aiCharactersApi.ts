@@ -1,0 +1,50 @@
+import { apiRequest } from '@/lib/api';
+import { Platform } from 'react-native';
+import type { PickedMedia } from '@/lib/uploads';
+
+export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
+export type ManagedAiCharacter = AiCharacter & { active: 0 | 1 };
+export type AiCharacterEntry = {
+  id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[];
+};
+
+const adminPath = '/api/admin/ai-characters';
+const publicPosts = '/api/ai/character-posts';
+const adminPosts = '/api/admin/ai-character-posts';
+
+function write<T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: object, timeout?: number) {
+  return apiRequest<T>(path, { method, body: body && JSON.stringify(body) }, timeout);
+}
+
+async function withPhoto<T>(path: string, fields: Record<string, string>, photos: PickedMedia[] = []) {
+  if (!photos.length) return write<T>(path, 'POST', fields);
+  const form = new FormData();
+  for (const [name, value] of Object.entries(fields)) form.append(name, value);
+  for (const photo of photos) {
+    if (Platform.OS === 'web') {
+      const response = await fetch(photo.uri);
+      if (!response.ok) throw new Error('Could not read the selected photo.');
+      form.append('photo', await response.blob(), photo.fileName);
+    } else {
+      form.append('photo', { uri: photo.uri, name: photo.fileName, type: photo.mimeType } as unknown as Blob);
+    }
+  }
+  return apiRequest<T>(path, { method: 'POST', body: form }, 60000);
+}
+
+export const aiCharacters = {
+  list: () => apiRequest<{ characters: AiCharacter[] }>('/api/ai/characters'),
+  manage: () => apiRequest<{ characters: ManagedAiCharacter[] }>(adminPath),
+  posts: (character?: string, before?: string) => apiRequest<{ posts: AiCharacterEntry[]; next: string | null }>(
+    `${publicPosts}?character=${encodeURIComponent(character ?? '')}&before=${encodeURIComponent(before ?? '')}`
+  ),
+  replies: (post: string) => apiRequest<{ replies: AiCharacterEntry[] }>(`${publicPosts}/${encodeURIComponent(post)}/replies`),
+  draft: (input: { kind: 'bio' | 'post' | 'reply'; brief: string; name?: string; characterId?: string; postId?: string }) =>
+    write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
+  create: (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, photo ? [photo] : []),
+  setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
+  publish: (character: string, body: string, photos: PickedMedia[] = []) => withPhoto(`${adminPath}/${encodeURIComponent(character)}/posts`, { body }, photos),
+  reply: (post: string, characterId: string, body: string) => write(`${adminPosts}/${encodeURIComponent(post)}/replies`, 'POST', { characterId, body }),
+  removePost: (post: string) => write(`${adminPosts}/${encodeURIComponent(post)}`, 'DELETE'),
+  removeReply: (reply: string) => write(`/api/admin/ai-character-replies/${encodeURIComponent(reply)}`, 'DELETE'),
+};

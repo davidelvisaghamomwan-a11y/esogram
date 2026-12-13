@@ -123,6 +123,15 @@ export default function AiStudioScreen() {
           </Pressable>
         </View>
 
+        <Pressable
+          onPress={() => router.push('/studio/characters')}
+          accessibilityRole="button"
+          style={[styles.postRow, { borderColor: theme.border }]}>
+          <Ionicons name="people-outline" size={20} color={theme.ai} />
+          <Text style={[styles.postText, { color: theme.text }]}>AI Characters</Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+        </Pressable>
+
         <Text style={[styles.section, { color: theme.text }]}>Tools</Text>
         <View style={styles.grid}>
           {TOOLS.map((tool) => (

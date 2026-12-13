@@ -38,7 +38,9 @@ import {
   startLiveRequest,
 } from '@/lib/liveApi';
 import { fetchLiveComments } from '@/lib/api';
+import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useTopGifterStore } from '@/store/topGifterStore';
 
 const STORAGE_KEY = 'instaclone.live.v1';
 
@@ -71,6 +73,20 @@ type LiveState = Persisted & {
   /** Pulls the shared chat from the Worker and merges it by id. */
   syncComments: (liveId: string) => Promise<void>;
   sendGift: (giftId: string) => LiveGiftItem | null;
+  /**
+   * A gift from another person in the live. It adds to the chat, the ranking
+   * and the host's earnings, but never to this device's wallet.
+   */
+  receiveGift: (input: {
+    username: string;
+    avatar: string;
+    giftId: string;
+    quantity?: number;
+  }) => LiveGiftItem | null;
+  /** The host's "Delete" on a comment. */
+  removeComment: (id: string) => void;
+  /** The crown row: "@name is now the top gifter". */
+  announceTopGifter: (username: string, avatar: string) => void;
   clearGift: () => void;
   setViewers: (count: number) => void;
   scheduleLive: (input: { title: string; topic: LiveTopic | null; startsAt: string; audience: LiveAudience }) => ScheduledLive | null;
@@ -200,20 +216,54 @@ export const useLiveStore = create<LiveState>((set, get) => ({
     const started = new Date(session.startedAt).getTime();
     const durationSec = Math.max(1, Math.round((Date.now() - started) / 1000));
     const peak = Math.max(session.peakViewers, viewers, session.viewers);
+    // The ranking is kept with the live, and its first name wears the crown on
+    // their profile for 24 hours.
+    const users = useProfileStore.getState().users;
+    const totals = new Map<string, number>();
+    // Gifts sent, per person: the summary counts them beside the coins.
+    const sends = new Map<string, number>();
+    // Gifts this device sent (viewer) and gifts the stream received (host).
+    for (const gift of useGiftStore.getState().gifts) {
+      if (gift.liveId !== session.id) continue;
+      const name = gift.senderUsername || gift.senderId;
+      totals.set(name, (totals.get(name) ?? 0) + gift.priceCoins);
+      sends.set(name, (sends.get(name) ?? 0) + 1);
+    }
+    for (const gift of gifts) {
+      totals.set(gift.username, (totals.get(gift.username) ?? 0) + gift.price);
+      sends.set(gift.username, (sends.get(gift.username) ?? 0) + (gift.quantity ?? 1));
+    }
+    const topGifters = [...totals.entries()]
+      .sort((left, right) => right[1] - left[1])
+      .slice(0, 10)
+      .map(([name, coins]) => ({
+        username: name,
+        avatar: users[name]?.avatar ?? '',
+        coins,
+        gifts: sends.get(name) ?? 0,
+      }));
+    if (topGifters[0]) {
+      useTopGifterStore.getState().award(topGifters[0].username, session.hostUsername);
+    }
+
     const item: LiveArchiveItem = {
       id: session.id,
       title: session.title,
       endedAt: new Date().toISOString(),
       durationSec,
+      topGifters,
       views: session.totalViews + Math.max(viewers, 1),
       peakViewers: peak,
       comments: comments.length,
       giftsEarned: gifts.reduce((sum, gift) => sum + gift.price, 0),
+      giftCount: gifts.reduce((sum, gift) => sum + (gift.quantity ?? 1), 0),
       newFollowers: Math.floor(viewers / 12),
       thumbnail:
         comments[0]?.avatar ?? session.poster ?? 'https://picsum.photos/seed/live-ended/400/600',
       reelId: null,
-      saved: true,
+      // The summary offers "Save Live Replay"; it joins the archive at once but
+      // the host can still drop it with Delete.
+      saved: false,
     };
     const archive = isHost ? [item, ...get().archive] : get().archive;
     set({
@@ -349,6 +399,62 @@ export const useLiveStore = create<LiveState>((set, get) => ({
     return item;
   },
 
+  receiveGift: ({ username, avatar, giftId, quantity = 1 }) => {
+    const { session } = get();
+    const gift = giftById(giftId);
+    if (!session || !gift) return null;
+    const count = Math.max(1, Math.round(quantity));
+    const item: LiveGiftItem = {
+      id: makeId('gift'),
+      username,
+      avatar,
+      giftId: gift.id,
+      giftName: gift.name,
+      emoji: gift.emoji,
+      quantity: count,
+      price: gift.price * count,
+      createdAt: new Date().toISOString(),
+    };
+    const announcement: LiveComment = {
+      id: makeId('comment'),
+      username,
+      avatar,
+      text: `@${username} sent ${count > 1 ? `${count}× ` : 'a '}${gift.name} gift`,
+      createdAt: item.createdAt,
+      kind: 'gift',
+      giftEmoji: gift.emoji,
+    };
+    set({
+      gifts: [...get().gifts, item],
+      lastGift: item,
+      comments: [...get().comments, announcement].slice(-120),
+      session: {
+        ...session,
+        giftsEarned: session.giftsEarned + item.price,
+        commentsCount: session.commentsCount + 1,
+      },
+    });
+    return item;
+  },
+
+  removeComment: (id) => {
+    set({ comments: get().comments.filter((comment) => comment.id !== id) });
+  },
+
+  announceTopGifter: (username, avatar) => {
+    const { session } = get();
+    if (!session || !username) return;
+    const row: LiveComment = {
+      id: makeId('comment'),
+      username,
+      avatar,
+      text: `@${username} is now the top gifter`,
+      createdAt: new Date().toISOString(),
+      kind: 'top',
+    };
+    set({ comments: [...get().comments, row].slice(-120) });
+  },
+
   clearGift: () => set({ lastGift: null }),
 
   setViewers: (count) => {
@@ -419,7 +525,12 @@ export const useLiveStore = create<LiveState>((set, get) => ({
     const archive = get().archive.map((item) =>
       item.id === id ? { ...item, saved: !item.saved } : item
     );
-    set({ archive });
+    // The summary holds its own copy of the row, so it flips too.
+    const ended = get().ended;
+    set({
+      archive,
+      ended: ended && ended.id === id ? { ...ended, saved: !ended.saved } : ended,
+    });
     save({ scheduled: get().scheduled, archive });
   },
 

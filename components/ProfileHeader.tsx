@@ -47,6 +47,7 @@ import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
 import { GiftButton } from '@/components/gift/GiftButton';
+import { useTopGifterStore } from '@/store/topGifterStore';
 
 /** 1 000 -> 1K, 10 600 -> 10.6K, 7 304 -> 7.3K. Below 1 000 the plain number. */
 function compactCount(value: number): string {
@@ -117,6 +118,11 @@ export function ProfileHeader({
   const brandFont = useBrandFont();
   const [bioExpanded, setBioExpanded] = useState(false);
   const storyCount = useStoryStore((state) => (state.stories[username] ?? []).length);
+  // The live crown: a badge for 24 hours after winning a live ranking.
+  const topGifter = useTopGifterStore((state) => state.badges[username]);
+  const topGifterActive = Boolean(
+    topGifter && new Date(topGifter.expiresAt).getTime() > Date.now()
+  );
   const unseen = useStoryStore((state) => hasUnseenStories(state, username));
 
   const account: ProfileUser | undefined = users[username];
@@ -301,6 +307,14 @@ export function ProfileHeader({
       <View style={styles.nameRow}>
         <Text style={[styles.displayName, { color: theme.text }]}>{account.displayName}</Text>
       </View>
+      {topGifterActive && topGifter ? (
+        <View style={[styles.topGifterBadge, { borderColor: theme.rankGold }]}>
+          <Text style={styles.topGifterCrown}>👑</Text>
+          <Text style={[styles.topGifterText, { color: theme.rankGold }]} numberOfLines={1}>
+            {`Top Gifter of @${topGifter.creator}'s Live`}
+          </Text>
+        </View>
+      ) : null}
       {closeFriendViewer ? (
         <View
           style={[styles.closeFriendBadge, { backgroundColor: theme.closeFriendBg }]}
@@ -558,6 +572,19 @@ const styles = StyleSheet.create({
     borderRadius: 11,
   },
   closeFriendText: { fontSize: 11, fontWeight: '700' },
+  topGifterBadge: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    paddingHorizontal: 8,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 1,
+  },
+  topGifterCrown: { fontSize: 11 },
+  topGifterText: { fontSize: 11, fontWeight: '700', flexShrink: 1 },
   mutualLink: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 5, paddingVertical: 2 },
   ownerShortcuts: { flexDirection: 'row', gap: 8, marginTop: 5 },
   ownerShortcut: { flex: 1, minWidth: 0, minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 5 },

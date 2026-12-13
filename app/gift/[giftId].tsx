@@ -38,7 +38,7 @@ import { useGiftStore } from '@/store/giftStore';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
-import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
+import { RECEIVER_SHARE } from '@/data/mockGifts';
 import { Confetti } from '@/components/verified/Confetti';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
@@ -46,7 +46,6 @@ import { go, goBack } from '@/utils/navigation';
 /** A gift older than this can no longer be thanked. */
 const THANK_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
-const money = (usd: number) => `$${usd.toFixed(2)}`;
 
 /** Apr 12, 2024 · 7:42 PM */
 const fullDate = (iso: string) => {
@@ -196,7 +195,7 @@ export default function GiftDetailScreen() {
   const sender = gift.senderUsername || gift.senderId;
   const profile = users[sender] ?? users[gift.senderId];
   const avatar = profile?.avatar ?? `https://i.pravatar.cc/160?u=${encodeURIComponent(gift.senderId)}`;
-  const earned = gift.priceCoins * RECEIVER_SHARE * COIN_VALUE_USD;
+  const earned = Math.round(gift.priceCoins * RECEIVER_SHARE);
 
   const profileReel = profileReels.find((item) => item.id === gift.postId);
   const post = posts.find((item) => item.id === gift.postId);
@@ -280,7 +279,7 @@ export default function GiftDetailScreen() {
   const receiptRows: [string, string][] = [
     ['Transaction ID', gift.id],
     ['Gift', gift.name],
-    ['Amount', `+${money(earned)}`],
+    ['Amount', `+${earned.toLocaleString()} coins`],
     ['From', `@${sender}`],
     ['Where', whereLabel || 'Gift'],
     ['Date', fullDate(gift.createdAt)],
@@ -339,7 +338,7 @@ export default function GiftDetailScreen() {
           </Animated.View>
         </View>
 
-        <Text style={[styles.amount, { color: theme.text }]}>+{money(earned)}</Text>
+        <Text style={[styles.amount, { color: theme.text }]}>+{earned.toLocaleString()} coins</Text>
         <Text style={[styles.received, { color: theme.textMuted }]}>Received from gift</Text>
 
         <View style={[styles.divider, { backgroundColor: theme.border }]} />

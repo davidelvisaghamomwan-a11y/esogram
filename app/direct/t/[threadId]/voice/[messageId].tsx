@@ -12,6 +12,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useVoiceAudioSource } from '@/lib/useVoiceAudioSource';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -35,11 +36,12 @@ function VoicePlayer({ threadId, messageId }: { threadId: string; messageId: str
   const message = useDmStore((state) =>
     (state.messages[threadId] ?? []).find((item) => item.id === messageId)
   );
-  const player = useAudioPlayer(message?.media ?? null);
+  const player = useAudioPlayer(useVoiceAudioSource(message?.media));
   const status = useAudioPlayerStatus(player);
   const speed = useVoiceStore((state) => state.speeds[messageId] ?? 1);
   const transcription = useVoiceStore((state) => state.transcriptions[messageId]);
   const transcribing = useVoiceStore((state) => state.transcribing[messageId]);
+  const transcriptionError = useVoiceStore((state) => state.transcriptionErrors[messageId]);
   const requestTranscription = useVoiceStore((state) => state.requestTranscription);
   const hideTranscription = useVoiceStore((state) => state.hideTranscription);
   const cycleSpeed = useVoiceStore((state) => state.cycleSpeed);
@@ -147,6 +149,8 @@ function VoicePlayer({ threadId, messageId }: { threadId: string; messageId: str
             </Pressable>
           </View>
         ) : (
+          <>
+          {transcriptionError ? <Text style={[styles.transcript, { color: theme.textMuted }]}>{transcriptionError}</Text> : null}
           <Pressable
             onPress={() => requestTranscription(messageId)}
             style={[styles.transcribeButton, { borderColor: theme.border }]}
@@ -154,6 +158,7 @@ function VoicePlayer({ threadId, messageId }: { threadId: string; messageId: str
             <Ionicons name="text-outline" size={18} color={theme.text} />
             <Text style={[styles.transcribeText, { color: theme.text }]}>Transcribe</Text>
           </Pressable>
+          </>
         )}
 
         <Pressable

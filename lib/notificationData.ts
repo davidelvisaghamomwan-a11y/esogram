@@ -6,7 +6,6 @@
  * screen never builds a row of its own. Real rows replace these when
  * `GET /api/notifications` answers; without that route the device keeps them.
  */
-import { DEMO_REELS, DEMO_USERS, DEMO_POSTS, DEMO_HIGHLIGHTS } from './profileData';
 
 /* -------------------------------------------------------------------------- */
 /* Types                                                                      */
@@ -42,6 +41,7 @@ export type AppNotification = {
   kind: NotificationKind;
   /** Username of the person who did it. Absent for system and memory rows. */
   actor?: string;
+  actorName?: string;
   actorAvatar?: string;
   /** The phrase after the bold username: "liked your post". */
   text: string;
@@ -158,204 +158,6 @@ export const NOTIFICATION_TABS: { id: NotificationFilter; label: string }[] = [
 /* Demo rows                                                                  */
 /* -------------------------------------------------------------------------- */
 
-const postImage = (id: string) => DEMO_POSTS.find((post) => post.id === id)?.image ?? '';
-const storyImage = (highlightId: string, index = 0) =>
-  DEMO_HIGHLIGHTS.find((item) => item.id === highlightId)?.stories[index]?.image ?? '';
-
-/** Minutes before "now", so the sections never go stale on a demo device. */
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
-
-type Seed = Omit<AppNotification, 'at' | 'read'> & { minutes: number; unread?: boolean };
-
-const SEEDS: Seed[] = [
-  // ---- Today: one row of every common kind, newest first -------------------
-  {
-    id: 'n-like-1',
-    kind: 'like',
-    actor: 'jordan_hikes',
-    text: 'liked your post',
-    postId: '123',
-    thumbnail: postImage('123'),
-    minutes: 2,
-    unread: true,
-  },
-  {
-    id: 'n-comment-1',
-    kind: 'comment',
-    actor: 'maya.films',
-    text: 'commented: “Nice!”',
-    detail: 'This light is unreal. What film stock is this?',
-    postId: '123',
-    thumbnail: postImage('123'),
-    minutes: 18,
-    unread: true,
-  },
-  {
-    id: 'n-like-reel-1',
-    kind: 'like_reel',
-    actor: 'nora_shoots',
-    text: 'liked your reel',
-    reelId: '456',
-    thumbnail: DEMO_REELS[0]?.image,
-    minutes: 63,
-    unread: true,
-  },
-  {
-    id: 'n-follow-1',
-    kind: 'follow',
-    actor: 'theo_wanders',
-    text: 'started following you',
-    minutes: 122,
-    unread: true,
-  },
-  {
-    id: 'n-dm-1',
-    kind: 'dm',
-    actor: 'lina_bakes',
-    text: 'sent you a message',
-    detail: 'Are you free for coffee on Saturday?',
-    threadId: 'dm-lina',
-    minutes: 184,
-    unread: true,
-  },
-  {
-    id: 'n-follow-request-1',
-    kind: 'follow_request',
-    actor: 'kai_eats',
-    text: 'requested to follow you',
-    minutes: 231,
-    unread: true,
-  },
-  {
-    id: 'n-follow-accepted-1',
-    kind: 'follow_accepted',
-    actor: 'maya.films',
-    text: 'accepted your follow request',
-    minutes: 419,
-    unread: true,
-  },
-  {
-    id: 'n-mention-story-1',
-    kind: 'mention_story',
-    actor: 'theo_wanders',
-    text: 'mentioned you in their story',
-    storyUser: 'theo_wanders',
-    thumbnail: storyImage('travel', 2),
-    minutes: 262,
-  },
-  {
-    id: 'n-tag-1',
-    kind: 'tag_post',
-    actor: 'nora_shoots',
-    text: 'tagged you in a post',
-    postId: '302',
-    thumbnail: postImage('302'),
-    minutes: 310,
-  },
-
-  // ---- Yesterday -----------------------------------------------------------
-  {
-    id: 'n-comment-like-1',
-    kind: 'comment_like',
-    actor: 'jordan_hikes',
-    text: 'liked your comment',
-    detail: '“That ridge is no joke.”',
-    postId: '201',
-    thumbnail: postImage('201'),
-    minutes: 25 * 60 + 20,
-  },
-  {
-    id: 'n-mention-post-1',
-    kind: 'mention_post',
-    actor: 'maya.films',
-    text: 'mentioned you in a post',
-    postId: '301',
-    thumbnail: postImage('301'),
-    minutes: 27 * 60,
-  },
-  {
-    id: 'n-story-like-1',
-    kind: 'story_like',
-    actor: 'lina_bakes',
-    text: 'liked your story',
-    storyUser: 'alex_travels',
-    thumbnail: storyImage('food', 0),
-    minutes: 29 * 60 + 40,
-  },
-  {
-    id: 'n-live-1',
-    kind: 'live',
-    actor: 'sam_surfs',
-    text: 'is live',
-    minutes: 32 * 60,
-  },
-  {
-    id: 'n-suggested-1',
-    kind: 'suggested',
-    // "lina_bakes started following @kai_eats" with a Follow button for kai.
-    actor: 'lina_bakes',
-    text: 'started following',
-    detail: 'Followed by lina_bakes + 2 others',
-    suggestedUser: 'kai_eats',
-    minutes: 34 * 60,
-  },
-
-  // ---- This week -----------------------------------------------------------
-  {
-    id: 'n-mention-comment-1',
-    kind: 'mention_comment',
-    actor: 'jordan_hikes',
-    text: 'mentioned you in a comment',
-    detail: '@alex_travels you need to see this trail.',
-    postId: '125',
-    thumbnail: postImage('125'),
-    minutes: 3 * 24 * 60,
-  },
-  {
-    id: 'n-story-reply-1',
-    kind: 'story_reply',
-    actor: 'nora_shoots',
-    text: 'replied to your story',
-    detail: 'Where was this? Adding it to my list.',
-    threadId: 'dm-nora',
-    minutes: 4 * 24 * 60,
-  },
-  {
-    id: 'n-remix-1',
-    kind: 'reel_remix',
-    actor: 'maya.films',
-    text: 'remixed your reel',
-    reelId: '458',
-    thumbnail: DEMO_REELS[2]?.image,
-    minutes: 5 * 24 * 60,
-  },
-  {
-    id: 'n-birthday-1',
-    kind: 'birthday',
-    actor: 'lina_bakes',
-    text: 'has a birthday today',
-    minutes: 6 * 24 * 60,
-  },
-  {
-    id: 'n-memory-1',
-    kind: 'memory',
-    text: 'Your memory from 1 year ago',
-    postId: '128',
-    thumbnail: postImage('128'),
-    minutes: 6 * 24 * 60 + 40,
-  },
-
-  // ---- This month ----------------------------------------------------------
-  {
-    id: 'n-system-1',
-    kind: 'system',
-    text: 'Your password was changed',
-    detail: 'If this was not you, secure your account now.',
-    systemTarget: '/settings/privacy',
-    minutes: 8 * 24 * 60,
-  },
-];
-
 /* -------------------------------------------------------------------------- */
 /* Worker rows                                                                */
 /* -------------------------------------------------------------------------- */
@@ -434,43 +236,21 @@ export function notificationFromRow(row: NotificationRow): AppNotification {
 
 /** Builds the demo rows with fresh timestamps. */
 export function seedNotifications(): AppNotification[] {
-  return SEEDS.map((seed) => {
-    const { minutes, unread, ...row } = seed;
-    return { ...row, at: ago(minutes), read: !unread };
-  });
+  return [];
 }
 
-export const SEED_FOLLOW_REQUESTS: FollowRequest[] = [
-  {
-    id: 'fr-kai',
-    username: 'kai_eats',
-    at: ago(231),
-    mutuals: 'Followed by lina_bakes + 2 others',
-  },
-  {
-    id: 'fr-sam',
-    username: 'sam_surfs',
-    at: ago(26 * 60),
-    mutuals: 'Followed by jordan_hikes',
-  },
-  {
-    id: 'fr-nora',
-    username: 'nora_shoots',
-    at: ago(3 * 24 * 60),
-    mutuals: 'New to Instagram',
-  },
-];
+export const SEED_FOLLOW_REQUESTS: FollowRequest[] = [];
 
 /* -------------------------------------------------------------------------- */
 /* Text + time                                                                */
 /* -------------------------------------------------------------------------- */
 
 export function actorName(notification: AppNotification): string {
-  return notification.actor ? DEMO_USERS[notification.actor]?.displayName ?? notification.actor : 'Instagram';
+  return notification.actorName ?? notification.actor ?? 'Esogram';
 }
 
 export function actorAvatar(notification: AppNotification): string {
-  return notification.actorAvatar ?? (notification.actor ? DEMO_USERS[notification.actor]?.avatar ?? '' : '');
+  return notification.actorAvatar ?? '';
 }
 
 /** "2m", "1h", "2d" — short on purpose: the list must feel fresh. */

@@ -7,24 +7,18 @@
  * strength bar reads the same rules, so it never says "Strong" for a password
  * that fails the checklist.
  *
- * Flow:
- *   1. Start: read the stored demo password from SecureStore.
- *   2. Save:  compare the current password, POST /api/settings/password.
- *   3. Next:  ask whether to log out other devices, then go back.
- *
- * The real credential is Firebase's; this vault (`lib/passwordVault.ts`) lets
- * the screen show "Incorrect password" before it sends the request.
+ * Firebase verifies the current password before changing it. After a
+ * successful change, the screen offers to log out other devices.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import { changePassword } from '@/lib/settingsApi';
 import {
   checkPassword,
+  clearPassword,
   passwordRules,
-  readPassword,
-  savePassword,
 } from '@/lib/passwordVault';
 import { useAccountStore } from '@/store/accountStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -57,11 +51,6 @@ export default function ChangePasswordScreen() {
   const [busy, setBusy] = useState(false);
   const [askLogout, setAskLogout] = useState(false);
 
-  useEffect(() => {
-    // A saved demo password makes the first change behave like a real one.
-    void readPassword(activeId).catch(() => null);
-  }, [activeId]);
-
   const rules = passwordRules(next);
   const strength = checkPassword(next);
   const matches = next.length > 0 && next === confirmValue;
@@ -87,29 +76,20 @@ export default function ChangePasswordScreen() {
     }
 
     setBusy(true);
-    const stored = await readPassword(activeId);
-    // No saved password yet: the first change records one. After that a wrong
-    // current password is refused before any request goes out.
-    if (stored && stored !== current) {
-      setBusy(false);
-      setError('Incorrect password.');
+    const result = await changePassword(current, next);
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.message || 'The password could not be changed.');
       return;
     }
-
-    const result = await changePassword(current, next);
-    await savePassword(activeId, next);
+    await clearPassword(activeId);
     updateSetting('lastPasswordChange', new Date().toISOString());
-    setBusy(false);
     setCurrent('');
     setNext('');
     setConfirmValue('');
     setShowCurrent(false);
     setShowNext(false);
-    if (!result.ok && !result.offline) {
-      setError(result.message || 'The password could not be changed.');
-      return;
-    }
-    show(result.ok ? 'Password changed' : 'Password changed on this device');
+    show('Password changed');
     // The second step of the brief: keep other devices signed in or not.
     setAskLogout(true);
   };

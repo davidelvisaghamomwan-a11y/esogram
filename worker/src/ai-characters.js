@@ -1,0 +1,259 @@
+export const AI_CHARACTER_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS ai_characters (
+    id TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, name TEXT NOT NULL, bio TEXT NOT NULL, avatar_key TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)), created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_character_posts (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_character_replies (
+    id TEXT PRIMARY KEY, post_id TEXT NOT NULL REFERENCES ai_character_posts(id) ON DELETE CASCADE,
+    character_id TEXT NOT NULL REFERENCES ai_characters(id), body TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_replies_post ON ai_character_replies(post_id, created_at, id)`,
+];
+
+/** Upgrade databases created before photo support without hiding migration errors. */
+export async function ensureAiCharacterPhotoColumns(env) {
+  for (const sql of [
+    'ALTER TABLE ai_characters ADD COLUMN avatar_key TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN media_key TEXT',
+    'ALTER TABLE ai_character_posts ADD COLUMN media_keys TEXT',
+  ]) {
+    try {
+      await env.DB.prepare(sql).run();
+    } catch (error) {
+      if (!/duplicate column name/i.test(String(error?.message ?? error))) throw error;
+    }
+  }
+}
+
+export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError, now, generateText, inspectMedia }) {
+  const id = () => crypto.randomUUID();
+  const invalid = (message) => new HttpError(400, 'invalid_character_input', message);
+  const missing = () => new HttpError(404, 'character_content_not_found', 'Character or post not found.');
+  const conflict = (message) => new HttpError(409, 'character_conflict', message);
+  const text = (value, limit, field) => {
+    if (typeof value !== 'string' || !value.trim() || value.trim().length > limit) {
+      throw invalid(`${field} must be between 1 and ${limit} characters.`);
+    }
+    return value.trim();
+  };
+  const bodyOf = async (request) => {
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('Send a JSON object.');
+    return body;
+  };
+  const inputOf = async (request) => {
+    if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('multipart/form-data')) {
+      return { body: await bodyOf(request), files: [] };
+    }
+    const form = await request.formData().catch(() => null);
+    if (!form) throw invalid('Could not read the uploaded photo.');
+    const files = form.getAll('photo');
+    if (files.length > 10) throw invalid('Choose at most 10 photos.');
+    if (files.some((file) => typeof file === 'string' || typeof file.arrayBuffer !== 'function')) throw invalid('Choose image files.');
+    if (files.reduce((total, file) => total + file.size, 0) > 32 * 1024 * 1024) throw new HttpError(413, 'photos_too_large', 'Photos must total no more than 32 MB.');
+    return { body: Object.fromEntries([...form.entries()].filter(([, value]) => typeof value === 'string')), files };
+  };
+  const savePhoto = async (env, file) => {
+    if (!file) return null;
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    if (!allowed.includes(file.type)) throw new HttpError(415, 'unsupported_type', 'Choose a JPEG, PNG, WebP or GIF photo.');
+    if (!file.size || file.size > 8 * 1024 * 1024) throw new HttpError(413, 'invalid_photo_size', 'Photos must be between 1 byte and 8 MB.');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const matches = (offset, values) => values.every((value, index) => bytes[offset + index] === value);
+    const valid = file.type === 'image/jpeg' ? matches(0, [255, 216, 255])
+      : file.type === 'image/png' ? matches(0, [137, 80, 78, 71, 13, 10, 26, 10])
+      : file.type === 'image/gif' ? matches(0, [71, 73, 70, 56]) && (bytes[4] === 55 || bytes[4] === 57) && bytes[5] === 97
+      : matches(0, [82, 73, 70, 70]) && matches(8, [87, 69, 66, 80]);
+    if (!valid) throw new HttpError(415, 'invalid_photo', 'This file does not match its image format.');
+    const key = `ai-character/${id()}/${id()}`;
+    await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
+    try {
+      const result = await inspectMedia(env, key, file.type);
+      if (result.enabled && result.decision !== 'approved') {
+        throw new HttpError(422, 'photo_not_approved', 'The photo could not be approved for publication.');
+      }
+      return key;
+    } catch (error) {
+      await env.FILES.delete(key).catch(() => {});
+      throw error;
+    }
+  };
+  const cleanupPhoto = async (env, key) => {
+    if (key) await env.FILES.delete(key).catch(() => {});
+  };
+  const characterUrl = (request, character) => ({ ...character, avatar_url: character.avatar_key
+    ? `${new URL(request.url).origin}/api/ai/character-media/avatar/${character.id}` : null, avatar_key: undefined });
+  const keysForPost = (post) => {
+    if (post.media_keys) {
+      try {
+        const keys = JSON.parse(post.media_keys);
+        if (Array.isArray(keys) && keys.length && keys.every((key) => typeof key === 'string')) return keys;
+      } catch { /* Old single-photo posts use media_key. */ }
+    }
+    return post.media_key ? [post.media_key] : [];
+  };
+  const postUrl = (request, post) => {
+    const keys = keysForPost(post);
+    const url = `${new URL(request.url).origin}/api/ai/character-media/post/${post.id}`;
+    return { ...post, media_url: keys.length ? url : null,
+      media_urls: keys.map((_, index) => `${url}/${index}`), media_key: undefined, media_keys: undefined };
+  };
+  const changed = (result) => Number(result.meta?.changes ?? 0) > 0;
+  const asAdmin = (handler) => async (request, env, params) => {
+    await requireAdmin(request, env);
+    return handler(request, env, params);
+  };
+  const findCharacter = async (env, characterId) => {
+    const character = await one(env, 'SELECT id, handle, name, bio FROM ai_characters WHERE id = ? AND active = 1', characterId);
+    if (!character) throw missing();
+    return character;
+  };
+  const findPost = async (env, postId) => {
+    const post = await one(env, `SELECT p.id, p.character_id, p.body, c.name AS author_name
+      FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
+      WHERE p.id=?`, postId);
+    if (!post) throw missing();
+    return post;
+  };
+  return [
+    ['GET', /^\/api\/ai\/characters$/, async (request, env) => {
+      const characters = await all(env, 'SELECT id, handle, name, bio, avatar_key FROM ai_characters WHERE active=1 ORDER BY name, id');
+      return json({ characters: characters.map((character) => characterUrl(request, character)) });
+    }],
+    ['GET', /^\/api\/ai\/character-posts$/, async (request, env) => {
+      const query = new URL(request.url).searchParams;
+      const characterId = query.get('character') ?? '';
+      const before = query.get('before') ?? '';
+      const cursor = before
+        ? await one(env, 'SELECT created_at FROM ai_character_posts WHERE id=?', before)
+        : null;
+      if (before && !cursor) throw missing();
+      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.created_at, c.name AS author_name
+        FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
+        WHERE (?='' OR p.character_id=?)
+        ${cursor ? 'AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))' : ''}
+        ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, characterId, characterId,
+        ...(cursor ? [cursor.created_at, cursor.created_at, before] : []));
+      return json({ posts: posts.slice(0, 30).map((post) => postUrl(request, post)), next: posts.length > 30 ? posts[29].id : null });
+    }],
+    ['GET', /^\/api\/ai\/character-media\/(?<kind>avatar|post)\/(?<id>[\w-]+)(?:\/(?<index>\d+))?$/, async (_request, env, params) => {
+      const record = params.kind === 'avatar'
+        ? await one(env, 'SELECT avatar_key AS media_key FROM ai_characters WHERE id=? AND active=1', params.id)
+        : await one(env, `SELECT p.media_key, p.media_keys FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`, params.id);
+      if (!record || (params.kind === 'avatar' && params.index !== undefined)) throw missing();
+      const index = params.index === undefined ? 0 : Number(params.index);
+      const key = params.kind === 'avatar' ? record.media_key : keysForPost(record)[index];
+      if (!key) throw missing();
+      const object = await env.FILES.get(key);
+      if (!object) throw missing();
+      const headers = new Headers({ 'access-control-allow-origin': '*', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+      object.writeHttpMetadata(headers);
+      return new Response(object.body, { headers });
+    }],
+    ['GET', /^\/api\/ai\/character-posts\/(?<id>[\w-]+)\/replies$/, async (_request, env, params) => {
+      await findPost(env, params.id);
+      const replies = await all(env, `SELECT r.id, r.character_id, r.body, r.created_at, c.name AS author_name
+        FROM ai_character_replies r JOIN ai_characters c ON c.id=r.character_id AND c.active=1
+        JOIN ai_character_posts p ON p.id=r.post_id JOIN ai_characters author ON author.id=p.character_id AND author.active=1
+        WHERE r.post_id=? ORDER BY r.created_at, r.id`, params.id);
+      return json({ replies });
+    }],
+    ['GET', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env) => {
+      const characters = await all(env, 'SELECT id, handle, name, bio, active, avatar_key FROM ai_characters ORDER BY name, id');
+      return json({ characters: characters.map((character) => characterUrl(request, character)) });
+    })],
+    ['POST', /^\/api\/admin\/ai-characters\/draft$/, asAdmin(async (request, env) => {
+      const body = await bodyOf(request);
+      const brief = text(body.brief, 600, 'Prompt');
+      const system = 'Write for a clearly labeled fictional AI character in Esogram. Use original content, do not impersonate real people, and return only the requested plain text without markup.';
+      let prompt;
+      let max = 500;
+      if (body.kind === 'bio') {
+        prompt = JSON.stringify({ task: 'Write a short profile bio, at most 240 characters.', name: text(body.name, 60, 'Name'), brief });
+        max = 240;
+      } else if (body.kind === 'post' || body.kind === 'reply') {
+        const { name, bio, id: authorId } = await findCharacter(env, text(body.characterId, 80, 'Character'));
+        const post = body.kind === 'reply' ? await findPost(env, text(body.postId, 80, 'Post')) : null;
+        if (post?.character_id === authorId) throw invalid('Choose another character to reply.');
+        prompt = JSON.stringify({ task: post ? 'Write a reply to the provided post.' : 'Write a standalone social post.', name, bio, brief, post: post?.body });
+      } else {
+        throw invalid('Choose a bio, post or reply.');
+      }
+      const result = (await generateText(env, system, prompt, 220)).trim();
+      if (!result) throw new HttpError(502, 'ai_empty_result', 'The AI provider returned no draft.');
+      return json({ draft: result.slice(0, max) });
+    })],
+    ['POST', /^\/api\/admin\/ai-characters$/, asAdmin(async (request, env) => {
+      const { body, files } = await inputOf(request);
+      if (files.length > 1) throw invalid('Choose one profile photo.');
+      const handle = text(body.handle, 30, 'Handle').toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_]{2,29}$/.test(handle)) throw invalid('Use 3 to 30 letters, digits or underscores for the handle.');
+      const character = { id: id(), handle, name: text(body.name, 60, 'Name'), bio: text(body.bio, 240, 'Bio'), active: 1 };
+      const key = await savePhoto(env, files[0]);
+      try {
+        const result = await run(env, `INSERT OR IGNORE INTO ai_characters (id, handle, name, bio, avatar_key, created_at)
+          SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM ai_characters) < 50`,
+        character.id, handle, character.name, character.bio, key, now());
+        if (!changed(result)) throw conflict('This handle is taken or the 50 character limit has been reached.');
+      } catch (error) {
+        await cleanupPhoto(env, key);
+        throw error;
+      }
+      return json({ character: characterUrl(request, { ...character, avatar_key: key }) }, 201);
+    })],
+    ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
+      const body = await bodyOf(request);
+      if (typeof body.active !== 'boolean') throw invalid('Choose active or paused.');
+      const result = await run(env, 'UPDATE ai_characters SET active=? WHERE id=?', Number(body.active), params.id);
+      if (!changed(result)) throw missing();
+      return json({ ok: true });
+    })],
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/posts$/, asAdmin(async (request, env, params) => {
+      const { body: input, files } = await inputOf(request);
+      const body = files.length && typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
+      await findCharacter(env, params.id);
+      const postId = id();
+      const keys = [];
+      try {
+        for (const file of files) keys.push(await savePhoto(env, file));
+        const result = await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, created_at)
+          SELECT ?, id, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
+        postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, now(), params.id);
+        if (!changed(result)) throw missing();
+      } catch (error) {
+        await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
+        throw error;
+      }
+      return json({ id: postId }, 201);
+    })],
+    ['POST', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)\/replies$/, asAdmin(async (request, env, params) => {
+      const input = await bodyOf(request);
+      const body = text(input.body, 500, 'Reply');
+      const characterId = text(input.characterId, 80, 'Character');
+      const replyId = id();
+      const result = await run(env, `INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
+        SELECT ?, p.id, actor.id, ?, ? FROM ai_character_posts p
+        JOIN ai_characters author ON author.id=p.character_id AND author.active=1
+        JOIN ai_characters actor ON actor.id=? AND actor.active=1 AND actor.id!=author.id
+        WHERE p.id=? AND (SELECT count(*) FROM ai_character_replies WHERE post_id=p.id)<100`,
+      replyId, body, now(), characterId, params.id);
+      if (!changed(result)) throw conflict('Choose another active character and a visible post with space for replies.');
+      return json({ id: replyId }, 201);
+    })],
+    ['DELETE', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
+      const post = await one(env, 'SELECT media_key, media_keys FROM ai_character_posts WHERE id=?', params.id);
+      await run(env, 'DELETE FROM ai_character_posts WHERE id=?', params.id);
+      if (post) await Promise.all(keysForPost(post).map((key) => cleanupPhoto(env, key)));
+      return json({ ok: true });
+    })],
+    ['DELETE', /^\/api\/admin\/ai-character-replies\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
+      await run(env, 'DELETE FROM ai_character_replies WHERE id=?', params.id);
+      return json({ ok: true });
+    })],
+  ];
+}

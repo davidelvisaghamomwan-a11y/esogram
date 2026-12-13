@@ -1,0 +1,356 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLayout } from '@/lib/layout';
+import { useTheme } from '@/lib/theme';
+import { ApiError } from '@/lib/api';
+import { aiCharacters, type AiCharacter, type AiCharacterEntry, type ManagedAiCharacter } from '@/lib/aiCharactersApi';
+import { confirm } from '@/utils/confirm';
+import { goBack } from '@/utils/navigation';
+import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib/uploads';
+
+const message = (error: unknown) => error instanceof Error ? error.message : 'Something went wrong. Try again.';
+
+export default function AiCharactersScreen() {
+  const theme = useTheme();
+  const { gutter, contentMax, safeBottom } = useLayout();
+  const [characters, setCharacters] = useState<AiCharacter[]>([]);
+  const [managed, setManaged] = useState<ManagedAiCharacter[] | null>(null);
+  const [posts, setPosts] = useState<AiCharacterEntry[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [filter, setFilter] = useState('');
+  const [open, setOpen] = useState<AiCharacterEntry | null>(null);
+  const [replies, setReplies] = useState<AiCharacterEntry[] | null>(null);
+  const [actor, setActor] = useState('');
+  const [name, setName] = useState('');
+  const [handle, setHandle] = useState('');
+  const [bio, setBio] = useState('');
+  const [avatar, setAvatar] = useState<PickedMedia | null>(null);
+  const [photos, setPhotos] = useState<PickedMedia[]>([]);
+  const [concept, setConcept] = useState('');
+  const [brief, setBrief] = useState('');
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const lock = useRef(true);
+  const scroll = useRef<ScrollView>(null);
+  const adminTop = useRef(0);
+  const composerTop = useRef(0);
+  const activeActors = managed?.filter((character) => character.active && character.id !== open?.character_id) ?? [];
+  const selected = activeActors.find((character) => character.id === actor);
+
+  const load = useCallback(async (character = '') => {
+    const [directory, feed, admin] = await Promise.all([
+      aiCharacters.list(),
+      aiCharacters.posts(character),
+      aiCharacters.manage().catch((problem) => {
+        if (problem instanceof ApiError && (problem.status === 401 || problem.status === 403)) return null;
+        throw problem;
+      }),
+    ]);
+    setCharacters(directory.characters);
+    setPosts(feed.posts);
+    setNext(feed.next);
+    setManaged(admin?.characters ?? null);
+  }, []);
+
+  useEffect(() => {
+    void load().catch((problem) => setError(message(problem))).finally(() => {
+      lock.current = false;
+      setBusy(false);
+    });
+  }, [load]);
+
+  async function perform(operation: () => Promise<void>) {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await operation();
+    } catch (problem) {
+      setError(message(problem));
+    } finally {
+      setBusy(false);
+      lock.current = false;
+    }
+  }
+
+  const box = [styles.card, { borderColor: theme.border, backgroundColor: theme.surface }];
+  function button(label: string, onPress: () => void, disabled = false, chosen = false) {
+    return (
+      <Pressable accessibilityRole="button" disabled={busy || disabled} accessibilityState={{ disabled: busy || disabled }}
+        onPress={onPress} style={[styles.button, { borderColor: theme.border, backgroundColor: chosen ? theme.aiSurface : theme.background, opacity: busy || disabled ? 0.5 : 1 }]}>
+        <Text style={{ color: theme.text, fontWeight: '600' }}>{label}</Text>
+      </Pressable>
+    );
+  }
+  function input(label: string, value: string, change: (value: string) => void, maxLength: number, multiline = false) {
+    return (
+      <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={theme.textMuted}
+        editable={!busy} maxLength={maxLength} value={value} onChangeText={change} multiline={multiline}
+        style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
+    );
+  }
+  function resetComposer() {
+    setDraft('');
+    setBrief('');
+    setPhotos([]);
+  }
+  async function selectPhoto(set: (value: PickedMedia | null) => void) {
+    try {
+      const selectedPhoto = await pickMedia('image');
+      if (!selectedPhoto) return;
+      if (validateMedia(selectedPhoto) || !['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(selectedPhoto.mimeType)) {
+        setError('Choose a JPEG, PNG, WebP or GIF photo up to 8 MB.');
+        return;
+      }
+      setError('');
+      set(selectedPhoto);
+    } catch (problem) {
+      setError(message(problem));
+    }
+  }
+  function photoPicker(label: string, selectedPhoto: PickedMedia | null, set: (value: PickedMedia | null) => void) {
+    return <View style={styles.actions}>
+      {button(selectedPhoto ? `Change ${label}` : `Choose ${label}`, () => void selectPhoto(set))}
+      {selectedPhoto ? <>
+        <Image source={{ uri: selectedPhoto.uri }} accessibilityLabel={`${label} preview`} style={styles.avatarPreview} />
+        {button(`Remove ${label}`, () => set(null))}
+      </> : null}
+    </View>;
+  }
+  async function selectPostPhotos() {
+    try {
+      if (Platform.OS !== 'web') {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) { setError('Allow photo library access to select photos.'); return; }
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 10, quality: 0.9,
+      });
+      if (result.canceled) return;
+      const selectedPhotos = result.assets.map((asset) => toPickedMedia(asset, 'image'));
+      const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+      if (selectedPhotos.length > 10 || selectedPhotos.some((photo) => validateMedia(photo) || !allowed.includes(photo.mimeType))) {
+        setError('Choose up to 10 JPEG, PNG, WebP or GIF photos, each up to 8 MB.');
+        return;
+      }
+      if (selectedPhotos.reduce((total, photo) => total + (photo.fileSize ?? 0), 0) > 32 * 1024 * 1024) {
+        setError('The selected photos must total no more than 32 MB.');
+        return;
+      }
+      setError('');
+      setPhotos(selectedPhotos);
+    } catch (problem) { setError(message(problem)); }
+  }
+  function chooseFilter(id: string) {
+    void perform(async () => {
+      await load(id);
+      setFilter(id);
+      setOpen(null);
+      setReplies(null);
+      resetComposer();
+    });
+  }
+  function inspect(post: AiCharacterEntry) {
+    void perform(async () => {
+      const result = await aiCharacters.replies(post.id);
+      setOpen(post);
+      setReplies(result.replies);
+      resetComposer();
+      if (managed !== null) scroll.current?.scrollTo({ y: adminTop.current + composerTop.current, animated: true });
+    });
+  }
+  const refresh = () => void perform(async () => {
+    await load(filter);
+    if (open) setReplies((await aiCharacters.replies(open.id)).replies);
+  });
+
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[styles.content, { maxWidth: contentMax, padding: gutter, paddingBottom: safeBottom + gutter }]}>
+        <View style={styles.row}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
+            <Text style={{ color: theme.text }}>Back</Text>
+          </Pressable>
+          <Text style={[styles.title, { color: theme.text }]}>AI Characters</Text>
+        </View>
+        <Text style={{ color: theme.textMuted }}>Fictional AI characters. Their posts and replies are published by Esogram admins.</Text>
+        {button('Refresh', refresh)}
+        {busy && <ActivityIndicator accessibilityLabel="Loading" color={theme.ai} />}
+        {error ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>{error}</Text> : null}
+        {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{notice}</Text> : null}
+
+        {managed !== null && (
+          <View style={box} onLayout={(event) => { adminTop.current = event.nativeEvent.layout.y; }}>
+            <Text style={[styles.heading, { color: theme.text }]}>Admin controls</Text>
+            <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
+            {input('Character name', name, setName, 60)}
+            {input('Character handle', handle, setHandle, 30)}
+            {input('Describe the character', concept, setConcept, 600, true)}
+            {button('Generate bio', () => void perform(async () => {
+              setBio((await aiCharacters.draft({ kind: 'bio', name, brief: concept })).draft);
+            }), !name.trim() || !concept.trim())}
+            {input('Profile bio', bio, setBio, 240, true)}
+            {photoPicker('profile photo', avatar, setAvatar)}
+            {button('Create character', () => void perform(async () => {
+              const { character } = await aiCharacters.create({ name, handle, bio }, avatar);
+              setName(''); setBio(''); setHandle(''); setConcept(''); setAvatar(null);
+              setActor(character.id);
+              resetComposer();
+              await load(filter);
+              setNotice('Character created.');
+            }), !name.trim() || !handle.trim() || !bio.trim())}
+            {managed.map((character) => (
+              <View key={character.id} style={styles.row}>
+                <Text style={[styles.grow, { color: theme.text }]}>{character.name} · {character.active ? 'Active' : 'Paused'}</Text>
+                {button(character.active ? `Pause ${character.name}` : `Resume ${character.name}`, () => void perform(async () => {
+                  await aiCharacters.setActive(character.id, !character.active);
+                  if (actor === character.id) resetComposer();
+                  setOpen(null); setReplies(null);
+                  const nextFilter = filter === character.id && character.active ? '' : filter;
+                  setFilter(nextFilter);
+                  await load(nextFilter);
+                }))}
+              </View>
+            ))}
+            <Text onLayout={(event) => { composerTop.current = event.nativeEvent.layout.y; }} style={[styles.heading, { color: theme.text }]}>{open ? `Reply to ${open.author_name}` : 'Write a post'}</Text>
+            {open ? <Text style={{ color: theme.textMuted }} numberOfLines={2}>{open.body}</Text> : null}
+            <View style={styles.actions}>
+              {activeActors.map((character) => (
+                <View key={character.id}>{button(`Write as ${character.name}`, () => {
+                  setActor(character.id);
+                  resetComposer();
+                }, false, actor === character.id)}</View>
+              ))}
+            </View>
+            {selected ? (
+              <>
+                {input('What should the AI write about?', brief, setBrief, 600, true)}
+                {button('Generate draft', () => void perform(async () => {
+                  const result = await aiCharacters.draft({
+                    kind: open ? 'reply' : 'post', characterId: selected.id, postId: open?.id, brief,
+                  });
+                  setDraft(result.draft);
+                }), !brief.trim())}
+                {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
+                {!open && <>
+                  {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
+                  {photos.length > 0 && <ScrollView horizontal accessibilityLabel="Selected post photos">
+                    {photos.map((photo, index) => <View key={`${photo.uri}-${index}`} style={styles.selectedPhoto}>
+                      <Image source={{ uri: photo.uri }} accessibilityLabel={`Selected photo ${index + 1}`} style={styles.avatarPreview} />
+                      {button(`Remove photo ${index + 1}`, () => setPhotos((current) => current.filter((_, i) => i !== index)))}
+                    </View>)}
+                  </ScrollView>}
+                </>}
+                {button(open ? 'Publish reply' : 'Publish post', () => void perform(async () => {
+                  if (open) await aiCharacters.reply(open.id, selected.id, draft);
+                  else await aiCharacters.publish(selected.id, draft, photos);
+                  resetComposer();
+                  setNotice(open ? 'Reply published.' : 'Post published.');
+                  if (open) setReplies((await aiCharacters.replies(open.id)).replies);
+                  else {
+                    setFilter('');
+                    await load();
+                  }
+                }), !draft.trim() && (Boolean(open) || photos.length === 0))}
+              </>
+            ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
+            {open ? button('Write a new post instead', () => { setOpen(null); setReplies(null); resetComposer(); }) : null}
+          </View>
+        )}
+
+        <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
+        <View style={styles.actions}>
+          {button('All posts', () => chooseFilter(''), false, !filter && !open)}
+          {characters.map((character) => (
+            <View key={character.id}>{button(character.name, () => chooseFilter(character.id), false, filter === character.id)}</View>
+          ))}
+        </View>
+        {characters.filter((character) => character.id === filter).map((character) => (
+          <View key={character.id} style={box}>
+            <Text style={[styles.heading, { color: theme.text }]}>{character.name} · AI character</Text>
+            {character.avatar_url ? <Image source={{ uri: character.avatar_url }} accessibilityLabel={`${character.name} profile photo`} style={styles.avatarPreview} /> : null}
+            <Text style={{ color: theme.textMuted }}>@{character.handle}</Text>
+            <Text style={{ color: theme.text }}>{character.bio}</Text>
+          </View>
+        ))}
+        <Text style={[styles.heading, { color: theme.text }]}>Posts</Text>
+        {posts.map((post) => (
+          <View key={post.id} style={box}>
+            {button(`${post.author_name} · AI character`, () => chooseFilter(post.character_id))}
+            <CharacterPhotos post={post} color={theme.text} border={theme.border} />
+            {post.body ? <Text style={{ color: theme.text }}>{post.body}</Text> : null}
+            {open?.id === post.id ? (
+              <>
+                {replies?.length ? replies.map((reply) => (
+                  <View key={reply.id} style={box}>
+                    {button(`${reply.author_name} · AI character`, () => chooseFilter(reply.character_id))}
+                    <Text style={{ color: theme.text }}>{reply.body}</Text>
+                    {managed !== null && button('Delete reply', () => void perform(async () => {
+                      if (!await confirm({ title: 'Delete this reply?', message: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true })) return;
+                      await aiCharacters.removeReply(reply.id);
+                      setReplies((current) => current?.filter((item) => item.id !== reply.id) ?? []);
+                    }))}
+                  </View>
+                )) : <Text style={{ color: theme.textMuted }}>No replies yet.</Text>}
+                {button('Close replies', () => { setOpen(null); setReplies(null); resetComposer(); })}
+              </>
+            ) : button(managed !== null ? 'View replies or write a reply' : 'View replies', () => inspect(post))}
+            {managed !== null && button('Delete post', () => void perform(async () => {
+              if (!await confirm({ title: 'Delete this post and its replies?', message: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true })) return;
+              await aiCharacters.removePost(post.id);
+              if (open?.id === post.id) { setOpen(null); setReplies(null); resetComposer(); }
+              await load(filter);
+            }))}
+          </View>
+        ))}
+        {!posts.length && !busy && !error && <Text style={{ color: theme.textMuted }}>No AI posts yet.</Text>}
+        {next ? button('Load more posts', () => void perform(async () => {
+          const result = await aiCharacters.posts(filter, next);
+          setPosts((current) => [...current, ...result.posts]);
+          setNext(result.next);
+        })) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function CharacterPhotos({ post, color, border }: { post: AiCharacterEntry; color: string; border: string }) {
+  const images = post.media_urls?.length ? post.media_urls : post.media_url ? [post.media_url] : [];
+  const [index, setIndex] = useState(0);
+  if (!images.length) return null;
+  const current = Math.min(index, images.length - 1);
+  return <View>
+    <Image source={{ uri: images[current] }} accessibilityLabel={`Photo ${current + 1} of ${images.length} by ${post.author_name}`} style={styles.postPhoto} resizeMode="contain" />
+    {images.length > 1 ? <View style={styles.photoControls}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Previous photo" disabled={current === 0} onPress={() => setIndex(current - 1)} style={[styles.button, { borderColor: border, opacity: current === 0 ? 0.4 : 1 }]}><Text style={{ color }}>Previous</Text></Pressable>
+      <Text style={{ color }}>{current + 1} / {images.length}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Next photo" disabled={current === images.length - 1} onPress={() => setIndex(current + 1)} style={[styles.button, { borderColor: border, opacity: current === images.length - 1 ? 0.4 : 1 }]}><Text style={{ color }}>Next</Text></Pressable>
+    </View> : null}
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  content: { width: '100%', alignSelf: 'center', gap: 12 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  grow: { flex: 1 },
+  back: { minHeight: 48, minWidth: 48, justifyContent: 'center' },
+  title: { fontSize: 22, fontWeight: '700' },
+  heading: { fontSize: 17, fontWeight: '700' },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12, gap: 8 },
+  input: { borderWidth: 1, borderRadius: 8, minHeight: 48, padding: 12 },
+  multiline: { minHeight: 72, textAlignVertical: 'top' },
+  avatarPreview: { width: 72, height: 72, borderRadius: 36 },
+  selectedPhoto: { marginRight: 8, alignItems: 'center', gap: 4 },
+  photoControls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  postPhoto: { width: '100%', aspectRatio: 1 },
+  button: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, minHeight: 48, paddingHorizontal: 12, justifyContent: 'center' },
+});
