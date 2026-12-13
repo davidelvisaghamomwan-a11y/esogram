@@ -59,6 +59,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
@@ -96,6 +99,15 @@ jobs:
 
       - name: Lint
         run: npm run lint
+
+      - name: Test media pipeline
+        run: npm run test:media
+
+      - name: Validate Cloudflare Worker JavaScript
+        run: |
+          node --check worker/src/index.js
+          node --check worker/src/stripe.js
+          node --check worker/src/ai-moderation.js
 
       - name: Generate native Android project
         run: npx expo prebuild --platform android --no-install
