@@ -69,54 +69,9 @@ export type Note = {
   audience: 'followers' | 'close';
 };
 
-/**
- * Demo friend notes. Times are relative, so a cold start never shows a note
- * that looks months old. The avatar is filled from profileStore in the row, so
- * a real account photo always replaces this fallback.
- */
+/** No bundled friend notes; notes are loaded from the signed-in account and Worker feed. */
 export function seedNotes(): Note[] {
-  const now = Date.now();
-  const make = (
-    username: string,
-    text: string,
-    music: NoteMusic | null = null,
-    liked = false,
-    videoUrl: string | null = null,
-    videoPoster: string | null = null,
-    audience: 'followers' | 'close' = 'followers'
-  ): Note => ({
-    id: `note-${username}`,
-    username,
-    avatarUrl: `https://i.pravatar.cc/120?u=${encodeURIComponent(username)}`,
-    text,
-    music,
-    videoUrl,
-    videoPoster,
-    createdAt: new Date(now - 1000 * 60 * 35).toISOString(),
-    expiresAt: new Date(now + 1000 * 60 * 60 * 23).toISOString(),
-    isOwn: false,
-    hasReplied: false,
-    liked,
-    audience,
-  });
-  return [
-    make('maya.films', 'Golden hour in Lisbon'),
-    make('theo_wanders', 'One more trail before dark', {
-      title: 'Coast Road',
-      artist: 'The Wanders',
-      audioId: 'audio-coast-road',
-    }),
-    make('nora_shoots', 'New roll, who dis', null, true),
-    make('lina_bakes', 'A small note for my close friends', null, false, null, null, 'close'),
-    make(
-      'kaito',
-      'Tokyo, 2 a.m.',
-      null,
-      false,
-      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-      'https://picsum.photos/seed/note-video/180/120'
-    ),
-  ];
+  return [];
 }
 
 export type SubscriptionPlan = 'monthly' | 'yearly';
