@@ -3407,10 +3407,11 @@ async function upload(request, env) {
   const max = isAudio ? 25 * 1024 * 1024 : isVideo ? 60 * 1024 * 1024 : 8 * 1024 * 1024;
   if (bytes.byteLength > max) throw new HttpError(413, 'too_large', 'File is too big');
 
-  const ext = (type.split('/')[1] ?? 'bin')
+  const subtype = (type.split('/')[1] ?? 'bin')
     .replace('jpeg', 'jpg').replace('quicktime', 'mov')
     .replace('mpeg', 'mp3').replace('3gpp', '3gp');
   // audio/mp4 is an M4A container; video/mp4 must remain .mp4.
+  const ext = isAudio && subtype === 'mp4' ? 'm4a' : subtype;
   const key = `${kind}/${user.id}/${crypto.randomUUID()}.${ext}`;
   await env.FILES.put(key, bytes, { httpMetadata: { contentType: type } });
   return json({ key, url: `${originOf(request)}/media/${key}`, size: bytes.byteLength }, 201);
@@ -8239,6 +8240,15 @@ async function startCall(request, env) {
   const peer = await one(env, 'SELECT tm.user_id, u.username, u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id WHERE tm.thread_id = ? AND tm.user_id != ? LIMIT 1', threadId, user.id);
   if (!peer) throw new HttpError(400, 'missing_recipient', 'No other call participant was found');
   const id = String(body.id ?? '').trim() || crypto.randomUUID();
+  // Never let a client-supplied call ID overwrite another call's participants
+  // or revive an unrelated invitation after a collision.
+  const existing = await one(env, 'SELECT * FROM calls WHERE id = ?', id);
+  if (existing) {
+    if (existing.user_id !== user.id || existing.thread_id !== threadId || existing.recipient_id !== peer.user_id) {
+      throw new HttpError(409, 'call_id_conflict', 'This call identifier is already in use');
+    }
+    return json(callPayload(existing));
+  }
   const type = ['audio', 'video', 'group'].includes(body.type) ? body.type : 'audio';
   const status = ['calling', 'ringing', 'connected'].includes(body.status) ? body.status : 'calling';
   const direction = body.direction === 'incoming' ? 'incoming' : 'outgoing';
