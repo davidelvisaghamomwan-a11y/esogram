@@ -53,6 +53,8 @@ export function ProfileGrid({
   loading = false,
   onPressPost,
   onPressReel,
+  tagged = false,
+  emptyDescription,
 }: {
   items: GridItem[];
   emptyText: string;
@@ -62,6 +64,9 @@ export function ProfileGrid({
   loading?: boolean;
   onPressPost: (postId: string) => void;
   onPressReel?: (reelId: string) => void;
+  /** Tagged thumbnails are square and always carry the person-tag marker. */
+  tagged?: boolean;
+  emptyDescription?: string;
 }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
@@ -70,13 +75,14 @@ export function ProfileGrid({
   // Two 1px gutters between three columns; the same on every device.
   const gridWidth = Math.min(width, MAX_WIDTH);
   // 3 columns on a phone, 4 on a tablet or an open fold.
-  const tileWidth = Math.floor((gridWidth - (columns + 1)) / columns);
+  const tileWidth = Math.floor((gridWidth - 4) / columns);
 
   if (items.length === 0) {
     return (
       <View style={[styles.empty, { maxWidth: MAX_WIDTH, alignSelf: 'center' }]}>
-        <Ionicons name={emptyIcon} size={38} color={theme.textMuted} />
-        <Text style={[styles.emptyText, { color: theme.textMuted }]}>{emptyText}</Text>
+        <Ionicons name={tagged ? 'pricetag-outline' : emptyIcon} size={tagged ? 58 : 38} color={theme.textMuted} />
+        <Text style={[styles.emptyText, { color: theme.text, fontWeight: tagged ? '700' : '500' }]}>{emptyText}</Text>
+        {emptyDescription ? <Text style={[styles.emptyDescription, { color: theme.textMuted }]}>{emptyDescription}</Text> : null}
       </View>
     );
   }
@@ -105,11 +111,15 @@ export function ProfileGrid({
       renderItem={({ item }) => (
         <Pressable
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: 4 / 5, padding: 1 }}
+          style={{ width: tileWidth, aspectRatio: tagged ? 1 : 4 / 5, padding: 1 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
           <Image source={{ uri: item.image }} style={[styles.tile, { backgroundColor: theme.skeleton }]} />
-          {item.type === 'reel' ? (
+          {tagged ? (
+            <View style={styles.taggedBadge}>
+              <Ionicons name="person-outline" size={17} color="#171717" />
+            </View>
+          ) : item.type === 'reel' ? (
             <View style={styles.badge}>
               <Ionicons name="play" size={13} color="#FFFFFF" />
               {typeof item.views === 'number' ? (
@@ -117,7 +127,7 @@ export function ProfileGrid({
               ) : null}
             </View>
           ) : null}
-          {item.carousel ? (
+          {!tagged && item.carousel ? (
             <View style={styles.carouselBadge}>
               <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
             </View>
@@ -146,4 +156,6 @@ const styles = StyleSheet.create({
   empty: { paddingVertical: 44, alignItems: 'center', gap: 8, width: '100%' },
   footer: { paddingVertical: 16, alignItems: 'center', width: '100%' },
   emptyText: { fontSize: 14, textAlign: 'center' },
+  emptyDescription: { fontSize: 13, textAlign: 'center', lineHeight: 19, maxWidth: 260 },
+  taggedBadge: { position: 'absolute', right: 7, top: 7, width: 27, height: 27, borderRadius: 9, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', elevation: 2 },
 });
