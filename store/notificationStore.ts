@@ -405,6 +405,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     }));
     syncBadge(get());
     persist(get());
+    for (const request of requests) acceptFollowRequestRemote(request.username).catch(() => {});
   },
 
   rejectAllRequests: () => {

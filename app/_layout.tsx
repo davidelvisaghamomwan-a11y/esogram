@@ -47,6 +47,7 @@ import {
 import { VerifiedInfoSheet } from "@/components/verified/VerifiedInfoSheet";
 import { useAdStore } from "@/store/adStore";
 import { InterstitialHost } from "@/components/ads/InterstitialHost";
+import { DailyCheckInPrompt } from "@/components/earn/DailyCheckInPrompt";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 
@@ -777,6 +778,8 @@ export default function RootLayout() {
             </AppErrorBoundary>
             {/* One host for every interstitial, so no screen draws its own. */}
             <InterstitialHost />
+            {/* The daily check-in asks once a day, from one place. */}
+            <DailyCheckInPrompt />
           </LanguageProvider>
         </SafeAreaProvider>
       </ThemeProvider>

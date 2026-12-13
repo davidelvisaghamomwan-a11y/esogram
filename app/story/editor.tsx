@@ -38,6 +38,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
 import { StoryMedia } from '@/components/story/StoryMedia';
+import { DraggableLocationSticker } from '@/components/story/DraggableLocationSticker';
+import { useTheme } from '@/lib/theme';
 import { StoryText } from '@/components/story/StoryText';
 import { StoryTextComposer, type TextDraft } from '@/components/story/StoryTextComposer';
 import { StoryTagPicker } from '@/components/story/StoryTagPicker';
@@ -129,6 +131,7 @@ export default function StoryEditorScreen() {
     musicArtist?: string;
   }>();
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
   const window = useWindowDimensions();
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   // Android resizes the window for the keyboard. Keep the photo at its full
@@ -213,6 +216,31 @@ export default function StoryEditorScreen() {
     const mentions = useStoryMentionDraft.getState().take();
     if (mentions) setStickers((items) => [...items.filter((item) => item.type !== 'mention'), ...mentions]);
   }, []));
+  const locationSession = useRef(newId('story-location')).current;
+  const storySelection = useLocationStore((state) => state.storySelection);
+  const replaceLocation = useRef(false);
+  const [locationSelected, setLocationSelected] = useState(false);
+  const [locationOptionsOpen, setLocationOptionsOpen] = useState(false);
+  const [locationNotice, setLocationNotice] = useState(false);
+  useEffect(() => {
+    if (!locationNotice) return;
+    const timer = setTimeout(() => setLocationNotice(false), 3000);
+    return () => clearTimeout(timer);
+  }, [locationNotice]);
+  useEffect(() => {
+    if (!storySelection || storySelection.sessionId !== locationSession) return;
+    const { place, style } = storySelection;
+    const replacing = replaceLocation.current;
+    setStickers((list) => {
+      const previous = list.find((item) => item.type === 'location');
+      if (previous && !replacing) return list;
+      const sticker: StorySticker = { id: previous?.id ?? newId('location'), type: 'location', locationId: place.id, name: place.name, address: place.address, ...(place.lat !== 0 || place.lng !== 0 ? { latitude: place.lat, longitude: place.lng } : {}), x: previous?.x ?? 0.5, y: previous?.y ?? 0.5, scale: previous?.type === 'location' ? previous.scale ?? 1 : 1, style };
+      return [...list.filter((item) => item.type !== 'location'), sticker];
+    });
+    replaceLocation.current = false;
+    useLocationStore.getState().setStorySelection(null);
+    setLocationSelected(false);
+  }, [locationSession, storySelection]);
   const [drawings, setDrawings] = useState<StoryDrawing[]>([]);
   const [currentStroke, setCurrentStroke] = useState<{ x: number; y: number }[]>([]);
   const [brush, setBrush] = useState(BRUSHES[0]);
@@ -341,7 +369,20 @@ export default function StoryEditorScreen() {
     go('/story/tag-people');
   };
 
+  const openLocationPicker = (replace = false) => {
+    if (!replace && stickers.some((item) => item.type === 'location')) { setTool(null); setLocationNotice(true); return; }
+    replaceLocation.current = replace;
+    setLocationOptionsOpen(false);
+    setTool(null);
+    go(`/story/add-location?session=${encodeURIComponent(locationSession)}`);
+  };
+  const changeLocationStyle = () => {
+    const variants = ['classic', 'gradient', 'outline', 'minimal'] as const;
+    setStickers((list) => list.map((item) => item.type === 'location' ? { ...item, style: variants[(variants.indexOf(item.style ?? 'classic') + 1) % variants.length] } : item));
+  };
+
   const openSticker = (type: ConfigType) => {
+    if (type === 'location') { openLocationPicker(); return; }
     // A GIF is not an emoji tile: the picker brings a real GIPHY loop.
     if (type === 'gif') {
       setGifSheet(true);
@@ -739,6 +780,10 @@ export default function StoryEditorScreen() {
               setSelectedGifId(null);
             }}
           />
+        ) : sticker.type === 'location' ? (
+          <DraggableLocationSticker key={sticker.id} sticker={sticker} width={width} height={height}
+            onChange={(patch) => setStickers((list) => list.map((item) => item.id === sticker.id ? { ...item, ...patch } : item))}
+            onTap={() => { if (locationSelected) setLocationOptionsOpen(true); else { changeLocationStyle(); setLocationSelected(true); } }} />
         ) : (
           <DraggableSticker
             key={sticker.id}
@@ -751,6 +796,19 @@ export default function StoryEditorScreen() {
           />
         )
       )}
+
+      {locationNotice ? <View pointerEvents="none" accessibilityRole="alert" style={{ position: 'absolute', zIndex: 50, top: insets.top + 72, alignSelf: 'center', backgroundColor: theme.overlaySurface, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 }}><Text style={{ color: theme.overlayText }}>You can add only 1 location per Story</Text></View> : null}
+      <Modal visible={locationOptionsOpen} transparent animationType="slide" onRequestClose={() => setLocationOptionsOpen(false)}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: theme.scrim }}>
+          <Pressable style={{ flex: 1 }} onPress={() => setLocationOptionsOpen(false)} accessibilityLabel="Close location options" />
+          <View style={{ backgroundColor: theme.elevated, padding: 20, paddingBottom: insets.bottom + 20, borderTopLeftRadius: 20, borderTopRightRadius: 20 }}>
+            <Text style={{ color: theme.text, fontSize: 18, fontWeight: '700', marginBottom: 12 }}>Location sticker</Text>
+            <Pressable onPress={() => { changeLocationStyle(); setLocationOptionsOpen(false); }} style={{ paddingVertical: 14 }}><Text style={{ color: theme.text, fontSize: 16 }}>Change style</Text></Pressable>
+            <Pressable onPress={() => openLocationPicker(true)} style={{ paddingVertical: 14 }}><Text style={{ color: theme.text, fontSize: 16 }}>Change location</Text></Pressable>
+            <Pressable onPress={() => { setStickers((list) => list.filter((item) => item.type !== 'location')); setLocationOptionsOpen(false); setLocationSelected(false); }} style={{ paddingVertical: 14 }}><Text style={{ color: theme.danger, fontSize: 16 }}>Remove sticker</Text></Pressable>
+          </View>
+        </View>
+      </Modal>
 
       {/* GIPHY picker: a 70% sheet, so the story stays behind it. */}
       <GiphyPickerSheet

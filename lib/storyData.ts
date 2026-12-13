@@ -51,6 +51,8 @@ type StickerBase = {
   y: number;
 };
 
+export type LocationStickerStyle = 'classic' | 'gradient' | 'outline' | 'minimal';
+
 export type StorySticker =
   | (StickerBase & {
       type: 'poll';
@@ -66,7 +68,7 @@ export type StorySticker =
   | (StickerBase & { type: 'question'; question: string })
   | (StickerBase & { type: 'slider'; emoji: string; value: number })
   | (StickerBase & { type: 'mention'; username: string; userId?: string; userPhotoUrl?: string; scale?: number; style?: StoryMentionStyle })
-  | (StickerBase & { type: 'location'; locationId: string; name: string })
+  | (StickerBase & { type: 'location'; locationId: string; name: string; address?: string; latitude?: number; longitude?: number; scale?: number; style?: LocationStickerStyle })
   | (StickerBase & { type: 'hashtag'; tag: string })
   | (StickerBase & { type: 'link'; url: string; label: string })
   | (StickerBase & { type: 'music'; audioId: string; title: string; artist: string })

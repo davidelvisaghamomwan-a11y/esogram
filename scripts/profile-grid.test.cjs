@@ -1,0 +1,16 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const ts = require('typescript');
+const source = fs.readFileSync('lib/profileGrid.ts', 'utf8');
+const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const mod = { exports: {} };
+new Function('module', 'exports', js)(mod, mod.exports);
+const thumbnail = mod.exports.profileGridThumbnail;
+assert.equal(thumbnail({ media: [{ type: 'video', url: 'video.mp4', thumbnail: 'poster.jpg' }] }), 'poster.jpg');
+assert.equal(thumbnail({ media: [{ type: 'video', url: 'video.mp4' }] }), '');
+assert.equal(thumbnail({ media: [{ type: 'image', url: 'image.jpg', thumbnail: 'small.jpg' }] }), 'small.jpg');
+assert.equal(thumbnail({ media: [{ type: 'image', url: 'image.jpg' }] }), 'image.jpg');
+const asset = { uri: 'https://example.test/media/private', headers: { Authorization: 'synthetic' } };
+assert.equal(thumbnail({ media: [{ type: 'image', url: asset }] }), asset);
+assert.equal(thumbnail({ media: [] }), '');
+console.log('Profile grid thumbnail checks passed');

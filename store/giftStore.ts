@@ -44,6 +44,12 @@ const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toStrin
 type GiftState = {
   gifts: Gift[];
   balance: number;
+  /**
+   * Coins added on this device that the Worker does not hold yet (a watched ad,
+   * a daily check-in). A wallet sync adds them on top of the server balance,
+   * so a later sync never takes them away.
+   */
+  pendingCoins: number;
   earned: number;
   spent: number;
   settings: GiftSettings;
@@ -55,6 +61,10 @@ type GiftState = {
 
   /** GET /api/gifts/balance + GET /api/gifts/history */
   syncFromServer: () => Promise<void>;
+  /** Adds coins earned on this device and keeps them across a wallet sync. */
+  creditCoins: (coins: number) => void;
+  /** The Worker now holds these coins, so they stop counting as pending. */
+  settlePending: (coins: number) => void;
   /** POST /threads/:id/gift or /live/:id/gift or /post/:id/gift */
   sendGift: (input: {
     item: GiftItem;
@@ -85,6 +95,7 @@ export const useGiftStore = create<GiftState>((set, get) => ({
   // Gifts and coins start at zero: only a real send or purchase changes them.
   gifts: [] as Gift[],
   balance: 0,
+  pendingCoins: 0,
   earned: 0,
   spent: 0,
   settings: DEFAULT_SETTINGS,
@@ -118,7 +129,9 @@ export const useGiftStore = create<GiftState>((set, get) => ({
         gifts: history
           ? [...remote, ...state.gifts.filter((gift) => !known.has(gift.id))]
           : state.gifts,
-        balance: wallet ? wallet.balance : state.balance,
+        // The server balance plus the coins earned on this device: a sync
+        // cannot wipe a watched ad or a daily check-in.
+        balance: wallet ? wallet.balance + state.pendingCoins : state.balance,
         earned: wallet ? wallet.earned : state.earned,
         spent: wallet ? wallet.spent : state.spent,
       };
@@ -179,7 +192,7 @@ export const useGiftStore = create<GiftState>((set, get) => ({
       message: message.trim() || undefined,
     }).then((result) => {
       if (result) {
-        set({ balance: result.balance });
+        set((state) => ({ balance: result.balance + state.pendingCoins }));
         return;
       }
       set((state) => ({
@@ -232,20 +245,41 @@ export const useGiftStore = create<GiftState>((set, get) => ({
       return { gifts, balance: state.balance + refund };
     }),
 
+  creditCoins: (coins) =>
+    set((state) => ({
+      balance: state.balance + Math.max(0, coins),
+      pendingCoins: state.pendingCoins + Math.max(0, coins),
+    })),
+
+  settlePending: (coins) =>
+    set((state) => ({ pendingCoins: Math.max(0, state.pendingCoins - Math.max(0, coins)) })),
+
   setSetting: (key, value) => set((state) => ({ settings: { ...state.settings, [key]: value } })),
 
   reset: () =>
-    set({ gifts: [], balance: 0, earned: 0, spent: 0, settings: DEFAULT_SETTINGS, giftAllowance: {} }),
+    set({
+      gifts: [],
+      balance: 0,
+      pendingCoins: 0,
+      earned: 0,
+      spent: 0,
+      settings: DEFAULT_SETTINGS,
+      giftAllowance: {},
+    }),
 }));
 
 /* AsyncStorage persistence                                                   */
 
-type Persisted = Pick<GiftState, 'gifts' | 'balance' | 'earned' | 'spent' | 'settings'>;
+type Persisted = Pick<
+  GiftState,
+  'gifts' | 'balance' | 'pendingCoins' | 'earned' | 'spent' | 'settings'
+>;
 
 function persistedFields(state: GiftState): Persisted {
   return {
     gifts: state.gifts,
     balance: state.balance,
+    pendingCoins: state.pendingCoins,
     earned: state.earned,
     spent: state.spent,
     settings: state.settings,
@@ -260,6 +294,7 @@ export async function hydrateGiftStore(): Promise<void> {
       useGiftStore.setState({
         gifts: saved.gifts ?? [],
         balance: saved.balance ?? 0,
+        pendingCoins: saved.pendingCoins ?? 0,
         earned: saved.earned ?? 0,
         spent: saved.spent ?? 0,
         settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },

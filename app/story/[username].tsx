@@ -15,9 +15,11 @@
  * animation, so a video and a photo share the same bar.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { useTheme } from '@/lib/theme';
+import { storyLocationPath } from '@/lib/storyLocation';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   Animated,
@@ -81,6 +83,7 @@ export default function StoryViewerScreen() {
   }>();
   const raw = storyViewerParam(params);
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
   const keyboardHeight = useKeyboardHeight();
   const blockedEntries = useBlockedStore((state) => state.entries);
   const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
@@ -179,6 +182,7 @@ export default function StoryViewerScreen() {
   const [resharing, setResharing] = useState(false);
 
   const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
+  const locationSticker = story?.stickers.find((item) => item.type === 'location');
   const canViewStory = Boolean(story) && (isMine || (
     !blocked.includes(owner) &&
     !blockedEntries.some((entry) => entry.username === owner) &&
@@ -686,6 +690,8 @@ export default function StoryViewerScreen() {
           </Text>
         </Pressable>
       ) : null}
+
+      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + (story.music ? 112 : 74), backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
 
       {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
       {/* Android draws edge to edge: the window does not shrink for the

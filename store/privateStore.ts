@@ -29,9 +29,7 @@ import {
   type PrivateRequest,
 } from '@/lib/mockPrivate';
 import {
-  acceptFollowRequest,
   cancelFollowRequest,
-  declineFollowRequest,
   patchPrivate,
   requestFollow,
 } from '@/lib/privateApi';
@@ -62,6 +60,8 @@ type PrivateState = {
   togglePrivate: (next: boolean) => Promise<{ autoAccepted: number }>;
   /** POST /follow/:username/request, or a direct follow for a public account. */
   sendFollowRequest: (username: string) => Promise<void>;
+  /** Record a pending request returned by the server. */
+  recordRequested: (username: string) => void;
   /** Record a request already accepted by the server. */
   markRequested: (username: string) => void;
   /** DELETE /follow/request/:id/cancel. */
@@ -145,7 +145,9 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
     return { autoAccepted };
   },
 
-  markRequested: (username) => {
+  markRequested: (username) => get().recordRequested(username),
+
+  recordRequested: (username) => {
     if (get().requested.includes(username)) return;
     set({ requested: [...get().requested, username] });
     persist(get());
@@ -164,8 +166,7 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
       return;
     }
 
-    set({ requested: [...get().requested, username] });
-    persist(get());
+    get().recordRequested(username);
     // POST /follow/:username/request
     void requestFollow(username).catch(() => {});
     haptic();
@@ -182,16 +183,14 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
 
   acceptRequest: (id) => {
     haptic(Haptics.ImpactFeedbackStyle.Medium);
-    // POST /follow/request/:id/accept
-    void acceptFollowRequest(id).catch(() => {});
+    // The notification store updates the queue and sends the request.
     useNotificationStore.getState().acceptRequest(id);
     get().refreshRequests();
   },
 
   declineRequest: (id) => {
     haptic();
-    // POST /follow/request/:id/decline (silent for the requester)
-    void declineFollowRequest(id).catch(() => {});
+    // The notification store updates the queue and sends the request.
     useNotificationStore.getState().rejectRequest(id);
     get().refreshRequests();
   },

@@ -15,7 +15,7 @@ import { useLayout } from '@/lib/layout';
 import { COIN_PACKS } from '@/data/mockGifts';
 import { useGiftStore } from '@/store/giftStore';
 import { createCoinCheckout } from '@/lib/giftApi';
-import { goBack } from '@/utils/navigation';
+import { go, goBack } from '@/utils/navigation';
 
 export default function BuyCoinsScreen() {
   const theme = useTheme();
@@ -171,6 +171,15 @@ export default function BuyCoinsScreen() {
         <Text style={[styles.fineprint, { color: theme.textMuted }]}>
           {Platform.OS === 'web' ? 'Checkout opens in Stripe test mode.' : 'Coin purchases are not available on this device yet.'}
         </Text>
+
+        {/* The free way to get coins: watch an ad. */}
+        <Pressable
+          onPress={() => go('/ads/watch')}
+          style={styles.earnLink}
+          accessibilityRole="button"
+          accessibilityLabel="Earn Free Coins">
+          <Text style={[styles.earnLinkText, { color: theme.textMuted }]}>Earn Free Coins</Text>
+        </Pressable>
       </ScrollView>
     </SafeAreaView>
   );
@@ -261,6 +270,8 @@ const styles = StyleSheet.create({
     marginTop: 16,
     paddingHorizontal: 10,
   },
+  earnLink: { alignItems: 'center', justifyContent: 'center', minHeight: 44, marginTop: 6 },
+  earnLinkText: { fontSize: 13, textDecorationLine: 'underline' },
 
   successRoot: {
     ...StyleSheet.absoluteFillObject,

@@ -56,6 +56,7 @@ export function removePostEverywhere(postId: string): void {
   useProfileStore.setState((state) => ({
     posts: state.posts.filter((post) => post.id !== postId),
     savedPostIds: state.savedPostIds.filter((id) => id !== postId),
+    archivePosts: state.archivePosts.filter((post) => post.id !== postId),
   }));
 }
 

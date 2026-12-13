@@ -5,6 +5,7 @@
  * either hit the Worker (`EXPO_PUBLIC_API_URL`) or return the fixtures in
  * `lib/mocks.ts`. Every endpoint is documented in docs/api-contract.md.
  */
+import { profileGridThumbnail } from '@/lib/profileGrid';
 import type { FeedComment, FeedPost, FeedUser, MediaSource, PostRow } from './feed';
 import { feedPostFromRow } from './feed';
 import { useStaffStore } from '@/store/staffStore';
@@ -725,9 +726,10 @@ export async function fetchProfilePostsPage(
     { posts?: PostRow[]; next_cursor?: string | null; total?: number } | PostRow[]
   >(`/api/users/${encodeURIComponent(username)}/posts?${query}`);
   const rows = Array.isArray(data) ? data : (data.posts ?? []);
+  const posts = rows.map(feedPostFromRow);
   return {
-    tiles: rows.map((row) => ({ id: row.id, image: mediaUrl(row.image_url ?? row.image_key) })),
-    posts: rows.map(feedPostFromRow),
+    tiles: posts.map((post) => ({ id: post.id, image: profileGridThumbnail(post) })),
+    posts,
     cursor: Array.isArray(data) ? null : (data.next_cursor ?? null),
     total: Array.isArray(data) ? null : (data.total ?? null),
   };
@@ -790,6 +792,42 @@ export async function searchAll(query: string): Promise<SearchResults> {
     hashtags: data.hashtags ?? [],
     posts: toTiles(data.posts),
   };
+}
+
+/** Discovery pages use the Worker as the single source of posts and counts. */
+export async function fetchDiscoveryExplore(): Promise<PostRow[]> {
+  if (!isApiConfigured) return [];
+  const data = await apiRequest<{ posts: PostRow[] }>('/api/discover/explore');
+  return Array.isArray(data.posts) ? data.posts : [];
+}
+
+export async function searchDiscovery(query: string): Promise<{
+  users: UserProfile[];
+  hashtags: import('@/types/HashtagSearchResult').HashtagSearchResult[];
+}> {
+  if (!isApiConfigured || !query.trim()) return { users: [], hashtags: [] };
+  const data = await apiRequest<{
+    users?: UserRow[];
+    hashtags?: import('@/types/HashtagSearchResult').HashtagSearchResult[];
+  }>(`/api/discover/search?q=${encodeURIComponent(query.trim())}`);
+  return {
+    users: (data.users ?? []).map(mapProfile),
+    hashtags: Array.isArray(data.hashtags) ? data.hashtags : [],
+  };
+}
+
+export async function fetchDiscoveryHashtag(tag: string, tab: 'top' | 'recent' | 'reels'): Promise<PostRow[]> {
+  if (!isApiConfigured) return [];
+  const data = await apiRequest<{ posts: PostRow[] }>(
+    `/api/discover/hashtags/${encodeURIComponent(tag)}?tab=${tab}`
+  );
+  return Array.isArray(data.posts) ? data.posts : [];
+}
+
+export async function fetchDiscoveryLocation(id: string): Promise<PostRow[]> {
+  if (!isApiConfigured) return [];
+  const data = await apiRequest<{ posts: PostRow[] }>(`/api/discover/locations/${encodeURIComponent(id)}`);
+  return Array.isArray(data.posts) ? data.posts : [];
 }
 
 /** Suggestions shown before the viewer types: people to follow, trending tags. */
@@ -1020,13 +1058,17 @@ export async function fetchComments(postId: string): Promise<FeedComment[]> {
 }
 
 /**
- * Deletes one of the viewer's posts. The Worker keeps the row and sets
- * `deleted_at` (soft delete), so the post leaves the feed and the profile but
- * stays in the account archive.
+ * Permanently deletes a post and its media. The Worker can retain a hidden
+ * row for retry if storage cleanup fails; a successful response confirms removal.
  */
 export async function deletePost(postId: string): Promise<void> {
   if (!isApiConfigured) return;
-  await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' });
+  const result = await apiRequest<{ deleted: boolean; permanent: boolean; media_deleted: boolean; id: string }>(
+    `/api/posts/${encodeURIComponent(postId)}`, { method: 'DELETE' }
+  );
+  if (result?.deleted !== true || result.permanent !== true || result.media_deleted !== true || result.id !== postId) {
+    throw new ApiError('The server did not confirm permanent deletion.', 502, 'delete_unconfirmed');
+  }
 }
 
 /** PATCH /api/posts/:id — the caption of your own post. */

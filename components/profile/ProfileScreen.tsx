@@ -25,11 +25,12 @@ import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
 import { showDeleteError } from '@/utils/deleteError';
 import { useTheme } from '@/lib/theme';
 import { AdBanner } from '@/components/ads/AdBanner';
-import { apiRequest, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
+import { apiRequest, deletePost, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
 import { loadProfileReels } from '@/lib/media/profileReels';
 import { refreshOwnBio } from '@/lib/profileBio';
 import { savePickedAvatar } from '@/lib/profileAvatar';
 import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
+import { profileGridThumbnail } from '@/lib/profileGrid';
 import { fetchPostTags, fetchTaggedPosts } from '@/lib/tagApi';
 import type { Tag } from '@/lib/mockTags';
 import { useTagStore } from '@/store/tagStore';
@@ -56,6 +57,8 @@ import {
   generateProfileLink,
 } from '@/utils/deepLink';
 import { go, goBack, goReplace } from '@/utils/navigation';
+import { confirm } from '@/utils/confirm';
+import { removePostEverywhere } from '@/lib/postRemoval';
 import { ProfileHeader } from '@/components/ProfileHeader';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -341,7 +344,9 @@ export function ProfileScreen() {
             id: post.id,
             type: 'post' as const,
             carousel: post.media.length > 1,
-            image: sourceUri(post.image),
+            video: post.media[0]?.type === 'video',
+            sensitive: post.sensitive,
+            image: profileGridThumbnail(post),
           }))
         );
         // The tag chips: real names at their real points on the first tiles.
@@ -393,6 +398,36 @@ export function ProfileScreen() {
   const [muteSheetOpen, setMuteSheetOpen] = useState(false);
   // A grid photo opens here, on the profile, instead of on the post page.
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const deletingPostIds = useRef(new Set<string>());
+  const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
+
+  const deleteProfilePost = async (post: FeedPost) => {
+    if (!me || post.author.username !== me || deletingPostIds.current.has(post.id)) return;
+    deletingPostIds.current.add(post.id);
+    try {
+      const accepted = await confirm({
+        title: 'Permanently delete post?',
+        message: 'This removes the post and its photos and videos for everyone. You can’t undo this.',
+        confirmLabel: 'Delete',
+        destructive: true,
+      });
+      if (!accepted) return;
+
+      setViewerIndex(null);
+      setPendingDeletions((ids) => [...ids, post.id]);
+      try {
+        await deletePost(post.id);
+        removePostEverywhere(post.id);
+        show('Post permanently deleted');
+      } catch {
+        show('Could not confirm deletion. Try again.');
+      } finally {
+        setPendingDeletions((ids) => ids.filter((id) => id !== post.id));
+      }
+    } finally {
+      deletingPostIds.current.delete(post.id);
+    }
+  };
 
   /** Avatar on your own profile opens the photo picker (PUT /users/me/avatar). */
   const pickAvatar = useCallback(async () => {
@@ -566,26 +601,30 @@ export function ProfileScreen() {
   // made on this device on top until the next page includes it.
   const postTiles: GridItem[] = (() => {
     // An archived or deleted post leaves the grid at once, not on the next load.
+    // Show the acknowledged post while the profile page loads. The page takes
+    // over as soon as it contains that ID, without adding a second grid tile.
     const tiles = publishedPost && !profileTiles.some((tile) => tile.id === publishedPost.id)
-      ? [{ id: publishedPost.id, image: publishedPost.image }, ...profileTiles]
+      ? [{ id: publishedPost.id, image: profileGridThumbnail(publishedPost) }, ...profileTiles]
       : profileTiles;
     const rowsById = new Map(profileFeed.map((post) => [post.id, post]));
     if (publishedPost && !rowsById.has(publishedPost.id)) rowsById.set(publishedPost.id, publishedPost);
     const fromServer: GridItem[] = tiles
       .filter((tile) => !hiddenFeedIds.includes(tile.id))
-      .map((tile) => ({
-      key: `post-${tile.id}`,
-      id: tile.id,
-      type: 'post' as const,
-      carousel: (rowsById.get(tile.id)?.media.length ?? 1) > 1,
-      image:
-        typeof tile.image === 'string'
-          ? tile.image
-          : typeof tile.image === 'object'
-            ? (tile.image.uri ?? '')
-            : '',
-    }));
-    const known = new Set(fromServer.map((tile) => tile.id));
+      .map((tile) => {
+        const post = rowsById.get(tile.id);
+        return {
+          key: `post-${tile.id}`,
+          id: tile.id,
+          type: 'post' as const,
+          carousel: (post?.media.length ?? 1) > 1,
+          video: post?.media[0]?.type === 'video',
+          sensitive: post?.sensitive,
+          image: tile.image,
+        };
+      });
+    const known = new Set(rowsById.keys());
+    // Older clients added a local cover when they missed the server's response.
+    // Match only the exact uploaded URL; separate uploads have their own keys.
     const serverCovers = new Set([...rowsById.values()].map((post) => post.media[0]?.url));
     const fromDevice: GridItem[] = myPosts
       .filter((post) => !hiddenFeedIds.includes(post.id) && !known.has(post.id) && (post.media?.length || !serverCovers.has(post.image)))
@@ -594,7 +633,8 @@ export function ProfileScreen() {
         id: post.id,
         type: 'post' as const,
         carousel: (post.media?.length ?? 1) > 1,
-        image: post.image,
+        video: post.media?.[0]?.type === 'video',
+        image: post.media?.length ? profileGridThumbnail(mapProfilePost(post)) : post.image,
       }));
     return [...fromServer, ...fromDevice];
   })();
@@ -619,11 +659,13 @@ export function ProfileScreen() {
             : []
         : postTiles;
 
+  const hiddenGridPosts = new Set([...hiddenFeedIds, ...pendingDeletions]);
+  const availableGridItems = gridItems.filter((item) => item.type === 'reel' || !hiddenGridPosts.has(item.id));
+
   const gridEmptyText =
     tab === 'reels' ? (profileReelsLoading ? 'Loading reels…' : profileReelsError ? 'Could not load reels. Try again later.' : 'No reels yet.')
       : tab === 'tagged' ? 'No tagged posts yet.' : 'No posts yet.';
-  // Posts page on the server; show Reels and Tagged in 15-tile steps.
-  const visibleGridItems = tab === 'posts' ? gridItems : gridItems.slice(0, visibleGridCount);
+  const visibleGridItems = tab === 'posts' ? availableGridItems : availableGridItems.slice(0, visibleGridCount);
 
   /*
    * The viewer shows the same cards as the home feed. A Worker row brings its
@@ -1240,7 +1282,7 @@ export function ProfileScreen() {
       {/*
         * A tap on a grid photo opens the posts viewer. Every post is the card
         * the home feed draws, so a post with several photos or videos swipes
-        * sideways, and its menu carries Edit, Archive and Delete.
+        * sideways, and its menu carries Edit and Delete for the owner.
         */}
       <Modal
         visible={viewerIndex !== null}
@@ -1248,10 +1290,13 @@ export function ProfileScreen() {
         onRequestClose={() => setViewerIndex(null)}>
         {viewerIndex !== null ? (
           <PostsViewer
+            key={`${username}-${tab}-${viewerIndex}`}
             posts={viewerPosts}
             startIndex={viewerIndex}
             onClose={() => setViewerIndex(null)}
             onEndReached={loadNextGridPage}
+            onDelete={(post) => void deleteProfilePost(post)}
+            loading={gridLoading}
             title={tab === 'tagged' ? 'Tagged' : 'Posts'}
             tagged={tab === 'tagged'}
           />

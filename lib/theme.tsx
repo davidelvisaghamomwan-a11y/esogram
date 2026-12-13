@@ -72,6 +72,10 @@ export type ThemeColors = {
   google: string;
   /** Facebook brand blue, the same in both themes. */
   facebook: string;
+  /** Story location sticker colours remain legible on photographs. */
+  locationPin: string;
+  locationPill: string;
+  locationText: string;
   giftAccent: string;
   giftSurface: string;
   giftText: string;
@@ -106,6 +110,26 @@ export type ThemeColors = {
   aiSurface: string;
   /** Second colour of the AI gradient, used on the sparkle badge. */
   aiGradientEnd: string;
+  /** Watch Ads: the soft yellow balance card. */
+  earnSurface: string;
+  /** Watch Ads: text on the balance card. */
+  earnText: string;
+  /** Watch Ads: the daily check-in calendar icon. */
+  earnCalendar: string;
+  /** A dark label drawn on top of an ad photo or video, in both themes. */
+  adBadge: string;
+  /** Daily Check-in: the orange card and flame. */
+  checkInOrange: string;
+  /** Daily Check-in: the lighter end of the orange card. */
+  checkInAmber: string;
+  /** Daily Check-in: text on the orange card, in both themes. */
+  checkInOnOrange: string;
+  /** Daily Check-in: the today card and the streak pill. */
+  checkInOrangeSoft: string;
+  /** Daily Check-in: a claimed day card. */
+  checkInGreen: string;
+  /** Daily Check-in: text on a claimed day card. */
+  checkInGreenText: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -135,6 +159,9 @@ const LIGHT: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#385185',
+  locationPin: '#F05A98',
+  locationPill: '#FFFFFF',
+  locationText: '#121212',
   giftAccent: '#D69A00',
   giftSurface: '#7A4A00',
   giftText: '#FFE7A0',
@@ -156,6 +183,16 @@ const LIGHT: ThemeColors = {
   ai: '#7C3AED',
   aiSurface: '#F5F0FF',
   aiGradientEnd: '#EC4899',
+  earnSurface: '#FFF7DE',
+  earnText: '#5C4200',
+  earnCalendar: '#F97316',
+  adBadge: 'rgba(0, 0, 0, 0.62)',
+  checkInOrange: '#F2A03D',
+  checkInAmber: '#F8CE8B',
+  checkInOnOrange: '#3B1E00',
+  checkInOrangeSoft: '#FFE8CC',
+  checkInGreen: '#E6F7E9',
+  checkInGreenText: '#166534',
 };
 
 const DARK: ThemeColors = {
@@ -185,6 +222,9 @@ const DARK: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#5C7BAF',
+  locationPin: '#F05A98',
+  locationPill: '#FFFFFF',
+  locationText: '#121212',
   giftAccent: '#FFC107',
   giftSurface: '#5C3900',
   giftText: '#FFE7A0',
@@ -206,6 +246,16 @@ const DARK: ThemeColors = {
   ai: '#A78BFA',
   aiSurface: 'rgba(124, 58, 237, 0.16)',
   aiGradientEnd: '#F472B6',
+  earnSurface: 'rgba(255, 193, 7, 0.16)',
+  earnText: '#FFD98A',
+  earnCalendar: '#FB923C',
+  adBadge: 'rgba(0, 0, 0, 0.62)',
+  checkInOrange: '#E8942B',
+  checkInAmber: '#F4BC69',
+  checkInOnOrange: '#2B1600',
+  checkInOrangeSoft: 'rgba(245, 158, 11, 0.22)',
+  checkInGreen: 'rgba(34, 197, 94, 0.16)',
+  checkInGreenText: '#86EFAC',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';

@@ -261,7 +261,23 @@ stays on the device. No offline upload is presented as server-stored.
 | --- | --- | --- |
 | GET | `/api/explore?limit=30&cursor=` | `{ posts: [{ id, image_key }], next_cursor }` — public posts ranked by recent likes |
 | GET | `/api/search?q=` | `{ users: UserRow[], hashtags: string[], posts: [{ id, image_key }] }` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a7c1b2e2af9b29697e7e0e705ed3d97f08de643f9d1ee2f9caba4f0fcade5a04 -->
+
 | GET | `/api/search/suggestions` | `{ users: UserRow[], hashtags: string[] }` — shown before the viewer types |
+| GET | `/api/discover/explore` | Up to 30 approved public posts from other accounts the viewer does not follow, ordered by likes then recency; excludes blocked and deactivated accounts. Returns `{ posts: PostRow[] }`. |
+| GET | `/api/discover/search?q=` | Returns `{ users, hashtags }`, with hashtag rows `{ name, postsCount, categories: [] }`; counts include only posts visible to the caller. A leading # limits results to hashtags. |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e11b0f519f1a0bec70ac0615d227223cc1fd83d40b6c4e4d0092a435493ff41f -->
+
+| GET | `/api/discover/hashtags/:tag?tab=top|recent|reels` | Up to 30 visible approved posts with an exact hashtag. Top sorts by likes, Recent by creation time, Reels selects videos sorted by creation time. |
+| GET | `/api/discover/locations/:id` | Up to 30 approved posts at the place visible to the caller, ordered by recency and excluding blocked or inactive accounts. |
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Details the Worker must honour:
 

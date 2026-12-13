@@ -18,6 +18,7 @@
  * coins leave the balance here and the creator's share is settled on the gift
  * row, as the other gift screens do.
  */
+import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -85,9 +86,9 @@ export function ReelGiftSheet({ reelId, creator, onClose }: Props) {
       setNote('You cannot gift your own reel');
       return;
     }
-    // Not enough coins: the shop opens and this sheet waits behind it.
+    // Too few coins: say so, and offer the free way to earn them.
     if (balance < selected.priceCoins) {
-      go('/gift/shop');
+      setNote('Not enough coins');
       return;
     }
     setNote('');
@@ -185,6 +186,20 @@ export function ReelGiftSheet({ reelId, creator, onClose }: Props) {
               {selected ? 'Send Gift' : 'Select a gift'}
             </Text>
           </Pressable>
+
+          {selected && balance < selected.priceCoins ? (
+            <Pressable
+              onPress={() => {
+                onClose();
+                go('/ads/watch');
+              }}
+              style={[styles.earnButton, { borderColor: theme.overlayBorder }]}
+              accessibilityRole="button"
+              accessibilityLabel="Watch Ad to Earn">
+              <Ionicons name="play-circle-outline" size={18} color={theme.text} />
+              <Text style={[styles.earnText, { color: theme.text }]}>Watch Ad to Earn</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {/* One tap to be sure: Cancel or Send. */}
@@ -278,6 +293,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sendText: { fontSize: 18, fontWeight: '700' },
+  earnButton: {
+    minHeight: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginHorizontal: 20,
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  earnText: { fontSize: 14, fontWeight: '700' },
   toast: {
     position: 'absolute',
     alignSelf: 'center',

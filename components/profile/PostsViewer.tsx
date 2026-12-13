@@ -11,6 +11,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Pressable,
   StyleSheet,
@@ -31,11 +32,13 @@ type Props = {
   startIndex: number;
   onClose: () => void;
   onEndReached?: () => void;
+  onDelete?: (post: FeedPost) => void;
+  loading?: boolean;
   title?: string;
   tagged?: boolean;
 };
 
-export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 'Posts', tagged = false }: Props) {
+export function PostsViewer({ posts, startIndex, onClose, onEndReached, onDelete, loading = false, title = 'Posts', tagged = false }: Props) {
   const theme = useTheme();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
@@ -115,7 +118,8 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached, title = 
           onViewableItemsChanged={onViewableItemsChanged}
           onEndReached={onEndReached}
           onEndReachedThreshold={0.5}
-          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} isTaggedView={tagged} />}
+          ListFooterComponent={loading ? <ActivityIndicator color={theme.textMuted} style={{ paddingVertical: 16 }} /> : null}
+          renderItem={({ item }) => <PostCard post={item} isVisible={item.id === visibleId} isTaggedView={tagged} onDelete={onDelete} />}
         />
       )}
 

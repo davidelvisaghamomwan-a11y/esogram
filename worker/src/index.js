@@ -1291,7 +1291,10 @@ function mapAudiusTrack(track) {
 async function musicTrending(request, env) {
   const url = new URL(request.url);
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
-  const data = await audiusRequest(env, '/tracks/trending', { limit });
+  const genre = String(url.searchParams.get('genre') ?? '').trim().slice(0, 80);
+  const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+  const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
+  const data = await audiusRequest(env, '/tracks/trending', { limit, genre, offset });
   return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
 }
 
@@ -1300,7 +1303,9 @@ async function musicTrackSearch(request, env) {
   const query = String(url.searchParams.get('q') ?? '').trim().slice(0, 120);
   if (!query) return json({ tracks: [] });
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
-  const data = await audiusRequest(env, '/tracks/search', { query, limit });
+  const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+  const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
+  const data = await audiusRequest(env, '/tracks/search', { query, limit, offset });
   return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
 }
 
@@ -2781,6 +2786,114 @@ async function followedHashtags(request, env) {
     return { name:tag, postsCount:info.count, followersCount:info.followers, isMuted:(settings.mutedHashtags ?? []).includes(tag) };
   }));
   return json({ items });
+}
+
+
+/* Dedicated discovery endpoints preserve the existing /api/explore and /api/search contracts. */
+const DISCOVER_VISIBILITY = `
+  u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+  AND COALESCE(p.moderation_status, 'approved') = 'approved'
+  AND p.deleted_at IS NULL
+  AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+  AND NOT EXISTS (SELECT 1 FROM user_blocks b
+    WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+       OR (b.blocker_id = u.id AND b.blocked_id = ?))`;
+
+function discoverViewerArgs(viewer) {
+  const id = viewer?.id ?? '';
+  return [id, id, id, id];
+}
+
+async function discoverExplore(request, env) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  const rows = await all(env, `${POST_SELECT}
+    AND ${DISCOVER_VISIBILITY}
+    AND COALESCE(u.is_private, 0) = 0
+    AND p.user_id != ?
+    AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id)
+    ORDER BY like_count DESC, p.created_at DESC, p.id DESC LIMIT 30`,
+    id, id, id, id, ...discoverViewerArgs(viewer), id, id);
+  return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
+}
+
+async function discoverSearch(request, env) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  const raw = (new URL(request.url).searchParams.get('q') ?? '').trim();
+  const query = raw.replace(/^#+/, '').trim().toLowerCase().slice(0, 64);
+  if (!query) return json({ users: [], hashtags: [] });
+  const users = raw.startsWith('#') ? [] : await all(env, `
+    SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private, u.created_at
+    FROM users u
+    WHERE u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+      AND (instr(lower(u.username), ?) > 0 OR instr(lower(COALESCE(u.display_name, '')), ?) > 0)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+           OR (b.blocker_id = u.id AND b.blocked_id = ?))
+    ORDER BY lower(u.username) LIMIT 10`, query, query, id, id);
+  const tags = await all(env, `
+    WITH RECURSIVE visible(id, tags) AS (
+      SELECT p.id, p.tags FROM posts p JOIN users u ON u.id = p.user_id
+      WHERE p.tags IS NOT NULL AND ${DISCOVER_VISIBILITY}
+    ), parts(id, tag, rest) AS (
+      SELECT id, '', replace(replace(replace(COALESCE(tags, ''), char(10), ','), char(9), ','), ' ', ',') || ',' FROM visible
+      UNION ALL
+      SELECT id, trim(substr(rest, 1, instr(rest, ',') - 1)),
+             substr(rest, instr(rest, ',') + 1)
+      FROM parts WHERE rest != ''
+    ), normalized AS (
+      SELECT DISTINCT id, lower(ltrim(tag, '#')) AS name FROM parts WHERE tag != ''
+    )
+    SELECT name, COUNT(*) AS post_count FROM normalized
+    WHERE name != '' AND substr(name, 1, length(?)) = ?
+    GROUP BY name ORDER BY post_count DESC, name ASC LIMIT 10`,
+    ...discoverViewerArgs(viewer), query, query);
+  return json({
+    users: users.map((row) => mapUser(request, row)),
+    hashtags: tags.map((row) => ({ name: row.name, postsCount: Number(row.post_count), categories: [] })),
+  });
+}
+
+async function discoverHashtag(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  let decoded;
+  try { decoded = decodeURIComponent(String(params.tag ?? '')); } catch { throw new HttpError(400, 'invalid_hashtag', 'Invalid hashtag'); }
+  const tag = decoded.replace(/^#+/, '').trim().toLowerCase();
+  if (!tag || tag.length > 64 || tag.includes(',')) throw new HttpError(400, 'invalid_hashtag', 'Invalid hashtag');
+  const tab = new URL(request.url).searchParams.get('tab') ?? 'top';
+  if (!['top', 'recent', 'reels'].includes(tab)) throw new HttpError(400, 'invalid_tab', 'Invalid hashtag feed');
+  const reelFilter = tab === 'reels' ? " AND p.media_type = 'video'" : '';
+  const order = tab === 'top' ? 'like_count DESC, p.created_at DESC, p.id DESC' : 'p.created_at DESC, p.id DESC';
+  const rows = await all(env, `
+    WITH RECURSIVE parts(id, tag, rest) AS (
+      SELECT p.id, '', replace(replace(replace(COALESCE(p.tags, ''), char(10), ','), char(9), ','), ' ', ',') || ',' FROM posts p WHERE p.tags IS NOT NULL
+      UNION ALL
+      SELECT id, trim(substr(rest, 1, instr(rest, ',') - 1)),
+             substr(rest, instr(rest, ',') + 1)
+      FROM parts WHERE rest != ''
+    )
+    ${POST_SELECT}
+      AND ${DISCOVER_VISIBILITY}
+      AND p.id IN (SELECT id FROM parts WHERE lower(ltrim(tag, '#')) = ?)
+      ${reelFilter}
+      ORDER BY ${order} LIMIT 30`,
+    id, id, id, id, ...discoverViewerArgs(viewer), tag);
+  return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
+}
+
+async function discoverLocation(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  let locationId;
+  try { locationId = decodeURIComponent(String(params.id ?? '')); } catch { throw new HttpError(400, 'invalid_location', 'Invalid location'); }
+  if (!locationId || locationId.length > 200) throw new HttpError(400, 'invalid_location', 'Invalid location');
+  const rows = await all(env, `${POST_SELECT} AND ${DISCOVER_VISIBILITY}
+    AND p.location_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT 30`,
+    id, id, id, id, ...discoverViewerArgs(viewer), locationId);
+  return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
 }
 
 async function search(request, env) {
@@ -10216,6 +10329,10 @@ const ROUTES = [
   ['GET', /^\/api\/suggested\/feed$/, suggestedFeed],
   ['POST', /^\/api\/suggested\/(?<username>[^/]+)\/dismiss$/, dismissSuggestion],
   ['POST', /^\/api\/suggested\/(?<username>[^/]+)\/undo-dismiss$/, undoDismissSuggestion],
+  ['GET', /^\/api\/discover\/locations\/(?<id>[^/]+)$/, discoverLocation],
+  ['GET', /^\/api\/discover\/explore$/, discoverExplore],
+  ['GET', /^\/api\/discover\/search$/, discoverSearch],
+  ['GET', /^\/api\/discover\/hashtags\/(?<tag>[^/]+)$/, discoverHashtag],
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],

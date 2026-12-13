@@ -19,6 +19,7 @@ type Props = {
   onOpenOptions: () => void;
 };
 
+
 /**
  * Avatar, username, blue check, place line, audio line and the three dots.
  * The avatar is 32 px and the row is 12 px from the screen edge, as in the

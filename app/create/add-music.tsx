@@ -2,38 +2,34 @@
  * Add music — /create/add-music (esogram://create/add-music)
  *
  * Track list for the post, reel or story. The list comes from Audius through
- * the Worker, so it holds real songs, including Afrobeat and Amapiano. A tap
+ * the Worker, with songs from many styles and regions. A tap
  * plays the song before it is added; "Use" writes it to createStore and returns
  * to the caption, which shows the title.
- *
- * When the Worker has no Audius key, the bundled sample tracks stand in, so the
- * screen still works offline.
+ * Sample tracks remain available when the catalogue cannot be reached.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { useVideoPlayer } from 'expo-video';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { MOCK_AUDIO } from '@/lib/mockAll';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MOCK_AUDIO } from '@/lib/mockAll';
 import { useTheme } from '@/lib/theme';
-import { useCreateStore, type CreateMusic } from '@/store/createStore';
+import { useCreateStore } from '@/store/createStore';
 import { CreateHeader } from '@/components/create/ui';
 import { Empty } from '@/components/profile/ui';
+import { MUSIC_CATEGORIES, type MusicCategory } from '@/lib/musicDiscovery';
 import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
 import { goBack } from '@/utils/navigation';
 
-const SAMPLE_TRACKS: CreateMusic[] = [
-  { id: 'audio-original-alex', title: 'Original audio', artist: 'alex_travels' },
-  { id: 'audio-night-market', title: 'Night Market', artist: 'Kaito' },
-  { id: 'audio-slow-morning', title: 'Slow Morning', artist: 'Maya Okafor' },
-  { id: 'audio-coast-road', title: 'Coast Road', artist: 'The Wanders' },
-  { id: 'audio-city-lights', title: 'City Lights', artist: 'Lagos Nights' },
-  { id: 'audio-golden-hour', title: 'Golden Hour', artist: 'Juno Park' },
-];
-
-/** One tap picks a style the user asked for. */
-const CHIPS = ['Afrobeat', 'Amapiano', 'Afrobeats', 'Afro fusion', 'Trending'];
+const PAGE_SIZE = 25;
+const SAMPLE_ROWS: Row[] = MOCK_AUDIO.map((track) => ({
+  id: track.id,
+  title: track.title,
+  artist: track.artist,
+  artworkUrl: null,
+  previewUrl: track.previewUrl || null,
+}));
 
 type Row = {
   id: string;
@@ -60,8 +56,12 @@ export default function AddMusicScreen() {
   const setMusic = useCreateStore((state) => state.setMusic);
   const [query, setQuery] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
+  const [category, setCategory] = useState<MusicCategory>(MUSIC_CATEGORIES[0]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
+  const [loadError, setLoadError] = useState<{ offset: number; append: boolean } | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   // Use the same native playback engine as the inline music picker. This avoids
   // the Android AudioPlayer lifecycle crash when a track is replaced then the
@@ -72,54 +72,60 @@ export default function AddMusicScreen() {
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const requestId = useRef(0);
 
-  const sampleRows = useMemo<Row[]>(
-    () =>
-      SAMPLE_TRACKS.map((track) => ({
-        id: track.id,
-        title: track.title,
-        artist: track.artist,
-        artworkUrl: null,
-        previewUrl: MOCK_AUDIO.find((item) => item.id === track.id)?.previewUrl ?? null,
-      })),
+  const fetchPage = useCallback(
+    async (value: string, style: MusicCategory, offset: number, append: boolean) => {
+      const ticket = ++requestId.current;
+      if (append) setLoadingMore(true);
+      else {
+        setLoading(true);
+        setLoadingMore(false);
+        setRows([]);
+        setNextOffset(null);
+      }
+      setNotice('');
+      setLoadError(null);
+      try {
+        const term = value.trim() || (style.mode === 'search' ? style.value : '');
+        const tracks = term
+          ? await searchAudiusTracks(term, offset)
+          : await getTrendingAudiusTracks(style.value, offset);
+        if (requestId.current !== ticket) return;
+        setRows((previous) => {
+          const existing = new Set(append ? previous.map((row) => row.id) : []);
+          const next = tracks.filter((track) => {
+            if (existing.has(track.id)) return false;
+            existing.add(track.id);
+            return true;
+          }).map(toRow);
+          return append ? [...previous, ...next] : next;
+        });
+        setNextOffset(tracks.length === PAGE_SIZE && offset < 10000 ? offset + PAGE_SIZE : null);
+      } catch {
+        if (requestId.current !== ticket) return;
+        const showSamples = !append && !value.trim() && style.label === 'Trending';
+        if (showSamples) setRows(SAMPLE_ROWS);
+        setNotice(showSamples
+          ? 'Audius is unavailable. Showing sample tracks.'
+          : 'Could not load music. Check your connection and try again.');
+        setLoadError({ offset, append });
+      } finally {
+        if (requestId.current === ticket) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
     []
   );
 
-  const load = useCallback(
-    async (value: string) => {
-      const ticket = requestId.current + 1;
-      requestId.current = ticket;
-      setLoading(true);
-      setNotice('');
-      try {
-        const tracks = value.trim() ? await searchAudiusTracks(value) : await getTrendingAudiusTracks();
-        if (requestId.current !== ticket) return;
-        if (tracks.length) {
-          setRows(tracks.map(toRow));
-        } else {
-          // No result, or no Audius key: the samples keep the screen usable.
-          setRows(sampleRows);
-          setNotice(value.trim() ? 'No song matched that search.' : '');
-        }
-      } catch {
-        if (requestId.current !== ticket) return;
-        setRows(sampleRows);
-        setNotice('Music search is offline. These sample tracks still play.');
-      } finally {
-        if (requestId.current === ticket) setLoading(false);
-      }
-    },
-    [sampleRows]
-  );
-
+  // Debounce typed searches. Category changes invalidate previous requests.
   useEffect(() => {
-    void load('');
-  }, [load]);
-
-  // Search as the user types, but not on every key.
-  useEffect(() => {
-    const timer = setTimeout(() => void load(query), 450);
-    return () => clearTimeout(timer);
-  }, [load, query]);
+    const timer = setTimeout(() => void fetchPage(query, category, 0, false), query ? 450 : 0);
+    return () => {
+      clearTimeout(timer);
+      requestId.current += 1;
+    };
+  }, [category, fetchPage, query]);
 
   // Invalidate pending catalogue requests and stop preview once on unmount.
   // Do not also pause inside applyTrack: that duplicates the native pause
@@ -187,14 +193,21 @@ export default function AddMusicScreen() {
         <Ionicons name="search" size={18} color={theme.textMuted} />
         <TextInput
           value={query}
-          onChangeText={setQuery}
+          onChangeText={(value) => {
+            requestId.current += 1;
+            setRows([]);
+            setNextOffset(null);
+            setLoading(true);
+            setCategory(MUSIC_CATEGORIES[0]);
+            setQuery(value);
+          }}
           placeholder="Search music"
           placeholderTextColor={theme.textMuted}
           style={[styles.input, { color: theme.text }]}
           autoCorrect={false}
         />
         {query ? (
-          <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search">
+          <Pressable onPress={() => { requestId.current += 1; setRows([]); setNextOffset(null); setLoading(true); setQuery(''); }} accessibilityRole="button" accessibilityLabel="Clear search">
             <Ionicons name="close-circle" size={18} color={theme.textMuted} />
           </Pressable>
         ) : null}
@@ -202,22 +215,32 @@ export default function AddMusicScreen() {
 
       <ScrollView
         horizontal
+        style={styles.chipsScroll}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chips}
         keyboardShouldPersistTaps="handled">
-        {CHIPS.map((chip) => {
-          const active = query.toLowerCase() === chip.toLowerCase();
+        {MUSIC_CATEGORIES.map((item) => {
+          const active = !query && category.label === item.label;
           return (
             <Pressable
-              key={chip}
-              onPress={() => setQuery(chip)}
+              key={item.label}
+              onPress={() => {
+                if (!query && category.label === item.label) return;
+                requestId.current += 1;
+                setRows([]);
+                setNextOffset(null);
+                setLoading(true);
+                setQuery('');
+                setCategory(item);
+              }}
               style={[
                 styles.chip,
                 { borderColor: active ? theme.accent : theme.border, backgroundColor: active ? theme.accent : 'transparent' },
               ]}
               accessibilityRole="button"
-              accessibilityLabel={`Show ${chip} music`}>
-              <Text style={{ color: active ? theme.onAccent : theme.text, fontSize: 13, fontWeight: '600' }}>{chip}</Text>
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={item.mode === 'search' ? `Search ${item.label} music` : `Show ${item.label} music`}>
+              <Text style={{ color: active ? theme.onAccent : theme.text, fontSize: 13, fontWeight: '600' }}>{item.label}</Text>
             </Pressable>
           );
         })}
@@ -231,7 +254,7 @@ export default function AddMusicScreen() {
         {loading && rows.length === 0 ? (
           <ActivityIndicator style={{ marginTop: 24 }} color={theme.textMuted} />
         ) : null}
-        {!loading && rows.length === 0 ? <Empty text="No tracks match that search." /> : null}
+        {!loading && rows.length === 0 && !notice ? <Empty text={query || category.mode === 'search' ? 'No tracks matched. Try another search.' : 'No tracks available in this category.'} /> : null}
         {rows.map((row) => {
           const isSelected = selected?.id === row.id;
           const isPlaying = playingId === row.id;
@@ -273,6 +296,18 @@ export default function AddMusicScreen() {
             </View>
           );
         })}
+        {loadError ? (
+          <Pressable style={styles.moreButton} onPress={() => void fetchPage(query, category, loadError.offset, loadError.append)}
+            accessibilityRole="button" accessibilityLabel="Retry loading music">
+            <Text style={{ color: theme.accent, fontWeight: '700' }}>Try again</Text>
+          </Pressable>
+        ) : nextOffset !== null ? (
+          <Pressable style={styles.moreButton} onPress={() => void fetchPage(query, category, nextOffset, true)}
+            disabled={loading || loadingMore} accessibilityRole="button" accessibilityLabel="Load more songs">
+            {loadingMore ? <ActivityIndicator color={theme.accent} /> : <Text style={{ color: theme.accent, fontWeight: '700' }}>Load more</Text>}
+          </Pressable>
+        ) : null}
+        <Text style={[styles.attribution, { color: theme.textMuted }]}>Music provided by Audius</Text>
         {selected ? (
           <Pressable
             onPress={() => {
@@ -303,8 +338,11 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   input: { flex: 1, minHeight: 44, fontSize: 15 },
+  chipsScroll: { flexGrow: 0, flexShrink: 0 },
+  moreButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  attribution: { textAlign: 'center', fontSize: 12, paddingVertical: 12 },
   chips: { gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
-  chip: { paddingHorizontal: 12, height: 32, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'center' },
+  chip: { paddingHorizontal: 12, minHeight: 44, borderRadius: 22, borderWidth: StyleSheet.hairlineWidth, justifyContent: 'center' },
   notice: { fontSize: 12, paddingHorizontal: 16, paddingBottom: 6 },
   row: {
     flexDirection: 'row',
