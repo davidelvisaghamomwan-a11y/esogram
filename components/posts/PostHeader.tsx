@@ -19,6 +19,7 @@ type Props = {
   onOpenOptions: () => void;
 };
 
+
 /**
  * Avatar, username, blue check, place line, audio line and the three dots.
  * The avatar is 32 px and the row is 12 px from the screen edge, as in the
@@ -98,6 +99,11 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
           ) : null}
         </View>
       </Pressable>
+      {post.source === 'followedHashtag' ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Post from a hashtag you follow" onPress={() => Alert.alert('Following hashtag', 'This post is from a hashtag you follow.')}>
+          <Text style={{ color: theme.textMuted, fontSize: 12 }}>Following</Text>
+        </Pressable>
+      ) : null}
       {!isOwn && !isFollowing ? (
         <Pressable
           onPress={follow}

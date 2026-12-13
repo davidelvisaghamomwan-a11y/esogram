@@ -42,6 +42,15 @@ export type ThemeColors = {
   accent: string;
   /** Pale accent fill: the highlighted first row of a suggestion list. */
   accentSoft: string;
+  /** Tagging a person: the notice card and the pink-violet radio dot. */
+  tagNotice: string;
+  tagRadioFrom: string;
+  tagRadioTo: string;
+  tagRadioSelected: string;
+  /** Location sticker: the pin, the card and its words. */
+  locationPin: string;
+  locationPill: string;
+  locationText: string;
   /** Text on top of `accent`. */
   onAccent: string;
   /** Destructive actions (delete, errors). */
@@ -147,6 +156,13 @@ const LIGHT: ThemeColors = {
   textMuted: '#737373',
   accent: '#1877F2',
   accentSoft: '#E8F1FE',
+  tagNotice: '#D8EAF8',
+  tagRadioFrom: '#F429A3',
+  tagRadioTo: '#A51DE8',
+  tagRadioSelected: '#F7EBFA',
+  locationPin: '#F05A98',
+  locationPill: '#FFFFFF',
+  locationText: '#121212',
   onAccent: '#FFFFFF',
   danger: '#ED4956',
   scrim: 'rgba(0, 0, 0, 0.45)',
@@ -211,6 +227,13 @@ const DARK: ThemeColors = {
   textMuted: '#A8A8A8',
   accent: '#0095F6',
   accentSoft: '#12293F',
+  tagNotice: '#153149',
+  tagRadioFrom: '#F429A3',
+  tagRadioTo: '#A75EFF',
+  tagRadioSelected: '#321D38',
+  locationPin: '#F05A98',
+  locationPill: '#FFFFFF',
+  locationText: '#121212',
   onAccent: '#FFFFFF',
   danger: '#FF453A',
   scrim: 'rgba(0, 0, 0, 0.65)',

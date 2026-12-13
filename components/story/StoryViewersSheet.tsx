@@ -43,6 +43,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
+import { followRemote, unfollowRemote } from '@/lib/followApi';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { useTheme } from '@/lib/theme';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { timeAgoLabel, type StoryReplyRow, type ViewerRow } from '@/lib/mockStoryViewers';
 import type { Story } from '@/lib/storyData';
@@ -58,16 +61,15 @@ import {
   buildStoryViewersLink,
 } from '@/utils/storyViewersDeepLink';
 
-const C = {
-  background: '#FFFFFF',
-  text: '#000000',
-  secondary: '#737373',
-  blue: '#0095F6',
-  followingBg: '#EFEFEF',
-  heart: '#FF3040',
-  border: '#DBDBDB',
-  green: '#1DB954',
-} as const;
+function useViewerStyles() {
+  const theme = useTheme();
+  return useMemo(() => {
+    const C = { background: theme.background, surface: theme.surface, text: theme.text,
+      secondary: theme.textMuted, blue: theme.accent, onAccent: theme.onAccent,
+      followingBg: theme.surface, heart: theme.danger, border: theme.border, green: theme.accent };
+    return { C, styles: createStyles(C) };
+  }, [theme]);
+}
 
 export type ViewerTab = 'viewers' | 'likes' | 'replies';
 export type ViewerSort = 'top' | 'recent' | 'followers';
@@ -98,12 +100,12 @@ function haptic(style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle
 }
 
 export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewers', syncLinks, storyId }: Props) {
+  const { C, styles } = useViewerStyles();
   const insets = useSafeAreaInsets();
   const id = storyId ?? story?.id ?? '';
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const followingMap = useProfileStore((state) => state.following);
-  const toggleFollow = useProfileStore((state) => state.toggleFollow);
   const removeFollower = useProfileStore((state) => state.removeFollower);
 
   const canView = useStoryViewersStore((state) => state.canView);
@@ -120,7 +122,7 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
   const allStories = useStoryStore((state) => state.stories);
 
   const [tab, setTab] = useState<ViewerTab>(initialTab);
-  const [sort, setSort] = useState<ViewerSort>('top');
+  const [sort, setSort] = useState<ViewerSort>('recent');
   const [sortOpen, setSortOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -129,6 +131,7 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
   const [highlight, setHighlight] = useState<string | null>(null);
   const [actionUser, setActionUser] = useState<ViewerRow | null>(null);
   const [followUser, setFollowUser] = useState<ViewerRow | null>(null);
+  const [viewerError, setViewerError] = useState(false);
 
   // Count pop: the number scales up when a new viewer lands.
   const countScale = useRef(new Animated.Value(1)).current;
@@ -143,8 +146,12 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
   useEffect(() => {
     if (!visible || !id || !isOwner) return;
     ensure(id);
-    void useStoryViewersStore.getState().syncViewers(id);
-  }, [ensure, id, isOwner, visible]);
+    if (!story?.remoteId) return;
+    let active = true;
+    setViewerError(false);
+    void useStoryViewersStore.getState().syncViewers(id).then((ok) => { if (active && !ok) setViewerError(true); });
+    return () => { active = false; };
+  }, [ensure, id, isOwner, visible, story?.remoteId]);
 
   useEffect(() => {
     if (tab !== 'viewers' || section !== 'today' || !isOwner) return;
@@ -210,7 +217,9 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
   const source = section === 'today' && tab === 'viewers' ? todayViewers : baseViewers;
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const rows = tab === 'likes' ? likes : source;
+    const rows = (tab === 'likes' ? likes : source).map((row) => ({
+      ...row, isFollowing: (followingMap[me] ?? []).includes(row.username),
+    }));
     const visibleRows = rows.filter(
       (row) =>
         !hidden.includes(row.username) &&
@@ -233,7 +242,7 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
       );
     }
     return sorted;
-  }, [hidden, likes, query, sort, source, tab]);
+  }, [hidden, likes, query, sort, source, tab, followingMap, me]);
 
   const openProfile = (username: string) => {
     onClose();
@@ -253,9 +262,18 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
     else router.replace(buildStoryViewersLink(id) as never);
   };
 
-  const follow = (row: ViewerRow) => {
+  const follow = async (row: ViewerRow) => {
+    if (!guardRestrictedAction('follow')) return;
     haptic(Haptics.ImpactFeedbackStyle.Medium);
-    toggleFollow(row.username);
+    const result = row.isFollowing ? await unfollowRemote(row.username) : await followRemote(row.username);
+    if (!result.ok) { setToast('Could not update following. Try again.'); return; }
+    if ('requested' in result && result.requested) { setToast('Follow request sent'); return; }
+    useProfileStore.setState((state) => {
+      const current = state.following[state.me] ?? [];
+      const next = row.isFollowing ? current.filter((name) => name !== row.username) :
+        current.includes(row.username) ? current : [...current, row.username];
+      return { following: { ...state.following, [state.me]: next } };
+    });
     setToast(row.isFollowing ? `Unfollowed @${row.username}` : `Following @${row.username}`);
   };
 
@@ -288,7 +306,7 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
       accessibilityRole="button"
       accessibilityLabel={`${item.username}, ${item.viewedAt}`}
     >
-      <Avatar source={users[item.username]?.avatar} name={item.username} size={40} />
+      <Avatar source={item.avatarUrl || users[item.username]?.avatar} name={item.username} size={40} />
       <View style={styles.rowText}>
         <View style={styles.nameLine}>
           <Text style={styles.username} numberOfLines={1}>
@@ -535,16 +553,16 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
                 <View style={styles.empty}>
                   <Ionicons name={tab === 'likes' ? 'heart-outline' : 'eye-outline'} size={34} color={C.secondary} />
                   <Text style={styles.emptyTitle}>
-                    {query ? 'No match' : tab === 'likes' ? 'No likes yet' : 'No viewers yet'}
+                    {query ? 'No match' : tab === 'likes' ? 'No likes yet' : viewerError ? 'Could not load viewers' : 'No viewers yet'}
                   </Text>
                   <Text style={styles.emptyText}>
                     {query
                       ? 'Try another name.'
                       : tab === 'likes'
                         ? 'Likes show here when people tap the heart.'
-                        : 'Share your story to get more views'}
+                        : viewerError ? 'Check your connection and reopen this list.' : 'Share your story to get more views'}
                   </Text>
-                  {!query && tab === 'viewers' ? (
+                  {!query && tab === 'viewers' && !viewerError ? (
                     <Pressable onPress={shareStory} style={styles.emptyButton} accessibilityRole="button">
                       <Text style={styles.emptyButtonText}>Share Story</Text>
                     </Pressable>
@@ -601,8 +619,7 @@ export function StoryViewersSheet({ story, visible, onClose, initialTab = 'viewe
             destructive: true,
             onPress: () => {
               if (followUser) {
-                toggleFollow(followUser.username);
-                setToast(`Unfollowed @${followUser.username}`);
+                void follow(followUser);
               }
               setFollowUser(null);
             },
@@ -681,6 +698,7 @@ function ActionSheet({
   rows: { label: string; onPress: () => void; destructive?: boolean }[];
 }) {
   const insets = useSafeAreaInsets();
+  const { C, styles } = useViewerStyles();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.actionRoot}>
@@ -712,6 +730,7 @@ function ActionSheet({
 
 /** The full-page fallback when a link opens the sheet without the story alive. */
 export function StoryViewersLocked({ onClose }: { onClose: () => void }) {
+  const { C, styles } = useViewerStyles();
   return (
     <View style={styles.lockedRoot}>
       <View style={styles.lockedCard}>
@@ -728,13 +747,14 @@ export function StoryViewersLocked({ onClose }: { onClose: () => void }) {
 
 /** Route screens keep the story behind the sheet as a dark still. */
 export function StorySheetBackdrop({ onClose }: { onClose: () => void }) {
+  const { styles } = useViewerStyles();
   return <Pressable style={styles.routeBackdrop} onPress={onClose} accessibilityLabel="Close sheet" />;
 }
 
-const styles = StyleSheet.create({
+const createStyles = (C: { background: string; surface: string; text: string; secondary: string; blue: string; onAccent: string; followingBg: string; heart: string; border: string; green: string }) => StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.35)' },
-  routeBackdrop: { flex: 1, backgroundColor: '#000000' },
+  routeBackdrop: { flex: 1, backgroundColor: C.background },
   sheet: {
     height: '70%',
     backgroundColor: C.background,
@@ -752,13 +772,13 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8, gap: 6 },
-  title: { fontSize: 15, fontWeight: '700', color: C.text },
-  titleCount: { fontSize: 15, fontWeight: '700', color: C.text },
+  title: { fontFamily: 'Poppins-Bold', fontSize: 24, color: C.text },
+  titleCount: { fontFamily: 'Poppins-Bold', fontSize: 20, color: C.text },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#F2F2F2',
+    backgroundColor: C.surface,
     marginHorizontal: 12,
     marginBottom: 6,
     borderRadius: 10,
@@ -779,17 +799,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   sections: { flexDirection: 'row', gap: 6 },
-  sectionChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: '#F2F2F2' },
-  sectionChipOn: { backgroundColor: '#000000' },
+  sectionChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: C.surface },
+  sectionChipOn: { backgroundColor: C.text },
   sectionText: { fontSize: 11, fontWeight: '600', color: C.secondary },
-  sectionTextOn: { color: '#FFFFFF' },
+  sectionTextOn: { color: C.background },
   sort: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4 },
   sortText: { fontSize: 12, fontWeight: '600', color: C.text },
   sortMenu: {
     position: 'absolute',
     right: 12,
     top: 158,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: C.background,
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: C.border,
@@ -803,15 +823,15 @@ const styles = StyleSheet.create({
   sortRowOn: { fontWeight: '700' },
   list: { paddingBottom: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 9 },
-  rowNew: { backgroundColor: '#EAF6FF' },
+  rowNew: { backgroundColor: C.surface },
   rowText: { flex: 1 },
   nameLine: { flexDirection: 'row', alignItems: 'center' },
-  username: { fontSize: 14, fontWeight: '700', color: C.text },
-  meta: { fontSize: 12, color: C.secondary, marginTop: 2 },
+  username: { fontFamily: 'Poppins-Bold', fontSize: 18, color: C.text },
+  meta: { fontFamily: 'Inter-Regular', fontSize: 15, color: C.secondary, marginTop: 2 },
   replyText: { fontSize: 13, color: C.text, marginTop: 3 },
   follow: { backgroundColor: C.blue, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 6, minWidth: 78, alignItems: 'center' },
   following: { backgroundColor: C.followingBg },
-  followText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  followText: { color: C.onAccent, fontFamily: 'Poppins-Bold', fontSize: 16 },
   followingText: { color: C.text },
   empty: { alignItems: 'center', paddingTop: 44, gap: 6, paddingHorizontal: 30 },
   emptyTitle: { fontSize: 15, fontWeight: '700', color: C.text },
@@ -841,15 +861,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   toastText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
-  lockedRoot: { flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center', padding: 30 },
-  lockedCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 24, alignItems: 'center', gap: 8, width: '100%' },
+  lockedRoot: { flex: 1, backgroundColor: C.background, alignItems: 'center', justifyContent: 'center', padding: 30 },
+  lockedCard: { backgroundColor: C.surface, borderRadius: 16, padding: 24, alignItems: 'center', gap: 8, width: '100%' },
   lockedTitle: { fontSize: 16, fontWeight: '700', color: C.text, textAlign: 'center' },
   lockedText: { fontSize: 13, color: C.secondary, textAlign: 'center' },
   lockedButton: { marginTop: 8, backgroundColor: C.blue, borderRadius: 9, paddingHorizontal: 18, paddingVertical: 9 },
   lockedButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
   actionRoot: { flex: 1, justifyContent: 'flex-end' },
   actionBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' },
-  actionCard: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 6 },
+  actionCard: { backgroundColor: C.background, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingTop: 6 },
   handleDark: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: C.border, marginBottom: 6 },
   actionTitle: { fontSize: 13, fontWeight: '700', color: C.secondary, textAlign: 'center', paddingVertical: 8 },
   actionRow: { paddingVertical: 14, alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border },

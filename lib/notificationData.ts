@@ -167,6 +167,8 @@ export type NotificationRow = {
   id: string;
   type: string;
   post_id?: string | null;
+  story_id?: string | null;
+  post_thumbnail?: string | null;
   created_at: string;
   read_at?: string | null;
   actor?: { username?: string; avatar_url?: string | null } | null;
@@ -182,8 +184,10 @@ const SERVER_KIND: Record<string, NotificationKind> = {
   follow_request: 'follow_request',
   follow_accepted: 'follow_accepted',
   mention: 'mention_post',
-  mention_comment: 'mention_comment',
   tag: 'tag_post',
+  story_mention: 'mention_story',
+  caption_mention: 'mention_post',
+  comment_mention: 'mention_comment',
   story_like: 'story_like',
   story_reply: 'story_reply',
   reel_remix: 'reel_remix',
@@ -200,7 +204,7 @@ const SERVER_TEXT: Partial<Record<NotificationKind, string>> = {
   follow_request: 'asked to follow you',
   follow_accepted: 'accepted your follow request',
   mention_post: 'mentioned you',
-  mention_comment: 'mentioned you in a comment',
+  mention_story: 'mentioned you in their story',
   tag_post: 'tagged you in a post',
   story_like: 'liked your story',
   story_reply: 'replied to your story',
@@ -219,12 +223,14 @@ export function notificationFromRow(row: NotificationRow): AppNotification {
     id: String(row.id),
     kind,
     actor: appealText ? undefined : row.actor?.username || undefined,
-    text: appealText ?? SERVER_TEXT[kind] ?? 'sent you an update',
+    actorAvatar: appealText ? undefined : row.actor?.avatar_url ?? undefined,
+    text: appealText ?? (type === 'caption_mention' ? 'mentioned you in their caption' : type === 'comment_mention' ? 'mentioned you in a comment' : SERVER_TEXT[kind]) ?? 'sent you an update',
     systemTarget: appealText ? '/settings/appeal' : undefined,
     at: row.created_at,
     read: Boolean(row.read_at),
     postId: row.post_id ?? undefined,
-    thumbnail: row.actor?.avatar_url ?? undefined,
+    storyId: row.story_id ?? undefined,
+    thumbnail: ['tag', 'story_mention', 'caption_mention'].includes(type) ? row.post_thumbnail ?? undefined : row.actor?.avatar_url ?? undefined,
   };
 }
 

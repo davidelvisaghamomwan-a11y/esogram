@@ -18,7 +18,7 @@ const requests = new Map();
 const deferred = (id) => new Promise((resolve, reject) => requests.set(id, { resolve, reject }));
 const feed = createStore((set) => ({ pendingDeleteIds: [], posts: [{ id: 'one' }, { id: 'two' }], hiddenIds: [],
   removePost: (id) => set((state) => ({ posts: state.posts.filter((post) => post.id !== id), hiddenIds: [...state.hiddenIds, id] })) }));
-const profile = createStore(() => ({ posts: [{ id: 'one' }, { id: 'two' }], savedPostIds: ['one', 'two'] }));
+const profile = createStore(() => ({ posts: [{ id: 'one' }, { id: 'two' }], savedPostIds: ['one', 'two'], archivePosts: [{ id: 'one' }, { id: 'two' }] }));
 const { deletePostOptimistically } = load('lib/postRemoval.ts', {
   '@/lib/api': { deletePost: deferred }, '@/store/feedStore': { useFeedStore: feed }, '@/store/profileStore': { useProfileStore: profile },
 });
@@ -54,6 +54,7 @@ const { useFilterStore: filters } = load('store/filterStore.ts', {
   assert.deepEqual(feed.getState().hiddenIds, ['two']);
   assert.deepEqual(profile.getState().posts, [{ id: 'one' }]);
   assert.deepEqual(profile.getState().savedPostIds, ['one']);
+  assert.deepEqual(profile.getState().archivePosts, [{ id: 'one' }]);
 
   const failing = highlights.getState().remove('failed-highlight');
   assert.deepEqual(highlights.getState().hiddenIds, ['failed-highlight']);

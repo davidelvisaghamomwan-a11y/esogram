@@ -164,18 +164,7 @@ export default function SafetyCenterScreen() {
 
       <SectionHeader title="Who can interact with you" />
       <SettingsGroup footer="These choices apply to your public posts. A private account still needs follow requests.">
-        <SettingsPickerRow
-          title="Who can tag you"
-          icon="pricetag-outline"
-          value={settings.tagsFrom}
-          valueLabel={audienceLabel(settings.tagsFrom)}
-          options={SAFETY_AUDIENCES}
-          onChange={(value) => {
-            updateSetting('tagsFrom', value as typeof settings.tagsFrom);
-            void saveSafetySetting('tagsFrom', value as (typeof SAFETY_AUDIENCES)[number]['value']).catch(() => {});
-          }}
-          sheetTitle="Who can tag you"
-        />
+        <SettingsRow title="Tag settings" icon="pricetag-outline" onPress={() => go('/settings/tags')} />
         <SettingsPickerRow
           title="Who can mention you"
           icon="at-outline"
@@ -199,13 +188,6 @@ export default function SafetyCenterScreen() {
             show(`Messages: ${audienceLabel(value === 'followers' ? 'followers' : value === 'off' ? 'off' : 'everyone')}.`);
           }}
           sheetTitle="Who can message you"
-        />
-        <SettingsToggleRow
-          title="Review tags manually"
-          subtitle="Approve each tag before it shows on your profile"
-          icon="checkmark-circle-outline"
-          value={settings.manualTagReview}
-          onChange={(value) => updateSetting('manualTagReview', value)}
         />
       </SettingsGroup>
 

@@ -480,21 +480,8 @@ export function ProfileHeader({
       </View>
 
       {/* Highlights */}
+      {(myHighlights.length > 0 || isMe) && <Text style={{ color: theme.text, fontFamily: 'Poppins-Bold', fontSize: 24 }}>Highlights</Text>}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.highlightsRow}>
-        {isMe ? (
-          <Pressable
-            onPress={onNewHighlight}
-            style={styles.highlightItem}
-            accessibilityRole="button"
-            accessibilityLabel="New highlight">
-            <View style={[styles.highlightCircle, styles.newHighlight, { borderColor: theme.border }]}>
-              <Ionicons name="add" size={28} color={theme.text} />
-            </View>
-            <Text style={[styles.highlightLabel, { color: theme.text }]} numberOfLines={1}>
-              New
-            </Text>
-          </Pressable>
-        ) : null}
         {myHighlights.filter((highlight) => !hiddenHighlights.includes(highlight.id)).map((highlight) => (
           <Pressable
             key={highlight.id}
@@ -513,6 +500,14 @@ export function ProfileHeader({
             </Text>
           </Pressable>
         ))}
+        {isMe ? (
+          <Pressable onPress={onNewHighlight} style={styles.highlightItem} accessibilityRole="button" accessibilityLabel="New highlight">
+            <View style={[styles.highlightCircle, styles.newHighlight, { borderColor: theme.border, borderStyle: 'dashed' }]}>
+              <Ionicons name="add" size={28} color={theme.text} />
+            </View>
+            <Text style={[styles.highlightLabel, { color: theme.text, fontSize: 18 }]} numberOfLines={1}>Add new</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -618,7 +613,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   highlightsRow: { gap: 16, paddingVertical: 16, paddingRight: 8 },
-  highlightItem: { alignItems: 'center', width: 70 },
+  highlightItem: { alignItems: 'center', width: 100 },
   highlightCircle: {
     width: 62,
     height: 62,
@@ -629,5 +624,5 @@ const styles = StyleSheet.create({
   },
   highlightImage: { width: '100%', height: '100%', borderRadius: 28 },
   newHighlight: { alignItems: 'center', justifyContent: 'center', borderStyle: 'dashed' },
-  highlightLabel: { fontSize: 12, marginTop: 5 },
+  highlightLabel: { fontFamily: 'Poppins-Bold', fontSize: 20, marginTop: 5 },
 });

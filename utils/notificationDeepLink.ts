@@ -21,10 +21,12 @@ export function routeForNotification(notification: AppNotification): string {
 
   switch (notification.kind) {
     case 'like':
-    case 'tag_post':
     case 'mention_post':
     case 'memory':
       return notification.postId ? `/post/${notification.postId}` : '/notifications';
+
+    case 'tag_post':
+      return notification.postId ? `/tag-approval?postId=${encodeURIComponent(notification.postId)}` : '/tag-approval';
 
     case 'comment':
     case 'comment_like':
@@ -55,7 +57,8 @@ export function routeForNotification(notification: AppNotification): string {
 
     case 'mention_story':
       // The viewer takes the name as a path segment.
-      return `/story/${encodeURIComponent(notification.storyUser ?? notification.actor ?? '')}`;
+      return notification.storyId ? `/story/${encodeURIComponent(notification.storyId)}`
+        : notification.storyUser ? `/story/${encodeURIComponent(notification.storyUser)}` : '/notifications';
 
     case 'story_like':
       // "Alex liked your story" opens the Likes tab of that story.
@@ -86,6 +89,11 @@ export function routeForNotification(notification: AppNotification): string {
 /** The route for a push payload. Null when the payload names nothing. */
 export function routeForPushData(data: Record<string, unknown> | null | undefined): string | null {
   if (!data) return null;
+
+  if (data.type === 'tag') return typeof data.postId === 'string' && data.postId
+    ? `/tag-approval?postId=${encodeURIComponent(data.postId)}` : '/tag-approval';
+  if (data.type === 'story_mention') return typeof data.storyId === 'string' && data.storyId
+    ? `/story/${encodeURIComponent(data.storyId)}` : '/notifications';
 
   // A full link wins: the server can send one and the parser does the rest.
   if (typeof data.url === 'string' && data.url) {

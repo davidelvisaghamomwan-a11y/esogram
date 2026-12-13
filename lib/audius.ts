@@ -20,18 +20,20 @@ type TrackListResponse = { tracks: AudiusTrack[] };
 type ArtistListResponse = { artists: AudiusArtist[] };
 
 /** Search public Audius tracks through Esogram's Worker proxy. */
-export async function searchAudiusTracks(query: string): Promise<AudiusTrack[]> {
+export async function searchAudiusTracks(query: string, offset = 0): Promise<AudiusTrack[]> {
   const value = query.trim();
   if (!value) return [];
   const result = await apiRequest<TrackListResponse>(
-    `/api/music/tracks/search?q=${encodeURIComponent(value)}&limit=25`
+    `/api/music/tracks/search?q=${encodeURIComponent(value)}&limit=25&offset=${offset}`
   );
   return result.tracks ?? [];
 }
 
 /** Trending tracks from the public Audius catalogue. */
-export async function getTrendingAudiusTracks(): Promise<AudiusTrack[]> {
-  const result = await apiRequest<TrackListResponse>('/api/music/trending?limit=25');
+export async function getTrendingAudiusTracks(genre = '', offset = 0): Promise<AudiusTrack[]> {
+  const result = await apiRequest<TrackListResponse>(
+    `/api/music/trending?limit=25&offset=${offset}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}`
+  );
   return result.tracks ?? [];
 }
 

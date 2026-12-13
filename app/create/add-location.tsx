@@ -39,6 +39,7 @@ import { useLocationStore } from '@/store/locationStore';
 import { CreateHeader } from '@/components/create/ui';
 import { Empty, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { goBack } from '@/utils/navigation';
+import { isApiConfigured } from '@/lib/config';
 
 function toDraft(place: Place): CreateLocation {
   return {
@@ -91,6 +92,7 @@ export default function AddLocationScreen() {
       return;
     }
     let alive = true;
+    setRemoteResults(null);
     void searchRemote(debounced).then((rows) => {
       if (alive) setRemoteResults(rows);
     });
@@ -118,7 +120,7 @@ export default function AddLocationScreen() {
   const all = useMemo(() => Object.values(locations), [locations]);
   const nearby = useMemo(() => {
     if (nearbyIds.length) return nearbyIds.map((id) => locations[id]).filter(Boolean) as Place[];
-    return all.slice(0, 6);
+    return isApiConfigured ? [] : all.slice(0, 6);
   }, [all, locations, nearbyIds]);
   const recents = recentIds.map((id) => locations[id]).filter(Boolean) as Place[];
 
@@ -148,17 +150,14 @@ export default function AddLocationScreen() {
         longitude: point.lng,
       });
       const name = geo ? formatPlaceName(geo) : 'Current location';
-      const place: Place = {
-        id: `current-${point.lat.toFixed(3)}-${point.lng.toFixed(3)}`.replace(/\./g, '').toLowerCase(),
+      const place = await createCustomLocation({
         name,
         address: [geo?.street, geo?.city, geo?.country].filter(Boolean).join(', ') || name,
         city: geo?.city ?? '',
         country: geo?.country ?? '',
         lat: point.lat,
         lng: point.lng,
-        postsCount: 0,
-        custom: true,
-      };
+      });
       const draft: CreateLocation = {
         ...toDraft(place),
         name,
@@ -181,24 +180,26 @@ export default function AddLocationScreen() {
       show('Add a place name first.');
       return;
     }
-    const place = await createCustomLocation({
-      name: customName,
-      address: customAddress,
-      lat: position?.lat,
-      lng: position?.lng,
-    });
-    setSelectedLocation(place);
-    const draft: CreateLocation = { ...toDraft(place), name: place.name, subtitle: place.address };
-    setLocation(draft);
-    setCustomOpen(false);
-    setCustomName('');
-    setCustomAddress('');
-    show('Location added');
-    setTimeout(() => goBack('/create/caption'), 350);
+    try {
+      const place = await createCustomLocation({
+        name: customName,
+        address: customAddress,
+        lat: position?.lat,
+        lng: position?.lng,
+      });
+      setSelectedLocation(place);
+      const draft: CreateLocation = { ...toDraft(place), name: place.name, subtitle: place.address };
+      setLocation(draft);
+      setCustomOpen(false);
+      setCustomName('');
+      setCustomAddress('');
+      show('Location added');
+      setTimeout(() => goBack('/create/caption'), 350);
+    } catch { show('Could not save this place. Please try again.'); }
   };
 
   const showSearch = Boolean(debounced.trim());
-  const results = remoteResults ?? (showSearch ? all.filter((item) =>
+  const results = remoteResults ?? (showSearch && !isApiConfigured ? all.filter((item) =>
     `${item.name} ${item.city} ${item.country} ${item.address}`.toLowerCase().includes(debounced.toLowerCase())
   ) : []);
 
@@ -206,15 +207,15 @@ export default function AddLocationScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <CreateHeader title="Add location" onBack={() => goBack('/create/caption')} />
 
-      <View style={[styles.searchWrap, { borderColor: '#DBDBDB', backgroundColor: '#EFEFEF' }]}>
-        <Ionicons name="search" size={18} color="#737373" />
+      <View style={[styles.searchWrap, { borderColor: theme.border, backgroundColor: theme.surface }]}>
+        <Ionicons name="search" size={18} color={theme.textMuted} />
         <TextInput
           ref={input}
           value={query}
           onChangeText={setQuery}
           placeholder="Search places"
-          placeholderTextColor="#737373"
-          style={[styles.input, { color: '#000000' }]}
+          placeholderTextColor={theme.textMuted}
+          style={[styles.input, { color: theme.text }]}
           autoCorrect={false}
           autoFocus
           returnKeyType="search"
@@ -222,7 +223,7 @@ export default function AddLocationScreen() {
         />
         {query ? (
           <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search">
-            <Ionicons name="close-circle" size={18} color="#737373" />
+            <Ionicons name="close-circle" size={18} color={theme.textMuted} />
           </Pressable>
         ) : null}
       </View>

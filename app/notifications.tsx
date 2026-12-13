@@ -33,6 +33,7 @@ import {
 } from '@/lib/notificationData';
 import { generateNotificationLink, routeForNotification } from '@/utils/notificationDeepLink';
 import { go, goBack } from '@/utils/navigation';
+import { loadPendingTags } from '@/lib/tagApprovalApi';
 import { PAGE_SIZE, selectVisibleNotifications, useNotificationStore } from '@/store/notificationStore';
 
 const EMPTY_COPY: Record<NotificationFilter, string> = {
@@ -84,6 +85,12 @@ export default function NotificationsScreen() {
   const mutedUsers = useNotificationStore((state) => state.mutedUsers);
   const disabledKinds = useNotificationStore((state) => state.disabledKinds);
   const [sheetFor, setSheetFor] = useState<AppNotification | null>(null);
+  const [pendingTags, setPendingTags] = useState<number | null>(null);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void loadPendingTags().then((rows) => { if (active) setPendingTags(rows.length); }).catch(() => { if (active) setPendingTags(null); });
+    return () => { active = false; };
+  }, []));
 
   const visible = useMemo(
     () => selectVisibleNotifications({ notifications, filter, mutedUsers, disabledKinds }),
@@ -183,6 +190,11 @@ export default function NotificationsScreen() {
         </View>
       </View>
 
+      <Pressable accessibilityRole="button" accessibilityLabel={`Tag Approval${pendingTags !== null ? `, ${pendingTags} pending` : ''}`}
+        onPress={() => go('/tag-approval')} style={{ minHeight: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Text style={{ color: palette.text, fontWeight: '700' }}>Tag Approval</Text>
+        {pendingTags ? <View style={{ backgroundColor: palette.danger, borderRadius: 12, minWidth: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: palette.onBlue, fontWeight: '700' }}>{pendingTags}</Text></View> : null}
+      </Pressable>
       <NotificationTabs active={filter} onSelect={chooseFilter} />
 
       <View style={styles.markRow}>

@@ -93,6 +93,12 @@ export default function PrivacySettingsScreen() {
           onChange={togglePrivate}
         />
         <SettingsRow
+          title="Tags"
+          subtitle="Who can tag you and tag approval"
+          icon="pricetag-outline"
+          onPress={() => go('/settings/tags')}
+        />
+        <SettingsRow
           title="Location"
           subtitle="Add by default, story sticker, device access"
           icon="location-outline"

@@ -5,30 +5,24 @@
  * blue Post button when there is text. In reply mode a bar above says
  * "Replying to @name" with a cancel X; the reply goes to the parent comment.
  *
- * Typing "@" opens a short list of people, filtered as you type. A tap replaces
- * the handle being typed with the full one and a space, and the cursor goes to
- * the end of what was written. The same sheet is used on a caption.
- * The GIF and sticker pickers insert text, so the comment stays plain text that
- * the server can store.
+ * Typing "@" opens a short list of people, filtered as you type. A tap inserts
+ * the full handle and a space. The GIF and sticker pickers insert text, so the
+ * comment stays plain text that the server can store.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef, useState } from 'react';
-import {
-  Image,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { Sheet } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { MentionSuggestions } from '@/components/MentionSuggestions';
-import { COMMENT_EMOJIS, COMMENT_STICKERS, GIF_LIBRARY } from '@/lib/mockComments';
-import { applyMention, findActiveMention } from '@/utils/parseMentions';
-import { placeCursorAt } from '@/utils/textCursor';
+import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
+import {
+  COMMENT_EMOJIS,
+  COMMENT_STICKERS,
+  GIF_LIBRARY,
+} from '@/lib/mockComments';
 
 type PickerKind = 'gif' | 'emoji' | 'sticker';
 
@@ -60,49 +54,8 @@ export function CommentComposer({
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const [picker, setPicker] = useState<PickerKind | null>(null);
-  const inputRef = useRef<TextInput>(null);
-  // Where the cursor is. setNativeProps puts it back after a tap on a handle.
-  const caret = useRef(0);
-  const [suggestion, setSuggestion] = useState<{
-    query: string;
-    startIndex: number;
-    endIndex: number;
-  } | null>(null);
 
-  // A send clears the draft from above, so the sheet closes with it.
-  useEffect(() => {
-    if (draft.length === 0) {
-      setSuggestion(null);
-      caret.current = 0;
-    }
-  }, [draft]);
-
-  const previous = useRef(draft);
-
-  const handleChange = (value: string) => {
-    onChange(value);
-    // Native reports the cursor on every keystroke; the web field may not, so a
-    // longer value means the letters went in at the end.
-    let at = Math.min(caret.current, value.length);
-    if (value.length > previous.current.length) {
-      const added = value.length - previous.current.length;
-      at = at === 0 ? value.length : Math.min(value.length, at + added);
-    }
-    previous.current = value;
-    caret.current = at;
-    setSuggestion(findActiveMention(value, at));
-  };
-
-  const handleSelectUser = (username: string) => {
-    if (!suggestion) return;
-    onChange(applyMention(draft, suggestion.startIndex, suggestion.endIndex, username));
-    const nextCaret = suggestion.startIndex + username.length + 2;
-    caret.current = nextCaret;
-    setSuggestion(null);
-    inputRef.current?.focus();
-    // The field is native, so the cursor is set on the native input.
-    placeCursorAt(inputRef.current, nextCaret);
-  };
+  const textInput = useCaptionTokens(draft, onChange);
 
   const insert = (value: string) => onChange(`${draft}${value}`);
 
@@ -132,12 +85,7 @@ export function CommentComposer({
         </View>
       ) : null}
 
-      {/* The suggestion sheet sits above the field, as it does on a caption. */}
-      <MentionSuggestions
-        visible={suggestion !== null}
-        mentionQuery={suggestion?.query ?? ''}
-        onSelectUser={handleSelectUser}
-      />
+      <MentionSuggestions mentionQuery={textInput.token?.query ?? ''} visible={textInput.token?.symbol === '@'} onSelectUser={textInput.insert} />
 
       {/* The emoji row: one tap adds the emoji to the draft. */}
       <View style={styles.quickRow}>
@@ -161,12 +109,10 @@ export function CommentComposer({
           style={{ marginBottom: 4 }}
         />
         <TextInput
-          ref={inputRef}
+          ref={textInput.inputRef}
           value={draft}
-          onChangeText={handleChange}
-          onSelectionChange={(event) => {
-            caret.current = event.nativeEvent.selection.end;
-          }}
+          onChangeText={textInput.onChangeText}
+          onSelectionChange={textInput.onSelectionChange}
           placeholder={
             replyTo
               ? `Reply to ${replyTo}…`

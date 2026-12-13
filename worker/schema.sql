@@ -52,6 +52,12 @@ CREATE TABLE IF NOT EXISTS follows (
   PRIMARY KEY (follower_id, following_id)
 );
 
+CREATE TABLE IF NOT EXISTS locations (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, city TEXT, country TEXT,
+  lat REAL, lng REAL, created_by TEXT, custom INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_locations_name ON locations (name);
+
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -80,6 +86,7 @@ CREATE TABLE IF NOT EXISTS posts (
   -- 'ready' once R2 holds the object; the row is only inserted after that check.
   upload_status TEXT NOT NULL DEFAULT 'ready',
   caption TEXT,
+  location_id TEXT,
   tags TEXT,
   audio_track_id TEXT,
   audio_title TEXT,
@@ -96,6 +103,20 @@ CREATE TABLE IF NOT EXISTS likes (
   created_at TEXT NOT NULL,
   PRIMARY KEY (post_id, user_id)
 );
+
+CREATE TABLE IF NOT EXISTS post_tags (
+  id TEXT PRIMARY KEY,
+  post_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  tagged_by TEXT NOT NULL,
+  x REAL NOT NULL DEFAULT 0.5,
+  y REAL NOT NULL DEFAULT 0.5,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_at TEXT NOT NULL,
+  UNIQUE(post_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_post_tags_post ON post_tags (post_id);
+CREATE INDEX IF NOT EXISTS idx_post_tags_user ON post_tags (user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS saves (
   post_id TEXT NOT NULL,
@@ -119,8 +140,26 @@ CREATE TABLE IF NOT EXISTS stories (
   media_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
+  shared_story_id TEXT,
+  allow_reshare INTEGER NOT NULL DEFAULT 0,
   moderation_status TEXT NOT NULL DEFAULT 'approved',
   save_to_archive INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS story_archive (
+  story_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  media_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  archived_at TEXT NOT NULL,
+  is_archived INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS idx_story_archive_owner ON story_archive (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS story_mentions (
+  story_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  PRIMARY KEY (story_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS verification_codes (
@@ -195,6 +234,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   actor_id TEXT NOT NULL,
   type TEXT NOT NULL,
   post_id TEXT,
+  story_id TEXT,
   created_at TEXT NOT NULL,
   read_at TEXT
 );
@@ -216,7 +256,17 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id TEXT NOT NULL,
   body TEXT,
   media_key TEXT,
+  kind TEXT NOT NULL DEFAULT 'text',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  story_id TEXT,
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS message_reads (
+  message_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  read_at TEXT NOT NULL,
+  PRIMARY KEY (message_id, user_id)
 );
 
 -- Settings saved against the account, so another phone reads the same values.

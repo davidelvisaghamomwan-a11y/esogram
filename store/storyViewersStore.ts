@@ -42,6 +42,9 @@ import {
 import type { ProfileUser } from '@/lib/profileData';
 
 const STORAGE_KEY = 'instaclone.storyViewers.v1';
+// Device caches from older versions may contain generated viewer fixtures.
+// Clear them once per remote story before fetching its authoritative list.
+const initializedRemoteStories = new Set<string>();
 
 type Persisted = {
   viewers: Record<string, ViewerRow[]>;
@@ -110,7 +113,7 @@ function rowFor(storyId: string, username: string, at: string): ViewerRow {
     id: `${storyId}-${username}`,
     username,
     name: user?.displayName ?? username.replace(/[._]/g, ' '),
-    avatarUrl: user?.avatar ?? `https://i.pravatar.cc/120?u=${encodeURIComponent(username)}`,
+    avatarUrl: user?.avatar ?? '',
     isFollowing: following.includes(username),
     isFollower: followers.includes(username),
     viewedAt: timeAgoLabel(at),
@@ -130,10 +133,12 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
       const raw = await AsyncStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw) as Partial<Persisted>;
+      const uninitialized = <T,>(rows: Record<string, T> | undefined) =>
+        Object.fromEntries(Object.entries(rows ?? {}).filter(([id]) => !initializedRemoteStories.has(id)));
       set((state) => ({
-        viewers: { ...state.viewers, ...(saved.viewers ?? {}) },
-        likes: { ...state.likes, ...(saved.likes ?? {}) },
-        replies: { ...state.replies, ...(saved.replies ?? {}) },
+        viewers: { ...state.viewers, ...uninitialized(saved.viewers) },
+        likes: { ...state.likes, ...uninitialized(saved.likes) },
+        replies: { ...state.replies, ...uninitialized(saved.replies) },
         seenSent: { ...state.seenSent, ...(saved.seenSent ?? {}) },
         loaded: { ...state.loaded, ...Object.keys(saved.viewers ?? {}).reduce((acc, id) => ({ ...acc, [id]: true }), {}) },
       }));
@@ -149,9 +154,18 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
   },
 
   ensure: (storyId) => {
-    if (get().loaded[storyId]) return;
     const story = useStoryStore.getState().storyById(storyId);
     if (!story) return;
+    if (story.remoteId) {
+      if (!initializedRemoteStories.has(storyId)) {
+        initializedRemoteStories.add(storyId);
+        set((state) => ({ loaded: { ...state.loaded, [storyId]: true },
+          viewers: { ...state.viewers, [storyId]: [] },
+          likes: { ...state.likes, [storyId]: [] }, replies: { ...state.replies, [storyId]: [] } }));
+      }
+      return;
+    }
+    if (get().loaded[storyId]) return;
 
     set((state) => ({
       loaded: { ...state.loaded, [storyId]: true },
@@ -216,7 +230,7 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
               avatarUrl:
                 row.avatar_url ??
                 user?.avatar ??
-                `https://i.pravatar.cc/120?u=${encodeURIComponent(row.username)}`,
+                '',
               isFollowing: following.includes(row.username),
               isFollower: followers.includes(row.username),
               viewedAt: timeAgoLabel(row.seen_at),
@@ -330,6 +344,7 @@ export const useStoryViewersStore = create<StoryViewersState>((set, get) => ({
   },
 
   reset: () => {
+    initializedRemoteStories.clear();
     set({ ...EMPTY, lastAdded: null });
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
   },

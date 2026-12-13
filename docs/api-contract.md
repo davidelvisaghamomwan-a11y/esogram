@@ -261,7 +261,23 @@ stays on the device. No offline upload is presented as server-stored.
 | --- | --- | --- |
 | GET | `/api/explore?limit=30&cursor=` | `{ posts: [{ id, image_key }], next_cursor }` — public posts ranked by recent likes |
 | GET | `/api/search?q=` | `{ users: UserRow[], hashtags: string[], posts: [{ id, image_key }] }` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a7c1b2e2af9b29697e7e0e705ed3d97f08de643f9d1ee2f9caba4f0fcade5a04 -->
+
 | GET | `/api/search/suggestions` | `{ users: UserRow[], hashtags: string[] }` — shown before the viewer types |
+| GET | `/api/discover/explore` | Up to 30 approved public posts from other accounts the viewer does not follow, ordered by likes then recency; excludes blocked and deactivated accounts. Returns `{ posts: PostRow[] }`. |
+| GET | `/api/discover/search?q=` | Returns `{ users, hashtags }`, with hashtag rows `{ name, postsCount, categories: [] }`; counts include only posts visible to the caller. A leading # limits results to hashtags. |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e11b0f519f1a0bec70ac0615d227223cc1fd83d40b6c4e4d0092a435493ff41f -->
+
+| GET | `/api/discover/hashtags/:tag?tab=top|recent|reels` | Up to 30 visible approved posts with an exact hashtag. Top sorts by likes, Recent by creation time, Reels selects videos sorted by creation time. |
+| GET | `/api/discover/locations/:id` | Up to 30 approved posts at the place visible to the caller, ordered by recency and excluding blocked or inactive accounts. |
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Details the Worker must honour:
 
@@ -303,8 +319,15 @@ Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/threads` | thread list with last message + members |
-| GET | `/api/threads/:id/messages?cursor=` | message page |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:080c5351026a63582833404d34c34393a60a39225fd1b0b503f451ed47ea70fc -->
+
+| GET | `/api/threads/:id/messages` | Latest 200 messages, oldest first. A story reply includes its caption and thumbnail only while the requester may view that story; `seen` is returned for the sender when a recipient has read receipts enabled. |
+| POST | `/api/threads/:id/read` | Body `{ messageIds: string[] }`; records up to 200 received messages in this thread, subject to the reader's `readReceipts` setting. |
 | POST | `/api/threads/:id/messages` | body `{ body, media_key? }` |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | POST | `/api/threads/:id/poll` | body `{ question, options, duration, allowMultiple }`; returns the poll |
 | POST | `/api/poll/:id/vote` | body `{ optionId }`; one vote each unless multiple is allowed |
 | POST | `/api/poll/:id/close` | creator only; returns the closed poll with the winner |
@@ -1126,18 +1149,39 @@ Tables: `stories`, `story_polls`, `story_poll_votes`, `story_questions`,
 | POST | `/api/stories/:id/question` | `{ text }` | `{ ok: true }` |
 | POST | `/api/stories/:id/slider` | `{ value: 0-100 }` | `{ ok: true }` |
 | POST | `/api/stories/:id/sticker` | — | `{ ok: true }` |
-| POST | `/api/highlights` | `{ title, storyIds }` | `{ id, story_ids }`, `201` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:45ceb6e345ce0528c2c1e6b16f026a1eaa067345e04c9f31446e4abb940a1183 -->
+
+| POST | `/api/highlights` | `{ title, storyIds, coverStoryId? }` | `{ id, story_ids }`, `201`; cover must be one of the selected stories |
+| POST | `/api/stories/:id/archive-reshare` | — | Owner only: copy an expired saved story into a new 24-hour story, preserving its audience. Stories originally shared by another user cannot be re-shared from archive. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:401e77f8249899e4fe0b185911b88588ce89decea49ff16ac4b578a8a59bff31 -->
 
 | GET | `/api/highlights/:username` | — | `{ highlights: [...] }` with audience-filtered story IDs and cover |
 | GET | `/api/highlights/:username/:id` | — | `{ id, title, stories: StoryFeedRow[] }` with the playable stories this viewer can see |
-| PATCH | `/api/highlights/:id` | `{ title }` | Renames the owner's highlight |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e8c8a8b73eecca9171e6cf33559c288a9ddf9ef359e251fdb3724646bd99061d -->
+
+| PATCH | `/api/highlights/:id` | `{ title?, storyIds?, coverStoryId? }` | Owner only; updates name, stories and cover. Selected stories must belong to the owner and be active or saved in the archive. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | DELETE | `/api/highlights/:id` | — | Removes the highlight while retaining archived stories |
 | GET | `/api/me/story-archive` | Optional `include_active=1` query | Owner only: expired saved stories, plus active stories for the Highlight picker when requested |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:b75164a9ce2baecc7e1a0d53f27a1ba3e5884152d1d822473062dbff5bb4053c -->
+
 Story publishing accepts `save_to_archive` (default true, including existing rows whose historical preference was not stored). Expired highlights still follow the original story's moderation, account privacy, blocks and audience. Removing the last highlight stops other viewers from reading expired media; the archive remains private.
+
+`GET /api/archive?userId=<id>` is an owner-only alias; a different user ID returns 403. A five-minute Worker cron indexes up to 500 expired, eligible stories per run in `story_archive`. The canonical `stories` rows remain in place for existing highlight and protected-media references; archive reads also work before the cron runs. Deleting a story or account removes its archive index.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -1463,19 +1507,33 @@ stays as it was. The photo goes to `POST /api/me/avatar` and is served from
 
 Table: `calls`. Only the account that made the call can change it (`403 not_owner`).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:06f17b4e86a890eb4562150a0b53822e6cf61875430874a9a320084592663be2 -->
+
 ## Places
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/locations/search?q=` | a list; empty `q` lists the busiest places |
-| GET | `/api/locations/nearby?lat=&lng=` | nearest 20, each with `distanceKm`; a missing point is `400 invalid_point` |
-| GET | `/api/locations/:id` | one place |
-| GET | `/api/locations/:id/posts` | the posts tagged here |
-| POST | `/api/locations` | a custom place |
+| GET | `/api/locations/search?q=` | authenticated place search; empty query lists places |
+| GET | `/api/locations/nearby?lat=&lng=` | nearest 20 with `distanceKm`; invalid coordinates return 400 |
+| GET | `/api/locations/:id` | one place with visible post count and coordinates availability |
+| GET | `/api/locations/:id/posts?sort=top\|recent` | visible posts ordered by likes or recency |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:34e76ace688c8d94c8c3bccf9021f3a3b15f5e4b1bc85946c1bc6dd53416ffab -->
+
+| GET, POST, DELETE | `/api/locations/:id/saved` | read, add, or remove the current account's bookmark |
+| GET, POST, DELETE | `/api/locations/:id/follow` | read, follow, or unfollow for the current account |
+
+<!-- /coderabbit-ai-generated:v1 -->
+| POST | `/api/locations` | create a custom place |
 | POST | `/api/posts/:id/location` | body `{ location_id }`; owner only |
 
-Tables: `locations`, plus `posts.location_id`.
+`POST /api/posts` accepts an existing `location_id` and saves it in the post transaction. Tables: `locations`, `posts.location_id`, and the `savedPlaces` user setting.
 
+
+<!-- /coderabbit-ai-generated:v1 -->
 ## Notes
 
 | Method | Path | Notes |

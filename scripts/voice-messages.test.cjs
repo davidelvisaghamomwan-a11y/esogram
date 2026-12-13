@@ -6,7 +6,6 @@ const { createHash } = require('node:crypto');
 const source = readFileSync('worker/src/index.js', 'utf8');
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync('worker/schema.sql', 'utf8'));
-db.exec('ALTER TABLE messages ADD COLUMN kind TEXT; ALTER TABLE messages ADD COLUMN duration_ms INTEGER');
 db.exec("PRAGMA foreign_keys=OFF; INSERT INTO thread_members(thread_id,user_id) VALUES ('chat','sender'),('chat','listener'),('other','outsider')");
 const one = async (_env, sql, ...args) => db.prepare(sql).get(...args);
 class HttpError extends Error {

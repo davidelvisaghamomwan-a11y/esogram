@@ -187,6 +187,10 @@ const Home = () => {
   // The tab bar bumps this counter when Home is tapped while it is already on
   // screen: Instagram scrolls the feed to the top instead of reloading it.
   const listRef = useRef(null);
+  const seenHashtagPosts = useRef(null);
+  const [newHashtagPosts, setNewHashtagPosts] = useState(0);
+
+  useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
   const homeTick = useTabStore((state) => state.scrollTicks.home);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
 
@@ -242,6 +246,9 @@ const Home = () => {
       ]);
       setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
       const safePosts = Array.isArray(page?.posts) ? page.posts.filter((post) => post && typeof post.id === 'string' && post.author && typeof post.author.username === 'string' && Array.isArray(post.media)) : [];
+      const hashtagIds = safePosts.filter((post) => post.source === 'followedHashtag').map((post) => post.id);
+      if (feedView === 'forYou' && !page.error && seenHashtagPosts.current) setNewHashtagPosts(hashtagIds.filter((id) => !seenHashtagPosts.current.has(id)).length);
+      if (feedView === 'forYou' && !page.error) seenHashtagPosts.current = new Set(hashtagIds);
       setPosts(safePosts.filter((post) => !hiddenPostIds.includes(post.id)));
       // A failed request shows its reason, not a bare "No posts yet".
       setFeedError(page.error ?? null);
@@ -654,6 +661,10 @@ const Home = () => {
       <FlatList
         ref={listRef}
         data={feedPosts}
+        onScrollToIndexFailed={({ index, averageItemLength }) => {
+          listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: true });
+          setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true }), 300);
+        }}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
         style={styles.list}
@@ -670,6 +681,7 @@ const Home = () => {
         }
         ListHeaderComponent={
           <View>
+            {newHashtagPosts > 0 ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text }}>{newHashtagPosts} new posts from hashtags you follow</Text><Pressable accessibilityRole="button" onPress={() => { const index = feedPosts.findIndex((post) => post.source === 'followedHashtag'); if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true }); setNewHashtagPosts(0); }}><Text style={{ color: theme.accent }}>View</Text></Pressable></View> : null}
             {liveSessions.length > 0 ? (
               <View style={{ paddingTop: 12, paddingBottom: 8 }}>
                 <Text style={{ color: theme.text, fontSize: 14, fontWeight: '800', paddingHorizontal: gutter, marginBottom: 10 }}>Live now</Text>
@@ -744,7 +756,7 @@ const Home = () => {
                   style={[styles.emptyAction, { borderColor: theme.border }]}
                   accessibilityRole="button">
                   <Text style={[styles.emptyActionText, { color: theme.text }]}>
-                    Show posts from everyone
+                    Show For You feed
                   </Text>
                 </Pressable>
               ) : null}

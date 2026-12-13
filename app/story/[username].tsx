@@ -15,6 +15,9 @@
  * animation, so a video and a photo share the same bar.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { useTheme } from '@/lib/theme';
+import { storyLocationPath } from '@/lib/storyLocation';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
@@ -58,7 +61,9 @@ import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { useBlockedStore } from '@/store/blockedStore';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
-import { sendStoryReply, useStoryStore } from '@/store/storyStore';
+import { sendStoryReply, storyFromRow, useStoryStore } from '@/store/storyStore';
+import { fetchStoryById, reshareStory } from '@/lib/storyApi';
+import { parseCaption } from '@/lib/postText';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
@@ -70,6 +75,7 @@ function flash(text: string) {
 }
 
 export default function StoryViewerScreen() {
+  const focused = useIsFocused();
   const params = useLocalSearchParams<{
     username?: string;
     id?: string;
@@ -77,6 +83,7 @@ export default function StoryViewerScreen() {
   }>();
   const raw = storyViewerParam(params);
   const insets = useSafeAreaInsets();
+  const theme = useTheme();
   const keyboardHeight = useKeyboardHeight();
   const blockedEntries = useBlockedStore((state) => state.entries);
   const blockedByOthers = useBlockedStore((state) => state.hasBlockedMe);
@@ -172,8 +179,10 @@ export default function StoryViewerScreen() {
   const [viewersOpen, setViewersOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [resharing, setResharing] = useState(false);
 
   const story: Story | undefined = stories[Math.min(index, Math.max(0, stories.length - 1))];
+  const locationSticker = story?.stickers.find((item) => item.type === 'location');
   const canViewStory = Boolean(story) && (isMine || (
     !blocked.includes(owner) &&
     !blockedEntries.some((entry) => entry.username === owner) &&
@@ -193,7 +202,11 @@ export default function StoryViewerScreen() {
   // story is not in the store yet.
   useEffect(() => {
     if (direct || stories.length) return;
-    void useStoryStore.getState().syncFromServer();
+    void useStoryStore.getState().syncFromServer().then(async () => {
+      if (!raw || useStoryStore.getState().storyById(raw)) return;
+      const row = await fetchStoryById(raw);
+      if (row) useStoryStore.getState().receiveStory(storyFromRow(row));
+    });
     // Only the first miss triggers the call.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [raw]);
@@ -253,7 +266,7 @@ export default function StoryViewerScreen() {
         : 5_000;
 
   useEffect(() => {
-    if (!story || !canViewStory || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
+    if (!focused || !story || !canViewStory || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
     const startedAt = Date.now() - elapsed.current;
     const timer = setInterval(() => {
       elapsed.current = Date.now() - startedAt;
@@ -267,24 +280,18 @@ export default function StoryViewerScreen() {
     return () => clearInterval(timer);
     // `next` closes over the current index; index is in the deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, barMs, paused, index, canViewStory, moreOpen, viewersOpen, blockOpen, shareOpen]);
+  }, [story?.id, barMs, paused, index, canViewStory, moreOpen, viewersOpen, blockOpen, shareOpen, focused]);
 
   // Seen after one second: the ring loses its colour and the owner gets a row.
   useEffect(() => {
-    if (!story || !canViewStory || isMine) return;
+    if (!focused || !story || !canViewStory || isMine || paused || moreOpen || viewersOpen || blockOpen || shareOpen) return;
     const timer = setTimeout(() => {
       markSeen(story.id);
-      /*
-       * Seen logic: one second of viewing (three for a video) sends
-       * POST /stories/:id/seen. `markSeen` on the viewers store records that
-       * call once per story and never for your own story — the owner is not a
-       * viewer of it.
-       */
       if (story.username !== me) useStoryViewersStore.getState().markSeen(story.id);
-    }, story.kind === 'video' ? 3000 : 1000);
+    }, 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id, story?.kind, markSeen, me, canViewStory, isMine]);
+  }, [story?.id, markSeen, me, canViewStory, isMine, focused, paused, moreOpen, viewersOpen, blockOpen, shareOpen]);
 
   const linkSticker = story?.stickers.find((sticker) => sticker.type === 'link');
 
@@ -374,6 +381,23 @@ export default function StoryViewerScreen() {
       await Share.share({ message: storyShareMessage(story), url: storyShareUrl(story) });
     } catch {
       flash('Could not share');
+    }
+  };
+
+  const addToStory = async () => {
+    if (!story || resharing) return;
+    setResharing(true);
+    setPaused(true);
+    try {
+      await reshareStory(story.remoteId ?? story.id);
+      await useStoryStore.getState().syncFromServer();
+      flash('Added to your story');
+      go('/home');
+    } catch {
+      flash('Could not share this story. It may no longer be available.');
+      setPaused(false);
+    } finally {
+      setResharing(false);
     }
   };
 
@@ -517,9 +541,9 @@ export default function StoryViewerScreen() {
         {/* The music level set in the editor, so the mix here is the mix viewers get. */}
         {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
           volume={story.musicVolume ?? 1}
-          playing={!muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
+          playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
         <StoryMedia story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
+          paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
@@ -543,23 +567,6 @@ export default function StoryViewerScreen() {
           />
         ))
       )}
-
-      {/* Text layers from the editor. */}
-      {story.texts?.map((layer) => (
-        <View
-          key={layer.id}
-          pointerEvents="none"
-          style={[
-            styles.textLayer,
-            {
-              left: `${layer.x * 100}%` as `${number}%`,
-              top: `${layer.y * 100}%` as `${number}%`,
-            },
-          ]}
-        >
-          <StoryText layer={layer} paused={paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
-        </View>
-      ))}
 
       {/* Text stories: the words sit over their colour. */}
       {story.kind === 'text' && story.text ? (
@@ -611,6 +618,13 @@ export default function StoryViewerScreen() {
         />
       </View>
 
+      {/* Text links sit above the story navigation tap zones. */}
+      {story.texts?.map((layer) => (
+        <View key={layer.id} pointerEvents={parseCaption(layer.text).some((part) => part.type !== 'text') ? 'box-none' : 'none'} style={[styles.textLayer, { left: `${layer.x * 100}%`, top: `${layer.y * 100}%` }]}>
+          <StoryText layer={layer} interactive paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
+        </View>
+      ))}
+
       {/* Top: progress, avatar, username, time, close, more. */}
       <View style={[styles.top, { paddingTop: insets.top + 6 }]}>
         <StoryProgress count={stories.length} index={index} progress={progress} paused={paused} />
@@ -654,6 +668,10 @@ export default function StoryViewerScreen() {
         </View>
       </View>
 
+      {story.originalUsername ? <Pressable onPress={() => go(`/profile/${encodeURIComponent(story.originalUsername!)}`)} style={{ position: 'absolute', top: insets.top + 82, left: 16, padding: 8, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.55)' }}><Text style={{ color: '#fff' }}>Shared from @{story.originalUsername}</Text></Pressable> : null}
+
+      {story.canReshare ? <Pressable accessibilityRole="button" disabled={resharing} onPress={() => void addToStory()} style={{ position: 'absolute', bottom: Math.max(insets.bottom, 14) + 80, alignSelf: 'center', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 20, backgroundColor: 'rgba(0,0,0,0.65)' }}><Text style={{ color: '#fff', fontWeight: '700' }}>{resharing ? 'Sharing…' : 'Add to your Story'}</Text></Pressable> : null}
+
       {/* Every sticker on the slide. */}
       <View style={styles.stickers} pointerEvents="box-none">
         {story.stickers.map((sticker) => (
@@ -682,6 +700,8 @@ export default function StoryViewerScreen() {
           </Text>
         </Pressable>
       ) : null}
+
+      {locationSticker?.type === 'location' ? <Pressable onPress={() => go(storyLocationPath(locationSticker))} accessibilityRole="link" accessibilityLabel={`View place ${locationSticker.name}`} style={{ position: 'absolute', alignSelf: 'center', bottom: Math.max(insets.bottom, 14) + (story.music ? 112 : 74), backgroundColor: theme.overlaySurface, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 8 }}><Text style={{ color: theme.accent, fontWeight: '700', fontSize: 16 }}>View Place</Text></Pressable> : null}
 
       {/* Bottom: reply, heart, share (other people) or viewers + counts (you). */}
       {/* Android draws edge to edge: the window does not shrink for the

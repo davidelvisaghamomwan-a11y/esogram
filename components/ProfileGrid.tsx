@@ -14,7 +14,9 @@
  * the outer ScrollView does the scrolling, so there is no second scroll area.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
+import { Image } from 'react-native';
+import { StoryThumbnail } from '@/components/story/StoryMedia';
+import { toImageSource, type MediaSource } from '@/lib/feed';
 import {
   ActivityIndicator,
   FlatList,
@@ -30,7 +32,9 @@ export type GridItem = {
   key: string;
   id: string;
   type: 'post' | 'reel';
-  image: string;
+  image: MediaSource;
+  sensitive?: boolean;
+  video?: boolean;
   /** Reels show a play icon and the view count. */
   views?: number;
   username?: string;
@@ -130,7 +134,7 @@ export function ProfileGrid({
           style={{ width: tileWidth, aspectRatio: tagged ? 1 : item.type === 'reel' ? 9 / 16 : 4 / 5 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
-          <Image source={item.image ? { uri: item.image } : undefined} style={[styles.tile, { backgroundColor: theme.skeleton }]} contentFit="cover" transition={120} />
+          {item.sensitive ? <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="eye-off-outline" size={24} color={theme.textMuted} /></View> : typeof item.image === 'string' ? <StoryThumbnail uri={item.image} style={[styles.tile, { backgroundColor: theme.skeleton }]} /> : <Image source={toImageSource(item.image)} style={[styles.tile, { backgroundColor: theme.skeleton }]} resizeMode="cover" />}
           {tagged ? (
             <View style={styles.taggedBadge}>
               <Ionicons name="person-outline" size={17} color="#171717" />
@@ -151,9 +155,9 @@ export function ProfileGrid({
               </View>
             </>
           ) : null}
-          {!tagged && item.carousel ? (
+          {!tagged && (item.carousel || item.video) ? (
             <View style={styles.carouselBadge}>
-              <Ionicons name="copy-outline" size={14} color="#FFFFFF" />
+              <Ionicons name={item.carousel ? "copy-outline" : "videocam"} size={14} color="#FFFFFF" />
             </View>
           ) : null}
         </TouchableOpacity>

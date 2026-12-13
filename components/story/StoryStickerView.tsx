@@ -47,6 +47,9 @@ import {
 } from '@/utils/cloudflareApi';
 import { pollEndsLabel } from '@/lib/pollDraft';
 import { STORY } from '@/lib/storyTheme';
+import { MentionPill } from '@/components/MentionSticker';
+import { LocationSticker } from '@/components/story/LocationSticker';
+import { storyLocationPath } from '@/lib/storyLocation';
 import type { StorySticker } from '@/lib/storyData';
 import { useStoryStore } from '@/store/storyStore';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -269,33 +272,18 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
 
   if (sticker.type === 'mention') {
     return (
-      <View style={[styles.anchor, base]}>
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={`Open @${sticker.username}`}
-          onPress={() => go(`/profile/${sticker.username}`)}
-          style={styles.pill}
-        >
-          <Text style={styles.mention}>@{sticker.username}</Text>
-        </Pressable>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
+        <MentionPill mention={sticker} onPress={() => go(`/profile/${sticker.username}`)} />
       </View>
     );
   }
 
   if (sticker.type === 'location') {
-    return (
-      <View style={[styles.anchor, base]}>
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={`Open location ${sticker.name}`}
-          onPress={() => go(`/explore/location/${sticker.locationId}`)}
-          style={styles.pill}
-        >
-          <Ionicons name="location" size={14} color="#FFFFFF" />
-          <Text style={styles.pillText}>{sticker.name}</Text>
-        </Pressable>
-      </View>
-    );
+    return <View style={[styles.anchor, base, { transform: [{ translateX: '-50%' }, { translateY: '-50%' }, { scale: sticker.scale ?? 1 }] }]}>
+      <Pressable accessibilityRole="link" accessibilityLabel={`Open location ${sticker.name}`} onPress={() => go(storyLocationPath(sticker))}>
+        <LocationSticker name={sticker.name} variant={sticker.style} />
+      </Pressable>
+    </View>;
   }
 
   if (sticker.type === 'hashtag') {

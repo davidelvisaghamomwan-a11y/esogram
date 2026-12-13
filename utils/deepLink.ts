@@ -1035,7 +1035,7 @@ export function parseDeepLink(url: string | null | undefined): DeepLink | null {
     if (segment === 'close-friends') {
       return { route: 'story/close-friends', path: '/story/close-friends', params };
     }
-    if (segment === 'camera' || segment === 'editor' || segment === 'drafts' || segment === 'settings') {
+    if (segment === 'camera' || segment === 'editor' || segment === 'drafts' || segment === 'settings' || segment === 'tag-people') {
       return {
         route: 'story',
         path: withQuery(`/story/${segment}`),

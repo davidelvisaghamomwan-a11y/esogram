@@ -51,6 +51,7 @@ export type DmMessage = {
   postId?: string;
   reelId?: string;
   storyId?: string;
+  storyCaption?: string;
   /** Shared profile, or the person in a story reply. */
   username?: string;
   /** Shared location. */

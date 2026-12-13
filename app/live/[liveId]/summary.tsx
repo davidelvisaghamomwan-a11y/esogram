@@ -18,7 +18,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -207,6 +207,8 @@ export default function LiveSummaryScreen() {
                 label="Viewers"
                 value={formatViewers(entry?.viewers_count ?? 0)}
               />
+              <SummaryCard icon="people-outline" label="Peak viewers" value={formatViewers(entry?.peak_viewers ?? 0)} />
+              <SummaryCard icon="chatbubble-outline" label="Comments" value={`${entry?.comments_count ?? 0}`} />
               <SummaryCard icon="gift-outline" label="Gifts" value={`${entry?.gifts_count ?? 0}`} />
               <SummaryCard icon="cash-outline" label="Earnings" value={money(earningsUSD)} />
             </View>

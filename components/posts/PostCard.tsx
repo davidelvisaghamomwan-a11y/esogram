@@ -389,6 +389,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         tags={post.tags}
         moreLabel={labels.more}
         onOpenProfile={openProfile}
+        onReport={openReport}
       />
 
       {/* Tappable tagged-people summary, matching the native Instagram feed. */}

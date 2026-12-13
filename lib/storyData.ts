@@ -10,6 +10,7 @@
  * link, music, countdown, gif.
  */
 import { STORY_DURATION } from '@/lib/storyTheme';
+import type { StoryMentionStyle } from '@/types/StoryMention';
 
 export type StoryKind = 'photo' | 'video' | 'boomerang' | 'text';
 
@@ -50,6 +51,8 @@ type StickerBase = {
   y: number;
 };
 
+export type LocationStickerStyle = 'classic' | 'gradient' | 'outline' | 'minimal';
+
 export type StorySticker =
   | (StickerBase & {
       type: 'poll';
@@ -78,8 +81,8 @@ export type StorySticker =
       scale?: number;
     })
   | (StickerBase & { type: 'slider'; emoji: string; value: number; question?: string; scale?: number })
-  | (StickerBase & { type: 'mention'; username: string })
-  | (StickerBase & { type: 'location'; locationId: string; name: string })
+  | (StickerBase & { type: 'mention'; username: string; userId?: string; userPhotoUrl?: string; scale?: number; style?: StoryMentionStyle })
+  | (StickerBase & { type: 'location'; locationId: string; name: string; address?: string; latitude?: number; longitude?: number; scale?: number; style?: LocationStickerStyle })
   | (StickerBase & { type: 'hashtag'; tag: string })
   | (StickerBase & { type: 'link'; url: string; label: string; linkId?: string; scale?: number })
   | (StickerBase & {
@@ -129,6 +132,9 @@ export type Story = {
   durationMs: number;
   createdAt: string;
   audience: 'everyone' | 'close_friends';
+  allowReshare?: boolean;
+  canReshare?: boolean;
+  originalUsername?: string;
   caption?: string;
   stickers: StorySticker[];
   likes: number;

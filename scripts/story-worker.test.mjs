@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 // authentication and unrelated provider imports are replaced in this harness.
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
 source = source.replace(/^import .*?;\n/gm, '');
-source = `const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};\n` + source;
+source = `const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],ensureAiCharacterPhotoColumns=()=>{};const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
@@ -14,12 +14,14 @@ source = source.slice(0, start) + `async function currentUser(request, env) {
   const id = request.headers.get('x-test-user');
   return id ? one(env, 'SELECT * FROM users WHERE id = ?', id) : null;
 }\n` + source.slice(end);
-source += '\nexport { home, storyFeed, storiesByUser, serveMedia, markStorySeen, reactStory, storyReply, storyPollVote, storyQuestionAnswer, storySlider, setStoryAudienceMember, createStory, listHighlights, listStoryArchive, createHighlight, getHighlight, updateHighlight, deleteHighlight };\n';
+source += '\nexport { home, storyFeed, storiesByUser, serveMedia, markStorySeen, storyViewers, reactStory, storyReply, threadMessages, markThreadRead, reshareArchivedStory, storyPollVote, storyQuestionAnswer, storySlider, setStoryAudienceMember, createStory, listHighlights, listStoryArchive, listRequestedStoryArchive, archiveExpiredStories, createHighlight, getHighlight, updateHighlight, deleteHighlight };\n';
 const handlers = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, is_private INTEGER, deactivated_at TEXT, deletion_requested_at TEXT, avatar_key TEXT, is_verified INTEGER);
-  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, music_track_id TEXT, music_start_at REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT);
+  CREATE TABLE stories (id TEXT PRIMARY KEY, user_id TEXT, audience TEXT, media_key TEXT, media_type TEXT, created_at TEXT, expires_at TEXT, moderation_status TEXT, poster_key TEXT, duration INTEGER, filter_id TEXT, filter_intensity REAL, photo_scale REAL, music_track_id TEXT, music_start_at REAL, music_title TEXT, music_artist TEXT, music_cover_url TEXT, background_color TEXT, stickers TEXT, text_layers TEXT, drawings TEXT, link_url TEXT, caption TEXT, save_to_archive INTEGER DEFAULT 1, is_highlighted INTEGER DEFAULT 0, highlight_id TEXT, shared_story_id TEXT, allow_reshare INTEGER DEFAULT 0);
+  CREATE TABLE story_mentions (story_id TEXT, user_id TEXT, PRIMARY KEY(story_id, user_id));
+  CREATE TABLE story_archive (story_id TEXT PRIMARY KEY, user_id TEXT, media_key TEXT, created_at TEXT, archived_at TEXT, is_archived INTEGER);
   CREATE TABLE story_highlights (id TEXT PRIMARY KEY, user_id TEXT, title TEXT, cover_key TEXT, created_at TEXT);
   CREATE TABLE story_highlight_items (highlight_id TEXT, story_id TEXT, created_at TEXT);
   CREATE TABLE follows (follower_id TEXT, following_id TEXT);
@@ -30,6 +32,11 @@ db.exec(`
   CREATE TABLE story_reactions (id TEXT, story_id TEXT, user_id TEXT, emoji TEXT, created_at TEXT);
   CREATE TABLE story_poll_votes (story_id TEXT, user_id TEXT, option_index INTEGER, created_at TEXT, PRIMARY KEY(story_id, user_id));
   CREATE TABLE story_question_answers (id TEXT, story_id TEXT, user_id TEXT, answer TEXT, created_at TEXT);
+  CREATE TABLE threads (id TEXT PRIMARY KEY, created_at TEXT);
+  CREATE TABLE thread_members (thread_id TEXT, user_id TEXT);
+  CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender_id TEXT, body TEXT, media_key TEXT, created_at TEXT, kind TEXT, duration_ms INTEGER, story_id TEXT);
+  CREATE TABLE message_reads (message_id TEXT, user_id TEXT, read_at TEXT, PRIMARY KEY(message_id,user_id));
+  CREATE TABLE message_requests (id TEXT PRIMARY KEY, thread_id TEXT, from_id TEXT, to_id TEXT, text TEXT, status TEXT, created_at TEXT, UNIQUE(thread_id, to_id));
   INSERT INTO users VALUES ('owner', 'owner', 0, NULL, NULL, NULL, 1), ('friend', 'friend', 0, NULL, NULL, NULL, 0), ('other', 'other', 0, NULL, NULL, NULL, 0);
   INSERT INTO stories (id, user_id, audience, media_key, media_type, created_at, expires_at, moderation_status) VALUES ('close', 'owner', 'CLOSE_FRIENDS', 'story/owner/one.jpg', 'IMAGE', '2026-01-01', '2099-01-01', 'approved');
   INSERT INTO story_highlights VALUES ('highlight', 'owner', 'Friends', 'story/owner/one.jpg', '2026-01-01');
@@ -52,7 +59,8 @@ const DB = {
     };
   },
 };
-const FILES = { head: async () => ({}), get: async () => ({ body: 'image', httpEtag: 'test', writeHttpMetadata: () => {} }) };
+const copiedFiles = [];
+const FILES = { head: async () => ({}), get: async () => ({ body: 'image', httpEtag: 'test', writeHttpMetadata: () => {} }), put: async (key) => { copiedFiles.push(key); }, delete: async () => {} };
 const env = { DB, FILES };
 const request = (id, method = 'GET', body) => new Request('https://local.test/api/stories/feed', {
   method, headers: { ...(id ? { 'x-test-user': id } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -76,6 +84,25 @@ assert.equal(db.prepare('SELECT COUNT(*) AS count FROM story_views').get().count
 await handlers.markStorySeen(request('friend', 'POST'), env, { id: 'close' });
 await handlers.markStorySeen(request('friend', 'POST'), env, { id: 'close' });
 assert.equal(db.prepare('SELECT COUNT(*) AS count FROM story_views').get().count, 1);
+await assert.rejects(() => handlers.storyViewers(request('friend'), env, { id: 'close' }), (error) => error.status === 403);
+// A reply must use a private two-person thread, never an existing group.
+db.exec("INSERT INTO threads VALUES ('group', '2026-01-01'); INSERT INTO thread_members VALUES ('group','owner'),('group','friend'),('group','other')");
+const reply = await data(await handlers.storyReply(request('friend', 'POST', { text: 'Lovely!' }), env, { id: 'close' }));
+assert.notEqual(reply.thread_id, 'group');
+const replyRows = await data(await handlers.threadMessages(request('owner'), env, { id: reply.thread_id }));
+assert.equal(replyRows[0].kind, 'story_reply');
+assert.equal(replyRows[0].story_id, 'close');
+assert.equal(replyRows[0].body, 'Lovely!');
+await assert.rejects(() => handlers.threadMessages(request('other'), env, { id: reply.thread_id }), (error) => error.status === 403);
+await assert.rejects(() => handlers.markThreadRead(request('other', 'POST', { messageIds: [replyRows[0].id] }), env, { id: reply.thread_id }), (error) => error.status === 403);
+await handlers.markThreadRead(request('owner', 'POST', { messageIds: [replyRows[0].id] }), env, { id: reply.thread_id });
+assert.equal((await data(await handlers.threadMessages(request('friend'), env, { id: reply.thread_id })))[0].seen, true);
+db.exec("INSERT INTO user_settings VALUES ('owner','readReceipts','false','2026-01-01')");
+assert.equal((await data(await handlers.threadMessages(request('friend'), env, { id: reply.thread_id })))[0].seen, false);
+const nextReply = await data(await handlers.storyReply(request('friend', 'POST', { text: 'Another reply' }), env, { id: 'close' }));
+const unread = (await data(await handlers.threadMessages(request('owner'), env, { id: nextReply.thread_id }))).find((row) => row.body === 'Another reply');
+await handlers.markThreadRead(request('owner', 'POST', { messageIds: [unread.id] }), env, { id: nextReply.thread_id });
+assert.equal(db.prepare('SELECT COUNT(*) AS count FROM message_reads WHERE message_id=?').get(unread.id).count, 0);
 for (const fn of [handlers.markStorySeen, handlers.reactStory, handlers.storyReply, handlers.storyPollVote, handlers.storyQuestionAnswer, handlers.storySlider]) {
   await assert.rejects(() => fn(request('other', 'POST', { text: 'test', optionIndex: 0 }), env, { id: 'close' }), (error) => error.status === 404);
 }
@@ -92,7 +119,12 @@ assert.equal((await data(await handlers.storyFeed(request('friend'), env))).stor
 await handlers.setStoryAudienceMember(request('owner', 'DELETE'), env, { list: 'hidden', username: 'friend' }, false);
 assert.equal((await data(await handlers.storyFeed(request('friend'), env))).stories.length, 1);
 const drawing = [{ color: '#fff', points: [{ x: 1, y: 2 }] }];
-const created = await data(await handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: drawing }), env));
+const locationSticker = { id: 'location-1', type: 'location', locationId: 'park', name: 'Central Park', address: 'New York', latitude: 40.78, longitude: -73.96, x: 0.31, y: 0.42, scale: 1.4, style: 'gradient' };
+const created = await data(await handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: drawing, stickers: [locationSticker] }), env));
+assert.deepEqual(created.story.stickers, [locationSticker]);
+const storedStory = db.prepare('SELECT stickers, created_at, expires_at FROM stories WHERE id = ?').get(created.id);
+assert.deepEqual(JSON.parse(storedStory.stickers), [locationSticker]);
+assert.equal(new Date(storedStory.expires_at).getTime() - new Date(storedStory.created_at).getTime(), 86400000);
 assert.deepEqual(JSON.parse(db.prepare('SELECT drawings FROM stories WHERE id = ?').get(created.id).drawings), drawing);
 await assert.rejects(() => handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: ['x'.repeat(500001)] }), env), (error) => error.status === 413);
 const framed = await data(await handlers.createStory(request('owner', 'POST', {
@@ -118,11 +150,38 @@ for (const key of ['story/owner/one.jpg', 'story/owner/poster.jpg']) {
 }
 const archive = await data(await handlers.listStoryArchive(request('owner'), env));
 assert.deepEqual(archive.stories.map((story) => story.id), ['close']);
+await handlers.archiveExpiredStories(env);
+await handlers.archiveExpiredStories(env);
+assert.equal(db.prepare('SELECT COUNT(*) AS count FROM story_archive WHERE story_id=?').get('close').count, 1);
+assert.equal(db.prepare('SELECT COUNT(*) AS count FROM stories WHERE id=?').get('close').count, 1, 'highlights retain their canonical story');
+const wrongArchive = new Request('https://local.test/api/archive?userId=owner', { headers: { 'x-test-user': 'friend' } });
+await assert.rejects(() => handlers.listRequestedStoryArchive(wrongArchive, env), (error) => error.status === 403);
 assert.deepEqual((await data(await handlers.listStoryArchive(request('friend'), env))).stories, []);
 await assert.rejects(() => handlers.listStoryArchive(request(null), env), (error) => error.status === 401);
+const expiredReply = await data(await handlers.threadMessages(request('owner'), env, { id: reply.thread_id }));
+assert.equal(expiredReply[0].story_id, null);
+assert.equal(expiredReply[0].story_thumbnail, null);
+await assert.rejects(() => handlers.reshareArchivedStory(request('friend', 'POST'), env, { id: 'close' }), (error) => error.status === 404);
+db.exec("UPDATE stories SET shared_story_id='somebody-elses-story' WHERE id='close'");
+await assert.rejects(() => handlers.reshareArchivedStory(request('owner', 'POST'), env, { id: 'close' }), (error) => error.status === 403);
+db.exec("UPDATE stories SET shared_story_id=NULL WHERE id='close'");
+const reshared = await data(await handlers.reshareArchivedStory(request('owner', 'POST'), env, { id: 'close' }));
+const newStory = db.prepare('SELECT * FROM stories WHERE id=?').get(reshared.id);
+assert.equal(newStory.audience, 'CLOSE_FRIENDS');
+assert.ok(newStory.expires_at > new Date().toISOString());
+assert.notEqual(newStory.media_key, 'story/owner/one.jpg');
+assert.ok(copiedFiles.includes(newStory.media_key));
+assert.equal((await data(await handlers.storyFeed(request('other'), env))).stories.some((story) => story.id === reshared.id), false);
 await assert.rejects(() => handlers.createHighlight(request('other', 'POST', { title: 'Oops', storyIds: ['close'] }), env), (error) => error.status === 400);
 await assert.rejects(() => handlers.createHighlight(request('owner', 'POST', { title: 'Oops', storyIds: ['close'], coverKey: 'post/other/cover.jpg' }), env), (error) => error.status === 400);
 const saved = await data(await handlers.createHighlight(request('owner', 'POST', { title: 'New', storyIds: [created.id, 'close'] }), env));
+await assert.rejects(() => handlers.updateHighlight(request('owner', 'PATCH', { title: 'Bad', storyIds: [created.id], coverStoryId: 'close' }), env, saved), (error) => error.status === 400);
+assert.equal(db.prepare('SELECT title FROM story_highlights WHERE id=?').get(saved.id).title, 'New');
+await handlers.updateHighlight(request('owner', 'PATCH', { title: 'Edited', storyIds: ['close', framed.id], coverStoryId: framed.id }), env, saved);
+assert.equal(db.prepare('SELECT cover_key FROM story_highlights WHERE id=?').get(saved.id).cover_key, 'story/owner/framed.jpg');
+assert.equal(db.prepare('SELECT is_highlighted FROM stories WHERE id=?').get(created.id).is_highlighted, 0);
+assert.equal(db.prepare('SELECT is_highlighted FROM stories WHERE id=?').get('close').is_highlighted, 1);
+await handlers.updateHighlight(request('owner', 'PATCH', { title: 'New', storyIds: [created.id, 'close'] }), env, saved);
 await assert.rejects(() => handlers.updateHighlight(request('friend', 'PATCH', { title: 'Renamed' }), env, saved), (error) => error.status === 404);
 await handlers.updateHighlight(request('owner', 'PATCH', { title: 'Renamed' }), env, saved);
 const mixed = await data(await handlers.getHighlight(request('other'), env, { userId: 'owner', id: saved.id }));

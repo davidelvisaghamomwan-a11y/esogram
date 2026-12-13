@@ -86,6 +86,8 @@ export type StoryFeedRow = {
   expires_at: string;
   seen: boolean;
   is_mine: boolean;
+  can_reshare?: boolean;
+  original_username?: string | null;
   reaction_count: number;
   my_reaction: string | null;
   answers_count: number;
@@ -118,6 +120,7 @@ export type StoryPayload = {
   poster_key?: string;
   duration?: number;
   save_to_archive?: boolean;
+  allow_reshare?: boolean;
   filter_id?: string | null;
   filter_intensity?: number;
   photo_scale?: number;
@@ -203,6 +206,23 @@ export type StoryPayload = {
   /** The Close Friends ids that may see a close story. */
   closeFriendsIds?: string[];
 };
+
+export async function checkStoryMentionEligibility(username: string): Promise<void> {
+  await apiRequest(`/api/stories/mention-eligibility/${encodeURIComponent(username)}`, undefined, 20000, false, true);
+}
+
+export async function fetchStoryById(id: string): Promise<StoryFeedRow | null> {
+  try { return await apiRequest<StoryFeedRow>(`/api/stories/id/${encodeURIComponent(id)}`, undefined, 20000, false, true); }
+  catch { return null; }
+}
+
+export async function reshareStory(id: string): Promise<{ id: string }> {
+  return apiRequest<{ id: string }>(`/api/stories/${encodeURIComponent(id)}/reshare`, { method: 'POST' }, 60000, false, true);
+}
+
+export function reshareArchivedStory(id: string): Promise<{ id: string }> {
+  return apiRequest(`/api/stories/${encodeURIComponent(id)}/archive-reshare`, { method: 'POST' }, 60000, false, true);
+}
 
 /** POST /api/stories — answers the stored story, or null when it failed. */
 export async function createStory(

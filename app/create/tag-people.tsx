@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchSearchSuggestions, searchAll } from '@/lib/api';
+import { checkTagEligibility } from '@/lib/tagApprovalApi';
 import {
   Animated,
   Image,
@@ -51,6 +52,8 @@ export default function TagPeopleScreen() {
   const [activeTag, setActiveTag] = useState<CreateTag | null>(null);
   const [people, setPeople] = useState<Person[]>([]);
   const [loading, setLoading] = useState(false);
+  const [tagError, setTagError] = useState('');
+  const [checkingTag, setCheckingTag] = useState(false);
 
   const current = media[activeIndex];
   const image = current?.uri;
@@ -224,16 +227,19 @@ export default function TagPeopleScreen() {
                 </Text>
               </View>
               <Pressable
+                disabled={checkingTag}
                 onPress={() => {
-                  if (!pending) return;
-                  addTag({
-                    id: `tag-${user.username}-${Date.now()}`,
-                    username: user.username,
-                    x: pending.x,
-                    y: pending.y,
-                  });
-                  setPending(null);
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                  if (!pending || checkingTag) return;
+                  const point = pending;
+                  setCheckingTag(true);
+                  setTagError('');
+                  void checkTagEligibility(user.username).then(() => {
+                    addTag({ id: `tag-${user.username}-${Date.now()}`, username: user.username, x: point.x, y: point.y });
+                    setPending(null);
+                    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+                  }).catch((error) => {
+                    setTagError(error instanceof Error ? error.message : 'Could not check tag settings. Try again.');
+                  }).finally(() => setCheckingTag(false));
                 }}
                 style={styles.tagButton}
                 accessibilityRole="button"
@@ -242,6 +248,7 @@ export default function TagPeopleScreen() {
               </Pressable>
             </View>
           ))}
+          {tagError ? <Text accessibilityLiveRegion="polite" style={{ color: theme.danger }}>{tagError}</Text> : null}
           {results.length === 0 ? (
             <Text style={styles.noResults}>
               {loading ? 'Searching…' : search.trim() ? `No people found for “${search}”.` : 'No other accounts yet.'}

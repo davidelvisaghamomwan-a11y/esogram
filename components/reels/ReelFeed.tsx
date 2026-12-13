@@ -45,7 +45,8 @@ import { showDeleteError } from '@/utils/deleteError';
 import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
-import type { Reel } from '@/lib/reels';
+import { reelFromFeedPost, type Reel } from '@/lib/reels';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { ReelActions } from './ReelActions';
 import { ReelCommentsSheet } from './ReelCommentsSheet';
 import { ReelGiftSheet } from './ReelGiftSheet';
@@ -110,20 +111,25 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const followUser = useFollowStore((state) => state.followUser);
 
   const allReels = useReelsStore((state) => state.reels);
+  const cachedPost = useFeedVideoStore((state) => state.cachedPosts[initialReelId ?? '']);
+  const initialReel = useMemo(
+    () => cachedPost?.media.some((media) => media.type === 'video') ? reelFromFeedPost(cachedPost) : null,
+    [cachedPost]
+  );
   const profileUsers = useProfileStore((state) => state.users);
   const blockedUsers = useProfileStore((state) => state.blocked);
   // Reels from private accounts are for followers only. This is the same gate
   // the profile and post screens use, applied before the first page renders.
   const reels = useMemo(
     () =>
-      allReels.filter((reel) => {
+      (initialReel && !allReels.some((reel) => reel.id === initialReel.id) ? [initialReel, ...allReels] : allReels).filter((reel) => {
         if (blockedUsers.includes(reel.username)) return false;
         const author = profileUsers[reel.username];
         if (!author?.isPrivate) return true;
         if (reel.username === me) return true;
         return (followingMap[me] ?? []).includes(reel.username);
       }),
-    [allReels, blockedUsers, followingMap, me, profileUsers]
+    [allReels, blockedUsers, followingMap, initialReel, me, profileUsers]
   );
 
   const [sheet, setSheet] = useState<Sheet>(null);

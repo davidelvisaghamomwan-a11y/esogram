@@ -6,6 +6,9 @@ import { ActivityIndicator, Animated, Image, Platform, Pressable, StyleSheet, Te
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
+import { useFonts } from "expo-font";
+import { Poppins_700Bold } from "@expo-google-fonts/poppins/700Bold";
+import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
 import { LanguageProvider } from "@/lib/i18n";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { SplashScreen } from "@/components/SplashScreen";
@@ -16,7 +19,8 @@ import { routeForPushData } from "@/utils/notificationDeepLink";
 import { startDmRealtime } from "@/lib/dm/realtime";
 import { startNotificationRealtime } from "@/lib/notifications/realtime";
 import { startStoryRealtime } from "@/lib/story/realtime";
-import { configureNotificationHandler, registerForPushToken } from "@/lib/notificationApi";
+import { configureNotificationHandler, registerForPushToken, savePushToken } from "@/lib/notificationApi";
+import { startTagMessaging } from "@/lib/tagMessaging";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useNotificationStore } from "@/store/notificationStore";
 import { NotificationToast } from "@/components/notifications/NotificationToast";
@@ -505,6 +509,7 @@ function isAccountFlowRoute(pathname: string): boolean {
 }
 
 function RootNavigator() {
+  useFonts({ "Poppins-Bold": Poppins_700Bold, "Inter-Regular": Inter_400Regular });
   const theme = useTheme();
   const [splashVisible, setSplashVisible] = useState(true);
   const [fontDeadline, setFontDeadline] = useState(false);
@@ -616,10 +621,15 @@ function RootNavigator() {
     void configureNotificationHandler().then(() => registerForPushToken());
 
     let subscription: { remove: () => void } | undefined;
+    let lastPush = { route: '', at: 0 };
     const openPush = (data: Record<string, unknown>) => {
       const route = routeForPushData(data);
-      if (route) router.push(route as Href);
+      if (!route) return;
+      if (lastPush.route === route && Date.now() - lastPush.at < 2000) return;
+      lastPush = { route, at: Date.now() };
+      router.push(route as Href);
     };
+    const stopTagMessaging = startTagMessaging(openPush, (token) => { void savePushToken(token).catch(() => {}); });
 
     if (Platform.OS !== "web") {
       void import("expo-notifications")
@@ -648,6 +658,7 @@ function RootNavigator() {
         .catch(() => {});
     }
     return () => {
+      stopTagMessaging();
       stopDm();
       stopNotifications();
       stopStories();
