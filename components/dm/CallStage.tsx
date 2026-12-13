@@ -43,6 +43,7 @@ import { callSeconds, useCallStore } from '@/store/callStore';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { Sheet } from '@/components/profile/ui';
+import { WebRTCMedia } from '@/components/dm/WebRTCMedia';
 import { go } from '@/utils/navigation';
 
 const RED = '#FF3040';
@@ -73,6 +74,7 @@ export function CallStage({
   const call = useCallStore((state) => state.currentCall);
   const startCall = useCallStore((state) => state.startCall);
   const endCall = useCallStore((state) => state.endCall);
+  const markMediaConnected = useCallStore((state) => state.markMediaConnected);
   const toggleMute = useCallStore((state) => state.toggleMute);
   const toggleCamera = useCallStore((state) => state.toggleCamera);
   const toggleSpeaker = useCallStore((state) => state.toggleSpeaker);
@@ -300,6 +302,7 @@ export function CallStage({
 
       {!isVideo ? (
         <SafeAreaView style={styles.audioScreen} edges={['top', 'bottom']}>
+          {call ? <WebRTCMedia call={call} muted={isMuted} cameraOff={true} hidden onConnected={() => markMediaConnected(call.id)} onError={setStartFailed as unknown as (message: string) => void} /> : null}
           <AudioChrome
             name={name}
             avatar={avatar}
@@ -395,15 +398,9 @@ export function CallStage({
           ) : (
             <Pressable style={StyleSheet.absoluteFill} onPress={tapRemote}>
               {call?.status === 'connected' ? (
-                <RemoteVideo avatar={avatar} name={name} muted={isMuted} />
+                <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} />
               ) : (
-                <SelfCamera
-                  avatar={users[me]?.avatar}
-                  name={name}
-                  cameraOn={!isCameraOff}
-                  front={isFrontCamera}
-                  overlay
-                />
+                <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} />
               )}
               <Animated.Text
                 pointerEvents="none"
