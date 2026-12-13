@@ -55,9 +55,9 @@ export default function SubscriptionScreen() {
           </>:<Text style={[s.detail,{color:theme.textMuted}]}>You have not subscribed yet.</Text>}
           {error?<Text style={{color:theme.danger}}>{error}</Text>:null}
           <Pressable onPress={refresh} style={[s.secondary,{borderColor:theme.border}]}><Text style={{color:theme.text,fontWeight:'800'}}>Refresh status</Text></Pressable>
-          {subscription && ['active','trialing','past_due','unpaid','incomplete','canceled'].includes(subscription.status) ? <Pressable disabled={busy} onPress={()=>void portal()} style={[s.primary,{backgroundColor:theme.accent,opacity:busy?0.6:1}]}><Text style={{color:theme.onAccent,fontWeight:'900'}}>Manage billing in Stripe</Text></Pressable>:null}
+          {subscription?.has_billing_customer ? <Pressable disabled={busy} onPress={()=>void portal()} style={[s.primary,{backgroundColor:theme.accent,opacity:busy?0.6:1}]}><Text style={{color:theme.onAccent,fontWeight:'900'}}>Manage billing in Stripe</Text></Pressable>:null}
         </View>}
-      {(!subscription || subscription.status === 'canceled' || subscription.status === 'incomplete_expired') ? <View style={[s.panel,{backgroundColor:theme.surface,borderColor:theme.border}]}>
+      {(!subscription || ['canceled','incomplete','incomplete_expired'].includes(subscription.status)) ? <View style={[s.panel,{backgroundColor:theme.surface,borderColor:theme.border}]}>
         <Text style={[s.section,{color:theme.text}]}>Choose a billing period</Text>
         <Text style={[s.detail,{color:theme.textMuted}]}>Stripe Checkout displays the configured price and applicable tax before payment.</Text>
         <Pressable disabled={busy} onPress={()=>void checkout('monthly')} style={[s.primary,{backgroundColor:theme.accent,opacity:busy?0.6:1}]}>
