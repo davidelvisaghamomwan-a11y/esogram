@@ -185,19 +185,40 @@ export async function handleStripeWebhook(request, env) {
   }
   let event;
   try { event = JSON.parse(payload); } catch { return json({ error: { code: 'invalid_payload', message: 'Invalid event payload' } }, 400); }
-  if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') && event.data?.object?.metadata?.purchase_type === 'advertiser_campaign') {
-    try { await fulfillAdvertiserPayment(env,event.data.object); } catch (error) { console.error('Advertiser fulfillment failed',error?.message||error); return json({error:{code:'fulfillment_failed',message:'Advertiser payment fulfillment will be retried'}},500); }
-  }
-  if (event.type === 'account.updated') {
-    await syncCreatorPayoutAccount(env, event.data?.object || {});
-  }
-  if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') && event.data?.object?.metadata?.purchase_type !== 'advertiser_campaign') {
-    try {
-      await creditPaidPurchase(env, event.data?.object || {});
-    } catch (error) {
-      console.error('Stripe fulfillment failed', error?.message || error);
-      return json({ error: { code: 'fulfillment_failed', message: 'Purchase fulfillment will be retried' } }, 500);
+  if (!event.id || !event.type) return json({ error: { code: 'invalid_event', message: 'Stripe event is missing its id or type' } }, 400);
+  const seen = await env.DB.prepare('SELECT event_id FROM stripe_events WHERE event_id = ?').bind(event.id).first();
+  if (seen) return json({ received: true, duplicate: true });
+  const object = event.data?.object || {};
+  try {
+    if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') && object.metadata?.purchase_type === 'advertiser_campaign') {
+      await fulfillAdvertiserPayment(env, object);
+    } else if (event.type === 'checkout.session.completed' && object.mode === 'subscription') {
+      const userId = String(object.client_reference_id || object.metadata?.user_id || '');
+      if (userId) {
+        await env.DB.prepare(`UPDATE billing_subscriptions SET stripe_customer_id=?,stripe_subscription_id=?,updated_at=?
+          WHERE user_id=? AND checkout_session_id=?`)
+          .bind(typeof object.customer === 'string' ? object.customer : object.customer?.id || null,
+            typeof object.subscription === 'string' ? object.subscription : object.subscription?.id || null,
+            new Date().toISOString(), userId, object.id).run();
+      }
+    } else if (event.type.startsWith('customer.subscription.')) {
+      await applySubscriptionEvent(env, object, event.type);
+    } else if (event.type === 'invoice.paid') {
+      await applyInvoiceEvent(env, object, true);
+    } else if (event.type === 'invoice.payment_failed') {
+      await applyInvoiceEvent(env, object, false);
+    } else if (event.type === 'account.updated') {
+      await syncCreatorPayoutAccount(env, object);
+    } else if (['charge.dispute.created','charge.refunded','radar.early_fraud_warning.created'].includes(event.type)) {
+      await recordBillingRiskEvent(env, event);
+    } else if ((event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') && object.metadata?.purchase_type !== 'advertiser_campaign' && object.mode !== 'subscription') {
+      await creditPaidPurchase(env, object);
     }
+    await env.DB.prepare('INSERT OR IGNORE INTO stripe_events (event_id,event_type,received_at) VALUES (?,?,?)')
+      .bind(event.id, event.type, new Date().toISOString()).run();
+  } catch (error) {
+    console.error('Stripe webhook processing failed', event.type, error?.message || error);
+    return json({ error: { code: 'fulfillment_failed', message: 'Stripe event processing will be retried' } }, 500);
   }
   return json({ received: true });
 }
@@ -210,6 +231,156 @@ export function checkoutReturn() {
 
 export function checkoutCancel() {
   return new Response('Checkout cancelled. No coins were added. You can return to Esogram.', {
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+
+/* -------------------------------------------------------------------------- */
+/* Esogram Premium subscriptions — Stripe Billing lifecycle                   */
+/* -------------------------------------------------------------------------- */
+
+async function stripeGet(env, path) {
+  const key = stripeConfig(env);
+  const response = await fetch(`https://api.stripe.com/v1/${path}`, {
+    headers: { authorization: `Bearer ${key}` },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    console.error('Stripe API read failed', response.status, result?.error?.code);
+    throw new Error('Stripe could not retrieve the billing record');
+  }
+  return result;
+}
+
+const subscriptionPlanPrice = (env, plan) => {
+  if (plan === 'monthly') return String(env.STRIPE_PREMIUM_MONTHLY_PRICE_ID || '');
+  if (plan === 'yearly') return String(env.STRIPE_PREMIUM_YEARLY_PRICE_ID || '');
+  return '';
+};
+
+function subscriptionPeriod(subscription) {
+  const item = subscription.items?.data?.[0] || {};
+  const start = subscription.current_period_start ?? item.current_period_start ?? null;
+  const end = subscription.current_period_end ?? item.current_period_end ?? null;
+  return {
+    periodStart: start ? new Date(Number(start) * 1000).toISOString() : null,
+    periodEnd: end ? new Date(Number(end) * 1000).toISOString() : null,
+  };
+}
+
+export async function createSubscriptionCheckout(request, env, user) {
+  const body = await request.json().catch(() => ({}));
+  const plan = String(body.plan || 'monthly').toLowerCase();
+  const priceId = subscriptionPlanPrice(env, plan);
+  if (!priceId || !priceId.startsWith('price_')) {
+    return json({ error: { code: 'subscription_price_not_configured', message: 'Configure the Esogram Premium monthly and yearly Stripe Price IDs on the Worker.' } }, 503);
+  }
+  const current = await env.DB.prepare('SELECT * FROM billing_subscriptions WHERE user_id = ?').bind(user.id).first();
+  if (current && ['active', 'trialing', 'past_due', 'unpaid'].includes(current.status)) {
+    return json({ error: { code: 'subscription_exists', message: 'Manage your existing Esogram Premium subscription in billing settings.' } }, 409);
+  }
+  const base = new URL(request.url).origin;
+  const params = new URLSearchParams();
+  params.set('mode', 'subscription');
+  params.set('line_items[0][price]', priceId);
+  params.set('line_items[0][quantity]', '1');
+  params.set('success_url', base + '/api/billing/subscription-return?session_id={CHECKOUT_SESSION_ID}');
+  params.set('cancel_url', base + '/api/billing/cancel');
+  params.set('client_reference_id', user.id);
+  params.set('metadata[user_id]', user.id);
+  params.set('metadata[plan]', plan);
+  params.set('subscription_data[metadata][user_id]', user.id);
+  params.set('subscription_data[metadata][plan]', plan);
+  if (current?.stripe_customer_id) params.set('customer', current.stripe_customer_id);
+  else if (user.email) params.set('customer_email', user.email);
+  const session = await stripePost(env, 'checkout/sessions', params, `esogram-premium-${user.id}-${plan}-${crypto.randomUUID()}`);
+  if (!session.id || !session.url) throw new Error('Stripe returned an incomplete subscription checkout session');
+  await env.DB.prepare(`INSERT INTO billing_subscriptions
+    (user_id, stripe_customer_id, stripe_subscription_id, stripe_price_id, plan, status, checkout_session_id, created_at, updated_at)
+    VALUES (?, ?, NULL, ?, ?, 'incomplete', ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET stripe_customer_id=COALESCE(excluded.stripe_customer_id,billing_subscriptions.stripe_customer_id),
+      stripe_price_id=excluded.stripe_price_id, plan=excluded.plan, status='incomplete',
+      checkout_session_id=excluded.checkout_session_id, updated_at=excluded.updated_at`)
+    .bind(user.id, session.customer || current?.stripe_customer_id || null, priceId, plan, session.id, new Date().toISOString(), new Date().toISOString()).run();
+  return json({ checkout_url: session.url, session_id: session.id, plan }, 201);
+}
+
+export async function createSubscriptionPortal(request, env, user) {
+  const row = await env.DB.prepare('SELECT stripe_customer_id FROM billing_subscriptions WHERE user_id = ?').bind(user.id).first();
+  if (!row?.stripe_customer_id) return json({ error: { code: 'billing_customer_missing', message: 'No Stripe billing customer is linked to this account yet.' } }, 404);
+  const base = new URL(request.url).origin;
+  const params = new URLSearchParams();
+  params.set('customer', row.stripe_customer_id);
+  params.set('return_url', base + '/api/billing/subscription-return');
+  const session = await stripePost(env, 'billing_portal/sessions', params, `esogram-portal-${user.id}-${crypto.randomUUID()}`);
+  if (!session.url) throw new Error('Stripe did not return a billing portal URL');
+  return json({ portal_url: session.url });
+}
+
+export async function getSubscriptionStatus(request, env, user) {
+  const row = await env.DB.prepare(`SELECT plan,status,current_period_start,current_period_end,
+    cancel_at_period_end,canceled_at,trial_end,risk_status,updated_at
+    FROM billing_subscriptions WHERE user_id = ?`).bind(user.id).first();
+  return json({ subscription: row || null });
+}
+
+async function applySubscriptionEvent(env, subscription, eventType) {
+  if (!subscription?.id) return;
+  const userId = String(subscription.metadata?.user_id || '');
+  const customerId = typeof subscription.customer === 'string' ? subscription.customer : subscription.customer?.id;
+  const item = subscription.items?.data?.[0] || {};
+  const priceId = item.price?.id || item.plan?.id || null;
+  const plan = String(subscription.metadata?.plan || (priceId === env.STRIPE_PREMIUM_YEARLY_PRICE_ID ? 'yearly' : 'monthly'));
+  const period = subscriptionPeriod(subscription);
+  const status = String(subscription.status || (eventType.endsWith('.deleted') ? 'canceled' : 'incomplete'));
+  const canceledAt = subscription.canceled_at ? new Date(Number(subscription.canceled_at) * 1000).toISOString() : null;
+  const trialEnd = subscription.trial_end ? new Date(Number(subscription.trial_end) * 1000).toISOString() : null;
+  const timestamp = new Date().toISOString();
+  const existing = await env.DB.prepare('SELECT user_id FROM billing_subscriptions WHERE stripe_subscription_id = ?').bind(subscription.id).first();
+  const ownerId = userId || existing?.user_id;
+  if (!ownerId) {
+    console.error('Stripe subscription event has no mapped Esogram account', subscription.id);
+    return;
+  }
+  await env.DB.prepare(`INSERT INTO billing_subscriptions
+    (user_id,stripe_customer_id,stripe_subscription_id,stripe_price_id,plan,status,current_period_start,current_period_end,
+     cancel_at_period_end,canceled_at,trial_end,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(user_id) DO UPDATE SET stripe_customer_id=excluded.stripe_customer_id,
+      stripe_subscription_id=excluded.stripe_subscription_id,stripe_price_id=excluded.stripe_price_id,
+      plan=excluded.plan,status=excluded.status,current_period_start=excluded.current_period_start,
+      current_period_end=excluded.current_period_end,cancel_at_period_end=excluded.cancel_at_period_end,
+      canceled_at=excluded.canceled_at,trial_end=excluded.trial_end,updated_at=excluded.updated_at`)
+    .bind(ownerId, customerId || null, subscription.id, priceId, plan, status,
+      period.periodStart, period.periodEnd, subscription.cancel_at_period_end ? 1 : 0,
+      canceledAt, trialEnd, timestamp).run();
+}
+
+async function applyInvoiceEvent(env, invoice, paid) {
+  const subscriptionId = invoice.subscription || invoice.parent?.subscription_details?.subscription;
+  if (!subscriptionId) return;
+  const timestamp = new Date().toISOString();
+  await env.DB.prepare(`UPDATE billing_subscriptions SET status=?,latest_invoice_id=?,updated_at=?
+    WHERE stripe_subscription_id=?`)
+    .bind(paid ? 'active' : 'past_due', invoice.id || null, timestamp, subscriptionId).run();
+}
+
+async function recordBillingRiskEvent(env, event) {
+  const object = event.data?.object || {};
+  const customerId = typeof object.customer === 'string' ? object.customer : object.customer?.id;
+  const paymentIntentId = object.payment_intent || object.payment_intent_id || null;
+  if (!customerId) return;
+  const timestamp = new Date().toISOString();
+  await env.DB.prepare(`UPDATE billing_subscriptions SET risk_status='review',risk_event_type=?,updated_at=?
+    WHERE stripe_customer_id=?`).bind(event.type, timestamp, customerId).run();
+  await env.DB.prepare(`INSERT OR IGNORE INTO billing_risk_events
+    (event_id,event_type,stripe_customer_id,payment_intent_id,created_at)
+    VALUES (?,?,?,?,?)`).bind(event.id, event.type, customerId, paymentIntentId, timestamp).run();
+}
+
+export function subscriptionReturn() {
+  return new Response('Your Esogram Premium checkout has returned. Subscription access is updated securely from Stripe webhooks. You can return to Esogram.', {
     headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
   });
 }
