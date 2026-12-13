@@ -29,11 +29,12 @@ type Props = {
   posts: FeedPost[];
   /** The post the tap came from. */
   startIndex: number;
+  username: string;
   onClose: () => void;
   onEndReached?: () => void;
 };
 
-export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props) {
+export function PostsViewer({ posts, startIndex, username, onClose, onEndReached }: Props) {
   const theme = useTheme();
   const { contentMax } = useLayout();
   const listRef = useRef<FlatList<FeedPost>>(null);
@@ -67,12 +68,15 @@ export function PostsViewer({ posts, startIndex, onClose, onEndReached }: Props)
       <View style={[styles.header, { borderBottomColor: theme.border }]}>
         <Pressable
           onPress={onClose}
-          style={styles.headerSide}
+          style={styles.profileBack}
           accessibilityRole="button"
-          accessibilityLabel="Close posts">
+          accessibilityLabel="Back to profile">
           <Ionicons name="arrow-back" size={24} color={theme.text} />
+          <Text style={[styles.profileBackText, { color: theme.text }]}>Profile</Text>
         </Pressable>
-        <Text style={[styles.headerTitle, { color: theme.text }]}>Posts</Text>
+        <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
+          {username}
+        </Text>
         <View style={styles.headerSide} />
       </View>
 
@@ -153,7 +157,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   headerSide: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '700' },
+  profileBack: { minWidth: 112, height: 48, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  profileBackText: { fontSize: 16 },
+  headerTitle: { flex: 1, textAlign: 'center', fontSize: 18, fontWeight: '700' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   emptyText: { fontSize: 14 },
   list: { flex: 1 },
