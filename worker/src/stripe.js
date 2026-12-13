@@ -329,9 +329,11 @@ export async function createSubscriptionPortal(request, env, user) {
 
 export async function getSubscriptionStatus(request, env, user) {
   const row = await env.DB.prepare(`SELECT plan,status,current_period_start,current_period_end,
-    cancel_at_period_end,canceled_at,trial_end,risk_status,updated_at
+    cancel_at_period_end,canceled_at,trial_end,risk_status,updated_at,stripe_customer_id
     FROM billing_subscriptions WHERE user_id = ?`).bind(user.id).first();
-  return json({ subscription: row || null });
+  if (!row) return json({ subscription: null });
+  const { stripe_customer_id: stripeCustomerId, ...subscription } = row;
+  return json({ subscription: { ...subscription, has_billing_customer: Boolean(stripeCustomerId) } });
 }
 
 async function applySubscriptionEvent(env, subscription, eventType) {
