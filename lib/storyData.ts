@@ -268,8 +268,8 @@ export const STORY_EFFECTS = [
 /** Music tracks offered by the picker. */
 export const STORY_TRACKS = [
   { id: 'audio-night-market', title: 'Night Market', artist: 'Kaito' },
-  { id: 'audio-original-alex', title: 'Original audio', artist: 'alex_travels' },
-  { id: 'audio-original-maya', title: 'Original audio', artist: 'maya.films' },
+  { id: 'audio-original-1', title: 'Original audio', artist: 'Original creator' },
+  { id: 'audio-original-2', title: 'Original audio', artist: 'Original creator' },
   { id: 'audio-slow-morning', title: 'Slow Morning', artist: 'Lumen' },
 ] as const;
 
