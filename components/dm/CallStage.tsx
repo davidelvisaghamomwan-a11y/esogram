@@ -72,7 +72,6 @@ export function CallStage({
   const me = useProfileStore((state) => state.me);
   const call = useCallStore((state) => state.currentCall);
   const startCall = useCallStore((state) => state.startCall);
-  const acceptCall = useCallStore((state) => state.acceptCall);
   const endCall = useCallStore((state) => state.endCall);
   const toggleMute = useCallStore((state) => state.toggleMute);
   const toggleCamera = useCallStore((state) => state.toggleCamera);
