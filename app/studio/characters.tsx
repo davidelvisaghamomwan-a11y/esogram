@@ -185,6 +185,7 @@ export default function AiCharactersScreen() {
         {busy && <ActivityIndicator accessibilityLabel="Loading" color={theme.ai} />}
         {error ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>{error}</Text> : null}
         {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{notice}</Text> : null}
+        {!busy && !error && managed === null ? <Text style={{ color: theme.textMuted }}>Only the verified platform administrator can create and manage AI characters.</Text> : null}
 
         {managed !== null && (
           <View style={box} onLayout={(event) => { adminTop.current = event.nativeEvent.layout.y; }}>
@@ -266,6 +267,7 @@ export default function AiCharactersScreen() {
         )}
 
         <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
+        {!characters.length && !busy && !error ? <Text style={{ color: theme.textMuted }}>No active AI characters yet.</Text> : null}
         <View style={styles.actions}>
           {button('All posts', () => chooseFilter(''), false, !filter && !open)}
           {characters.map((character) => (
