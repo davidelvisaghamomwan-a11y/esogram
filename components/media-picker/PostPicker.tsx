@@ -56,6 +56,9 @@ export function PostPicker({
   onNext,
   onDismissError,
   onEndReached,
+  reelVideo,
+  onOpenReel,
+  onDismissReel,
 }: {
   /** Post picks photos; Reel picks vertical videos. */
   mode?: 'post' | 'reel';
@@ -75,6 +78,10 @@ export function PostPicker({
   onNext: () => void;
   onDismissError: () => void;
   onEndReached: () => void;
+  /** A video picked with photos: it belongs in Reels, not in this post. */
+  reelVideo?: { duration: number } | null;
+  onOpenReel?: () => void;
+  onDismissReel?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const { mediaWidth } = useLayout();
@@ -150,6 +157,30 @@ export function PostPicker({
               {error}
             </Text>
           </Pressable>
+        ) : null}
+
+        {/* A video picked with the photos: say where it goes and open it here. */}
+        {reelVideo ? (
+          <View style={styles.reelBanner}>
+            <Ionicons name="videocam" size={18} color={DARK.text} />
+            <Text style={styles.reelBannerText} numberOfLines={2}>
+              Your video goes to Reels. Your photos stay in this post.
+            </Text>
+            <Pressable
+              onPress={onOpenReel}
+              style={styles.reelBannerButton}
+              accessibilityRole="button"
+              accessibilityLabel="Open the video in Reels">
+              <Text style={styles.reelBannerButtonText}>Open Reels</Text>
+            </Pressable>
+            <Pressable
+              onPress={onDismissReel}
+              style={styles.reelBannerClose}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss the video note">
+              <Ionicons name="close" size={18} color={DARK.muted} />
+            </Pressable>
+          </View>
         ) : null}
 
         <FlatList
@@ -239,6 +270,23 @@ const styles = StyleSheet.create({
   infoButton: { width: 40, height: 44, alignItems: 'flex-end', justifyContent: 'center' },
   selectText: { color: DARK.text, fontSize: 15 },
   errorBar: { marginHorizontal: 8, marginBottom: 6, padding: 10, borderRadius: 10, backgroundColor: 'rgba(255,48,64,0.9)' },
+  reelBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginHorizontal: 8,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.25)',
+    backgroundColor: DARK.surface,
+  },
+  reelBannerText: { flex: 1, color: DARK.text, fontSize: 12, lineHeight: 17 },
+  reelBannerButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 10, backgroundColor: DARK.blue },
+  reelBannerButtonText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  reelBannerClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   errorText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
   gridRow: { gap: 4, marginBottom: 4 },
   cell: { borderRadius: 8, overflow: 'hidden', backgroundColor: DARK.surface },

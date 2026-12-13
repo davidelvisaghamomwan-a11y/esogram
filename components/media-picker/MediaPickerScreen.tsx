@@ -152,6 +152,9 @@ export function MediaPickerScreen({ kind }: Props) {
   const [cropId, setCropId] = useState<string | null>(null);
   const [templateId, setTemplateId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  // A video from a pick that also has photos waits here: the banner under the
+  // album row opens it in the reel editor. The photos stay in this post.
+  const [reelVideo, setReelVideo] = useState<PickerAsset | null>(null);
   const [permission, requestPermission] = MediaLibrary.usePermissions();
 
   // Prepare the store for this mode (a mode change starts clean).
@@ -326,10 +329,11 @@ export function MediaPickerScreen({ kind }: Props) {
   };
 
   /**
-   * A video picked in the Photo flow is a Reel: the reel editor opens at once,
-   * so the clip lands on the reels grid and never on the photos grid.
+   * A video picked in the Photo flow is a Reel: the reel editor opens, so the
+   * clip lands on the reels grid and never on the photos grid. `keepSelection`
+   * leaves the photos already picked for the post in place.
    */
-  const sendVideoToReel = (asset: PickerAsset) => {
+  const sendVideoToReel = (asset: PickerAsset, keepSelection = false) => {
     const seconds = Math.max(1, Math.round(asset.duration));
     const create = useCreateStore.getState();
     create.setMedia([
@@ -346,7 +350,8 @@ export function MediaPickerScreen({ kind }: Props) {
       },
     ]);
     create.setKind('reel');
-    clear();
+    if (!keepSelection) clear();
+    setReelVideo(null);
     setError(null);
     go(editorHrefFor('reel', asset.id, { seconds }));
   };
@@ -363,10 +368,25 @@ export function MediaPickerScreen({ kind }: Props) {
         quality: 1,
       });
       if (result.canceled) return;
-      // The Post flow only makes photo posts: a chosen video goes to Reels.
+      // The Post flow only makes photo posts. A chosen video goes to Reels, and
+      // the photos of the same pick stay in the post.
       const video = result.assets.find((asset) => asset.type === 'video');
       if (isPost && video) {
-        sendVideoToReel({
+        const photos: PickerAsset[] = result.assets
+          .filter((asset) => asset.type !== 'video')
+          .slice(0, config.maxSelect)
+          .map((asset) => ({
+            id: asset.assetId ?? asset.uri,
+            uri: asset.uri,
+            type: 'image',
+            width: asset.width,
+            height: asset.height,
+            duration: 0,
+            fileName: asset.fileName ?? undefined,
+            mimeType: asset.mimeType ?? undefined,
+            fileSize: asset.fileSize ?? null,
+          }));
+        const clip: PickerAsset = {
           id: video.assetId ?? video.uri,
           uri: video.uri,
           type: 'video',
@@ -376,7 +396,22 @@ export function MediaPickerScreen({ kind }: Props) {
           fileName: video.fileName ?? undefined,
           mimeType: video.mimeType ?? undefined,
           fileSize: video.fileSize ?? null,
-        });
+        };
+        if (!photos.length) {
+          // A video on its own has no post to keep: it opens in Reels at once.
+          sendVideoToReel(clip);
+          return;
+        }
+        // Photos and a video: stay here with the photos, and let the banner
+        // take the video to Reels when the user is ready.
+        setRawAssets((previous) => [
+          ...photos,
+          ...previous.filter((asset) => !photos.some((item) => item.id === asset.id)),
+        ]);
+        setMultiSelect(true);
+        setSelected(photos);
+        setReelVideo(clip);
+        setError(null);
         return;
       }
       const files = result.assets.map((asset) => toPickedMedia(asset, asset.type === 'video' ? 'video' : 'image'));
@@ -832,6 +867,11 @@ export function MediaPickerScreen({ kind }: Props) {
           album={currentAlbum}
           error={error ?? selectionError ?? null}
           loadingMore={loadingMore}
+          reelVideo={reelVideo ? { duration: reelVideo.duration } : null}
+          onOpenReel={() => {
+            if (reelVideo) sendVideoToReel(reelVideo, true);
+          }}
+          onDismissReel={() => setReelVideo(null)}
           onClose={() => goBack('/home')}
           onSettings={() => go('/create/advanced-settings')}
           onAlbum={() => (Platform.OS === 'web' ? void choosePostFiles() : setAlbumSheet(true))}
