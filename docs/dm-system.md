@@ -114,8 +114,11 @@ on SDK 54). A notification tap routes through `utils/deepLink.ts`.
 
 - Camera, microphone, notifications and Socket.io need a device or a development
   build; the web preview shows the UI and the storage flow.
-- The call stages simulate ringing and a timer. They write a real call message
-  into the thread; a WebRTC backend is not part of this change.
+- The call UI and D1 signaling endpoints exist, but real peer-to-peer WebRTC
+  media negotiation is not complete. Outgoing calls must never auto-answer;
+  the UI must remain in the calling state until the remote peer accepts and
+  the media connection is established. Do not treat call history/signaling as
+  proof that audio or video is flowing.
 - `expo-av` is replaced by `expo-audio`, which is what SDK 54 ships. Voice notes
   record and play with `expo-audio`.
 - Dark mode follows the app theme (black background, own bubble stays
