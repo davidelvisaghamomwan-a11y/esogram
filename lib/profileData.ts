@@ -56,6 +56,8 @@ export type ProfilePost = {
   hashtags: string[];
   tagged: string[];
   likes: number;
+  /** Whether the signed-in user has saved this profile post. */
+  savedByMe?: boolean;
   createdAt: string;
   /** Ordered media for device posts; older posts keep their single cover. */
   media?: Omit<PostMediaItem, 'id'>[];
