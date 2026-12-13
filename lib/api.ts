@@ -20,6 +20,7 @@ import {
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
   updateProfile,
+  verifyBeforeUpdateEmail,
 } from 'firebase/auth';
 import { auth } from './firebase';
 import { loadSession } from './session';
@@ -497,6 +498,30 @@ export async function refreshEmailVerified(): Promise<boolean> {
   if (!user) return false;
   await user.reload().catch(() => {});
   return isEmailVerified();
+}
+
+/**
+ * Sends the Firebase verification link for `nextEmail`.
+ *
+ * The signed-in address gets the normal "verify your email" message. A new
+ * address goes through `verifyBeforeUpdateEmail`: Firebase sends the link to the
+ * new address and changes it only after the click. The app never sends a code.
+ */
+export async function sendEmailVerificationLink(nextEmail: string): Promise<{ sentTo: string }> {
+  const instance = authInstance();
+  const user = instance.currentUser;
+  if (!user) throw new ApiError('Sign in again first', 401, 'sign_in_required');
+  const target = nextEmail.trim().toLowerCase();
+  try {
+    if (user.email?.toLowerCase() === target) {
+      await sendEmailVerification(user);
+    } else {
+      await verifyBeforeUpdateEmail(user, target);
+    }
+  } catch (err) {
+    throw firebaseError(err);
+  }
+  return { sentTo: target };
 }
 
 /** Sends the Firebase reset email. Unknown addresses get the same answer. */

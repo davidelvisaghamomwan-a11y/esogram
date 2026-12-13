@@ -16,8 +16,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useMemo, useState } from 'react';
-import { FlatList, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import {
@@ -37,6 +45,10 @@ import { CommentRow } from '@/components/comments/CommentRow';
 import { CommentComposer } from '@/components/comments/CommentComposer';
 import { Sheet, Notice, useNotice } from '@/components/profile/ui';
 import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
+import { GiftSheet } from '@/components/gift/GiftSheet';
+import { uploadCommentPicture, withPictureToken } from '@/lib/commentMedia';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import type { PickedMedia } from '@/lib/uploads';
 import { go } from '@/utils/navigation';
 import { confirm } from '@/utils/confirm';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -80,19 +92,21 @@ export function CommentSheet({
   };
 
   /*
-   * The app draws edge to edge: the window never moves for the keyboard, so the
-   * sheet pads itself. Open keys: the keyboard height. Closed keys: the home or
-   * navigation bar, so the comment field is never cut off.
+   * The app draws edge to edge, so the window does not shrink for the keyboard.
+   * `KeyboardAvoidingView` below lifts the whole sheet by the keyboard height,
+   * which keeps the field above the keys in the sheet and on the screen.
    */
-  const keyboard = useKeyboardHeight();
-  const bottomPad = keyboard > 0 ? keyboard : Math.max(insets.bottom, 8);
-
+  const bottomPad = Math.max(insets.bottom, 8);
+  // Android adds the keyboard height itself; iOS uses KeyboardAvoidingView.
+  const keyboardPad = useKeyboardPadding();
   const { notice, show } = useNotice();
   const [sort, setSort] = useState<CommentSort>('top');
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<Comment | null>(null);
   const [menuFor, setMenuFor] = useState<Comment | null>(null);
   const [sortOpen, setSortOpen] = useState(false);
+  const [giftOpen, setGiftOpen] = useState(false);
+  const [sending, setSending] = useState(false);
   const [blockTarget, setBlockTarget] = useState<string | null>(null);
 
   const isPostOwner = postAuthor === me;
@@ -128,9 +142,27 @@ export function CommentSheet({
     return { rows: kept, hiddenByFilter: hidden };
   }, [blockedUsers, blockedWords, comments, globalHideOffensive, goneAccounts, postId, publicStatuses, settings.filterReported, settings.hideOffensive, sort]);
 
-  const send = () => {
+  /**
+   * Posts the comment. A picked picture goes to R2 first, and the comment text
+   * keeps only the public address, so every device shows the same photo.
+   */
+  const send = async (text: string = draft, photo?: PickedMedia | null) => {
     if (!guardRestrictedAction('comment')) return;
-    const created = addComment(postId, draft, replyTo?.id ?? null);
+    if (sending) return;
+    const body = text.trim();
+    if (!body && !photo) return;
+    let pictureUrl: string | null = null;
+    if (photo) {
+      setSending(true);
+      const uploaded = await uploadCommentPicture(photo);
+      setSending(false);
+      if (!uploaded.ok) {
+        show(uploaded.message);
+        return;
+      }
+      pictureUrl = uploaded.url;
+    }
+    const created = addComment(postId, withPictureToken(body, pictureUrl), replyTo?.id ?? null);
     if (!created) return;
     setDraft('');
     setReplyTo(null);
@@ -216,11 +248,7 @@ export function CommentSheet({
         {
           backgroundColor: theme.background,
           borderColor: theme.border,
-          paddingBottom: bottomPad,
-          // With the keys open the sheet may use the whole window, because the
-          // padding already keeps the field above them.
-          height: keyboard > 0 ? '100%' : '56%',
-        maxHeight: keyboard > 0 ? '100%' : '56%',
+          paddingBottom: bottomPad + keyboardPad,
         },
       ]}>
       <View style={styles.handleWrap}>
@@ -264,6 +292,7 @@ export function CommentSheet({
         draft={draft}
         onChange={setDraft}
         onSend={send}
+        onOpenGift={postAuthor ? () => setGiftOpen(true) : undefined}
         replyTo={replyTo?.username ?? null}
         onCancelReply={() => setReplyTo(null)}
         postAuthor={postAuthor}
@@ -379,6 +408,15 @@ export function CommentSheet({
       </Sheet>
 
       <Notice message={notice} />
+      {postAuthor ? (
+        <GiftSheet
+          visible={giftOpen}
+          onClose={() => setGiftOpen(false)}
+          receiver={postAuthor}
+          postId={postId}
+          postType="photo"
+        />
+      ) : null}
       <BlockConfirmSheet
         visible={blockTarget !== null}
         username={blockTarget ?? ''}
@@ -390,11 +428,24 @@ export function CommentSheet({
     </View>
   );
 
-  if (inline) return content;
+  // Keyboard: padding both platforms. Android is edge to edge, so the window
+  // never resizes; the padding lifts the sheet above the keys.
+  if (inline) {
+    return (
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        {content}
+      </KeyboardAvoidingView>
+    );
+  }
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.modalRoot}>
+      <KeyboardAvoidingView
+        style={styles.modalRoot}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}>
         <Pressable
           style={styles.backdrop}
           onPress={onClose}
@@ -402,7 +453,7 @@ export function CommentSheet({
           accessibilityLabel="Close comments"
         />
         {content}
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -440,6 +491,7 @@ export function useComment(id: string | undefined) {
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: { overflow: 'hidden' },

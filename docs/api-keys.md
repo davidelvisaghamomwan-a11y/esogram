@@ -20,8 +20,8 @@ app values already in `eas.json` cover them.
 
 With this set, the mail and SMS secrets below are optional. Leave `RESEND_API_KEY`,
 `BREVO_API_KEY`, `MAIL_FROM` and the `TWILIO_*` values unset and nothing in the
-list above stops working. They only turn on the extra contact-email and 2FA
-codes in the Worker.
+list above stops working. They only turn on the Worker's own SMS codes and email
+reports; the app proves an email with the Firebase link.
 
 **Phone sign-in needs a native module.** The app uses the Firebase JavaScript
 SDK. That SDK does its phone sign-in with a browser check (reCAPTCHA), so it

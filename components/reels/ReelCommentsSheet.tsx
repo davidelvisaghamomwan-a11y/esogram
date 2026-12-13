@@ -8,7 +8,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import {
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -16,7 +18,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useState } from 'react';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -37,7 +39,8 @@ type Props = {
 
 export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: Props) {
   const insets = useSafeAreaInsets();
-  const keyboard = useKeyboardHeight();
+  // Android adds the keyboard height itself; iOS uses KeyboardAvoidingView.
+  const keyboardPad = useKeyboardPadding();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const comments = useReelComments(reelId);
@@ -67,7 +70,9 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
+      <KeyboardAvoidingView
+        style={styles.root}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable
           style={styles.backdrop}
           onPress={onClose}
@@ -75,11 +80,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
           accessibilityLabel="Close comments"
         />
         <View
-          style={[styles.sheet, {
-            paddingBottom: keyboard > 0 ? keyboard : Math.max(insets.bottom, 8),
-            height: keyboard > 0 ? '100%' : '56%',
-            maxHeight: keyboard > 0 ? '100%' : '56%',
-          }]}>
+          style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 8) + keyboardPad }]}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.title}>
@@ -212,7 +213,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

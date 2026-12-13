@@ -4,8 +4,9 @@
  * Deep link: esogram://settings/account/personal-details
  *
  * These fields are private: only the account owner sees them. Email and phone
- * each have a Verify step: the Worker makes a six-digit code and sends it by SMS
- * (Twilio) or email (Brevo); only the right code sets the tick.
+ * each have a Verify step. Email uses Firebase: a verification link goes to the
+ * address, and the tick appears after the link is opened. Phone uses a six-digit
+ * code by SMS from the Worker (Twilio); only the right code sets the tick.
  * The birth date must make the account 13 or older, the Instagram rule, and the
  * screen shows the age it works out.
  *
@@ -21,13 +22,8 @@ import {
   GENDER_OPTIONS,
   MIN_AGE,
 } from '@/lib/mockAccount';
-import {
-  checkEmailCode,
-  checkPhoneCode,
-  saveAccountField,
-  sendEmailCode,
-  sendPhoneCode,
-} from '@/lib/settingsApi';
+import { checkPhoneCode, saveAccountField, sendPhoneCode } from '@/lib/settingsApi';
+import { refreshEmailVerified, sendEmailVerificationLink } from '@/lib/api';
 import { useAccountStore } from '@/store/accountStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -133,18 +129,38 @@ export default function PersonalDetailsScreen() {
     }
     setSending(true);
     setSendError('');
-    const result = await sendEmailCode(cleanEmail);
-    setSending(false);
-    if (!result.ok) {
-      setSendError(result.message);
-      return;
+    try {
+      await sendEmailVerificationLink(cleanEmail);
+      setCodeSent(true);
+      setCode('');
+      show('Verification link sent to your email');
+    } catch (error) {
+      setSendError(
+        error instanceof Error ? error.message : 'Could not send the link. Try again.'
+      );
+    } finally {
+      setSending(false);
     }
-    setCodeSent(true);
-    setCode('');
-    show('Code sent to your email');
   };
 
   const confirmCode = async () => {
+    if (verifyKind === 'email') {
+      // Firebase decides: true only after the link in the email is opened.
+      setSending(true);
+      setSendError('');
+      const verified = await refreshEmailVerified();
+      setSending(false);
+      if (!verified) {
+        setSendError('The link is not confirmed yet. Open the email, then try again.');
+        return;
+      }
+      setVerifiedEmail(true);
+      updateActive({ email, verifiedEmail: true });
+      setVerifyKind(null);
+      setCodeSent(false);
+      show('Email verified');
+      return;
+    }
     if (!/^\d{6}$/.test(code)) {
       show('Enter the 6-digit code.');
       return;
@@ -166,20 +182,6 @@ export default function PersonalDetailsScreen() {
       show('Phone verified');
       return;
     }
-    setSending(true);
-    setSendError('');
-    const result = await checkEmailCode(email.trim().toLowerCase(), code);
-    setSending(false);
-    if (!result.ok) {
-      setSendError(result.message);
-      return;
-    }
-    setVerifiedEmail(true);
-    updateActive({ email, verifiedEmail: true });
-    setVerifyKind(null);
-    setCodeSent(false);
-    setCode('');
-    show('Email verified');
   };
 
   const saveBirthday = () => {
@@ -400,36 +402,38 @@ export default function PersonalDetailsScreen() {
               ? `A 6-digit code went by SMS to ${phone}.`
               : `We will send a 6-digit code by SMS to ${phone}.`
             : codeSent
-              ? `A 6-digit code went to ${email}.`
-              : 'We send a 6-digit code to check that the address belongs to you.'}
+              ? `A verification link went to ${email}. Open it, then tap I have verified.`
+              : 'Firebase sends a verification link, so we know the address belongs to you.'}
         </Text>
         {sendError ? (
           <Text style={[styles.sheetBody, { color: palette.danger }]}>{sendError}</Text>
         ) : null}
         {codeSent ? (
           <>
-            <TextInput
-              value={code}
-              onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="123456"
-              placeholderTextColor={palette.secondary}
-              keyboardType="number-pad"
-              maxLength={6}
-              accessibilityLabel="6-digit code"
-              style={[
-                styles.input,
-                styles.codeInput,
-                { color: palette.text, backgroundColor: palette.input, borderColor: palette.border },
-              ]}
-            />
+            {verifyKind === 'phone' ? (
+              <TextInput
+                value={code}
+                onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="123456"
+                placeholderTextColor={palette.secondary}
+                keyboardType="number-pad"
+                maxLength={6}
+                accessibilityLabel="6-digit code"
+                style={[
+                  styles.input,
+                  styles.codeInput,
+                  { color: palette.text, backgroundColor: palette.input, borderColor: palette.border },
+                ]}
+              />
+            ) : null}
             <View style={styles.sheetActions}>
               <SettingsButton
-                label={sending ? 'Checking…' : 'Confirm code'}
+                label={sending ? 'Checking…' : verifyKind === 'email' ? 'I have verified' : 'Confirm code'}
                 onPress={confirmCode}
-                disabled={sending || code.length !== 6}
+                disabled={sending || (verifyKind === 'phone' && code.length !== 6)}
               />
               <SettingsButton
-                label={sending ? 'Sending…' : 'Send again'}
+                label={sending ? 'Sending…' : verifyKind === 'email' ? 'Send link again' : 'Send again'}
                 variant="secondary"
                 onPress={sendCode}
                 disabled={sending}
@@ -439,7 +443,9 @@ export default function PersonalDetailsScreen() {
         ) : (
           <View style={styles.sheetActions}>
             <SettingsButton
-              label={sending ? 'Sending…' : 'Send code'}
+              label={
+                sending ? 'Sending…' : verifyKind === 'email' ? 'Send verification link' : 'Send code'
+              }
               onPress={sendCode}
               disabled={sending}
             />

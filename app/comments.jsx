@@ -4,6 +4,8 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -17,7 +19,7 @@ import { useLayout } from '@/lib/layout';
 import { createComment, fetchComments, fetchSessionUser } from '@/lib/api';
 import { Avatar } from '@/components/Avatar';
 import { daysSince } from '@/lib/feed';
-import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 
 function ageLabel(comment) {
   const days = daysSince(comment.createdAt);
@@ -30,9 +32,10 @@ export default function CommentsScreen() {
   const { t } = useLanguage();
   const theme = useTheme();
   const { contentMax, safeBottom } = useLayout();
-  // Edge-to-edge: the keyboard does not shrink the window, so the composer
-  // makes room for it by itself.
-  const keyboard = useKeyboardHeight();
+  // Android adds the keyboard height itself; iOS uses KeyboardAvoidingView.
+  const keyboardPad = useKeyboardPadding();
+  // Edge-to-edge: the keyboard does not shrink the window, so the
+  // KeyboardAvoidingView below lifts the composer above the keys.
   const postId = typeof params.postId === 'string' ? params.postId : '';
 
   const [comments, setComments] = useState([]);
@@ -81,7 +84,9 @@ export default function CommentsScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
-      <View style={styles.screen}>
+      <KeyboardAvoidingView
+        style={styles.screen}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
           <Pressable
             onPress={() => router.back()}
@@ -137,8 +142,8 @@ export default function CommentsScreen() {
             {
               borderTopColor: theme.border,
               backgroundColor: theme.background,
-              // Keep the input above the keyboard, or above the home bar.
-              paddingBottom: keyboard > 0 ? keyboard : Math.max(safeBottom, 10),
+              // The home bar sits under the field; the keyboard lifts the view.
+              paddingBottom: Math.max(safeBottom, 10) + keyboardPad,
               maxWidth: contentMax,
               alignSelf: 'center',
               width: '100%',
@@ -168,7 +173,7 @@ export default function CommentsScreen() {
             </Text>
           </Pressable>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }

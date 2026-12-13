@@ -655,6 +655,10 @@ recovery routes stay open, so a user can always complete the step or appeal.
 | POST | `/api/verify/email/send` | body `{ email }`; sends one 6-digit code by email, valid 10 minutes. Returns `{ sent, target }`. |
 | POST | `/api/verify/email/check` | body `{ email, code }`; the right code sets `users.email_verified = 1`. |
 
+The app calls the phone routes only. It proves an email address with the Firebase
+verification link (`sendEmailVerification`, or `verifyBeforeUpdateEmail` when the
+address changes), so `/api/verify/email/*` stays for other API clients.
+
 Codes are stored as SHA-256 hashes in `verification_codes`, one row per account and
 channel (`phone`, `email`). A second send within 60 seconds answers `429 code_throttled`;
 five sends an hour is the limit. Five wrong codes delete the row.
@@ -1120,13 +1124,14 @@ device state when the route or the network is missing.
 The Story is a full canvas stored in D1, not only a file: media type, filter,
 music, stickers, text layers, link, audience and expiry travel together. Media
 is uploaded first, so the key starts with `story/<user id>/`. The Story editor
-prefers the signed path: `POST /api/upload-url` then `PUT /api/upload/:ticket`.
-Servers without those two routes keep `POST /api/uploads` with `kind=story`.
+tries the signed path first: `POST /api/upload-url` then `PUT /api/upload/:ticket`.
+The live Worker does not serve those two routes, so every story goes up through
+`POST /api/uploads` with `kind=story`.
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
-| POST | `/api/upload-url` | `{ extension, contentType }` | `{ uploadUrl, publicUrl, key, expiresAt }`, `201` |
-| PUT | `/api/upload/:ticket` | the file bytes | `{ key, url }`; the ticket works once, in 10 minutes |
+| POST | `/api/upload-url` | `{ extension, contentType }` | **Not built.** Planned: `{ uploadUrl, publicUrl, key, expiresAt }`, `201` |
+| PUT | `/api/upload/:ticket` | the file bytes | **Not built.** Planned: `{ key, url }`; the ticket works once, in 10 minutes |
 | GET | `/api/stories` | — | Array of story rows |
 | GET | `/api/stories/feed` | — | `{ stories, by_username }` |
 | GET | `/api/stories/:username` | — | That person's live stories |
@@ -1144,8 +1149,8 @@ Servers without those two routes keep `POST /api/uploads` with `kind=story`.
 | GET | `/api/stories/:id/poll/voters` | — | `{ voters: [{ username, display_name, avatar_url, option, voted_at }] }`, owner only, else `403` |
 
 Tables: `stories`, `story_polls`, `story_poll_votes`, `story_questions`,
-`story_question_answers` (with `question_id`, `reply_text`, `reply_at`),
-`upload_tickets` and `story_views`.
+`story_question_answers` (with `question_id`, `reply_text`, `reply_at`) and
+`story_views`.
 | POST | `/api/stories/:id/quiz` | same as poll | same as poll |
 | POST | `/api/stories/:id/question` | `{ text }` | `{ ok: true }` |
 | POST | `/api/stories/:id/slider` | `{ value: 0-100 }` | `{ ok: true }` |
@@ -1392,8 +1397,9 @@ Tables: `verified_requests`, `verified_subscriptions`.
 
 ## Contact verification
 
-An email address or a phone number is proved with a 6-digit code. The Worker
-sends the code and keeps only its hash.
+A phone number is proved with a 6-digit code. The Worker sends the code and
+keeps only its hash. Email verification goes through Firebase: the app calls
+`sendEmailVerificationLink` in `lib/api.ts`.
 
 | Method | Path | Body |
 | --- | --- | --- |

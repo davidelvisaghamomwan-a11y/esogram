@@ -7,7 +7,9 @@
  */
 import { useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,7 +18,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
@@ -39,9 +41,8 @@ export function CommentsSheet({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
-  // Edge-to-edge: the window never moves, so the sheet makes room itself.
-  const keyboard = useKeyboardHeight();
-  const bottomPad = keyboard > 0 ? keyboard : Math.max(insets.bottom, 8);
+  // Edge-to-edge: the window never moves. KeyboardAvoidingView lifts the sheet.
+  const bottomPad = Math.max(insets.bottom, 8) + useKeyboardPadding();
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const comments = useProfileStore((state) => state.comments[postId] ?? NO_COMMENTS);
@@ -69,7 +70,9 @@ export function CommentsSheet({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
+      <KeyboardAvoidingView
+        style={styles.root}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close comments" />
         <View
           style={[
@@ -78,8 +81,6 @@ export function CommentsSheet({
               backgroundColor: theme.background,
               borderColor: theme.border,
               paddingBottom: bottomPad,
-              height: keyboard > 0 ? '100%' : '56%',
-              maxHeight: keyboard > 0 ? '100%' : '56%',
             },
           ]}>
           <View style={styles.header}>
@@ -140,7 +141,7 @@ export function CommentsSheet({
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

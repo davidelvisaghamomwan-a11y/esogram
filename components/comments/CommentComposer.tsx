@@ -1,13 +1,21 @@
 /**
  * The comment composer.
  *
- * Left to right: your avatar, the field, then GIF, emoji and sticker, then the
- * blue Post button when there is text. In reply mode a bar above says
- * "Replying to @name" with a cancel X; the reply goes to the parent comment.
+ * Left to right: your avatar, the field, then picture, GIF, emoji, sticker and,
+ * when the host allows it, gift, then the blue Post button when there is text or
+ * a picture. In reply mode a bar above says "Replying to @name" with a cancel X.
+ *
+ * The quick emoji row is not on the bar: the emoji icon opens it, with the full
+ * list under it. Android back (or a tap outside) closes every panel, because
+ * each one is a `Sheet`, a Modal with an `onRequestClose` handler.
  *
  * Typing "@" opens a short list of people, filtered as you type. A tap inserts
- * the full handle and a space. The GIF and sticker pickers insert text, so the
- * comment stays plain text that the server can store.
+ * the full handle and a space.
+ *
+ * A picture is picked from the device gallery. The host uploads it to R2 and
+ * stores the public address in the comment text as `[image:URL]`, the same way
+ * a GIF is `[gif:URL]`. `CommentText` renders both, so the comment stays one
+ * plain string that the server can store and every device can show.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
@@ -18,6 +26,7 @@ import { Sheet } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { MentionSuggestions } from '@/components/MentionSuggestions';
 import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
+import { pickMedia, type PickedMedia } from '@/lib/uploads';
 import {
   COMMENT_EMOJIS,
   COMMENT_STICKERS,
@@ -26,13 +35,14 @@ import {
 
 type PickerKind = 'gif' | 'emoji' | 'sticker';
 
-/** The eight emojis above the field, as in the reference sheet. */
+/** The eight quick emojis, now the first row of the emoji panel. */
 const QUICK_EMOJIS = ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'];
 
 export function CommentComposer({
   draft,
   onChange,
   onSend,
+  onOpenGift,
   replyTo,
   onCancelReply,
   postAuthor,
@@ -41,7 +51,10 @@ export function CommentComposer({
 }: {
   draft: string;
   onChange: (value: string) => void;
-  onSend: () => void;
+  /** `photo` is the picked picture, still on the device; the host uploads it. */
+  onSend: (text: string, photo?: PickedMedia | null) => void;
+  /** Opens the gift sheet. Without it the gift button is hidden. */
+  onOpenGift?: () => void;
   /** Handle being replied to, or null. */
   replyTo: string | null;
   onCancelReply: () => void;
@@ -54,10 +67,23 @@ export function CommentComposer({
   const me = useProfileStore((state) => state.me);
   const users = useProfileStore((state) => state.users);
   const [picker, setPicker] = useState<PickerKind | null>(null);
+  const [photo, setPhoto] = useState<PickedMedia | null>(null);
 
   const textInput = useCaptionTokens(draft, onChange);
 
   const insert = (value: string) => onChange(`${draft}${value}`);
+
+  /** The gallery picker. A cancelled or refused pick changes nothing. */
+  const pickPicture = async () => {
+    const picked = await pickMedia('image');
+    if (picked) setPhoto(picked);
+  };
+
+  const send = () => {
+    const picked = photo;
+    setPhoto(null);
+    onSend(draft, picked);
+  };
 
   if (disabled) {
     return (
@@ -67,6 +93,8 @@ export function CommentComposer({
       </View>
     );
   }
+
+  const showPost = draft.trim().length > 0 || photo !== null;
 
   return (
     <View style={[styles.wrap, { borderTopColor: theme.border, backgroundColor: theme.background }]}>
@@ -87,19 +115,20 @@ export function CommentComposer({
 
       <MentionSuggestions mentionQuery={textInput.token?.query ?? ''} visible={textInput.token?.symbol === '@'} onSelectUser={textInput.insert} />
 
-      {/* The emoji row: one tap adds the emoji to the draft. */}
-      <View style={styles.quickRow}>
-        {QUICK_EMOJIS.map((emoji) => (
-          <Pressable
-            key={emoji}
-            onPress={() => insert(emoji)}
-            style={styles.quickCell}
-            accessibilityRole="button"
-            accessibilityLabel={`Add ${emoji}`}>
-            <Text style={styles.quickEmoji}>{emoji}</Text>
-          </Pressable>
-        ))}
-      </View>
+      {photo ? (
+        <View style={styles.attachmentRow}>
+          <View style={styles.attachment}>
+            <Image source={{ uri: photo.uri }} style={styles.attachmentImage} accessibilityLabel="Picture to send" />
+            <Pressable
+              onPress={() => setPhoto(null)}
+              style={styles.attachmentRemove}
+              accessibilityRole="button"
+              accessibilityLabel="Remove picture">
+              <Ionicons name="close" size={13} color="#FFFFFF" />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       <View style={styles.row}>
         <EsogramAvatar
@@ -127,41 +156,62 @@ export function CommentComposer({
           accessibilityLabel="Comment text"
         />
 
-        {draft.trim().length === 0 ? (
-          <View style={styles.tools}>
-            <Pressable
-              onPress={() => setPicker('gif')}
-              style={styles.tool}
-              accessibilityRole="button"
-              accessibilityLabel="Add a GIF">
-              <View style={[styles.gifBadge, { borderColor: theme.textMuted }]}>
-                <Text style={[styles.gifText, { color: theme.textMuted }]}>GIF</Text>
-              </View>
-            </Pressable>
-            <Pressable
-              onPress={() => setPicker('emoji')}
-              style={styles.tool}
-              accessibilityRole="button"
-              accessibilityLabel="Add an emoji">
-              <Ionicons name="happy-outline" size={22} color={theme.textMuted} />
-            </Pressable>
-            <Pressable
-              onPress={() => setPicker('sticker')}
-              style={styles.tool}
-              accessibilityRole="button"
-              accessibilityLabel="Add a sticker">
-              <Ionicons name="sparkles-outline" size={21} color={theme.textMuted} />
-            </Pressable>
-          </View>
-        ) : (
+        <View style={styles.tools}>
+          {/* The picture stays reachable after typing, so text and a photo mix. */}
           <Pressable
-            onPress={onSend}
+            onPress={() => void pickPicture()}
+            style={styles.tool}
+            accessibilityRole="button"
+            accessibilityLabel="Add a picture">
+            <Ionicons name="image-outline" size={22} color={theme.textMuted} />
+          </Pressable>
+          {draft.trim().length > 0 || photo ? null : (
+            <>
+              <Pressable
+                onPress={() => setPicker('gif')}
+                style={styles.tool}
+                accessibilityRole="button"
+                accessibilityLabel="Add a GIF">
+                <View style={[styles.gifBadge, { borderColor: theme.textMuted }]}>
+                  <Text style={[styles.gifText, { color: theme.textMuted }]}>GIF</Text>
+                </View>
+              </Pressable>
+              <Pressable
+                onPress={() => setPicker('emoji')}
+                style={styles.tool}
+                accessibilityRole="button"
+                accessibilityLabel="Add an emoji">
+                <Ionicons name="happy-outline" size={22} color={theme.textMuted} />
+              </Pressable>
+              <Pressable
+                onPress={() => setPicker('sticker')}
+                style={styles.tool}
+                accessibilityRole="button"
+                accessibilityLabel="Add a sticker">
+                <Ionicons name="sparkles-outline" size={21} color={theme.textMuted} />
+              </Pressable>
+              {onOpenGift ? (
+                <Pressable
+                  onPress={onOpenGift}
+                  style={styles.tool}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send a gift">
+                  <Ionicons name="gift-outline" size={21} color={theme.textMuted} />
+                </Pressable>
+              ) : null}
+            </>
+          )}
+        </View>
+
+        {showPost ? (
+          <Pressable
+            onPress={send}
             accessibilityRole="button"
             accessibilityLabel="Post comment"
             style={styles.post}>
             <Text style={[styles.postText, { color: theme.accent }]}>Post</Text>
           </Pressable>
-        )}
+        ) : null}
       </View>
 
       <Sheet
@@ -185,17 +235,31 @@ export function CommentComposer({
             ))}
           </View>
         ) : picker === 'emoji' ? (
-          <View style={styles.gridWrap}>
-            {COMMENT_EMOJIS.map((item, index) => (
-              <Pressable
-                key={`${item}-${index}`}
-                onPress={() => insert(item)}
-                style={styles.emojiCell}
-                accessibilityRole="button"
-                accessibilityLabel={`Emoji ${item}`}>
-                <Text style={styles.emoji}>{item}</Text>
-              </Pressable>
-            ))}
+          <View>
+            <View style={[styles.quickRow, { borderBottomColor: theme.border }]}>
+              {QUICK_EMOJIS.map((emoji) => (
+                <Pressable
+                  key={emoji}
+                  onPress={() => insert(emoji)}
+                  style={styles.quickCell}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Add ${emoji}`}>
+                  <Text style={styles.quickEmoji}>{emoji}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.gridWrap}>
+              {COMMENT_EMOJIS.map((item, index) => (
+                <Pressable
+                  key={`${item}-${index}`}
+                  onPress={() => insert(item)}
+                  style={styles.emojiCell}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Emoji ${item}`}>
+                  <Text style={styles.emoji}>{item}</Text>
+                </Pressable>
+              ))}
+            </View>
           </View>
         ) : (
           <View style={styles.gridWrap}>
@@ -247,15 +311,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 12,
+    paddingHorizontal: 4,
     paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  quickCell: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  quickCell: { minWidth: 40, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   quickEmoji: { fontSize: 26 },
+  attachmentRow: { paddingHorizontal: 12, paddingBottom: 6 },
+  attachment: { width: 64, height: 64 },
+  attachmentImage: { width: 64, height: 64, borderRadius: 8, backgroundColor: '#EFEFEF' },
+  attachmentRemove: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
   avatar: { width: 32, height: 32, borderRadius: 16, marginBottom: 4 },
   input: { flex: 1, minHeight: 38, maxHeight: 120, fontSize: 14, paddingVertical: 8 },
-  tools: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingBottom: 4 },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingBottom: 4 },
   tool: { width: 30, height: 36, alignItems: 'center', justifyContent: 'center' },
   gifBadge: {
     borderWidth: 1.2,

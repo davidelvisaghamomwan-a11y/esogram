@@ -12,7 +12,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { commentTimeAgo, formatCount } from '@/lib/mockComments';
@@ -22,9 +31,11 @@ import { CommentRow } from '@/components/comments/CommentRow';
 import { CommentText } from '@/components/comments/CommentText';
 import { CommentComposer } from '@/components/comments/CommentComposer';
 import { Notice, useNotice } from '@/components/profile/ui';
-import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import { go, goBack } from '@/utils/navigation';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { uploadCommentPicture, withPictureToken } from '@/lib/commentMedia';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import type { PickedMedia } from '@/lib/uploads';
 
 export default function CommentRepliesScreen() {
   const { postId: rawPost, commentId: rawComment } = useLocalSearchParams<{
@@ -42,20 +53,33 @@ export default function CommentRepliesScreen() {
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
   const { notice, show } = useNotice();
-  // The app draws edge to edge: the window never shrinks for the keyboard, so
-  // the field pads itself with the keyboard height, or with the navigation bar
-  // height when the keys are closed.
-  const keyboard = useKeyboardHeight();
+  // Edge to edge: the window does not shrink for the keyboard, so the
+  // KeyboardAvoidingView below lifts the composer above the keys.
   const insets = useSafeAreaInsets();
+  const keyboardPad = useKeyboardPadding();
 
   const [draft, setDraft] = useState('');
+  const [uploading, setUploading] = useState(false);
   const parent = commentById(comments, commentId);
   const replies = repliesFor(comments, commentId);
   const parentLiked = parent?.likedBy.includes(me) ?? false;
 
-  const send = () => {
+  /** A picked picture goes to R2 first; the reply keeps its public address. */
+  const send = async (text: string = draft, photo?: PickedMedia | null) => {
     if (!guardRestrictedAction('comment')) return;
-    const created = addComment(postId, draft, commentId);
+    if (uploading) return;
+    let pictureUrl: string | null = null;
+    if (photo) {
+      setUploading(true);
+      const uploaded = await uploadCommentPicture(photo);
+      setUploading(false);
+      if (!uploaded.ok) {
+        show(uploaded.message);
+        return;
+      }
+      pictureUrl = uploaded.url;
+    }
+    const created = addComment(postId, withPictureToken(text, pictureUrl), commentId);
     if (!created) return;
     setDraft('');
     show('Reply posted');
@@ -179,15 +203,17 @@ export default function CommentRepliesScreen() {
         )}
       />
 
-      <View style={{ paddingBottom: Math.max(keyboard, insets.bottom) }}>
-        <CommentComposer
-          draft={draft}
-          onChange={setDraft}
-          onSend={send}
-          replyTo={parent.username}
-          onCancelReply={() => goBack(`/post/${postId}/comments`)}
-        />
-      </View>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={{ paddingBottom: insets.bottom + keyboardPad }}>
+          <CommentComposer
+            draft={draft}
+            onChange={setDraft}
+            onSend={send}
+            replyTo={parent.username}
+            onCancelReply={() => goBack(`/post/${postId}/comments`)}
+          />
+        </View>
+      </KeyboardAvoidingView>
       <Notice message={notice} />
     </SafeAreaView>
   );

@@ -6,9 +6,9 @@
  * `Text`. A mention opens `/profile/:username`, a hashtag opens
  * `/explore/tags/:tag` — the same paths as the deep links.
  *
- * A GIF is stored in the text as `[gif:URL]`; `splitGifTokens` pulls it out and
- * the image renders under the words, so a GIF comment shows the GIF on every
- * screen that uses this component.
+ * A GIF is stored in the text as `[gif:URL]` and a picked photo as
+ * `[image:URI]`; `splitGifTokens` pulls both out and they render under the
+ * words, so the picture shows on every screen that uses this component.
  */
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
@@ -29,9 +29,10 @@ export function CommentText({
   size?: number;
 }) {
   const theme = useTheme();
-  const { text: body, gifs } = splitGifTokens(text);
+  const { text: body, gifs, images } = splitGifTokens(text);
   const parts = parseCommentText(body);
   const showGifs = gifs.length > 0 && numberOfLines === undefined;
+  const showImages = images.length > 0 && numberOfLines === undefined;
 
   return (
     <View style={styles.wrap}>
@@ -78,6 +79,16 @@ export function CommentText({
             />
           ))
         : null}
+      {showImages
+        ? images.map((uri, index) => (
+            <Image
+              key={`${uri}-${index}`}
+              source={{ uri }}
+              style={[styles.photo, { backgroundColor: theme.surface }]}
+              accessibilityLabel="Picture"
+            />
+          ))
+        : null}
     </View>
   );
 }
@@ -88,4 +99,5 @@ const styles = StyleSheet.create({
   author: { fontSize: 13, fontWeight: '700' },
   link: { fontWeight: '500' },
   gif: { width: 172, height: 129, borderRadius: 10, marginTop: 6 },
+  photo: { width: 172, height: 172, borderRadius: 10, marginTop: 6 },
 });

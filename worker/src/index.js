@@ -1383,7 +1383,8 @@ const USERNAME_PATTERN = /^[a-z0-9._]{6,30}$/;
  * Length is checked first, so the message names the real problem.
  */
 function usernameProblem(value) {
-  const name = String(value ?? '').trim().toLowerCase();
+  // Full-width and ideographic full stops read as a dot on a phone keyboard.
+  const name = String(value ?? '').trim().toLowerCase().replace(/[．。｡]/g, '.');
   if (!name) return 'empty';
   if (name.length < USERNAME_MIN) return 'short';
   if (name.length > USERNAME_MAX) return 'long';
@@ -1498,7 +1499,10 @@ function usernameTakenResponse(env, username) {
 
 async function usernameAvailability(request, env) {
   const url = new URL(request.url);
-  const username = String(url.searchParams.get('username') ?? '').trim().toLowerCase();
+  const username = String(url.searchParams.get('username') ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[．。｡]/g, '.');
   const problem = usernameProblem(username);
   if (problem) throw new HttpError(400, 'invalid_username', usernameError(problem));
   const existing = await one(env, 'SELECT id FROM users WHERE lower(username) = ? LIMIT 1', username);
@@ -1514,7 +1518,7 @@ async function register(request, env) {
   const claims = await requireClaims(request, env);
 
   const body = await request.json().catch(() => ({}));
-  const username = String(body.username ?? '').trim().toLowerCase();
+  const username = String(body.username ?? '').trim().toLowerCase().replace(/[．。｡]/g, '.');
   // Staff keep any handle they already chose; everyone else follows the rule.
   const problem = usernameProblem(username);
   if (problem && (await usernameRuleApplies(env, claims.email))) {
@@ -1582,7 +1586,7 @@ async function linkAccount(request, env) {
   }
 
   const body = await request.json().catch(() => ({}));
-  const username = String(body.username ?? '').trim().toLowerCase();
+  const username = String(body.username ?? '').trim().toLowerCase().replace(/[．。｡]/g, '.');
   if (!username) throw new HttpError(400, 'missing_fields', 'Enter your old username');
 
   const legacy = await one(env, 'SELECT * FROM users WHERE username = ?', username);
@@ -1682,7 +1686,7 @@ async function updateMe(request, env) {
   // The handle can change here, and it stays unique in any letter case.
   let nextUsername;
   if (body.username !== undefined) {
-    const wanted = String(body.username ?? '').trim().toLowerCase();
+    const wanted = String(body.username ?? '').trim().toLowerCase().replace(/[．。｡]/g, '.');
     const problem = usernameProblem(wanted);
     if (problem && (await usernameRuleApplies(env, user.email))) {
       throw new HttpError(400, 'invalid_username', usernameError(problem));

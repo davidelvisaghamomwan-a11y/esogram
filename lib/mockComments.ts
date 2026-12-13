@@ -295,16 +295,28 @@ export function insertMention(draft: string, username: string): string {
 }
 
 /**
- * Finds `[gif:URL]` tokens, so the text renders as the words plus the GIF.
- * A comment keeps one string, so the server needs no new field.
+ * Finds `[gif:URL]` and `[image:URI]` tokens, so the text renders as the words
+ * plus the picture. A comment keeps one string, so the server needs no new
+ * field. A picked photo uses a local `file://` or `blob:` URI, so the token
+ * accepts any URI, not only https.
  */
-export function splitGifTokens(text: string): { text: string; gifs: string[] } {
+export function splitGifTokens(text: string): {
+  text: string;
+  gifs: string[];
+  images: string[];
+} {
   const gifs: string[] = [];
-  const stripped = text.replace(/\[gif:(https?:\/\/[^\s\]]+)\]/g, (_whole, url: string) => {
-    gifs.push(url);
-    return '';
-  });
-  return { text: stripped.replace(/\s+/g, ' ').trim(), gifs };
+  const images: string[] = [];
+  const stripped = text
+    .replace(/\[gif:([^\s\]]+)\]/g, (_whole, url: string) => {
+      gifs.push(url);
+      return '';
+    })
+    .replace(/\[image:([^\s\]]+)\]/g, (_whole, url: string) => {
+      images.push(url);
+      return '';
+    });
+  return { text: stripped.replace(/\s+/g, ' ').trim(), gifs, images };
 }
 
 /** True when a blocked word appears in the text. */

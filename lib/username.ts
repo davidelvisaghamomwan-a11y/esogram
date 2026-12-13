@@ -11,9 +11,18 @@ export const USERNAME_MAX = 30;
 
 export type UsernameProblem = 'empty' | 'short' | 'long' | 'chars' | 'dots';
 
-/** Lower-cased and trimmed, as every username field does it. */
+/**
+ * Lower-cased and trimmed, as every username field does it.
+ *
+ * Some phone keyboards type a full-width or ideographic full stop (`．`, `。`,
+ * `｡`) instead of `.`. They look the same, so each one becomes a plain dot
+ * here; without this the field says "Only letters, numbers, _ and . allowed".
+ */
 export function normalizeUsername(value: string): string {
-  return String(value ?? '').trim().toLowerCase();
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[．。｡]/g, '.');
 }
 
 export function usernameProblem(value: string): UsernameProblem | null {
