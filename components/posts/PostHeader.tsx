@@ -18,6 +18,8 @@ type Props = {
   onOpenOptions: () => void;
 };
 
+const EMPTY_FOLLOWING: string[] = [];
+
 /**
  * Avatar, username, blue check, place line, audio line and the three dots.
  * The avatar is 32 px and the row is 12 px from the screen edge, as in the
@@ -28,7 +30,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
-  const following = useProfileStore((state) => state.following[me] ?? []);
+  const following = useProfileStore((state) => state.following[me] ?? EMPTY_FOLLOWING);
   const requested = usePrivateStore((state) => state.requested);
   const followUser = useFollowStore((state) => state.followUser);
   const author = users[post.author.username];

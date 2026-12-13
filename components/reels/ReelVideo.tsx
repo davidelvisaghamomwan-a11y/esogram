@@ -15,6 +15,8 @@ import { Animated, AppState, Image, Platform, Pressable, StyleSheet, View } from
 import { Icon } from '@/components/Icon';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { toImageSource } from '@/lib/feed';
+import { API_BASE_URL } from '@/lib/config';
+import { getMediaAuthHeaders } from '@/lib/media-auth';
 import type { Reel } from '@/lib/reels';
 
 type Props = {
@@ -42,7 +44,10 @@ export function ReelVideo({
   onProgress,
   onAutoplayBlocked,
 }: Props) {
-  const player = useVideoPlayer((reel.video ?? null) as VideoSource, (instance) => {
+  const privateSource = Platform.OS !== 'web' && typeof reel.video === 'string' &&
+    API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`);
+  const source = privateSource ? { uri: reel.video as string, headers: getMediaAuthHeaders() } : reel.video ?? null;
+  const player = useVideoPlayer(source as VideoSource, (instance) => {
     instance.loop = true;
     instance.muted = muted;
   });

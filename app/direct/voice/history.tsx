@@ -10,7 +10,8 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { useMemo, useState } from 'react';
+import { useVoiceAudioSource } from '@/lib/useVoiceAudioSource';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -44,7 +45,7 @@ export default function VoiceHistoryRoute() {
   const { notice, show } = useNotice();
   const [query, setQuery] = useState('');
   const [current, setCurrent] = useState<DmMessage | null>(null);
-  const player = useAudioPlayer(current?.media ?? null);
+  const player = useAudioPlayer(useVoiceAudioSource(current?.media));
   const status = useAudioPlayerStatus(player);
 
   const nameOf = (threadId: string) => {
@@ -91,24 +92,18 @@ export default function VoiceHistoryRoute() {
   }, [rows]);
 
   const open = (message: DmMessage) => {
-    if (current?.id === message.id && status.playing) {
-      player.pause();
+    if (current?.id === message.id) {
+      if (status.playing) player.pause();
+      else if (status.isLoaded) player.play();
       return;
     }
     setCurrent(message);
     useVoiceStore.getState().setPlaying(message.id);
   };
 
-  // Start the newly chosen message once its sound loads.
-  useMemo(() => {
-    if (!current) return;
-    try {
-      player.play();
-    } catch {
-      // The next render has the sound.
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current?.id]);
+  useEffect(() => {
+    if (current && status.isLoaded) player.play();
+  }, [current, player, status.isLoaded]);
 
   const deleteOne = (message: DmMessage) => {
     useDmStore.getState().deleteMessage(message.threadId, message.id);

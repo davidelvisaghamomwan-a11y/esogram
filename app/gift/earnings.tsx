@@ -24,10 +24,8 @@ import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
-import { COIN_VALUE_USD, RECEIVER_SHARE } from '@/data/mockGifts';
+import { RECEIVER_SHARE } from '@/data/mockGifts';
 import { go, goBack } from '@/utils/navigation';
-
-const money = (usd: number) => `$${usd.toFixed(2)}`;
 
 const dayLabel = (iso: string) =>
   new Date(iso).toLocaleDateString('en-US', {
@@ -50,7 +48,6 @@ export default function EarningsScreen() {
     void useGiftStore.getState().syncFromServer();
   }, []);
 
-  const availableUSD = (earned * COIN_VALUE_USD);
   const received = useMemo(
     () =>
       gifts
@@ -93,10 +90,10 @@ export default function EarningsScreen() {
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.balanceLabel, { color: theme.textMuted }]}>
-                Available balance
+                Gift earnings
               </Text>
               <Text style={[styles.balanceValue, { color: theme.text }]}>
-                {money(availableUSD)}
+                {earned.toLocaleString()} coins
               </Text>
               <Text style={[styles.balanceNote, { color: theme.textMuted }]}>
                 Creator payouts are not available yet.
@@ -126,8 +123,8 @@ export default function EarningsScreen() {
             const sender = users[gift.senderUsername] ?? users[gift.senderId];
             const avatar =
               sender?.avatar ?? `https://i.pravatar.cc/120?u=${encodeURIComponent(gift.senderId)}`;
-            const creatorUSD =
-              gift.priceCoins * RECEIVER_SHARE * COIN_VALUE_USD;
+            const creatorCoins =
+              Math.round(gift.priceCoins * RECEIVER_SHARE);
             return (
               <Pressable
                 key={gift.id}
@@ -149,7 +146,7 @@ export default function EarningsScreen() {
                   </Text>
                 </View>
                 <Text style={[styles.amount, { color: theme.closeFriend }]}>
-                  +{money(creatorUSD)}
+                  +{creatorCoins.toLocaleString()} coins
                 </Text>
               </Pressable>
             );
@@ -170,7 +167,7 @@ export default function EarningsScreen() {
           {[
             'People buy coins and send gifts on Reels, Live and in chats.',
             'You keep 70% of a gift. The other 30% is the app fee.',
-            'Coins become money: 100 coins is $1.00.',
+            'Gift coins cannot be withdrawn as cash today.',
             'Creator payouts are not available yet.',
           ].map((line) => (
             <View key={line} style={styles.helpLine}>

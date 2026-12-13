@@ -27,6 +27,8 @@ export type MessageRow = {
   media_url: string | null;
   created_at: string;
   is_mine?: boolean;
+  kind?: string;
+  duration_ms?: number;
 };
 
 export async function fetchThreads(): Promise<ThreadRow[] | null> {

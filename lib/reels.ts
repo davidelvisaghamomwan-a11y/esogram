@@ -282,6 +282,27 @@ function mapRow(row: ReelRow): Reel {
   };
 }
 
+/** Builds a reel from a discovery post already returned by the Worker. */
+export function reelFromFeedPost(post: import('./feed').FeedPost): Reel {
+  const video = post.media.find((item) => item.type === 'video');
+  return mapRow({
+    id: post.id,
+    username: post.author.username,
+    avatar_url: typeof post.author.avatar === 'string' ? post.author.avatar : '',
+    is_verified: post.author.isVerified,
+    video_url: typeof video?.url === 'string' ? video.url : null,
+    poster_url: typeof video?.thumbnail === 'string' ? video.thumbnail : null,
+    caption: post.caption,
+    audio_id: post.audio?.id,
+    audio_name: post.audio?.name,
+    audio_artist: post.audio?.artist,
+    likes: post.likes,
+    created_at: post.createdAt,
+    liked_by_me: Number(post.likedByMe),
+    saved_by_me: Number(post.savedByMe),
+  });
+}
+
 /** Raises for a real fault; resolves for "the Worker has no reel routes". */
 async function write(path: string, init?: RequestInit): Promise<'stored' | 'unsupported'> {
   if (!isApiConfigured) return 'unsupported';

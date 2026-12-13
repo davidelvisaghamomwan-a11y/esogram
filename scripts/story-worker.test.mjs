@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 // authentication and unrelated provider imports are replaced in this harness.
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8');
 source = source.replace(/^import .*?;\n/gm, '');
-source = `const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};\n` + source;
+source = `const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],ensureAiCharacterPhotoColumns=()=>{};const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{},scanMediaWithSightengine=()=>{},classifySightengineResult=()=>{};\n` + source;
 const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
@@ -92,7 +92,12 @@ assert.equal((await data(await handlers.storyFeed(request('friend'), env))).stor
 await handlers.setStoryAudienceMember(request('owner', 'DELETE'), env, { list: 'hidden', username: 'friend' }, false);
 assert.equal((await data(await handlers.storyFeed(request('friend'), env))).stories.length, 1);
 const drawing = [{ color: '#fff', points: [{ x: 1, y: 2 }] }];
-const created = await data(await handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: drawing }), env));
+const locationSticker = { id: 'location-1', type: 'location', locationId: 'park', name: 'Central Park', address: 'New York', latitude: 40.78, longitude: -73.96, x: 0.31, y: 0.42, scale: 1.4, style: 'gradient' };
+const created = await data(await handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: drawing, stickers: [locationSticker] }), env));
+assert.deepEqual(created.story.stickers, [locationSticker]);
+const storedStory = db.prepare('SELECT stickers, created_at, expires_at FROM stories WHERE id = ?').get(created.id);
+assert.deepEqual(JSON.parse(storedStory.stickers), [locationSticker]);
+assert.equal(new Date(storedStory.expires_at).getTime() - new Date(storedStory.created_at).getTime(), 86400000);
 assert.deepEqual(JSON.parse(db.prepare('SELECT drawings FROM stories WHERE id = ?').get(created.id).drawings), drawing);
 await assert.rejects(() => handlers.createStory(request('owner', 'POST', { media_type: 'TEXT', caption: 'Hello', drawings: ['x'.repeat(500001)] }), env), (error) => error.status === 413);
 db.exec(`UPDATE stories SET expires_at = '2000-01-01', poster_key = 'story/owner/poster.jpg' WHERE id = 'close'`);

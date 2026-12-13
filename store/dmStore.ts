@@ -15,7 +15,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { saveThreadPrefs } from '@/lib/chatApi';
+import { saveThreadPrefs, sendVoiceNote } from '@/lib/chatApi';
 import {
   DEFAULT_DM_SETTINGS,
   type DmMessage,
@@ -33,6 +33,33 @@ import { useProfileStore } from '@/store/profileStore';
 import { fetchThreadMessages, fetchThreads, postThreadMessage } from '@/lib/dmApi';
 import { isApiConfigured } from '@/lib/config';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+
+async function publishVoice(message: DmMessage) {
+  try {
+    if (!message.media) throw new Error('Missing recording');
+    const saved = await sendVoiceNote(message.threadId, {
+      uri: message.media, duration: message.durationMs ?? 0, requestId: message.id,
+    });
+    useDmStore.setState((state) => {
+      const rows = state.messages[message.threadId] ?? [];
+      if (rows.some((row) => row.id === saved.id)) {
+        return { messages: { ...state.messages, [message.threadId]: rows.filter((row) => row.id !== message.id) } };
+      }
+      return { messages: { ...state.messages, [message.threadId]: rows.map((row) =>
+        row.id === message.id ? {
+          ...row, id: saved.id, media: saved.media_url, durationMs: saved.duration,
+          createdAt: saved.created_at, status: 'sent' as const,
+        } : row
+      ) } };
+    });
+  } catch {
+    useDmStore.setState((state) => ({
+      messages: { ...state.messages, [message.threadId]: (state.messages[message.threadId] ?? []).map((row) =>
+        row.id === message.id ? { ...row, status: 'failed' as const } : row
+      ) },
+    }));
+  }
+}
 
 export type OutgoingMessage = {
   kind: DmMessageKind;
@@ -279,7 +306,8 @@ export const useDmStore = create<DmState>()((set, get) => ({
         id: row.id,
         threadId,
         senderId: row.username,
-        kind: row.media_url ? 'photo' : 'text',
+        kind: row.kind === 'voice' ? 'voice' : row.media_url ? 'photo' : 'text',
+        durationMs: row.kind === 'voice' ? row.duration_ms : undefined,
         text: row.body ?? undefined,
         media: row.media_url ?? undefined,
         reactions: {},
@@ -325,6 +353,16 @@ export const useDmStore = create<DmState>()((set, get) => ({
       ),
       drafts: { ...state.drafts, [threadId]: '' },
     }));
+
+    if (message.kind === 'voice') {
+      if (isApiConfigured) void publishVoice(message);
+      else set((state) => ({
+        messages: { ...state.messages, [threadId]: (state.messages[threadId] ?? []).map((row) =>
+          row.id === id ? { ...row, status: 'sent' as const } : row
+        ) },
+      }));
+      return id;
+    }
 
     // The socket ack replaces these timers when a server is configured.
     const timer = (ms: number, status: DmMessage['status']) =>
@@ -440,7 +478,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
 
   retry: (threadId, messageId) => {
     const target = (get().messages[threadId] ?? []).find((item) => item.id === messageId);
-    if (!target) return;
+    if (!target || target.status !== 'failed') return;
     set((state) => ({
       messages: {
         ...state.messages,
@@ -458,6 +496,10 @@ export const useDmStore = create<DmState>()((set, get) => ({
           ),
         },
       }));
+    if (target.kind === 'voice' && isApiConfigured) {
+      void publishVoice(target);
+      return;
+    }
     // A retry sends the same text again; the answer decides the bubble state.
     if (target.text) {
       void postThreadMessage(threadId, target.text).then((ok) => settle(ok ? 'sent' : 'failed'));

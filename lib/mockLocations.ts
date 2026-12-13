@@ -16,6 +16,8 @@ export type Location = {
   lat: number;
   lng: number;
   postsCount: number;
+  /** Distance returned by the nearby endpoint, when applicable. */
+  distanceKm?: number;
   thumbnailUrl?: string;
   /** Other place ids shown in the Nearby row. */
   nearby?: string[];

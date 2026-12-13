@@ -157,6 +157,9 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS live_comments (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS idx_live_comments_live ON live_comments (live_id, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS live_viewers (live_id TEXT NOT NULL, user_id TEXT NOT NULL, joined_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, PRIMARY KEY (live_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS live_activities (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL, prompt TEXT NOT NULL, options TEXT, correct INTEGER, answer TEXT, created_at TEXT NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS idx_live_activities_session ON live_activities (live_id, kind, created_at)`,
+  `CREATE TABLE IF NOT EXISTS live_trivia_votes (activity_id TEXT NOT NULL, user_id TEXT NOT NULL, choice INTEGER NOT NULL, PRIMARY KEY (activity_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS live_stats (live_id TEXT PRIMARY KEY, peak_viewers INTEGER NOT NULL DEFAULT 0, total_viewers INTEGER NOT NULL DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS idx_live_viewers_seen ON live_viewers (live_id, last_seen_at)`,
   `CREATE TABLE IF NOT EXISTS live_hearts (id TEXT PRIMARY KEY, live_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL)`,
@@ -251,6 +254,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS sticker_items (id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, name TEXT NOT NULL, glyph TEXT NOT NULL, category TEXT, keywords TEXT)`,
   `CREATE TABLE IF NOT EXISTS sticker_installs (user_id TEXT NOT NULL, pack_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (user_id, pack_id))`,
   // Voice messages.
+  `CREATE TABLE IF NOT EXISTS voice_transcription_limits (user_id TEXT PRIMARY KEY, day TEXT NOT NULL, requests INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS voice_messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, media_key TEXT NOT NULL, duration_ms INTEGER NOT NULL DEFAULT 0, waveform_json TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
   // Extra photos and videos of one post: a carousel (album) keeps them here in
   // order, so a multi-photo upload stays one post and not many.
@@ -1255,7 +1259,10 @@ function mapAudiusTrack(track) {
 async function musicTrending(request, env) {
   const url = new URL(request.url);
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
-  const data = await audiusRequest(env, '/tracks/trending', { limit });
+  const genre = String(url.searchParams.get('genre') ?? '').trim().slice(0, 80);
+  const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+  const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
+  const data = await audiusRequest(env, '/tracks/trending', { limit, genre, offset });
   return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
 }
 
@@ -1264,7 +1271,9 @@ async function musicTrackSearch(request, env) {
   const query = String(url.searchParams.get('q') ?? '').trim().slice(0, 120);
   if (!query) return json({ tracks: [] });
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
-  const data = await audiusRequest(env, '/tracks/search', { query, limit });
+  const rawOffset = Number(url.searchParams.get('offset') ?? 0);
+  const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
+  const data = await audiusRequest(env, '/tracks/search', { query, limit, offset });
   return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
 }
 
@@ -2532,6 +2541,114 @@ async function explore(request, env) {
   return json(await mapPosts(request, env, rows, viewer?.id ?? null));
 }
 
+
+/* Dedicated discovery endpoints preserve the existing /api/explore and /api/search contracts. */
+const DISCOVER_VISIBILITY = `
+  u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+  AND COALESCE(p.moderation_status, 'approved') = 'approved'
+  AND p.deleted_at IS NULL
+  AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
+       OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
+  AND NOT EXISTS (SELECT 1 FROM user_blocks b
+    WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+       OR (b.blocker_id = u.id AND b.blocked_id = ?))`;
+
+function discoverViewerArgs(viewer) {
+  const id = viewer?.id ?? '';
+  return [id, id, id, id];
+}
+
+async function discoverExplore(request, env) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  const rows = await all(env, `${POST_SELECT}
+    AND ${DISCOVER_VISIBILITY}
+    AND COALESCE(u.is_private, 0) = 0
+    AND p.user_id != ?
+    AND NOT EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = p.user_id)
+    ORDER BY like_count DESC, p.created_at DESC, p.id DESC LIMIT 30`,
+    id, id, id, id, ...discoverViewerArgs(viewer), id, id);
+  return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
+}
+
+async function discoverSearch(request, env) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  const raw = (new URL(request.url).searchParams.get('q') ?? '').trim();
+  const query = raw.replace(/^#+/, '').trim().toLowerCase().slice(0, 64);
+  if (!query) return json({ users: [], hashtags: [] });
+  const users = raw.startsWith('#') ? [] : await all(env, `
+    SELECT u.id, u.username, u.display_name, u.avatar_key, u.is_verified, u.is_private, u.created_at
+    FROM users u
+    WHERE u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
+      AND (instr(lower(u.username), ?) > 0 OR instr(lower(COALESCE(u.display_name, '')), ?) > 0)
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id = ? AND b.blocked_id = u.id)
+           OR (b.blocker_id = u.id AND b.blocked_id = ?))
+    ORDER BY lower(u.username) LIMIT 10`, query, query, id, id);
+  const tags = await all(env, `
+    WITH RECURSIVE visible(id, tags) AS (
+      SELECT p.id, p.tags FROM posts p JOIN users u ON u.id = p.user_id
+      WHERE p.tags IS NOT NULL AND ${DISCOVER_VISIBILITY}
+    ), parts(id, tag, rest) AS (
+      SELECT id, '', replace(replace(replace(COALESCE(tags, ''), char(10), ','), char(9), ','), ' ', ',') || ',' FROM visible
+      UNION ALL
+      SELECT id, trim(substr(rest, 1, instr(rest, ',') - 1)),
+             substr(rest, instr(rest, ',') + 1)
+      FROM parts WHERE rest != ''
+    ), normalized AS (
+      SELECT DISTINCT id, lower(ltrim(tag, '#')) AS name FROM parts WHERE tag != ''
+    )
+    SELECT name, COUNT(*) AS post_count FROM normalized
+    WHERE name != '' AND substr(name, 1, length(?)) = ?
+    GROUP BY name ORDER BY post_count DESC, name ASC LIMIT 10`,
+    ...discoverViewerArgs(viewer), query, query);
+  return json({
+    users: users.map((row) => mapUser(request, row)),
+    hashtags: tags.map((row) => ({ name: row.name, postsCount: Number(row.post_count), categories: [] })),
+  });
+}
+
+async function discoverHashtag(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  let decoded;
+  try { decoded = decodeURIComponent(String(params.tag ?? '')); } catch { throw new HttpError(400, 'invalid_hashtag', 'Invalid hashtag'); }
+  const tag = decoded.replace(/^#+/, '').trim().toLowerCase();
+  if (!tag || tag.length > 64 || tag.includes(',')) throw new HttpError(400, 'invalid_hashtag', 'Invalid hashtag');
+  const tab = new URL(request.url).searchParams.get('tab') ?? 'top';
+  if (!['top', 'recent', 'reels'].includes(tab)) throw new HttpError(400, 'invalid_tab', 'Invalid hashtag feed');
+  const reelFilter = tab === 'reels' ? " AND p.media_type = 'video'" : '';
+  const order = tab === 'top' ? 'like_count DESC, p.created_at DESC, p.id DESC' : 'p.created_at DESC, p.id DESC';
+  const rows = await all(env, `
+    WITH RECURSIVE parts(id, tag, rest) AS (
+      SELECT p.id, '', replace(replace(replace(COALESCE(p.tags, ''), char(10), ','), char(9), ','), ' ', ',') || ',' FROM posts p WHERE p.tags IS NOT NULL
+      UNION ALL
+      SELECT id, trim(substr(rest, 1, instr(rest, ',') - 1)),
+             substr(rest, instr(rest, ',') + 1)
+      FROM parts WHERE rest != ''
+    )
+    ${POST_SELECT}
+      AND ${DISCOVER_VISIBILITY}
+      AND p.id IN (SELECT id FROM parts WHERE lower(ltrim(tag, '#')) = ?)
+      ${reelFilter}
+      ORDER BY ${order} LIMIT 30`,
+    id, id, id, id, ...discoverViewerArgs(viewer), tag);
+  return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
+}
+
+async function discoverLocation(request, env, params) {
+  const viewer = await currentUser(request, env);
+  const id = viewer?.id ?? '';
+  let locationId;
+  try { locationId = decodeURIComponent(String(params.id ?? '')); } catch { throw new HttpError(400, 'invalid_location', 'Invalid location'); }
+  if (!locationId || locationId.length > 200) throw new HttpError(400, 'invalid_location', 'Invalid location');
+  const rows = await all(env, `${POST_SELECT} AND ${DISCOVER_VISIBILITY}
+    AND p.location_id = ? ORDER BY p.created_at DESC, p.id DESC LIMIT 30`,
+    id, id, id, id, ...discoverViewerArgs(viewer), locationId);
+  return json({ posts: await mapPosts(request, env, rows, viewer?.id ?? null) });
+}
+
 async function search(request, env) {
   const viewer = await currentUser(request, env);
   const query = (new URL(request.url).searchParams.get('q') ?? '').trim().replace(/^#/, '');
@@ -3705,6 +3822,7 @@ async function getLivePresence(request, env, params) {
 
 async function joinLiveSession(request, env, params) {
   const { user, live } = await accessibleLiveSession(request, env, params.id);
+  if (user.id === live.owner_id) return getLivePresence(request, env, params);
   const timestamp = now();
   await run(env,
     `INSERT INTO live_viewers (live_id, user_id, joined_at, last_seen_at) VALUES (?, ?, ?, ?)
@@ -3715,14 +3833,14 @@ async function joinLiveSession(request, env, params) {
     live.id, new Date(Date.now() - 45000).toISOString());
   const total = await one(env, 'SELECT COUNT(DISTINCT user_id) AS count FROM live_viewers WHERE live_id = ?', live.id);
   await run(env, 'INSERT OR IGNORE INTO live_stats (live_id, peak_viewers, total_viewers) VALUES (?, 0, 0)', live.id);
-  await run(env, 'UPDATE live_stats SET peak_viewers = MAX(peak_viewers, ?), total_viewers = ? WHERE live_id = ?',
+  await run(env, 'UPDATE live_stats SET peak_viewers = MAX(peak_viewers, ?), total_viewers = MAX(total_viewers, ?) WHERE live_id = ?',
     Number(count?.count ?? 0), Number(total?.count ?? 0), live.id);
   return json({ joined: true, viewer_count: Number(count?.count ?? 0) });
 }
 
 async function leaveLiveSession(request, env, params) {
   const user = await requireUser(request, env);
-  await run(env, 'DELETE FROM live_viewers WHERE live_id = ? AND user_id = ?', params.id, user.id);
+  await run(env, 'UPDATE live_viewers SET last_seen_at = ? WHERE live_id = ? AND user_id = ?', '1970-01-01T00:00:00.000Z', params.id, user.id);
   const count = await one(env,
     'SELECT COUNT(*) AS count FROM live_viewers WHERE live_id = ? AND last_seen_at >= ?',
     params.id, new Date(Date.now() - 45000).toISOString());
@@ -3730,29 +3848,94 @@ async function leaveLiveSession(request, env, params) {
 }
 
 
+async function getLiveActivities(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  const [questions, round] = await Promise.all([
+    all(env, `SELECT a.id, a.prompt, a.answer, u.username FROM live_activities a
+      JOIN users u ON u.id = a.user_id WHERE a.live_id = ? AND a.kind = 'question'
+      ORDER BY a.created_at DESC, a.id DESC LIMIT 30`, live.id),
+    one(env, `SELECT * FROM live_activities WHERE live_id = ? AND kind = 'trivia'
+      ORDER BY created_at DESC, id DESC LIMIT 1`, live.id),
+  ]);
+  if (!round) return json({ questions, trivia: null });
+  const [vote, tallies] = await Promise.all([
+    one(env, 'SELECT choice FROM live_trivia_votes WHERE activity_id = ? AND user_id = ?', round.id, user.id),
+    all(env, 'SELECT choice, COUNT(*) AS count FROM live_trivia_votes WHERE activity_id = ? GROUP BY choice', round.id),
+  ]);
+  const canSeeResults = Boolean(vote) || live.owner_id === user.id;
+  return json({ questions, trivia: { id: round.id, prompt: round.prompt, options: JSON.parse(round.options),
+    choice: vote?.choice ?? null, correct: canSeeResults ? round.correct : null,
+    tallies: canSeeResults ? tallies : [] } });
+}
+
+async function updateLiveActivities(request, env, params) {
+  const { user, live } = await accessibleLiveSession(request, env, params.id);
+  if (!['live', 'reconnecting'].includes(live.status)) throw new HttpError(409, 'live_not_active', 'Activities are available once Live connects');
+  const body = await request.json().catch(() => ({}));
+  const host = user.id === live.owner_id;
+  const text = typeof body.text === 'string' ? body.text.trim().slice(0, 300) : '';
+  const id = typeof body.id === 'string' ? body.id : '';
+  if (body.action === 'question' && text) {
+    const muted = await one(env, 'SELECT user_id FROM live_mutes WHERE live_id = ? AND user_id = ?', live.id, user.id);
+    if (muted) throw new HttpError(403, 'live_muted', 'You are muted in this live');
+    await run(env, "INSERT INTO live_activities (id, live_id, user_id, kind, prompt, created_at) VALUES (?, ?, ?, 'question', ?, ?)",
+      crypto.randomUUID(), live.id, user.id, text, now());
+  } else if (body.action === 'answer' && text && id) {
+    if (!host) throw new HttpError(403, 'forbidden', 'Only the host can answer questions');
+    const question = await one(env, "SELECT id FROM live_activities WHERE id = ? AND live_id = ? AND kind = 'question'", id, live.id);
+    if (!question) throw new HttpError(404, 'not_found', 'Question not found');
+    await run(env, "UPDATE live_activities SET answer = ? WHERE id = ? AND live_id = ?", text, id, live.id);
+  } else if (body.action === 'trivia' && text) {
+    if (!host) throw new HttpError(403, 'forbidden', 'Only the host can start trivia');
+    const options = Array.isArray(body.options) ? body.options.map(option => typeof option === 'string' ? option.trim().slice(0, 100) : '') : [];
+    if (options.length !== 2 || options.some(option => !option) || options[0].toLowerCase() === options[1].toLowerCase() || ![0, 1].includes(body.correct)) {
+      throw new HttpError(400, 'invalid_trivia', 'Add two different answers and choose the correct one');
+    }
+    await run(env, "INSERT INTO live_activities (id, live_id, user_id, kind, prompt, options, correct, created_at) VALUES (?, ?, ?, 'trivia', ?, ?, ?, ?)",
+      crypto.randomUUID(), live.id, user.id, text, JSON.stringify(options), body.correct, now());
+  } else if (body.action === 'vote' && id && [0, 1].includes(body.choice)) {
+    if (host) throw new HttpError(403, 'forbidden', 'Only viewers can vote');
+    const round = await one(env, "SELECT id FROM live_activities WHERE live_id = ? AND kind = 'trivia' ORDER BY created_at DESC, id DESC LIMIT 1", live.id);
+    if (round?.id !== id) throw new HttpError(409, 'trivia_changed', 'The trivia round changed. Refresh and try again');
+    await run(env, 'INSERT OR IGNORE INTO live_trivia_votes (activity_id, user_id, choice) VALUES (?, ?, ?)', id, user.id, body.choice);
+  } else {
+    throw new HttpError(400, 'invalid_activity', 'Check the activity details and try again');
+  }
+  return getLiveActivities(request, env, params);
+}
+
+async function getLiveSummary(request, env, params) {
+  const user = await requireUser(request, env);
+  const summary = await one(env, 'SELECT * FROM live_history WHERE live_id = ? AND owner_id = ?', params.id, user.id);
+  if (!summary) throw new HttpError(404, 'not_found', 'Live insights are not available');
+  return json({ summary });
+}
+
 async function endLiveSession(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(env, 'SELECT * FROM live_sessions WHERE id = ?', params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No live session found');
   if (row.owner_id !== user.id) throw new HttpError(403, 'forbidden', 'Only the broadcaster can end this live session');
   if (row.status !== 'ended') {
-    const endedAt = now();
     await streamApi(env, `/live_inputs/${encodeURIComponent(row.stream_uid)}/disable`, 'POST');
-    await run(env, "UPDATE live_sessions SET status = 'ended', ended_at = ? WHERE id = ?", endedAt, row.id);
-    const [viewers, comments, gifts] = await Promise.all([
-      one(env, 'SELECT COUNT(DISTINCT user_id) AS count FROM live_viewers WHERE live_id = ?', row.id),
-      one(env, 'SELECT COUNT(*) AS count FROM live_comments WHERE live_id = ?', row.id),
-      one(env, 'SELECT COUNT(*) AS count, COALESCE(SUM(coins), 0) AS coins FROM live_gifts WHERE live_id = ?', row.id),
-    ]);
-    const duration = Math.max(0, Math.floor((new Date(endedAt).getTime() - new Date(row.created_at).getTime()) / 1000));
-    const stats = await one(env, 'SELECT peak_viewers, total_viewers FROM live_stats WHERE live_id = ?', row.id);
-    await run(env, `INSERT OR REPLACE INTO live_history
-      (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-      crypto.randomUUID(), row.id, row.owner_id, row.title, duration, Number(stats?.total_viewers ?? viewers?.count ?? 0),
-      Number(stats?.peak_viewers ?? 0), Number(comments?.count ?? 0), Number(gifts?.count ?? 0), Number(gifts?.coins ?? 0), endedAt);
   }
-  return json({ ended: true, id: row.id });
+  const endedAt = row.ended_at ?? now();
+  const duration = Math.max(0, Math.floor((Date.parse(endedAt) - Date.parse(row.created_at)) / 1000));
+  await env.DB.batch([
+    env.DB.prepare("UPDATE live_sessions SET status = 'ended', ended_at = COALESCE(ended_at, ?) WHERE id = ?").bind(endedAt, row.id),
+    env.DB.prepare(`INSERT OR IGNORE INTO live_history
+      (id, live_id, owner_id, title, duration_seconds, viewers_count, peak_viewers, comments_count, gifts_count, gifts_coins, created_at, replay_url)
+      SELECT ?, l.id, l.owner_id, l.title, ?,
+        MAX(COALESCE(s.total_viewers, 0), (SELECT COUNT(*) FROM live_viewers WHERE live_id = l.id AND user_id <> l.owner_id)),
+        COALESCE(s.peak_viewers, 0),
+        (SELECT COUNT(*) FROM live_comments WHERE live_id = l.id),
+        (SELECT COUNT(*) FROM live_gifts WHERE live_id = l.id),
+        (SELECT COALESCE(SUM(coins), 0) FROM live_gifts WHERE live_id = l.id), l.ended_at, NULL
+      FROM live_sessions l LEFT JOIN live_stats s ON s.live_id = l.id WHERE l.id = ?`)
+      .bind(crypto.randomUUID(), duration, row.id),
+  ]);
+  const summary = await one(env, 'SELECT * FROM live_history WHERE live_id = ?', row.id);
+  return json({ ended: true, id: row.id, summary });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -4025,7 +4208,7 @@ async function moderateLive(request, env, params) {
     if (!target || target === live.owner_id || target === user.id) throw new HttpError(400, 'invalid_target', 'Choose a valid user');
     const targetMod = await one(env, 'SELECT user_id FROM live_moderators WHERE live_id = ? AND user_id = ?', live.id, target);
     if (targetMod && user.id !== live.owner_id) throw new HttpError(403, 'moderator_protected', 'Only the host can manage moderators');
-    if (action === 'block') { await run(env, 'INSERT OR REPLACE INTO live_blocks VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp); await run(env, 'DELETE FROM live_viewers WHERE live_id = ? AND user_id = ?', live.id, target); }
+    if (action === 'block') { await run(env, 'INSERT OR REPLACE INTO live_blocks VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp); await run(env, 'UPDATE live_viewers SET last_seen_at = ? WHERE live_id = ? AND user_id = ?', '1970-01-01T00:00:00.000Z', live.id, target); }
     if (action === 'unblock') await run(env, 'DELETE FROM live_blocks WHERE live_id = ? AND user_id = ?', live.id, target);
     if (action === 'mute') await run(env, 'INSERT OR REPLACE INTO live_mutes VALUES (?, ?, ?, ?)', live.id, target, user.id, timestamp);
     if (action === 'unmute') await run(env, 'DELETE FROM live_mutes WHERE live_id = ? AND user_id = ?', live.id, target);
@@ -8970,42 +9153,105 @@ async function searchStickers(request, env) {
 async function sendVoiceMessage(request, env, params) {
   const user = await requireUser(request, env);
   await ensureThreadMember(env, params.id, user.id);
-  const body = await request.json().catch(() => ({}));
-  const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
-  if (!mediaKey) throw new HttpError(400, 'missing_media', 'Upload the recording first');
-  if (!mediaKey.startsWith(`message/${user.id}/`)) {
-    throw new HttpError(400, 'invalid_media', 'Voice notes must be uploaded by the sender');
+  const multipart = request.headers.get('content-type')?.startsWith('multipart/form-data');
+  const form = multipart ? await request.formData() : null;
+  const body = form ? {} : await request.json().catch(() => ({}));
+  const duration = Math.round(Number(form?.get('duration_ms') ?? body.duration ?? body.duration_ms ?? 0));
+  if (!Number.isFinite(duration) || duration < 0 || duration > 15 * 60 * 1000) {
+    throw new HttpError(400, 'invalid_duration', 'A voice note is 15 minutes at most');
   }
-  const duration = Math.max(0, Math.round(Number(body.duration ?? body.duration_ms ?? 0)));
-  if (duration > 15 * 60 * 1000) throw new HttpError(400, 'too_long', 'A voice note is 15 minutes at most');
-  const id = crypto.randomUUID();
+  const requestId = form ? String(form.get('request_id') ?? '') : '';
+  if (form && !/^[a-zA-Z0-9_-]{8,80}$/.test(requestId)) {
+    throw new HttpError(400, 'invalid_request_id', 'Missing recording ID');
+  }
+  const id = form
+    ? await sha256Hex(JSON.stringify([user.id, params.id, requestId]))
+    : crypto.randomUUID();
+  const payload = (row) => ({
+    id, thread_id: params.id, media_url: mediaUrl(request, row.media_key),
+    duration: row.duration_ms, created_at: row.created_at,
+  });
+  if (form) {
+    const existing = await one(env, 'SELECT * FROM voice_messages WHERE id = ?', id);
+    if (existing?.deleted_at) throw new HttpError(410, 'voice_deleted', 'This recording was deleted');
+    if (existing) return json(payload(existing));
+  }
+  let mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
+  if (form) {
+    const file = form.get('file');
+    const type = typeof file !== 'string' ? file?.type?.split(';')[0]?.toLowerCase() : '';
+    if (!file || typeof file === 'string' || !isVoiceAudio(type)) {
+      throw new HttpError(415, 'unsupported_type', 'Upload an audio recording');
+    }
+    if (!file.size || file.size > MAX_VOICE_BYTES) throw new HttpError(413, 'invalid_size', 'The recording must be between 1 byte and 20 MB');
+    mediaKey = `message/${user.id}/${crypto.randomUUID()}.${type.split('/')[1].replace(/^x-/, '').replace(/^mp4$/, 'm4a')}`;
+    await env.FILES.put(mediaKey, file.stream(), { httpMetadata: { contentType: type } });
+  } else {
+    if (!mediaKey.startsWith(`message/${user.id}/`)) {
+      throw new HttpError(400, 'invalid_media', 'Voice notes must be uploaded by the sender');
+    }
+    const object = await env.FILES.head(mediaKey);
+    if (!object || !isVoiceAudio(object.httpMetadata?.contentType) || !object.size || object.size > MAX_VOICE_BYTES) {
+      throw new HttpError(415, 'unsupported_type', 'Upload an audio recording');
+    }
+  }
   const createdAt = now();
-  await run(
-    env,
-    'INSERT INTO voice_messages (id, thread_id, sender_id, media_key, duration_ms, waveform_json, created_at) VALUES (?,?,?,?,?,?,?)',
-    id,
-    params.id,
-    user.id,
-    mediaKey,
-    duration,
-    body.waveform ? JSON.stringify(body.waveform) : null,
-    createdAt
-  );
-  await run(
-    env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
-    id,
-    params.id,
-    user.id,
-    null,
-    mediaKey,
-    createdAt,
-    'voice',
-    duration
-  );
+  try {
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO voice_messages (id, thread_id, sender_id, media_key, duration_ms, waveform_json, created_at) VALUES (?,?,?,?,?,?,?)')
+        .bind(id, params.id, user.id, mediaKey, duration, body.waveform ? JSON.stringify(body.waveform) : null, createdAt),
+      env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(id, params.id, user.id, null, mediaKey, createdAt, 'voice', duration),
+    ]);
+  } catch (error) {
+    if (form) {
+      const existing = await one(env, 'SELECT * FROM voice_messages WHERE id = ?', id);
+      if (existing?.media_key !== mediaKey) await env.FILES.delete(mediaKey).catch(() => {});
+      if (existing && !existing.deleted_at) return json(payload(existing));
+    }
+    throw error;
+  }
   const recipient = await one(env, 'SELECT user_id FROM thread_members WHERE thread_id = ? AND user_id != ? LIMIT 1', params.id, user.id);
-  if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
-  return json({ id, thread_id: params.id, media_url: mediaUrl(request, mediaKey), duration, created_at: createdAt }, 201);
+  if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id }).catch(() => {});
+  return json(payload({ media_key: mediaKey, duration_ms: duration, created_at: createdAt }), 201);
+}
+
+const MAX_VOICE_BYTES = 20 * 1024 * 1024;
+function isVoiceAudio(type) {
+  return /^audio\/(mp4|m4a|x-m4a|aac|mpeg|webm|ogg|wav|x-wav)$/.test(type ?? '');
+}
+
+async function transcribeVoiceMessage(request, env, params) {
+  const user = await requireUser(request, env);
+  const row = await one(env, `SELECT v.media_key FROM voice_messages v
+    JOIN thread_members tm ON tm.thread_id = v.thread_id AND tm.user_id = ?
+    JOIN messages m ON m.id = v.id AND m.thread_id = v.thread_id
+    WHERE v.id = ? AND v.deleted_at IS NULL`, user.id, params.id);
+  if (!row) throw new HttpError(404, 'not_found', 'No such voice note');
+  if (!env.DEEPGRAM_API_KEY) throw new HttpError(503, 'transcription_unconfigured', 'Voice transcription is unavailable');
+  const object = await env.FILES.get(row.media_key);
+  const type = object?.httpMetadata?.contentType;
+  if (!object || !isVoiceAudio(type) || !object.size || object.size > MAX_VOICE_BYTES) {
+    throw new HttpError(415, 'unsupported_type', 'The recording cannot be transcribed');
+  }
+  const allowance = await one(env, `INSERT INTO voice_transcription_limits (user_id, day, requests)
+    VALUES (?, ?, 1) ON CONFLICT(user_id) DO UPDATE SET
+    requests = CASE WHEN day = excluded.day THEN requests + 1 ELSE 1 END,
+    day = excluded.day WHERE day != excluded.day OR requests < 25 RETURNING requests`,
+    user.id, now().slice(0, 10));
+  if (!allowance) throw new HttpError(429, 'transcription_limit', 'Daily voice transcription limit reached');
+  const upstream = await fetch('https://api.deepgram.com/v1/listen?model=nova-3&detect_language=true&smart_format=true', {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: `Token ${env.DEEPGRAM_API_KEY}`, 'content-type': type },
+    body: object.body,
+    signal: AbortSignal.timeout(45_000),
+  }).catch(() => null);
+  if (!upstream?.ok) throw new HttpError(502, 'transcription_failed', 'Could not transcribe this recording');
+  const data = await upstream.json().catch(() => null);
+  const text = data?.results?.channels?.[0]?.alternatives?.[0]?.transcript;
+  if (typeof text !== 'string') throw new HttpError(502, 'transcription_failed', 'Could not transcribe this recording');
+  return json({ text: text.trim() });
 }
 
 async function voiceHistory(request, env) {
@@ -9165,6 +9411,9 @@ const ROUTES = [
   ['POST', /^\/api\/live$/, createLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)$/, getLiveSession],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/translation-token$/, liveTranslationToken],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/summary$/, getLiveSummary],
+  ['GET', /^\/api\/live\/(?<id>[^/]+)\/activities$/, getLiveActivities],
+  ['POST', /^\/api\/live\/(?<id>[^/]+)\/activities$/, updateLiveActivities],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/end$/, endLiveSession],
   ['GET', /^\/api\/live\/(?<id>[^/]+)\/comments$/, listLiveComments],
   ['POST', /^\/api\/live\/(?<id>[^/]+)\/comments$/, addLiveComment],
@@ -9277,6 +9526,10 @@ const ROUTES = [
   ['GET', /^\/api\/suggested\/feed$/, suggestedFeed],
   ['POST', /^\/api\/suggested\/(?<username>[^/]+)\/dismiss$/, dismissSuggestion],
   ['POST', /^\/api\/suggested\/(?<username>[^/]+)\/undo-dismiss$/, undoDismissSuggestion],
+  ['GET', /^\/api\/discover\/locations\/(?<id>[^/]+)$/, discoverLocation],
+  ['GET', /^\/api\/discover\/explore$/, discoverExplore],
+  ['GET', /^\/api\/discover\/search$/, discoverSearch],
+  ['GET', /^\/api\/discover\/hashtags\/(?<tag>[^/]+)$/, discoverHashtag],
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
@@ -9342,6 +9595,7 @@ const ROUTES = [
   ['POST', /^\/api\/polls\/(?<id>[^/]+)\/close$/, closeThreadPoll],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/voice$/, sendVoiceMessage],
   ['GET', /^\/api\/voice\/history$/, voiceHistory],
+  ['POST', /^\/api\/voice\/(?<id>[^/]+)\/transcribe$/, transcribeVoiceMessage],
   ['DELETE', /^\/api\/voice\/(?<id>[^/]+)$/, deleteVoiceMessage],
   ['GET', /^\/api\/calls\/history$/, callHistory],
   ['POST', /^\/api\/calls\/start$/, startCall],

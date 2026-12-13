@@ -8,25 +8,20 @@
  * The Android OAuth client must list the app package (`com.esogram.app`) and
  * the release signing SHA-1, which `google-services.json` already holds.
  */
-import {
-  GoogleSignin,
-  isErrorWithCode,
-  statusCodes,
-} from '@react-native-google-signin/google-signin';
 import { GOOGLE_WEB_CLIENT_ID } from './config';
 import type { GoogleSignInResult } from './googleSignIn';
 
+type GoogleModule = typeof import('@react-native-google-signin/google-signin');
 let configured = false;
 
-function configure() {
-  if (configured || !GOOGLE_WEB_CLIENT_ID) return;
-  GoogleSignin.configure({
-    // The Web client ID is the server client: it sets the token audience and
-    // turns on `idToken` in the response.
-    webClientId: GOOGLE_WEB_CLIENT_ID,
-    offlineAccess: false,
-  });
-  configured = true;
+/** Some installations, including Expo Go, do not have the native module. */
+function loadGoogleSignIn(): GoogleModule | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('@react-native-google-signin/google-signin') as GoogleModule;
+  } catch {
+    return null;
+  }
 }
 
 /** Opens the Google account sheet and returns an ID token for Firebase. */
@@ -34,13 +29,20 @@ export async function signInWithGoogleNative(): Promise<GoogleSignInResult> {
   if (!GOOGLE_WEB_CLIENT_ID) {
     return { status: 'failed', message: 'Google sign-in needs the Web client ID in this build.' };
   }
-  configure();
+  const module = loadGoogleSignIn();
+  if (!module) {
+    return { status: 'failed', message: 'Google sign-in is unavailable in this version of the app.' };
+  }
+  const { GoogleSignin, isErrorWithCode, statusCodes } = module;
   try {
+    if (!configured) {
+      GoogleSignin.configure({ webClientId: GOOGLE_WEB_CLIENT_ID, offlineAccess: false });
+      configured = true;
+    }
     await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
     const response = await GoogleSignin.signIn();
     if (response.type !== 'success') return { status: 'cancelled' };
 
-    // `data.idToken` needs `webClientId`; `getTokens` is the fallback.
     const idToken = response.data.idToken ?? (await GoogleSignin.getTokens()).idToken;
     if (!idToken) return { status: 'failed', message: 'Google did not return an ID token.' };
     return { status: 'success', idToken };
@@ -61,7 +63,7 @@ export async function signInWithGoogleNative(): Promise<GoogleSignInResult> {
 /** Drops the cached Google session, so the next sign-in asks again. */
 export async function signOutGoogleNative(): Promise<void> {
   try {
-    await GoogleSignin.signOut();
+    await loadGoogleSignIn()?.GoogleSignin.signOut();
   } catch {
     // No Google session on this device: nothing to clear.
   }

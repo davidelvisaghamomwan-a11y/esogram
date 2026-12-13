@@ -15,15 +15,12 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-import { Alert } from 'react-native';
 import { create } from 'zustand';
 import {
   DEFAULT_FOLLOW_PREFERENCES,
   type FollowPreferences,
 } from '@/data/mockFollowers';
 import {
-  acceptFollowRequestRemote,
-  declineFollowRequestRemote,
   followRemote,
   removeFollowerRemote,
   unfollowRemote,
@@ -109,13 +106,9 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     // decide public-vs-private, then hydrate the matching local follow state.
     if (!user) {
       void followRemote(username).then((result) => {
-        if (!result) return;
+        if (!result || useProfileStore.getState().me !== me) return;
         if (result.requested) {
-          usePrivateStore.setState((state) => ({
-            requested: state.requested.includes(username)
-              ? state.requested
-              : [...state.requested, username],
-          }));
+          usePrivateStore.getState().recordRequested(username);
         }
         if (result.following) {
           useProfileStore.setState((state) => {
@@ -142,9 +135,18 @@ export const useFollowStore = create<FollowState>((set, get) => ({
     }
 
     profile.toggleFollow(username);
-    // POST /follow/:username. It answers null when the route is missing or the
-    // network is down, so the optimistic follow stays and no alert interrupts.
-    void followRemote(username);
+    // POST /follow/:username. A missing route keeps the optimistic result.
+    void followRemote(username).then((result) => {
+      // Privacy may have changed since this profile was cached. Keep the
+      // optimistic follow on failure, as for the other local-first actions.
+      if (!result?.requested) return;
+      const current = useProfileStore.getState();
+      if (current.me !== me || !(current.following[me] ?? []).includes(username)) return;
+      useProfileStore.setState({
+        following: { ...current.following, [me]: current.following[me].filter((item) => item !== username) },
+      });
+      usePrivateStore.getState().recordRequested(username);
+    });
     haptic(Haptics.ImpactFeedbackStyle.Medium);
     return 'following';
   },
@@ -175,13 +177,11 @@ export const useFollowStore = create<FollowState>((set, get) => ({
   acceptRequest: (id) => {
     // privateStore owns the queue and adds the new follower edge.
     usePrivateStore.getState().acceptRequest(id);
-    void acceptFollowRequestRemote(id);
     haptic(Haptics.ImpactFeedbackStyle.Medium);
   },
 
   declineRequest: (id) => {
     usePrivateStore.getState().declineRequest(id);
-    void declineFollowRequestRemote(id);
     haptic();
   },
 

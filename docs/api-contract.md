@@ -252,7 +252,23 @@ stays on the device. No offline upload is presented as server-stored.
 | --- | --- | --- |
 | GET | `/api/explore?limit=30&cursor=` | `{ posts: [{ id, image_key }], next_cursor }` — public posts ranked by recent likes |
 | GET | `/api/search?q=` | `{ users: UserRow[], hashtags: string[], posts: [{ id, image_key }] }` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a7c1b2e2af9b29697e7e0e705ed3d97f08de643f9d1ee2f9caba4f0fcade5a04 -->
+
 | GET | `/api/search/suggestions` | `{ users: UserRow[], hashtags: string[] }` — shown before the viewer types |
+| GET | `/api/discover/explore` | Up to 30 approved public posts from other accounts the viewer does not follow, ordered by likes then recency; excludes blocked and deactivated accounts. Returns `{ posts: PostRow[] }`. |
+| GET | `/api/discover/search?q=` | Returns `{ users, hashtags }`, with hashtag rows `{ name, postsCount, categories: [] }`; counts include only posts visible to the caller. A leading # limits results to hashtags. |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:e11b0f519f1a0bec70ac0615d227223cc1fd83d40b6c4e4d0092a435493ff41f -->
+
+| GET | `/api/discover/hashtags/:tag?tab=top|recent|reels` | Up to 30 visible approved posts with an exact hashtag. Top sorts by likes, Recent by creation time, Reels selects videos sorted by creation time. |
+| GET | `/api/discover/locations/:id` | Up to 30 approved posts at the place visible to the caller, ordered by recency and excluding blocked or inactive accounts. |
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Details the Worker must honour:
 
@@ -298,10 +314,22 @@ until Stripe Connect onboarding and payout configuration are completed.
 | GET | `/api/emojis?search=heart` | emojis with name, category and keywords |
 | GET | `/api/stickers/packs` | sticker packs with cover, creator and count |
 | POST | `/api/stickers/:id/favorite` | adds the sticker to your favorites |
-| POST | `/api/threads/:id/voice` | multipart audio; returns the voice message with its waveform and length |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:c933ad43f10144909865dbbc6b30f81668e61cdd51a4b2314c837c7a5307261f -->
+
+| POST | `/api/threads/:id/voice` | Multipart `file`, `duration_ms`, `request_id`; creates one private voice message and returns `{ id, thread_id, media_url, duration, created_at }`. Retries use the same request ID. Existing clients can still send JSON with an owned audio `media_key`. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/threads/:id/voice/:messageId` | one voice message and its transcript, if any |
 | DELETE | `/api/voice/:id` | deletes a voice message for you, or for everyone when you sent it |
-| POST | `/api/voice/:id/transcribe` | returns `{ text }` after the speech-to-text run |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:603c14dc3db21017431e738248c07b6c58c36243741d31d4778bd567db7e3f33 -->
+
+| POST | `/api/voice/:id/transcribe` | Conversation members only. Sends private R2 audio bytes to Deepgram using Worker secret `DEEPGRAM_API_KEY`; returns `{ text }` (empty for no speech). Maximum 20 MiB per note and 25 requests per account per UTC day. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/voice/history` | voice messages across every thread, newest first |
 | GET | `/api/themes` | the ten chat themes, with gradient, bubble and emoji |
 | GET | `/api/threads/:id/theme` | the theme of one thread, for both people |
@@ -333,7 +361,13 @@ until Stripe Connect onboarding and payout configuration are completed.
 | POST | `/api/gift/:id/claim` | receiver only; moves an accepted gift to the collection (`claimed`) |
 | POST | `/api/gift/:id/thank` | receiver only; sends the message without accepting |
 | GET | `/api/gifts/history?tab=sent\|received\|claimed` | **live.** `{ gifts }` from `gift_sends`, newest first; the `?tab` filter is not used yet |
-| POST | `/api/gifts/withdraw` | body `{ coins }`; creator payout, 100 coins = $0.99 |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8e213b18d75a803ec5cc7ee02ac1474690429dbd54198764df2b680cc061e6f6 -->
+
+| Creator withdrawals | — | Disabled. Gift earnings are shown in coins. Stripe Connect test onboarding in Creator Studio does not pay out earnings. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 | GET | `/api/gifts/settings` | `{ allow, showBadge, notify }` |
 | PATCH | `/api/gifts/settings` | body `{ allow?: 'everyone'\|'followers'\|'nobody', showBadge?, notify? }` |
 | POST | `/api/live/:id/gift` | body `{ giftId }`; host receives 80% of the coins |
@@ -533,6 +567,20 @@ not needed for search, trending, artist lookup or public track streaming.
 | GET | `/api/music/artists/search?q=&limit=20` | Artist profile search |
 | GET | `/api/music/tracks/:id/stream` | Streams audio bytes through the Worker; forwards HTTP Range requests for seeking |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f1735b6e9146e0e8f3bd373cf3812f722274fdec72af1006fcff36bb5eb360e1 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f54b0817593366064befb24324ff67450248decbb9aecb0e2dc39620d34f2fb2 -->
+
+Trending also accepts optional `genre` and `offset` parameters. Track search accepts an optional `offset` parameter.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
 Tracks use `{ id, name, artist, artworkUrl, duration }`. Video posts may include
 `audio: { id, name, artist, artworkUrl }`; the Worker stores only this attribution
 metadata in D1 and resolves the stream through Audius when playback starts. Existing
@@ -690,7 +738,17 @@ All Live endpoints require a Firebase ID token in the Authorization header. The 
 | GET | `/api/live/history` | Read the signed-in host's live history. |
 | DELETE | `/api/live/history/:id` | Delete the host's history entry and associated Cloudflare Stream replay asset. |
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:34313709adbdf8ff9f093234c6bb8dbe0cf3e6a802391a4c9748a61815728c3c -->
+
+Live Q&A and trivia use `GET /api/live/:id/activities` to read the current round and questions. `POST` to the same path accepts `question`, `answer`, `trivia` or `vote` actions. Only the host can answer questions or start a round. Each viewer has one vote per round. The correct answer is hidden from viewers until they vote.
+
+`GET /api/live/:id/summary` returns the authenticated host’s recorded insight row. Ending a session writes that row once and preserves it on retry. Viewer presence expires after users leave, while unique viewer records remain available for the report.
+
 Cloudflare Stream live inputs are created with automatic recording enabled. The Worker looks up
+
+<!-- /coderabbit-ai-generated:v1 -->
 recordings at `/live_inputs/:uid/videos`, selects a recording only when its state is `ready`,
 and stores its HLS manifest URL. A recording may take around 60 seconds to become ready; clients
 must retry after `409 replay_processing`.

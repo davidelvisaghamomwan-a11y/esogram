@@ -68,6 +68,10 @@ export type ThemeColors = {
   google: string;
   /** Facebook brand blue, the same in both themes. */
   facebook: string;
+  /** Story location sticker colours remain legible on photographs. */
+  locationPin: string;
+  locationPill: string;
+  locationText: string;
   giftAccent: string;
   giftSurface: string;
   giftText: string;
@@ -123,6 +127,9 @@ const LIGHT: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#385185',
+  locationPin: '#F05A98',
+  locationPill: '#FFFFFF',
+  locationText: '#121212',
   giftAccent: '#D69A00',
   giftSurface: '#7A4A00',
   giftText: '#FFE7A0',
@@ -166,6 +173,9 @@ const DARK: ThemeColors = {
   overlayScrim: 'rgba(0, 0, 0, 0.28)',
   google: '#4285F4',
   facebook: '#5C7BAF',
+  locationPin: '#F05A98',
+  locationPill: '#FFFFFF',
+  locationText: '#121212',
   giftAccent: '#FFC107',
   giftSurface: '#5C3900',
   giftText: '#FFE7A0',

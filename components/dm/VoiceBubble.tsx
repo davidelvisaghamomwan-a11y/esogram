@@ -15,6 +15,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useVoiceAudioSource } from '@/lib/useVoiceAudioSource';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -40,11 +41,12 @@ export function VoiceBubble({
   otherText: string;
 }) {
   const theme = useTheme();
-  const player = useAudioPlayer(message.media ?? null);
+  const player = useAudioPlayer(useVoiceAudioSource(message.media));
   const status = useAudioPlayerStatus(player);
   const played = useVoiceStore((state) => Boolean(state.played[message.id]));
   const transcription = useVoiceStore((state) => state.transcriptions[message.id]);
   const transcribing = useVoiceStore((state) => state.transcribing[message.id]);
+  const transcriptionError = useVoiceStore((state) => state.transcriptionErrors[message.id]);
   const speed = useVoiceStore((state) => state.speeds[message.id] ?? 1);
   const settings = useVoiceStore((state) => state.settings);
   const markPlayed = useVoiceStore((state) => state.markPlayed);
@@ -65,9 +67,9 @@ export function VoiceBubble({
 
   // Auto-transcribe, when the setting is on and there is no text yet.
   useEffect(() => {
-    if (!settings.autoTranscribe || transcription || transcribing) return;
+    if (message.deleted || message.status === 'sending' || message.status === 'failed' || !settings.autoTranscribe || transcription || transcribing || transcriptionError) return;
     requestTranscription(message.id);
-  }, [settings.autoTranscribe, transcription, transcribing, message.id, requestTranscription]);
+  }, [settings.autoTranscribe, transcription, transcribing, transcriptionError, message.id, message.deleted, message.status, requestTranscription]);
 
   // The 1x chip changes the rate of the sound that is already loaded.
   useEffect(() => {
@@ -192,6 +194,8 @@ export function VoiceBubble({
             </Text>
           </Pressable>
         </View>
+      ) : transcriptionError ? (
+        <Text style={[styles.transcript, { color: textColor }]}>{transcriptionError}</Text>
       ) : null}
     </View>
   );

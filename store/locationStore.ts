@@ -15,6 +15,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
+import type { LocationStickerStyle } from '@/lib/storyData';
 import {
   MOCK_LOCATIONS,
   customLocationId,
@@ -29,6 +30,7 @@ const STORAGE_KEY = 'instaclone.locations.v1';
 type LocationState = {
   locations: Record<string, Location>;
   selectedLocation: Location | null;
+  storySelection: { sessionId: string; place: Location; style: LocationStickerStyle } | null;
   nearbyLocations: string[];
   savedIds: string[];
   followedIds: string[];
@@ -42,6 +44,7 @@ type LocationState = {
   byId: (id: string | undefined) => Location | undefined;
   all: () => Location[];
   setSelectedLocation: (location: Location | null) => void;
+  setStorySelection: (selection: LocationState['storySelection']) => void;
   /** Local, synchronous filter for the live search list. */
   searchLocation: (query: string) => Location[];
   /** Network search with a local result if the Worker is not ready. */
@@ -93,6 +96,7 @@ function haptic() {
 export const useLocationStore = create<LocationState>((set, get) => ({
   locations: baseLocations(),
   selectedLocation: null,
+  storySelection: null,
   nearbyLocations: [],
   savedIds: [],
   followedIds: [],
@@ -135,6 +139,8 @@ export const useLocationStore = create<LocationState>((set, get) => ({
   },
 
   all: () => Object.values(get().locations),
+
+  setStorySelection: (selection) => set({ storySelection: selection }),
 
   setSelectedLocation: (location) => {
     set({ selectedLocation: location });
@@ -277,6 +283,7 @@ export const useLocationStore = create<LocationState>((set, get) => ({
     set({
       locations: baseLocations(),
       selectedLocation: null,
+      storySelection: null,
       nearbyLocations: [],
       savedIds: [],
       followedIds: [],
