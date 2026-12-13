@@ -3359,7 +3359,7 @@ async function sendMessage(request, env, params) {
   if (kind === 'text' && !text) throw new HttpError(400, 'missing_text', 'Text message is empty');
   if (kind !== 'text' && !mediaKey) throw new HttpError(400, 'missing_media', 'Upload the attachment first');
   const mediaObject = mediaKey ? await env.FILES.head(mediaKey) : null;
-  if (mediaObject && (kind === 'photo' ? !/^image\\//.test(mediaObject.httpMetadata?.contentType ?? '') : kind === 'video' ? !/^video\\//.test(mediaObject.httpMetadata?.contentType ?? '') : false)) {
+  if (mediaObject && (kind === 'photo' ? !/^image\//.test(mediaObject.httpMetadata?.contentType ?? '') : kind === 'video' ? !/^video\//.test(mediaObject.httpMetadata?.contentType ?? '') : false)) {
     throw new HttpError(415, 'media_kind_mismatch', 'The attachment type does not match the message');
   }
   const id = clientMessageId
