@@ -81,7 +81,7 @@ export function ProfileGrid({
     return (
       <View style={[styles.empty, { maxWidth: MAX_WIDTH, alignSelf: 'center' }]}>
         <Ionicons name={tagged ? 'pricetag-outline' : emptyIcon} size={tagged ? 58 : 38} color={theme.textMuted} />
-        <Text style={[styles.emptyText, { color: theme.text, fontWeight: tagged ? '700' : '500' }]}>{emptyText}</Text>
+        <Text style={[styles.emptyText, { color: theme.text, fontWeight: tagged ? '700' : '500', fontSize: tagged ? 16 : 14 }]}>{emptyText}</Text>
         {emptyDescription ? <Text style={[styles.emptyDescription, { color: theme.textMuted }]}>{emptyDescription}</Text> : null}
       </View>
     );
@@ -111,7 +111,7 @@ export function ProfileGrid({
       renderItem={({ item }) => (
         <Pressable
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: tagged ? 1 : 4 / 5, padding: 1 }}
+          style={{ width: tileWidth, aspectRatio: tagged ? 1 : 4 / 5 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
           <Image source={{ uri: item.image }} style={[styles.tile, { backgroundColor: theme.skeleton }]} />
@@ -141,7 +141,7 @@ export function ProfileGrid({
 const styles = StyleSheet.create({
   // No outer padding: the grid starts flush, with a 2 px gap between tiles.
   grid: { paddingVertical: 0 },
-  row: { justifyContent: 'flex-start' },
+  row: { justifyContent: 'flex-start', gap: 2 },
   tile: { width: '100%', height: '100%' },
   badge: {
     position: 'absolute',
