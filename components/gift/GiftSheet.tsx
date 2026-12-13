@@ -91,9 +91,9 @@ export function GiftSheet({ visible, onClose, receiver, postId, postType, thumbn
       setNote('You cannot gift yourself');
       return;
     }
-    // Not enough coins: the shop opens, and this sheet is here on the way back.
+    // Too few coins: say so, and offer the free way to earn them.
     if (balance < selected.priceCoins) {
-      go('/gift/shop');
+      setNote('Not enough coins');
       return;
     }
     const gift = sendGift({
@@ -190,6 +190,33 @@ export function GiftSheet({ visible, onClose, receiver, postId, postType, thumbn
               {selected ? 'Send Gift' : 'Select a gift'}
             </Text>
           </Pressable>
+
+          {selected && balance < selected.priceCoins ? (
+            <>
+              <Pressable
+                onPress={() => {
+                  onClose();
+                  go('/ads/watch');
+                }}
+                style={[styles.earnButton, { borderColor: theme.border }]}
+                accessibilityRole="button"
+                accessibilityLabel="Watch Ad to Earn">
+                <Ionicons name="play-circle-outline" size={18} color={theme.text} />
+                <Text style={[styles.earnText, { color: theme.text }]}>Watch Ad to Earn</Text>
+              </Pressable>
+              {/* The paid way out stays here too, for anyone who would rather buy. */}
+              <Pressable
+                onPress={() => {
+                  onClose();
+                  go('/gift/shop');
+                }}
+                style={styles.buyLink}
+                accessibilityRole="button"
+                accessibilityLabel="Buy Coins">
+                <Text style={[styles.buyLinkText, { color: theme.accent }]}>Buy Coins</Text>
+              </Pressable>
+            </>
+          ) : null}
         </View>
       </View>
     </Modal>
@@ -241,4 +268,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sendText: { fontSize: 16, fontWeight: '700' },
+  earnButton: {
+    minHeight: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginHorizontal: 20,
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  earnText: { fontSize: 14, fontWeight: '700' },
+  buyLink: { minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  buyLinkText: { fontSize: 14, fontWeight: '700' },
 });
