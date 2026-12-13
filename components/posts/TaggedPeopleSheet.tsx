@@ -13,6 +13,7 @@ import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
 const EMPTY_TAGS: Tag[] = [];
+const EMPTY_FOLLOWING: string[] = [];
 
 type Props = {
   visible: boolean;
@@ -28,7 +29,7 @@ export function TaggedPeopleSheet({ visible, postId, usernames, currentUsername,
   const theme = useTheme();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
-  const following = useProfileStore((state) => state.following[me] ?? []);
+  const following = useProfileStore((state) => state.following[me] ?? EMPTY_FOLLOWING);
   const requested = usePrivateStore((state) => state.requested);
   const followUser = useFollowStore((state) => state.followUser);
   const { offline, checked } = useNetworkStatus();

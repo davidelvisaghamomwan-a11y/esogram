@@ -15,6 +15,7 @@ export type Location = {
   country: string;
   lat: number;
   lng: number;
+  coordinatesAvailable?: boolean;
   postsCount: number;
   thumbnailUrl?: string;
   /** Other place ids shown in the Nearby row. */

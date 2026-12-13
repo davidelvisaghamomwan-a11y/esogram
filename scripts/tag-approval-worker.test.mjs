@@ -8,13 +8,13 @@ const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
 source = source.slice(0, start) + "async function currentUser(request, env) { return one(env, 'SELECT * FROM users WHERE id=?', request.headers.get('x-test-user')); }\n" + source.slice(end);
 source = 'const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
-source += '\nexport { SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications };';
+source += '\nexport { SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications };';
 const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 for (const sql of api.SCHEMA) db.exec(sql);
 for (const statement of [
   'ALTER TABLE users ADD COLUMN deactivated_at TEXT', 'ALTER TABLE users ADD COLUMN deletion_requested_at TEXT', 'ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0',
-  "ALTER TABLE posts ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE posts ADD COLUMN thumb_key TEXT', 'ALTER TABLE posts ADD COLUMN preview_key TEXT', 'ALTER TABLE posts ADD COLUMN original_key TEXT',
+  "ALTER TABLE posts ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE posts ADD COLUMN location_id TEXT', 'ALTER TABLE posts ADD COLUMN thumb_key TEXT', 'ALTER TABLE posts ADD COLUMN preview_key TEXT', 'ALTER TABLE posts ADD COLUMN original_key TEXT',
   'ALTER TABLE posts ADD COLUMN mime_type TEXT', 'ALTER TABLE posts ADD COLUMN original_bytes INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_bytes INTEGER',
   'ALTER TABLE posts ADD COLUMN original_width INTEGER', 'ALTER TABLE posts ADD COLUMN original_height INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_width INTEGER',
   'ALTER TABLE posts ADD COLUMN optimized_height INTEGER', 'ALTER TABLE posts ADD COLUMN duration_ms INTEGER', 'ALTER TABLE posts ADD COLUMN frame_rate REAL',
@@ -157,4 +157,36 @@ db.exec("INSERT INTO user_blocks (blocker_id,blocked_id,created_at) VALUES ('tar
 const afterBlock = await get('hashtagFeed', 'target', { tag:'travel' });
 assert.equal(afterBlock.count, 1);
 assert.equal(afterBlock.posts[0].id, 'other-travel');
+// Locations use the same D1 post transaction, respect privacy, and preserve saved state.
+db.exec("DELETE FROM user_blocks; INSERT INTO locations (id,name,address,city,country,lat,lng,created_at) VALUES ('loc','Coffee Place','10 Main St','Lagos','Nigeria',6.4,3.4,'2026-01-01')");
+const located = await (await call('createPost','owner',{}, { image_key:'post/owner/located', caption:'Coffee', location_id:'loc' })).json();
+assert.equal(located.location_id, 'loc');
+assert.equal(located.location_name, 'Coffee Place');
+await assert.rejects(() => call('createPost','owner',{}, {image_key:'post/owner/bad-place',location_id:'missing'}), {status:400});
+assert.equal(db.prepare("SELECT count(*) AS n FROM posts WHERE image_key='post/owner/bad-place'").get().n, 0);
+const found = await (await api.searchLocations(new Request('https://local.test/api/locations/search?q=Coffee',{headers:{'x-test-user':'target'}}),env)).json();
+assert.equal(found[0].id,'loc');
+assert.equal(found[0].postsCount,1);
+assert.equal((await get('locationPosts','target',{id:'loc'}))[0].id,located.id);
+const locatedNext = await (await call('createPost','owner',{}, { image_key:'post/owner/located2', caption:'Coffee two', location_id:'loc' })).json();
+assert.ok(locatedNext.id);
+db.prepare('INSERT INTO likes (post_id,user_id,created_at) VALUES (?,?,?)').run(located.id,'other','2026-01-01');
+const topPlaces = await (await api.locationPosts(new Request('https://local.test/api/locations/loc/posts?sort=top',{headers:{'x-test-user':'target'}}),env,{id:'loc'})).json();
+assert.equal(topPlaces[0].id,located.id);
+const recentPlaces = await (await api.locationPosts(new Request('https://local.test/api/locations/loc/posts?sort=recent',{headers:{'x-test-user':'target'}}),env,{id:'loc'})).json();
+assert.equal(recentPlaces.length,2);
+await call('savedPlace','target',{id:'loc'},{},'POST');
+await call('savedPlace','target',{id:'loc'},{},'POST');
+assert.equal((await get('savedPlace','target',{id:'loc'})).saved,true);
+assert.equal((await get('savedPlace','other',{id:'loc'})).saved,false);
+await call('savedPlace','target',{id:'loc'},undefined,'DELETE');
+assert.equal((await get('savedPlace','target',{id:'loc'})).saved,false);
+db.exec("UPDATE users SET is_private=1 WHERE id='owner'; DELETE FROM follows WHERE follower_id='target' AND following_id='owner'");
+assert.equal((await get('getLocation','target',{id:'loc'})).postsCount,0);
+assert.equal((await get('locationPosts','target',{id:'loc'})).length,0);
+db.exec("INSERT INTO follows (follower_id,following_id,created_at) VALUES ('target','owner','2026-01-01')");
+assert.equal((await get('getLocation','target',{id:'loc'})).postsCount,2);
+const noPoint = await (await call('createLocation','owner',{}, {name:'No coordinates',address:'Here'})).json();
+assert.equal(noPoint.coordinatesAvailable,false);
+console.log('D1 places search, privacy, bookmarks and post publication checks passed');
 console.log('D1 tag privacy, approval, notifications and settings checks passed');

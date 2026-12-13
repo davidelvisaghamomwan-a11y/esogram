@@ -1449,19 +1449,26 @@ stays as it was. The photo goes to `POST /api/me/avatar` and is served from
 
 Table: `calls`. Only the account that made the call can change it (`403 not_owner`).
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:06f17b4e86a890eb4562150a0b53822e6cf61875430874a9a320084592663be2 -->
+
 ## Places
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/locations/search?q=` | a list; empty `q` lists the busiest places |
-| GET | `/api/locations/nearby?lat=&lng=` | nearest 20, each with `distanceKm`; a missing point is `400 invalid_point` |
-| GET | `/api/locations/:id` | one place |
-| GET | `/api/locations/:id/posts` | the posts tagged here |
-| POST | `/api/locations` | a custom place |
+| GET | `/api/locations/search?q=` | authenticated place search; empty query lists places |
+| GET | `/api/locations/nearby?lat=&lng=` | nearest 20 with `distanceKm`; invalid coordinates return 400 |
+| GET | `/api/locations/:id` | one place with visible post count and coordinates availability |
+| GET | `/api/locations/:id/posts?sort=top\|recent` | visible posts ordered by likes or recency |
+| GET, POST, DELETE | `/api/locations/:id/saved` | read, add, or remove the current account's bookmark |
+| POST | `/api/locations` | create a custom place |
 | POST | `/api/posts/:id/location` | body `{ location_id }`; owner only |
 
-Tables: `locations`, plus `posts.location_id`.
+`POST /api/posts` accepts an existing `location_id` and saves it in the post transaction. Tables: `locations`, `posts.location_id`, and the `savedPlaces` user setting.
 
+
+<!-- /coderabbit-ai-generated:v1 -->
 ## Notes
 
 | Method | Path | Notes |

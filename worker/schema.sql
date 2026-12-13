@@ -52,6 +52,12 @@ CREATE TABLE IF NOT EXISTS follows (
   PRIMARY KEY (follower_id, following_id)
 );
 
+CREATE TABLE IF NOT EXISTS locations (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, address TEXT, city TEXT, country TEXT,
+  lat REAL, lng REAL, created_by TEXT, custom INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_locations_name ON locations (name);
+
 CREATE TABLE IF NOT EXISTS posts (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -80,6 +86,7 @@ CREATE TABLE IF NOT EXISTS posts (
   -- 'ready' once R2 holds the object; the row is only inserted after that check.
   upload_status TEXT NOT NULL DEFAULT 'ready',
   caption TEXT,
+  location_id TEXT,
   tags TEXT,
   audio_track_id TEXT,
   audio_title TEXT,

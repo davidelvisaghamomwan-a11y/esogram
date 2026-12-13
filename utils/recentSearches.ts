@@ -11,7 +11,7 @@ async function read(account: string): Promise<RecentSearch[]> {
   try {
     const data: unknown = JSON.parse(raw);
     if (!Array.isArray(data)) return [];
-    return data.filter((item): item is RecentSearch => item && typeof item.id === 'string' && typeof item.name === 'string' && (item.type === 'person' || item.type === 'hashtag') && typeof item.timestamp === 'number').sort((a, b) => b.timestamp - a.timestamp);
+    return data.filter((item): item is RecentSearch => item && typeof item.id === 'string' && typeof item.name === 'string' && (item.type === 'person' || item.type === 'hashtag' || item.type === 'place') && typeof item.timestamp === 'number').sort((a, b) => b.timestamp - a.timestamp);
   } catch { return []; }
 }
 
@@ -29,8 +29,8 @@ export function saveRecentSearch(account: string, item: RecentSearch): Promise<R
     if (!account) return [];
     const rows = [item, ...(await read(account)).filter((row) => row.type !== item.type || row.id.toLowerCase() !== item.id.toLowerCase())]
       .sort((a, b) => b.timestamp - a.timestamp);
-    let people = 0, hashtags = 0;
-    const limited = rows.filter((row) => row.type === 'person' ? ++people <= 10 : ++hashtags <= 10);
+    let people = 0, hashtags = 0, places = 0;
+    const limited = rows.filter((row) => row.type === 'person' ? ++people <= 10 : row.type === 'hashtag' ? ++hashtags <= 10 : ++places <= 10).slice(0, 20);
     await AsyncStorage.setItem(keyFor(account), JSON.stringify(limited));
     return limited;
   });

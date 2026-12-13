@@ -7,6 +7,7 @@ const start = source.indexOf('async function currentUser(request, env) {');
 const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
 source = source.slice(0, start) + `async function currentUser(request) { const id = request.headers.get('x-test-user'); return id ? { id } : null; }\n` + source.slice(end, source.indexOf('const ROUTES')) + '\nexport { suggestedPeople };\n';
+source = 'const AI_CHARACTER_SCHEMA=[];\n' + source;
 const { suggestedPeople } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));

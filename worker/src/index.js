@@ -753,7 +753,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
+         p.caption, p.tags, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -953,6 +953,8 @@ async function mapPosts(request, env, rows, viewerId) {
       upload_status: row.upload_status ?? 'ready',
     },
     caption: row.caption ?? '',
+    location_id: row.location_id ?? null,
+    location_name: row.location_name ?? null,
     tags: row.tags ?? '',
     audio: row.audio_track_id ? { id: row.audio_track_id, name: row.audio_title ?? '', artist: row.audio_artist ?? '', artwork_url: row.audio_artwork_url ?? null } : null,
     created_at: row.created_at,
@@ -2403,6 +2405,8 @@ async function createPost(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
   const caption = String(body.caption ?? '').slice(0, 2200);
+  const locationId = String(body.location_id ?? '').trim();
+  if (locationId && !(await one(env, 'SELECT id FROM locations WHERE id=?', locationId))) throw new HttpError(400, 'invalid_location', 'Choose an available place');
   const hashtags = postHashtags(caption, body.tags);
   const imageKey = String(body.image_key ?? '');
   if (!imageKey) throw new HttpError(400, 'missing_media', 'Upload media first');
@@ -2499,8 +2503,8 @@ async function createPost(request, env) {
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
-                        created_at, moderation_status)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                        created_at, moderation_status, location_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -2529,7 +2533,8 @@ async function createPost(request, env) {
     audioArtist,
     audioArtworkUrl,
     timestamp,
-    moderationStatus
+    moderationStatus,
+    locationId || null
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
@@ -8997,29 +9002,34 @@ function locationPayload(request, row) {
     country: row.country ?? '',
     lat: Number(row.lat ?? 0),
     lng: Number(row.lng ?? 0),
+    coordinatesAvailable: row.lat != null && row.lng != null,
     postsCount: Number(row.posts_count ?? 0),
     thumbnailUrl: row.thumbnail_key ? mediaUrl(request, row.thumbnail_key) : undefined,
     custom: Boolean(Number(row.custom ?? 0)),
   };
 }
 
-const LOCATION_SELECT = `SELECT l.*, (SELECT COUNT(*) FROM posts p WHERE p.location_id = l.id AND p.deleted_at IS NULL) AS posts_count,
-  (SELECT p.image_key FROM posts p WHERE p.location_id = l.id AND p.deleted_at IS NULL ORDER BY p.created_at DESC LIMIT 1) AS thumbnail_key
+const LOCATION_POST_VISIBLE = `p.location_id = l.id AND p.deleted_at IS NULL AND COALESCE(p.moderation_status,'approved') IN ('approved','sensitive')
+  AND (COALESCE(pu.is_private,0)=0 OR pu.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=pu.id))
+  AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=pu.id) OR (b.blocked_id=? AND b.blocker_id=pu.id))`;
+const LOCATION_SELECT = `SELECT l.*, (SELECT COUNT(*) FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE}) AS posts_count,
+  (SELECT p.image_key FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE} AND COALESCE(p.moderation_status,'approved')='approved' ORDER BY p.created_at DESC LIMIT 1) AS thumbnail_key
   FROM locations l`;
+const locationParams = (user) => Array(8).fill(user?.id ?? '');
 
 async function searchLocations(request, env) {
-  await requireUser(request, env);
+  const user = await requireUser(request, env);
   const url = new URL(request.url);
   const q = String(url.searchParams.get('q') ?? '').trim();
   if (!q) {
-    const rows = await all(env, `${LOCATION_SELECT} ORDER BY posts_count DESC LIMIT 20`);
+    const rows = await all(env, `${LOCATION_SELECT} ORDER BY posts_count DESC LIMIT 20`, ...locationParams(user));
     return json(rows.map((row) => locationPayload(request, row)));
   }
   const like = `%${q}%`;
   const rows = await all(
     env,
     `${LOCATION_SELECT} WHERE l.name LIKE ? OR l.address LIKE ? OR l.city LIKE ? ORDER BY posts_count DESC LIMIT 20`,
-    like,
+    ...locationParams(user), like,
     like,
     like
   );
@@ -9035,17 +9045,17 @@ function distanceKm(aLat, aLng, bLat, bLng) {
 }
 
 async function nearbyLocations(request, env) {
-  await requireUser(request, env);
+  const user = await requireUser(request, env);
   const url = new URL(request.url);
   // Number(null) is 0, so read the raw text first: a missing point is an error.
   const latParam = url.searchParams.get('lat');
   const lngParam = url.searchParams.get('lng');
   const lat = latParam === null || latParam.trim() === '' ? NaN : Number(latParam);
   const lng = lngParam === null || lngParam.trim() === '' ? NaN : Number(lngParam);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180) {
     throw new HttpError(400, 'invalid_point', 'Send lat and lng as numbers');
   }
-  const rows = await all(env, `${LOCATION_SELECT} WHERE l.lat IS NOT NULL AND l.lng IS NOT NULL LIMIT 200`);
+  const rows = await all(env, `${LOCATION_SELECT} WHERE l.lat IS NOT NULL AND l.lng IS NOT NULL LIMIT 200`, ...locationParams(user));
   const sorted = rows
     .map((row) => ({ row, km: distanceKm(lat, lng, Number(row.lat), Number(row.lng)) }))
     .sort((a, b) => a.km - b.km)
@@ -9055,24 +9065,41 @@ async function nearbyLocations(request, env) {
 }
 
 async function getLocation(request, env, params) {
-  await requireUser(request, env);
-  const row = await one(env, `${LOCATION_SELECT} WHERE l.id = ?`, params.id);
+  const user = await requireUser(request, env);
+  const row = await one(env, `${LOCATION_SELECT} WHERE l.id = ?`, ...locationParams(user), params.id);
   if (!row) throw new HttpError(404, 'not_found', 'No such place');
   return json(locationPayload(request, row));
 }
 
 async function locationPosts(request, env, params) {
   const viewer = await currentUser(request, env);
+  const sort = new URL(request.url).searchParams.get('sort') === 'top' ? 'like_count DESC, p.created_at DESC, p.id DESC' : 'p.created_at DESC, p.id DESC';
   const rows = await all(
     env,
-    `${POST_SELECT} AND p.location_id = ? ORDER BY p.created_at DESC LIMIT 36`,
+    `${POST_SELECT} AND p.location_id = ? AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id)) ORDER BY ${sort} LIMIT 60`,
     viewer?.id ?? '',
     viewer?.id ?? '',
     viewer?.id ?? '',
     viewer?.id ?? '',
-    params.id
+    params.id,
+    viewer?.id ?? '', viewer?.id ?? ''
   );
   return json(await mapPosts(request, env, rows, viewer?.id ?? null));
+}
+
+async function savedPlace(request, env, params) {
+  const user = await requireUser(request, env);
+  if (!(await one(env, 'SELECT id FROM locations WHERE id=?', params.id))) throw new HttpError(404, 'not_found', 'No such place');
+  if (request.method === 'GET') {
+    const row = await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='savedPlaces'", user.id);
+    return json({ saved:parseStoryList(row?.value).includes(params.id) });
+  }
+  const add = request.method === 'POST';
+  await run(env, `INSERT INTO user_settings (user_id,key,value,updated_at) VALUES (?,'savedPlaces',CASE WHEN ? THEN json_array(?) ELSE '[]' END,?)
+    ON CONFLICT(user_id,key) DO UPDATE SET value=(SELECT json_group_array(value) FROM (
+      SELECT value FROM json_each(CASE WHEN json_valid(user_settings.value) THEN user_settings.value ELSE '[]' END) WHERE value != ?
+      UNION SELECT ? WHERE ?)),updated_at=excluded.updated_at`, user.id,add ? 1 : 0,params.id,now(),params.id,params.id,add ? 1 : 0);
+  return json({ saved:add });
 }
 
 async function createLocation(request, env) {
@@ -9080,8 +9107,9 @@ async function createLocation(request, env) {
   const body = await request.json().catch(() => ({}));
   const name = String(body.name ?? '').trim().slice(0, 120);
   if (!name) throw new HttpError(400, 'missing_name', 'Enter a place name');
-  const lat = Number(body.lat);
-  const lng = Number(body.lng);
+  const lat = body.lat == null ? NaN : Number(body.lat);
+  const lng = body.lng == null ? NaN : Number(body.lng);
+  if ((Number.isFinite(lat) && Math.abs(lat) > 90) || (Number.isFinite(lng) && Math.abs(lng) > 180)) throw new HttpError(400, 'invalid_point', 'Choose valid coordinates');
   const id = crypto.randomUUID();
   await run(
     env,
@@ -9097,7 +9125,7 @@ async function createLocation(request, env) {
     1,
     now()
   );
-  const row = await one(env, `${LOCATION_SELECT} WHERE l.id = ?`, id);
+  const row = await one(env, `${LOCATION_SELECT} WHERE l.id = ?`, ...locationParams(user), id);
   return json(locationPayload(request, row), 201);
 }
 
@@ -10157,6 +10185,9 @@ const ROUTES = [
   ['POST', /^\/api\/calls\/(?<id>[^/]+)\/end$/, (r, e, p) => patchCall(r, e, p, 'ended')],
   ['GET', /^\/api\/locations\/search$/, searchLocations],
   ['GET', /^\/api\/locations\/nearby$/, nearbyLocations],
+  ['GET', /^\/api\/locations\/(?<id>[^/]+)\/saved$/, savedPlace],
+  ['POST', /^\/api\/locations\/(?<id>[^/]+)\/saved$/, savedPlace],
+  ['DELETE', /^\/api\/locations\/(?<id>[^/]+)\/saved$/, savedPlace],
   ['GET', /^\/api\/locations\/(?<id>[^/]+)\/posts$/, locationPosts],
   ['GET', /^\/api\/locations\/(?<id>[^/]+)$/, getLocation],
   ['POST', /^\/api\/locations$/, createLocation],

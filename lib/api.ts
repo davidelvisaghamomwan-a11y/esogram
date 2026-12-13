@@ -625,6 +625,7 @@ export type UserProfile = FeedUser & {
 export type UserPostTile = {
   id: string;
   image: MediaSource;
+  mediaType?: string;
 };
 
 type UserRow = {
@@ -653,6 +654,8 @@ type PostTileRow = {
   image_key: string;
   /** Present on newer Worker answers; preferred over the stored key. */
   image_url?: string | null;
+  media_type?: string | null;
+  poster_url?: string | null;
 };
 
 type CommentRow = {
@@ -750,7 +753,7 @@ export type SearchSuggestions = {
 };
 
 function toTiles(rows: PostTileRow[] | undefined | null): UserPostTile[] {
-  return (rows ?? []).map((row) => ({ id: row.id, image: mediaUrl(row.image_key) }));
+  return (rows ?? []).map((row) => ({ id: row.id, image: row.poster_url || row.image_url || mediaUrl(row.image_key), mediaType: row.media_type ?? undefined }));
 }
 
 /** Posts for the explore grid: public posts the viewer does not follow. */
@@ -911,6 +914,7 @@ export type NewPostInput = {
   caption: string;
   tags: string[];
   taggedUsers?: { username: string; x: number; y: number }[];
+  locationId?: string;
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
 };
 
@@ -972,6 +976,7 @@ export async function createPost(
       caption: input.caption,
       tags: input.tags,
       tagged_users: input.taggedUsers ?? [],
+      location_id: input.locationId ?? null,
       audio: input.audio ?? null,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({

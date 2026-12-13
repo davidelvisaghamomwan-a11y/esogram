@@ -13,6 +13,7 @@
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import type { Location } from '@/lib/mockLocations';
+import type { PostRow } from '@/lib/feed';
 
 export type LocationResult<T> =
   | { ok: true; data: T }
@@ -45,8 +46,16 @@ export function fetchLocation(id: string): Promise<LocationResult<Location>> {
   return send<Location>(`/api/locations/${encodeURIComponent(id)}`);
 }
 
-export function fetchLocationPosts(id: string): Promise<LocationResult<unknown[]>> {
-  return send(`/api/locations/${encodeURIComponent(id)}/posts`);
+export function fetchLocationPosts(id: string, sort: 'top' | 'recent' = 'recent'): Promise<LocationResult<PostRow[]>> {
+  return send(`/api/locations/${encodeURIComponent(id)}/posts?sort=${sort}`);
+}
+
+export function fetchSavedPlace(id: string): Promise<LocationResult<{ saved: boolean }>> {
+  return send(`/api/locations/${encodeURIComponent(id)}/saved`);
+}
+
+export function savePlace(id: string, saved: boolean): Promise<LocationResult<{ saved: boolean }>> {
+  return send(`/api/locations/${encodeURIComponent(id)}/saved`, { method: saved ? 'POST' : 'DELETE' });
 }
 
 export function createLocation(input: {

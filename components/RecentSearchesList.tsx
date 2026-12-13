@@ -8,9 +8,11 @@ export function RecentSearchesList({ rows, following, onOpen, onRemove, onClear 
   const theme = useTheme();
   const people = rows.filter((row) => row.type === 'person');
   const tags = rows.filter((row) => row.type === 'hashtag');
+  const places = rows.filter((row) => row.type === 'place');
   const entries: Entry[] = [
     ...(people.length ? [{ key:'people', title:'PEOPLE' }, ...people.map((item) => ({ key:`person:${item.id}`, item }))] : []),
     ...(tags.length ? [{ key:'hashtags', title:'HASHTAGS' }, ...tags.map((item) => ({ key:`hashtag:${item.id}`, item }))] : []),
+    ...(places.length ? [{ key:'places', title:'PLACES' }, ...places.map((item) => ({ key:`place:${item.id}`, item }))] : []),
   ];
   return <FlatList data={entries} keyExtractor={(entry) => entry.key} keyboardShouldPersistTaps="handled" ListHeaderComponent={<View style={styles.header}><Text style={[styles.heading, { color: theme.text }]}>Recent</Text>{rows.length ? <TouchableOpacity onPress={onClear} accessibilityRole="button"><Text style={[styles.clear, { color: theme.accent }]}>Clear All</Text></TouchableOpacity> : null}</View>} ListEmptyComponent={<Text style={[styles.empty, { color: theme.textMuted }]}>No recent searches yet</Text>} renderItem={({ item }) => 'item' in item ? <RecentSearchRow item={item.item} following={following.includes(item.item.username ?? '')} onOpen={() => onOpen(item.item)} onRemove={() => onRemove(item.item)} /> : <Text style={[styles.section, { color: theme.textMuted }]}>{item.title}</Text>} />;
 }

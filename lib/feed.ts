@@ -151,6 +151,8 @@ export type FeedPage = {
 /* -------------------------------------------------------------------------- */
 
 export type PostRow = {
+  location_id?: string | null;
+  location_name?: string | null;
   source?: 'followingUser' | 'followedHashtag';
   audio?: { id: string; name: string; artist: string; artwork_url?: string | null } | null;
   /** The extra slides of a carousel post, in order. Empty for one photo. */
@@ -282,6 +284,8 @@ export function feedPostFromRow(row: PostRow): FeedPost {
   return {
     id: row.id,
     source: row.source,
+    locationId: row.location_id ?? undefined,
+    location: row.location_name ?? undefined,
     author: {
       id: row.user_id,
       username: row.username,

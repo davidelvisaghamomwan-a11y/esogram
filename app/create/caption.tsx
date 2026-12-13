@@ -43,7 +43,6 @@ import { MentionText } from '@/components/MentionText';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
 import { parseHashtags } from '@/utils/parseHashtags';
-import { attachPostLocation } from '@/lib/locationApi';
 import { toImageSource } from '@/lib/feed';
 import { isUploadApiConfigured, uploadMedia, validateMedia } from '@/lib/uploads';
 import { preparePostMedia } from '@/lib/media/postPhoto';
@@ -346,6 +345,7 @@ export default function CreateCaptionScreen() {
             previewKey: slide.previewKey,
           })),
           caption: caption.trim(),
+          locationId: location?.id,
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
           taggedUsers: tags.map(({ username, x, y }) => ({ username, x, y })),
           // The Add Music screen stores the selected track in createStore.
@@ -393,7 +393,6 @@ export default function CreateCaptionScreen() {
       if (!id) throw new Error('Could not save the post.');
       // Keep x/y points for the feed chips and the Tagged tab.
       if (!createdRow) useTagStore.getState().savePostTags(id, tags);
-      if (location) void attachPostLocation(id, location.id).catch(() => {});
       useMediaPickerStore.getState().clear();
       clearCreate();
       setPublished({ id, serverId: createdRow?.id, sensitive, shareLink: shareTo.whatsapp && Boolean(createdRow) });

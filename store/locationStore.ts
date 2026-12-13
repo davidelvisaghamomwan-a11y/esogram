@@ -23,6 +23,7 @@ import {
   type Location,
 } from '@/lib/mockLocations';
 import { createLocation as createRemote, nearbyLocations as nearbyRemote, searchLocations as searchRemote } from '@/lib/locationApi';
+import { isApiConfigured } from '@/lib/config';
 
 const STORAGE_KEY = 'instaclone.locations.v1';
 
@@ -68,6 +69,7 @@ type LocationState = {
 
 function baseLocations(): Record<string, Location> {
   const map: Record<string, Location> = {};
+  if (isApiConfigured) return map;
   for (const item of MOCK_LOCATIONS) map[item.id] = item;
   return map;
 }
@@ -170,7 +172,7 @@ export const useLocationStore = create<LocationState>((set, get) => ({
     const local = get().searchLocation(query);
     if (!query.trim()) return local;
     const result = await searchRemote(query).catch(() => null);
-    if (!result?.ok || !Array.isArray(result.data) || !result.data.length) return local;
+    if (!result?.ok || !Array.isArray(result.data)) return isApiConfigured ? [] : local;
     for (const row of result.data) get().addLocation(row);
     return result.data;
   },
@@ -181,16 +183,16 @@ export const useLocationStore = create<LocationState>((set, get) => ({
       .filter((item) => distanceMeters({ lat, lng }, item) < 500_000)
       .sort((a, b) => distanceMeters({ lat, lng }, a) - distanceMeters({ lat, lng }, b))
       .slice(0, 6);
-    set({ nearbyLocations: local.map((item) => item.id) });
+    set({ nearbyLocations: isApiConfigured ? [] : local.map((item) => item.id) });
     const result = await nearbyRemote(lat, lng).catch(() => null);
-    if (result?.ok && Array.isArray(result.data) && result.data.length) {
+    if (result?.ok && Array.isArray(result.data)) {
       for (const row of result.data) get().addLocation(row);
       set({ nearbyLocations: result.data.map((item) => item.id) });
       persist(get());
       return result.data;
     }
     persist(get());
-    return local;
+    return isApiConfigured ? [] : local;
   },
 
   loadLocation: async (id) => {
@@ -211,6 +213,13 @@ export const useLocationStore = create<LocationState>((set, get) => ({
   },
 
   createCustomLocation: async (input) => {
+    if (isApiConfigured) {
+      const result = await createRemote(input);
+      if (!result.ok) throw new Error(result.message);
+      get().addLocation(result.data);
+      get().rememberRecent(result.data.id);
+      return result.data;
+    }
     const id = customLocationId(input.name);
     const location: Location = {
       id,
@@ -226,15 +235,6 @@ export const useLocationStore = create<LocationState>((set, get) => ({
     };
     get().addLocation(location);
     get().rememberRecent(id);
-    // Best effort; a custom place still works offline.
-    void createRemote({
-      name: location.name,
-      address: location.address,
-      city: location.city,
-      country: location.country,
-      lat: location.lat,
-      lng: location.lng,
-    }).catch(() => {});
     return location;
   },
 

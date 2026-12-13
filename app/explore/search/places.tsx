@@ -5,14 +5,14 @@
  *             https://esogram.app/explore/search/places?q=naples
  */
 import { useLocalSearchParams } from 'expo-router';
-import { DiscoverSearchScreen } from '@/components/discover/DiscoverSearchScreen';
+import { ExploreScreen } from '@/screens/ExploreScreen';
 
 export default function SearchPlacesRoute() {
   const params = useLocalSearchParams<{ q?: string }>();
   return (
-    <DiscoverSearchScreen
+    <ExploreScreen
       initialQuery={typeof params.q === 'string' ? params.q : ''}
-      initialTab="places"
+      initialFilter="Places"
     />
   );
 }

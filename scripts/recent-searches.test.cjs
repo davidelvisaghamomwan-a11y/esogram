@@ -25,6 +25,10 @@ const { saveRecentSearch, getRecentSearches, removeRecentSearch, clearAllRecentS
   await saveRecentSearch('b', { id:'private', type:'person', name:'Private', timestamp:2 });
   await removeRecentSearch('a', 'person', 'U11');
   assert.ok(!(await getRecentSearches('a')).some((item) => item.id === 'U11'));
+  await saveRecentSearch('a', { id:'loc', type:'place', name:'Coffee', timestamp:99 });
+  assert.equal((await getRecentSearches('a'))[0].type, 'place');
+  await removeRecentSearch('a','place','loc');
+  assert.ok(!(await getRecentSearches('a')).some((item) => item.id === 'loc'));
   await clearAllRecentSearches('a');
   assert.deepEqual(await getRecentSearches('a'), []);
   assert.equal((await getRecentSearches('b'))[0].id, 'private');
