@@ -62,6 +62,12 @@ import { generatePostLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 
 const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
+// The label on the Audience row and the value the Worker stores.
+const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
+  Everyone: 'EVERYONE',
+  'Followers only': 'FOLLOWERS_ONLY',
+  'Close friends': 'CLOSE_FRIENDS',
+};
 // The reel caption page is dark, as in the brief, whatever the app theme is.
 const REEL = { background: '#0B0B0B', card: '#1C1C1E', text: '#FFFFFF', muted: '#9A9A9E', blue: '#0A84FF' };
 const REMINDERS = ['In 1 hour', 'Tonight', 'Tomorrow morning', 'Next week'];
@@ -345,6 +351,8 @@ export default function CreateCaptionScreen() {
           setCanCancel(true);
           const result = await publishVideoReel({
             media: media[0], cover: reelCover, caption, music, audioId, audioName,
+            audience: AUDIENCE_VALUE[audience],
+            hideFromFeed: settings.hideFromFeed,
             signal: abort.signal,
             onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
             onPublish: () => setCanCancel(false),
@@ -363,7 +371,9 @@ export default function CreateCaptionScreen() {
             ...row,
             sensitive: result.moderation?.status === 'sensitive' || row.sensitive,
           }));
-          useFeedStore.getState().prependPost(feedPostFromRow(row));
+          // The same rule the Worker applies: a reel without "Also share to
+          // Feed" does not sit in the feed on this device either.
+          if (!settings.hideFromFeed) useFeedStore.getState().prependPost(feedPostFromRow(row));
           useMediaPickerStore.getState().clear();
           clearCreate();
           setPublishedReelId(row.id);
@@ -495,6 +505,7 @@ export default function CreateCaptionScreen() {
           })),
           caption: caption.trim(),
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
+          audience: AUDIENCE_VALUE[audience],
           // The Add Music screen stores the selected track in createStore.
           // Use that selection for photo posts and reels instead of relying only
           // on optional deep-link parameters (which are absent in the normal flow).

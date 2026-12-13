@@ -297,6 +297,10 @@ async function ensureSchema(env) {
   await env.DB.prepare('ALTER TABLE calls ADD COLUMN recipient_id TEXT').run().catch(() => {});
   // A post can name one place; chat rows can say what kind of message they are.
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN location_id TEXT').run().catch(() => {});
+  // Who can see a post: EVERYONE, FOLLOWERS_ONLY or CLOSE_FRIENDS. A reel can
+  // also stay out of the home feed while it lives on the Reels tab.
+  await env.DB.prepare("ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'").run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'").run().catch(() => {});
   await env.DB.prepare('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE messages ADD COLUMN story_id TEXT').run().catch(() => {});
@@ -758,7 +762,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -861,11 +865,50 @@ async function setStoryAudienceMember(request, env, params, included) {
 }
 
 async function assertCanViewPost(env, postId, viewerId) {
-  const post = await one(env, "SELECT p.user_id FROM posts p WHERE p.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')", postId);
+  const post = await one(env, "SELECT p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience FROM posts p WHERE p.id = ? AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')", postId);
   if (!post || !(await canViewPrivateAccount(env, post.user_id, viewerId))) {
     throw new HttpError(404, 'not_found', 'No such post');
   }
+  // Liking, saving or commenting follows the same audience rule as the feed.
+  if (post.audience !== 'EVERYONE' && !(await postsSeenBy(env, [{ id: postId, user_id: post.user_id, audience: post.audience }], viewerId)).length) {
+    throw new HttpError(404, 'not_found', 'No such post');
+  }
   return post;
+}
+
+/**
+ * The rows this viewer may see, under each post's own audience.
+ * EVERYONE is public. FOLLOWERS_ONLY needs a follow. CLOSE_FRIENDS uses the
+ * author's saved Close Friends list, never a list from the viewer. The author
+ * always sees their own post.
+ */
+async function postsSeenBy(env, rows, viewerId) {
+  const restricted = rows.filter((row) => (row.audience ?? 'EVERYONE') !== 'EVERYONE');
+  if (!restricted.length) return rows;
+  const authors = [...new Set(restricted.map((row) => row.user_id))].filter((id) => id && id !== viewerId);
+  const allowed = new Set();
+  if (viewerId && authors.length) {
+    const viewer = await one(env, 'SELECT username FROM users WHERE id = ?', viewerId);
+    const username = String(viewer?.username ?? '').toLowerCase();
+    const marks = authors.map(() => '?').join(',');
+    const following = await all(env, `SELECT following_id FROM follows WHERE follower_id = ? AND following_id IN (${marks})`, viewerId, ...authors);
+    for (const row of following) allowed.add(`followers:${row.following_id}`);
+    if (username) {
+      const lists = await all(env, `SELECT user_id, value FROM user_settings WHERE key = 'closeFriends' AND user_id IN (${marks})`, ...authors);
+      for (const row of lists) {
+        const members = parseStoryList(row.value).map((name) => String(name).toLowerCase());
+        if (members.includes(username)) allowed.add(`close:${row.user_id}`);
+      }
+    }
+  }
+  return rows.filter((row) => {
+    if (row.user_id === viewerId) return true;
+    const audience = row.audience ?? 'EVERYONE';
+    if (audience === 'EVERYONE') return true;
+    if (audience === 'FOLLOWERS_ONLY') return allowed.has(`followers:${row.user_id}`);
+    if (audience === 'CLOSE_FRIENDS') return allowed.has(`close:${row.user_id}`);
+    return true;
+  });
 }
 
 async function commentsFor(env, postIds) {
@@ -896,6 +939,9 @@ async function commentsFor(env, postIds) {
 }
 
 async function mapPosts(request, env, rows, viewerId) {
+  // A close-friends or followers-only post is dropped for anyone who may not
+  // see it, so no screen can show it by asking for it directly.
+  rows = await postsSeenBy(env, rows, viewerId);
   const ids = rows.map((row) => row.id);
   const comments = await commentsFor(env, ids);
   // The extra slides of a carousel, in the order they were picked.
@@ -1973,7 +2019,9 @@ async function home(request, env) {
       viewer.id
     );
     const gone = new Set(hidden.map((row) => row.id));
-    visible = rows.filter((row) => !gone.has(row.user_id));
+    // A reel shared without "Also share to Feed" keeps off the home feed.
+    visible = rows.filter((row) => !gone.has(row.user_id)
+      && (row.user_id === viewer.id || !Number(row.hide_from_feed ?? 0)));
   }
 
   const stories = await all(
@@ -2520,14 +2568,18 @@ async function createPost(request, env) {
   // is the original. Every other choice replaces it with the optimised file and
   // the original is not retained, which keeps R2 from doubling in size.
   const originalKey = quality === 'original' ? imageKey : null;
+  // Who can see the post, and for a reel whether it also goes to the feed.
+  const audience = String(body.audience ?? 'EVERYONE').toUpperCase();
+  if (!POST_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
+  const hideFromFeed = body.hide_from_feed === true || body.hide_from_feed === 1 || body.hide_from_feed === 'true' ? 1 : 0;
   const timestamp = now();
   const cover = env.DB.prepare(
     `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
-                        created_at, moderation_status, location_id)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                        created_at, moderation_status, location_id, audience, hide_from_feed)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -2557,7 +2609,9 @@ async function createPost(request, env) {
     audioArtworkUrl,
     timestamp,
     moderationStatus,
-    locationId || null
+    locationId || null,
+    audience,
+    hideFromFeed
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
@@ -3005,6 +3059,8 @@ function parseStoryList(value) {
 
 const STORY_MEDIA_TYPES = new Set(['IMAGE', 'VIDEO', 'TEXT', 'BOOMERANG']);
 const STORY_AUDIENCES = new Set(['EVERYONE', 'CLOSE_FRIENDS', 'HIDE']);
+// A post or reel is public, for followers only, or for the Close Friends list.
+const POST_AUDIENCES = new Set(['EVERYONE', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS']);
 
 function mapStoryRow(request, row, viewerId, extras = {}) {
   const mine = viewerId === row.user_id;
@@ -7441,7 +7497,7 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audio_track_id,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
          p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key, u.is_verified,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
@@ -7487,7 +7543,7 @@ async function listReels(request, env) {
   const page = Math.max(1, Math.min(500, Number(url.searchParams.get('page') ?? 1) || 1));
   const limit = Math.max(1, Math.min(20, Number(url.searchParams.get('limit') ?? 5) || 5));
   const viewerId = viewer?.id ?? '';
-  const rows = await all(
+  const rows = await postsSeenBy(env, await all(
     env,
     `${REEL_SELECT} ORDER BY p.created_at DESC LIMIT ? OFFSET ?`,
     viewerId,
@@ -7496,7 +7552,7 @@ async function listReels(request, env) {
     viewerId,
     limit,
     (page - 1) * limit
-  );
+  ), viewerId);
   return json({ reels: rows.map((row) => mapReel(request, row)), page, next_cursor: rows.length === limit ? String(page + 1) : null });
 }
 

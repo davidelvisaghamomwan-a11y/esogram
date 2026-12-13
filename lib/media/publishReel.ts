@@ -1,4 +1,4 @@
-import { createPost } from '@/lib/api';
+import { createPost, type PostAudience } from '@/lib/api';
 import { optimizeMedia, DEFAULT_QUALITY } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { uploadMedia, validateMedia } from '@/lib/uploads';
@@ -14,6 +14,10 @@ export async function publishVideoReel(input: {
   audioName?: string;
   taggedUsers?: { username: string; x: number; y: number }[];
   locationId?: string;
+  /** Who can see the reel: everyone, followers only, or close friends. */
+  audience?: PostAudience;
+  /** true keeps the reel off the home feed; it stays on Reels. */
+  hideFromFeed?: boolean;
   signal: AbortSignal;
   onProgress: (progress: number, label: string) => void;
   onPublish: () => void;
@@ -57,6 +61,8 @@ export async function publishVideoReel(input: {
     caption: input.caption.trim(),
     locationId: input.locationId,
     taggedUsers: input.taggedUsers,
+    audience: input.audience,
+    hideFromFeed: input.hideFromFeed,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
       ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }

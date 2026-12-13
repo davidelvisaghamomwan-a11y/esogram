@@ -979,7 +979,14 @@ export type NewPostInput = {
   taggedUsers?: { username: string; x: number; y: number }[];
   locationId?: string;
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
+  /** Who can see the post. Defaults to everyone. */
+  audience?: PostAudience;
+  /** A reel with `hideFromFeed` stays on Reels and off the home feed. */
+  hideFromFeed?: boolean;
 };
+
+/** The three audiences a post or reel can have. */
+export type PostAudience = 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS';
 
 /**
  * Creates a post from an uploaded media key.
@@ -1041,6 +1048,8 @@ export async function createPost(
       tagged_users: input.taggedUsers ?? [],
       location_id: input.locationId ?? null,
       audio: input.audio ?? null,
+      audience: input.audience ?? 'EVERYONE',
+      hide_from_feed: input.hideFromFeed ?? false,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({
         image_key: slide.imageKey,
