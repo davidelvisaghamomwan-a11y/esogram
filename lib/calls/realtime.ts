@@ -18,7 +18,7 @@ import { useCallStore } from '@/store/callStore';
 import { useProfileStore } from '@/store/profileStore';
 import type { Call, CallType } from '@/lib/mockCalls';
 import { notifyIncomingCall, notifyMissedCall } from '@/lib/calls/notifications';
-import { fetchIncomingCalls } from '@/lib/callApi';
+import { declineCallRemote, fetchIncomingCalls } from '@/lib/callApi';
 
 type IncomingPayload = {
   callId?: string;
@@ -69,8 +69,9 @@ export function startCallRealtime(): () => void {
       if (received === 'ringing') {
         if (AppState.currentState === 'active') router.push(`/direct/call/incoming/${encodeURIComponent(call.id)}` as never);
         else void notifyIncomingCall(incoming);
-      } else if (received === 'busy') {
-        void notifyMissedCall(incoming);
+      } else {
+        void declineCallRemote(call.id);
+        if (received === 'busy') void notifyMissedCall(incoming);
       }
     }
   };
@@ -79,7 +80,8 @@ export function startCallRealtime(): () => void {
 
   const onIncoming = (payload: IncomingPayload) => {
     const call = incomingCall(payload);
-    if (!call) return;
+    if (!call || seenInvitations.has(call.id)) return;
+    seenInvitations.add(call.id);
     const result = useCallStore.getState().receiveIncoming(call);
     if (result === 'ringing') {
       if (AppState.currentState === 'active') {
@@ -87,8 +89,9 @@ export function startCallRealtime(): () => void {
       } else {
         void notifyIncomingCall(call);
       }
-    } else if (result === 'busy') {
-      void notifyMissedCall(call);
+    } else {
+      void declineCallRemote(call.id);
+      if (result === 'busy') void notifyMissedCall(call);
     }
   };
 
