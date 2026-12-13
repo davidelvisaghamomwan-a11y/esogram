@@ -11,6 +11,7 @@
  * and the in-app list still works.
  */
 import Constants from 'expo-constants';
+import { getAndroidFcmToken } from '@/lib/tagMessaging';
 import { Platform } from 'react-native';
 import { ApiError, apiRequest } from './api';
 import { isApiConfigured } from './config';
@@ -173,8 +174,9 @@ export async function registerForPushToken(): Promise<string | null> {
   try {
     const Notifications = await import('expo-notifications');
     if (Platform.OS === 'android') {
-      const native = await Notifications.getDevicePushTokenAsync();
-      const nativeToken = typeof native?.data === 'string' ? native.data : '';
+      const fcmToken = await getAndroidFcmToken();
+      const native = fcmToken ? null : await Notifications.getDevicePushTokenAsync();
+      const nativeToken = fcmToken || (typeof native?.data === 'string' ? native.data : '');
       if (nativeToken) {
         await savePushToken(nativeToken).catch(() => {});
         return nativeToken;

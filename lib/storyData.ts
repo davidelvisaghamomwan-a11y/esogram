@@ -10,6 +10,7 @@
  * link, music, countdown, gif.
  */
 import { STORY_DURATION } from '@/lib/storyTheme';
+import type { StoryMentionStyle } from '@/types/StoryMention';
 
 export type StoryKind = 'photo' | 'video' | 'boomerang' | 'text';
 
@@ -64,7 +65,7 @@ export type StorySticker =
     })
   | (StickerBase & { type: 'question'; question: string })
   | (StickerBase & { type: 'slider'; emoji: string; value: number })
-  | (StickerBase & { type: 'mention'; username: string })
+  | (StickerBase & { type: 'mention'; username: string; userId?: string; userPhotoUrl?: string; scale?: number; style?: StoryMentionStyle })
   | (StickerBase & { type: 'location'; locationId: string; name: string })
   | (StickerBase & { type: 'hashtag'; tag: string })
   | (StickerBase & { type: 'link'; url: string; label: string })
@@ -102,6 +103,9 @@ export type Story = {
   durationMs: number;
   createdAt: string;
   audience: 'everyone' | 'close_friends';
+  allowReshare?: boolean;
+  canReshare?: boolean;
+  originalUsername?: string;
   caption?: string;
   stickers: StorySticker[];
   likes: number;

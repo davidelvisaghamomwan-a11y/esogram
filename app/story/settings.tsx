@@ -14,11 +14,13 @@
  * the close-story viewer star.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Avatar } from '@/components/Avatar';
 import { STORY } from '@/lib/storyTheme';
+import { isApiConfigured } from '@/lib/config';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useSettingsStore } from '@/store/settingsStore';
@@ -39,6 +41,14 @@ export default function StorySettingsScreen() {
   const setAudienceMember = useSettingsStore((state) => state.setStoryAudienceMember);
   const { notice, show } = useNotice();
   const [openList, setOpenList] = useState<'hide' | 'close' | null>(null);
+  const [sharingReady, setSharingReady] = useState(!isApiConfigured);
+  useEffect(() => {
+    let active = true;
+    if (isApiConfigured) void loadRemoteSettings().then((remote) => {
+      if (active && typeof remote?.storyAllowSharing === 'boolean') updateSettings({ allowSharing: remote.storyAllowSharing });
+    }).finally(() => { if (active) setSharingReady(true); });
+    return () => { active = false; };
+  }, [updateSettings]);
 
   const people = following.length
     ? following
@@ -81,7 +91,14 @@ export default function StorySettingsScreen() {
             title="Allow sharing"
             hint="Let people share your story in a message"
             value={settings.allowSharing}
-            onChange={(value) => updateSettings({ allowSharing: value })}
+            disabled={!sharingReady}
+            onChange={(value) => {
+              if (!isApiConfigured) { updateSettings({ allowSharing: value }); return; }
+              setSharingReady(false);
+              void saveSetting('storyAllowSharing', value).then((result) => {
+                if (result.ok) updateSettings({ allowSharing: value }); else show('Could not save sharing settings. Try again.');
+              }).finally(() => setSharingReady(true));
+            }}
           />
           <ToggleRow
             title="Save viewers data"
@@ -216,11 +233,13 @@ function ToggleRow({
   hint,
   value,
   onChange,
+  disabled,
 }: {
   title: string;
   hint: string;
   value: boolean;
   onChange: (value: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <View style={styles.row}>
@@ -230,6 +249,7 @@ function ToggleRow({
       </View>
       <Switch
         value={value}
+        disabled={disabled}
         onValueChange={onChange}
         trackColor={{ false: '#3A3A3A', true: STORY.blue }}
         thumbColor="#FFFFFF"

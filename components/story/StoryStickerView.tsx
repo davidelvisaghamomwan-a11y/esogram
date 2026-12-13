@@ -28,6 +28,7 @@ import {
   View,
 } from 'react-native';
 import { STORY } from '@/lib/storyTheme';
+import { MentionPill } from '@/components/MentionSticker';
 import type { StorySticker } from '@/lib/storyData';
 import { useStoryStore } from '@/store/storyStore';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -257,15 +258,8 @@ export function StoryStickerView({ storyId, sticker }: Props) {
 
   if (sticker.type === 'mention') {
     return (
-      <View style={[styles.anchor, base]}>
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel={`Open @${sticker.username}`}
-          onPress={() => go(`/profile/${sticker.username}`)}
-          style={styles.pill}
-        >
-          <Text style={styles.mention}>@{sticker.username}</Text>
-        </Pressable>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
+        <MentionPill mention={sticker} onPress={() => go(`/profile/${sticker.username}`)} />
       </View>
     );
   }

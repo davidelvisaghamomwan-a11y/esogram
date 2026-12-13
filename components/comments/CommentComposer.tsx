@@ -10,18 +10,18 @@
  * comment stays plain text that the server can store.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
 import { Sheet } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { MentionSuggestions } from '@/components/MentionSuggestions';
+import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
 import {
   COMMENT_EMOJIS,
   COMMENT_STICKERS,
   GIF_LIBRARY,
-  activeMention,
-  insertMention,
 } from '@/lib/mockComments';
 
 type PickerKind = 'gif' | 'emoji' | 'sticker';
@@ -55,14 +55,7 @@ export function CommentComposer({
   const users = useProfileStore((state) => state.users);
   const [picker, setPicker] = useState<PickerKind | null>(null);
 
-  const query = activeMention(draft);
-  const mentions = useMemo(() => {
-    if (query === null) return [];
-    const needle = query.toLowerCase();
-    return Object.keys(users)
-      .filter((username) => username !== me && username.toLowerCase().includes(needle))
-      .slice(0, 5);
-  }, [me, query, users]);
+  const textInput = useCaptionTokens(draft, onChange);
 
   const insert = (value: string) => onChange(`${draft}${value}`);
 
@@ -92,23 +85,7 @@ export function CommentComposer({
         </View>
       ) : null}
 
-      {mentions.length > 0 ? (
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          style={[styles.mentionList, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-          {mentions.map((username) => (
-            <Pressable
-              key={username}
-              onPress={() => onChange(insertMention(draft, username))}
-              style={styles.mentionRow}
-              accessibilityRole="button"
-              accessibilityLabel={`Mention ${username}`}>
-              <EsogramAvatar imageUrl={users[username]?.avatar} username={username} size={26} />
-              <Text style={[styles.mentionName, { color: theme.text }]}>@{username}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-      ) : null}
+      <MentionSuggestions mentionQuery={textInput.token?.query ?? ''} visible={textInput.token?.symbol === '@'} onSelectUser={textInput.insert} />
 
       {/* The emoji row: one tap adds the emoji to the draft. */}
       <View style={styles.quickRow}>
@@ -132,8 +109,10 @@ export function CommentComposer({
           style={{ marginBottom: 4 }}
         />
         <TextInput
+          ref={textInput.inputRef}
           value={draft}
-          onChangeText={onChange}
+          onChangeText={textInput.onChangeText}
+          onSelectionChange={textInput.onSelectionChange}
           placeholder={
             replyTo
               ? `Reply to ${replyTo}…`

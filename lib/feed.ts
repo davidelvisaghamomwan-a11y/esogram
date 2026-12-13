@@ -77,6 +77,7 @@ export type FeedAuthor = FeedUser & { isVerified?: boolean };
 
 export type FeedPost = {
   id: string;
+  source?: 'followingUser' | 'followedHashtag';
   author: FeedAuthor;
   /** Every photo and video in order. One item is a single post, more is a carousel. */
   media: PostMediaItem[];
@@ -150,6 +151,7 @@ export type FeedPage = {
 /* -------------------------------------------------------------------------- */
 
 export type PostRow = {
+  source?: 'followingUser' | 'followedHashtag';
   audio?: { id: string; name: string; artist: string; artwork_url?: string | null } | null;
   /** The extra slides of a carousel post, in order. Empty for one photo. */
   carousel?: Array<{
@@ -279,6 +281,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
   const height = row.media?.optimized_height ?? undefined;
   return {
     id: row.id,
+    source: row.source,
     author: {
       id: row.user_id,
       username: row.username,

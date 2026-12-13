@@ -19,11 +19,13 @@
  * those four pages, so a tab never has two behaviours.
  */
 import { useLocalSearchParams } from 'expo-router';
+import { ExploreScreen } from '@/screens/ExploreScreen';
 import { DiscoverSearchScreen } from '@/components/discover/DiscoverSearchScreen';
 import { isDiscoverTab } from '@/components/discover/SearchTabs';
 
 export default function ExploreSearchRoute() {
   const params = useLocalSearchParams<{ tab?: string; q?: string }>();
+  if (!params.tab && !params.q) return <ExploreScreen />;
   return (
     <DiscoverSearchScreen
       initialQuery={typeof params.q === 'string' ? params.q : ''}

@@ -119,8 +119,16 @@ CREATE TABLE IF NOT EXISTS stories (
   media_key TEXT NOT NULL,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
+  shared_story_id TEXT,
+  allow_reshare INTEGER NOT NULL DEFAULT 0,
   moderation_status TEXT NOT NULL DEFAULT 'approved',
   save_to_archive INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS story_mentions (
+  story_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  PRIMARY KEY (story_id, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS verification_codes (
@@ -195,6 +203,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   actor_id TEXT NOT NULL,
   type TEXT NOT NULL,
   post_id TEXT,
+  story_id TEXT,
   created_at TEXT NOT NULL,
   read_at TEXT
 );
@@ -216,6 +225,7 @@ CREATE TABLE IF NOT EXISTS messages (
   sender_id TEXT NOT NULL,
   body TEXT,
   media_key TEXT,
+  story_id TEXT,
   created_at TEXT NOT NULL
 );
 

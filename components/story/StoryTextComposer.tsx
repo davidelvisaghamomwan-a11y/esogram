@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { storyTextStyle } from '@/components/story/StoryText';
+import { MentionSuggestions } from '@/components/MentionSuggestions';
+import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
 import type { StoryTextLayer } from '@/lib/storyData';
 import { STORY } from '@/lib/storyTheme';
 
@@ -24,6 +26,7 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
   showLocation: boolean;
   visibleHeight?: number;
 }) {
+  const textInput = useCaptionTokens(draft.text, (text) => onChange({ text }));
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [trackHeight, setTrackHeight] = useState(1);
   const slider = useRef({ trackHeight, onChange });
@@ -87,11 +90,13 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
           </View>
         </GestureDetector>
         <Animated.View style={[styles.inputWrap, { opacity }]}>
-          <TextInput value={draft.text} onChangeText={(text) => onChange({ text })} autoFocus multiline
+          <TextInput ref={textInput.inputRef} value={draft.text} onChangeText={textInput.onChangeText} onSelectionChange={textInput.onSelectionChange} autoFocus multiline
             accessibilityLabel="Story text" placeholder="Type your text" placeholderTextColor={STORY.text}
             style={[styles.input, storyTextStyle(draft)]} />
         </Animated.View>
       </View>
+
+      <MentionSuggestions mentionQuery={textInput.token?.query ?? ''} visible={textInput.token?.symbol === '@'} onSelectUser={textInput.insert} />
 
       <ScrollView horizontal keyboardShouldPersistTaps="always" showsHorizontalScrollIndicator={false} style={styles.fontStrip}
         contentContainerStyle={styles.fontItems}>

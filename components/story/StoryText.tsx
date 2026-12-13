@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { Animated, Platform, type TextStyle } from 'react-native';
 import type { StoryTextLayer } from '@/lib/storyData';
+import { hashtagRoute, mentionRoute, parseCaption } from '@/lib/postText';
+import { useTheme } from '@/lib/theme';
+import { go } from '@/utils/navigation';
 
 export function storyTextStyle(layer: Pick<StoryTextLayer, 'color' | 'size' | 'font' | 'background' | 'alignment'>): TextStyle {
   return {
@@ -20,7 +23,8 @@ export function storyTextStyle(layer: Pick<StoryTextLayer, 'color' | 'size' | 'f
 }
 
 /** Shared by the editor and viewer so saved text looks the same in both. */
-export function StoryText({ layer, paused = false }: { layer: StoryTextLayer; paused?: boolean }) {
+export function StoryText({ layer, paused = false, interactive = false }: { layer: StoryTextLayer; paused?: boolean; interactive?: boolean }) {
+  const theme = useTheme();
   const opacity = useRef(new Animated.Value(1)).current;
   useEffect(() => {
     if (!layer.animated || paused) {
@@ -34,5 +38,5 @@ export function StoryText({ layer, paused = false }: { layer: StoryTextLayer; pa
     loop.start();
     return () => { loop.stop(); opacity.setValue(1); };
   }, [layer.animated, opacity, paused]);
-  return <Animated.Text style={[storyTextStyle(layer), { opacity }]}>{layer.text}</Animated.Text>;
+  return <Animated.Text style={[storyTextStyle(layer), { opacity }]}>{interactive ? parseCaption(layer.text).map((part) => part.type === 'text' ? part.value : <Animated.Text key={part.key} style={{ color: theme.accent }} onPress={() => go(part.type === 'mention' ? mentionRoute(part.value) : hashtagRoute(part.value))}>{part.type === 'mention' ? '@' : '#'}{part.value}</Animated.Text>) : layer.text}</Animated.Text>;
 }

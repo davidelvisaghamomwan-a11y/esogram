@@ -1,0 +1,1 @@
+export type Post = { id: string; posterId: string; caption: string; hashtags: string[]; mentionedUserIds: string[]; mentionedUsernames: string[]; source?: 'followingUser' | 'followedHashtag'; createdAt: string };

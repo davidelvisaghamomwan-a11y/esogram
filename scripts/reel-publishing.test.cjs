@@ -27,7 +27,7 @@ const mocks = {
   },
 };
 const { publishVideoReel } = transpile('lib/media/publishReel.ts', mocks);
-const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1280 }, cover: 'chosen-cover', caption: 'Hello #world', music: { id: 'track', title: 'Song', artist: 'Artist' }, signal: new AbortController().signal, onProgress: () => {}, onPublish: () => calls.push(['publishing']) };
+const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1280 }, cover: 'chosen-cover', caption: 'Hello #world', taggedUsers: [{ username: 'target', x: 0.5, y: 0.5 }], music: { id: 'track', title: 'Song', artist: 'Artist' }, signal: new AbortController().signal, onProgress: () => {}, onPublish: () => calls.push(['publishing']) };
 (async () => {
   const response = await publishVideoReel(base);
   assert.equal(response.row.id, 'server-id');
@@ -37,6 +37,7 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
   assert.equal(payload.imageKey, 'post/user/video.mp4');
   assert.equal(payload.posterKey, 'post/user/reel-cover.jpg');
   assert.deepEqual(payload.tags, ['world']);
+  assert.deepEqual(payload.taggedUsers, base.taggedUsers);
   assert.equal(payload.audio.id, 'track');
   calls = []; failUpload = true;
   await assert.rejects(() => publishVideoReel(base), /network error/);

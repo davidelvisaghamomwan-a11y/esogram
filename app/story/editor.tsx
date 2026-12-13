@@ -18,8 +18,8 @@ import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { StoryMusicPicker, StorySoundtrack } from '@/components/story/StoryMusic';
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import {
   BackHandler,
   Dimensions,
@@ -41,6 +41,7 @@ import { StoryMedia } from '@/components/story/StoryMedia';
 import { StoryText } from '@/components/story/StoryText';
 import { StoryTextComposer, type TextDraft } from '@/components/story/StoryTextComposer';
 import { StoryTagPicker } from '@/components/story/StoryTagPicker';
+import { MentionSticker } from '@/components/MentionSticker';
 import { StoryEffectCarousel } from '@/components/story/StoryEffectCarousel';
 import { GifSticker } from '@/components/giphy/GifSticker';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
@@ -66,13 +67,14 @@ import {
 import { useProfileStore } from '@/store/profileStore';
 import { useLocationStore } from '@/store/locationStore';
 import { useStoryStore } from '@/store/storyStore';
+import { useStoryMentionDraft } from '@/store/storyMentionDraft';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { go, goBack, goReplace } from '@/utils/navigation';
 
 const BRUSHES = ['#FFFFFF', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954'];
 // The sticker sheet the screenshot shows: place, person, tag, poll, music.
-const STICKER_SHEET_TYPES = ['location', 'mention', 'hashtag', 'poll', 'music'] as const;
+const STICKER_SHEET_TYPES = ['mention', 'location', 'poll', 'hashtag', 'music'] as const;
 
 type Tool = 'text' | 'draw' | 'sticker' | 'music' | 'filter' | 'effect' | null;
 type ConfigType = (typeof STICKER_TYPES)[number] | null;
@@ -207,6 +209,10 @@ export default function StoryEditorScreen() {
         ]
       : []
   );
+  useFocusEffect(useCallback(() => {
+    const mentions = useStoryMentionDraft.getState().take();
+    if (mentions) setStickers((items) => [...items.filter((item) => item.type !== 'mention'), ...mentions]);
+  }, []));
   const [drawings, setDrawings] = useState<StoryDrawing[]>([]);
   const [currentStroke, setCurrentStroke] = useState<{ x: number; y: number }[]>([]);
   const [brush, setBrush] = useState(BRUSHES[0]);
@@ -328,6 +334,13 @@ export default function StoryEditorScreen() {
     setEditingTextId(null);
   };
 
+  const openMentionPicker = () => {
+    useStoryMentionDraft.getState().begin({ uri, isVideo, mentions: stickers.filter((item): item is Extract<StorySticker, { type: 'mention' }> => item.type === 'mention') });
+    setTool(null);
+    setConfigType(null);
+    go('/story/tag-people');
+  };
+
   const openSticker = (type: ConfigType) => {
     // A GIF is not an emoji tile: the picker brings a real GIPHY loop.
     if (type === 'gif') {
@@ -335,6 +348,7 @@ export default function StoryEditorScreen() {
       return;
     }
     if (type === 'music') { setTool('music'); return; }
+    if (type === 'mention') { openMentionPicker(); return; }
     setConfigType(type);
     if (type) setConfig(DEFAULTS[type]);
   };
@@ -686,7 +700,10 @@ export default function StoryEditorScreen() {
 
       {/* Sticker previews: drag to place. They become live in the viewer. */}
       {stickers.map((sticker) =>
-        sticker.type === 'gif' && sticker.url ? (
+        sticker.type === 'mention' ? (
+          <MentionSticker key={sticker.id} mention={sticker} width={width} height={height}
+            onChange={(patch) => setStickers((list) => list.map((item) => item.id === sticker.id && item.type === 'mention' ? { ...item, ...patch } : item))} />
+        ) : sticker.type === 'gif' && sticker.url ? (
           <GifSticker
             key={sticker.id}
             gif={{
@@ -886,7 +903,7 @@ export default function StoryEditorScreen() {
 
       {tool === 'text' ? <StoryTextComposer draft={textDraft} onChange={(patch) => setTextDraft((current) => ({ ...current, ...patch }))}
         onDone={addText} onCancel={() => { Keyboard.dismiss(); setTool(null); setEditingTextId(null); }}
-        onTag={(type) => { addText(); setTagPicker(type); }} showLocation={showLocationSticker}
+        onTag={(type) => { addText(); if (type === 'mention') openMentionPicker(); else setTagPicker(type); }} showLocation={showLocationSticker}
         visibleHeight={Platform.OS === 'android' ? Math.min(height, Math.max(1, window.height - insets.top)) : undefined} /> : null}
       </View>
       {music ? <StorySoundtrack trackId={music.id} playing={tool === null && !busy && !moreOpen && !sendOpen} /> : null}

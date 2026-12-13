@@ -10,7 +10,9 @@
  *
  * A video keeps the same width as a photo; the player owns its own controls.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { fetchPostTags } from '@/lib/tagApi';
+import type { Tag } from '@/lib/mockTags';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { toImageSource, type FeedPost } from '@/lib/feed';
@@ -46,7 +48,18 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
   const me = useProfileStore((state) => state.me);
   const showTags = useFeedPhotoStore((state) => state.showTags === post.id);
   const toggleTags = useFeedPhotoStore((state) => state.toggleTags);
-  const savedTags = useTagStore((state) => state.tags[post.id]) ?? [];
+  const [savedTags, setSavedTags] = useState<Tag[]>([]);
+  useEffect(() => {
+    let alive = true;
+    setSavedTags([]);
+    if (active) void fetchPostTags(post.id).then((result) => {
+      if (!alive || !result.ok) return;
+      const tags = Array.isArray(result.data) ? result.data : [];
+      setSavedTags(tags);
+      useTagStore.getState().setTags(post.id, tags);
+    });
+    return () => { alive = false; };
+  }, [post.id, active, me]);
   const [page, setPage] = useState(0);
   const [altOpen, setAltOpen] = useState(false);
   const lastTap = useRef(0);
@@ -55,7 +68,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
   const isCarousel = post.media.length > 1;
   const ratio = mediaAspectRatio(single.width, single.height);
   const height = Math.round(mediaWidth / ratio);
-  const hasTags = savedTags.length > 0 || Boolean(post.taggedUsers?.length);
+  const hasTags = savedTags.length > 0;
   const altText = (isCarousel ? post.media[page] : single)?.altText;
 
   /** One tap shows tags; a second tap within 300ms likes the post. */
@@ -147,7 +160,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
 
       {/* Tag chips sit on the photo, not in a list under it. */}
       {hasTags ? (
-        <PhotoTags tags={savedTags} usernames={post.taggedUsers ?? []} visible={showTags} />
+        <PhotoTags tags={savedTags} usernames={[]} visible={showTags} />
       ) : null}
 
       {isCarousel ? (

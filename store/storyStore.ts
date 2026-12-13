@@ -162,6 +162,8 @@ export function storyFromRow(row: StoryFeedRow): Story {
     id: row.id,
     remoteId: row.id,
     visibilityVerified: row.visibility_verified === true,
+    canReshare: row.can_reshare === true,
+    originalUsername: row.original_username ?? undefined,
     username: row.username,
     isVerified: Boolean(row.is_verified),
     kind,
@@ -220,6 +222,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     media_type: storyMediaType(story.kind),
     media_key: mediaKey,
     save_to_archive: Boolean(story.archived),
+    allow_reshare: Boolean(story.allowReshare),
     duration: Math.max(1, Math.round((story.durationMs ?? 5000) / 1000)),
     filter_id: story.filter ?? null,
     filter_intensity: story.filterIntensity ?? 1,
@@ -415,6 +418,7 @@ export const useStoryStore = create<StoryState>((set, get) => ({
             : STORY_DURATION.photo),
       createdAt: new Date().toISOString(),
       audience: input.audience ?? 'everyone',
+      allowReshare: get().settings.allowSharing,
       caption: input.caption,
       stickers: input.stickers ?? [],
       likes: 0,
@@ -433,7 +437,9 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     if (isApiConfigured && !(await isStoryPrivacyEnforced())) {
       return { status: 'failed', message: 'Story privacy is not available on the server yet. Try again later.' };
     }
-    const created = isApiConfigured ? await publishStory(story) : null;
+    let created: Awaited<ReturnType<typeof publishStory>> = null;
+    try { created = isApiConfigured ? await publishStory(story) : null; }
+    catch (error) { return { status: 'failed', message: error instanceof Error ? error.message : 'Could not share your story. Try again.' }; }
     if (isApiConfigured && !created) return { status: 'failed', message: 'Could not share your story. Check your connection and try again.' };
     if (created?.moderation) {
       return created.moderation.status === 'review'

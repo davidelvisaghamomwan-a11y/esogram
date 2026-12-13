@@ -16,7 +16,7 @@
 import { usePreventRemove } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -37,6 +37,12 @@ import { useCreateStore, type CreateAudience } from '@/store/createStore';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useTagStore } from '@/store/tagStore';
 import { createPost, updatePostCaption } from '@/lib/api';
+import { MentionSuggestions } from '@/components/MentionSuggestions';
+import { HashtagSuggestions } from '@/components/HashtagSuggestions';
+import { MentionText } from '@/components/MentionText';
+import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { useCaptionTokens } from '@/lib/hooks/useCaptionTokens';
+import { parseHashtags } from '@/utils/parseHashtags';
 import { attachPostLocation } from '@/lib/locationApi';
 import { toImageSource } from '@/lib/feed';
 import { isUploadApiConfigured, uploadMedia, validateMedia } from '@/lib/uploads';
@@ -125,46 +131,22 @@ export default function CreateCaptionScreen() {
   // The Smart Media Engine runs at its default quality; there is no picker.
   const [publishError, setPublishError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const inputRef = useRef<TextInput>(null);
+  const captionInput = useCaptionTokens(caption, setCaption, (next) => {
+    const count = parseHashtags(next).hashtags.length;
+    if (count > 30 && count > parseHashtags(caption).hashtags.length) { show('You can add up to 30 hashtags'); return false; }
+    return true;
+  });
 
   const flow = typeof params.kind === 'string' ? params.kind : kind;
   const isReel = kind === 'reel' || flow === 'reel';
   const isStory = kind === 'story' || flow === 'story';
   const newPost = !editing && !isReel && !isStory;
-  const reviewWidth = (mediaWidth - 2 * gutter) * (media.length === 1 ? 0.52 : 0.36);
+  const reviewWidth = (mediaWidth - 2 * gutter) * (media.length === 1 ? 1 : 0.36);
   usePreventRemove(!editing && !isStory && publishing, () => {});
 
   useEffect(() => {
     if (!publishing && publishedReelId) goReplace(`/reel/${encodeURIComponent(publishedReelId)}`);
   }, [publishedReelId, publishing]);
-
-  // "@alex" or "#travel" at the end of the caption drives the suggestion list.
-  const token = useMemo(() => {
-    const match = /(^|\s)([@#])([\w.]*)$/.exec(caption);
-    if (!match) return null;
-    return { symbol: match[2], query: match[3].toLowerCase(), start: caption.length - match[3].length - 1 };
-  }, [caption]);
-
-  const mentionMatches = useMemo(() => {
-    if (!token || token.symbol !== '@') return [];
-    return Object.values(users)
-      .filter((user) => user.username.includes(token.query))
-      .slice(0, 5);
-  }, [token, users]);
-
-  const hashtagMatches = useMemo(() => {
-    if (!token || token.symbol !== '#') return [];
-    const pool = ['travel', 'food', 'gym', 'lagos', 'vibes', 'photography', 'reels', 'story'];
-    const needle = token.query || '';
-    return pool.filter((tag) => tag.includes(needle)).slice(0, 5);
-  }, [token]);
-
-  const insert = (value: string) => {
-    if (!token) return;
-    const before = caption.slice(0, token.start);
-    setCaption(`${before}${token.symbol}${value} `);
-    inputRef.current?.focus();
-  };
 
   // Edit mode opens with the words the post has now.
   useEffect(() => {
@@ -177,6 +159,7 @@ export default function CreateCaptionScreen() {
   /** PATCH /api/posts/:id with the new caption, then open the post. */
   const saveEdit = async () => {
     if (!editPostId || saving) return;
+    if (parseHashtags(caption).hashtags.length > 30) { show('You can add up to 30 hashtags'); return; }
     setSaving(true);
     const text = caption.trim();
     try {
@@ -194,6 +177,7 @@ export default function CreateCaptionScreen() {
 
   const publish = async () => {
     if (publishInFlight.current || published) return;
+    if (parseHashtags(caption).hashtags.length > 30) { show('You can add up to 30 hashtags'); return; }
     if (!guardRestrictedAction('post')) return;
     if (!media.length) {
       show('Add a photo first.');
@@ -212,6 +196,7 @@ export default function CreateCaptionScreen() {
           setCanCancel(true);
           const result = await publishVideoReel({
             media: media[0], cover: reelCover, caption, music, audioId, audioName,
+            taggedUsers: tags.map(({ username, x, y }) => ({ username, x, y })),
             signal: abort.signal,
             onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
             onPublish: () => setCanCancel(false),
@@ -362,6 +347,7 @@ export default function CreateCaptionScreen() {
           })),
           caption: caption.trim(),
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
+          taggedUsers: tags.map(({ username, x, y }) => ({ username, x, y })),
           // The Add Music screen stores the selected track in createStore.
           // Use that selection for photo posts and reels instead of relying only
           // on optional deep-link parameters (which are absent in the normal flow).
@@ -406,7 +392,7 @@ export default function CreateCaptionScreen() {
         });
       if (!id) throw new Error('Could not save the post.');
       // Keep x/y points for the feed chips and the Tagged tab.
-      useTagStore.getState().savePostTags(id, tags);
+      if (!createdRow) useTagStore.getState().savePostTags(id, tags);
       if (location) void attachPostLocation(id, location.id).catch(() => {});
       useMediaPickerStore.getState().clear();
       clearCreate();
@@ -464,7 +450,7 @@ export default function CreateCaptionScreen() {
           editing ? 'Edit post' : isReel ? 'New Reel' : isStory ? 'New Story' : 'New Post'
         }
         onBack={() => !publishing && (editing ? goBack(`/post/${editPostId}`) : goBack('/create/edit'))}
-        right={newPost ? null : (
+        right={(
           <Pressable
             onPress={() => void (editing ? saveEdit() : publish())}
             disabled={editing ? saving : publishing}
@@ -497,12 +483,13 @@ export default function CreateCaptionScreen() {
           />
         ) : null}
 
+        {newPost ? <View style={styles.previewAuthor}><EsogramAvatar imageUrl={users[me]?.avatar} username={me} size={40} /><View><Text style={[styles.previewName, { color: theme.text }]}>{me || 'you'}</Text><Text style={{ color: theme.textMuted }}>Posting to your feed</Text></View></View> : null}
         {newPost && media.length ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.reviewStrip} accessibilityLabel="Media in post order">
             {media.map((asset, index) => (
-              <View key={asset.uri + index} style={[styles.reviewTile, { width: reviewWidth, backgroundColor: theme.mediaBackground }]}>
-                <CreateMediaView asset={asset} frame={{ width: reviewWidth, height: reviewWidth * 1.25 }} />
+              <View key={asset.uri + index} style={[styles.reviewTile, { width: reviewWidth, aspectRatio: media.length === 1 ? 16 / 9 : 4 / 5, backgroundColor: theme.mediaBackground }]}>
+                <CreateMediaView asset={asset} frame={{ width: reviewWidth, height: reviewWidth * (media.length === 1 ? 9 / 16 : 1.25) }} />
                 {media.length > 1 ? (
                   <Text accessibilityLabel={`Item ${index + 1} of ${media.length}`}
                     style={[styles.reviewNumber, { color: theme.overlayText, backgroundColor: theme.overlaySurface }]}>
@@ -520,9 +507,10 @@ export default function CreateCaptionScreen() {
             <View style={[styles.thumb, { backgroundColor: theme.skeleton }]} />
           )}
           <TextInput
-            ref={inputRef}
+            ref={captionInput.inputRef}
             value={caption}
-            onChangeText={setCaption}
+            onChangeText={captionInput.onChangeText}
+            onSelectionChange={captionInput.onSelectionChange}
             placeholder="Write a caption…"
             editable={!publishing}
             placeholderTextColor={theme.textMuted}
@@ -536,26 +524,9 @@ export default function CreateCaptionScreen() {
           <Text accessibilityRole="alert" style={[styles.qualityNote, { color: theme.danger }]}>{publishError}</Text>
         ) : null}
 
-        {mentionMatches.length ? (
-          <View style={[styles.suggest, { borderColor: theme.border }]}>
-            {mentionMatches.map((user) => (
-              <ListRow
-                key={user.username}
-                title={user.username}
-                subtitle={user.displayName}
-                onPress={() => insert(user.username)}
-              />
-            ))}
-          </View>
-        ) : null}
-
-        {hashtagMatches.length ? (
-          <View style={[styles.suggest, { borderColor: theme.border }]}>
-            {hashtagMatches.map((tag) => (
-              <ListRow key={tag} title={`#${tag}`} onPress={() => insert(tag)} />
-            ))}
-          </View>
-        ) : null}
+        <MentionSuggestions mentionQuery={captionInput.token?.query ?? ''} visible={captionInput.token?.symbol === '@'} onSelectUser={captionInput.insert} />
+        <HashtagSuggestions query={captionInput.token?.query ?? ''} visible={captionInput.token?.symbol === '#'} onSelect={captionInput.insert} />
+        {caption ? <View style={styles.captionPreview}><Text style={[styles.previewName, { color: theme.text }]}>Preview in Feed</Text><MentionText text={caption} /></View> : null}
 
         {/* Sub-links belong to a new post, not to a caption edit. */}
         {editing ? null : (
@@ -720,6 +691,9 @@ export default function CreateCaptionScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   reviewStrip: { gap: 8 },
+  previewAuthor: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  previewName: { fontFamily: 'Poppins-Bold', fontSize: 18 },
+  captionPreview: { gap: 8, marginTop: 16 },
   reviewTile: { aspectRatio: 4 / 5, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   reviewNumber: { position: 'absolute', right: 8, top: 8, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4, fontSize: 11, fontWeight: '700' },
   shareFooter: { paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },

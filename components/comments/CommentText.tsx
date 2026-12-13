@@ -58,7 +58,7 @@ export function CommentText({
           return (
             <Text
               key={`${part.kind}-${index}`}
-              style={[styles.link, { color: theme.accent }]}
+              style={[styles.link, { color: theme.accent, fontFamily: 'Poppins-Bold' }]}
               onPress={() => go(target)}
               suppressHighlighting
               accessibilityRole="link"

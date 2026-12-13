@@ -251,19 +251,6 @@ export function ProfileScreen() {
         new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
     );
   }, [account, reels, storeReels, pendingDeleteIds]);
-  const taggedPosts = useMemo(
-    () =>
-      account
-        ? posts.filter(
-            (post) =>
-              post.tagged.includes(account.username) &&
-              (post.audience !== 'close_friends' ||
-                canSeeCloseFriendsContent(post.username, me))
-          )
-        : [],
-    [account, me, posts]
-  );
-
   // Posts tab: first page from the Worker. When the call fails the device
   // posts stay on screen, so an offline launch still shows something.
   const accountName = account?.username;
@@ -325,6 +312,11 @@ export function ProfileScreen() {
     return () => { alive = false; };
   }, [accountName, loadReels, me, tab]);
 
+  const [taggedFocus, setTaggedFocus] = useState(0);
+  useFocusEffect(useCallback(() => {
+    setTaggedFocus((value) => value + 1);
+  }, []));
+
   // Tagged tab: other people's posts that tag this account.
   useEffect(() => {
     let alive = true;
@@ -334,6 +326,9 @@ export function ProfileScreen() {
       };
     }
     setTaggedLoading(true);
+    setTaggedLoaded(false);
+    setTaggedTiles([]);
+    setTaggedFeed([]);
     fetchTaggedPosts(accountName)
       .then((result) => {
         if (!alive || !result.ok) return;
@@ -363,7 +358,7 @@ export function ProfileScreen() {
           if (!alive) return;
           const byPost = new Map(answers.map((entry) => [entry.postId, entry.tags]));
           for (const [postId, tags] of byPost) {
-            if (tags.length) useTagStore.getState().setTags(postId, tags);
+            useTagStore.getState().setTags(postId, tags);
           }
           setTaggedFeed((current) =>
             current.map((post) => {
@@ -375,9 +370,7 @@ export function ProfileScreen() {
           );
         });
       })
-      .catch(() => {
-        // Offline: the device posts that carry this tag still show below.
-      })
+      .catch(() => {})
       .finally(() => {
         if (alive) {
           setTaggedLoaded(true);
@@ -387,7 +380,7 @@ export function ProfileScreen() {
     return () => {
       alive = false;
     };
-  }, [accountName, tab]);
+  }, [taggedFocus, accountName, me, tab]);
 
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);
@@ -606,14 +599,7 @@ export function ProfileScreen() {
     return [...fromServer, ...fromDevice];
   })();
 
-  // A tagged grid comes from the Worker; the device rows stand in when the
-  // call fails, so the tab is never blank just because the phone is offline.
-  const deviceTaggedTiles: GridItem[] = taggedPosts.map((post) => ({
-    key: `post-${post.id}`,
-    id: post.id,
-    type: 'post' as const,
-    image: post.image,
-  }));
+  // The server is the source of truth for tag approval and privacy.
   const gridItems: GridItem[] =
     tab === 'reels'
       ? myReels.map((reel) => ({
@@ -628,7 +614,7 @@ export function ProfileScreen() {
           ? taggedTiles.filter((tile) => !hiddenTagged.includes(tile.id))
           : taggedLoaded
             ? []
-            : deviceTaggedTiles.filter((tile) => !hiddenTagged.includes(tile.id))
+            : []
         : postTiles;
 
   const gridEmptyText =

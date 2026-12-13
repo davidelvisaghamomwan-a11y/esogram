@@ -367,6 +367,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         tags={post.tags}
         moreLabel={labels.more}
         onOpenProfile={openProfile}
+        onReport={openReport}
       />
 
       {/* Who is in the photo: every name opens that profile. */}

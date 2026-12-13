@@ -115,7 +115,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
-  `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS stories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, media_key TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, shared_story_id TEXT, allow_reshare INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS story_mentions (story_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (story_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS story_views (story_id TEXT NOT NULL, viewer_id TEXT NOT NULL, seen_at TEXT NOT NULL, PRIMARY KEY (story_id, viewer_id))`,
   `CREATE TABLE IF NOT EXISTS story_reactions (id TEXT PRIMARY KEY, story_id TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_story_reactions_one ON story_reactions (story_id, user_id, emoji)`,
@@ -280,6 +281,10 @@ async function ensureSchema(env) {
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN location_id TEXT').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'").run().catch(() => {});
   await env.DB.prepare('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE messages ADD COLUMN story_id TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE notifications ADD COLUMN story_id TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE stories ADD COLUMN shared_story_id TEXT').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE stories ADD COLUMN allow_reshare INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
   // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
   // Video posts store a poster frame next to the video; older rows have none.
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN poster_key TEXT').run().catch(() => {});
@@ -757,7 +762,7 @@ async function canViewPrivateAccount(env, ownerId, viewerId) {
 
 // s and u are the story and owner aliases. Close Friends membership is the
 // owner's persisted settings list, never a list supplied by the viewer.
-const STORY_VISIBILITY = `(
+const STORY_AUDIENCE_VISIBILITY = `(
   s.user_id = ? OR (
     (COALESCE(u.is_private, 0) = 0 OR EXISTS
       (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = s.user_id))
@@ -781,10 +786,18 @@ const STORY_VISIBILITY = `(
   )
 )`;
 
+// A reshare is visible only while its original story is visible to this viewer.
+const ORIGINAL_STORY_VISIBILITY = STORY_AUDIENCE_VISIBILITY.replace(/\bs\./g, 'original.').replace(/\bu\./g, 'original_owner.');
+const STORY_VISIBILITY = `(${STORY_AUDIENCE_VISIBILITY} AND (s.shared_story_id IS NULL OR EXISTS (
+  SELECT 1 FROM stories original JOIN users original_owner ON original_owner.id=original.user_id
+  WHERE original.id=s.shared_story_id AND original.expires_at>? AND COALESCE(original.moderation_status,'approved')='approved'
+    AND original_owner.deactivated_at IS NULL AND original_owner.deletion_requested_at IS NULL AND ${ORIGINAL_STORY_VISIBILITY}
+)))`;
+
 function storyVisibilityParams(viewer) {
   const id = viewer?.id ?? '';
   const username = viewer?.username ?? '';
-  return [id, id, username, username, id, id, username];
+  return [id, id, username, username, id, id, username, now(), id, id, username, username, id, id, username];
 }
 
 async function assertCanViewStory(env, storyId, viewer) {
@@ -1113,6 +1126,10 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
           ? handle + ' liked your post'
           : type === 'comment'
             ? handle + ' commented on your post'
+            : type === 'tag' ? handle + ' tagged you in a post'
+            : type === 'story_mention' ? handle + ' mentioned you in their story'
+            : type === 'caption_mention' ? handle + ' mentioned you in a caption'
+            : type === 'comment_mention' ? handle + ' mentioned you in a comment'
             : handle + ' started following you';
     // Keys must match what utils/notificationDeepLink.ts reads: postId,
     // threadId, username. A snake_case key would arrive but open nothing.
@@ -1122,6 +1139,7 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
       postId: postId ?? '',
       ...(type === 'follow' && actor?.username ? { username: actor.username } : null),
       ...(extra.threadId ? { threadId: extra.threadId } : null),
+      ...(extra.storyId ? { storyId: extra.storyId } : null),
       ...(extra.target ? { target: extra.target } : null),
     };
     const expoTokens = tokens.filter(isExpoPushToken);
@@ -1810,6 +1828,50 @@ async function setFollow(request, env, params) {
   return json({ following });
 }
 
+function decodeMixedCursor(value) {
+  if (!value) return { following:null, hashtag:null, position:0 };
+  try {
+    const parsed = JSON.parse(atob(value));
+    if (parsed?.v === 1) return { following:parsed.following ?? null, hashtag:parsed.hashtag ?? null, position:Number(parsed.position ?? 0) % 3 };
+  } catch {}
+  const old = decodeCursor(value);
+  return { following:old, hashtag:old, position:0 };
+}
+
+async function mixedHomeRows(env, viewer, cursorValue, limit) {
+  const settings = await all(env, "SELECT key,value FROM user_settings WHERE user_id=? AND key IN ('followedHashtags','mutedHashtags')", viewer.id);
+  const prefs = Object.fromEntries(settings.map((row) => [row.key,parseStoryList(row.value)]));
+  const followed = JSON.stringify((prefs.followedHashtags ?? []).filter((tag) => typeof tag === 'string'));
+  const muted = JSON.stringify((prefs.mutedHashtags ?? []).filter((tag) => typeof tag === 'string'));
+  const cursor = decodeMixedCursor(cursorValue);
+  const common = ` AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id))
+    AND NOT EXISTS (SELECT 1 FROM user_mutes m WHERE m.muter_id=? AND m.muted_id=p.user_id AND m.mute_posts=1)
+    AND NOT EXISTS (SELECT 1 FROM json_each(?) muted WHERE instr(',' || lower(COALESCE(p.tags,'')) || ',', ',' || lower(CAST(muted.value AS TEXT)) || ',') > 0)`;
+  const query = async (type) => {
+    const at = cursor[type];
+    const after = at?.createdAt && at?.id ? ' AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))' : '';
+    const source = type === 'following'
+      ? ' AND (p.user_id=? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id=?))'
+      : ` AND p.user_id!=? AND p.user_id NOT IN (SELECT following_id FROM follows WHERE follower_id=?)
+          AND EXISTS (SELECT 1 FROM json_each(?) followed WHERE instr(',' || lower(COALESCE(p.tags,'')) || ',', ',' || lower(CAST(followed.value AS TEXT)) || ',') > 0)`;
+    const sourceParams = type === 'following' ? [viewer.id,viewer.id] : [viewer.id,viewer.id,followed];
+    return all(env, `${POST_SELECT}${common}${source}${after} ORDER BY p.created_at DESC,p.id DESC LIMIT ?`, viewer.id,viewer.id,viewer.id,viewer.id,viewer.id,viewer.id,viewer.id,muted,...sourceParams,...(after ? [at.createdAt,at.createdAt,at.id] : []),limit);
+  };
+  const [following, hashtag] = await Promise.all([query('following'),query('hashtag')]);
+  const lists = { following, hashtag }, used = { following:0, hashtag:0 }, result = [];
+  let position = cursor.position;
+  while (result.length < limit && (used.following < following.length || used.hashtag < hashtag.length)) {
+    const preferred = position === 2 ? 'hashtag' : 'following';
+    const type = used[preferred] < lists[preferred].length ? preferred : preferred === 'following' ? 'hashtag' : 'following';
+    const row = lists[type][used[type]++];
+    result.push({ ...row, feed_source:type === 'hashtag' ? 'followedHashtag' : 'followingUser' });
+    cursor[type] = { createdAt:row.created_at, id:row.id };
+    position = (position + 1) % 3;
+  }
+  const more = used.following < following.length || used.hashtag < hashtag.length || following.length === limit || hashtag.length === limit;
+  return { rows:result, next:more ? btoa(JSON.stringify({ v:1, following:cursor.following, hashtag:cursor.hashtag, position })) : null };
+}
+
 async function home(request, env) {
   const viewer = await currentUser(request, env);
   const url = new URL(request.url);
@@ -1840,7 +1902,8 @@ async function home(request, env) {
     }
   }
 
-  const rows = cursor?.createdAt && cursor?.id
+  const mixed = viewer && view === 'for_you' ? await mixedHomeRows(env, viewer, url.searchParams.get('cursor'), limit) : null;
+  const rows = mixed ? mixed.rows : cursor?.createdAt && cursor?.id
     ? await all(
         env,
         `${POST_SELECT}${filterSql} AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?)) ORDER BY p.created_at DESC, p.id DESC LIMIT ?`,
@@ -1899,7 +1962,7 @@ async function home(request, env) {
 
   const last = rows[rows.length - 1];
   return json({
-    posts: await mapPosts(request, env, visible, viewer?.id ?? null),
+    posts: (await mapPosts(request, env, visible, viewer?.id ?? null)).map((post) => ({ ...post, source:visible.find((row) => row.id === post.id)?.feed_source ?? undefined })),
     stories: stories.map((story) => ({
       id: story.id,
       user_id: story.user_id,
@@ -1914,7 +1977,7 @@ async function home(request, env) {
       audience: story.audience ?? 'EVERYONE',
       visibility_verified: true,
     })),
-    next_cursor: rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
+    next_cursor: mixed ? mixed.next : rows.length === limit && last ? encodeCursor(last.created_at, last.id) : null,
   });
 }
 
@@ -1989,6 +2052,7 @@ async function addComment(request, env, params) {
   const text = String(body.body ?? body.text ?? '').trim();
   if (!text) throw new HttpError(400, 'empty_comment', 'Write something first');
   const post = await assertCanViewPost(env, params.id, user.id);
+  const mentionTargets = await captionMentionTargets(env, user, text.slice(0, 2000), false);
   const id = crypto.randomUUID();
   await run(
     env,
@@ -2000,6 +2064,14 @@ async function addComment(request, env, params) {
     now()
   );
   await notify(request, env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
+  for (const target of mentionTargets) {
+    if (target.id === post.user_id) continue;
+    try {
+      await assertCanViewPost(env, params.id, target.id);
+      if (await one(env, 'SELECT 1 AS hit FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', target.id,post.user_id,post.user_id,target.id)) continue;
+      await notify(request, env, target.id, user.id, 'comment_mention', params.id, { target:'comments' });
+    } catch { /* Only people who can see the post receive its mention. */ }
+  }
   return json(
     {
       id,
@@ -2275,9 +2347,33 @@ async function sightengineLiveCallback(request, env) {
   return json({ received: true });
 }
 
+function postHashtags(caption, supplied = []) {
+  const matches = Array.from(String(caption).matchAll(/#[\p{L}\p{N}_]+/gu), (match) => match[0].slice(1));
+  const extra = Array.isArray(supplied) ? supplied : String(supplied || '').split(/[\s,]+/);
+  const names = [...new Set([...matches, ...extra].map((tag) => String(tag).replace(/^#/, '').toLowerCase()).filter((tag) => /^[\p{L}\p{N}_]+$/u.test(tag)))];
+  if (names.length > 30) throw new HttpError(400, 'too_many_hashtags', 'You can add up to 30 hashtags');
+  return names;
+}
+
+async function captionMentionTargets(env, author, caption, requireAuthorVisibility = true) {
+  const names = [...new Set(Array.from(caption.matchAll(/@[A-Za-z0-9._]+/g), (match) => match[0].slice(1).toLowerCase()))];
+  const targets = [];
+  for (const name of names) {
+    if (name === String(author.username).toLowerCase()) continue;
+    const existing = await one(env, 'SELECT id FROM users WHERE lower(username)=? AND deactivated_at IS NULL AND deletion_requested_at IS NULL', name);
+    if (!existing) continue;
+    const target = await storyMentionPermission(env, author.id, name);
+    if (requireAuthorVisibility && Number(author.is_private ?? 0) && !(await one(env, 'SELECT 1 AS hit FROM follows WHERE follower_id=? AND following_id=?', target.id, author.id))) continue;
+    targets.push(target);
+  }
+  return targets;
+}
+
 async function createPost(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
+  const caption = String(body.caption ?? '').slice(0, 2200);
+  const hashtags = postHashtags(caption, body.tags);
   const imageKey = String(body.image_key ?? '');
   if (!imageKey) throw new HttpError(400, 'missing_media', 'Upload media first');
   if (!imageKey.startsWith(`post/${user.id}/`) || !(await env.FILES.head(imageKey))) {
@@ -2396,8 +2492,8 @@ async function createPost(request, env) {
     mediaMetadata?.compressionFormat ?? null,
     quality,
     'ready',
-    String(body.caption ?? '').slice(0, 2200),
-    Array.isArray(body.tags) ? body.tags.join(',') : String(body.tags ?? ''),
+    caption,
+    hashtags.join(','),
     audioTrackId,
     audioTitle,
     audioArtist,
@@ -2419,8 +2515,33 @@ async function createPost(request, env) {
     slide.preview || null,
     timestamp
   ));
-  // The grid must never see a cover without its slides, even if an insert fails.
-  await env.DB.batch([cover, ...inserts]);
+  // Resolve permissions before publishing so rejected tags cannot become a partial post.
+  const requestedTags = Array.isArray(body.tagged_users) ? body.tagged_users : [];
+  if (requestedTags.length > 50) throw new HttpError(400, 'too_many_tags', 'A post can tag at most 50 people');
+  const tagRows = [];
+  const seenTags = new Set();
+  if (moderationStatus !== 'blocked') for (const requested of requestedTags) {
+    const { target, status } = await tagPermission(env, user.id, requested?.username);
+    if (seenTags.has(target.id)) continue;
+    seenTags.add(target.id);
+    const x = Number(requested?.x), y = Number(requested?.y);
+    const clamp = (n) => Number.isFinite(n) ? Math.max(0.08, Math.min(0.92, n)) : 0.5;
+    tagRows.push({ id: crypto.randomUUID(), target, status, x:clamp(x), y:clamp(y) });
+  }
+  const tagStatements = tagRows.flatMap((tag) => {
+    const insert = env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(tag.id,id,tag.target.id,user.id,tag.x,tag.y,tag.status,timestamp);
+    if (tag.target.id === user.id) return [insert];
+    return [insert, env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(),tag.target.id,user.id,'tag',id,timestamp)];
+  });
+  const mentionTargets = moderationStatus === 'blocked' ? [] : await captionMentionTargets(env, user, caption);
+  const mentionStatements = mentionTargets.map((target) => env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
+    .bind(crypto.randomUUID(),target.id,user.id,'caption_mention',id,timestamp));
+  // The grid must never see a cover without its slides or tags.
+  await env.DB.batch([cover, ...inserts, ...tagStatements, ...mentionStatements]);
+  for (const tag of tagRows) if (tag.target.id !== user.id) inBackground(request, sendPush(env, tag.target.id, user.id, 'tag', id));
+  for (const target of mentionTargets) inBackground(request, sendPush(env,target.id,user.id,'caption_mention',id));
   const moderationId = await saveAiModerationItem(env, { userId: user.id, contentType: 'post', contentId: id, mediaKey: imageKey, previewKey: posterKey || imageKey, mediaType, result: moderation });
   // A blocked post is not published. A sensitive one is published and covered.
   if (moderationStatus === 'blocked') return json({ post: null, moderation: { id: moderationId, status: moderationStatus, category: moderation.category, score: moderation.score } }, 202);
@@ -2535,9 +2656,7 @@ async function updatePost(request, env, params) {
   if (post.user_id !== user.id) throw new HttpError(403, 'forbidden', 'That post is not yours');
   const caption = String(body.caption ?? '').slice(0, 2200);
   // The hashtag list follows the words, as it does on POST /api/posts.
-  const tags = Array.isArray(body.tags)
-    ? body.tags.join(',')
-    : (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)).join(',');
+  const tags = postHashtags(caption, body.tags).join(',');
   await run(env, 'UPDATE posts SET caption = ?, tags = ? WHERE id = ?', caption, tags, post.id);
   return json(await postPayload(request, env, post.id, user.id));
 }
@@ -2558,6 +2677,72 @@ async function explore(request, env) {
     limit
   );
   return json(await mapPosts(request, env, rows, viewer?.id ?? null));
+}
+
+function cleanHashtag(value) {
+  const tag = String(value ?? '').replace(/^#/, '').toLowerCase();
+  if (!tag || tag.length > 100 || !/^[\p{L}\p{N}_]+$/u.test(tag)) throw new HttpError(400, 'invalid_hashtag', 'Choose a valid hashtag');
+  return tag;
+}
+
+async function hashtagSuggestions(request, env) {
+  const viewer = await currentUser(request, env), viewerId = viewer?.id ?? '';
+  const query = (new URL(request.url).searchParams.get('q') ?? '').replace(/^#/, '').toLowerCase();
+  if (query.length > 100 || (query && !/^[\p{L}\p{N}_]+$/u.test(query))) return json({ hashtags:[] });
+  const rows = await all(env, `WITH RECURSIVE visible(id,tags) AS (
+      SELECT p.id,lower(COALESCE(p.tags,'')) ${VISIBLE_POSTS}
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id))
+    ), split(post_id,rest,tag) AS (
+      SELECT id,tags || ',', '' FROM visible
+      UNION ALL SELECT post_id,substr(rest,instr(rest,',')+1),trim(substr(rest,1,instr(rest,',')-1)) FROM split WHERE rest != ''
+    ) SELECT tag AS name,COUNT(DISTINCT post_id) AS postsCount FROM split WHERE tag != '' AND instr(tag,?) > 0 GROUP BY tag ORDER BY postsCount DESC,tag LIMIT 20`,
+    viewerId,viewerId,viewerId,viewerId,query);
+  return json({ hashtags: rows.map((row) => ({ name:row.name, postsCount:Number(row.postsCount) })) });
+}
+
+async function hashtagFeed(request, env, params) {
+  const viewer = await currentUser(request, env), viewerId = viewer?.id ?? '';
+  const tag = cleanHashtag(params.tag);
+  const filter = ` AND instr(',' || lower(COALESCE(p.tags,'')) || ',', ',' || ? || ',') > 0
+    AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=p.user_id) OR (b.blocked_id=? AND b.blocker_id=p.user_id))`;
+  const order = new URL(request.url).searchParams.get('sort') === 'top' ? 'like_count DESC, p.created_at DESC' : 'p.created_at DESC';
+  const rows = await all(env, `${POST_SELECT}${filter} ORDER BY ${order} LIMIT 60`, viewerId,viewerId,viewerId,viewerId,tag,viewerId,viewerId);
+  const total = await one(env, `SELECT COUNT(*) AS total ${VISIBLE_POSTS}${filter}`, viewerId,viewerId,tag,viewerId,viewerId);
+  const setting = viewer ? await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='followedHashtags'", viewer.id) : null;
+  const muted = viewer ? await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='mutedHashtags'", viewer.id) : null;
+  const followers = await hashtagFollowerCount(env, tag);
+  return json({ tag, count:Number(total?.total ?? 0), followers, following:parseStoryList(setting?.value).includes(tag), muted:parseStoryList(muted?.value).includes(tag), posts:await mapPosts(request,env,rows,viewerId) });
+}
+
+async function hashtagFollowerCount(env, tag) {
+  const row = await one(env, `SELECT COUNT(DISTINCT user_settings.user_id) AS total FROM user_settings, json_each(CASE WHEN json_valid(user_settings.value) THEN user_settings.value ELSE '[]' END) WHERE user_settings.key='followedHashtags' AND json_each.value=?`, tag);
+  return Number(row?.total ?? 0);
+}
+
+async function updateHashtagList(request, env, params, key) {
+  const user = await requireUser(request, env), tag = cleanHashtag(params.tag), timestamp = now();
+  const add = request.method === 'POST';
+  await run(env, `INSERT INTO user_settings (user_id,key,value,updated_at) VALUES (?,?,CASE WHEN ? THEN json_array(?) ELSE '[]' END,?)
+    ON CONFLICT(user_id,key) DO UPDATE SET value=(SELECT json_group_array(value) FROM (
+      SELECT value FROM json_each(CASE WHEN json_valid(user_settings.value) THEN user_settings.value ELSE '[]' END) WHERE value != ?
+      UNION SELECT ? WHERE ?)), updated_at=excluded.updated_at`, user.id,key,add ? 1 : 0,tag,timestamp,tag,tag,add ? 1 : 0);
+  return json({ [key === 'followedHashtags' ? 'following' : 'muted']:add });
+}
+
+async function followHashtag(request, env, params) { return updateHashtagList(request,env,params,'followedHashtags'); }
+async function muteHashtag(request, env, params) { return updateHashtagList(request,env,params,'mutedHashtags'); }
+
+async function followedHashtags(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(env, "SELECT key,value FROM user_settings WHERE user_id=? AND key IN ('followedHashtags','mutedHashtags')", user.id);
+  const settings = Object.fromEntries(rows.map((row) => [row.key, parseStoryList(row.value)]));
+  const tags = (settings.followedHashtags ?? []).filter((tag) => typeof tag === 'string');
+  const items = await Promise.all(tags.map(async (tag) => {
+    const response = await hashtagFeed(new Request(`${originOf(request)}/api/hashtags/${encodeURIComponent(tag)}`, { headers:request.headers }), env, { tag });
+    const info = await response.json();
+    return { name:tag, postsCount:info.count, followersCount:info.followers, isMuted:(settings.mutedHashtags ?? []).includes(tag) };
+  }));
+  return json({ items });
 }
 
 async function search(request, env) {
@@ -2693,6 +2878,8 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     expires_at: row.expires_at,
     seen: Boolean(row.seen),
     is_mine: mine,
+    original_username: row.original_username ?? null,
+    can_reshare: !mine && Boolean(row.allow_reshare) && Boolean(row.is_mentioned) && !row.shared_story_id,
     reaction_count: Number(row.reaction_count ?? 0),
     my_reaction: row.my_reaction ?? null,
     poll_votes: extras.pollVotes ?? [],
@@ -2708,6 +2895,8 @@ async function storyFeedRows(request, env) {
   const rows = await all(
     env,
     `SELECT s.*, u.username, u.avatar_key, u.is_verified,
+            EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,
+            (SELECT original_owner.username FROM stories original JOIN users original_owner ON original_owner.id=original.user_id WHERE original.id=s.shared_story_id) AS original_username,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
             (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id = s.id) AS reaction_count,
             (SELECT r.emoji FROM story_reactions r WHERE r.story_id = s.id AND r.user_id = ? LIMIT 1) AS my_reaction,
@@ -2719,6 +2908,7 @@ async function storyFeedRows(request, env) {
         AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
         AND ${STORY_VISIBILITY}
       ORDER BY s.created_at DESC LIMIT 60`,
+    viewerId,
     viewerId,
     viewerId,
     now(),
@@ -2771,6 +2961,77 @@ async function storyFeed(request, env) {
   return json({ stories, by_username: byUsername });
 }
 
+async function storyMentionPermission(env, actorId, username) {
+  const name = String(username ?? '').trim().replace(/^@/, '').toLowerCase();
+  const target = await one(env, 'SELECT id,username FROM users WHERE lower(username)=? AND deactivated_at IS NULL AND deletion_requested_at IS NULL', name);
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  if (target.id === actorId) throw new HttpError(400, 'invalid_mention', 'Choose another account');
+  if (await one(env, 'SELECT 1 AS hit FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', target.id,actorId,actorId,target.id)) throw new HttpError(403, 'mention_forbidden', 'You cannot mention this person');
+  const row = await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='mentionsFrom'", target.id);
+  let setting = 'everyone';
+  try { if (row) setting = JSON.parse(row.value); } catch {}
+  if (setting === 'off') throw new HttpError(403, 'mention_forbidden', 'This person does not allow mentions');
+  if (setting === 'followers' && !(await one(env, 'SELECT 1 AS hit FROM follows WHERE follower_id=? AND following_id=?', target.id, actorId))) throw new HttpError(403, 'mention_forbidden', 'Only people this person follows can mention them');
+  return target;
+}
+
+async function checkStoryMention(request, env, params) {
+  const user = await requireUser(request, env);
+  await storyMentionPermission(env, user.id, params.username);
+  return json({ allowed: true });
+}
+
+async function storyMentionVisible(env, author, audience, target) {
+  if (audience === 'HIDE') return false;
+  if (Number(author.is_private ?? 0) && !(await one(env, 'SELECT 1 AS hit FROM follows WHERE follower_id=? AND following_id=?', target.id, author.id))) return false;
+  const rows = await all(env, "SELECT key,value FROM user_settings WHERE user_id=? AND key IN ('closeFriends','hideStoryFrom')", author.id);
+  const values = {};
+  for (const row of rows) { try { values[row.key] = JSON.parse(row.value); } catch {} }
+  const contains = (key) => Array.isArray(values[key]) && values[key].some((value) => String(value).toLowerCase() === target.username.toLowerCase());
+  return !contains('hideStoryFrom') && (audience !== 'CLOSE_FRIENDS' || contains('closeFriends'));
+}
+
+async function storyById(request, env, params) {
+  const viewer = await requireUser(request, env);
+  await assertCanViewStory(env, params.id, viewer);
+  const row = await one(env, 'SELECT s.*,u.username,u.avatar_key,u.is_verified,EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,(SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?', viewer.id, params.id);
+  return json(mapStoryRow(request, row, viewer.id));
+}
+
+async function reshareStory(request, env, params) {
+  const user = await requireUser(request, env);
+  await assertCanViewStory(env, params.id, user);
+  const original = await one(env, 'SELECT * FROM stories WHERE id=?', params.id);
+  if (!original || original.user_id === user.id || original.shared_story_id || !Number(original.allow_reshare ?? 0)) throw new HttpError(403, 'reshare_unavailable', 'This story cannot be reshared');
+  if (!(await one(env, 'SELECT 1 AS hit FROM story_mentions WHERE story_id=? AND user_id=?', params.id,user.id))) throw new HttpError(403, 'not_mentioned', 'Only someone mentioned in this story can reshare it');
+  const setting = await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='storyAllowSharing'", original.user_id);
+  try { if (setting && JSON.parse(setting.value) === false) throw new HttpError(403, 'reshare_unavailable', 'The original creator turned off sharing'); }
+  catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(403, 'reshare_unavailable', 'This story cannot be reshared'); }
+  const copied = [];
+  const copy = async (key) => {
+    if (!key) return '';
+    if (!key.startsWith(`story/${original.user_id}/`)) throw new HttpError(400, 'invalid_media', 'Story media is unavailable');
+    const object = await env.FILES.get(key);
+    if (!object) throw new HttpError(404, 'not_found', 'Story media is unavailable');
+    const suffix = key.split('.').pop()?.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
+    const destination = `story/${user.id}/${crypto.randomUUID()}.${suffix}`;
+    await env.FILES.put(destination, object.body, { httpMetadata:object.httpMetadata });
+    copied.push(destination);
+    return destination;
+  };
+  const id = crypto.randomUUID(), createdAt = now();
+  try {
+    const mediaKey = await copy(original.media_key);
+    const posterKey = await copy(original.poster_key);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0);
+  } catch (error) {
+    await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
+    throw error;
+  }
+  return json({ id },201);
+}
+
 async function createStory(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
@@ -2792,6 +3053,25 @@ async function createStory(request, env) {
   }
   const audience = String(body.audience ?? 'EVERYONE').toUpperCase();
   if (!STORY_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
+  const mentionStickers = stickers.filter((sticker) => sticker?.type === 'mention');
+  if (mentionStickers.length > 20) throw new HttpError(400, 'too_many_mentions', 'A story can mention at most 20 people');
+  const mentions = [];
+  const seen = new Set();
+  for (const sticker of mentionStickers) {
+    const target = await storyMentionPermission(env, user.id, sticker.username);
+    if (seen.has(target.id)) continue;
+    if (!(await storyMentionVisible(env, user, audience, target))) throw new HttpError(403, 'mention_not_visible', `@${target.username} cannot view this story with its current audience`);
+    seen.add(target.id);
+    mentions.push(target);
+  }
+  const textMentions = await captionMentionTargets(env, user, [caption ?? '', ...textLayers.map((layer) => typeof layer?.text === 'string' ? layer.text : '')].join(' '));
+  for (const target of textMentions) {
+    if (seen.has(target.id)) continue;
+    if (!(await storyMentionVisible(env, user, audience, target))) throw new HttpError(403, 'mention_not_visible', `@${target.username} cannot view this story with its current audience`);
+    seen.add(target.id);
+    mentions.push(target);
+  }
+  if (mentions.length > 20) throw new HttpError(400, 'too_many_mentions', 'A story can mention at most 20 people');
   const id = crypto.randomUUID();
   const createdAt = now();
   let moderationStatus = 'approved';
@@ -2803,14 +3083,17 @@ async function createStory(request, env) {
     moderationStatus = moderation.decision === 'review' ? 'review' : moderation.decision === 'blocked' ? 'blocked' : 'approved';
   }
   const music = body.music && typeof body.music === 'object' ? body.music : {};
+  const sharingSetting = await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='storyAllowSharing'", user.id);
+  let sharingAllowed = body.allow_reshare === true;
+  try { if (sharingSetting && JSON.parse(sharingSetting.value) === false) sharingAllowed = false; } catch { sharingAllowed = false; }
   const posterKey = String(body.poster_key ?? body.posterKey ?? '').trim() || null;
   const link = String(body.link_url ?? body.linkUrl ?? '').trim().slice(0, 500) || null;
-  await run(
-    env,
+  const insert = env.DB.prepare(
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
-       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).bind(
     id,
     user.id,
     mediaKey,
@@ -2836,8 +3119,29 @@ async function createStory(request, env) {
     moderationStatus,
     body.save_to_archive === false ? 0 : 1,
     mediaType === 'IMAGE' && typeof body.photo_scale === 'number' && Number.isFinite(body.photo_scale)
-      ? Math.max(0.5, Math.min(4, body.photo_scale)) : null
+      ? Math.max(0.5, Math.min(4, body.photo_scale)) : null,
+    sharingAllowed ? 1 : 0
   );
+  const statements = [insert];
+  for (const target of mentions) {
+    statements.push(env.DB.prepare('INSERT INTO story_mentions (story_id,user_id) VALUES (?,?)').bind(id,target.id));
+    if (moderationStatus !== 'approved') continue;
+    let thread = await one(env, `SELECT t.id FROM threads t JOIN thread_members a ON a.thread_id=t.id AND a.user_id=? JOIN thread_members b ON b.thread_id=t.id AND b.user_id=? WHERE (SELECT COUNT(*) FROM thread_members m WHERE m.thread_id=t.id)=2 LIMIT 1`, user.id,target.id);
+    if (!thread) {
+      thread = { id: crypto.randomUUID() };
+      statements.push(env.DB.prepare('INSERT INTO threads (id,created_at) VALUES (?,?)').bind(thread.id,createdAt));
+      statements.push(env.DB.prepare('INSERT INTO thread_members (thread_id,user_id) VALUES (?,?)').bind(thread.id,user.id));
+      statements.push(env.DB.prepare('INSERT INTO thread_members (thread_id,user_id) VALUES (?,?)').bind(thread.id,target.id));
+      if (!(await one(env, 'SELECT 1 AS hit FROM follows WHERE follower_id=? AND following_id=?', target.id,user.id))) {
+        statements.push(env.DB.prepare('INSERT OR IGNORE INTO message_requests (id,thread_id,from_id,to_id,text,status,created_at) VALUES (?,?,?,?,?,?,?)').bind(crypto.randomUUID(),thread.id,user.id,target.id,null,'pending',createdAt));
+      }
+    }
+    statements.push(env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,story_id,created_at) VALUES (?,?,?,?,?,?)').bind(crypto.randomUUID(),target.id,user.id,'story_mention',id,createdAt));
+    statements.push(env.DB.prepare('INSERT INTO messages (id,thread_id,sender_id,body,kind,story_id,created_at) VALUES (?,?,?,?,?,?,?)').bind(crypto.randomUUID(),thread.id,user.id,`@${user.username} mentioned you in their story`, 'story_mention',id,createdAt));
+  }
+  if (statements.length === 1) await insert.run();
+  else await env.DB.batch(statements);
+  if (moderationStatus === 'approved') for (const target of mentions) inBackground(request,sendPush(env,target.id,user.id,'story_mention',null,{ storyId:id }));
   let moderationId = null;
   if (moderation) {
     moderationId = await saveAiModerationItem(env, {
@@ -2869,7 +3173,11 @@ async function deleteStory(request, env, params) {
   // user can press delete again and nothing is left behind.
   if (story.media_key) await env.FILES.delete(story.media_key);
   await run(env, 'DELETE FROM story_highlight_items WHERE story_id = ?', params.id);
-  await run(env, 'DELETE FROM stories WHERE id = ?', params.id);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM notifications WHERE type='story_mention' AND story_id=?").bind(params.id),
+    env.DB.prepare('DELETE FROM story_mentions WHERE story_id=?').bind(params.id),
+    env.DB.prepare('DELETE FROM stories WHERE id=?').bind(params.id),
+  ]);
   await run(env, 'DELETE FROM story_views WHERE story_id = ?', params.id).catch(() => {});
   return json({ deleted: true, media_deleted: true, id: params.id });
 }
@@ -2896,6 +3204,8 @@ async function storiesByUser(request, env, params) {
   const rows = await all(
     env,
     `SELECT s.*, u.username, u.avatar_key,
+            EXISTS(SELECT 1 FROM story_mentions sm WHERE sm.story_id=s.id AND sm.user_id=?) AS is_mentioned,
+            (SELECT ou.username FROM stories os JOIN users ou ON ou.id=os.user_id WHERE os.id=s.shared_story_id) AS original_username,
             EXISTS(SELECT 1 FROM story_views v WHERE v.story_id = s.id AND v.viewer_id = ?) AS seen,
             (SELECT COUNT(*) FROM story_reactions r WHERE r.story_id = s.id) AS reaction_count,
             (SELECT r.emoji FROM story_reactions r WHERE r.story_id = s.id AND r.user_id = ? LIMIT 1) AS my_reaction,
@@ -2907,6 +3217,7 @@ async function storiesByUser(request, env, params) {
         AND u.deactivated_at IS NULL AND u.deletion_requested_at IS NULL
         AND ${STORY_VISIBILITY}
       ORDER BY s.created_at ASC LIMIT 60`,
+    viewerId,
     viewerId,
     viewerId,
     user.id,
@@ -3174,16 +3485,30 @@ async function notifications(request, env) {
   const user = await requireUser(request, env);
   const rows = await all(
     env,
-    `SELECT n.*, u.username AS actor_username, u.avatar_key AS actor_avatar
-       FROM notifications n JOIN users u ON u.id = n.actor_id
+    `SELECT n.*, u.username AS actor_username, u.avatar_key AS actor_avatar,
+       CASE WHEN n.type IN ('tag','caption_mention') AND p.deleted_at IS NULL AND COALESCE(p.moderation_status,'approved')='approved'
+         AND (COALESCE(u.is_private,0)=0 OR u.id=? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=u.id))
+         AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=?) OR (b.blocked_id=u.id AND b.blocker_id=?))
+         THEN CASE WHEN p.media_type='video' THEN p.poster_key ELSE COALESCE(p.thumb_key,p.image_key) END ELSE NULL END AS post_thumbnail
+       FROM notifications n JOIN users u ON u.id = n.actor_id LEFT JOIN posts p ON p.id=n.post_id
       WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT 50`,
-    user.id
+    user.id, user.id, user.id, user.id, user.id
   );
   return json(
-    rows.map((row) => ({
+    await Promise.all(rows.map(async (row) => {
+      let story = null;
+      if (row.type === 'story_mention' && row.story_id) {
+        try {
+          await assertCanViewStory(env, row.story_id, user);
+          story = await one(env, 'SELECT id,media_key,poster_key,media_type FROM stories WHERE id=?', row.story_id);
+        } catch { /* Expired or inaccessible stories have no link or thumbnail. */ }
+      }
+      return {
       id: row.id,
       type: row.type,
       post_id: row.post_id,
+      story_id: story?.id ?? null,
+      post_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : row.post_thumbnail),
       created_at: row.created_at,
       read_at: row.read_at,
       actor: {
@@ -3191,6 +3516,7 @@ async function notifications(request, env) {
         username: row.actor_username,
         avatar_url: mediaUrl(request, row.actor_avatar),
       },
+      };
     }))
   );
 }
@@ -3290,13 +3616,21 @@ async function threadMessages(request, env, params) {
   await ensureThreadMember(env, params.id, user.id);
   const rows = await all(
     env,
-    `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at, m.kind, m.duration_ms
+    `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at, m.kind, m.duration_ms, m.story_id
        FROM messages m JOIN users u ON u.id = m.sender_id
       WHERE m.thread_id = ? ORDER BY m.created_at ASC LIMIT 200`,
     params.id
   );
   return json(
-    rows.map((row) => ({
+    await Promise.all(rows.map(async (row) => {
+      let story = null;
+      if (row.kind === 'story_mention' && row.story_id) {
+        try {
+          await assertCanViewStory(env, row.story_id, user);
+          story = await one(env, 'SELECT id,media_key,poster_key,media_type FROM stories WHERE id=?', row.story_id);
+        } catch { /* The source story expired or its audience changed. */ }
+      }
+      return {
       id: row.id,
       sender_id: row.sender_id,
       username: row.username,
@@ -3304,8 +3638,11 @@ async function threadMessages(request, env, params) {
       media_url: mediaUrl(request, row.media_key),
       created_at: row.created_at,
       kind: row.kind ?? 'text',
+      story_id: story?.id ?? null,
+      story_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : null),
       duration_ms: Number(row.duration_ms ?? 0),
       is_mine: row.sender_id === user.id,
+      };
     }))
   );
 }
@@ -4895,6 +5232,20 @@ async function saveSetting(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const key = String(params.key ?? '');
   if (!/^[a-z0-9-]{1,40}$/i.test(key)) throw new HttpError(400, 'invalid_key', 'Bad setting name');
+  // Keep older versions of the app in sync with the account-scoped settings.
+  if (key === 'tagsFrom' || key === 'manualTagReview') {
+    const settings = await tagSettingsFor(env, user.id);
+    if (key === 'tagsFrom') {
+      if (!['everyone', 'followers', 'off'].includes(body.value)) throw new HttpError(400, 'invalid_settings', 'Invalid tag settings');
+      settings.whoCanTagYou = body.value === 'followers' ? 'following' : body.value === 'off' ? 'noOne' : 'everyone';
+    } else {
+      if (typeof body.value !== 'boolean') throw new HttpError(400, 'invalid_settings', 'Invalid tag settings');
+      settings.requireTagApproval = body.value;
+      settings.manuallyApproveTags = body.value;
+    }
+    await persistTagSettings(env, user.id, settings);
+    return json({ saved: true, key });
+  }
   await run(
     env,
     `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
@@ -7627,10 +7978,86 @@ async function deleteFilterRoute(request, env, params) {
 /* Photo tags                                                                 */
 /* -------------------------------------------------------------------------- */
 
+// One account-scoped settings document; older clients use tagsFrom/manualTagReview.
+async function tagSettingsFor(env, userId) {
+  const rows = await all(env, "SELECT key,value FROM user_settings WHERE user_id=? AND key IN ('tagApprovalSettings','tagsFrom','manualTagReview')", userId);
+  const data = {};
+  for (const row of rows) { try { data[row.key] = JSON.parse(row.value); } catch {} }
+  const saved = data.tagApprovalSettings;
+  if (saved && ['everyone','following','noOne'].includes(saved.whoCanTagYou) && typeof saved.requireTagApproval === 'boolean' && typeof saved.manuallyApproveTags === 'boolean') return saved;
+  const manual = typeof data.manualTagReview === 'boolean' ? data.manualTagReview : true;
+  return { whoCanTagYou: data.tagsFrom === 'followers' ? 'following' : data.tagsFrom === 'off' ? 'noOne' : 'everyone', requireTagApproval: manual, manuallyApproveTags: manual };
+}
+
+async function tagSettings(request, env) {
+  const user = await requireUser(request, env);
+  if (request.method === 'GET') return json(await tagSettingsFor(env, user.id));
+  const body = await request.json().catch(() => ({}));
+  if (!['everyone','following','noOne'].includes(body.whoCanTagYou) || typeof body.requireTagApproval !== 'boolean' || typeof body.manuallyApproveTags !== 'boolean' || (!body.requireTagApproval && body.manuallyApproveTags)) throw new HttpError(400, 'invalid_settings', 'Invalid tag settings');
+  const value = { whoCanTagYou: body.whoCanTagYou, requireTagApproval: body.requireTagApproval, manuallyApproveTags: body.manuallyApproveTags };
+  await persistTagSettings(env, user.id, value);
+  return json(value);
+}
+
+async function persistTagSettings(env, userId, value) {
+  const records = [['tagApprovalSettings', value], ['tagsFrom', value.whoCanTagYou === 'following' ? 'followers' : value.whoCanTagYou === 'noOne' ? 'off' : 'everyone'], ['manualTagReview', value.requireTagApproval]];
+  const ts = now();
+  await env.DB.batch(records.map(([key, setting]) => env.DB.prepare('INSERT INTO user_settings (user_id,key,value,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at').bind(userId, key, JSON.stringify(setting), ts)));
+}
+
+async function tagPermission(env, actorId, username) {
+  const target = await one(env, 'SELECT id,username FROM users WHERE lower(username)=? AND deactivated_at IS NULL AND deletion_requested_at IS NULL', String(username ?? '').trim().toLowerCase().replace(/^@/, ''));
+  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  if (target.id === actorId) return { target, status: 'approved' };
+  const blocked = await one(env, 'SELECT 1 AS hit FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', target.id, actorId, actorId, target.id);
+  if (blocked) throw new HttpError(403, 'tag_forbidden', 'You cannot tag this person');
+  const settings = await tagSettingsFor(env, target.id);
+  if (settings.whoCanTagYou === 'noOne') throw new HttpError(403, 'tag_forbidden', 'You cannot tag this person, they do not allow tags');
+  if (settings.whoCanTagYou === 'following' && !(await one(env, 'SELECT 1 AS hit FROM follows WHERE follower_id=? AND following_id=?', target.id, actorId))) throw new HttpError(403, 'tag_forbidden', 'You cannot tag this person, only people they follow can tag them');
+  return { target, status: settings.requireTagApproval ? 'pending' : 'approved' };
+}
+
+async function checkTagPermission(request, env, params) {
+  const user = await requireUser(request, env);
+  await tagPermission(env, user.id, params.username);
+  return json({ allowed: true });
+}
+
+async function myPendingTags(request, env) {
+  const user = await requireUser(request, env);
+  const postId = new URL(request.url).searchParams.get('postId') || '';
+  const rows = await all(env, `SELECT t.id AS tagId,t.post_id AS postId,t.user_id AS taggedUserId,t.status,t.created_at AS createdAt,
+    u.username,u.avatar_key,p.caption,p.image_key,p.poster_key,p.media_type,p.moderation_status
+    FROM post_tags t JOIN posts p ON p.id=t.post_id JOIN users u ON u.id=p.user_id
+    WHERE t.user_id=? AND (t.status='pending' OR (t.status='approved' AND t.post_id=?)) AND p.deleted_at IS NULL
+      AND COALESCE(p.moderation_status,'approved') IN ('approved','sensitive')
+      AND (COALESCE(u.is_private,0)=0 OR u.id=? OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=u.id))
+      AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE (b.blocker_id=u.id AND b.blocked_id=?) OR (b.blocked_id=u.id AND b.blocker_id=?))
+    ORDER BY t.created_at DESC,t.id DESC`, user.id,postId,user.id,user.id,user.id,user.id);
+  return json({ items: rows.map((row) => ({ tagId:row.tagId,postId:row.postId,taggedUserId:row.taggedUserId,status:row.status,createdAt:row.createdAt,username:row.username,avatarUrl:mediaUrl(request,row.avatar_key),previewUrl:row.moderation_status === 'sensitive' ? null : mediaUrl(request,row.media_type === 'video' ? row.poster_key : row.image_key),caption:row.caption,location:null })) });
+}
+
+async function decidePendingTags(request, env) {
+  const user = await requireUser(request, env), body = await request.json().catch(() => ({}));
+  const ids = Array.isArray(body.tagIds) ? [...new Set(body.tagIds)] : [];
+  if (!ids.length || ids.length > 500 || ids.some((id) => typeof id !== 'string' || !id)) throw new HttpError(400,'invalid_tags','Choose between 1 and 500 tags');
+  if (!['approved','declined'].includes(body.status)) throw new HttpError(400,'invalid_decision','Choose approve or decline');
+  const statements = [];
+  for (const id of ids) {
+    const tag = await one(env, 'SELECT id FROM post_tags WHERE id=? AND user_id=? AND status=?', id,user.id,'pending');
+    if (!tag) throw new HttpError(409,'tag_changed','A tag is no longer pending. Refresh and try again.');
+    if (body.status === 'declined') {
+      statements.push(env.DB.prepare("DELETE FROM notifications WHERE user_id=? AND type='tag' AND post_id=(SELECT post_id FROM post_tags WHERE id=? AND user_id=? AND status='pending')").bind(user.id,id,user.id));
+      statements.push(env.DB.prepare("DELETE FROM post_tags WHERE id=? AND user_id=? AND status='pending'").bind(id,user.id));
+    } else statements.push(env.DB.prepare("UPDATE post_tags SET status='approved' WHERE id=? AND user_id=? AND status='pending'").bind(id,user.id));
+  }
+  await env.DB.batch(statements);
+  return json({ ok:true });
+}
+
 async function listPostTags(request, env, params) {
   const viewer = await currentUser(request, env);
-  const post = await one(env, 'SELECT user_id FROM posts WHERE id = ? AND deleted_at IS NULL', params.id);
-  if (!post) throw new HttpError(404, 'not_found', 'No such post');
+  const post = await assertCanViewPost(env, params.id, viewer?.id ?? null);
   const owner = viewer?.id === post.user_id;
   const rows = await all(
     env,
@@ -7660,8 +8087,7 @@ async function addPostTag(request, env, params) {
   if (post.user_id !== user.id) throw new HttpError(403, 'not_owner', 'Only the owner can tag people');
   const body = await request.json().catch(() => ({}));
   const username = String(body.username ?? '').trim().toLowerCase().replace(/^@/, '');
-  const target = await one(env, 'SELECT id FROM users WHERE lower(username) = ?', username);
-  if (!target) throw new HttpError(404, 'not_found', 'No such account');
+  const { target, status } = await tagPermission(env, user.id, username);
   const existing = await one(
     env,
     'SELECT id, status FROM post_tags WHERE post_id = ? AND user_id = ?',
@@ -7671,21 +8097,18 @@ async function addPostTag(request, env, params) {
   if (existing) return json({ id: existing.id, status: existing.status });
   const x = Math.min(0.92, Math.max(0.08, Number(body.x ?? 0.5) || 0.5));
   const y = Math.min(0.92, Math.max(0.08, Number(body.y ?? 0.5) || 0.5));
-  // Your own tag is live at once; another person's tag waits for them.
-  const status = target.id === user.id ? 'approved' : 'pending';
-  const id = crypto.randomUUID();
-  await run(
-    env,
-    'INSERT INTO post_tags (id, post_id, user_id, tagged_by, x, y, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
-    id,
-    params.id,
-    target.id,
-    user.id,
-    x,
-    y,
-    status,
-    now()
-  );
+  const id = crypto.randomUUID(), created = now();
+  const statements = [env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(post_id,user_id) DO NOTHING')
+    .bind(id,params.id,target.id,user.id,x,y,status,created)];
+  if (target.id !== user.id) statements.push(env.DB.prepare("INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) SELECT ?,?,?, 'tag',?,? WHERE EXISTS (SELECT 1 FROM post_tags WHERE id=?)")
+    .bind(crypto.randomUUID(),target.id,user.id,params.id,created,id));
+  const [result] = await env.DB.batch(statements);
+  if (!result.meta?.changes) {
+    const saved = await one(env,'SELECT id,status FROM post_tags WHERE post_id=? AND user_id=?',params.id,target.id);
+    if (!saved) throw new HttpError(409,'tag_changed','The tag changed; please try again');
+    return json(saved);
+  }
+  if (target.id !== user.id) inBackground(request,sendPush(env,target.id,user.id,'tag',params.id));
   return json({ id, status }, 201);
 }
 
@@ -7701,7 +8124,7 @@ async function removePostTag(request, env, params) {
   if (tag.user_id !== user.id && tag.owner_id !== user.id) {
     throw new HttpError(403, 'not_allowed', 'You cannot remove this tag');
   }
-  await run(env, 'DELETE FROM post_tags WHERE id = ?', tag.id);
+  await env.DB.batch([env.DB.prepare("DELETE FROM notifications WHERE user_id=? AND type='tag' AND post_id=?").bind(tag.user_id,params.id), env.DB.prepare('DELETE FROM post_tags WHERE id=?').bind(tag.id)]);
   return json({ deleted: true });
 }
 
@@ -7723,7 +8146,10 @@ async function removeMeFromTag(request, env, params) {
   if (tag.user_id !== user.id) {
     throw new HttpError(403, 'not_allowed', 'Only the tagged person can do this');
   }
-  await run(env, 'DELETE FROM post_tags WHERE id = ?', tag.id);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM notifications WHERE user_id=? AND type='tag' AND post_id=(SELECT post_id FROM post_tags WHERE id=? AND user_id=?)").bind(user.id,tag.id,user.id),
+    env.DB.prepare('DELETE FROM post_tags WHERE id=? AND user_id=?').bind(tag.id,user.id),
+  ]);
   return json({ removed: true });
 }
 
@@ -7732,6 +8158,7 @@ async function taggedPosts(request, env, params) {
   const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
   const viewerId = viewer?.id ?? '';
+  if ((await tagSettingsFor(env, row.id)).whoCanTagYou === 'noOne') return json([]);
   const rows = await all(
     env,
     `${POST_SELECT} AND p.id IN (SELECT t.post_id FROM post_tags t WHERE t.user_id = ? AND t.status = 'approved')
@@ -9289,6 +9716,13 @@ const ROUTES = [
   ['GET', /^\/api\/follow\/requests$/, listFollowRequests],
   ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
+  ['GET', /^\/api\/hashtags\/suggestions$/, hashtagSuggestions],
+  ['GET', /^\/api\/hashtags\/followed$/, followedHashtags],
+  ['GET', /^\/api\/hashtags\/(?<tag>[^/]+)$/, hashtagFeed],
+  ['POST', /^\/api\/hashtags\/(?<tag>[^/]+)\/follow$/, followHashtag],
+  ['DELETE', /^\/api\/hashtags\/(?<tag>[^/]+)\/follow$/, followHashtag],
+  ['POST', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
+  ['DELETE', /^\/api\/hashtags\/(?<tag>[^/]+)\/mute$/, muteHashtag],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/like$/, likePost],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/save$/, savePost],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/comments$/, listComments],
@@ -9297,6 +9731,11 @@ const ROUTES = [
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)$/, deletePost],
   ['PATCH', /^\/api\/posts\/(?<id>[^/]+)$/, updatePost],
 
+  ['GET', /^\/api\/tag-settings$/, tagSettings],
+  ['PUT', /^\/api\/tag-settings$/, tagSettings],
+  ['GET', /^\/api\/tags\/eligibility\/(?<username>[^/]+)$/, checkTagPermission],
+  ['GET', /^\/api\/tags\/pending$/, myPendingTags],
+  ['POST', /^\/api\/tags\/decisions$/, decidePendingTags],
   ['GET', /^\/api\/posts\/(?<id>[^/]+)\/tags$/, listPostTags],
   ['POST', /^\/api\/posts\/(?<id>[^/]+)\/tags$/, addPostTag],
   ['DELETE', /^\/api\/posts\/(?<id>[^/]+)\/tags\/(?<tagId>[^/]+)$/, removePostTag],
@@ -9330,6 +9769,9 @@ const ROUTES = [
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
   ['GET', /^\/api\/stories\/privacy-capabilities$/, () => json({ visibility_enforced: true })],
+  ['GET', /^\/api\/stories\/mention-eligibility\/(?<username>[^/]+)$/, checkStoryMention],
+  ['GET', /^\/api\/stories\/id\/(?<id>[^/]+)$/, storyById],
+  ['POST', /^\/api\/stories\/(?<id>[^/]+)\/reshare$/, reshareStory],
   ['POST', /^\/api\/stories\/privacy\/(?<list>close-friends|hidden)\/(?<username>[^/]+)$/, (r, e, p) => setStoryAudienceMember(r, e, p, true)],
   ['DELETE', /^\/api\/stories\/privacy\/(?<list>close-friends|hidden)\/(?<username>[^/]+)$/, (r, e, p) => setStoryAudienceMember(r, e, p, false)],
   ['GET', /^\/api\/stories$/, listStories],

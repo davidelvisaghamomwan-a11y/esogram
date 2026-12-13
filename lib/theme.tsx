@@ -42,6 +42,10 @@ export type ThemeColors = {
   accent: string;
   /** Text on top of `accent`. */
   onAccent: string;
+  tagNotice: string;
+  tagRadioFrom: string;
+  tagRadioTo: string;
+  tagRadioSelected: string;
   /** Destructive actions (delete, errors). */
   danger: string;
   /** Message and sheet backdrop. */
@@ -113,6 +117,10 @@ const LIGHT: ThemeColors = {
   text: '#121212',
   textMuted: '#737373',
   accent: '#1877F2',
+  tagNotice: '#D8EAF8',
+  tagRadioFrom: '#F429A3',
+  tagRadioTo: '#A51DE8',
+  tagRadioSelected: '#F7EBFA',
   onAccent: '#FFFFFF',
   danger: '#ED4956',
   scrim: 'rgba(0, 0, 0, 0.45)',
@@ -159,6 +167,10 @@ const DARK: ThemeColors = {
   text: '#FFFFFF',
   textMuted: '#A8A8A8',
   accent: '#0095F6',
+  tagNotice: '#153149',
+  tagRadioFrom: '#F429A3',
+  tagRadioTo: '#A75EFF',
+  tagRadioSelected: '#321D38',
   onAccent: '#FFFFFF',
   danger: '#FF453A',
   scrim: 'rgba(0, 0, 0, 0.65)',

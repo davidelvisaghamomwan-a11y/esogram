@@ -910,6 +910,7 @@ export type NewPostInput = {
   }>;
   caption: string;
   tags: string[];
+  taggedUsers?: { username: string; x: number; y: number }[];
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
 };
 
@@ -970,6 +971,7 @@ export async function createPost(
       media_type: input.mediaType,
       caption: input.caption,
       tags: input.tags,
+      tagged_users: input.taggedUsers ?? [],
       audio: input.audio ?? null,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({

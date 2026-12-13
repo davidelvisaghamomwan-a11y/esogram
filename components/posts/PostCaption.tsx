@@ -5,6 +5,9 @@ import { useTheme } from '@/lib/theme';
 import { hashtagRoute, mentionRoute, parseCaption } from '@/lib/postText';
 import { useProfileStore } from '@/store/profileStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
+import { ListRow, Sheet } from '@/components/profile/ui';
+import * as Clipboard from 'expo-clipboard';
+import { useNotificationStore } from '@/store/notificationStore';
 
 type Props = {
   username: string;
@@ -13,6 +16,7 @@ type Props = {
   tags: string[];
   moreLabel?: string;
   onOpenProfile: () => void;
+  onReport?: () => void;
 };
 
 /**
@@ -30,6 +34,7 @@ export function PostCaption({
   tags,
   moreLabel = 'more',
   onOpenProfile,
+  onReport,
 }: Props) {
   const theme = useTheme();
   const router = useRouter();
@@ -37,6 +42,7 @@ export function PostCaption({
   const authorVerified = Boolean(isVerified || users[username]?.isVerified);
   const [expanded, setExpanded] = useState(false);
   const [clamped, setClamped] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
 
   // Tags live in their own column on the Worker; keep them visible in the text.
   const extraTags = tags
@@ -46,9 +52,17 @@ export function PostCaption({
   const text = extraTags ? `${caption} ${extraTags}` : caption;
   const segments = parseCaption(text);
 
-  return (
+  const mention = segments.find((segment) => segment.type === 'mention');
+  const hashtag = segments.find((segment) => segment.type === 'hashtag');
+  const copy = async (value: string) => {
+    try { await Clipboard.setStringAsync(value); useNotificationStore.getState().flash('Copied'); }
+    catch { useNotificationStore.getState().flash('Could not copy'); }
+    setActionsOpen(false);
+  };
+  return (<>
     <Text
       style={[styles.caption, { color: theme.text }]}
+      onLongPress={() => setActionsOpen(true)}
       numberOfLines={expanded ? undefined : 2}
       onTextLayout={(event) => {
         if (!expanded && event.nativeEvent.lines.length > 2) setClamped(true);
@@ -63,7 +77,7 @@ export function PostCaption({
         return (
           <Text
             key={segment.key}
-            style={{ color: theme.accent }}
+            style={{ color: theme.accent, fontFamily: 'Poppins-Bold' }}
             onPress={() =>
               router.push(
                 (isTag
@@ -83,6 +97,13 @@ export function PostCaption({
         </Text>
       ) : null}
     </Text>
+    <Sheet visible={actionsOpen} onClose={() => setActionsOpen(false)} title="Caption">
+      <ListRow title="Copy Caption" onPress={() => void copy(caption)} />
+      {mention ? <ListRow title="Copy Mention Link" onPress={() => void copy(`https://esogram.app${mentionRoute(mention.value)}`)} /> : null}
+      {hashtag ? <ListRow title="Copy Hashtag Link" onPress={() => void copy(`https://esogram.app${hashtagRoute(hashtag.value)}`)} /> : null}
+      {onReport ? <ListRow title="Report" onPress={() => { setActionsOpen(false); onReport(); }} /> : null}
+    </Sheet>
+    </>
   );
 }
 

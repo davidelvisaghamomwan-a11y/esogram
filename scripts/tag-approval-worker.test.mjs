@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+
+let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').replace(/^import .*?;\n/gm, '');
+const start = source.indexOf('async function currentUser(request, env) {');
+const end = source.indexOf('\nasync function requireUser(request, env)', start);
+assert.ok(start >= 0 && end > start);
+source = source.slice(0, start) + "async function currentUser(request, env) { return one(env, 'SELECT * FROM users WHERE id=?', request.headers.get('x-test-user')); }\n" + source.slice(end);
+source = 'const createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
+source += '\nexport { SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications };';
+const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const db = new DatabaseSync(':memory:');
+for (const sql of api.SCHEMA) db.exec(sql);
+for (const statement of [
+  'ALTER TABLE users ADD COLUMN deactivated_at TEXT', 'ALTER TABLE users ADD COLUMN deletion_requested_at TEXT', 'ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0',
+  "ALTER TABLE posts ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE posts ADD COLUMN thumb_key TEXT', 'ALTER TABLE posts ADD COLUMN preview_key TEXT', 'ALTER TABLE posts ADD COLUMN original_key TEXT',
+  'ALTER TABLE posts ADD COLUMN mime_type TEXT', 'ALTER TABLE posts ADD COLUMN original_bytes INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_bytes INTEGER',
+  'ALTER TABLE posts ADD COLUMN original_width INTEGER', 'ALTER TABLE posts ADD COLUMN original_height INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_width INTEGER',
+  'ALTER TABLE posts ADD COLUMN optimized_height INTEGER', 'ALTER TABLE posts ADD COLUMN duration_ms INTEGER', 'ALTER TABLE posts ADD COLUMN frame_rate REAL',
+  'ALTER TABLE posts ADD COLUMN compression_format TEXT', 'ALTER TABLE posts ADD COLUMN quality TEXT', 'ALTER TABLE posts ADD COLUMN upload_status TEXT',
+  "ALTER TABLE messages ADD COLUMN kind TEXT DEFAULT 'text'", 'ALTER TABLE messages ADD COLUMN duration_ms INTEGER DEFAULT 0', 'ALTER TABLE messages ADD COLUMN story_id TEXT', 'ALTER TABLE notifications ADD COLUMN story_id TEXT',
+  "ALTER TABLE stories ADD COLUMN media_type TEXT DEFAULT 'IMAGE'", 'ALTER TABLE stories ADD COLUMN poster_key TEXT', 'ALTER TABLE stories ADD COLUMN duration INTEGER', 'ALTER TABLE stories ADD COLUMN filter_id TEXT',
+  'ALTER TABLE stories ADD COLUMN filter_intensity REAL', 'ALTER TABLE stories ADD COLUMN music_track_id TEXT', 'ALTER TABLE stories ADD COLUMN music_start_at REAL', 'ALTER TABLE stories ADD COLUMN music_title TEXT', 'ALTER TABLE stories ADD COLUMN music_artist TEXT', 'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
+  'ALTER TABLE stories ADD COLUMN background_color TEXT', "ALTER TABLE stories ADD COLUMN audience TEXT DEFAULT 'EVERYONE'", 'ALTER TABLE stories ADD COLUMN stickers TEXT', 'ALTER TABLE stories ADD COLUMN text_layers TEXT', 'ALTER TABLE stories ADD COLUMN drawings TEXT', 'ALTER TABLE stories ADD COLUMN link_url TEXT', 'ALTER TABLE stories ADD COLUMN caption TEXT',
+  "ALTER TABLE stories ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE stories ADD COLUMN save_to_archive INTEGER DEFAULT 1', 'ALTER TABLE stories ADD COLUMN photo_scale REAL', 'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER DEFAULT 0', 'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
+]) db.exec(statement);
+db.exec(`
+  INSERT INTO users (id,username,created_at) VALUES ('owner','poster','2026-01-01'), ('target','target','2026-01-01'), ('other','other','2026-01-01');
+  INSERT INTO posts (id,user_id,image_key,created_at) VALUES ('one','owner','post/owner/one','2026-01-01'), ('two','owner','post/owner/two','2026-01-02');
+`);
+const DB = {
+  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, first() { return db.prepare(sql).get(...args); }, all() { return { results: db.prepare(sql).all(...args) }; }, run() { return { meta: { changes: Number(db.prepare(sql).run(...args).changes) } }; } }; },
+  batch(statements) { db.exec('BEGIN'); try { const result = statements.map((statement) => statement.run()); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } },
+};
+const env = { DB, FILES: { head: async () => ({}), get: async () => ({ body: 'image', httpMetadata: { contentType: 'image/jpeg' } }), put: async () => {}, delete: async () => {} } };
+const request = (id, method = 'GET', body) => new Request('https://local.test', { method, headers: id ? { 'x-test-user': id } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
+const call = (name, user, params = {}, body, method = body ? 'POST' : 'GET') => api[name](request(user, method, body), env, params);
+const settings = (value) => call('tagSettings', 'target', {}, value, 'PUT');
+const get = async (name, user, params) => (await (await call(name, user, params)).json());
+const tag = async (post) => (await (await call('addPostTag', 'owner', { id: post }, { username: 'target', x: 0.2, y: 0.8 })).json());
+assert.deepEqual(await get('tagSettings', 'target', {}), { whoCanTagYou: 'everyone', requireTagApproval: true, manuallyApproveTags: true });
+await assert.rejects(() => call('myPendingTags', null), { status: 401 });
+const first = await tag('one');
+assert.equal(first.status, 'pending');
+assert.equal((await get('myPendingTags', 'target', {})).items.length, 1);
+assert.equal((await get('myPendingTags', 'other', {})).items.length, 0);
+assert.deepEqual(await get('listPostTags', 'other', { id: 'one' }), []);
+await assert.rejects(() => call('decidePendingTags', 'other', {}, { tagIds: [first.id], status: 'approved' }), { status: 409 });
+assert.equal((await get('notifications', 'target', {}))[0].type, 'tag');
+await call('decidePendingTags', 'target', {}, { tagIds: [first.id], status: 'approved' });
+assert.equal((await get('listPostTags', 'other', { id: 'one' }))[0].username, 'target');
+assert.equal((await get('taggedPosts', 'other', { username: 'target' })).length, 1);
+await settings({ whoCanTagYou: 'noOne', requireTagApproval: false, manuallyApproveTags: false });
+assert.equal((await get('taggedPosts', 'other', { username: 'target' })).length, 0);
+await assert.rejects(() => tag('two'), { status: 403 });
+await settings({ whoCanTagYou: 'following', requireTagApproval: true, manuallyApproveTags: true });
+await assert.rejects(() => tag('two'), { status: 403 });
+db.exec("INSERT INTO follows (follower_id,following_id,created_at) VALUES ('target','owner','2026-01-01')");
+const second = await tag('two');
+assert.equal(second.status, 'pending');
+await assert.rejects(() => call('decidePendingTags', 'target', {}, { tagIds: [second.id, 'unknown'], status: 'declined' }), { status: 409 });
+assert.equal((await get('myPendingTags', 'target', {})).items.length, 1);
+await call('decidePendingTags', 'target', {}, { tagIds: [second.id], status: 'declined' });
+assert.deepEqual(await get('listPostTags', 'owner', { id: 'two' }), []);
+assert.equal((await get('notifications', 'target', {})).filter((item) => item.post_id === 'two').length, 0);
+await settings({ whoCanTagYou: 'everyone', requireTagApproval: false, manuallyApproveTags: false });
+assert.equal((await tag('two')).status, 'approved');
+const approvedFromNotification = await api.myPendingTags(new Request('https://local.test/api/tags/pending?postId=two', { headers: { 'x-test-user': 'target' } }), env);
+assert.equal((await approvedFromNotification.json()).items[0].status, 'approved');
+assert.equal((await get('myPendingTags', 'target', {})).items.length, 0);
+await assert.rejects(() => settings({ whoCanTagYou: 'everyone', requireTagApproval: false, manuallyApproveTags: true }), { status: 400 });
+
+// Legacy clients can still change their privacy setting after a new-client save.
+await call('saveSetting', 'target', { key: 'tagsFrom' }, { value: 'off' }, 'PATCH');
+assert.equal((await get('tagSettings', 'target', {})).whoCanTagYou, 'noOne');
+await call('saveSetting', 'target', { key: 'manualTagReview' }, { value: true }, 'PATCH');
+assert.equal((await get('tagSettings', 'target', {})).requireTagApproval, true);
+await assert.rejects(() => call('createPost', 'owner', {}, { image_key:'post/owner/new', tagged_users:[{ username:'target' }] }), { status:403 });
+assert.equal(db.prepare("SELECT count(*) AS count FROM posts WHERE image_key='post/owner/new'").get().count, 0);
+await settings({ whoCanTagYou: 'everyone', requireTagApproval: true, manuallyApproveTags: true });
+const created = await (await call('createPost', 'owner', {}, { image_key:'post/owner/new', caption:'A new post', tagged_users:[{ username:'target', x:0.2, y:0.4 }, { username:'other', x:0.6, y:0.7 }] })).json();
+assert.ok(created.id);
+assert.equal((await get('myPendingTags', 'target', {})).items.some((item) => item.postId === created.id), true);
+assert.equal((await get('myPendingTags', 'other', {})).items.some((item) => item.postId === created.id), true);
+assert.equal((await get('listPostTags', null, { id:created.id })).length, 0);
+assert.equal(db.prepare('SELECT count(*) AS count FROM notifications WHERE post_id=? AND type=?').get(created.id, 'tag').count, 2);
+
+// Story mentions obey mention privacy, stay separate from tagged posts, and are delivered atomically.
+await settings({ whoCanTagYou: 'noOne', requireTagApproval: true, manuallyApproveTags: true });
+await call('saveSetting', 'target', { key: 'mentionsFrom' }, { value: 'off' }, 'PATCH');
+const storyInput = { media_type: 'IMAGE', media_key: 'story/owner/one.jpg', allow_reshare: true, stickers: [{ id:'mention', type:'mention', username:'target', x:0.5, y:0.5 }] };
+await assert.rejects(() => call('createStory', 'owner', {}, storyInput), { status:403 });
+assert.equal(db.prepare('SELECT count(*) AS count FROM stories').get().count, 0);
+await call('saveSetting', 'target', { key: 'mentionsFrom' }, { value: 'everyone' }, 'PATCH');
+const story = await (await call('createStory', 'owner', {}, storyInput)).json();
+assert.ok(story.id);
+assert.equal(db.prepare('SELECT count(*) AS count FROM story_mentions WHERE story_id=? AND user_id=?').get(story.id, 'target').count, 1);
+assert.equal(db.prepare('SELECT count(*) AS count FROM notifications WHERE story_id=? AND type=?').get(story.id, 'story_mention').count, 1);
+const dm = db.prepare('SELECT thread_id FROM messages WHERE story_id=?').get(story.id);
+const delivered = await get('threadMessages', 'target', { id:dm.thread_id });
+assert.equal(delivered[0].story_id, story.id);
+assert.equal(delivered[0].story_thumbnail, 'https://local.test/media/story/owner/one.jpg');
+assert.equal((await get('storyById', 'target', { id:story.id })).id, story.id);
+assert.equal((await get('storyById', 'target', { id:story.id })).can_reshare, true);
+await assert.rejects(() => call('reshareStory', 'other', { id:story.id }, {}), { status:403 });
+const reshared = await (await call('reshareStory', 'target', { id:story.id }, {})).json();
+assert.equal((await get('storyById', 'target', { id:reshared.id })).original_username, 'poster');
+await call('saveSetting', 'owner', { key: 'hideStoryFrom' }, { value: ['other'] }, 'PATCH');
+await assert.rejects(() => call('storyById', 'other', { id:reshared.id }), { status:404 });
+await call('saveSetting', 'owner', { key: 'storyAllowSharing' }, { value: false }, 'PATCH');
+await assert.rejects(() => call('reshareStory', 'target', { id:story.id }, {}), { status:403 });
+db.prepare('UPDATE stories SET expires_at=? WHERE id=?').run('2020-01-01', story.id);
+assert.equal((await get('threadMessages', 'target', { id:dm.thread_id }))[0].story_id, null);
+await assert.rejects(() => call('storyById', 'target', { id:story.id }), { status:404 });
+await assert.rejects(() => call('storyById', 'target', { id:reshared.id }), { status:404 });
+
+const tagsCaption = 'Road trip #Travel #travel #Lagos';
+const taggedPost = await (await call('createPost', 'owner', {}, { image_key:'post/owner/tags', caption:tagsCaption })).json();
+assert.equal(db.prepare('SELECT tags FROM posts WHERE id=?').get(taggedPost.id).tags, 'travel,lagos');
+const feed = await get('hashtagFeed', 'target', { tag:'TrAvEl' });
+assert.equal(feed.count, 1);
+assert.equal(feed.posts[0].id, taggedPost.id);
+await call('followHashtag', 'target', { tag:'travel' }, {}, 'POST');
+await call('followHashtag', 'target', { tag:'lagos' }, {}, 'POST');
+assert.equal((await get('hashtagFeed', 'target', { tag:'travel' })).following, true);
+await call('followHashtag', 'target', { tag:'travel' }, undefined, 'DELETE');
+assert.equal((await get('hashtagFeed', 'target', { tag:'travel' })).following, false);
+assert.equal((await get('hashtagFeed', 'target', { tag:'lagos' })).following, true);
+const suggestions = await (await api.hashtagSuggestions(new Request('https://local.test/api/hashtags/suggestions?q=trav', { headers:{'x-test-user':'target'} }),env)).json();
+assert.equal(suggestions.hashtags[0].name, 'travel');
+await call('followHashtag', 'target', { tag:'travel' }, {}, 'POST');
+db.exec("INSERT INTO posts (id,user_id,image_key,caption,tags,created_at) VALUES ('other-travel','other','post/other/travel','Travel','travel','2026-01-01')");
+const homeRequest = (cursor) => new Request(`https://local.test/api/home?view=for_you&limit=2${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, { headers:{'x-test-user':'target'} });
+const homeFirst = await (await api.home(homeRequest(),env)).json();
+assert.equal(homeFirst.posts.length, 2);
+assert.ok(homeFirst.posts.every((post) => post.source === 'followingUser'));
+const homeSecond = await (await api.home(homeRequest(homeFirst.next_cursor),env)).json();
+assert.equal(homeSecond.posts[0].id, 'other-travel');
+assert.equal(homeSecond.posts[0].source, 'followedHashtag');
+assert.ok(!homeSecond.posts.some((post) => homeFirst.posts.some((before) => before.id === post.id)));
+await call('muteHashtag', 'target', { tag:'travel' }, {}, 'POST');
+const mutedHome = await (await api.home(homeRequest(),env)).json();
+assert.ok(mutedHome.posts.every((post) => !String(post.tags).split(',').includes('travel')));
+assert.equal((await get('followedHashtags', 'target', {})).items.find((item) => item.name === 'travel').isMuted, true);
+await call('muteHashtag', 'target', { tag:'travel' }, undefined, 'DELETE');
+const excessive = Array.from({ length:31 }, (_, i) => `#tag${i}`).join(' ');
+await assert.rejects(() => call('createPost', 'owner', {}, { image_key:'post/owner/toomany', caption:excessive }), { status:400 });
+await assert.rejects(() => call('updatePost', 'owner', { id:taggedPost.id }, { caption:excessive }, 'PATCH'), { status:400 });
+assert.equal(db.prepare('SELECT caption FROM posts WHERE id=?').get(taggedPost.id).caption, tagsCaption);
+const mentionedPost = await (await call('createPost', 'owner', {}, { image_key:'post/owner/mention', caption:'Thanks @target and @TARGET and @missing' })).json();
+assert.equal(db.prepare("SELECT count(*) AS count FROM notifications WHERE post_id=? AND type='caption_mention'").get(mentionedPost.id).count, 1);
+await call('saveSetting', 'target', { key:'mentionsFrom' }, { value:'off' }, 'PATCH');
+await assert.rejects(() => call('createPost', 'owner', {}, { image_key:'post/owner/forbidden', caption:'Hello @target' }), { status:403 });
+assert.equal(db.prepare("SELECT count(*) AS count FROM posts WHERE image_key='post/owner/forbidden'").get().count, 0);
+db.exec("INSERT INTO user_blocks (blocker_id,blocked_id,created_at) VALUES ('target','owner','2026-01-01')");
+const afterBlock = await get('hashtagFeed', 'target', { tag:'travel' });
+assert.equal(afterBlock.count, 1);
+assert.equal(afterBlock.posts[0].id, 'other-travel');
+console.log('D1 tag privacy, approval, notifications and settings checks passed');

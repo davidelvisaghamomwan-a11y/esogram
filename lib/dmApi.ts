@@ -25,6 +25,9 @@ export type MessageRow = {
   username: string;
   body: string | null;
   media_url: string | null;
+  kind?: string;
+  story_id?: string | null;
+  story_thumbnail?: string | null;
   created_at: string;
   is_mine?: boolean;
 };

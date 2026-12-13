@@ -12,6 +12,7 @@ export async function publishVideoReel(input: {
   music: CreateMusic | null;
   audioId?: string;
   audioName?: string;
+  taggedUsers?: { username: string; x: number; y: number }[];
   signal: AbortSignal;
   onProgress: (progress: number, label: string) => void;
   onPublish: () => void;
@@ -53,6 +54,7 @@ export async function publishVideoReel(input: {
     posterKey,
     mediaMetadata: optimized.metadata,
     caption: input.caption.trim(),
+    taggedUsers: input.taggedUsers,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
       ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }

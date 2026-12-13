@@ -106,6 +106,7 @@ export function NotificationRow({
   ).current;
 
   const actor = notification.actor ? users[notification.actor] : undefined;
+  const actorUsername = actor?.username ?? notification.actor;
   // A suggested row follows `suggestedUser` (the new account), not the actor
   // who follows them. A normal follow row still follows the actor.
   const followTarget = notification.suggestedUser ?? notification.actor;
@@ -258,10 +259,10 @@ export function NotificationRow({
           accessibilityLabel={
             notification.actor ? `${notification.actor} ${notification.text}` : notification.text
           }>
-          {actor ? (
+          {actorUsername ? (
             <EsogramAvatar
               imageUrl={actorAvatar(notification)}
-              username={actor.username}
+              username={actorUsername}
               size={44}
             />
           ) : (
@@ -276,9 +277,9 @@ export function NotificationRow({
 
           <View style={styles.body}>
             <Text style={[styles.sentence, { color: palette.text }]} numberOfLines={2}>
-              {actor ? (
+              {actorUsername ? (
                 <Text style={styles.username}>
-                  {notification.kind === 'suggested' ? 'Suggested for you' : actor.username}
+                  {notification.kind === 'suggested' ? 'Suggested for you' : `${notification.kind === 'tag_post' ? '@' : ''}${actorUsername}`}
                 </Text>
               ) : null}
               {actor && notification.kind !== 'suggested' ? (
@@ -289,9 +290,9 @@ export function NotificationRow({
                 />
               ) : null}
               <Text style={[styles.sentenceRest, { color: palette.text }]}>
-                {actor
+                {actorUsername
                   ? notification.kind === 'suggested'
-                    ? ` ${notification.text} @${notification.suggestedUser ?? actor.username}`
+                    ? ` ${notification.text} @${notification.suggestedUser ?? actorUsername}`
                     : ` ${notification.text}`
                   : notification.text}
               </Text>
