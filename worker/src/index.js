@@ -1,5 +1,5 @@
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from './ai-characters.js';
-import { createCoinCheckout, createAdvertiserCheckout, handleStripeWebhook, checkoutReturn, checkoutCancel } from './stripe.js';
+import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
 
@@ -111,6 +111,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS translation_cache (cache_key TEXT PRIMARY KEY, source_language TEXT NOT NULL, target_language TEXT NOT NULL, translated_text TEXT NOT NULL, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS advertiser_payments (id TEXT PRIMARY KEY, ad_id TEXT NOT NULL, user_id TEXT NOT NULL, stripe_session_id TEXT NOT NULL UNIQUE, stripe_payment_intent TEXT, amount_cents INTEGER NOT NULL, currency TEXT NOT NULL DEFAULT 'eur', status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL, paid_at TEXT)`,
   `CREATE INDEX IF NOT EXISTS idx_advertiser_payments_ad ON advertiser_payments(ad_id,status)`,
+  `CREATE TABLE IF NOT EXISTS billing_subscriptions (user_id TEXT PRIMARY KEY, stripe_customer_id TEXT, stripe_subscription_id TEXT UNIQUE, stripe_price_id TEXT, plan TEXT NOT NULL DEFAULT 'monthly', status TEXT NOT NULL DEFAULT 'incomplete', checkout_session_id TEXT, current_period_start TEXT, current_period_end TEXT, cancel_at_period_end INTEGER NOT NULL DEFAULT 0, canceled_at TEXT, trial_end TEXT, latest_invoice_id TEXT, risk_status TEXT NOT NULL DEFAULT 'clear', risk_event_type TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS stripe_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, received_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS billing_risk_events (event_id TEXT PRIMARY KEY, event_type TEXT NOT NULL, stripe_customer_id TEXT, payment_intent_id TEXT, created_at TEXT NOT NULL)`,
+
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
   `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -4943,6 +4947,19 @@ async function createCoinCheckoutRoute(request, env) {
   return createCoinCheckout(request, env, user);
 }
 
+async function createSubscriptionCheckoutRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createSubscriptionCheckout(request, env, user);
+}
+async function createSubscriptionPortalRoute(request, env) {
+  const user = await requireUser(request, env);
+  return createSubscriptionPortal(request, env, user);
+}
+async function subscriptionStatusRoute(request, env) {
+  const user = await requireUser(request, env);
+  return getSubscriptionStatus(request, env, user);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Settings (saved on the account)                                            */
 /* -------------------------------------------------------------------------- */
@@ -5710,6 +5727,51 @@ async function translateText(request,env) {
   await run(env,'INSERT OR REPLACE INTO translation_cache (cache_key,source_language,target_language,translated_text,created_at) VALUES (?,?,?,?,?)',cacheKey,source,target,translated,now());
   return json({translatedText:translated,sourceLanguage:result.data.translations[0].detectedSourceLanguage??source,targetLanguage:target,cached:false});
 }
+async function translateTextBatch(request, env) {
+  await requireUser(request, env);
+  const body = await request.json().catch(() => ({}));
+  const texts = Array.isArray(body.texts) ? body.texts.map((value) => String(value ?? '').trim()) : [];
+  const target = String(body.targetLanguage ?? '').trim().toLowerCase();
+  const source = String(body.sourceLanguage ?? 'en').trim().toLowerCase();
+  if (!texts.length || texts.length > 40 || texts.some((value) => !value || value.length > 1200) ||
+      texts.reduce((sum, value) => sum + value.length, 0) > 5000 ||
+      !LANG_CODE.test(target) || !LANG_CODE.test(source)) {
+    throw new HttpError(400, 'invalid_translation_batch', 'Send 1–40 short texts and valid source and target language codes.');
+  }
+  const keys = await Promise.all(texts.map(async (value) => {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source + '|' + target + '|' + value));
+    return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  }));
+  const cached = await Promise.all(keys.map((key) => one(env, 'SELECT translated_text FROM translation_cache WHERE cache_key=?', key)));
+  const missingIndexes = cached.map((row, index) => row ? -1 : index).filter((index) => index >= 0);
+  const translated = cached.map((row) => row?.translated_text ?? '');
+  if (missingIndexes.length) {
+    if (!env.GOOGLE_TRANSLATE_API_KEY) throw new HttpError(503, 'translation_unconfigured', 'Translation provider is not configured');
+    const response = await fetch('https://translation.googleapis.com/language/translate/v2?key=' + encodeURIComponent(env.GOOGLE_TRANSLATE_API_KEY), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ q: missingIndexes.map((index) => texts[index]), source, target, format: 'text' }),
+    });
+    const result = await response.json().catch(() => null);
+    const rows = result?.data?.translations;
+    if (!response.ok || !Array.isArray(rows) || rows.length !== missingIndexes.length) {
+      throw new HttpError(502, 'translation_failed', 'Translation provider could not complete this batch');
+    }
+    const createdAt = now();
+    const writes = [];
+    rows.forEach((row, offset) => {
+      const index = missingIndexes[offset];
+      const value = String(row?.translatedText ?? '');
+      if (!value) throw new HttpError(502, 'translation_failed', 'Translation provider returned an empty translation');
+      translated[index] = value;
+      writes.push(env.DB.prepare('INSERT OR REPLACE INTO translation_cache (cache_key,source_language,target_language,translated_text,created_at) VALUES (?,?,?,?,?)')
+        .bind(keys[index], source, target, value, createdAt));
+    });
+    if (writes.length) await env.DB.batch(writes);
+  }
+  return json({ translations: translated, targetLanguage: target, cached: missingIndexes.length === 0 });
+}
+
 async function listAdInsights(request,env,params) {
   const user=await requireUser(request,env);
   const ad=await one(env,'SELECT id,title,status,budget_cents,spent_cents,impressions,clicks,created_at FROM ads WHERE id=? AND advertiser_id=?',params.id,user.id);
@@ -9374,12 +9436,16 @@ const ROUTES = [
   ['GET', /^\/api\/ads\/(?<id>[^/]+)\/insights$/, listAdInsights],
   ['POST', /^\/api\/boosts$/, createBoost],
   ['POST', /^\/api\/translate$/, translateText],
+  ['POST', /^\/api\/translate\/batch$/, translateTextBatch],
 
   ['GET', /^\/api\/creator\/payouts$/, creatorPayoutStatusRoute],
   ['POST', /^\/api\/creator\/payouts\/onboarding$/, creatorPayoutOnboardingRoute],
   ['GET', /^\/api\/creator\/payouts\/return$/, creatorPayoutReturn],
   ['GET', /^\/api\/creator\/payouts\/refresh$/, creatorPayoutReturn],
   ['POST', /^\/api\/billing\/coin-checkout$/, createCoinCheckoutRoute],
+  ['POST', /^\/api\/billing\/subscription-checkout$/, createSubscriptionCheckoutRoute],
+  ['POST', /^\/api\/billing\/portal$/, createSubscriptionPortalRoute],
+  ['GET', /^\/api\/billing\/subscription$/, subscriptionStatusRoute],
   ['GET', /^\/api\/admin\/moderators$/, listPlatformModerators],
   ['POST', /^\/api\/admin\/moderators$/, addPlatformModerator],
   ['DELETE', /^\/api\/admin\/moderators\/(?<id>[^/]+)$/, removePlatformModerator],
@@ -9432,6 +9498,7 @@ const ROUTES = [
   ['GET', /^\/api\/moderation\/login-activity$/, moderationLoginActivity],
   ['POST', /^\/api\/billing\/stripe-webhook$/, handleStripeWebhook],
   ['GET', /^\/api\/billing\/return$/, checkoutReturn],
+  ['GET', /^\/api\/billing\/subscription-return$/, subscriptionReturn],
   ['GET', /^\/api\/billing\/cancel$/, checkoutCancel],
   ['GET', /^\/api\/health$/, health],
   ['GET', /^\/api\/live$/, listLiveSessions],
