@@ -1255,6 +1255,7 @@ export function ProfileScreen() {
           <PostsViewer
             posts={viewerPosts}
             startIndex={viewerIndex}
+            username={account?.username ?? username}
             onClose={() => setViewerIndex(null)}
             onEndReached={loadNextGridPage}
           />
