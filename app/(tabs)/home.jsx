@@ -21,7 +21,7 @@ import {
   Roboto_700Bold,
   useFonts,
 } from '@expo-google-fonts/roboto';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { followersOf, profileStoreReady, useProfileStore } from '@/store/profileStore';
@@ -255,9 +255,13 @@ const Home = () => {
     }
   }, [feedView, hiddenPostIds, showNote]);
 
-  useEffect(() => {
-    loadFirstPage();
-  }, [loadFirstPage]);
+  // Tabs keep Home mounted while users open the post composer. Refresh
+  // whenever Home regains focus so newly published D1 posts appear immediately.
+  useFocusEffect(
+    useCallback(() => {
+      void loadFirstPage();
+    }, [loadFirstPage])
+  );
 
   useEffect(() => {
     const ad=sponsoredAds[0];
