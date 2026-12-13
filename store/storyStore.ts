@@ -48,6 +48,17 @@ const STORAGE_KEY = 'instaclone.stories.v1';
 
 /** The demo rows are fixtures, not accounts. A live feed replaces them. */
 const SEED_IDS = new Set(Object.values(seedStories()).flat().map((story) => story.id));
+/** Handles shipped only as local demo profiles in older builds. */
+const LEGACY_DEMO_USERNAMES = new Set([
+  'alex_travels',
+  'jordan_hikes',
+  'theo_wanders',
+  'lina_bakes',
+  'sam_surfs',
+  'nora_shoots',
+  'kai_eats',
+  'maya.films',
+]);
 // Keep a refresh or socket event from putting a story back while its delete is pending.
 const pendingStoryDeletes = new Set<string>();
 
@@ -321,7 +332,12 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     }
     const settings = { ...DEFAULT_STORY_SETTINGS, ...(data.settings ?? {}) };
     const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
-    const created = Array.isArray(data.createdStories) ? data.createdStories : [];
+    // Older builds persisted demo story fixtures under the same storage key.
+    // Keep genuine Worker-backed rows and locally-created stories for other users;
+    // discard only local-only rows belonging to the known bundled demo profiles.
+    const created = (Array.isArray(data.createdStories) ? data.createdStories : []).filter(
+      (story) => Boolean(story.remoteId) || !LEGACY_DEMO_USERNAMES.has(story.username)
+    );
     const serverSynced = Boolean(data.serverSynced);
     const stories = mergeStories(created, deletedIds, !serverSynced);
     set({
@@ -340,6 +356,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       serverSynced,
       status: 'ready',
     });
+    // Rewrite the persisted snapshot without the removed demo fixtures.
+    persist(get());
   },
 
   syncFromServer: async () => {
