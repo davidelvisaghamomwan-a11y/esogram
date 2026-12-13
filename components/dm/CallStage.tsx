@@ -44,6 +44,7 @@ import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { Sheet } from '@/components/profile/ui';
 import { WebRTCMedia } from '@/components/dm/WebRTCMedia';
+import { postCallSignal } from '@/lib/callApi';
 import { go } from '@/utils/navigation';
 
 const RED = '#FF3040';
@@ -243,6 +244,7 @@ export function CallStage({
 
   const hangUp = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+    if (call) void postCallSignal(call.id, 'hangup');
     endCall('ended');
     revealChrome();
   };
@@ -302,7 +304,7 @@ export function CallStage({
 
       {!isVideo ? (
         <SafeAreaView style={styles.audioScreen} edges={['top', 'bottom']}>
-          {call ? <WebRTCMedia call={call} muted={isMuted} cameraOff={true} hidden onConnected={() => markMediaConnected(call.id)} onError={setStartFailed as unknown as (message: string) => void} /> : null}
+          {call ? <WebRTCMedia call={call} muted={isMuted} cameraOff={true} hidden onConnected={() => markMediaConnected(call.id)} onError={(message) => console.warn('WebRTC audio call:', message)} onRemoteHangup={() => endCall('ended')} /> : null}
           <AudioChrome
             name={name}
             avatar={avatar}
@@ -398,7 +400,7 @@ export function CallStage({
           ) : (
             <Pressable style={StyleSheet.absoluteFill} onPress={tapRemote}>
               {call?.status === 'connected' ? (
-                <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} />
+                <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} onRemoteHangup={() => endCall('ended')} />
               ) : (
                 <WebRTCMedia call={call} muted={isMuted} cameraOff={isCameraOff} onConnected={() => markMediaConnected(call.id)} onError={(message) => { console.warn('WebRTC call:', message); setStartFailed(true); }} />
               )}
