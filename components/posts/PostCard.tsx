@@ -1,7 +1,9 @@
 import { findLocationByName } from '@/lib/mockLocations';
-import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Avatar } from '@/components/Avatar';
+import { TaggedPeopleSheet } from './TaggedPeopleSheet';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
@@ -117,6 +119,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [taggedPeopleOpen, setTaggedPeopleOpen] = useState(false);
   const [burst, setBurst] = useState(0);
   const isVideo = post.media.some((item) => item.type === 'video');
 
@@ -133,6 +136,8 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const canModerate = staffAccess === true;
   // The viewer is tagged in this post, so the menu offers "Remove me".
   const canRemoveMe = Boolean(me) && !isOwn && Boolean(post.taggedUsers?.includes(me));
+  const taggedNames = useMemo(() => post.taggedUsers ?? [], [post.taggedUsers]);
+  const taggedUsers = useProfileStore((state) => state.users);
 
   useEffect(() => {
     if (!isOwn) void checkStaff();
@@ -380,22 +385,34 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         onOpenProfile={openProfile}
       />
 
-      {/* Who is in the photo: every name opens that profile. */}
-      {post.taggedUsers?.length ? (
-        <Text style={[styles.taggedLine, { color: theme.textMuted }]}>
-          Tagged:{' '}
-          {post.taggedUsers.map((name, index) => (
-            <Text
-              key={name}
-              style={{ color: theme.accent }}
-              onPress={() => router.push(`/profile/${name}` as never)}
-              suppressHighlighting>
-              @{name}
-              {index < (post.taggedUsers?.length ?? 0) - 1 ? ', ' : ''}
-            </Text>
-          ))}
-        </Text>
+      {/* Tappable tagged-people summary, matching the native Instagram feed. */}
+      {taggedNames.length ? (
+        <Pressable
+          style={styles.taggedPeopleRow}
+          onPress={() => setTaggedPeopleOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`People tagged: ${taggedNames.join(', ')}`}>
+          <View style={styles.taggedAvatars}>
+            {taggedNames.slice(0, 3).map((name, index) => (
+              <View key={name} style={[styles.taggedAvatar, { marginLeft: index ? -9 : 0, zIndex: 3 - index, borderColor: theme.background }]}>
+                <Avatar source={taggedUsers[name]?.avatar} name={name} size={22} />
+              </View>
+            ))}
+          </View>
+          <Text style={[styles.taggedLine, { color: theme.textMuted }]} numberOfLines={1}>
+            Tagged {taggedNames.length === 1 ? `@ ${taggedNames[0]}` : `@ ${me} and ${taggedNames.length - 1} others`}
+          </Text>
+          <Ionicons name="chevron-forward" size={15} color={theme.textMuted} />
+        </Pressable>
       ) : null}
+      <TaggedPeopleSheet
+        visible={taggedPeopleOpen}
+        postId={post.id}
+        usernames={taggedNames}
+        currentUsername={me}
+        onClose={() => setTaggedPeopleOpen(false)}
+        onOpenProfile={(username) => router.push(`/profile/${username}` as never)}
+      />
 
       <PostCommentsPreview
         comments={comments}
@@ -475,7 +492,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     paddingBottom: 4,
   },
-  taggedLine: { fontSize: 13, paddingHorizontal: 12, marginTop: 2, marginBottom: 2 },
+  taggedLine: { flex: 1, fontSize: 12, marginLeft: 8 },
+  taggedPeopleRow: { minHeight: 34, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, marginTop: 4, marginBottom: 3 },
+  taggedAvatars: { flexDirection: 'row', alignItems: 'center' },
+  taggedAvatar: { borderWidth: 2, borderRadius: 14 },
   mediaWrap: { position: 'relative' },
   taggedPill: { position: 'absolute', top: 10, left: 10, backgroundColor: 'rgba(255,255,255,0.94)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
   taggedPillText: { color: '#111111', fontSize: 12, fontWeight: '700' },
