@@ -168,11 +168,7 @@ export function demoViolations(): Violation[] {
   return [];
 }
 
-/**
- * Public status used by other people's screens in the demo.
- * `theo_wanders` shows the visitor view without suspending the signed-in user.
- * The Worker can replace this map through GET /account/restrictions later.
- */
+/** Public account standing is populated from the Worker; no sample accounts are bundled. */
 export const DEMO_PUBLIC_STATUSES: Record<string, PublicAccountStanding> = {};
 
 export function formatStatusDate(value: string | null | undefined): string {
