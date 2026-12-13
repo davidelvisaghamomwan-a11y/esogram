@@ -12,6 +12,8 @@ import { usePrivateStore } from '@/store/privateStore';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 
+const EMPTY_TAGS: Tag[] = [];
+
 type Props = {
   visible: boolean;
   postId: string;
@@ -30,7 +32,7 @@ export function TaggedPeopleSheet({ visible, postId, usernames, currentUsername,
   const requested = usePrivateStore((state) => state.requested);
   const followUser = useFollowStore((state) => state.followUser);
   const { offline, checked } = useNetworkStatus();
-  const savedTags = useTagStore((state) => state.tags[postId] ?? []);
+  const savedTags = useTagStore((state) => state.tags[postId] ?? EMPTY_TAGS);
   const setTags = useTagStore((state) => state.setTags);
   const [remoteTags, setRemoteTags] = useState<Tag[]>([]);
   const [loading, setLoading] = useState(false);
