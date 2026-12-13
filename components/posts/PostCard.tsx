@@ -121,6 +121,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const [blockOpen, setBlockOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [taggedPeopleOpen, setTaggedPeopleOpen] = useState(false);
+  const [meTagRemoved, setMeTagRemoved] = useState(false);
   const [burst, setBurst] = useState(0);
   const isVideo = post.media.some((item) => item.type === 'video');
 
@@ -137,7 +138,10 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const canModerate = staffAccess === true;
   // The viewer is tagged in this post, so the menu offers "Remove me".
   const canRemoveMe = Boolean(me) && Boolean(post.taggedUsers?.includes(me));
-  const taggedNames = useMemo(() => post.taggedUsers ?? [], [post.taggedUsers]);
+  const taggedNames = useMemo(
+    () => (post.taggedUsers ?? []).filter((name) => !(meTagRemoved && name === me)),
+    [post.taggedUsers, me, meTagRemoved]
+  );
   const taggedUsers = useProfileStore((state) => state.users);
 
   useEffect(() => {
@@ -272,6 +276,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
               }
             }
             useTagStore.getState().removeMeFromTag(post.id, tag?.id ?? '', true);
+            setMeTagRemoved(true);
             useTagHideStore.getState().hide(post.id);
             showToast('Removed from this post');
           },
