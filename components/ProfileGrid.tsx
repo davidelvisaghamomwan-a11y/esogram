@@ -89,7 +89,7 @@ export function ProfileGrid({
   const columns = 3;
   // Two 1px gutters between three columns; the same on every device.
   const gridWidth = Math.min(width, MAX_WIDTH);
-  // 3 columns on a phone, 4 on a tablet or an open fold.
+  // Reels, posts and tagged tiles always stay three columns.
   const tileWidth = Math.floor((gridWidth - 4) / columns);
 
   if (items.length === 0) {
