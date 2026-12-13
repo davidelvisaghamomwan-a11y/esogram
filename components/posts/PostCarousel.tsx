@@ -6,7 +6,7 @@
  * tag state, so the chips stay above the pager (not inside a slide).
  */
 import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { mediaAspectRatio } from '@/lib/layout';
 import { toImageSource, type FeedPost } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
@@ -71,22 +71,14 @@ export function PostCarousel({
 
   return (
     <View style={{ width, height }}>
-      <ScrollView
-        horizontal
-        pagingEnabled
-        nestedScrollEnabled
-        directionalLockEnabled
-        showsHorizontalScrollIndicator={false}
-        scrollEventThrottle={16}
-        onScroll={(event) => updatePage(event.nativeEvent.contentOffset.x)}
-        onMomentumScrollEnd={(event) => {
-          updatePage(event.nativeEvent.contentOffset.x);
-        }}>
-        {media.map((item, index) => {
+      <FlatList
+        data={media}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item, index }) => {
           const ratio = mediaAspectRatio(item.width, item.height);
           const slideHeight = Math.round(width / ratio);
           return (
-            <View key={item.id} style={{ width, height }}>
+            <View style={{ width, height }}>
               {item.type === 'video' ? (
                 <PostVideoPlayer
                   source={toImageSource(item.url) as never}
@@ -112,8 +104,21 @@ export function PostCarousel({
               )}
             </View>
           );
-        })}
-      </ScrollView>
+        }}
+        horizontal
+        pagingEnabled
+        nestedScrollEnabled
+        directionalLockEnabled
+        snapToInterval={width}
+        decelerationRate="fast"
+        showsHorizontalScrollIndicator={false}
+        scrollEventThrottle={16}
+        getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
+        onMomentumScrollEnd={(event) => updatePage(event.nativeEvent.contentOffset.x)}
+        initialNumToRender={1}
+        maxToRenderPerBatch={2}
+        windowSize={3}
+      />
 
       {media.length > 1 ? (
         <View style={[styles.badge, { backgroundColor: theme.scrim }]} pointerEvents="none">
