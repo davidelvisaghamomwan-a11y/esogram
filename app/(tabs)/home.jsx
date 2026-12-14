@@ -65,6 +65,8 @@ import { Image as ExpoImage } from 'expo-image';
 
 // Same page size as the Android feed: 10 posts, then more on scroll.
 const PAGE_SIZE = 10;
+// One AI character post after every third real post.
+const AI_POST_EVERY = 3;
 
 const Home = () => {
   const [fontsLoaded, fontError] = useFonts({
@@ -162,7 +164,7 @@ const Home = () => {
         setAiPosts(
           (Array.isArray(page.posts) ? page.posts : [])
             .filter((post) => Boolean(post.media_url) || Boolean(post.media_urls?.length))
-            .slice(0, 3)
+            .slice(0, 6)
         );
       })
       .catch(() => {});
@@ -586,6 +588,26 @@ const Home = () => {
     () => Object.fromEntries(aiCharacterList.map((character) => [character.id, character])),
     [aiCharacterList]
   );
+  // The feed is one list: real posts with an AI character post mixed in
+  // between them, so the AI photos sit in the flow and not in a block on top.
+  const feedItems = useMemo(() => {
+    const items = feedPosts.map((post) => ({ id: post.id, type: 'post', post }));
+    const extra = aiPosts.map((post) => ({
+      id: `ai-${post.id}`,
+      type: 'ai',
+      post,
+      author: aiAuthors[post.character_id],
+    }));
+    if (!extra.length) return items;
+    const mixed = [];
+    let next = 0;
+    items.forEach((item, index) => {
+      mixed.push(item);
+      if (next < extra.length && (index + 1) % AI_POST_EVERY === 0) mixed.push(extra[next++]);
+    });
+    // Any AI post left over goes to the end of the loaded feed.
+    return next < extra.length ? [...mixed, ...extra.slice(next)] : mixed;
+  }, [feedPosts, aiPosts, aiAuthors]);
   const viewName =
     feedView === 'following'
       ? 'Following'
@@ -691,7 +713,7 @@ const Home = () => {
 
       <FlatList
         ref={listRef}
-        data={feedPosts}
+        data={feedItems}
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           listRef.current?.scrollToOffset({ offset: averageItemLength * index, animated: true });
           setTimeout(() => listRef.current?.scrollToIndex({ index, animated: true }), 300);
@@ -715,7 +737,7 @@ const Home = () => {
         }
         ListHeaderComponent={
           <View>
-            {newHashtagPosts > 0 ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text }}>{newHashtagPosts} new posts from hashtags you follow</Text><Pressable accessibilityRole="button" onPress={() => { const index = feedPosts.findIndex((post) => post.source === 'followedHashtag'); if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true }); setNewHashtagPosts(0); }}><Text style={{ color: theme.accent }}>View</Text></Pressable></View> : null}
+            {newHashtagPosts > 0 ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text }}>{newHashtagPosts} new posts from hashtags you follow</Text><Pressable accessibilityRole="button" onPress={() => { const index = feedItems.findIndex((row) => row.type === 'post' && row.post.source === 'followedHashtag'); if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true }); setNewHashtagPosts(0); }}><Text style={{ color: theme.accent }}>View</Text></Pressable></View> : null}
             {liveSessions.length > 0 ? (
               <View style={{ paddingTop: 12, paddingBottom: 8 }}>
                 <Text style={{ color: theme.text, fontSize: 14, fontWeight: '800', paddingHorizontal: gutter, marginBottom: 10 }}>Live now</Text>
@@ -770,22 +792,6 @@ const Home = () => {
               onPressOwnStory={handleOpenOwnStory}
               onAddStory={handleAddStory}
             />
-            {aiPosts.length ? (
-              <View style={{ paddingTop: 14, paddingBottom: 4, gap: 10 }}>
-                <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700', paddingHorizontal: gutter }}>
-                  AI characters
-                </Text>
-                <View style={{ paddingHorizontal: gutter, gap: 12 }}>
-                  {aiPosts.map((post) => (
-                    <AiCharacterPostCard
-                      key={post.id}
-                      post={post}
-                      author={aiAuthors[post.character_id]}
-                    />
-                  ))}
-                </View>
-              </View>
-            ) : null}
           </View>
         }
         ListFooterComponent={footer}
@@ -825,19 +831,25 @@ const Home = () => {
         onViewableItemsChanged={onViewableItemsChanged}
         renderItem={({ item, index }) => (
           <View>
-            <PostCard
-              post={item}
-              labels={labels}
-              isVisible={visibleId === item.id}
-              onToggleLike={handleToggleLike}
-              onToggleSave={handleToggleSave}
-              onOpenComments={handleOpenComments}
-              onOpenProfile={handleOpenProfile}
-              onShare={handleShare}
-              onReport={handleReport}
-              canDelete={Boolean(myId) && item.author.id === myId}
-              onDelete={handleDeletePost}
-            />
+            {item.type === 'ai' ? (
+              <View style={{ paddingHorizontal: gutter, marginVertical: 8 }}>
+                <AiCharacterPostCard post={item.post} author={item.author} />
+              </View>
+            ) : (
+              <PostCard
+                post={item.post}
+                labels={labels}
+                isVisible={visibleId === item.post.id}
+                onToggleLike={handleToggleLike}
+                onToggleSave={handleToggleSave}
+                onOpenComments={handleOpenComments}
+                onOpenProfile={handleOpenProfile}
+                onShare={handleShare}
+                onReport={handleReport}
+                canDelete={Boolean(myId) && item.post.author.id === myId}
+                onDelete={handleDeletePost}
+              />
+            )}
             {/* Native ad every fifth post, as a post with an Ad badge. */}
             {(index + 1) % PLACEMENTS.feedEvery === 0 ? (
               <View style={{ marginHorizontal: gutter, marginVertical: 12 }}>
@@ -851,7 +863,7 @@ const Home = () => {
                 />
               </View>
             ) : null}
-            {index === 2 || (feedPosts.length < 3 && index === feedPosts.length - 1) ? (
+            {index === 2 || (feedItems.length < 3 && index === feedItems.length - 1) ? (
               <SuggestedSection variant="feed" />
             ) : null}
           </View>
