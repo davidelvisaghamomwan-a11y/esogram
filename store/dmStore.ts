@@ -33,6 +33,24 @@ import { fetchThreadMessages, fetchThreads, markThreadRead, postThreadMessage, p
 import { uploadMessageFile } from '@/lib/uploads';
 import { isApiConfigured } from '@/lib/config';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+ 
+function normalizeMessageMime(value: string | undefined, kind: 'photo' | 'video'): string | null {
+  const mime = String(value ?? '').split(';')[0].trim().toLowerCase();
+  const allowed = kind === 'video'
+    ? ['video/mp4', 'video/quicktime', 'video/webm']
+    : ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'];
+  return allowed.includes(mime) ? mime : null;
+}
+
+function messageExtension(mime: string): string {
+  const extensions: Record<string, string> = {
+    'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp',
+    'image/gif': 'gif', 'image/heic': 'heic', 'image/heif': 'heif',
+    'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+  };
+  return extensions[mime] ?? 'bin';
+}
+
 
 async function publishVoice(message: DmMessage) {
   try {
@@ -65,6 +83,7 @@ export type OutgoingMessage = {
   kind: DmMessageKind;
   text?: string;
   media?: string;
+  mediaMimeType?: string;
   /** GIPHY MP4 for a `gif` message. */
   gifMp4?: string;
   durationMs?: number;
@@ -335,6 +354,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       kind: payload.kind,
       text: payload.text?.trim() || undefined,
       media: payload.media,
+      mediaMimeType: payload.mediaMimeType,
       gifMp4: payload.gifMp4,
       durationMs: payload.durationMs,
       postId: payload.postId,
@@ -383,18 +403,20 @@ export const useDmStore = create<DmState>()((set, get) => ({
     // Local file bytes are uploaded to the private message/ R2 namespace first.
     if (!isApiConfigured) {
       settle('failed');
-    } else if (message.media && ['photo', 'video'].includes(message.kind)) {
+    } else if (message.media && (message.kind === 'photo' || message.kind === 'video')) {
       const uri = message.media;
       const isLocal = uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('blob:');
       if (!isLocal) {
         settle('failed');
       } else {
-        const extension = message.kind === 'video' ? 'mp4' : 'jpg';
-        const mime = message.kind === 'video' ? 'video/mp4' : 'image/jpeg';
+        const mediaKind: 'photo' | 'video' = message.kind;
+        const fallbackMime = mediaKind === 'video' ? 'video/mp4' : 'image/jpeg';
+        const mime = normalizeMessageMime(message.mediaMimeType, mediaKind) ?? fallbackMime;
+        const extension = messageExtension(mime);
         const fileName = `dm-${id}.${extension}`;
         void uploadMessageFile(uri, fileName, mime)
           .then(async (uploaded) => {
-            const saved = await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text, message.id);
+            const saved = await postThreadMedia(threadId, uploaded.key, mediaKind, message.durationMs, message.text, message.id);
             if (!saved) {
               settle('failed');
               return;
@@ -513,15 +535,17 @@ export const useDmStore = create<DmState>()((set, get) => ({
       return;
     }
     // Retry the attachment and caption together; do not send a caption-only duplicate.
-    if (target.media && ['photo', 'video'].includes(target.kind)) {
+    if (target.media && (target.kind === 'photo' || target.kind === 'video')) {
       const uri = target.media;
       const isLocal = uri.startsWith('file://') || uri.startsWith('content://') || uri.startsWith('ph://') || uri.startsWith('blob:');
       if (!isLocal) { settle('failed'); return; }
-      const extension = target.kind === 'video' ? 'mp4' : 'jpg';
-      const mime = target.kind === 'video' ? 'video/mp4' : 'image/jpeg';
+      const mediaKind: 'photo' | 'video' = target.kind;
+      const fallbackMime = mediaKind === 'video' ? 'video/mp4' : 'image/jpeg';
+      const mime = normalizeMessageMime(target.mediaMimeType, mediaKind) ?? fallbackMime;
+      const extension = messageExtension(mime);
       void uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime)
         .then(async (uploaded) => {
-          const saved = await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text, target.id);
+          const saved = await postThreadMedia(threadId, uploaded.key, mediaKind, target.durationMs, target.text, target.id);
           if (!saved) { settle('failed'); return; }
           settle('sent');
           set((state) => ({
