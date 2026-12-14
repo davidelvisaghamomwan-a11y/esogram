@@ -1,3 +1,4 @@
+import { serpApiWebSearch } from './serpapi.js';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
@@ -10468,6 +10469,7 @@ const ROUTES = [
   ['GET', /^\/api\/discover\/locations\/(?<id>[^/]+)$/, discoverLocation],
   ['GET', /^\/api\/discover\/explore$/, discoverExplore],
   ['GET', /^\/api\/discover\/search$/, discoverSearch],
+  ['GET', /^\/api\/search\/web$/, serpApiWebSearch],
   ['GET', /^\/api\/discover\/hashtags\/(?<tag>[^/]+)$/, discoverHashtag],
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
