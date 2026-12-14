@@ -12,7 +12,7 @@
  * `POST /api/posts/:id/comments` saves the text as it is, so every device gets
  * the public address back and can load the picture from R2.
  */
-import { uploadMedia, type PickedMedia, type UploadResult } from '@/lib/uploads';
+import { uploadCommentMedia, type PickedMedia, type UploadResult } from '@/lib/uploads';
 
 export type CommentPicture =
   | { ok: true; url: string; mocked: boolean }
@@ -20,7 +20,7 @@ export type CommentPicture =
 
 export async function uploadCommentPicture(media: PickedMedia): Promise<CommentPicture> {
   try {
-    const uploaded: UploadResult = await uploadMedia(media);
+    const uploaded: UploadResult = await uploadCommentMedia(media);
     return { ok: true, url: uploaded.url, mocked: uploaded.mocked };
   } catch {
     return { ok: false, message: 'Could not upload the picture. Check your connection and try again.' };
