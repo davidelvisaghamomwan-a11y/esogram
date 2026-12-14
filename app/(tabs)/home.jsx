@@ -41,7 +41,10 @@ import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
+import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { StoryTray } from '@/components/StoryTray';
+import { AiCharacterPostCard } from '@/components/feed/AiCharacterPostCard';
+import { aiCharacters as aiCharactersApi } from '@/lib/aiCharactersApi';
 import { NativeAdCard } from '@/components/ads/NativeAdCard';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { PLACEMENTS } from '@/config/ads';
@@ -133,6 +136,9 @@ const Home = () => {
   const seenStories = useStoryStore((state) => state.seen);
   const [liveSessions, setLiveSessions] = useState([]);
   const [sponsoredAds, setSponsoredAds] = useState([]);
+  // Fictional AI character posts: their photos show on Home under the stories.
+  const [aiCharacterList, setAiCharacterList] = useState([]);
+  const [aiPosts, setAiPosts] = useState([]);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
   // Set when GET /api/home fails, so the empty view can name the reason.
@@ -142,6 +148,27 @@ const Home = () => {
   // account that should receive the pushes. A repeat call replaces the row.
   useEffect(() => {
     void registerForPushToken().catch(() => {});
+  }, []);
+
+  // The Studio publishes AI character posts. The newest three with a photo
+  // appear on Home, so their images are part of the feed and not hidden in the
+  // Studio. A failed request leaves the rest of Home untouched.
+  useEffect(() => {
+    let alive = true;
+    Promise.all([aiCharactersApi.list(), aiCharactersApi.posts()])
+      .then(([directory, page]) => {
+        if (!alive) return;
+        setAiCharacterList(Array.isArray(directory.characters) ? directory.characters : []);
+        setAiPosts(
+          (Array.isArray(page.posts) ? page.posts : [])
+            .filter((post) => Boolean(post.media_url) || Boolean(post.media_urls?.length))
+            .slice(0, 3)
+        );
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, []);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -555,6 +582,10 @@ const Home = () => {
     favoriteAccounts,
     me,
   ]);
+  const aiAuthors = useMemo(
+    () => Object.fromEntries(aiCharacterList.map((character) => [character.id, character])),
+    [aiCharacterList]
+  );
   const viewName =
     feedView === 'following'
       ? 'Following'
@@ -667,6 +698,9 @@ const Home = () => {
         }}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
+        // Ad videos measure their place in the window on every scroll.
+        onScroll={notifyScroll}
+        scrollEventThrottle={16}
         style={styles.list}
         contentContainerStyle={[
           styles.listContent,
@@ -736,6 +770,22 @@ const Home = () => {
               onPressOwnStory={handleOpenOwnStory}
               onAddStory={handleAddStory}
             />
+            {aiPosts.length ? (
+              <View style={{ paddingTop: 14, paddingBottom: 4, gap: 10 }}>
+                <Text style={{ color: theme.text, fontSize: 15, fontWeight: '700', paddingHorizontal: gutter }}>
+                  AI characters
+                </Text>
+                <View style={{ paddingHorizontal: gutter, gap: 12 }}>
+                  {aiPosts.map((post) => (
+                    <AiCharacterPostCard
+                      key={post.id}
+                      post={post}
+                      author={aiAuthors[post.character_id]}
+                    />
+                  ))}
+                </View>
+              </View>
+            ) : null}
           </View>
         }
         ListFooterComponent={footer}

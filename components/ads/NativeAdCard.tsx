@@ -9,6 +9,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
+import { useOnScreen } from '@/lib/hooks/useOnScreen';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -225,19 +226,32 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
 }
 
 function AdVideo({ uri }: { uri: string }) {
-  // The ad video follows the screen: leaving Home stops it, coming back plays it.
+  // The ad video follows the screen and its own place in the feed. Leaving Home
+  // stops it, and so does scrolling the card out of view. It plays on from where
+  // it stopped when the card comes back.
   const focused = useIsFocused();
+  const { ref, visible } = useOnScreen();
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = true;
     instance.muted = true;
   });
+  const shouldPlay = focused && visible;
 
   useEffect(() => {
-    if (focused) player.play();
+    if (shouldPlay) player.play();
     else player.pause();
-  }, [focused, player]);
+  }, [player, shouldPlay]);
 
-  return <VideoView player={player} style={[styles.media, { overflow: 'hidden' }]} contentFit="cover" nativeControls={false} />;
+  return (
+    <View ref={ref} style={[styles.media, { overflow: 'hidden' }]}>
+      <VideoView
+        player={player}
+        style={StyleSheet.absoluteFill}
+        contentFit="cover"
+        nativeControls={false}
+      />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({

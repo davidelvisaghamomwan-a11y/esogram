@@ -48,6 +48,7 @@ import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { ReelActions } from './ReelActions';
 import { ReelCommentsSheet } from './ReelCommentsSheet';
 import { ReelGiftSheet } from './ReelGiftSheet';
@@ -227,6 +228,8 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // playing video is never covered: the modal opens after the swipe settles.
   const swipes = useRef(0);
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // An ad video measures its place in the window on every scroll.
+    notifyScroll();
     if (!scrollSettled.current) return;
     const index = Math.round(event.nativeEvent.contentOffset.y / height);
     if (index >= 0 && index < list.length && index !== currentIndex) {
