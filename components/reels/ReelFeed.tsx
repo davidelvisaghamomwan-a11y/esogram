@@ -360,7 +360,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     return index >= 0 ? index : 0;
   }, [initialReelId, list]);
 
-  if (loadingFirstPage(status, reels.length)) {
+  // A deep link already has its reel from the feed cache, so the player must
+  // not wait for the rest of the Reels feed to arrive.
+  if (loadingFirstPage(status, list.length)) {
     return (
       <View style={styles.root}>
         <ActivityIndicator color="#FFFFFF" style={styles.loader} />

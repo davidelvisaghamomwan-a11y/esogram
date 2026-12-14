@@ -12,7 +12,9 @@ Conventions
 - Base URL: `EXPO_PUBLIC_API_URL` (no trailing slash), e.g. `https://esogram-api.<acct>.workers.dev`
 - JSON in, JSON out; `Authorization: Bearer <Firebase ID token>` on everything except public reads.
 - Media lives in **R2**; D1 stores only the object key. The Worker serves keys at
-  `GET /media/<key>` (or an R2 custom domain in front of the bucket).
+  `GET /media/<key>` (or an R2 custom domain in front of the bucket). Media answers
+  HTTP `Range` requests with `206` and `Content-Range`, so video and audio stream
+  and seek instead of waiting for the whole file.
 - Timestamps are ISO-8601 UTC strings. Pagination is an opaque `cursor` + `next_cursor`.
 - Errors: `{ "error": { "code": "string", "message": "string" } }` with 4xx/5xx.
 

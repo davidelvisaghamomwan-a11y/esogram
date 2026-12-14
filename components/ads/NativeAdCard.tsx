@@ -7,6 +7,7 @@
  * shows when no paid campaign is live, so the slot never renders empty.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useRouter } from 'expo-router';
@@ -224,11 +225,18 @@ export function NativeAdCard({ ad, placement, variant = 'feed', onHidden }: Prop
 }
 
 function AdVideo({ uri }: { uri: string }) {
+  // The ad video follows the screen: leaving Home stops it, coming back plays it.
+  const focused = useIsFocused();
   const player = useVideoPlayer(uri, (instance) => {
     instance.loop = true;
     instance.muted = true;
-    instance.play();
   });
+
+  useEffect(() => {
+    if (focused) player.play();
+    else player.pause();
+  }, [focused, player]);
+
   return <VideoView player={player} style={[styles.media, { overflow: 'hidden' }]} contentFit="cover" nativeControls={false} />;
 }
 

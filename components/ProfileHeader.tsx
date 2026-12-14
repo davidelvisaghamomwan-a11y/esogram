@@ -479,8 +479,10 @@ export function ProfileHeader({
         )}
       </View>
 
-      {/* Highlights */}
-      {(myHighlights.length > 0 || isMe) && <Text style={{ color: theme.text, fontFamily: 'Poppins-Bold', fontSize: 24 }}>Highlights</Text>}
+      {/* Highlights: a small section title, the same weight as the rows above. */}
+      {(myHighlights.length > 0 || isMe) && (
+        <Text style={[styles.sectionTitle, { color: theme.text }]}>Highlights</Text>
+      )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.highlightsRow}>
         {myHighlights.filter((highlight) => !hiddenHighlights.includes(highlight.id)).map((highlight) => (
           <Pressable
@@ -503,9 +505,9 @@ export function ProfileHeader({
         {isMe ? (
           <Pressable onPress={onNewHighlight} style={styles.highlightItem} accessibilityRole="button" accessibilityLabel="New highlight">
             <View style={[styles.highlightCircle, styles.newHighlight, { borderColor: theme.border, borderStyle: 'dashed' }]}>
-              <Ionicons name="add" size={28} color={theme.text} />
+              <Ionicons name="add" size={22} color={theme.textMuted} />
             </View>
-            <Text style={[styles.highlightLabel, { color: theme.text, fontSize: 18 }]} numberOfLines={1}>Add new</Text>
+            <Text style={[styles.highlightLabel, { color: theme.textMuted }]} numberOfLines={1}>Add new</Text>
           </Pressable>
         ) : null}
       </ScrollView>
@@ -612,17 +614,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  highlightsRow: { gap: 16, paddingVertical: 16, paddingRight: 8 },
-  highlightItem: { alignItems: 'center', width: 100 },
+  sectionTitle: { fontSize: 15, fontWeight: '700', marginTop: 16 },
+  highlightsRow: { gap: 14, paddingTop: 10, paddingBottom: 4, paddingRight: 8 },
+  highlightItem: { alignItems: 'center', width: 68 },
   highlightCircle: {
-    width: 62,
-    height: 62,
-    borderRadius: 31,
+    width: 60,
+    height: 60,
+    borderRadius: 30,
     borderWidth: StyleSheet.hairlineWidth,
     padding: 3,
     overflow: 'hidden',
   },
-  highlightImage: { width: '100%', height: '100%', borderRadius: 28 },
+  highlightImage: { width: '100%', height: '100%', borderRadius: 26 },
   newHighlight: { alignItems: 'center', justifyContent: 'center', borderStyle: 'dashed' },
-  highlightLabel: { fontFamily: 'Poppins-Bold', fontSize: 20, marginTop: 5 },
+  highlightLabel: { fontSize: 12, fontWeight: '500', marginTop: 6, textAlign: 'center' },
 });

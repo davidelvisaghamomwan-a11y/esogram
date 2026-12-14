@@ -1,3 +1,4 @@
+import { useIsFocused } from '@react-navigation/native';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, type ViewToken } from 'react-native';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
@@ -7,17 +8,23 @@ import { useFeedVideoStore } from '@/store/feedVideoStore';
  *
  * A post counts as visible when at least half of it shows for 300ms. The id
  * goes into `feedVideoStore.currentPlayingId`, which every video card reads.
- * On Android and iOS the app going to the background clears the id, so no
- * video keeps playing behind another app.
+ *
+ * The id is cleared when the screen loses focus, so leaving Home (another tab,
+ * Search, a profile) stops its video. It is cleared in the background too, so
+ * no video keeps playing behind another app. When the screen comes back, the
+ * last visible post owns the video again.
  */
 export function useVideoVisibility() {
   const [visibleId, setVisibleId] = useState<string | null>(null);
   const setPlaying = useFeedVideoStore((state) => state.setPlaying);
+  const isFocused = useIsFocused();
+  const lastVisible = useRef<string | null>(null);
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
       const first = viewableItems.length > 0 ? viewableItems[0].item?.id : null;
       const next = typeof first === 'string' ? first : null;
+      lastVisible.current = next;
       setVisibleId(next);
       setPlaying(next);
     }
@@ -28,6 +35,19 @@ export function useVideoVisibility() {
     itemVisiblePercentThreshold: 50,
     minimumViewTime: 300,
   }).current;
+
+  // The screen is no longer on top: nothing on it may keep playing.
+  useEffect(() => {
+    if (isFocused) {
+      if (lastVisible.current) {
+        setVisibleId(lastVisible.current);
+        setPlaying(lastVisible.current);
+      }
+      return;
+    }
+    setVisibleId(null);
+    setPlaying(null);
+  }, [isFocused, setPlaying]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {

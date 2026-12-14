@@ -4,9 +4,10 @@
  * Rules that make it feel like Instagram:
  *   - It keeps the post's own ratio (4:5, 1:1 or 16:9) and the full media width.
  *   - It plays only while the card is visible (the feed gives `active`), and it
- *     starts muted. The speaker button changes the sound for every feed video.
- *   - A tap pauses or plays; a double tap likes. A single tap also shows the
- *     tagged people for a moment.
+ *     always starts muted. The speaker button changes the sound for every feed
+ *     video.
+ *   - One tap opens the full-screen Reel player on this post; a double tap
+ *     likes. With Auto-play turned off, the first tap starts the clip instead.
  *   - The 2px progress bar sits at the bottom. Tap it to seek.
  *   - A clip longer than 60s offers "Watch more" → the full-screen player.
  *   - A failed clip keeps the poster and offers Retry.
@@ -27,6 +28,7 @@ import {
   AppState,
   Easing,
   Image,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -83,6 +85,7 @@ export function PostVideoPlayer({
   const autoplay = useFeedVideoStore((state) => state.autoplay);
   const dataSaver = useFeedVideoStore((state) => state.dataSaver);
   const toggleMute = useFeedVideoStore((state) => state.toggleMute);
+  const setMuted = useFeedVideoStore((state) => state.setMuted);
 
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
@@ -94,12 +97,14 @@ export function PostVideoPlayer({
   });
 
   const [audioReady, setAudioReady] = useState(false);
-  const [pausedByUser, setPausedByUser] = useState(false);
+  // Only used when Auto-play is off: the first tap starts this card.
   const [startedByUser, setStartedByUser] = useState(false);
   const [showTags, setShowTags] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
   const [failed, setFailed] = useState(false);
   const lastTap = useRef(0);
+  // A single tap waits for the double-tap window before it opens the Reel.
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tagTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const feedback = useRef(new Animated.Value(0)).current;
   const fade = useRef(new Animated.Value(0)).current;
@@ -167,11 +172,11 @@ export function PostVideoPlayer({
   }, [audio?.id, audioPlayer]);
 
   /**
-   * Autoplay ON: play when visible, unless the person paused this card.
-   * Autoplay OFF: wait for a tap, and do not restart on a scroll back.
+   * Autoplay ON: play when visible, muted. Autoplay OFF: wait for a tap, and do
+   * not restart on a scroll back.
+   * A phone call or the app switcher pauses the video, then it resumes when the
+   * screen is active again and the card is still visible.
    */
-  // A phone call or the app switcher pauses the video, then it resumes when
-  // the screen is active again and the card is still visible.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') return;
@@ -182,14 +187,35 @@ export function PostVideoPlayer({
   }, [audioPlayer, player]);
 
   useEffect(() => {
-    if (active && (autoplay || startedByUser) && !pausedByUser && !failed) {
+    if (active && (autoplay || startedByUser) && !failed) {
       player.play();
       if (audioReady) audioPlayer.play();
     } else {
       player.pause();
       audioPlayer.pause();
     }
-  }, [active, audioReady, audioPlayer, autoplay, failed, pausedByUser, player, startedByUser]);
+  }, [active, audioReady, audioPlayer, autoplay, failed, player, startedByUser]);
+
+  // The first play() can arrive before the file is ready, and the player drops
+  // it. Once the first frame is ready the visible card starts itself, so the
+  // video plays without a tap.
+  useEffect(() => {
+    if (status !== 'readyToPlay' || !active || failed) return;
+    if (!autoplay && !startedByUser) return;
+    player.play();
+    if (audioReady) audioPlayer.play();
+  }, [status, active, audioReady, audioPlayer, autoplay, failed, player, startedByUser]);
+
+  // Browsers block an autoplay that carries sound. If the play call did not
+  // start, the feed falls back to the muted default instead of staying still.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || isMutedGlobal) return;
+    if (!active || failed || (!autoplay && !startedByUser)) return;
+    const timer = setTimeout(() => {
+      if (!player.playing) setMuted(true);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [active, autoplay, failed, isMutedGlobal, player, setMuted, startedByUser]);
 
   // Fade the video in when the first frame is ready.
   useEffect(() => {
@@ -202,6 +228,7 @@ export function PostVideoPlayer({
   useEffect(
     () => () => {
       if (tagTimer.current) clearTimeout(tagTimer.current);
+      if (openTimer.current) clearTimeout(openTimer.current);
     },
     []
   );
@@ -223,20 +250,35 @@ export function PostVideoPlayer({
     tagTimer.current = setTimeout(() => setShowTags(false), 2500);
   };
 
+  /**
+   * Two taps like the post. One tap opens the full-screen Reel player on this
+   * post, which is how a feed video grows; the open waits 280ms so a second tap
+   * still counts as a like. With Auto-play off, the first tap starts the clip.
+   */
   const handlePress = () => {
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;
+      if (openTimer.current) {
+        clearTimeout(openTimer.current);
+        openTimer.current = null;
+      }
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       onDoubleTapLike();
       return;
     }
     lastTap.current = now;
-    setStartedByUser(true);
-    // First tap on an autoplay-off card starts it. A tap while playing pauses.
-    setPausedByUser(isPlaying);
-    flashFeedback();
-    showTagChips();
+    if (!autoplay && !startedByUser) {
+      setStartedByUser(true);
+      flashFeedback();
+      showTagChips();
+      return;
+    }
+    if (!postId || openTimer.current) return;
+    openTimer.current = setTimeout(() => {
+      openTimer.current = null;
+      router.push(`/reel/${postId}` as never);
+    }, 280);
   };
 
   /** Tap the thin bar to jump. A 18px touch area wraps the 2px line. */
@@ -274,7 +316,7 @@ export function PostVideoPlayer({
         <Pressable
           onPress={handlePress}
           accessibilityRole="button"
-          accessibilityLabel={isPlaying ? labels.pause : labels.play}
+          accessibilityLabel={postId ? 'Open this video full screen' : labels.play}
           style={{ width, height }}>
           <VideoView
             player={player}
@@ -301,7 +343,7 @@ export function PostVideoPlayer({
         </View>
       ) : null}
 
-      {!failed && (!isPlaying || pausedByUser) && status !== 'loading' ? (
+      {!failed && !isPlaying && status !== 'loading' ? (
         <View style={styles.centered} pointerEvents="none">
           <Animated.View style={[styles.playCircle, { opacity: feedback.interpolate({ inputRange: [0, 1], outputRange: [1, 0.4] }) }]}>
             <Icon name="play" size={26} color="#FFFFFF" />
@@ -322,7 +364,7 @@ export function PostVideoPlayer({
           },
         ]}>
         <View style={styles.playCircle}>
-          <Icon name={pausedByUser ? 'play' : 'pause'} size={28} color="#FFFFFF" />
+          <Icon name={autoplay || startedByUser ? 'pause' : 'play'} size={28} color="#FFFFFF" />
         </View>
       </Animated.View>
 

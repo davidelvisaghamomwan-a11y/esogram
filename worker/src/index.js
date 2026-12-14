@@ -4182,14 +4182,69 @@ async function serveMedia(request, env, params) {
        WHERE m.media_key = ? AND tm.user_id = ? LIMIT 1`, key, viewer.id);
     if (!allowed) return new Response('Not found', { status: 404, headers: CORS });
   }
-  const object = await env.FILES.get(key);
+  // Video and audio players read a file in byte ranges: they ask for the start,
+  // then for the rest while it plays. Without a 206 answer the player waits for
+  // the whole file before the first frame, and a seek restarts the download.
+  const range = parseByteRange(request.headers.get('range'));
+  let object;
+  try {
+    object = await env.FILES.get(key, range ? { range } : undefined);
+  } catch {
+    // R2 throws when the range starts past the end of the file. The head call
+    // gives the size for the required Content-Range answer.
+    const size = await env.FILES.head(key).then((head) => head?.size).catch(() => undefined);
+    if (size === undefined) return new Response('Not found', { status: 404, headers: CORS });
+    return new Response('Range not satisfiable', {
+      status: 416,
+      headers: { ...CORS, 'accept-ranges': 'bytes', 'content-range': `bytes */${size}` },
+    });
+  }
   if (!object) return new Response('Not found', { status: 404, headers: CORS });
   const headers = new Headers(CORS);
   object.writeHttpMetadata(headers);
   headers.set('etag', object.httpEtag);
   headers.set('x-content-type-options', 'nosniff');
-  headers.set('cache-control', kind === 'avatar' ? 'public, max-age=86400' : 'private, no-store');
-  return new Response(object.body, { headers });
+  headers.set('accept-ranges', 'bytes');
+  // A post file never changes under its key, so the phone may keep it for an
+  // hour; a story or a message stays private, with no stored copy.
+  headers.set(
+    'cache-control',
+    kind === 'avatar' ? 'public, max-age=86400' : kind === 'post' ? 'private, max-age=3600' : 'private, no-store'
+  );
+  // HEAD asks for the headers only: a player probes the size before it streams.
+  const body = request.method === 'HEAD' ? null : object.body;
+  // `range` also describes a full read, so the 206 answer needs a real request
+  // range as well.
+  if (range && object.range) {
+    const offset = Number(object.range.offset) || 0;
+    const length = Number(object.range.length) || Math.max(0, object.size - offset);
+    headers.set('content-range', `bytes ${offset}-${offset + Math.max(0, length - 1)}/${object.size}`);
+    headers.set('content-length', String(length));
+    return new Response(body, { status: 206, headers });
+  }
+  headers.set('content-length', String(object.size));
+  return new Response(body, { headers });
+}
+
+/**
+ * `Range: bytes=start-end` (inclusive), `bytes=start-`, or `bytes=-suffix`.
+ * A header that is not one of those is ignored, and the whole file is sent.
+ */
+function parseByteRange(value) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(value ?? '').trim());
+  if (!match) return null;
+  const [, start, end] = match;
+  if (!start && !end) return null;
+  if (!start) {
+    const suffix = Number(end);
+    return Number.isSafeInteger(suffix) && suffix > 0 ? { suffix } : null;
+  }
+  const offset = Number(start);
+  if (!Number.isSafeInteger(offset)) return null;
+  if (!end) return { offset };
+  const last = Number(end);
+  if (!Number.isSafeInteger(last) || last < offset) return null;
+  return { offset, length: last - offset + 1 };
 }
 
 async function savePushToken(request, env) {
@@ -10530,6 +10585,7 @@ const ROUTES = [
   ['DELETE', /^\/api\/stickers\/packs\/(?<id>[^/]+)\/install$/, (r, e, p) => installStickerPack(r, e, p, false)],
   ['POST', /^\/api\/uploads$/, upload],
   ['GET', /^\/media\/(?<key>.+)$/, serveMedia],
+  ['HEAD', /^\/media\/(?<key>.+)$/, serveMedia],
 ];
 
 export default {

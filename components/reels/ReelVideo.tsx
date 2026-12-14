@@ -153,6 +153,25 @@ export function ReelVideo({
     }).start();
   }, [paused, active, pauseFade]);
 
+  /**
+   * A reel that fails to load keeps the frame and offers Retry. `replace` reads
+   * the same source again, which recovers from a dropped connection or a
+   * timeout without leaving the player.
+   */
+  const retry = () => {
+    if (!source) return;
+    if (Platform.OS === 'web') {
+      // Web players keep the old element: reload the page state of this reel.
+      setPaused(false);
+    }
+    try {
+      player.replace(source);
+      player.play();
+    } catch {
+      // A source that cannot be replaced stays as it is; the button remains.
+    }
+  };
+
   const handlePress = () => {
     const now = Date.now();
     if (now - lastTap.current < 300) {
@@ -222,9 +241,26 @@ export function ReelVideo({
         />
       </Pressable>
 
+      {/* The poster covers the player until the first video frame is ready, so a
+          reel never starts on a black screen. It takes no touch. */}
+      {status !== 'readyToPlay' ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <Image source={toImageSource(reel.poster)} style={StyleSheet.absoluteFill} resizeMode="cover" />
+        </View>
+      ) : null}
+
       {status === 'loading' && active ? (
         <View style={styles.spinner} pointerEvents="none">
           <View style={styles.spinnerDot} />
+        </View>
+      ) : null}
+
+      {status === 'error' && active ? (
+        <View style={styles.spinner} pointerEvents="box-none">
+          <Text style={styles.errorText}>This reel could not load.</Text>
+          <Pressable onPress={retry} style={styles.retryButton} accessibilityRole="button" accessibilityLabel="Retry loading this reel">
+            <Text style={styles.retryText}>Retry</Text>
+          </Pressable>
         </View>
       ) : null}
 
@@ -270,4 +306,15 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.35)',
     borderTopColor: '#FFFFFF',
   },
+  errorText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+  retryButton: {
+    minHeight: 44,
+    minWidth: 96,
+    paddingHorizontal: 20,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });
