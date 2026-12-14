@@ -5,7 +5,8 @@
  * screen. Every option carries the public link https://esogram.app/reel/:id,
  * so the receiver opens the same reel in the app or on the web:
  *   - Send in Direct: the reel arrives as a DM card in the thread.
- *   - Copy link, WhatsApp, Add to your story, the system share sheet.
+ *   - Copy link, WhatsApp, Threads, Add to your story (a reel reshare),
+ *     Add to Close Friends story, the system share sheet.
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
@@ -52,6 +53,18 @@ export function useReelShare(reel: Reel | undefined) {
     }
   };
 
+  const threadsShare = async () => {
+    const url = `threads://share?text=${encodeURIComponent(message)}`;
+    try {
+      const can = await Linking.canOpenURL(url);
+      if (!can) throw new Error('no threads');
+      await Linking.openURL(url);
+    } catch {
+      await Clipboard.setStringAsync(link);
+      flash('Threads is not installed. Link copied.');
+    }
+  };
+
   const systemShare = async () => {
     try {
       await Share.share({ message });
@@ -60,8 +73,19 @@ export function useReelShare(reel: Reel | undefined) {
     }
   };
 
+  /** A reel reshare: the full-screen card, then the Story editor. */
   const addToStory = () => {
-    if (reel) go(`/create/story?reelId=${reel.id}`);
+    if (reel) go(`/reel/${reel.id}/reshare`);
+  };
+
+  /** The same reshare, published to the Close Friends list. */
+  const addToCloseFriendsStory = () => {
+    if (reel) go(`/reel/${reel.id}/reshare?audience=close_friends`);
+  };
+
+  /** The Direct recipient picker, with this reel as the message. */
+  const openDirect = () => {
+    if (reel) go(`/direct/new?reelId=${reel.id}`);
   };
 
   const sendToThread = (threadId: string) => {
@@ -101,8 +125,11 @@ export function useReelShare(reel: Reel | undefined) {
     flash,
     copy,
     whatsapp,
+    threadsShare,
     systemShare,
     addToStory,
+    addToCloseFriendsStory,
+    openDirect,
     sendToThread,
     sendToUsername,
     directThreads,

@@ -34,6 +34,7 @@ import { PollBubble, QuestionBubble, QuizBubble } from '@/components/dm/Interact
 import { GiftBubble } from '@/components/dm/GiftBubble';
 import { GifBubble } from '@/components/giphy/GifBubble';
 import { PersonAvatar } from '@/components/dm/ui';
+import { LiveLocationCard } from '@/components/dm/LiveLocationCard';
 import { VoiceBubble } from '@/components/dm/VoiceBubble';
 import { go } from '@/utils/navigation';
 
@@ -64,6 +65,8 @@ type Props = {
   onOpenReactions?: () => void;
   /** Tap a photo, video, GIF or sticker: the full-screen viewer. */
   onOpenMedia?: (message: DmMessage) => void;
+  /** End an own live location share early. */
+  onStopLive?: (message: DmMessage) => void;
 };
 
 export function MessageBubble({
@@ -84,6 +87,7 @@ export function MessageBubble({
   onOpenSeen,
   onOpenReactions,
   onOpenMedia,
+  onStopLive,
 }: Props) {
   const theme = useTheme();
   const { width } = useLayout();
@@ -290,6 +294,7 @@ export function MessageBubble({
               otherBubble={otherBubble}
               ownText={ownText}
               otherText={otherText}
+              onStopLive={onStopLive}
             />
           )}
         </Pressable>
@@ -408,6 +413,7 @@ function MessageContent({
   otherBubble,
   ownText,
   otherText,
+  onStopLive,
 }: {
   message: DmMessage;
   mine: boolean;
@@ -417,6 +423,7 @@ function MessageContent({
   otherBubble: string;
   ownText: string;
   otherText: string;
+  onStopLive?: (message: DmMessage) => void;
 }) {
   const theme = useTheme();
   const posts = useProfileStore((state) => state.posts);
@@ -606,6 +613,16 @@ function MessageContent({
         </View>
         <Ionicons name="chevron-forward" size={16} color={textColor} />
       </Pressable>
+    );
+  }
+
+  if (message.kind === 'live_location') {
+    return (
+      <LiveLocationCard
+        message={message}
+        mine={mine}
+        onStop={onStopLive ? () => onStopLive(message) : undefined}
+      />
     );
   }
 

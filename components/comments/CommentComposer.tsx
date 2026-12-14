@@ -18,7 +18,7 @@
  * plain string that the server can store and every device can show.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
@@ -68,6 +68,13 @@ export function CommentComposer({
   const users = useProfileStore((state) => state.users);
   const [picker, setPicker] = useState<PickerKind | null>(null);
   const [photo, setPhoto] = useState<PickedMedia | null>(null);
+  // The spec cycles the hint while the field is empty.
+  const [hint, setHint] = useState(0);
+  useEffect(() => {
+    if (draft || replyTo) return;
+    const timer = setInterval(() => setHint((index) => (index + 1) % 3), 3500);
+    return () => clearInterval(timer);
+  }, [draft, replyTo]);
 
   const textInput = useCaptionTokens(draft, onChange);
 
@@ -145,9 +152,11 @@ export function CommentComposer({
           placeholder={
             replyTo
               ? `Reply to ${replyTo}…`
-              : postAuthor
+              : hint === 0 && postAuthor
                 ? `Add a comment for ${postAuthor}…`
-                : 'Add a comment…'
+                : hint === 1
+                  ? 'Start the conversation…'
+                  : 'What do you think of this?'
           }
           placeholderTextColor={theme.textMuted}
           multiline

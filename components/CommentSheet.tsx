@@ -307,8 +307,8 @@ export function CommentSheet({
       {/* Sort: Top = most liked, Newest = latest first. */}
       <Sheet visible={sortOpen} onClose={() => setSortOpen(false)} title="Sort comments">
         {[
-          { value: 'top' as CommentSort, label: 'Top', body: 'Most liked first, pinned on top.' },
-          { value: 'newest' as CommentSort, label: 'Newest', body: 'Newest comments first.' },
+          { value: 'top' as CommentSort, label: 'Top comments', body: 'Most liked first, pinned on top.' },
+          { value: 'newest' as CommentSort, label: 'Newest first', body: 'Newest comments first.' },
         ].map((option) => (
           <Pressable
             key={option.value}

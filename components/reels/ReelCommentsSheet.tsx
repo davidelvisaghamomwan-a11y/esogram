@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
@@ -34,10 +34,19 @@ type Props = {
   visible: boolean;
   reelId: string;
   totalComments: number;
+  /** The reel's author, so their comments carry the Author badge. */
+  author?: string;
   onClose: () => void;
 };
 
-export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: Props) {
+/** The input placeholder cycles, as the Reels spec asks. */
+const PLACEHOLDERS = [
+  'Add a comment…',
+  'Start the conversation…',
+  'What do you think of this?',
+];
+
+export function ReelCommentsSheet({ visible, reelId, totalComments, author, onClose }: Props) {
   const insets = useSafeAreaInsets();
   // Android adds the keyboard height itself; iOS uses KeyboardAvoidingView.
   const keyboardPad = useKeyboardPadding();
@@ -58,6 +67,32 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
 
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<string | null>(null);
+  // Top comments first, or the newest first.
+  const [sort, setSort] = useState<'top' | 'newest'>('top');
+  const [placeholderIndex, setPlaceholderIndex] = useState(0);
+
+  // The spec cycles the placeholder; only while the field is empty.
+  useEffect(() => {
+    if (!visible || text) return;
+    const timer = setInterval(
+      () => setPlaceholderIndex((index) => (index + 1) % PLACEHOLDERS.length),
+      3500
+    );
+    return () => clearInterval(timer);
+  }, [visible, text]);
+
+  const sorted = useMemo(() => {
+    const items = [...visibleComments];
+    if (sort === 'newest') {
+      items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } else {
+      items.sort(
+        (a, b) =>
+          b.likes + (commentLikes[b.id] ? 1 : 0) - (a.likes + (commentLikes[a.id] ? 1 : 0))
+      );
+    }
+    return items;
+  }, [commentLikes, sort, visibleComments]);
 
   const send = () => {
     const body = text.trim();
@@ -83,22 +118,30 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
           style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 8) + keyboardPad }]}>
           <View style={styles.handle} />
           <View style={styles.header}>
-            <Text style={styles.title}>
+            <Pressable
+              onPress={onClose}
+              style={styles.headerButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close">
+              <Ionicons name="close" size={22} color="#FFFFFF" />
+            </Pressable>
+            <Text style={styles.title} numberOfLines={1}>
               {visibleComments.length
                 ? `${formatCount(visibleComments.length)} ${visibleComments.length === 1 ? 'comment' : 'comments'}`
                 : 'Comments'}
             </Text>
             <Pressable
-              onPress={onClose}
-              style={styles.close}
+              onPress={() => setSort((current) => (current === 'top' ? 'newest' : 'top'))}
+              style={styles.headerButton}
               accessibilityRole="button"
-              accessibilityLabel="Close">
-              <Ionicons name="close" size={22} color="#FFFFFF" />
+              accessibilityLabel={`Sort comments. Now: ${sort === 'top' ? 'Top comments' : 'Newest first'}`}>
+              <Ionicons name="swap-vertical" size={18} color="#FFFFFF" />
+              <Text style={styles.sortText}>{sort === 'top' ? 'Top' : 'Newest'}</Text>
             </Pressable>
           </View>
 
           <FlatList
-            data={visibleComments}
+            data={sorted}
             keyExtractor={(item) => item.id}
             style={styles.list}
             keyboardShouldPersistTaps="handled"
@@ -124,6 +167,21 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
                   />
                 </Pressable>
                 <View style={styles.body}>
+                  {item.pinned || item.username === author ? (
+                    <View style={styles.badges}>
+                      {item.pinned ? (
+                        <View style={styles.badge}>
+                          <Ionicons name="pin" size={9} color="#FFFFFF" />
+                          <Text style={styles.badgeText}>Pinned</Text>
+                        </View>
+                      ) : null}
+                      {item.username === author ? (
+                        <View style={styles.badge}>
+                          <Text style={styles.badgeText}>Author</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
                   <Text style={styles.text}>
                     <Text
                       style={styles.bold}
@@ -195,7 +253,7 @@ export function ReelCommentsSheet({ visible, reelId, totalComments, onClose }: P
             <TextInput
               value={text}
               onChangeText={setText}
-              placeholder="Add a comment…"
+              placeholder={PLACEHOLDERS[placeholderIndex]}
               placeholderTextColor="#737373"
               style={styles.input}
               onSubmitEditing={send}
@@ -237,21 +295,39 @@ const styles = StyleSheet.create({
     backgroundColor: '#3C3C3C',
     marginTop: 8,
   },
-  header: { alignItems: 'center', justifyContent: 'center', minHeight: 48 },
-  title: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  close: {
-    position: 'absolute',
-    right: 8,
-    width: 44,
-    height: 44,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 48,
+    paddingHorizontal: 4,
+  },
+  title: { flex: 1, color: '#FFFFFF', fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  headerButton: {
+    minWidth: 48,
+    minHeight: 44,
+    paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 4,
   },
+  sortText: { color: '#FFFFFF', fontSize: 12, fontWeight: '600' },
   // Content-sized: a short thread keeps a short sheet.
   list: { flex: 1, minHeight: 120, maxHeight: 380 },
   comment: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 9 },
   avatar: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#262626' },
   body: { flex: 1 },
+  badges: { flexDirection: 'row', gap: 6, marginBottom: 3 },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    borderRadius: 9,
+    backgroundColor: '#262626',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  badgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
   text: { color: '#FFFFFF', fontSize: 13, lineHeight: 18 },
   bold: { fontWeight: '700' },
   metaRow: { flexDirection: 'row', gap: 14, marginTop: 4 },

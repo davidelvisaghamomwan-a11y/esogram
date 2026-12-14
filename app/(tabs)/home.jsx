@@ -47,6 +47,7 @@ import { AiCharacterPostCard } from '@/components/feed/AiCharacterPostCard';
 import { aiCharacters as aiCharactersApi } from '@/lib/aiCharactersApi';
 import { NativeAdCard } from '@/components/ads/NativeAdCard';
 import { AdBanner } from '@/components/ads/AdBanner';
+import { FeedToast } from '@/components/feed/FeedToast';
 import { PLACEMENTS } from '@/config/ads';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { useSuggestedStore } from '@/store/suggestedStore';
@@ -60,6 +61,7 @@ import {
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
+import { useDmStore } from '@/store/dmStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
 
@@ -122,6 +124,15 @@ const Home = () => {
     [mutedAccounts]
   );
   // The logo chevron opens the feed menu: For You, Following, Followers or Favorites.
+  // Unread messages badge on the DM button, like the one on the inbox rows.
+  const threads = useDmStore((state) => state.threads);
+  const unreadMessages = useMemo(
+    () =>
+      threads
+        .filter((thread) => !thread.archived && !thread.request)
+        .reduce((sum, thread) => sum + (thread.unread || 0), 0),
+    [threads]
+  );
   const feedView = useFeedViewStore((state) => state.view);
   const favoriteAccounts = useFeedViewStore((state) => state.favorites);
   const setFeedView = useFeedViewStore((state) => state.setView);
@@ -707,7 +718,7 @@ const Home = () => {
         </Pressable>
         <View style={styles.headerActions}>
           <Pressable
-            onPress={() => showNote(t.home.notificationsEmpty)}
+            onPress={() => router.push('/notifications')}
             style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="Notifications">
@@ -717,8 +728,17 @@ const Home = () => {
             onPress={() => router.push('/direct/inbox')}
             style={styles.iconButton}
             accessibilityRole="button"
-            accessibilityLabel="Messages">
+            accessibilityLabel={
+              unreadMessages > 0 ? `Messages, ${unreadMessages} unread` : 'Messages'
+            }>
             <Icon name="share" size={24} color={theme.text} />
+            {unreadMessages > 0 ? (
+              <View style={[styles.badge, { backgroundColor: theme.dmUnread }]}>
+                <Text style={[styles.badgeText, { color: theme.onAccent }]}>
+                  {unreadMessages > 9 ? '9+' : unreadMessages}
+                </Text>
+              </View>
+            ) : null}
           </Pressable>
           <Pressable
             onPress={() => {
@@ -923,6 +943,9 @@ const Home = () => {
       {/* Bottom banner: 320x50, dismissible, above the tab bar. */}
       <AdBanner placement="feed" />
 
+      {/* Feed feedback: "Link copied", "Saved to Saved", "Post hidden". */}
+      <FeedToast />
+
       <Modal
         visible={feedMenuOpen}
         transparent
@@ -997,6 +1020,18 @@ const styles = StyleSheet.create({
     height: 14,
     resizeMode: 'contain',
   },
+  badge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    minWidth: 16,
+    height: 16,
+    paddingHorizontal: 4,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: { fontSize: 10, fontWeight: '700' },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',

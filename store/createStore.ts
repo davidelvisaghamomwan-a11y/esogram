@@ -59,7 +59,8 @@ export type CreateSettings = {
   allowRemix: boolean;
 };
 
-export type ShareTargets = { whatsapp: boolean };
+/** The apps a post can also go to. The switches only record the choice. */
+export type ShareTargets = { facebook: boolean; threads: boolean; whatsapp: boolean };
 export type CreateAudience = 'Everyone' | 'Followers only' | 'Close friends';
 
 export type MediaEdit = { filter: string; adjustments: Adjustments };
@@ -171,7 +172,7 @@ function emptyCreate() {
     location: null,
     music: null,
     settings: { ...DEFAULT_SETTINGS },
-    shareTo: { whatsapp: false },
+    shareTo: { facebook: false, threads: false, whatsapp: false },
     audience: 'Everyone' as CreateAudience,
     reminder: null,
     progress: 0,

@@ -59,6 +59,7 @@ import { ZoomablePhoto } from '@/components/posts/ZoomablePhoto';
 import { EmptyDm, ThreadAvatar } from '@/components/dm/ui';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
+import { LIVE_DURATIONS, currentFix, liveUntil, watchFix } from '@/lib/dm/liveLocation';
 import { emitTyping, isOnline } from '@/lib/dm/realtime';
 
 type Row =
@@ -129,6 +130,8 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const armDisappearing = useDmStore((state) => state.armDisappearing);
   const purgeVanished = useDmStore((state) => state.purgeVanished);
   const toggleReaction = useDmStore((state) => state.toggleReaction);
+  const updateLiveLocation = useDmStore((state) => state.updateLiveLocation);
+  const stopLiveLocation = useDmStore((state) => state.stopLiveLocation);
   const togglePinMessage = useDmStore((state) => state.togglePinMessage);
   const toggleStar = useDmStore((state) => state.toggleStar);
   const editMessage = useDmStore((state) => state.editMessage);
@@ -167,6 +170,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
   const [postPicker, setPostPicker] = useState<'post' | 'reel' | null>(null);
   const [profilePicker, setProfilePicker] = useState(false);
   const [locationPicker, setLocationPicker] = useState(false);
+  const [liveSheet, setLiveSheet] = useState(false);
   const [editFor, setEditFor] = useState<DmMessage | null>(null);
   const [editText, setEditText] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -353,6 +357,54 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
     send(threadId, payload);
     scrollToEnd();
   };
+
+  /*
+   * Live location, as the Direct spec asks: the card carries the position and
+   * a time limit. The device position is real (expo-location), so the share
+   * starts from the current fix. A refused permission says so and sends nothing.
+   */
+  const startLiveLocation = async (minutes: number) => {
+    setLiveSheet(false);
+    const result = await currentFix();
+    if (result.denied) {
+      show('Allow location access to share where you are.');
+      return;
+    }
+    if (!result.fix) {
+      show('Could not read your location. Try again.');
+      return;
+    }
+    sendFromPicker({
+      kind: 'live_location',
+      latitude: result.fix.latitude,
+      longitude: result.fix.longitude,
+      liveUntil: liveUntil(minutes),
+    });
+  };
+
+  // An active own live share follows the device while this thread is open.
+  const activeLive = messages.find(
+    (item) =>
+      item.kind === 'live_location' &&
+      item.senderId === me &&
+      !item.liveStopped &&
+      Boolean(item.liveUntil) &&
+      new Date(item.liveUntil!).getTime() > Date.now()
+  );
+  const activeLiveId = activeLive?.id;
+  useEffect(() => {
+    if (!activeLiveId) return;
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    void watchFix((fix) => updateLiveLocation(threadId, activeLiveId, fix)).then((cleanup) => {
+      if (cancelled) cleanup();
+      else stop = cleanup;
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [activeLiveId, threadId, updateLiveLocation]);
 
   const pickPhoto = async (camera: boolean) => {
     try {
@@ -589,6 +641,10 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
                   onOpenSeen={() => setSeenFor(item.message)}
                   onOpenReactions={() => setReactionsFor(item.message)}
                   onOpenMedia={setViewerFor}
+                  onStopLive={(message) => {
+                    stopLiveLocation(thread.id, message.id);
+                    show('Stopped sharing your location');
+                  }}
                 />
               </View>
             );
@@ -821,7 +877,9 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
         <ListRow title="Share a post" icon="grid-outline" onPress={() => { setAttachOpen(false); setPostPicker('post'); }} />
         <ListRow title="Share a reel" icon="film-outline" onPress={() => { setAttachOpen(false); setPostPicker('reel'); }} />
         <ListRow title="Location" icon="location-outline" onPress={() => { setAttachOpen(false); setLocationPicker(true); }} />
+        <ListRow title="Live location" icon="navigate-outline" onPress={() => { setAttachOpen(false); setLiveSheet(true); }} />
         <ListRow title="Profile" icon="person-circle-outline" onPress={() => { setAttachOpen(false); setProfilePicker(true); }} />
+        <ListRow title="Ask Esogram AI" icon="sparkles-outline" onPress={() => { setAttachOpen(false); go(`/direct/ai?side=${thread.id}`); }} />
       </Sheet>
 
       {/* Send Gift: a sheet over the chat, one person per gift */}
@@ -894,6 +952,18 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
               });
               setLocationPicker(false);
             }}
+          />
+        ))}
+      </Sheet>
+
+      {/* Live location: how long the position stays visible */}
+      <Sheet visible={liveSheet} onClose={() => setLiveSheet(false)} title="Share live location">
+        {LIVE_DURATIONS.map((option) => (
+          <ListRow
+            key={option.minutes}
+            title={option.label}
+            icon="navigate-outline"
+            onPress={() => void startLiveLocation(option.minutes)}
           />
         ))}
       </Sheet>

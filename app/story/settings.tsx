@@ -101,6 +101,12 @@ export default function StorySettingsScreen() {
             }}
           />
           <ToggleRow
+            title="Also share to Facebook"
+            hint="Saves the choice only. No Facebook account is linked in this app."
+            value={settings.shareToFacebook}
+            onChange={(value) => updateSettings({ shareToFacebook: value })}
+          />
+          <ToggleRow
             title="Save viewers data"
             hint="Keep viewers and likes after the story expires"
             value={settings.saveViewers}

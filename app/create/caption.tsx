@@ -71,6 +71,21 @@ const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CL
 // The reel caption page is dark, as in the brief, whatever the app theme is.
 const REEL = { background: '#0B0B0B', card: '#1C1C1E', text: '#FFFFFF', muted: '#9A9A9E', blue: '#0A84FF' };
 const REMINDERS = ['In 1 hour', 'Tonight', 'Tomorrow morning', 'Next week'];
+// The placeholder changes on every visit, as the brief asks.
+const CAPTION_PLACEHOLDERS = [
+  'Add a caption for your post',
+  'Start the conversation…',
+  'What do you think of this?',
+];
+const CAPTION_LIMIT = 2200;
+// The count appears near the end of the limit, not on every keystroke.
+const CAPTION_COUNT_FROM = 2000;
+// The apps a post can also go to. The switches record the choice only.
+const SHARE_TARGETS = [
+  ['facebook', 'Facebook'],
+  ['threads', 'Threads'],
+  ['whatsapp', 'WhatsApp'],
+] as const;
 
 export default function CreateCaptionScreen() {
   const params = useLocalSearchParams<{
@@ -135,6 +150,9 @@ export default function CreateCaptionScreen() {
   const publishInFlight = useRef(false);
   const uploadController = useRef<AbortController | null>(null);
   const [uploadLabel, setUploadLabel] = useState('');
+  const [captionPlaceholder] = useState(
+    () => CAPTION_PLACEHOLDERS[Math.floor(Math.random() * CAPTION_PLACEHOLDERS.length)]
+  );
   const [canCancel, setCanCancel] = useState(false);
   const [published, setPublished] = useState<{ id: string; serverId?: string; sensitive: boolean; shareLink: boolean } | null>(null);
   // The Smart Media Engine runs at its default quality; there is no picker.
@@ -554,7 +572,12 @@ export default function CreateCaptionScreen() {
       if (location) void attachPostLocation(id, location.id).catch(() => {});
       useMediaPickerStore.getState().clear();
       clearCreate();
-      setPublished({ id, serverId: createdRow?.id, sensitive, shareLink: shareTo.whatsapp && Boolean(createdRow) });
+                setPublished({
+            id,
+            serverId: createdRow?.id,
+            sensitive,
+            shareLink: Boolean(createdRow) && SHARE_TARGETS.some(([key]) => shareTo[key]),
+          });
     } catch (error) {
       setProgress(0);
       const message = error instanceof Error ? error.message : String(error);
@@ -677,7 +700,7 @@ export default function CreateCaptionScreen() {
             <TextInput
               value={caption}
               onChangeText={handleCaptionChange}
-              placeholder="Write a caption..."
+              placeholder={captionPlaceholder}
               placeholderTextColor={REEL.muted}
               multiline
               maxLength={2200}
@@ -732,15 +755,32 @@ export default function CreateCaptionScreen() {
             <ReelRow icon="globe-outline" title="Audience" value={audience} onPress={() => setAudienceSheet(true)} last />
           </View>
 
-          <View style={styles.reelToggleRow}>
-            <Text style={styles.reelToggleLabel}>Also share to Feed</Text>
-            <Switch
-              value={!settings.hideFromFeed}
-              onValueChange={(value) => setSetting('hideFromFeed', !value)}
-              trackColor={{ true: REEL.blue, false: '#3A3A3C' }}
-              thumbColor={REEL.text}
-              accessibilityLabel="Also share to Feed"
-            />
+          <View style={styles.reelSwitches}>
+            <View style={[styles.reelToggleRow, styles.reelSwitchRow]}>
+              <Text style={styles.reelToggleLabel}>Also share to Feed</Text>
+              <Switch
+                value={!settings.hideFromFeed}
+                onValueChange={(value) => setSetting('hideFromFeed', !value)}
+                trackColor={{ true: REEL.blue, false: '#3A3A3C' }}
+                thumbColor={REEL.text}
+                accessibilityLabel="Also share to Feed"
+              />
+            </View>
+            {SHARE_TARGETS.map(([key, label]) => (
+              <View key={key} style={[styles.reelToggleRow, styles.reelSwitchRow]}>
+                <View style={styles.reelSwitchText}>
+                  <Text style={styles.reelToggleLabel}>{label}</Text>
+                  <Text style={styles.reelSwitchNote}>Posts at the same time</Text>
+                </View>
+                <Switch
+                  value={Boolean(shareTo[key])}
+                  onValueChange={(value) => setShareTo(key, value)}
+                  trackColor={{ true: REEL.blue, false: '#3A3A3C' }}
+                  thumbColor={REEL.text}
+                  accessibilityLabel={`Share to ${label}`}
+                />
+              </View>
+            ))}
           </View>
 
           {publishError ? <Text style={styles.reelError}>{publishError}</Text> : null}
@@ -773,7 +813,14 @@ export default function CreateCaptionScreen() {
 
         <Sheet visible={publishing} onClose={() => {}} title="Sharing reel">
           <View style={styles.uploadStatus}>
-            <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{uploadLabel || 'Preparing media'}</Text>
+            <View style={styles.uploadLine}>
+              <Text accessibilityLiveRegion="polite" style={[styles.uploadText, { color: theme.text }]}>
+                {uploadLabel || 'Preparing media'}
+              </Text>
+              <Text style={[styles.uploadPercent, { color: theme.textMuted }]}>
+                {Math.round(progress * 100)}%
+              </Text>
+            </View>
             <ProgressBar value={progress} />
             {canCancel ? <PrimaryButton label="Cancel upload" variant="secondary"
               onPress={() => { uploadController.current?.abort(); setCanCancel(false); }} /> : null}
@@ -870,20 +917,39 @@ export default function CreateCaptionScreen() {
           ) : (
             <View style={[styles.thumb, { backgroundColor: theme.skeleton }]} />
           )}
-          <TextInput
-            ref={inputRef}
-            value={caption}
-            onChangeText={handleCaptionChange}
-            onSelectionChange={(event) => {
-              caretRef.current = event.nativeEvent.selection.end;
-            }}
-            placeholder="Write a caption..."
-            editable={!publishing}
-            placeholderTextColor={theme.textMuted}
-            multiline
-            maxLength={2200}
-            style={[styles.captionInput, { color: theme.text, borderColor: theme.border }]}
-          />
+          {media.length > 1 ? (
+            <Text
+              accessibilityLabel={`${media.length} photos in this post`}
+              style={[styles.thumbCount, { backgroundColor: theme.overlaySurface, color: theme.overlayText }]}>
+              {media.length}
+            </Text>
+          ) : null}
+          <View style={styles.captionColumn}>
+            <TextInput
+              ref={inputRef}
+              value={caption}
+              onChangeText={handleCaptionChange}
+              onSelectionChange={(event) => {
+                caretRef.current = event.nativeEvent.selection.end;
+              }}
+              placeholder={captionPlaceholder}
+              editable={!publishing}
+              placeholderTextColor={theme.textMuted}
+              multiline
+              maxLength={CAPTION_LIMIT}
+              style={[styles.captionInput, { color: theme.text, borderColor: theme.border }]}
+            />
+            {caption.length >= CAPTION_COUNT_FROM ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.captionCount,
+                  { color: caption.length >= CAPTION_LIMIT - 50 ? theme.danger : theme.textMuted },
+                ]}>
+                {caption.length}/{CAPTION_LIMIT}
+              </Text>
+            ) : null}
+          </View>
         </View>
 
         {publishError ? (
@@ -960,13 +1026,16 @@ export default function CreateCaptionScreen() {
 
         {/* Share to other apps */}
         <Text style={[styles.section, { color: theme.textMuted }]}>Also share to</Text>
-        {(
-          [['whatsapp', 'WhatsApp']] as const
-        ).map(([key, label]) => (
+        {SHARE_TARGETS.map(([key, label]) => (
           <View key={key} style={[styles.switchRow, { borderBottomColor: theme.border }]}>
-            <Text style={[styles.switchLabel, { color: theme.text }]}>{label}</Text>
+            <View style={styles.switchText}>
+              <Text style={[styles.switchLabel, { color: theme.text }]}>{label}</Text>
+              <Text style={[styles.switchNote, { color: theme.textMuted }]}>
+                Posts at the same time
+              </Text>
+            </View>
             <Switch
-              value={shareTo[key]}
+              value={Boolean(shareTo[key])}
               onValueChange={(value) => setShareTo(key, value)}
               trackColor={{ true: theme.accent }}
               accessibilityLabel={`Share to ${label}`}
@@ -1018,7 +1087,14 @@ export default function CreateCaptionScreen() {
 
       <Sheet visible={(newPost || isReel) && publishing} onClose={() => {}} title={isReel ? 'Sharing reel' : 'Sharing post'}>
         <View style={styles.uploadStatus}>
-          <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{uploadLabel || 'Preparing media'}</Text>
+          <View style={styles.uploadLine}>
+            <Text accessibilityLiveRegion="polite" style={[styles.uploadText, { color: theme.text }]}>
+              {uploadLabel || 'Preparing media'}
+            </Text>
+            <Text style={[styles.uploadPercent, { color: theme.textMuted }]}>
+              {Math.round(progress * 100)}%
+            </Text>
+          </View>
           <ProgressBar value={progress} />
           {canCancel ? <PrimaryButton label="Cancel upload" variant="secondary"
             onPress={() => { uploadController.current?.abort(); setCanCancel(false); }} /> : null}
@@ -1145,6 +1221,9 @@ const styles = StyleSheet.create({
   reviewNumber: { position: 'absolute', right: 8, top: 8, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4, fontSize: 11, fontWeight: '700' },
   shareFooter: { paddingVertical: 12, borderTopWidth: StyleSheet.hairlineWidth },
   uploadStatus: { gap: 8, paddingBottom: 8 },
+  uploadLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  uploadText: { flex: 1, fontSize: 14, fontWeight: '600' },
+  uploadPercent: { fontSize: 13, fontWeight: '700' },
   success: { flex: 1, alignSelf: 'center', justifyContent: 'center', alignItems: 'stretch', gap: 16 },
   successTitle: { fontSize: 25, fontWeight: '700' },
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
@@ -1158,7 +1237,22 @@ const styles = StyleSheet.create({
     marginTop: 8,
     backgroundColor: '#EFEFEF',
   },
-  thumb: { width: 96, height: 96, borderRadius: 8 },
+  thumb: { width: 56, height: 56, borderRadius: 8 },
+  thumbCount: {
+    position: 'absolute',
+    left: 44,
+    top: 44,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+    lineHeight: 18,
+    overflow: 'hidden',
+  },
+  captionColumn: { flex: 1, gap: 4 },
+  captionCount: { fontSize: 12, textAlign: 'right' },
   videoCard: { width: '100%', aspectRatio: 16 / 10, borderRadius: 14, overflow: 'hidden', backgroundColor: '#000000' },
   videoCardPlay: {
     position: 'absolute',
@@ -1315,4 +1409,10 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   switchLabel: { fontSize: 15 },
+  switchText: { flex: 1, gap: 2, paddingVertical: 8 },
+  switchNote: { fontSize: 12 },
+  reelSwitches: { gap: 8 },
+  reelSwitchRow: { paddingHorizontal: 16 },
+  reelSwitchText: { flex: 1, gap: 2, paddingVertical: 8 },
+  reelSwitchNote: { color: REEL.muted, fontSize: 12 },
 });

@@ -26,6 +26,8 @@ type Props = {
   muted: boolean;
   /** A sheet is open over the player: the sound drops, the video plays on. */
   ducked?: boolean;
+  /** Playback speed: 1 is normal, 0.25 to 2 is the range the bar offers. */
+  rate?: number;
   labels: { play: string; pause: string; like: string };
   onTap?: () => void;
   onLongPress?: () => void;
@@ -40,6 +42,7 @@ export function ReelVideo({
   active,
   muted,
   ducked = false,
+  rate = 1,
   labels,
   onTap,
   onLongPress,
@@ -86,6 +89,15 @@ export function ReelVideo({
   useEffect(() => {
     player.volume = ducked ? 0.25 : 1;
   }, [ducked, player]);
+
+  // Playback speed. A player that does not know the property keeps 1x.
+  useEffect(() => {
+    try {
+      player.playbackRate = rate;
+    } catch {
+      // An older native module plays at normal speed.
+    }
+  }, [player, rate]);
 
   // The phone leaves the app (home button, another app): the reel stops. When
   // the app comes back the reel on screen plays again, unless it was paused.

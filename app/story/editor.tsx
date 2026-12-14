@@ -95,6 +95,7 @@ import { useStoryStore } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { go, goBack, goReplace } from '@/utils/navigation';
+import { generateReelLink } from '@/utils/deepLink';
 
 const BRUSHES = ['#FFFFFF', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954'];
 // The sticker sheet: Question and Poll first, then the five stickers with their
@@ -163,6 +164,10 @@ export default function StoryEditorScreen() {
     intensity?: string;
     musicTitle?: string;
     musicArtist?: string;
+    /** A reel reshare: the poster arrives as `uri`, this adds its link sticker. */
+    reelId?: string;
+    /** `close_friends` publishes the story to that list. */
+    audience?: string;
   }>();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
@@ -186,6 +191,7 @@ export default function StoryEditorScreen() {
   const addDraft = useStoryStore((state) => state.addDraft);
 
   const uri = typeof params.uri === 'string' ? params.uri : '';
+  const reelId = typeof params.reelId === 'string' ? params.reelId : '';
   const kind: 'photo' | 'video' | 'boomerang' =
     params.kind === 'video' || params.kind === 'boomerang' ? params.kind : 'photo';
   const isVideo = kind === 'video' || kind === 'boomerang';
@@ -232,8 +238,8 @@ export default function StoryEditorScreen() {
         ]
       : []
   );
-  const [stickers, setStickers] = useState<StorySticker[]>(() =>
-    params.sticker
+  const [stickers, setStickers] = useState<StorySticker[]>(() => {
+    const initial: StorySticker[] = params.sticker
       ? [
           {
             id: newId('gif'),
@@ -244,8 +250,20 @@ export default function StoryEditorScreen() {
             label: 'STICKER',
           },
         ]
-      : []
-  );
+      : [];
+    // A reel reshare starts with the reel link already on the photo.
+    if (reelId) {
+      initial.push({
+        id: `link-reel-${reelId}`,
+        type: 'link',
+        x: 0.5,
+        y: 0.82,
+        url: generateReelLink(reelId),
+        label: 'View reel',
+      });
+    }
+    return initial;
+  });
   const [drawings, setDrawings] = useState<StoryDrawing[]>([]);
   const [currentStroke, setCurrentStroke] = useState<{ x: number; y: number }[]>([]);
   const [brush, setBrush] = useState(BRUSHES[0]);
@@ -282,7 +300,9 @@ export default function StoryEditorScreen() {
   // The preview's mix: the video's own sound and the music attached to it.
   const [videoVolume, setVideoVolume] = useState(1);
   const [musicVolume, setMusicVolume] = useState(0.8);
-  const [audience, setAudience] = useState<'everyone' | 'close_friends'>('everyone');
+  const [audience, setAudience] = useState<'everyone' | 'close_friends'>(
+    params.audience === 'close_friends' ? 'close_friends' : 'everyone'
+  );
   const [busy, setBusy] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);
   // The "…" circle: draw, save, download, discard — the tools that do not fit

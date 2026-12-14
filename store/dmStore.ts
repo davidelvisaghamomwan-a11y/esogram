@@ -74,6 +74,11 @@ export type OutgoingMessage = {
   username?: string;
   locationId?: string;
   locationName?: string;
+  /** Live location: the shared position and when the share ends. */
+  latitude?: number;
+  longitude?: number;
+  liveUntil?: string;
+  liveUpdatedAt?: string;
   call?: DmMessage['call'];
   /** Poll, question or quiz id for the interactive kinds. */
   interactionId?: string;
@@ -113,6 +118,10 @@ export type DmState = {
   purgeVanished: (threadId: string) => void;
 
   toggleReaction: (threadId: string, messageId: string, emoji: string) => void;
+  /** A new position for a live location the signed-in account is sharing. */
+  updateLiveLocation: (threadId: string, messageId: string, fix: { latitude: number; longitude: number }) => void;
+  /** End a live location share early. */
+  stopLiveLocation: (threadId: string, messageId: string) => void;
   deleteMessage: (threadId: string, messageId: string) => void;
   unsendMessage: (threadId: string, messageId: string) => void;
   editMessage: (threadId: string, messageId: string, text: string) => void;
@@ -343,6 +352,10 @@ export const useDmStore = create<DmState>()((set, get) => ({
       username: payload.username,
       locationId: payload.locationId,
       locationName: payload.locationName,
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      liveUntil: payload.liveUntil,
+      liveUpdatedAt: payload.liveUntil ? nowIso() : undefined,
       call: payload.call,
       interactionId: payload.interactionId,
       replyToId: payload.replyToId,
@@ -436,6 +449,10 @@ export const useDmStore = create<DmState>()((set, get) => ({
       username: payload.username,
       locationId: payload.locationId,
       locationName: payload.locationName,
+      latitude: payload.latitude,
+      longitude: payload.longitude,
+      liveUntil: payload.liveUntil,
+      liveUpdatedAt: payload.liveUntil ? nowIso() : undefined,
       call: payload.call,
       interactionId: payload.interactionId,
       replyToId: payload.replyToId,
@@ -979,6 +996,28 @@ export const useDmStore = create<DmState>()((set, get) => ({
   markUnread: (threadId) =>
     set((state) => ({
       threads: state.threads.map((item) => (item.id === threadId ? { ...item, unread: 1 } : item)),
+    })),
+
+  updateLiveLocation: (threadId, messageId, fix) =>
+    set((state) => ({
+      messages: {
+        ...state.messages,
+        [threadId]: (state.messages[threadId] ?? []).map((item) =>
+          item.id === messageId
+            ? { ...item, latitude: fix.latitude, longitude: fix.longitude, liveUpdatedAt: nowIso() }
+            : item
+        ),
+      },
+    })),
+
+  stopLiveLocation: (threadId, messageId) =>
+    set((state) => ({
+      messages: {
+        ...state.messages,
+        [threadId]: (state.messages[threadId] ?? []).map((item) =>
+          item.id === messageId ? { ...item, liveStopped: true, liveUntil: nowIso() } : item
+        ),
+      },
     })),
 
   deleteThread: (threadId) =>

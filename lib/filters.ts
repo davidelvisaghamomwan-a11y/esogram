@@ -10,7 +10,17 @@ import { Platform } from 'react-native';
 import { apiRequest } from './api';
 import { isApiConfigured } from './config';
 
-export type FilterCategory = 'CLASSIC' | 'VINTAGE' | 'CINEMATIC' | 'BEAUTY' | 'BLACK_WHITE' | 'CUSTOM';
+export type FilterCategory =
+  | 'CLASSIC'
+  | 'CREATIVE'
+  | 'ADJUSTMENT'
+  | 'VINTAGE'
+  | 'CINEMATIC'
+  | 'BEAUTY'
+  | 'BLACK_WHITE'
+  | 'SPARK'
+  | 'WIDE_COLOR'
+  | 'CUSTOM';
 
 export type FilterParams = {
   /** 1 is unchanged; 1.1 is 10% brighter. */
@@ -195,7 +205,18 @@ type RawFilter = {
   created_at?: string;
 };
 
-const CATEGORIES: FilterCategory[] = ['CLASSIC', 'VINTAGE', 'CINEMATIC', 'BEAUTY', 'BLACK_WHITE', 'CUSTOM'];
+const CATEGORIES: FilterCategory[] = [
+  'CLASSIC',
+  'CREATIVE',
+  'ADJUSTMENT',
+  'VINTAGE',
+  'CINEMATIC',
+  'BEAUTY',
+  'BLACK_WHITE',
+  'SPARK',
+  'WIDE_COLOR',
+  'CUSTOM',
+];
 
 function readParams(raw: RawFilter): Partial<FilterParams> {
   if (raw.params && typeof raw.params === 'object') return raw.params;

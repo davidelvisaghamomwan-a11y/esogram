@@ -71,6 +71,8 @@ export type ReelComment = {
   createdAt: string;
   isVerified?: boolean;
   likes: number;
+  /** The author pinned this comment to the top. */
+  pinned?: boolean;
 };
 
 /** One camera effect behind `/reels/effects/:effectId`. */

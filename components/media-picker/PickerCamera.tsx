@@ -33,6 +33,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { getDefaultMode, setDefaultMode, type CameraDefaultMode } from '@/lib/cameraPrefs';
 import { formatDuration, type PickerAsset } from '@/lib/mediaPickerData';
 import { PICKER_BLUE, type PickerTokens } from '@/lib/mediaPickerTheme';
 
@@ -63,6 +64,8 @@ export function PickerCamera({
   const [facing, setFacing] = useState<'back' | 'front'>('back');
   const [flash, setFlash] = useState<Flash>('off');
   const [mode, setMode] = useState<Mode>('photo');
+  // The mode the camera starts in, set in Camera settings and kept on the phone.
+  const [defaultMode, setDefaultModeState] = useState<CameraDefaultMode>('photo');
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [timer, setTimer] = useState<0 | 3 | 10>(0);
@@ -83,6 +86,28 @@ export function PickerCamera({
   const shortPress = useRef(true);
   const busyRef = useRef(false);
   const startedAt = useRef(0);
+  const defaultApplied = useRef(false);
+
+  // The saved mode applies once, when the camera opens.
+  useEffect(() => {
+    let alive = true;
+    void getDefaultMode().then((saved) => {
+      if (!alive || defaultApplied.current) return;
+      defaultApplied.current = true;
+      setDefaultModeState(saved);
+      setMode(saved);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /** Picks the mode the camera opens in next time. */
+  const chooseDefaultMode = (next: CameraDefaultMode) => {
+    setDefaultModeState(next);
+    setMode(next);
+    void setDefaultMode(next);
+  };
 
   useEffect(
     () => () => {
@@ -232,12 +257,20 @@ export function PickerCamera({
     return (
       <View style={styles.center}>
         <Ionicons name="camera-outline" size={46} color="#FFFFFF" />
-        <Text style={styles.hint}>Allow camera access to take a photo or a video.</Text>
-        <Pressable onPress={() => void requestPermission()} style={styles.allow} accessibilityRole="button">
-          <Text style={styles.allowText}>Allow camera</Text>
-        </Pressable>
+        <Text style={styles.permissionTitle}>Allow Esogram to use your camera and microphone</Text>
+        <Text style={styles.hint}>
+          This lets you share photos, record videos and try effects. You can change it any time in your device
+          settings.
+        </Text>
+        {permission.canAskAgain ? (
+          <Pressable onPress={() => void requestPermission()} style={styles.allow} accessibilityRole="button">
+            <Text style={styles.allowText}>Allow Permissions</Text>
+          </Pressable>
+        ) : null}
         <Pressable onPress={() => void Linking.openSettings()} style={styles.settingsLink} accessibilityRole="button">
-          <Text style={styles.settingsLinkText}>Open Settings</Text>
+          <Text style={[styles.settingsLinkText, !permission.canAskAgain && styles.settingsLinkStrong]}>
+            Open Settings
+          </Text>
         </Pressable>
       </View>
     );
@@ -413,6 +446,26 @@ export function PickerCamera({
           ))}
         </View>
 
+        {/* Quick chips: the timer and the grid, as in the brief. */}
+        <View style={styles.quickRow}>
+          <Pressable
+            onPress={() => setTimer(timer === 0 ? 3 : timer === 3 ? 10 : 0)}
+            style={[styles.chip, timer > 0 ? { backgroundColor: PICKER_BLUE } : null]}
+            accessibilityRole="button"
+            accessibilityLabel={timer === 0 ? 'Timer off' : `Timer ${timer} seconds`}>
+            <Ionicons name="timer-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.chipText}>{timer === 0 ? 'Timer' : `${timer}s`}</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setGrid(!grid)}
+            style={[styles.chip, grid ? { backgroundColor: PICKER_BLUE } : null]}
+            accessibilityRole="button"
+            accessibilityState={{ selected: grid }}
+            accessibilityLabel={grid ? 'Hide grid' : 'Show grid'}>
+            <Ionicons name="grid-outline" size={16} color="#FFFFFF" />
+          </Pressable>
+        </View>
+
         <Pressable
           onPress={() => setDual((value) => !value)}
           style={[styles.dualToggle, dual ? { backgroundColor: PICKER_BLUE } : null]}
@@ -428,6 +481,12 @@ export function PickerCamera({
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setSettingsOpen(false)} accessibilityLabel="Close settings" />
           <View style={[styles.sheet, { backgroundColor: tokens.dark ? '#1C1C1E' : '#FFFFFF' }]}>
             <Text style={[styles.sheetTitle, { color: tokens.text }]}>Camera settings</Text>
+            <Row
+              label="Starts in"
+              value={defaultMode === 'video' ? 'Video' : 'Photo'}
+              onPress={() => chooseDefaultMode(defaultMode === 'video' ? 'photo' : 'video')}
+              tokens={tokens}
+            />
             <Row label="Grid" value={grid ? 'On' : 'Off'} onPress={() => setGrid(!grid)} tokens={tokens} />
             <Row
               label="Timer"
@@ -471,11 +530,12 @@ function Row({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000000', overflow: 'hidden' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000000', gap: 12, padding: 24 },
-  hint: { color: '#FFFFFF', fontSize: 13, textAlign: 'center' },
+  hint: { color: '#FFFFFF', fontSize: 13, textAlign: 'center', lineHeight: 19 },
   allow: { backgroundColor: '#FFFFFF', borderRadius: 8, paddingHorizontal: 18, paddingVertical: 10, minHeight: 44 },
   allowText: { color: '#000000', fontWeight: '700', fontSize: 14 },
   settingsLink: { minHeight: 44, justifyContent: 'center' },
   settingsLinkText: { color: '#8E8E8E', fontSize: 13, textDecorationLine: 'underline' },
+  settingsLinkStrong: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   videoCard: { alignItems: 'center', justifyContent: 'center', gap: 8 },
   capturedActions: { position: 'absolute', bottom: 36, left: 0, right: 0, flexDirection: 'row', justifyContent: 'center', gap: 12 },
   capturedButton: { minWidth: 110, minHeight: 46, borderRadius: 23, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
@@ -486,6 +546,18 @@ const styles = StyleSheet.create({
   beauty: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(255,255,255,0.08)' },
   vignette: { ...StyleSheet.absoluteFillObject, borderWidth: 48, borderColor: 'rgba(0,0,0,0.28)' },
   gridLine: { position: 'absolute', backgroundColor: 'rgba(255,255,255,0.35)' },
+  permissionTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700', textAlign: 'center' },
+  quickRow: { position: 'absolute', bottom: 124, flexDirection: 'row', gap: 10 },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  chipText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   top: { position: 'absolute', top: 8, left: 8, right: 8, flexDirection: 'row', justifyContent: 'space-between' },
   topRight: { flexDirection: 'row', gap: 8 },
   circle: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },

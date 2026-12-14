@@ -3,6 +3,8 @@
  *
  * Pick one person for a chat, or several for a group. `?to=username` preselects
  * a person, so a "Message" button elsewhere can jump straight here.
+ * `?reelId=456` sends that reel as the first message, so the Reels share sheet
+ * reaches the same recipient picker as the rest of the app.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
@@ -18,7 +20,7 @@ import { go, goBack, goReplace } from '@/utils/navigation';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 
 export default function NewMessageScreen() {
-  const params = useLocalSearchParams<{ to?: string }>();
+  const params = useLocalSearchParams<{ to?: string; reelId?: string }>();
   const theme = useTheme();
   const { gutter, safeBottom } = useLayout();
   const me = useProfileStore((state) => state.me);
@@ -26,7 +28,15 @@ export default function NewMessageScreen() {
   const blocked = useProfileStore((state) => state.blocked);
   const following = useProfileStore((state) => state.following);
   const ensureThreadWith = useDmStore((state) => state.ensureThreadWith);
+  const sendReel = useDmStore((state) => state.send);
   const threads = useDmStore((state) => state.threads);
+
+  // A Reels share arrives with the reel to send as the first message.
+  const reelId = typeof params.reelId === 'string' ? params.reelId : '';
+  const openThread = (threadId: string) => {
+    if (reelId) sendReel(threadId, { kind: 'reel', reelId });
+    return threadId;
+  };
 
   const preselected = typeof params.to === 'string' ? params.to : '';
   const [selected, setSelected] = useState<string[]>(
@@ -64,7 +74,7 @@ export default function NewMessageScreen() {
     if (selected.length === 0) return;
     if (selected.length === 1) {
       const id = ensureThreadWith(selected[0]);
-      if (id) goReplace(`/direct/t/${id}`);
+      if (id) goReplace(`/direct/t/${openThread(id)}`);
       return;
     }
     go(`/direct/group/create?members=${encodeURIComponent(selected.join(','))}`);
@@ -79,11 +89,11 @@ export default function NewMessageScreen() {
         !thread.request
     );
     if (existing) {
-      go(`/direct/t/${existing.id}`);
+      go(`/direct/t/${openThread(existing.id)}`);
       return;
     }
     const id = ensureThreadWith(username);
-    if (id) go(`/direct/t/${id}`);
+    if (id) go(`/direct/t/${openThread(id)}`);
   };
 
   return (

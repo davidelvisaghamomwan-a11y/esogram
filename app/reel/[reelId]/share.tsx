@@ -81,6 +81,21 @@ export default function ReelShareScreen() {
         </ScrollView>
 
         <ReelSheetRow
+          icon={<Ionicons name="add-circle-outline" size={21} color={REEL_COLORS.text} />}
+          label="Add to your story"
+          onPress={share.addToStory}
+        />
+        <ReelSheetRow
+          icon={<Ionicons name="people-outline" size={21} color={REEL_COLORS.text} />}
+          label="Add to Close Friends story"
+          onPress={share.addToCloseFriendsStory}
+        />
+        <ReelSheetRow
+          icon={<Ionicons name="paper-plane-outline" size={21} color={REEL_COLORS.text} />}
+          label="Send in Direct"
+          onPress={share.openDirect}
+        />
+        <ReelSheetRow
           icon={<Ionicons name="link-outline" size={21} color={REEL_COLORS.text} />}
           label="Copy link"
           onPress={() => void share.copy()}
@@ -91,9 +106,9 @@ export default function ReelShareScreen() {
           onPress={() => void share.whatsapp()}
         />
         <ReelSheetRow
-          icon={<Ionicons name="add-circle-outline" size={21} color={REEL_COLORS.text} />}
-          label="Add reel to your story"
-          onPress={share.addToStory}
+          icon={<Ionicons name="at-outline" size={21} color={REEL_COLORS.text} />}
+          label="Share to Threads"
+          onPress={() => void share.threadsShare()}
         />
         <ReelSheetRow
           icon={<Ionicons name="gift-outline" size={21} color={REEL_COLORS.text} />}

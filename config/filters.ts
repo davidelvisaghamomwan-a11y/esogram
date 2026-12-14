@@ -66,10 +66,14 @@ export const FILTER_SURFACE: Record<
 export const FILTER_CATEGORIES: { id: FilterCategory | 'ALL'; label: string }[] = [
   { id: 'ALL', label: 'All' },
   { id: 'CLASSIC', label: 'Classic' },
+  { id: 'CREATIVE', label: 'Creative' },
+  { id: 'ADJUSTMENT', label: 'Adjust' },
   { id: 'VINTAGE', label: 'Vintage' },
-  { id: 'CINEMATIC', label: 'Cinematic' },
+  { id: 'CINEMATIC', label: 'Cinema' },
   { id: 'BEAUTY', label: 'Beauty' },
   { id: 'BLACK_WHITE', label: 'Black & White' },
+  { id: 'SPARK', label: 'Spark LUT' },
+  { id: 'WIDE_COLOR', label: 'Wide color' },
   { id: 'CUSTOM', label: 'Custom' },
 ];
 
@@ -118,6 +122,97 @@ export const NORMAL_FILTER: Filter = {
   isPublic: true,
   createdAt: '2026-01-01T00:00:00.000Z',
 };
+
+/**
+ * The named sets from the brief that the first tray did not carry yet:
+ * Classic extras, Creative, Adjustment and Cinema. Each one is still a small
+ * set of numbers, so a preview costs nothing extra.
+ */
+const NAMED_FILTERS: Filter[] = [
+  { ...NORMAL_FILTER, id: 'amaro', name: 'Amaro', params: P({ brightness: 1.1, contrast: 0.95, saturation: 1.1, warmth: 0.1, tintColor: '#E8C9A0', tintIntensity: 0.12 }) },
+  { ...NORMAL_FILTER, id: 'inkwell', name: 'Inkwell', category: 'BLACK_WHITE', params: P({ contrast: 1.3, grayscale: 1, vignette: 0.25 }) },
+  { ...NORMAL_FILTER, id: 'mayfair', name: 'Mayfair', params: P({ brightness: 1.08, contrast: 1.05, saturation: 1.05, tintColor: '#F3D6E4', tintIntensity: 0.14 }) },
+  { ...NORMAL_FILTER, id: 'ludwig', name: 'Ludwig', params: P({ brightness: 1.06, contrast: 1.1, saturation: 1.05, warmth: 0.08 }) },
+  { ...NORMAL_FILTER, id: 'crema', name: 'Crema', category: 'BEAUTY', params: P({ brightness: 1.09, contrast: 0.95, saturation: 0.95, warmth: 0.12, fade: 0.1 }) },
+  { ...NORMAL_FILTER, id: 'slumber', name: 'Slumber', category: 'VINTAGE', params: P({ brightness: 0.97, contrast: 1.05, saturation: 0.9, sepia: 0.18, fade: 0.16 }) },
+
+  { ...NORMAL_FILTER, id: 'boomerang', name: 'Boomerang', category: 'CREATIVE', params: P({ contrast: 1.12, saturation: 1.2, warmth: 0.06 }) },
+  { ...NORMAL_FILTER, id: 'cinematic', name: 'Cinematic', category: 'CREATIVE', params: P({ contrast: 1.2, saturation: 0.95, vignette: 0.3, tintColor: '#1F6F8B', tintIntensity: 0.1 }) },
+  { ...NORMAL_FILTER, id: 'grainy', name: 'Grainy', category: 'CREATIVE', params: P({ grain: 0.45, contrast: 1.05, fade: 0.08 }) },
+  { ...NORMAL_FILTER, id: 'gritty', name: 'Gritty', category: 'CREATIVE', params: P({ contrast: 1.3, saturation: 0.85, grain: 0.3, vignette: 0.25 }) },
+  { ...NORMAL_FILTER, id: 'halo', name: 'Halo', category: 'CREATIVE', params: P({ brightness: 1.16, contrast: 0.88, fade: 0.2, tintColor: '#FFF2CC', tintIntensity: 0.14 }) },
+  { ...NORMAL_FILTER, id: 'handheld', name: 'Handheld', category: 'CREATIVE', params: P({ contrast: 1.08, warmth: 0.1, grain: 0.22, vignette: 0.22 }) },
+  { ...NORMAL_FILTER, id: 'hyper', name: 'Hyper', category: 'CREATIVE', params: P({ contrast: 1.25, saturation: 1.5 }) },
+  { ...NORMAL_FILTER, id: 'lo-res', name: 'Lo-Res', category: 'CREATIVE', params: P({ contrast: 1.1, saturation: 1.2, grain: 0.5 }) },
+  { ...NORMAL_FILTER, id: 'moire', name: 'Moire', category: 'CREATIVE', params: P({ contrast: 1.15, grain: 0.35, tintColor: '#C7A0E8', tintIntensity: 0.16 }) },
+  { ...NORMAL_FILTER, id: 'midnight', name: 'Midnight', category: 'CREATIVE', params: P({ brightness: 0.88, contrast: 1.25, saturation: 0.8, tintColor: '#1B2A6B', tintIntensity: 0.22 }) },
+  { ...NORMAL_FILTER, id: 'emerald', name: 'Emerald', category: 'CREATIVE', params: P({ saturation: 1.1, tintColor: '#1F8A5B', tintIntensity: 0.2 }) },
+  { ...NORMAL_FILTER, id: 'grayscale', name: 'Grayscale', category: 'CREATIVE', params: P({ grayscale: 1, contrast: 1.05 }) },
+
+  { ...NORMAL_FILTER, id: 'fade', name: 'Fade', category: 'ADJUSTMENT', params: P({ fade: 0.3, contrast: 0.9 }) },
+  { ...NORMAL_FILTER, id: 'fade-cool', name: 'Fade Cool', category: 'ADJUSTMENT', params: P({ fade: 0.3, warmth: -0.2, tintColor: '#7FA8D8', tintIntensity: 0.12 }) },
+  { ...NORMAL_FILTER, id: 'fade-warm', name: 'Fade Warm', category: 'ADJUSTMENT', params: P({ fade: 0.3, warmth: 0.2, tintColor: '#FFC98A', tintIntensity: 0.12 }) },
+  { ...NORMAL_FILTER, id: 'boost', name: 'Boost', category: 'ADJUSTMENT', params: P({ brightness: 1.08, contrast: 1.16, saturation: 1.1 }) },
+  { ...NORMAL_FILTER, id: 'boost-cool', name: 'Boost Cool', category: 'ADJUSTMENT', params: P({ brightness: 1.06, contrast: 1.16, warmth: -0.2, tintColor: '#8EC7FF', tintIntensity: 0.1 }) },
+  { ...NORMAL_FILTER, id: 'boost-warm', name: 'Boost Warm', category: 'ADJUSTMENT', params: P({ brightness: 1.06, contrast: 1.16, warmth: 0.2, tintColor: '#FFB37F', tintIntensity: 0.1 }) },
+  { ...NORMAL_FILTER, id: 'color-grading', name: 'Color Grading', category: 'ADJUSTMENT', params: P({ contrast: 1.2, saturation: 0.95, tintColor: '#1F8A8A', tintIntensity: 0.14, vignette: 0.15 }) },
+  { ...NORMAL_FILTER, id: 'color-leak', name: 'Color Leak', category: 'ADJUSTMENT', params: P({ brightness: 1.06, fade: 0.1, tintColor: '#FF6B4A', tintIntensity: 0.2 }) },
+
+  { ...NORMAL_FILTER, id: 'cinema-blue', name: 'Cinema Blue', category: 'CINEMATIC', params: P({ contrast: 1.18, saturation: 0.9, tintColor: '#1B4F9B', tintIntensity: 0.18 }) },
+  { ...NORMAL_FILTER, id: 'cinema-red', name: 'Cinema Red', category: 'CINEMATIC', params: P({ contrast: 1.18, saturation: 0.95, tintColor: '#9B1B2E', tintIntensity: 0.16 }) },
+  { ...NORMAL_FILTER, id: 'crystal-clear', name: 'Crystal Clear', category: 'CINEMATIC', params: P({ brightness: 1.05, contrast: 1.12, saturation: 1.1 }) },
+  { ...NORMAL_FILTER, id: 'pastel-pink', name: 'Pastel Pink', category: 'CINEMATIC', params: P({ brightness: 1.08, contrast: 0.92, tintColor: '#F3B7C8', tintIntensity: 0.2 }) },
+  { ...NORMAL_FILTER, id: 'pastel-sky', name: 'Pastel Sky', category: 'CINEMATIC', params: P({ brightness: 1.08, contrast: 0.92, tintColor: '#B7D8F3', tintIntensity: 0.2 }) },
+];
+
+/**
+ * The LUT sets. A LUT is a colour table; here each table is stored as the same
+ * small set of numbers, so the phone draws it live and no file is shipped.
+ * The ids match the brief: LUT_SPARK_1..15 and COLOR_WIDE_LUT_1..26.
+ */
+const SPARK_TINTS = [
+  '#FF6B4A', '#FFB84A', '#F2E04A', '#9BE04A', '#4AE08C', '#4AD8E0', '#4A9BE0', '#6B4AE0',
+  '#B84AE0', '#E04AA8', '#E04A6B', '#C96B4A', '#8A6B4A', '#5A7A9B', '#7A5A8A',
+] as const;
+
+const WIDE_TINTS = [
+  '#E8C9A0', '#F3D6E4', '#D8E8F3', '#E8F3D8', '#F3E8D8', '#E0D8F3', '#F3D8E0', '#D8F3E8',
+  '#C9D8E8', '#E8D8C9', '#D8C9E8', '#E8E0C9', '#C9E8E0', '#E8C9C9', '#C9C9E8', '#E0C9E8',
+  '#C9E0E8', '#E8D8D8', '#D8E8C9', '#E8C9E0', '#C9E8D8', '#D8C9D8', '#E8E0E8', '#C9D8C9',
+  '#D8D8E8', '#E8E8D8',
+] as const;
+
+const sparkFilters: Filter[] = SPARK_TINTS.map((tint, index) => ({
+  ...NORMAL_FILTER,
+  id: `LUT_SPARK_${index + 1}`,
+  name: `Spark ${String(index + 1).padStart(2, '0')}`,
+  category: 'SPARK',
+  params: P({
+    brightness: 1 + ((index % 3) - 1) * 0.03,
+    contrast: 1.08 + (index % 4) * 0.03,
+    saturation: 0.95 + (index % 5) * 0.05,
+    warmth: ((index % 5) - 2) * 0.06,
+    vignette: index % 6 === 0 ? 0.18 : 0,
+    tintColor: tint,
+    tintIntensity: 0.14,
+  }),
+}));
+
+const wideColorFilters: Filter[] = WIDE_TINTS.map((tint, index) => ({
+  ...NORMAL_FILTER,
+  id: `COLOR_WIDE_LUT_${index + 1}`,
+  name: `Wide ${String(index + 1).padStart(2, '0')}`,
+  category: 'WIDE_COLOR',
+  params: P({
+    brightness: 1 + ((index % 4) - 1.5) * 0.02,
+    contrast: 0.98 + (index % 3) * 0.04,
+    saturation: 1 + ((index % 6) - 2.5) * 0.04,
+    warmth: ((index % 7) - 3) * 0.04,
+    fade: index % 5 === 0 ? 0.08 : 0,
+    tintColor: tint,
+    tintIntensity: 0.18,
+  }),
+}));
 
 /**
  * Every built-in filter, in the order the tray shows them. The Worker seeds
@@ -186,7 +281,7 @@ export const FILTERS: Filter[] = [
   },
   {
     ...NORMAL_FILTER,
-    id: 'lofi',
+    id: 'lo-fi',
     name: 'Lo-Fi',
     category: 'VINTAGE',
     params: P({ contrast: 1.25, saturation: 1.2, vignette: 0.35, grain: 0.1 }),
@@ -308,6 +403,9 @@ export const FILTERS: Filter[] = [
     category: 'CINEMATIC',
     params: P({ brightness: 0.92, contrast: 1.2, saturation: 0.9, tintColor: '#2B3F8A', tintIntensity: 0.2 }),
   },
+  ...NAMED_FILTERS,
+  ...sparkFilters,
+  ...wideColorFilters,
 ];
 
 /** One-tap intensity presets under the slider. */

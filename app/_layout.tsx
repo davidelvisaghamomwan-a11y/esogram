@@ -377,6 +377,7 @@ NativeSplash.preventAutoHideAsync().catch(() => {});
  *
  * Direct messages (all of these are deep links, with or without the prefix):
  *   /direct/inbox                     app/direct/inbox.tsx
+ *   /direct/ai                        app/direct/ai.tsx
  *   /direct/search                    app/direct/search.tsx
  *   /direct/new                       app/direct/new.tsx
  *   /direct/requests                  app/direct/requests.tsx

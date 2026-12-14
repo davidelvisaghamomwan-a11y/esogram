@@ -16,6 +16,8 @@ export type DmMessageKind =
   | 'reel'
   | 'story'
   | 'location'
+  /** A live position, valid until `liveUntil`, with a "Sharing Live Location" card. */
+  | 'live_location'
   | 'profile'
   | 'call'
   | 'link'
@@ -57,6 +59,12 @@ export type DmMessage = {
   /** Shared location. */
   locationId?: string;
   locationName?: string;
+  /** Live location: the last position the sender shared, and when it ends. */
+  latitude?: number;
+  longitude?: number;
+  liveUntil?: string;
+  liveUpdatedAt?: string;
+  liveStopped?: boolean;
   /** A logged audio or video call. */
   call?: DmCallLog;
   /** Poll, question or quiz id in `store/pollStore.ts`. */

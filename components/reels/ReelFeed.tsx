@@ -55,12 +55,16 @@ import { ReelGiftSheet } from './ReelGiftSheet';
 import { ReelInfo } from './ReelInfo';
 import { ReelOptionsSheet } from './ReelOptionsSheet';
 import { ReelProgress } from './ReelProgress';
+import { ReelSheet, ReelSheetRow } from './ReelSheet';
 import { ReelScrim } from './ReelScrim';
 import { ReelShareSheet } from './ReelShareSheet';
 import { ReelToast } from './ReelToast';
 import { ReelVideo } from './ReelVideo';
 
 type Sheet = 'comments' | 'share' | 'options' | null;
+
+/** The speeds the player offers, slow to fast, as the Android player does. */
+const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 type Props = {
   /** Open on this reel (deep link `esogram://reel/456`). */
@@ -147,6 +151,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const [feedMenu, setFeedMenu] = useState(false);
   const listRef = useRef<FlatList<Reel>>(null);
   const [progress, setProgress] = useState(0);
+  // Playback speed for every reel in this session. 1 is normal.
+  const [speed, setSpeed] = useState(1);
+  const [speedOpen, setSpeedOpen] = useState(false);
   const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
   const opened = useRef(false);
 
@@ -446,6 +453,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         renderItem={({ item, index }) => {
           const active = index === currentIndex;
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
+          const saved = Boolean(savedIds.includes(item.id) || item.savedByMe);
           return (
             <View style={{ height, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
               <ReelVideo
@@ -453,6 +461,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 active={active && sheet === null && focused}
                 muted={muted}
                 ducked={active && giftOpen}
+                rate={speed}
                 labels={LABELS}
                 onLongPress={() => {
                   if (active) setSheet('options');
@@ -484,6 +493,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               <ReelActions
                 reel={item}
                 liked={liked}
+                saved={saved}
                 bottom={railBottom}
                 onLike={() => {
                   haptic();
@@ -491,6 +501,10 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 }}
                 onComment={() => setSheet('comments')}
                 onShare={share}
+                onSave={() => {
+                  haptic();
+                  toggleSave(item.id);
+                }}
                 onMore={() => setSheet('options')}
                 onAudio={() => openAudio(item)}
                 gifts={giftsOnReel(item)}
@@ -539,10 +553,17 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           style={styles.feedButton}
           accessibilityRole="button"
           accessibilityLabel={`Choose the reels feed. Now: ${mode === 'following' ? 'Following' : 'For you'}`}>
-          <Text style={styles.topTitle}>{mode === 'following' ? 'Following' : 'For you'}</Text>
+          <Text style={styles.topTitle}>Reels</Text>
           <Ionicons name="chevron-down" size={18} color="#FFFFFF" />
         </Pressable>
         <View style={styles.topRight}>
+          <Pressable
+            onPress={() => setSpeedOpen(true)}
+            style={styles.speedButton}
+            accessibilityRole="button"
+            accessibilityLabel={`Playback speed, ${speed}x`}>
+            <Text style={styles.speedText}>{speed}x</Text>
+          </Pressable>
           <Pressable
             onPress={() => go('/create/reel')}
             style={styles.topButton}
@@ -596,6 +617,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             visible={sheet === 'comments'}
             reelId={currentReel.id}
             totalComments={currentReel.comments}
+            author={currentReel.username}
             onClose={() => setSheet(null)}
           />
           <ReelShareSheet
@@ -641,6 +663,25 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           />
         </>
       ) : null}
+
+      <ReelSheet
+        visible={speedOpen}
+        onClose={() => setSpeedOpen(false)}
+        title="Playback speed"
+        subtitle={`Now ${speed}x`}>
+        {SPEEDS.map((option) => (
+          <ReelSheetRow
+            key={option}
+            icon={<Ionicons name="speedometer-outline" size={21} color="#FFFFFF" />}
+            label={option === 1 ? 'Normal' : `${option}x`}
+            value={option === speed ? 'Selected' : undefined}
+            onPress={() => {
+              setSpeed(option);
+              setSpeedOpen(false);
+            }}
+          />
+        ))}
+      </ReelSheet>
 
       <ReelToast />
 
@@ -698,6 +739,18 @@ const styles = StyleSheet.create({
   },
   topTitle: { color: '#FFFFFF', fontSize: 19, fontWeight: '700' },
   topRight: { flexDirection: 'row', alignItems: 'center' },
+  speedButton: {
+    minHeight: 32,
+    minWidth: 44,
+    paddingHorizontal: 8,
+    marginRight: 2,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  speedText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   menuBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.35)' },
   menu: {
     position: 'absolute',

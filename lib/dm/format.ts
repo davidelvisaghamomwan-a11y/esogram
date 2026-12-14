@@ -87,6 +87,10 @@ export function previewOf(message: DmMessage | undefined, mine = false): string 
       return mine ? 'You replied to a story' : 'Replied to your story';
     case 'location':
       return `${prefix}Shared ${message.locationName || 'a location'}`;
+    case 'live_location':
+      return message.liveStopped || (message.liveUntil && new Date(message.liveUntil).getTime() <= Date.now())
+        ? `${prefix}Stopped sharing live location`
+        : `${prefix}Sharing Live Location`;
     case 'profile':
       return `${prefix}Shared a profile`;
     case 'call':

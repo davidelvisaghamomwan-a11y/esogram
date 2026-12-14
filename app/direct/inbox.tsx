@@ -260,6 +260,26 @@ export default function DmInboxScreen() {
         <ActiveCallBar />
         <NotesRow />
 
+        {/* The built-in assistant has its own thread, always at the top. */}
+        <Pressable
+          onPress={() => go('/direct/ai')}
+          style={[styles.aiRow, { borderBottomColor: theme.border }]}
+          accessibilityRole="button"
+          accessibilityLabel="Open Esogram AI chat">
+          <View style={[styles.aiAvatar, { backgroundColor: theme.ai }]}>
+            <Ionicons name="sparkles" size={18} color={theme.onAccent} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.aiName, { color: theme.text }]} numberOfLines={1}>
+              Esogram AI
+            </Text>
+            <Text style={[styles.aiPreview, { color: theme.textMuted }]} numberOfLines={1}>
+              Ask anything
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={theme.textMuted} />
+        </Pressable>
+
         <View style={[styles.tabs, { borderBottomColor: theme.border }]}>
           {(
             [
@@ -543,4 +563,16 @@ const styles = StyleSheet.create({
   },
   undoText: { flex: 1, fontSize: 13, fontWeight: '600' },
   undoAction: { fontSize: 13, fontWeight: '700' },
+  aiRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    minHeight: 56,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  aiAvatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  aiName: { fontSize: 15, fontWeight: '600' },
+  aiPreview: { fontSize: 13, marginTop: 2 },
 });

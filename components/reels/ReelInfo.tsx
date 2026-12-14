@@ -25,7 +25,7 @@ import { Avatar } from '@/components/Avatar';
 import { CaptionText } from '@/components/profile/CaptionText';
 import { StoryRing } from '@/components/story/StoryRing';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
-import type { Reel } from '@/lib/reels';
+import { formatCount, type Reel } from '@/lib/reels';
 import { useProfileStore } from '@/store/profileStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
@@ -128,6 +128,9 @@ export function ReelInfo({
         )
       ) : null}
 
+      {/* The view count, as the single-reel page shows under the caption. */}
+      <Text style={styles.views}>{formatCount(reel.views)} views</Text>
+
       {followedBy ? (
         <View style={styles.followedRow}>
           <Avatar source={users[followedBy]?.avatar} name={followedBy} size={18} />
@@ -226,6 +229,7 @@ const styles = StyleSheet.create({
   followPillOffline: { backgroundColor: '#777777', borderColor: '#777777' },
   caption: { color: '#FFFFFF', fontSize: 14, lineHeight: 19, paddingLeft: 2 },
   more: { color: '#D3D3D3', fontWeight: '600' },
+  views: { color: 'rgba(255,255,255,0.75)', fontSize: 12, paddingLeft: 2 },
   followedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2 },
   followedText: { color: '#FFFFFF', fontSize: 12, flexShrink: 1 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2, flexWrap: 'wrap' },

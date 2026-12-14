@@ -15,11 +15,13 @@ import { formatCount, type Reel } from '@/lib/reels';
 type Props = {
   reel: Reel;
   liked: boolean;
+  saved: boolean;
   /** Bottom of the rail, above the tab bar. */
   bottom: number;
   onLike: () => void;
   onComment: () => void;
   onShare: () => void;
+  onSave: () => void;
   onMore: () => void;
   onAudio: () => void;
   /** Gifts already sent on this reel. */
@@ -32,10 +34,12 @@ type Props = {
 export function ReelActions({
   reel,
   liked,
+  saved,
   bottom,
   onLike,
   onComment,
   onShare,
+  onSave,
   onMore,
   onAudio,
   gifts,
@@ -63,16 +67,30 @@ export function ReelActions({
         onPress={onComment}
         style={styles.item}
         accessibilityRole="button"
-        accessibilityLabel="Open comments">
+        accessibilityLabel={`Open comments, ${formatCount(reel.comments)}`}>
         <Icon name="comment" size={30} color="#FFFFFF" />
+        <Text style={styles.count}>{formatCount(reel.comments)}</Text>
       </Pressable>
 
       <Pressable
         onPress={onShare}
         style={styles.item}
         accessibilityRole="button"
-        accessibilityLabel="Share reel">
+        accessibilityLabel={`Share reel, ${formatCount(reel.shares)}`}>
         <Icon name="share" size={28} color="#FFFFFF" />
+        <Text style={styles.count}>{formatCount(reel.shares)}</Text>
+      </Pressable>
+
+      <Pressable
+        onPress={onSave}
+        style={styles.item}
+        accessibilityRole="button"
+        accessibilityLabel={saved ? 'Remove reel from saved' : 'Save reel'}>
+        <Icon
+          name={saved ? 'bookmark-filled' : 'bookmark'}
+          size={27}
+          color="#FFFFFF"
+        />
       </Pressable>
 
       <Pressable
