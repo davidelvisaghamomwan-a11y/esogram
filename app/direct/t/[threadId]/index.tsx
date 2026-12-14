@@ -369,6 +369,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
       sendFromPicker({
         kind: isVideo ? 'video' : 'photo',
         media: asset.uri,
+        mediaMimeType: asset.mimeType ?? undefined,
         durationMs: asset.duration ? asset.duration * 1000 : undefined,
       });
     } catch {
