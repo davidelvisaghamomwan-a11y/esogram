@@ -55,6 +55,20 @@ export type ThemeColors = {
   onAccent: string;
   /** Destructive actions (delete, errors). */
   danger: string;
+  /** A second surface for a card inside a card, or a pressed row. */
+  surfaceAlt: string;
+  /** A stronger divider, for the edge of a focused field. */
+  borderStrong: string;
+  /** The ring around a focused field or button. */
+  focus: string;
+  /** Success text and icons (saved, sent, correct answer). */
+  success: string;
+  /** Pale success fill for a badge or a notice. */
+  successSoft: string;
+  /** Warning text and icons (needs credit, check this). */
+  warning: string;
+  /** Pale warning fill for a badge or a notice. */
+  warningSoft: string;
   /** Message and sheet backdrop. */
   scrim: string;
   /** Loading placeholders. */
@@ -165,6 +179,13 @@ const LIGHT: ThemeColors = {
   locationText: '#121212',
   onAccent: '#FFFFFF',
   danger: '#ED4956',
+  surfaceAlt: '#F2F2F2',
+  borderStrong: '#B8B8B8',
+  focus: '#1877F2',
+  success: '#1A7F37',
+  successSoft: '#E7F6EC',
+  warning: '#B45309',
+  warningSoft: '#FEF3C7',
   scrim: 'rgba(0, 0, 0, 0.45)',
   skeleton: '#EFEFEF',
   input: '#FAFAFA',
@@ -236,6 +257,13 @@ const DARK: ThemeColors = {
   locationText: '#121212',
   onAccent: '#FFFFFF',
   danger: '#FF453A',
+  surfaceAlt: '#1A1A1A',
+  borderStrong: '#3A3A3A',
+  focus: '#4DA3FF',
+  success: '#4ADE80',
+  successSoft: 'rgba(34, 197, 94, 0.16)',
+  warning: '#FBBF24',
+  warningSoft: 'rgba(251, 191, 36, 0.16)',
   scrim: 'rgba(0, 0, 0, 0.65)',
   skeleton: '#1E1E1E',
   input: '#121212',
