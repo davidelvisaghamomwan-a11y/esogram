@@ -47,6 +47,8 @@ jobs:
         run: npm run lint
       - name: Worker JavaScript syntax
         run: node --check worker/src/index.js
+      - name: Voice-message R2/D1 handler tests
+        run: node scripts/voice-messages.test.cjs
       - name: Validate Firebase and Worker configuration
         run: node scripts/check-auth-config.mjs
       - name: Export iOS bundle
