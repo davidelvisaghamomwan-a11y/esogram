@@ -247,6 +247,14 @@ export async function uploadStoryMedia(
   return uploadMediaAs(media, 'story', options);
 }
 
+/** Uploads a comment image into its own R2 namespace. */
+export async function uploadCommentMedia(
+  media: PickedMedia,
+  options: UploadOptions = {}
+): Promise<UploadResult> {
+  return uploadMediaAs(media, 'comment', options);
+}
+
 /**
  * POSTs one file with XMLHttpRequest rather than fetch, because only XHR
  * reports how much of a 40 MB video has left the device. Abort works the same
@@ -295,7 +303,7 @@ async function postFile(
 
 async function uploadMediaAs(
   media: PickedMedia,
-  kind: 'post' | 'story',
+  kind: 'post' | 'story' | 'comment',
   options: UploadOptions = {}
 ): Promise<UploadResult> {
   if (!isUploadApiConfigured) {
