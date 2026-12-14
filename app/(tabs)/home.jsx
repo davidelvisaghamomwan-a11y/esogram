@@ -67,6 +67,10 @@ import { Image as ExpoImage } from 'expo-image';
 const PAGE_SIZE = 10;
 // One AI character post after every third real post.
 const AI_POST_EVERY = 3;
+// The AI mix starts with this many posts and grows with the real feed.
+const AI_POST_FIRST = 6;
+// An AI post shows only when it has a photo, like the feed rows before it.
+const hasAiPhoto = (post) => Boolean(post.media_url) || Boolean(post.media_urls?.length);
 
 const Home = () => {
   const [fontsLoaded, fontError] = useFonts({
@@ -139,8 +143,12 @@ const Home = () => {
   const [liveSessions, setLiveSessions] = useState([]);
   const [sponsoredAds, setSponsoredAds] = useState([]);
   // Fictional AI character posts: their photos show on Home under the stories.
+  // `aiPosts` holds every AI post fetched so far, not only the ones on screen.
   const [aiCharacterList, setAiCharacterList] = useState([]);
   const [aiPosts, setAiPosts] = useState([]);
+  // The Worker pages 30 AI posts at a time; this is the cursor for the next page.
+  const aiCursor = useRef(null);
+  const aiLoading = useRef(false);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
   // Set when GET /api/home fails, so the empty view can name the reason.
@@ -152,20 +160,17 @@ const Home = () => {
     void registerForPushToken().catch(() => {});
   }, []);
 
-  // The Studio publishes AI character posts. The newest three with a photo
-  // appear on Home, so their images are part of the feed and not hidden in the
-  // Studio. A failed request leaves the rest of Home untouched.
+  // The Studio publishes AI character posts. Their photos are part of the feed,
+  // not hidden in the Studio, so they show between the real posts. A failed
+  // request leaves the rest of Home untouched.
   useEffect(() => {
     let alive = true;
     Promise.all([aiCharactersApi.list(), aiCharactersApi.posts()])
       .then(([directory, page]) => {
         if (!alive) return;
         setAiCharacterList(Array.isArray(directory.characters) ? directory.characters : []);
-        setAiPosts(
-          (Array.isArray(page.posts) ? page.posts : [])
-            .filter((post) => Boolean(post.media_url) || Boolean(post.media_urls?.length))
-            .slice(0, 6)
-        );
+        setAiPosts((Array.isArray(page.posts) ? page.posts : []).filter(hasAiPhoto));
+        aiCursor.current = page.next ?? null;
       })
       .catch(() => {});
     return () => {
@@ -588,11 +593,40 @@ const Home = () => {
     () => Object.fromEntries(aiCharacterList.map((character) => [character.id, character])),
     [aiCharacterList]
   );
+  // A longer feed takes more AI posts: one for every third real post, and at
+  // least the first six. Newly fetched AI posts join the end of the mix, so the
+  // rows already on screen keep their place.
+  const aiWanted = Math.max(AI_POST_FIRST, Math.ceil(feedPosts.length / AI_POST_EVERY));
+  // Fetch the next AI page when the loaded AI posts cannot fill the mix yet.
+  // A failed request keeps the AI posts already on screen.
+  const loadMoreAi = useCallback(async (wanted) => {
+    if (aiLoading.current || !aiCursor.current) return;
+    aiLoading.current = true;
+    try {
+      let pool = aiPosts;
+      let cursor = aiCursor.current;
+      while (pool.length < wanted && cursor) {
+        const page = await aiCharactersApi.posts(undefined, cursor);
+        const known = new Set(pool.map((post) => post.id));
+        pool = [...pool, ...(page.posts ?? []).filter((post) => hasAiPhoto(post) && !known.has(post.id))];
+        cursor = page.next ?? null;
+        setAiPosts(pool);
+      }
+      aiCursor.current = cursor;
+    } catch {
+      // The next scroll tries again.
+    } finally {
+      aiLoading.current = false;
+    }
+  }, [aiPosts]);
+  useEffect(() => {
+    if (aiPosts.length < aiWanted) void loadMoreAi(aiWanted);
+  }, [aiPosts.length, aiWanted, loadMoreAi]);
   // The feed is one list: real posts with an AI character post mixed in
   // between them, so the AI photos sit in the flow and not in a block on top.
   const feedItems = useMemo(() => {
     const items = feedPosts.map((post) => ({ id: post.id, type: 'post', post }));
-    const extra = aiPosts.map((post) => ({
+    const extra = aiPosts.slice(0, aiWanted).map((post) => ({
       id: `ai-${post.id}`,
       type: 'ai',
       post,
@@ -607,7 +641,7 @@ const Home = () => {
     });
     // Any AI post left over goes to the end of the loaded feed.
     return next < extra.length ? [...mixed, ...extra.slice(next)] : mixed;
-  }, [feedPosts, aiPosts, aiAuthors]);
+  }, [feedPosts, aiPosts, aiAuthors, aiWanted]);
   const viewName =
     feedView === 'following'
       ? 'Following'
