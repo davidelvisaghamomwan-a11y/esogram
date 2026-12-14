@@ -451,6 +451,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       kind: payload.kind,
       text: payload.text,
       media: payload.media,
+      mediaMimeType: payload.mediaMimeType,
       durationMs: payload.durationMs,
       postId: payload.postId,
       reelId: payload.reelId,
