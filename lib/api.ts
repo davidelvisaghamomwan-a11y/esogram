@@ -1503,3 +1503,13 @@ export async function createAdvertiserCheckout(adId:string) {
 export async function fetchLiveTranslationToken(liveId:string) {
   return apiRequest<{token:string;expiresIn:number;liveId:string;languageModel:string}>(`/api/live/${encodeURIComponent(liveId)}/translation-token`,{method:'POST'});
 }
+
+/** Search public web pages through the Esogram Worker (SerpApi). */
+export async function searchWeb(query: string, options?: { country?: string; language?: string }) {
+  const params = new URLSearchParams({ q: query.trim() });
+  if (options?.country) params.set('gl', options.country);
+  if (options?.language) params.set('hl', options.language);
+  return apiRequest<{ query: string; results: Array<{ title: string; link: string; snippet: string; source: string; date: string | null }> }>(
+    `/api/search/web?${params.toString()}`
+  );
+}
