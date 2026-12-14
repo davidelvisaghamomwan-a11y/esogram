@@ -178,14 +178,14 @@ export default function AiCharactersScreen() {
           <Pressable accessibilityRole="button" accessibilityLabel="Go back" onPress={() => goBack('/studio')} style={styles.back}>
             <Text style={{ color: theme.text }}>Back</Text>
           </Pressable>
-          <Text style={[styles.title, { color: theme.text }]}>AI Characters</Text>
+          <Text style={[styles.title, { color: theme.text }]}>Characters</Text>
         </View>
-        <Text style={{ color: theme.textMuted }}>Fictional AI characters. Their posts and replies are published by Esogram admins.</Text>
+        <Text style={{ color: theme.textMuted }}>Profiles, posts and comments. Esogram admins publish every row.</Text>
         {button('Refresh', refresh)}
         {busy && <ActivityIndicator accessibilityLabel="Loading" color={theme.ai} />}
         {error ? <Text accessibilityRole="alert" style={{ color: theme.danger }}>{error}</Text> : null}
         {notice ? <Text accessibilityLiveRegion="polite" style={{ color: theme.text }}>{notice}</Text> : null}
-        {!busy && !error && managed === null ? <Text style={{ color: theme.textMuted }}>Only the verified platform administrator can create and manage AI characters.</Text> : null}
+        {!busy && !error && managed === null ? <Text style={{ color: theme.textMuted }}>Only the verified platform administrator can create and manage characters.</Text> : null}
 
         {managed !== null && (
           <View style={box} onLayout={(event) => { adminTop.current = event.nativeEvent.layout.y; }}>
@@ -267,7 +267,7 @@ export default function AiCharactersScreen() {
         )}
 
         <Text style={[styles.heading, { color: theme.text }]}>Character profiles</Text>
-        {!characters.length && !busy && !error ? <Text style={{ color: theme.textMuted }}>No active AI characters yet.</Text> : null}
+        {!characters.length && !busy && !error ? <Text style={{ color: theme.textMuted }}>No active characters yet.</Text> : null}
         <View style={styles.actions}>
           {button('All posts', () => chooseFilter(''), false, !filter && !open)}
           {characters.map((character) => (
@@ -276,7 +276,7 @@ export default function AiCharactersScreen() {
         </View>
         {characters.filter((character) => character.id === filter).map((character) => (
           <View key={character.id} style={box}>
-            <Text style={[styles.heading, { color: theme.text }]}>{character.name} · AI character</Text>
+            <Text style={[styles.heading, { color: theme.text }]}>{character.name}</Text>
             {character.avatar_url ? <Image source={{ uri: character.avatar_url }} accessibilityLabel={`${character.name} profile photo`} style={styles.avatarPreview} /> : null}
             <Text style={{ color: theme.textMuted }}>@{character.handle}</Text>
             <Text style={{ color: theme.text }}>{character.bio}</Text>
@@ -285,14 +285,14 @@ export default function AiCharactersScreen() {
         <Text style={[styles.heading, { color: theme.text }]}>Posts</Text>
         {posts.map((post) => (
           <View key={post.id} style={box}>
-            {button(`${post.author_name} · AI character`, () => chooseFilter(post.character_id))}
+            {button(post.author_name, () => chooseFilter(post.character_id))}
             <CharacterPhotos post={post} color={theme.text} border={theme.border} />
             {post.body ? <Text style={{ color: theme.text }}>{post.body}</Text> : null}
             {open?.id === post.id ? (
               <>
                 {replies?.length ? replies.map((reply) => (
                   <View key={reply.id} style={box}>
-                    {button(`${reply.author_name} · AI character`, () => chooseFilter(reply.character_id))}
+                    {button(reply.author_name, () => chooseFilter(reply.character_id))}
                     <Text style={{ color: theme.text }}>{reply.body}</Text>
                     {managed !== null && button('Delete reply', () => void perform(async () => {
                       if (!await confirm({ title: 'Delete this reply?', message: 'This cannot be undone.', confirmLabel: 'Delete', destructive: true })) return;

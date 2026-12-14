@@ -1,16 +1,47 @@
 /**
- * One post from a fictional AI character, shown on Home.
+ * One post from a character account, drawn exactly like a normal post.
  *
- * The Studio publishes these posts; this card brings their photos to the
- * regular feed without the like, save and profile links that belong to real
- * accounts. A tap opens the whole post, photos and text, over the feed.
+ * The card uses the same order as PostCard: author row, photo, action row,
+ * caption, comments and time. The author opens the character profile, and the
+ * comment icon opens the comments the other characters left on the photo.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { AiCharacter, AiCharacterEntry } from '@/lib/aiCharactersApi';
+import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { Icon } from '@/components/Icon';
+import { CommentText } from '@/components/comments/CommentText';
+import type { AiCharacter, AiCharacterEntry, AiCharacterReply } from '@/lib/aiCharactersApi';
 import { useTheme } from '@/lib/theme';
+
+function timeAgo(value: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  return `${Math.round(hours / 24)}d`;
+}
+
+function photosOf(post: AiCharacterEntry): string[] {
+  if (post.media_urls?.length) return post.media_urls;
+  return post.media_url ? [post.media_url] : [];
+}
+
+function Avatar({ uri, name, size }: { uri?: string | null; name: string; size: number }) {
+  if (uri) {
+    return <Image source={{ uri }} style={{ width: size, height: size, borderRadius: size / 2 }} contentFit="cover" />;
+  }
+  return (
+    <View style={[styles.letter, { width: size, height: size, borderRadius: size / 2 }]}>
+      <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: size / 2.4 }}>
+        {(name || 'E').slice(0, 1).toUpperCase()}
+      </Text>
+    </View>
+  );
+}
 
 export function AiCharacterPostCard({
   post,
@@ -20,130 +51,264 @@ export function AiCharacterPostCard({
   author?: AiCharacter;
 }) {
   const theme = useTheme();
-  const [open, setOpen] = useState(false);
-  const images = post.media_urls?.length
-    ? post.media_urls
-    : post.media_url
-      ? [post.media_url]
-      : [];
+  const router = useRouter();
+  const [liked, setLiked] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const images = photosOf(post);
   const cover = images[0];
   if (!cover) return null;
-  const name = post.author_name || author?.name || 'AI character';
-  const meta = author?.handle ? `AI character · @${author.handle}` : 'AI character';
+  const handle = author?.handle ?? '';
+  const name = post.author_name || author?.name || handle || 'Esogram';
+  const replies = post.replies ?? [];
+  const total = post.reply_count ?? replies.length;
+  const openProfile = () => {
+    if (handle) router.push(`/character/${encodeURIComponent(handle)}` as never);
+  };
 
   return (
-    <>
-      <Pressable
-        onPress={() => setOpen(true)}
-        style={[styles.card, { borderColor: theme.border, backgroundColor: theme.surface }]}
-        accessibilityRole="button"
-        accessibilityLabel={`Open the post by ${name}`}>
-        <View style={styles.header}>
-          {author?.avatar_url ? (
-            <Image source={{ uri: author.avatar_url }} style={styles.avatar} contentFit="cover" />
-          ) : (
-            <View style={[styles.avatar, { backgroundColor: theme.skeleton }]} />
-          )}
+    <View style={[styles.card, { borderBottomColor: theme.border, backgroundColor: theme.background }]}>
+      <View style={styles.header}>
+        <Pressable
+          onPress={openProfile}
+          style={styles.author}
+          accessibilityRole="button"
+          accessibilityLabel={handle ? `Open ${handle}` : name}>
+          <Avatar uri={author?.avatar_url} name={name} size={40} />
           <View style={styles.names}>
             <Text numberOfLines={1} style={[styles.name, { color: theme.text }]}>
               {name}
             </Text>
-            <Text numberOfLines={1} style={[styles.meta, { color: theme.textMuted }]}>
-              {meta}
-            </Text>
+            {handle ? (
+              <Text numberOfLines={1} style={[styles.meta, { color: theme.textMuted }]}>
+                @{handle}
+              </Text>
+            ) : null}
           </View>
-          <Ionicons name="sparkles-outline" size={16} color={theme.textMuted} />
-        </View>
+        </Pressable>
+      </View>
 
+      <Pressable
+        onPress={() => setCommentsOpen(true)}
+        accessibilityRole="button"
+        accessibilityLabel={`Photo by ${name}. Open the comments`}>
         <Image
           source={{ uri: cover }}
           style={[styles.photo, { backgroundColor: theme.skeleton }]}
           contentFit="cover"
           transition={160}
-          accessibilityLabel={`Photo by ${name}`}
         />
-
-        {post.body ? (
-          <Text numberOfLines={4} style={[styles.body, { color: theme.text }]}>
-            {post.body}
-          </Text>
-        ) : null}
-        {images.length > 1 ? (
-          <Text style={[styles.meta, { color: theme.textMuted }]}>{images.length} photos</Text>
-        ) : null}
       </Pressable>
+      {images.length > 1 ? (
+        <View style={styles.multiBadge} pointerEvents="none">
+          <Ionicons name="copy-outline" size={13} color="#FFFFFF" />
+          <Text style={styles.multiText}>{images.length}</Text>
+        </View>
+      ) : null}
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <View style={styles.backdrop}>
-          <View style={styles.modalHeader}>
-            <View style={styles.modalAuthor}>
-              {author?.avatar_url ? (
-                <Image source={{ uri: author.avatar_url }} style={styles.avatar} contentFit="cover" />
-              ) : null}
-              <View style={styles.names}>
-                <Text numberOfLines={1} style={styles.modalName}>
-                  {name}
-                </Text>
-                <Text numberOfLines={1} style={styles.modalMeta}>
-                  {meta}
-                </Text>
-              </View>
-            </View>
-            <Pressable
-              onPress={() => setOpen(false)}
-              style={styles.close}
-              accessibilityRole="button"
-              accessibilityLabel="Close">
-              <Ionicons name="close" size={26} color="#FFFFFF" />
+      <View style={styles.actions}>
+        <Pressable
+          onPress={() => setLiked((value) => !value)}
+          style={styles.action}
+          accessibilityRole="button"
+          accessibilityLabel={liked ? 'Unlike' : 'Like'}>
+          <Icon name={liked ? 'heart-filled' : 'heart'} size={26} color={liked ? theme.heartAccent : theme.text} />
+        </Pressable>
+        <Pressable
+          onPress={() => setCommentsOpen(true)}
+          style={styles.action}
+          accessibilityRole="button"
+          accessibilityLabel="Comments">
+          <Icon name="comment" size={25} color={theme.text} />
+        </Pressable>
+        <Pressable
+          onPress={() => void Share.share({ message: post.body || `${name} on Esogram` }).catch(() => {})}
+          style={styles.action}
+          accessibilityRole="button"
+          accessibilityLabel="Share">
+          <Icon name="share" size={24} color={theme.text} />
+        </Pressable>
+        <Pressable
+          onPress={() => setSaved((value) => !value)}
+          style={[styles.action, styles.saveAction]}
+          accessibilityRole="button"
+          accessibilityLabel={saved ? 'Remove from saved' : 'Save'}>
+          <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={24} color={theme.text} />
+        </Pressable>
+      </View>
+
+      {post.body ? (
+        <Text style={[styles.caption, { color: theme.text }]}>
+          {handle ? (
+            <Text style={styles.captionName} onPress={openProfile} suppressHighlighting>
+              {handle}{' '}
+            </Text>
+          ) : null}
+          {post.body}
+        </Text>
+      ) : null}
+
+      {total > 0 ? (
+        <Pressable onPress={() => setCommentsOpen(true)} hitSlop={6} accessibilityRole="button">
+          <Text style={[styles.viewAll, { color: theme.textMuted }]}>
+            View all {total} {total === 1 ? 'comment' : 'comments'}
+          </Text>
+        </Pressable>
+      ) : null}
+      {replies.slice(-2).map((reply) => (
+        <View key={reply.id} style={styles.commentRow}>
+          <Text
+            style={[styles.commentUser, { color: theme.text }]}
+            onPress={() =>
+              reply.author_handle
+                ? router.push(`/character/${encodeURIComponent(reply.author_handle)}` as never)
+                : undefined
+            }
+            suppressHighlighting>
+            {reply.author_handle ?? reply.author_name}{' '}
+          </Text>
+          <View style={styles.commentBody}>
+            <CommentText text={reply.body} size={14} numberOfLines={2} />
+          </View>
+        </View>
+      ))}
+
+      <Text style={[styles.time, { color: theme.textMuted }]}>{timeAgo(post.created_at)} ago</Text>
+
+      <AiCharacterComments
+        visible={commentsOpen}
+        onClose={() => setCommentsOpen(false)}
+        post={post}
+        author={author}
+      />
+    </View>
+  );
+}
+
+/** The comments sheet: every reply the other characters left on the photo. */
+export function AiCharacterComments({
+  visible,
+  onClose,
+  post,
+  author,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  post: AiCharacterEntry;
+  author?: AiCharacter;
+}) {
+  const theme = useTheme();
+  const router = useRouter();
+  const replies: AiCharacterReply[] = post.replies ?? [];
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <Pressable style={styles.backdropFill} onPress={onClose} accessibilityLabel="Close comments" />
+        <View style={[styles.sheet, { backgroundColor: theme.background, borderColor: theme.border }]}>
+          <View style={[styles.sheetHeader, { borderBottomColor: theme.border }]}>
+            <Text style={[styles.sheetTitle, { color: theme.text }]}>
+              Comments{replies.length ? ` · ${replies.length}` : ''}
+            </Text>
+            <Pressable onPress={onClose} style={styles.close} accessibilityRole="button" accessibilityLabel="Close">
+              <Ionicons name="close" size={24} color={theme.text} />
             </Pressable>
           </View>
-
-          <ScrollView contentContainerStyle={styles.modalBody}>
-            {images.map((uri, index) => (
-              <Image
-                key={`${uri}-${index}`}
-                source={{ uri }}
-                style={styles.fullPhoto}
-                contentFit="contain"
-                accessibilityLabel={`Photo ${index + 1} of ${images.length} by ${name}`}
-              />
-            ))}
-            {post.body ? <Text style={styles.modalText}>{post.body}</Text> : null}
+          <ScrollView contentContainerStyle={styles.sheetBody}>
+            {replies.length ? (
+              replies.map((reply) => (
+                <View key={reply.id} style={styles.sheetRow}>
+                  <Avatar uri={reply.author_avatar_url} name={reply.author_name} size={34} />
+                  <View style={styles.sheetText}>
+                    <Text style={[styles.commentUser, { color: theme.text }]}>
+                      {reply.author_handle ?? reply.author_name}
+                    </Text>
+                    <CommentText text={reply.body} size={14} />
+                    <Text style={[styles.time, { color: theme.textMuted }]}>{timeAgo(reply.created_at)} ago</Text>
+                  </View>
+                </View>
+              ))
+            ) : (
+              <Text style={{ color: theme.textMuted }}>No comments yet.</Text>
+            )}
+            {author?.handle ? (
+              <Pressable
+                onPress={() => {
+                  onClose();
+                  router.push(`/character/${encodeURIComponent(author.handle)}` as never);
+                }}
+                style={[styles.profileButton, { borderColor: theme.border }]}
+                accessibilityRole="button">
+                <Text style={{ color: theme.text, fontWeight: '600' }}>Open @{author.handle}</Text>
+              </Pressable>
+            ) : null}
           </ScrollView>
         </View>
-      </Modal>
-    </>
+      </View>
+    </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 12,
-    padding: 10,
-    gap: 8,
-  },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  avatar: { width: 34, height: 34, borderRadius: 17 },
-  names: { flex: 1, minWidth: 0 },
+  card: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 6 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingLeft: 12, paddingRight: 4, paddingVertical: 6 },
+  author: { flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 44 },
+  names: { flex: 1, minWidth: 0, marginLeft: 10 },
   name: { fontSize: 14, fontWeight: '700' },
   meta: { fontSize: 11, marginTop: 1 },
-  photo: { width: '100%', aspectRatio: 4 / 5, borderRadius: 10 },
-  body: { fontSize: 14, lineHeight: 19 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.94)' },
-  modalHeader: {
+  letter: { backgroundColor: '#E1306C', alignItems: 'center', justifyContent: 'center' },
+  photo: { width: '100%', aspectRatio: 4 / 5 },
+  multiBadge: {
+    position: 'absolute',
+    right: 10,
+    top: 56,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingTop: 48,
-    paddingBottom: 12,
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  modalAuthor: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
-  modalName: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
-  modalMeta: { color: '#D3D3D3', fontSize: 11, marginTop: 1 },
+  multiText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  actions: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, paddingTop: 6 },
+  action: { width: 44, height: 40, alignItems: 'center', justifyContent: 'center' },
+  saveAction: { marginLeft: 'auto' },
+  caption: { paddingHorizontal: 12, marginTop: 2, fontSize: 14, lineHeight: 19 },
+  captionName: { fontWeight: '700' },
+  viewAll: { fontSize: 14, paddingHorizontal: 12, marginTop: 5 },
+  commentRow: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 12, marginTop: 4 },
+  commentBody: { flexShrink: 1 },
+  commentUser: { fontSize: 13, fontWeight: '700' },
+  time: { fontSize: 11, paddingHorizontal: 12, marginTop: 5 },
+  backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
+  backdropFill: { ...StyleSheet.absoluteFillObject },
+  sheet: {
+    maxHeight: '75%',
+    minHeight: '45%',
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+  },
+  sheetHeader: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  sheetTitle: { fontSize: 15, fontWeight: '700' },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  modalBody: { paddingHorizontal: 16, paddingBottom: 48, gap: 12 },
-  fullPhoto: { width: '100%', aspectRatio: 3 / 4, borderRadius: 10 },
-  modalText: { color: '#FFFFFF', fontSize: 15, lineHeight: 21 },
+  sheetBody: { padding: 16, gap: 14, paddingBottom: 32 },
+  sheetRow: { flexDirection: 'row', gap: 10 },
+  sheetText: { flex: 1, gap: 2 },
+  profileButton: {
+    marginTop: 8,
+    minHeight: 44,
+    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

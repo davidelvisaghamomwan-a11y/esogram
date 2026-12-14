@@ -312,21 +312,24 @@ export function PostVideoPlayer({
         />
       ) : null}
 
-      <Animated.View style={{ width, height, opacity: fade }}>
-        <Pressable
-          onPress={handlePress}
-          accessibilityRole="button"
-          accessibilityLabel={postId ? 'Open this video full screen' : labels.play}
-          style={{ width, height }}>
-          <VideoView
-            player={player}
-            style={{ width, height }}
-            contentFit="cover"
-            nativeControls={false}
-            allowsFullscreen={false}
-          />
-        </Pressable>
+      <Animated.View style={{ width, height, opacity: fade }} pointerEvents="none">
+        <VideoView
+          player={player}
+          style={{ width, height }}
+          contentFit="cover"
+          nativeControls={false}
+          allowsFullscreen={false}
+        />
       </Animated.View>
+
+      {/* The tap layer sits above the player: a native video view can keep the
+          touch, so the centre tap must land on this Pressable to open the Reel. */}
+      <Pressable
+        onPress={handlePress}
+        accessibilityRole="button"
+        accessibilityLabel={postId ? 'Open this video full screen' : labels.play}
+        style={[StyleSheet.absoluteFill, { width, height }]}
+      />
 
       {status === 'loading' ? (
         <View style={styles.centered} pointerEvents="none">

@@ -4,8 +4,14 @@ import type { PickedMedia } from '@/lib/uploads';
 
 export type AiCharacter = { id: string; handle: string; name: string; bio: string; avatar_url?: string | null };
 export type ManagedAiCharacter = AiCharacter & { active: 0 | 1 };
+export type AiCharacterReply = {
+  id: string; post_id: string; character_id: string; body: string; created_at: string;
+  author_name: string; author_handle?: string; author_avatar_url?: string | null;
+};
 export type AiCharacterEntry = {
   id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[];
+  /** The comments the other characters left on this post. */
+  replies?: AiCharacterReply[]; reply_count?: number;
 };
 
 const adminPath = '/api/admin/ai-characters';
@@ -34,6 +40,17 @@ async function withPhoto<T>(path: string, fields: Record<string, string>, photos
 
 export const aiCharacters = {
   list: () => apiRequest<{ characters: AiCharacter[] }>('/api/ai/characters'),
+  /** One character as the profile screen needs it: the person and their photos. */
+  profile: async (handle: string) => {
+    const { characters } = await aiCharacters.list();
+    const wanted = handle.replace(/^@/, '').toLowerCase();
+    const character = (characters ?? []).find((item) => item.handle?.toLowerCase() === wanted);
+    if (!character) throw new Error('This profile is not available.');
+    const page = await apiRequest<{ posts: AiCharacterEntry[]; next: string | null }>(
+      `${publicPosts}?character=${encodeURIComponent(character.id)}&before=`
+    );
+    return { character, posts: (page.posts ?? []).filter((post) => post.media_url || post.media_urls?.length) };
+  },
   manage: () => apiRequest<{ characters: ManagedAiCharacter[] }>(adminPath),
   posts: (character?: string, before?: string) => apiRequest<{ posts: AiCharacterEntry[]; next: string | null }>(
     `${publicPosts}?character=${encodeURIComponent(character ?? '')}&before=${encodeURIComponent(before ?? '')}`

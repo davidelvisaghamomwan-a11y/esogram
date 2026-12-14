@@ -588,14 +588,21 @@ export const useStoryStore = create<StoryState>((set, get) => ({
         : { status: 'failed', message: 'This story could not be published.' };
     }
     if (created) story.remoteId = created.id;
-    set((state) => {
-      const stories = {
-        ...state.stories,
-        [username]: [story, ...(state.stories[username] ?? []).filter((item) => !created || (item.id !== created.id && item.remoteId !== created.id))],
-      };
-      return { stories, archived: collectArchived(stories) };
-    });
-    persist(get());
+    try {
+      set((state) => {
+        const stories = {
+          ...state.stories,
+          [username]: [story, ...(state.stories[username] ?? []).filter((item) => !created || (item.id !== created.id && item.remoteId !== created.id))],
+        };
+        return { stories, archived: collectArchived(stories) };
+      });
+      persist(get());
+    } catch (error) {
+      // The Worker already has the story; a local write must not crash the screen.
+      return created
+        ? { status: 'published', id: created.id }
+        : { status: 'failed', message: error instanceof Error ? error.message : 'Could not save your story. Try again.' };
+    }
     return { status: created ? 'published' : 'local', id };
   },
 

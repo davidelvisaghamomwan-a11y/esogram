@@ -4243,18 +4243,23 @@ async function serveMedia(request, env, params) {
     // A random key, like an avatar. The app draws the image with a plain <Image>,
     // which sends no Authorization header.
   } else if (kind === 'post') {
+    // One row also says whether the author is private. A public post needs no
+    // viewer lookup, so a video player's many byte-range requests skip the
+    // token check and the extra queries and the first frame arrives sooner.
     const post = await one(
       env,
-      "SELECT user_id, moderation_status FROM posts WHERE (image_key = ? OR poster_key = ? OR thumb_key = ? OR preview_key = ?) AND deleted_at IS NULL AND COALESCE(moderation_status, 'approved') IN ('approved', 'sensitive')",
+      "SELECT p.user_id, p.moderation_status, COALESCE(u.is_private, 0) AS author_private FROM posts p JOIN users u ON u.id = p.user_id WHERE (p.image_key = ? OR p.poster_key = ? OR p.thumb_key = ? OR p.preview_key = ?) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')",
       key,
       key,
       key,
       key
     );
     if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
-    const viewer = await currentUser(request, env);
-    if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
-      return new Response('Not found', { status: 404, headers: CORS });
+    if (Number(post.author_private) === 1) {
+      const viewer = await currentUser(request, env);
+      if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
+        return new Response('Not found', { status: 404, headers: CORS });
+      }
     }
   } else if (kind === 'story') {
     const viewer = await currentUser(request, env);

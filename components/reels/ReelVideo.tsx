@@ -60,6 +60,15 @@ export function ReelVideo({
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = muted;
+    // Start after a small buffer instead of the platform default. A reel plays
+    // one or two seconds after the tap instead of waiting on a large buffer.
+    if (Platform.OS !== 'web') {
+      try {
+        instance.bufferOptions = { preferredForwardBufferDuration: 15, minBufferForPlayback: 1 };
+      } catch {
+        // An older native module keeps its own buffer defaults.
+      }
+    }
   });
   const [paused, setPaused] = useState(false);
   const [burst, setBurst] = useState(0);

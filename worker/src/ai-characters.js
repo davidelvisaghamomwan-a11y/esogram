@@ -104,6 +104,12 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       media_urls: keys.map((_, index) => `${url}/${index}`), media_key: undefined, media_keys: undefined };
   };
   const changed = (result) => Number(result.meta?.changes ?? 0) > 0;
+  // Generated text is plain words only: no markup, links or media tokens.
+  const cleanText = (value) => String(value ?? '')
+    .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const asAdmin = (handler) => async (request, env, params) => {
     await requireAdmin(request, env);
     return handler(request, env, params);
@@ -139,7 +145,34 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
         ${cursor ? 'AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))' : ''}
         ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, characterId, characterId,
         ...(cursor ? [cursor.created_at, cursor.created_at, before] : []));
-      return json({ posts: posts.slice(0, 30).map((post) => postUrl(request, post)), next: posts.length > 30 ? posts[29].id : null });
+      const page = posts.slice(0, 30);
+      // The comments under each photo travel with the page, so Home shows them
+      // without one request per post.
+      const repliesByPost = new Map();
+      if (page.length) {
+        const ids = page.map((post) => post.id);
+        const rows = await all(env, `SELECT r.id, r.post_id, r.character_id, r.body, r.created_at,
+          c.name AS author_name, c.handle AS author_handle, c.avatar_key
+          FROM ai_character_replies r JOIN ai_characters c ON c.id=r.character_id AND c.active=1
+          WHERE r.post_id IN (${ids.map(() => '?').join(',')}) ORDER BY r.created_at, r.id`, ...ids);
+        const origin = new URL(request.url).origin;
+        for (const row of rows) {
+          const list = repliesByPost.get(row.post_id) ?? [];
+          list.push({
+            ...row,
+            author_avatar_url: row.avatar_key ? `${origin}/api/ai/character-media/avatar/${row.character_id}` : null,
+            avatar_key: undefined,
+          });
+          repliesByPost.set(row.post_id, list);
+        }
+      }
+      return json({
+        posts: page.map((post) => {
+          const replies = repliesByPost.get(post.id) ?? [];
+          return { ...postUrl(request, post), replies, reply_count: replies.length };
+        }),
+        next: posts.length > 30 ? posts[29].id : null,
+      });
     }],
     ['GET', /^\/api\/ai\/character-media\/(?<kind>avatar|post)\/(?<id>[\w-]+)(?:\/(?<index>\d+))?$/, async (_request, env, params) => {
       const record = params.kind === 'avatar'
@@ -170,7 +203,7 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     ['POST', /^\/api\/admin\/ai-characters\/draft$/, asAdmin(async (request, env) => {
       const body = await bodyOf(request);
       const brief = text(body.brief, 600, 'Prompt');
-      const system = 'Write for a clearly labeled fictional AI character in Esogram. Use original content, do not impersonate real people, and return only the requested plain text without markup.';
+      const system = 'Write as the given character in Esogram. Use original content, do not impersonate real people, and return only the requested plain text without markup.';
       let prompt;
       let max = 500;
       if (body.kind === 'bio') {
@@ -184,7 +217,7 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       } else {
         throw invalid('Choose a bio, post or reply.');
       }
-      const result = (await generateText(env, system, prompt, 220)).trim();
+      const result = cleanText(await generateText(env, system, prompt, 220));
       if (!result) throw new HttpError(502, 'ai_empty_result', 'The AI provider returned no draft.');
       return json({ draft: result.slice(0, max) });
     })],
@@ -228,6 +261,25 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       } catch (error) {
         await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
         throw error;
+      }
+      // The other characters comment on the new photo post. A provider that is
+      // not set up, or a failed draft, leaves the post without comments.
+      if (body && keys.length && typeof generateText === 'function') {
+        try {
+          const commenters = await all(env,
+            'SELECT id, name, bio FROM ai_characters WHERE active=1 AND id!=? ORDER BY RANDOM() LIMIT 2',
+            params.id);
+          const system = 'Write one short, natural comment on a photo post. Plain text only: no links, no image or GIF tags. Stay in character and keep it under 120 characters.';
+          for (const commenter of commenters) {
+            const prompt = JSON.stringify({ task: 'Comment on this photo post.', name: commenter.name, bio: commenter.bio, post: body });
+            const draft = cleanText(await generateText(env, system, prompt, 120)).slice(0, 200);
+            if (!draft) continue;
+            await run(env, `INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
+              VALUES (?, ?, ?, ?, ?)`, id(), postId, commenter.id, draft, now());
+          }
+        } catch {
+          // Comments are extra: the post is already published.
+        }
       }
       return json({ id: postId }, 201);
     })],

@@ -128,7 +128,7 @@ export default function AiStudioScreen() {
           accessibilityRole="button"
           style={[styles.postRow, { borderColor: theme.border }]}>
           <Ionicons name="people-outline" size={20} color={theme.ai} />
-          <Text style={[styles.postText, { color: theme.text }]}>AI Characters</Text>
+          <Text style={[styles.postText, { color: theme.text }]}>Characters</Text>
           <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
         </Pressable>
 

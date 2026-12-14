@@ -22,7 +22,6 @@ import {
   BackHandler,
   FlatList,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -42,6 +41,7 @@ import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useLocationStore } from '@/store/locationStore';
 import { findLocationByName } from '@/lib/mockLocations';
 import { useReelsStore } from '@/store/reelsStore';
+import { Image as ExpoImage } from 'expo-image';
 import { showDeleteError } from '@/utils/deleteError';
 import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
@@ -176,6 +176,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     if (status === 'idle') void load();
     fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
   }, [status, load]);
+
+  // The still frames of the first reels load before a swipe, so the next reel
+  // never shows a black frame while its video starts.
+  useEffect(() => {
+    list.slice(0, 2).forEach((reel) => {
+      const uri = typeof reel.poster === 'string' ? reel.poster : undefined;
+      if (uri) void ExpoImage.prefetch(uri).catch(() => {});
+    });
+  }, [list]);
 
   // A deep link opens on its reel, once the list has that reel.
   useEffect(() => {
@@ -424,11 +433,12 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         decelerationRate="fast"
         getItemLayout={(_, index) => ({ length: height, offset: height * index, index })}
         style={{ height, width: frameWidth, alignSelf: 'center' }}
-        // Two rows above and below: the next two reels keep their source loaded.
+        // The next reel mounts at once and starts buffering, so a swipe plays
+        // at once instead of opening a new player and waiting.
         windowSize={5}
         maxToRenderPerBatch={2}
-        initialNumToRender={1}
-        removeClippedSubviews={Platform.OS !== 'web'}
+        initialNumToRender={2}
+        removeClippedSubviews={false}
         onScroll={onScroll}
         scrollEventThrottle={16}
         onEndReached={() => void useReelsStore.getState().loadMore()}

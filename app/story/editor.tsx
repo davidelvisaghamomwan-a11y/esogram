@@ -804,30 +804,38 @@ export default function StoryEditorScreen() {
     }
     setBusy(true);
     setAudience(target);
-    const result = await addStory({
-      kind,
-      image: isVideo ? undefined : uri,
-      video: isVideo ? uri : undefined,
-      durationMs,
-      audience: target,
-      stickers,
-      texts,
-      drawings,
-      filter: activeFilter?.name ?? 'Original',
-      filterIntensity,
-      effect: STORY_EFFECTS[effectIndex],
-      music: music ?? undefined,
-      photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
-      // The viewer plays the story at the mix set here.
-      videoVolume,
-      musicVolume,
-    });
+    let result: Awaited<ReturnType<typeof addStory>>;
+    try {
+      result = await addStory({
+        kind,
+        image: isVideo ? undefined : uri,
+        video: isVideo ? uri : undefined,
+        durationMs,
+        audience: target,
+        stickers,
+        texts,
+        drawings,
+        filter: activeFilter?.name ?? 'Original',
+        filterIntensity,
+        effect: STORY_EFFECTS[effectIndex] ?? 'None',
+        music: music ?? undefined,
+        photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
+        // The viewer plays the story at the mix set here.
+        videoVolume,
+        musicVolume,
+      });
+    } catch (problem) {
+      // A failed share must never close the editor: keep the canvas and say why.
+      setBusy(false);
+      flash(problem instanceof Error ? problem.message : 'Could not share your story. Try again.');
+      return;
+    }
     if (result.status === 'failed') {
       setBusy(false);
       flash(result.message);
       return;
     }
-    if (settings.saveToGallery) void saveGallery();
+    if (settings?.saveToGallery) void saveGallery();
     setBusy(false);
 
     if (mode === 'send') {
@@ -853,22 +861,29 @@ export default function StoryEditorScreen() {
       return;
     }
     setBusy(true);
-    const result = await addStory({
-      kind,
-      image: isVideo ? undefined : uri,
-      video: isVideo ? uri : undefined,
-      durationMs,
-      audience: 'close_friends',
-      stickers,
-      texts,
-      drawings,
-      filter: activeFilter?.name ?? 'Original',
-      filterIntensity,
-      music: music ?? undefined,
-      photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
-      videoVolume,
-      musicVolume,
-    });
+    let result: Awaited<ReturnType<typeof addStory>>;
+    try {
+      result = await addStory({
+        kind,
+        image: isVideo ? undefined : uri,
+        video: isVideo ? uri : undefined,
+        durationMs,
+        audience: 'close_friends',
+        stickers,
+        texts,
+        drawings,
+        filter: activeFilter?.name ?? 'Original',
+        filterIntensity,
+        music: music ?? undefined,
+        photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
+        videoVolume,
+        musicVolume,
+      });
+    } catch (problem) {
+      setBusy(false);
+      flash(problem instanceof Error ? problem.message : 'Could not share your story. Try again.');
+      return;
+    }
     setBusy(false);
     if (result.status === 'failed') {
       flash(result.message);

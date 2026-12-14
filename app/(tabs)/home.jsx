@@ -714,7 +714,7 @@ const Home = () => {
             <Icon name="heart" size={26} color={theme.text} />
           </Pressable>
           <Pressable
-            onPress={() => showNote(t.home.messagesEmpty)}
+            onPress={() => router.push('/direct/inbox')}
             style={styles.iconButton}
             accessibilityRole="button"
             accessibilityLabel="Messages">
@@ -882,9 +882,7 @@ const Home = () => {
         renderItem={({ item, index }) => (
           <View>
             {item.type === 'ai' ? (
-              <View style={{ paddingHorizontal: gutter, marginVertical: 8 }}>
-                <AiCharacterPostCard post={item.post} author={item.author} />
-              </View>
+              <AiCharacterPostCard post={item.post} author={item.author} />
             ) : (
               <PostCard
                 post={item.post}

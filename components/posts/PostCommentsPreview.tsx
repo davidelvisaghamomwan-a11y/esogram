@@ -6,6 +6,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useSuspendedStore } from '@/store/suspendedStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
+import { splitGifTokens } from '@/lib/mockComments';
 
 type Props = {
   comments: FeedComment[];
@@ -69,7 +70,9 @@ export function PostCommentsPreview({
               isVerified={Boolean(comment.isVerified || users[comment.username]?.isVerified)}
               size={12}
             />{' '}
-            {comment.text}
+            {/* The preview shows the words only: a picture or GIF comment is a
+                token in the text, not something to spell out here. */}
+            {splitGifTokens(comment.text).text || '📷 Photo'}
           </Text>
           <Pressable
             onPress={() => onToggleCommentLike(comment.id)}

@@ -571,16 +571,23 @@ export function MediaPickerScreen({ kind }: Props) {
     const store = useStoryStore.getState();
     for (const item of selected) {
       const isVideo = item.type === 'video';
-      const result = await store.addStory({
-        kind: isVideo ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo',
-        image: item.thumbnail ?? item.uri,
-        video: isVideo ? item.uri : undefined,
-        durationMs: Math.round(
-          (isVideo ? item.edit.trimEnd - item.edit.trimStart || item.duration || 15 : item.edit.photoDuration || 5) * 1000
-        ),
-        audience,
-        filter: item.edit.filter,
-      });
+      let result: Awaited<ReturnType<typeof store.addStory>>;
+      try {
+        result = await store.addStory({
+          kind: isVideo ? (tab === 'boomerang' ? 'boomerang' : 'video') : 'photo',
+          image: item.thumbnail ?? item.uri,
+          video: isVideo ? item.uri : undefined,
+          durationMs: Math.round(
+            (isVideo ? item.edit.trimEnd - item.edit.trimStart || item.duration || 15 : item.edit.photoDuration || 5) * 1000
+          ),
+          audience,
+          filter: item.edit.filter,
+        });
+      } catch (problem) {
+        setPublishing(false);
+        setError(problem instanceof Error ? problem.message : 'Could not share your story. Try again.');
+        return;
+      }
       if (result.status === 'failed') {
         setPublishing(false);
         setError(result.message);

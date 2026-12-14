@@ -29,6 +29,8 @@ const mocks = {
   '@/lib/config': { isApiConfigured: true },
   '@/lib/uploads': { uploadStoryMedia: async (media) => { uploads.push(media); if (uploadFails) throw Error('offline'); return { key: 'story/owner/media', mocked: false }; } },
   '@/store/profileStore': { useProfileStore: { getState: () => ({ me: 'owner' }) } },
+  '@/store/settingsStore': { useSettingsStore: { getState: () => ({ closeFriends: [] }) } },
+  '@/utils/cloudflareApi': { getUploadUrl: async () => null, uploadToSignedUrl: async () => false },
   '@/lib/storyApi': mockApi,
 };
 const js = ts.transpileModule(fs.readFileSync('store/storyStore.ts', 'utf8'), {
