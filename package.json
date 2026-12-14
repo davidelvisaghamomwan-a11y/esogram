@@ -11,6 +11,7 @@
     "lint": "expo lint",
     "link-account": "node scripts/link-account.mjs",
     "test:media": "node scripts/media-plan.test.mts",
+    "test:screens": "node scripts/screens.test.mts",
     "reels-format": "node scripts/reels-format-check.mjs",
     "reels-caption": "node scripts/reels-caption-check.mjs"
   },

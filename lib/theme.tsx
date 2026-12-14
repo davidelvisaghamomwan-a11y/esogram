@@ -158,6 +158,10 @@ export type ThemeColors = {
   /** Story poll sticker: the result bar, purple to pink. */
   pollGradientStart: string;
   pollGradientEnd: string;
+  /** APPSPEC §05 brand gradient: Pink to Orange to Purple. */
+  gradientPink: string;
+  gradientOrange: string;
+  gradientPurple: string;
 };
 
 const LIGHT: ThemeColors = {
@@ -236,6 +240,9 @@ const LIGHT: ThemeColors = {
   pollTrack: '#D9D9D9',
   pollGradientStart: '#7C3AED',
   pollGradientEnd: '#F472B6',
+  gradientPink: '#E1306C',
+  gradientOrange: '#F77737',
+  gradientPurple: '#833AB4',
 };
 
 const DARK: ThemeColors = {
@@ -314,6 +321,9 @@ const DARK: ThemeColors = {
   pollTrack: '#D9D9D9',
   pollGradientStart: '#7C3AED',
   pollGradientEnd: '#F472B6',
+  gradientPink: '#E1306C',
+  gradientOrange: '#F77737',
+  gradientPurple: '#B65BDD',
 };
 
 const STORAGE_KEY = 'esogram.themeMode';
