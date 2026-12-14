@@ -83,12 +83,13 @@ export async function postThreadMedia(
   mediaKey: string,
   kind: 'photo' | 'video',
   durationMs?: number,
-  caption?: string
+  caption?: string,
+  clientMessageId?: string
 ): Promise<{ id: string; body?: string | null; media_url: string | null; created_at: string } | null> {
   try {
     return await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ media_key: mediaKey, kind, duration_ms: durationMs ?? 0, body: caption ?? '' }),
+      body: JSON.stringify({ media_key: mediaKey, kind, duration_ms: durationMs ?? 0, body: caption ?? '', client_message_id: clientMessageId }),
     });
   } catch {
     return null;

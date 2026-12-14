@@ -394,7 +394,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
         const fileName = `dm-${id}.${extension}`;
         void uploadMessageFile(uri, fileName, mime)
           .then(async (uploaded) => {
-            const saved = await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text);
+            const saved = await postThreadMedia(threadId, uploaded.key, message.kind as 'photo' | 'video', message.durationMs, message.text, message.id);
             if (!saved) {
               settle('failed');
               return;
@@ -403,9 +403,17 @@ export const useDmStore = create<DmState>()((set, get) => ({
           })
           .catch(() => settle('failed'));
       }
+    } else if (message.kind === 'text' && message.text) {
+      // A message is not delivered until the Worker confirms its D1 write.
+      // Previously this branch marked text as sent without making a request,
+      // so it disappeared on the recipient's device and after a reload.
+      void postThreadMessage(threadId, message.text).then((saved) => {
+        settle(saved ? 'sent' : 'failed');
+      });
     } else {
-      // Non-file cards (GIFs, stickers, shared posts) are not media uploads.
-      settle('sent');
+      // Rich cards need their own server representation; never report them as
+      // delivered when only a local device row exists.
+      settle('failed');
     }
     return id;
   },
@@ -513,7 +521,7 @@ export const useDmStore = create<DmState>()((set, get) => ({
       const mime = target.kind === 'video' ? 'video/mp4' : 'image/jpeg';
       void uploadMessageFile(uri, `dm-${messageId}.${extension}`, mime)
         .then(async (uploaded) => {
-          const saved = await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text);
+          const saved = await postThreadMedia(threadId, uploaded.key, target.kind as 'photo' | 'video', target.durationMs, target.text, target.id);
           if (!saved) { settle('failed'); return; }
           settle('sent');
           set((state) => ({
