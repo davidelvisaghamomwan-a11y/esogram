@@ -16,9 +16,10 @@
  * /reels/audio/:audioId, /post/:id or /reel/:id.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { searchWeb } from '@/lib/api';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import {
   SEARCH_SORTS,
@@ -85,6 +86,33 @@ export function SearchResultsView({
   const [type, setType] = useState<SearchType>('all');
   const [sortOpen, setSortOpen] = useState(false);
   const [typeOpen, setTypeOpen] = useState(false);
+  const [webResults, setWebResults] = useState<Array<{ title: string; link: string; snippet: string; source: string; date: string | null }>>([]);
+  const [webLoading, setWebLoading] = useState(false);
+  const [webError, setWebError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const value = query.trim();
+    if (value.length < 2) {
+      setWebResults([]);
+      setWebError('');
+      setWebLoading(false);
+      return () => { active = false; };
+    }
+    setWebLoading(true);
+    setWebError('');
+    searchWeb(value, { country: 'it', language: 'it' })
+      .then((response) => {
+        if (active) setWebResults(response.results ?? []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setWebResults([]);
+        setWebError('Web results are temporarily unavailable.');
+      })
+      .finally(() => { if (active) setWebLoading(false); });
+    return () => { active = false; };
+  }, [query]);
 
   const results = useMemo(() => {
     const base = buildSearchResults({
@@ -172,7 +200,7 @@ export function SearchResultsView({
     </View>
   );
 
-  if (!hasResults(results)) {
+  if (!hasResults(results) && webResults.length === 0 && !webLoading) {
     return (
       <View style={styles.emptyWrap}>
         {tabs}
@@ -310,6 +338,29 @@ export function SearchResultsView({
           ) : (
             <TabEmpty text="No places match this search." />
           )
+        ) : null}
+        {tab === 'top' ? (
+          <View style={styles.webSection}>
+            <View style={styles.webHeading}>
+              <Text style={[styles.section, { color: theme.text }]}>Web results</Text>
+              {webLoading ? <ActivityIndicator size="small" color={theme.textMuted} /> : null}
+            </View>
+            {webResults.map((item, index) => (
+              <Pressable key={item.link || `web-${index}`}
+                onPress={() => { if (item.link) void Linking.openURL(item.link); }}
+                accessibilityRole="link"
+                accessibilityLabel={`Open web result: ${item.title}`}
+                style={[styles.webResult, { borderBottomColor: theme.border }]}>
+                <Text style={[styles.webSource, { color: theme.textMuted }]} numberOfLines={1}>
+                  {item.source || item.link}{item.date ? ` · ${item.date}` : ''}
+                </Text>
+                <Text style={[styles.webTitle, { color: theme.accent }]} numberOfLines={2}>{item.title}</Text>
+                {item.snippet ? <Text style={[styles.webSnippet, { color: theme.textMuted }]} numberOfLines={3}>{item.snippet}</Text> : null}
+              </Pressable>
+            ))}
+            {!webLoading && webError ? <Text style={[styles.webHint, { color: theme.textMuted }]}>{webError}</Text> : null}
+            {!webLoading && !webError && webResults.length === 0 ? <Text style={[styles.webHint, { color: theme.textMuted }]}>No public web results found.</Text> : null}
+          </View>
         ) : null}
       </ScrollView>
 
@@ -602,6 +653,13 @@ function TabEmpty({ text }: { text: string }) {
 }
 
 const styles = StyleSheet.create({
+  webSection: { paddingHorizontal: 14, paddingTop: 16, paddingBottom: 12 },
+  webHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  webResult: { paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, gap: 4 },
+  webSource: { fontSize: 11 },
+  webTitle: { fontSize: 15, fontWeight: '600', lineHeight: 20 },
+  webSnippet: { fontSize: 13, lineHeight: 18 },
+  webHint: { fontSize: 12, paddingVertical: 10 },
   fill: { flex: 1 },
   tabsBar: { borderBottomWidth: StyleSheet.hairlineWidth },
   tabs: { flexDirection: 'row', paddingHorizontal: 4 },
