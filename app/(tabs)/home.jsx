@@ -149,6 +149,9 @@ const Home = () => {
   // The Worker pages 30 AI posts at a time; this is the cursor for the next page.
   const aiCursor = useRef(null);
   const aiLoading = useRef(false);
+  // Bumped when the first AI page reloads, so an older page in flight cannot
+  // put the old AI posts back.
+  const aiGeneration = useRef(0);
   const [cursor, setCursor] = useState(null);
   const [loading, setLoading] = useState(true);
   // Set when GET /api/home fails, so the empty view can name the reason.
@@ -161,22 +164,27 @@ const Home = () => {
   }, []);
 
   // The Studio publishes AI character posts. Their photos are part of the feed,
-  // not hidden in the Studio, so they show between the real posts. A failed
-  // request leaves the rest of Home untouched.
-  useEffect(() => {
-    let alive = true;
-    Promise.all([aiCharactersApi.list(), aiCharactersApi.posts()])
-      .then(([directory, page]) => {
-        if (!alive) return;
-        setAiCharacterList(Array.isArray(directory.characters) ? directory.characters : []);
-        setAiPosts((Array.isArray(page.posts) ? page.posts : []).filter(hasAiPhoto));
-        aiCursor.current = page.next ?? null;
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
+  // not hidden in the Studio, so they show between the real posts. The first AI
+  // page also loads on pull-to-refresh, so a new Studio post shows at once and
+  // paging starts again from the newest post. A failed request leaves the AI
+  // posts already on screen.
+  const loadAiFirstPage = useCallback(async () => {
+    aiGeneration.current += 1;
+    const generation = aiGeneration.current;
+    try {
+      const [directory, page] = await Promise.all([aiCharactersApi.list(), aiCharactersApi.posts()]);
+      // A newer reload won the race; drop this older answer.
+      if (generation !== aiGeneration.current) return;
+      setAiCharacterList(Array.isArray(directory.characters) ? directory.characters : []);
+      setAiPosts((Array.isArray(page.posts) ? page.posts : []).filter(hasAiPhoto));
+      aiCursor.current = page.next ?? null;
+    } catch {
+      // Keep what Home already shows.
+    }
   }, []);
+  useEffect(() => {
+    void loadAiFirstPage();
+  }, [loadAiFirstPage]);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');
@@ -363,11 +371,16 @@ const Home = () => {
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await Promise.all([loadFirstPage(), useSuggestedStore.getState().refreshSuggested(true)]);
+      await Promise.all([
+        loadFirstPage(),
+        // The AI posts reload too, so a new Studio post joins the mix at once.
+        loadAiFirstPage(),
+        useSuggestedStore.getState().refreshSuggested(true),
+      ]);
     } finally {
       setRefreshing(false);
     }
-  }, [loadFirstPage]);
+  }, [loadAiFirstPage, loadFirstPage]);
 
   const handleLoadMore = useCallback(async () => {
     if (!cursor || loadingMore) return;
@@ -602,11 +615,14 @@ const Home = () => {
   const loadMoreAi = useCallback(async (wanted) => {
     if (aiLoading.current || !aiCursor.current) return;
     aiLoading.current = true;
+    const generation = aiGeneration.current;
     try {
       let pool = aiPosts;
       let cursor = aiCursor.current;
       while (pool.length < wanted && cursor) {
         const page = await aiCharactersApi.posts(undefined, cursor);
+        // A refresh started after this page; its first page is the truth now.
+        if (generation !== aiGeneration.current) return;
         const known = new Set(pool.map((post) => post.id));
         pool = [...pool, ...(page.posts ?? []).filter((post) => hasAiPhoto(post) && !known.has(post.id))];
         cursor = page.next ?? null;
