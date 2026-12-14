@@ -1267,6 +1267,7 @@ async function health(_request, env) {
       files: Boolean(env.FILES),
       firebase_project: Boolean(env.FIREBASE_PROJECT_ID),
       audius_api_key: Boolean(env.AUDIUS_API_KEY),
+      serpapi: Boolean(env.SERPAPI_API_KEY),
       stream_api_token: Boolean(env.CLOUDFLARE_STREAM_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID),
       fcm_service_account: Boolean(env.FCM_SERVICE_ACCOUNT_JSON),
       // AI safety scan: media is scanned only when both flags below are true.
@@ -1359,6 +1360,100 @@ async function musicArtistSearch(request, env) {
       handle: String(artist.handle ?? ''),
       artworkUrl: artist.profile_picture?.['150x150'] ?? artist.profile_picture?.['480x480'] ?? null,
     })),
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* Instagram profile — SerpApi                                                */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * GET /api/instagram/profile?username=<handle>
+ *
+ * SerpApi reads a public Instagram profile and its latest posts. The key stays
+ * in the Worker: the app bundle is public and must never hold it. SerpApi keeps
+ * a one hour cache for the same username, and a cached answer costs no credit.
+ */
+async function instagramProfile(request, env) {
+  await requireUser(request, env);
+  if (!env.SERPAPI_API_KEY) {
+    throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server');
+  }
+  const raw = String(new URL(request.url).searchParams.get('username') ?? '')
+    .trim()
+    .replace(/^@+/, '');
+  if (!/^[A-Za-z0-9._]{1,30}$/.test(raw)) {
+    throw new HttpError(400, 'invalid_instagram_username', 'Enter an Instagram username');
+  }
+
+  const endpoint = new URL('https://serpapi.com/search.json');
+  endpoint.searchParams.set('engine', 'instagram_profile');
+  endpoint.searchParams.set('profile_id', raw);
+  endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
+
+  let status = 0;
+  let payload = null;
+  try {
+    const response = await fetch(endpoint.toString(), { headers: { accept: 'application/json' } });
+    status = response.status;
+    payload = await response.json().catch(() => null);
+  } catch {
+    throw new HttpError(502, 'instagram_unreachable', 'Instagram search could not be reached');
+  }
+
+  const failure = typeof payload?.error === 'string' ? payload.error.trim() : '';
+  if (status === 401) {
+    throw new HttpError(502, 'instagram_key_rejected', 'Instagram search is not configured correctly on the server');
+  }
+  if (status === 429) {
+    throw new HttpError(429, 'instagram_search_busy', 'Instagram search is busy. Try again in a minute.');
+  }
+  if (/not found/i.test(failure)) {
+    throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
+  }
+  if (!payload || failure || status < 200 || status >= 300) {
+    throw new HttpError(502, 'instagram_search_failed', failure || 'Instagram search failed');
+  }
+
+  const profile = payload.profile_results ?? {};
+  if (!profile.username) {
+    throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
+  }
+  const picture = (item) =>
+    item.serpapi_display_url || item.display_url || item.serpapi_thumbnail_src || item.thumbnail_src || null;
+  const bioLinks = (Array.isArray(profile.bio_links) ? profile.bio_links : [])
+    .map((link) => ({
+      title: String(link.title ?? '').trim() || null,
+      url: String(link.url ?? link.redirect_url ?? '').trim(),
+    }))
+    .filter((link) => link.url.startsWith('http'))
+    .slice(0, 5);
+  const posts = (Array.isArray(profile.posts) ? profile.posts : []).slice(0, 30).map((post) => ({
+    id: String(post.id ?? ''),
+    shortcode: String(post.shortcode ?? ''),
+    url: post.shortcode ? `https://www.instagram.com/p/${post.shortcode}/` : null,
+    mediaType: post.is_video ? 'video' : 'image',
+    image: picture(post),
+    caption: String(post.accessibility_caption ?? '').trim() || null,
+    productType: post.product_type ?? null,
+  }));
+
+  return json({
+    profile: {
+      username: String(profile.username),
+      fullName: profile.full_name ?? null,
+      bio: profile.biography ?? null,
+      externalUrl: profile.external_url ?? null,
+      bioLinks,
+      avatar: profile.serpapi_profile_pic_url || profile.profile_pic_url || null,
+      followers: Number(profile.followers ?? 0),
+      following: Number(profile.following ?? 0),
+      isVerified: Boolean(profile.is_verified),
+      isPrivate: Boolean(profile.is_private),
+      isProfessional: Boolean(profile.is_professional_account),
+      hasReels: Boolean(profile.has_reels),
+    },
+    posts,
   });
 }
 
@@ -10370,6 +10465,7 @@ const ROUTES = [
   ['GET', /^\/api\/music\/tracks\/search$/, musicTrackSearch],
   ['GET', /^\/api\/music\/artists\/search$/, musicArtistSearch],
   ['GET', /^\/api\/music\/tracks\/(?<id>[^/]+)\/stream$/, musicTrackStream],
+  ['GET', /^\/api\/instagram\/profile$/, instagramProfile],
   ['POST', /^\/api\/auth\/two-factor$/, verifyLoginTwoFactor],
   ['GET', /^\/api\/settings\/translation$/, getTranslationSettings],
   ['PATCH', /^\/api\/settings\/translation$/, saveTranslationSettings],

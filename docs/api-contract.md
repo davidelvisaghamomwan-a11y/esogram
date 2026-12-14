@@ -602,6 +602,20 @@ not needed for search, trending, artist lookup or public track streaming.
 | GET | `/api/music/artists/search?q=&limit=20` | Artist profile search |
 | GET | `/api/music/tracks/:id/stream` | Streams audio bytes through the Worker; forwards HTTP Range requests for seeking |
 
+### Instagram profile lookup
+
+The Expo client never receives the SerpApi key. The Worker reads
+`SERPAPI_API_KEY` and calls SerpApi's Instagram Profile engine. The route needs a
+signed-in user.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| GET | `/api/instagram/profile?username=<handle>` | `{ profile, posts }`. The profile has the name, bio, links, avatar, follower and following counts and flags. `posts` holds up to 30 latest posts with the image, shortcode, public link and accessibility caption. |
+
+It answers `503` when the key is missing, `404` for an unknown profile and `429`
+when SerpApi is busy. SerpApi caches the same username for one hour, and a
+cached answer costs no credit.
+
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:f1735b6e9146e0e8f3bd373cf3812f722274fdec72af1006fcff36bb5eb360e1 -->

@@ -71,6 +71,7 @@ Never put a Worker secret in the app: the bundle is public.
 | `OPENAI_API_KEY` | AI Studio: caption, hashtags, AI host chat, reel ideas | Those routes answer `503` |
 | `GIPHY_API_KEY` | GIF and sticker search through the Worker | The GIPHY routes answer `503` |
 | `AUDIUS_API_KEY` | Music search and the stream proxy | Music routes answer `503`; a post can still have no soundtrack |
+| `SERPAPI_API_KEY` | Instagram profile lookup through the Worker | `/api/instagram/profile` answers `503` |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Stream video upload and live | Video upload and live answer `503` |
 | `CLOUDFLARE_STREAM_API_TOKEN` | Same, the token half | Same |
 | `FCM_SERVICE_ACCOUNT_JSON` | Push notifications | No push is sent; in-app notifications still work |
