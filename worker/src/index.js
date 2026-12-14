@@ -4054,7 +4054,7 @@ async function upload(request, env) {
     throw new HttpError(400, 'missing_file', 'No file in the request');
   }
   const kind = String(form.get('kind') ?? 'post');
-  if (!['post', 'story', 'avatar', 'message'].includes(kind)) {
+  if (!['post', 'story', 'avatar', 'message', 'comment'].includes(kind)) {
     throw new HttpError(400, 'invalid_kind', 'Unknown upload kind');
   }
   const type = file.type || 'application/octet-stream';
@@ -4141,7 +4141,7 @@ async function serveMedia(request, env, params) {
   const parts = key.split('/');
   const kind = parts[0];
   const ownerId = parts[1];
-  if (!['avatar', 'post', 'story', 'message', 'ai'].includes(kind) || !ownerId) {
+  if (!['avatar', 'post', 'story', 'message', 'comment', 'ai'].includes(kind) || !ownerId) {
     return new Response('Not found', { status: 404, headers: CORS });
   }
   if (kind === 'ai') {
@@ -4156,11 +4156,30 @@ async function serveMedia(request, env, params) {
       key,
       key
     );
-    if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
     const viewer = await currentUser(request, env);
-    if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
-      return new Response('Not found', { status: 404, headers: CORS });
+    if (post && post.user_id === ownerId) {
+      if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
+        return new Response('Not found', { status: 404, headers: CORS });
+      }
+    } else {
+      // Backward compatibility: comment images uploaded before the dedicated
+      // comment/ namespace were stored as post/ objects and referenced in body.
+      const legacyComment = await one(env,
+        'SELECT c.post_id FROM comments c WHERE c.user_id = ? AND c.deleted_at IS NULL AND instr(c.body, ?) > 0 LIMIT 1',
+        ownerId, key);
+      if (!legacyComment || !viewer) return new Response('Not found', { status: 404, headers: CORS });
+      try { await assertCanViewPost(env, legacyComment.post_id, viewer.id); }
+      catch { return new Response('Not found', { status: 404, headers: CORS }); }
     }
+  } else if (kind === 'comment') {
+    const viewer = await currentUser(request, env);
+    if (!viewer) return new Response('Not found', { status: 404, headers: CORS });
+    const comment = await one(env,
+      'SELECT c.post_id FROM comments c WHERE c.user_id = ? AND c.deleted_at IS NULL AND instr(c.body, ?) > 0 LIMIT 1',
+      ownerId, key);
+    if (!comment) return new Response('Not found', { status: 404, headers: CORS });
+    try { await assertCanViewPost(env, comment.post_id, viewer.id); }
+    catch { return new Response('Not found', { status: 404, headers: CORS }); }
   } else if (kind === 'story') {
     const viewer = await currentUser(request, env);
     const story = await one(env, `SELECT s.user_id FROM stories s JOIN users u ON u.id = s.user_id
