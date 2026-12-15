@@ -213,7 +213,7 @@ export const useFollowStore = create<FollowState>((set, get) => ({
       followedAt: {},
       hydrated: false,
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    // D1 and the UID-scoped cache are loaded again for the active account.
   },
 }));
 
