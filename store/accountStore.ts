@@ -14,7 +14,7 @@ import { MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
 import { deleteAccountToken } from '@/lib/accountTokens';
 import { auth } from '@/lib/firebase';
 import { signOut } from '@/lib/api';
-import { useProfileStore } from '@/store/profileStore';
+import { profileStoreReady, useProfileStore } from '@/store/profileStore';
 
 const STORAGE_KEY = 'esogram.accounts.v2';
 const LEGACY_STORAGE_KEY = 'instaclone.accounts.v1';
@@ -126,18 +126,20 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   },
 
   addAccount: async (input) => {
-    const id = input.id ?? auth?.currentUser?.uid;
-    if (!id || !auth?.currentUser || auth.currentUser.uid !== id) return false;
+    const user = auth?.currentUser;
+    const id = input.id ?? user?.uid;
+    if (!id || !user || user.uid !== id) return false;
     return get().activateAuthenticatedAccount({ ...input, id });
   },
 
   activateAuthenticatedAccount: (input) => {
     const state = get();
+    const user = auth?.currentUser;
     const id = input.id.trim();
     const username = input.username.trim().toLowerCase();
-    if (!id || !username || auth?.currentUser?.uid !== id) return false;
+    if (!id || !username || !user || user.uid !== id) return false;
 
-    const email = normalizeEmail(input.email ?? auth.currentUser.email);
+    const email = normalizeEmail(input.email ?? user.email);
     const existing = state.accounts.find((account) =>
       account.id === id
       || account.username === username
@@ -149,8 +151,8 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       username,
       name: input.name.trim() || existing?.name || username,
       avatar: input.avatar || existing?.avatar || '',
-      email: input.email ?? existing?.email ?? auth.currentUser.email ?? '',
-      phone: input.phone ?? existing?.phone ?? auth.currentUser.phoneNumber ?? '',
+      email: input.email ?? existing?.email ?? user.email ?? '',
+      phone: input.phone ?? existing?.phone ?? user.phoneNumber ?? '',
       birthday: input.birthday ?? existing?.birthday ?? '',
       gender: existing?.gender ?? 'Prefer not to say',
       pronouns: existing?.pronouns ?? '',
@@ -255,35 +257,40 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   },
 }));
 
-// Keep the device account list aligned with the actual Firebase session. The
-// profile cache is UID-scoped, so a matching authenticated profile is the
-// authoritative source for the account card shown in Account Center.
+// Wait for Firebase and the UID-scoped profile cache before restoring the
+// device account list. Then bind only a profile whose D1 id matches Firebase.
 if (typeof window !== 'undefined') {
-  useProfileStore.subscribe((profileState) => {
-    const user = auth?.currentUser;
-    const profile = profileState.me ? profileState.users[profileState.me] : undefined;
-    if (!user || !profile || profile.id !== user.uid) return;
-    const state = useAccountStore.getState();
-    if (state.activeId === user.uid && state.accounts.some((account) => account.id === user.uid)) return;
-    state.activateAuthenticatedAccount({
-      id: user.uid,
-      username: profile.username,
-      name: profile.displayName,
-      avatar: profile.avatar,
-      email: user.email ?? '',
-      phone: user.phoneNumber ?? '',
-    });
-  });
+  void (async () => {
+    await profileStoreReady.catch(() => {});
+    await useAccountStore.getState().hydrate();
 
-  if (auth) {
-    onAuthStateChanged(auth, (user) => {
-      if (user) return; // profileStore will bind the next authenticated profile.
+    const bindAuthenticatedProfile = (profileState: ReturnType<typeof useProfileStore.getState>) => {
+      const user = auth?.currentUser;
+      const profile = profileState.me ? profileState.users[profileState.me] : undefined;
+      if (!user || !profile || profile.id !== user.uid) return;
       const state = useAccountStore.getState();
-      if (!state.activeId) return;
-      set({ activeId: '' });
-      save({ accounts: state.accounts, activeId: '' });
-    });
-  }
+      if (state.activeId === user.uid && state.accounts.some((account) => account.id === user.uid)) return;
+      state.activateAuthenticatedAccount({
+        id: user.uid,
+        username: profile.username,
+        name: profile.displayName,
+        avatar: profile.avatar,
+        email: user.email ?? '',
+        phone: user.phoneNumber ?? '',
+      });
+    };
 
-  void useAccountStore.getState().hydrate();
+    bindAuthenticatedProfile(useProfileStore.getState());
+    useProfileStore.subscribe(bindAuthenticatedProfile);
+
+    if (auth) {
+      onAuthStateChanged(auth, (user) => {
+        if (user) return; // profileStore binds the next authenticated profile.
+        const state = useAccountStore.getState();
+        if (!state.activeId) return;
+        useAccountStore.setState({ activeId: '' });
+        save({ accounts: state.accounts, activeId: '' });
+      });
+    }
+  })();
 }
