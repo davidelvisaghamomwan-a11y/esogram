@@ -778,14 +778,22 @@ async function hydrate(uid: string | null): Promise<void> {
 
 // Consumers applying authenticated server data wait until Firebase has
 // restored the session and the matching account cache has finished loading.
+let initialHydrationComplete = false;
 export const profileStoreReady = canPersist
-  ? auth
-    ? auth.authStateReady().then(() => hydrate(auth.currentUser?.uid ?? null))
-    : hydrate(null)
+  ? (auth
+    ? auth.authStateReady().then(async () => {
+        await hydrate(auth.currentUser?.uid ?? null);
+        initialHydrationComplete = true;
+      })
+    : hydrate(null).then(() => { initialHydrationComplete = true; }))
   : Promise.resolve();
 
 if (canPersist && auth) {
   onAuthStateChanged(auth, (user) => {
+    // The first auth event is covered by profileStoreReady. Avoid starting a
+    // competing cache read that could finish after the authenticated profile
+    // has already been applied by the home screen.
+    if (!initialHydrationComplete) return;
     const uid = user?.uid ?? null;
     if (uid === hydratedUid && hydrated) return;
     useProfileStore.setState(initialState());
