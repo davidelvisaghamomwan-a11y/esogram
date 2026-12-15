@@ -13,7 +13,6 @@
  *   Remove follower -> removes only their edge; they are not notified.
  *   Block           -> blockedStore removes both edges and adds the block row.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -33,7 +32,6 @@ import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { useProfileStore } from '@/store/profileStore';
 
-const STORAGE_KEY = 'instaclone.follow.v1';
 
 type Persisted = {
   preferences: FollowPreferences;
