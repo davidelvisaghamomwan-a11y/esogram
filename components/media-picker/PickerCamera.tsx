@@ -78,6 +78,8 @@ export function PickerCamera({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [screenFlash, setScreenFlash] = useState(false);
   const [captured, setCaptured] = useState<PickerAsset | null>(null);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState('');
 
   const cameraRef = useRef<CameraView>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -87,6 +89,11 @@ export function PickerCamera({
   const shortPress = useRef(true);
   const busyRef = useRef(false);
   const startedAt = useRef(0);
+
+  useEffect(() => {
+    setCameraReady(false);
+    setCameraError('');
+  }, [facing]);
 
   // Restore saved camera choices when the picker camera opens.
   useEffect(() => {
@@ -156,7 +163,7 @@ export function PickerCamera({
 
   /** Photo, after the optional 3s/10s countdown. */
   const takePhoto = async () => {
-    if (!cameraRef.current || busyRef.current) return;
+    if (!cameraRef.current || !cameraReady || busyRef.current) return;
     busyRef.current = true;
     try {
       if (facing === 'front') {
@@ -185,7 +192,7 @@ export function PickerCamera({
   };
 
   const startRecording = async () => {
-    if (!cameraRef.current || recordingRef.current || busyRef.current) return;
+    if (!cameraRef.current || !cameraReady || recordingRef.current || busyRef.current) return;
     recordingRef.current = true;
     setRecording(true);
     setSeconds(0);
@@ -226,7 +233,7 @@ export function PickerCamera({
 
   /** Runs the shutter: tap -> photo, hold -> video. */
   const capture = () => {
-    if (busyRef.current || countdown !== null || captured) return;
+    if (busyRef.current || !cameraReady || countdown !== null || captured) return;
     if (timer > 0) {
       // Countdown then the action; the shutter ignores a second tap meanwhile.
       let left = timer;
@@ -350,7 +357,24 @@ export function PickerCamera({
         flash={mode === 'video' || mode === 'boomerang' ? (flash === 'on' ? 'on' : 'off') : flash}
         mode={mode === 'photo' ? 'picture' : 'video'}
         mirror={facing === 'front' && mirrorFrontCamera}
+        onCameraReady={() => { setCameraReady(true); setCameraError(''); }}
+        onMountError={({ message }) => { setCameraReady(false); setCameraError(message || 'The camera could not be started.'); }}
       />
+
+      {!cameraReady && !cameraError ? (
+        <View pointerEvents="none" style={styles.cameraStatus}>
+          <ActivityIndicator color="#FFFFFF" />
+          <Text style={styles.hint}>Starting camera…</Text>
+        </View>
+      ) : null}
+      {cameraError ? (
+        <View style={styles.cameraError}>
+          <Text style={styles.hint}>{cameraError}</Text>
+          <Pressable onPress={() => void Linking.openSettings()} style={styles.settingsLink} accessibilityRole="button">
+            <Text style={styles.settingsLinkText}>Open Settings</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Dual: live front camera as a small circle (back camera records). */}
       {dual && facing === 'back' ? (
@@ -557,6 +581,8 @@ function Row({
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000000', overflow: 'hidden' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000000', gap: 12, padding: 24 },
+  cameraStatus: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: 'rgba(0,0,0,0.22)' },
+  cameraError: { position: 'absolute', left: 24, right: 24, top: '42%', alignItems: 'center', gap: 8, padding: 16, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.8)' },
   hint: { color: '#FFFFFF', fontSize: 13, textAlign: 'center', lineHeight: 19 },
   allow: { backgroundColor: '#FFFFFF', borderRadius: 8, paddingHorizontal: 18, paddingVertical: 10, minHeight: 44 },
   allowText: { color: '#000000', fontWeight: '700', fontSize: 14 },
