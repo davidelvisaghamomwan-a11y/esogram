@@ -9,6 +9,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { MUSIC_TRENDING } from '@/lib/mockAll';
 import { useMusicStore } from '@/store/musicStore';
 import { AudioRow } from '@/components/music/AudioRow';
@@ -16,6 +17,7 @@ import { goBack } from '@/utils/navigation';
 
 export default function MusicSearchScreen() {
   const theme = useTheme();
+  const { gutter, contentMax } = useLayout();
   const search = useMusicStore((state) => state.search);
   const savedIds = useMusicStore((state) => state.savedIds);
   const toggleSave = useMusicStore((state) => state.toggleSave);
@@ -41,13 +43,13 @@ export default function MusicSearchScreen() {
         <Pressable onPress={() => goBack('/music')} style={styles.icon} accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color={theme.text} />
         </Pressable>
-        <View style={[styles.field, { backgroundColor: '#EFEFEF', borderColor: '#DBDBDB' }]}>
-          <Ionicons name="search" size={17} color="#737373" />
+        <View style={[styles.field, { backgroundColor: theme.input, borderColor: theme.border, marginRight: gutter, maxWidth: contentMax - 60 }]}>
+          <Ionicons name="search" size={17} color={theme.textMuted} />
           <TextInput
             value={query}
             onChangeText={setQuery}
             placeholder="Search music and artists"
-            placeholderTextColor="#737373"
+            placeholderTextColor={theme.textMuted}
             style={[styles.input, { color: theme.text }]}
             autoFocus
             autoCorrect={false}
@@ -56,13 +58,13 @@ export default function MusicSearchScreen() {
         </View>
       </View>
 
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40, width: contentMax, alignSelf: 'center' }}>
         {!query ? (
           <View style={{ padding: 14 }}>
             <Text style={[styles.section, { color: theme.text }]}>Trending searches</Text>
             <View style={styles.chips}>
               {MUSIC_TRENDING.map((word) => (
-                <Pressable key={word} onPress={() => setQuery(word)} style={[styles.chip, { backgroundColor: '#EFEFEF' }]}>
+                <Pressable key={word} onPress={() => setQuery(word)} style={[styles.chip, { backgroundColor: theme.surfaceAlt }]}>
                   <Text style={[styles.chipText, { color: theme.text }]}>{word}</Text>
                 </Pressable>
               ))}
