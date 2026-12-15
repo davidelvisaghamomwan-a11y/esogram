@@ -109,7 +109,18 @@ export default function CreateEditScreen() {
 }
 
 function CreateEditBody() {
-  const theme = useTheme();
+  const appTheme = useTheme();
+  // Photo creation uses Instagram's dark editing canvas regardless of the app-wide theme.
+  const theme = {
+    ...appTheme,
+    background: '#000000',
+    surface: '#1C1C1E',
+    text: '#FFFFFF',
+    textMuted: '#A8A8AD',
+    border: '#333336',
+    accent: '#E1306C',
+    mediaBackground: '#101012',
+  };
   const { height, mediaWidth, gutter } = useLayout();
   const router = useRouter();
   const params = useLocalSearchParams<{ filter?: string; intensity?: string; uri?: string }>();
@@ -886,11 +897,11 @@ function Tool({
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
+  screen: { flex: 1, backgroundColor: '#000000' },
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  previewWrap: { overflow: 'hidden', alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginTop: 8 },
+  previewWrap: { overflow: 'hidden', alignSelf: 'center', alignItems: 'center', justifyContent: 'center', marginTop: 8, borderRadius: 2 },
   imageLayer: { position: 'absolute' },
   counter: {
     position: 'absolute',
@@ -902,8 +913,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   counterText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  thumb: { width: 56, height: 56, borderRadius: 6, borderWidth: 2, overflow: 'hidden' },
-  segment: { flexDirection: 'row', borderRadius: 999, padding: 3 },
+  thumb: { width: 56, height: 56, borderRadius: 8, borderWidth: 2, overflow: 'hidden' },
+  segment: { flexDirection: 'row', borderRadius: 999, padding: 3, backgroundColor: '#1C1C1E' },
   segmentItem: { flex: 1, minHeight: 36, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   segmentText: { fontSize: 14, fontWeight: '700' },
   adjustHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 6 },
@@ -919,8 +930,8 @@ const styles = StyleSheet.create({
   filterThumbWrap: { width: 62, height: 62, borderRadius: 8, borderWidth: 2, overflow: 'hidden' },
   filterThumb: { width: '100%', height: '100%' },
   filterLabel: { fontSize: 11, marginTop: 5 },
-  toolsRow: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 14 },
-  tool: { alignItems: 'center', gap: 4, paddingHorizontal: 6 },
+  toolsRow: { flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 16, marginHorizontal: 12, marginTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#333336' },
+  tool: { alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 8, minWidth: 58, minHeight: 58 },
   toolLabel: { fontSize: 11 },
   textInput: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
   stickerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 12 },
