@@ -78,6 +78,7 @@ import { filterStyle, scaleParams } from '@/lib/filters';
 import { useFilterStore } from '@/store/filterStore';
 import { STORY } from '@/lib/storyTheme';
 import { isApiConfigured } from '@/lib/config';
+import { getAudiusStreamUrl } from '@/lib/audius';
 import {
   STICKER_LABELS,
   STICKER_TYPES,
@@ -713,7 +714,20 @@ export default function StoryEditorScreen() {
         sticker = { ...base, type: 'link', url: config.a || 'https://esogram.app', label: config.b || 'Open link' };
         break;
       case 'music':
-        sticker = { ...base, type: 'music', audioId: 'audio-night-market', title: config.a, artist: config.b };
+        if (!config.c) {
+          flash('Choose a track from the live music catalogue first');
+          return;
+        }
+        sticker = {
+          ...base,
+          type: 'music',
+          audioId: config.c,
+          title: config.a,
+          artist: config.b,
+          audioUrl: getAudiusStreamUrl(config.c),
+          startTime: 0,
+          duration: 15,
+        };
         break;
       case 'countdown':
         sticker = {
