@@ -800,7 +800,7 @@ let initialHydrationComplete = false;
 export const profileStoreReady = canPersist
   ? (auth
     ? auth.authStateReady().then(async () => {
-        await hydrate(auth.currentUser?.uid ?? null);
+        await hydrate(auth?.currentUser?.uid ?? null);
         initialHydrationComplete = true;
       })
     : hydrate(null).then(() => { initialHydrationComplete = true; }))
