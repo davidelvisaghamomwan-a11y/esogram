@@ -44,17 +44,19 @@ export default function AddMusicStoryScreen() {
   const colors = useTheme();
   const brandFontReady = useBrandFont();
   const bold = brandFontReady ? { fontFamily: BRAND_FONT } : null;
-  const params = useLocalSearchParams<{ uri?: string; kind?: string }>();
+  const params = useLocalSearchParams<{ uri?: string; kind?: string; duration?: string; trackId?: string; trackTitle?: string; startTime?: string; clipLength?: string; timelineStart?: string; style?: string }>();
   const uri = typeof params.uri === 'string' ? params.uri : '';
 
-  const [searchText, setSearchText] = useState('');
+  const storyDuration = Math.max(1, Math.min(15, Number(params.duration) || 15));
+  const [searchText, setSearchText] = useState(typeof params.trackTitle === 'string' ? params.trackTitle : '');
   const [tracks, setTracks] = useState<MusicTrack[]>([]);
   const [selected, setSelected] = useState<MusicTrack | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [clipLength, setClipLength] = useState<number>(15);
-  const [startTime, setStartTime] = useState('0');
-  const [style, setStyle] = useState<MusicStyle>('lyrics');
+  const [clipLength, setClipLength] = useState<number>(() => Math.min(15, storyDuration, Number(params.clipLength) || 15));
+  const [startTime, setStartTime] = useState(typeof params.startTime === 'string' ? params.startTime : '0');
+  const [timelineStart, setTimelineStart] = useState(typeof params.timelineStart === 'string' ? params.timelineStart : '0');
+  const [style, setStyle] = useState<MusicStyle>(params.style === 'cover' || params.style === 'minimal' ? params.style : 'lyrics');
   const player = useAudioPlayer(null);
   const playerStatus = useAudioPlayerStatus(player);
 
@@ -100,6 +102,7 @@ export default function AddMusicStoryScreen() {
   const chooseTrack = (track: MusicTrack) => {
     player.pause();
     setSelected(track);
+    setClipLength((current) => Math.min(current, storyDuration, Math.max(1, Math.floor(track.duration))));
   };
 
   const togglePreview = (track: MusicTrack) => {
@@ -114,9 +117,16 @@ export default function AddMusicStoryScreen() {
     player.play();
   };
 
+  const effectiveClipLength = selected
+    ? Math.max(1, Math.min(clipLength, storyDuration, Math.floor(selected.duration) || clipLength))
+    : Math.min(clipLength, storyDuration);
   const selectedStart = selected
-    ? Math.max(0, Math.min(Math.floor(Number(startTime) || 0), Math.max(0, selected.duration - clipLength)))
+    ? Math.max(0, Math.min(Math.floor(Number(startTime) || 0), Math.max(0, selected.duration - effectiveClipLength)))
     : 0;
+  const maxTimelineStart = Math.max(0, storyDuration - effectiveClipLength);
+  const selectedTimelineStart = Math.max(0, Math.min(Number(timelineStart) || 0, maxTimelineStart));
+  const maxClipLength = selected ? Math.max(1, Math.min(storyDuration, Math.floor(selected.duration) || storyDuration)) : storyDuration;
+  const availableClipLengths = Array.from(new Set([...MUSIC_DURATIONS.filter((seconds) => seconds <= maxClipLength), maxClipLength])).sort((a, b) => a - b);
 
   const done = () => {
     if (!selected) {
@@ -126,7 +136,8 @@ export default function AddMusicStoryScreen() {
     player.pause();
     setMusicDraft(uri, newStoryMusic(selected, {
       startTime: selectedStart,
-      duration: clipLength,
+      duration: effectiveClipLength,
+      timelineStart: selectedTimelineStart,
       style,
     }));
     if (router.canGoBack()) router.back();
@@ -146,7 +157,7 @@ export default function AddMusicStoryScreen() {
             cover={selected.cover}
             lyrics={selected.lyrics}
             startTime={selectedStart}
-            duration={clipLength}
+            duration={effectiveClipLength}
             playing={playerStatus.playing}
             compact
             style={styles.previewSticker}
@@ -228,12 +239,12 @@ export default function AddMusicStoryScreen() {
 
           <Text style={[styles.label, { color: colors.text }]}>Clip length</Text>
           <View style={styles.chipRow}>
-            {MUSIC_DURATIONS.map((seconds) => {
+            {availableClipLengths.map((seconds) => {
               const active = seconds === clipLength;
               return (
                 <TouchableOpacity
                   key={`duration-${seconds}`}
-                  onPress={() => setClipLength(seconds)}
+                  onPress={() => { setClipLength(seconds); setTimelineStart((value) => String(Math.min(Number(value) || 0, Math.max(0, storyDuration - seconds)))); }}
                   style={[
                     styles.chip,
                     {
@@ -262,7 +273,21 @@ export default function AddMusicStoryScreen() {
             accessibilityLabel="Music clip start time in seconds"
           />
           <Text style={[styles.note, { color: colors.textMuted }]}>
-            Available range: 0–{Math.max(0, Math.floor(selected.duration - clipLength))} seconds.
+            Song range: 0–{Math.max(0, Math.floor(selected.duration - effectiveClipLength))} seconds.
+          </Text>
+
+          <Text style={[styles.label, { color: colors.text }]}>Place on story timeline (seconds)</Text>
+          <TextInput
+            value={timelineStart}
+            onChangeText={setTimelineStart}
+            keyboardType="number-pad"
+            placeholder="0"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.startInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.input }]}
+            accessibilityLabel="Music clip position on the story timeline in seconds"
+          />
+          <Text style={[styles.note, { color: colors.textMuted }]}>
+            Story range: 0–{Math.floor(maxTimelineStart)} seconds.
           </Text>
 
           <Text style={[styles.label, { color: colors.text }]}>Style</Text>
