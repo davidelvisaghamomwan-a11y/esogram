@@ -114,6 +114,8 @@ export type EditorState = {
   overlay: OverlayMedia | null;
   audio: AudioTrack | null;
   voiceoverUri: string | null;
+  /** 0 to 100. */
+  voiceoverVolume: number;
   soundEffect: string | null;
   beatSync: boolean;
   /** 0 to 100. */
@@ -177,6 +179,7 @@ export type EditorState = {
   setMusicVolume: (value: number) => void;
   toggleSavedTrack: (id: string) => void;
   setVoiceoverUri: (uri: string | null) => void;
+  setVoiceoverVolume: (value: number) => void;
   setSoundEffect: (name: string | null) => void;
   applyBeatSync: () => void;
   setFilter: (filter: FilterName) => void;
@@ -215,6 +218,7 @@ const INITIAL = {
   overlay: null as OverlayMedia | null,
   audio: null as AudioTrack | null,
   voiceoverUri: null as string | null,
+  voiceoverVolume: 100,
   soundEffect: null as string | null,
   beatSync: false,
   cameraVolume: 100,
@@ -311,6 +315,7 @@ function draftFromState(state: EditorState): EditorDraft {
     stickers: state.stickers,
     audio: state.audio,
     voiceoverUri: state.voiceoverUri,
+    voiceoverVolume: state.voiceoverVolume,
     soundEffect: state.soundEffect,
     beatSync: state.beatSync,
     filter: state.filter,
@@ -587,6 +592,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     })),
 
   setVoiceoverUri: (voiceoverUri) => set({ voiceoverUri }),
+  setVoiceoverVolume: (value) => set({ voiceoverVolume: clamp(value, 0, 100) }),
   setSoundEffect: (soundEffect) => set({ soundEffect }),
 
   /** Cuts every main clip into beat-length pieces (120 BPM, one cut every 2 beats). */
@@ -777,6 +783,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       stickers: draft.stickers,
       audio: draft.audio,
       voiceoverUri: draft.voiceoverUri,
+      voiceoverVolume: draft.voiceoverVolume ?? 100,
       soundEffect: draft.soundEffect,
       beatSync: draft.beatSync,
       filter: draft.filter,
@@ -834,6 +841,7 @@ export function buildEditorResult(state: EditorState): EditorResultData | null {
     stickers: state.stickers,
     audio: state.audio,
     voiceoverUri: state.voiceoverUri,
+    voiceoverVolume: state.voiceoverVolume,
     soundEffect: state.soundEffect,
     cameraVolume: state.cameraVolume,
     musicVolume: state.musicVolume,

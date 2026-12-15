@@ -166,6 +166,7 @@ export type EditorDraft = {
   stickers: StickerOverlay[];
   audio: AudioTrack | null;
   voiceoverUri: string | null;
+  voiceoverVolume: number;
   soundEffect: string | null;
   beatSync: boolean;
   filter: FilterName;
@@ -201,6 +202,7 @@ export type EditorResultData = {
   stickers: StickerOverlay[];
   audio: AudioTrack | null;
   voiceoverUri: string | null;
+  voiceoverVolume: number;
   soundEffect: string | null;
   cameraVolume: number;
   musicVolume: number;

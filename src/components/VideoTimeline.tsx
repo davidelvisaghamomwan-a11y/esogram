@@ -48,9 +48,6 @@ const MIN_PPS = 16;
 const MAX_PPS = 140;
 const DEFAULT_PPS = 40;
 
-const TOTAL_TRACKS_H =
-  MAIN_H + OVERLAY_H + TEXT_H + STICKER_H + AUDIO_H + CAPTION_H + TRACK_GAP * 6;
-
 const frameCache = new Map<string, string[]>();
 const pendingFrames = new Map<string, Promise<string[]>>();
 
@@ -169,6 +166,16 @@ export function VideoTimeline({
   const minWidth = Math.max(200, windowWidth - 24);
   const contentWidth = SIDE * 2 + Math.max(minWidth - SIDE * 2, total * pps);
   const active = clips[currentClip];
+  // The audio track grows when a voiceover exists: music lane on top, voiceover lane below.
+  const hasMusicLane = Boolean(audio || soundEffect);
+  const audioTrackHeight = voiceoverUri ? 46 : AUDIO_H;
+  const topOverlay = RULER_H + MAIN_H + TRACK_GAP;
+  const topText = topOverlay + OVERLAY_H + TRACK_GAP;
+  const topStickers = topText + TEXT_H + TRACK_GAP;
+  const topAudio = topStickers + STICKER_H + TRACK_GAP;
+  const topCaptions = topAudio + audioTrackHeight + TRACK_GAP;
+  const timelineHeight = topCaptions + CAPTION_H + 8;
+  const musicLaneHeight = voiceoverUri && hasMusicLane ? 20 : audioTrackHeight;
 
   /* --------------------------- Filmstrip frames --------------------------- */
   const urisKey = useMemo(
@@ -337,7 +344,7 @@ export function VideoTimeline({
     const count = clamp(Math.round((total || 1) * 10), 12, 260);
     return Array.from({ length: count }).map((_, index) => {
       const value = Math.abs(Math.sin(index * 0.9 + 0.6) * Math.cos(index * 0.31));
-      return 4 + value * (AUDIO_H - 8);
+      return 3 + value * 13;
     });
   }, [total]);
 
@@ -376,7 +383,7 @@ export function VideoTimeline({
           scrollEnabled={!dragging}
           bounces={false}
           contentContainerStyle={{ width: contentWidth }}>
-          <View style={{ width: contentWidth, height: RULER_H + TOTAL_TRACKS_H + 8 }}>
+          <View style={{ width: contentWidth, height: timelineHeight }}>
             {/* Ruler */}
             <Pressable
               style={styles.ruler}
@@ -454,7 +461,7 @@ export function VideoTimeline({
 
             {/* Track 2: overlay media */}
             <Pressable
-              style={[styles.track, { top: RULER_H + MAIN_H + TRACK_GAP, height: OVERLAY_H }]}
+              style={[styles.track, { top: topOverlay, height: OVERLAY_H }]}
               onPress={(event) => seekFromRuler(event.nativeEvent.locationX)}>
               {overlay ? (
                 <TouchableOpacity
@@ -475,7 +482,7 @@ export function VideoTimeline({
 
             {/* Track 3: text */}
             <Pressable
-              style={[styles.track, { top: RULER_H + MAIN_H + OVERLAY_H + TRACK_GAP * 2, height: TEXT_H }]}
+              style={[styles.track, { top: topText, height: TEXT_H }]}
               onPress={(event) => seekFromRuler(event.nativeEvent.locationX)}>
               {texts.map((item) => (
                 <TouchableOpacity
@@ -504,7 +511,7 @@ export function VideoTimeline({
             <Pressable
               style={[
                 styles.track,
-                { top: RULER_H + MAIN_H + OVERLAY_H + TEXT_H + TRACK_GAP * 3, height: STICKER_H },
+                { top: topStickers, height: STICKER_H },
               ]}
               onPress={(event) => seekFromRuler(event.nativeEvent.locationX)}>
               {stickers.map((item) => (
@@ -530,22 +537,21 @@ export function VideoTimeline({
               ) : null}
             </Pressable>
 
-            {/* Track 5: audio / music */}
+            {/* Track 5: audio / music + voiceover */}
             <Pressable
-              style={[
-                styles.track,
-                {
-                  top: RULER_H + MAIN_H + OVERLAY_H + TEXT_H + STICKER_H + TRACK_GAP * 4,
-                  height: AUDIO_H,
-                },
-              ]}
+              style={[styles.track, { top: topAudio, height: audioTrackHeight }]}
               onPress={(event) => seekFromRuler(event.nativeEvent.locationX)}>
-              {audio || voiceoverUri || soundEffect ? (
+              {hasMusicLane ? (
                 <View
                   style={[
-                    styles.block,
+                    styles.audioLane,
                     styles.audioBlock,
-                    { left: SIDE, width: Math.max(60, total * pps) },
+                    {
+                      left: SIDE,
+                      top: 0,
+                      height: musicLaneHeight,
+                      width: Math.max(60, total * pps),
+                    },
                   ]}>
                   <View style={styles.waveform}>
                     {waveformBars.map((height, index) => (
@@ -553,14 +559,32 @@ export function VideoTimeline({
                     ))}
                   </View>
                   <Text style={styles.audioLabel} numberOfLines={1}>
-                    {audio ? audio.title : voiceoverUri ? 'Voiceover' : soundEffect ?? 'Audio'}
-                    {voiceoverUri && audio ? ' + Voiceover' : ''}
-                    {soundEffect ? ` + ${soundEffect}` : ''}
+                    {audio ? audio.title : soundEffect ?? 'Audio'}
+                    {audio && soundEffect ? ` + ${soundEffect}` : ''}
                   </Text>
                 </View>
-              ) : (
+              ) : null}
+              {voiceoverUri ? (
+                <View
+                  style={[
+                    styles.audioLane,
+                    styles.voiceoverBlock,
+                    {
+                      left: SIDE,
+                      top: hasMusicLane ? musicLaneHeight + 4 : 0,
+                      height: hasMusicLane ? 20 : audioTrackHeight,
+                      width: Math.max(60, total * pps),
+                    },
+                  ]}>
+                  <Ionicons name="mic" size={11} color={colors.text} />
+                  <Text style={styles.voiceoverBlockText} numberOfLines={1}>
+                    Voiceover
+                  </Text>
+                </View>
+              ) : null}
+              {!hasMusicLane && !voiceoverUri ? (
                 <Text style={[styles.emptyTrackHint, { left: SIDE }]}>Audio</Text>
-              )}
+              ) : null}
             </Pressable>
 
             {/* Track 6: captions */}
@@ -568,7 +592,7 @@ export function VideoTimeline({
               style={[
                 styles.track,
                 {
-                  top: RULER_H + MAIN_H + OVERLAY_H + TEXT_H + STICKER_H + AUDIO_H + TRACK_GAP * 5,
+                  top: topCaptions,
                   height: CAPTION_H,
                 },
               ]}
@@ -595,7 +619,7 @@ export function VideoTimeline({
 
             {/* Playhead across all tracks */}
             <View
-              style={[styles.playheadHit, { left: playheadX - 14 }]}
+              style={[styles.playheadHit, { left: playheadX - 14, height: timelineHeight }]}
               {...playheadPan.panHandlers}
               accessibilityRole="adjustable"
               accessibilityLabel="Playhead">
@@ -774,6 +798,23 @@ const styles = StyleSheet.create({
     backgroundColor: '#0E5A3A',
     paddingHorizontal: 0,
   },
+  audioLane: {
+    position: 'absolute',
+    borderRadius: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 5,
+    gap: 4,
+    overflow: 'hidden',
+  },
+  voiceoverBlock: {
+    backgroundColor: '#4B2A6B',
+  },
+  voiceoverBlockText: {
+    color: colors.text,
+    fontSize: 9,
+    fontWeight: '800',
+  },
   captionBlock: {
     backgroundColor: '#4A3A0E',
     paddingHorizontal: 2,
@@ -821,7 +862,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     width: 28,
-    height: RULER_H + TOTAL_TRACKS_H + 8,
     zIndex: 30,
   },
   playheadLine: {

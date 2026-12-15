@@ -414,6 +414,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const overlay = useEditorStore((state) => state.overlay);
   const audio = useEditorStore((state) => state.audio);
   const voiceoverUri = useEditorStore((state) => state.voiceoverUri);
+  const voiceoverVolume = useEditorStore((state) => state.voiceoverVolume);
   const soundEffect = useEditorStore((state) => state.soundEffect);
   const beatSync = useEditorStore((state) => state.beatSync);
   const cameraVolume = useEditorStore((state) => state.cameraVolume);
@@ -461,6 +462,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const setCameraVolume = useEditorStore((state) => state.setCameraVolume);
   const toggleSavedTrack = useEditorStore((state) => state.toggleSavedTrack);
   const setVoiceoverUri = useEditorStore((state) => state.setVoiceoverUri);
+  const setVoiceoverVolume = useEditorStore((state) => state.setVoiceoverVolume);
   const setSoundEffect = useEditorStore((state) => state.setSoundEffect);
   const applyBeatSync = useEditorStore((state) => state.applyBeatSync);
   const setFilter = useEditorStore((state) => state.setFilter);
@@ -516,6 +518,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const [audioQuery, setAudioQuery] = useState('');
   const [audioTab, setAudioTab] = useState<'trending' | 'saved'>('trending');
   const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
+  const [previewingVoice, setPreviewingVoice] = useState(false);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
 
@@ -524,6 +527,12 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const [stickerCategory, setStickerCategory] = useState<StickerCategory>('Trending');
 
   const soundRef = useRef<Audio.Sound | null>(null);
+  const voiceoverPreviewRef = useRef<Audio.Sound | null>(null);
+  const musicPlayerRef = useRef<Audio.Sound | null>(null);
+  const musicPlayerUriRef = useRef<string | null>(null);
+  const voiceoverPlayerRef = useRef<Audio.Sound | null>(null);
+  const voiceoverPlayerUriRef = useRef<string | null>(null);
+  const backingTokenRef = useRef(0);
   const recordingRef = useRef<Audio.Recording | null>(null);
   const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const sheetRef = useRef<BottomSheetModal>(null);
@@ -736,27 +745,50 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     if (activeClip?.type === 'video') void videoRef.current?.setRateAsync(speed, true);
   }, [speed, activeClip?.type, activeClip?.uri]);
 
-  // Stop the music preview when the volume slider moves.
+  // Apply the music volume to the audio sheet preview and the project playback.
   useEffect(() => {
     if (soundRef.current) void soundRef.current.setVolumeAsync(musicVolume / 100);
+    if (musicPlayerRef.current) void musicPlayerRef.current.setVolumeAsync(musicVolume / 100);
   }, [musicVolume]);
+
+  // Apply the voiceover volume to its preview and the project playback.
+  useEffect(() => {
+    if (voiceoverPreviewRef.current) {
+      void voiceoverPreviewRef.current.setVolumeAsync(voiceoverVolume / 100);
+    }
+    if (voiceoverPlayerRef.current) {
+      void voiceoverPlayerRef.current.setVolumeAsync(voiceoverVolume / 100);
+    }
+  }, [voiceoverVolume]);
 
   /* ------------------------------ Cleanup --------------------------------- */
 
   useEffect(
     () => () => {
+      backingTokenRef.current += 1;
       if (voiceTimerRef.current) clearInterval(voiceTimerRef.current);
       if (recordingRef.current) {
         const recording = recordingRef.current;
         recordingRef.current = null;
         void recording.stopAndUnloadAsync().catch(() => undefined);
       }
-      const sound = soundRef.current;
+      const sounds = [
+        soundRef.current,
+        voiceoverPreviewRef.current,
+        musicPlayerRef.current,
+        voiceoverPlayerRef.current,
+      ];
       soundRef.current = null;
-      if (sound) {
+      voiceoverPreviewRef.current = null;
+      musicPlayerRef.current = null;
+      voiceoverPlayerRef.current = null;
+      musicPlayerUriRef.current = null;
+      voiceoverPlayerUriRef.current = null;
+      sounds.forEach((sound) => {
+        if (!sound) return;
         void sound.stopAsync().catch(() => undefined);
         void sound.unloadAsync().catch(() => undefined);
-      }
+      });
       useEditorStore.getState().setPlaying(false);
     },
     []
@@ -826,10 +858,10 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   /* ----------------------------- Audio sheet ------------------------------ */
 
-  const stopTrackPreview = useCallback(async () => {
-    const sound = soundRef.current;
-    soundRef.current = null;
-    setPreviewTrackId(null);
+  const stopVoiceoverPreview = useCallback(async () => {
+    const sound = voiceoverPreviewRef.current;
+    voiceoverPreviewRef.current = null;
+    setPreviewingVoice(false);
     if (!sound) return;
     try {
       await sound.stopAsync();
@@ -842,6 +874,45 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
       // already unloaded
     }
   }, []);
+
+  const stopTrackPreview = useCallback(async () => {
+    const sound = soundRef.current;
+    soundRef.current = null;
+    setPreviewTrackId(null);
+    if (sound) {
+      try {
+        await sound.stopAsync();
+      } catch {
+        // already stopped
+      }
+      try {
+        await sound.unloadAsync();
+      } catch {
+        // already unloaded
+      }
+    }
+    await stopVoiceoverPreview();
+  }, [stopVoiceoverPreview]);
+
+  const startVoiceoverPreview = useCallback(async () => {
+    const uri = useEditorStore.getState().voiceoverUri;
+    if (!uri) return;
+    await stopVoiceoverPreview();
+    try {
+      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, allowsRecordingIOS: false });
+      const { sound } = await Audio.Sound.createAsync(
+        { uri },
+        { shouldPlay: true, volume: useEditorStore.getState().voiceoverVolume / 100 },
+        (status) => {
+          if (status.isLoaded && status.didJustFinish) void stopVoiceoverPreview();
+        }
+      );
+      voiceoverPreviewRef.current = sound;
+      setPreviewingVoice(true);
+    } catch {
+      Alert.alert('Voiceover', 'Could not play the voiceover.');
+    }
+  }, [stopVoiceoverPreview]);
 
   const toggleTrackPreview = async (track: AudioTrack) => {
     if (previewTrackId === track.id) {
@@ -863,6 +934,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     } catch {
       Alert.alert('Audio', 'Could not play this track.');
     }
+    // The voiceover plays with the music preview at its own volume.
+    if (useEditorStore.getState().voiceoverUri) void startVoiceoverPreview();
   };
 
   const startVoiceover = async () => {
@@ -910,6 +983,146 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
       // audio mode is best effort
     }
   };
+
+  /* ------------------------ Music + voiceover playback -------------------- */
+
+  const pauseBackingAudio = useCallback(async () => {
+    backingTokenRef.current += 1;
+    const sounds = [musicPlayerRef.current, voiceoverPlayerRef.current];
+    for (const sound of sounds) {
+      if (!sound) continue;
+      try {
+        await sound.pauseAsync();
+      } catch {
+        // not loaded yet
+      }
+    }
+  }, []);
+
+  const startBackingAudio = useCallback(async () => {
+    const token = backingTokenRef.current + 1;
+    backingTokenRef.current = token;
+    const state = useEditorStore.getState();
+    const positionMs = Math.max(0, Math.round(state.playhead * 1000));
+
+    try {
+      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, allowsRecordingIOS: false });
+    } catch {
+      // audio mode is best effort
+    }
+
+    // Music track: start at the playhead.
+    const musicUri = state.audio?.previewUrl ?? null;
+    let music = musicPlayerRef.current;
+    if (!musicUri) {
+      if (music) {
+        musicPlayerRef.current = null;
+        musicPlayerUriRef.current = null;
+        void music.stopAsync().catch(() => undefined);
+        void music.unloadAsync().catch(() => undefined);
+      }
+    } else {
+      if (music && musicPlayerUriRef.current !== musicUri) {
+        musicPlayerRef.current = null;
+        musicPlayerUriRef.current = null;
+        void music.stopAsync().catch(() => undefined);
+        void music.unloadAsync().catch(() => undefined);
+        music = null;
+      }
+      if (!music) {
+        try {
+          const created = await Audio.Sound.createAsync(
+            { uri: musicUri },
+            { shouldPlay: false, volume: state.musicVolume / 100 }
+          );
+          if (backingTokenRef.current !== token) {
+            void created.sound.unloadAsync().catch(() => undefined);
+            return;
+          }
+          music = created.sound;
+          musicPlayerRef.current = music;
+          musicPlayerUriRef.current = musicUri;
+        } catch {
+          music = null;
+        }
+      }
+      if (music && backingTokenRef.current === token) {
+        try {
+          await music.setVolumeAsync(state.musicVolume / 100);
+          await music.setPositionAsync(positionMs);
+          if (backingTokenRef.current === token) await music.playAsync();
+        } catch {
+          // playback is best effort
+        }
+      }
+    }
+
+    if (backingTokenRef.current !== token) return;
+
+    // Voiceover: start at the playhead, or from the start if the playhead is past its end.
+    const voiceUri = state.voiceoverUri;
+    let voice = voiceoverPlayerRef.current;
+    if (!voiceUri) {
+      if (voice) {
+        voiceoverPlayerRef.current = null;
+        voiceoverPlayerUriRef.current = null;
+        void voice.stopAsync().catch(() => undefined);
+        void voice.unloadAsync().catch(() => undefined);
+      }
+    } else {
+      if (voice && voiceoverPlayerUriRef.current !== voiceUri) {
+        voiceoverPlayerRef.current = null;
+        voiceoverPlayerUriRef.current = null;
+        void voice.stopAsync().catch(() => undefined);
+        void voice.unloadAsync().catch(() => undefined);
+        voice = null;
+      }
+      if (!voice) {
+        try {
+          const created = await Audio.Sound.createAsync(
+            { uri: voiceUri },
+            { shouldPlay: false, volume: state.voiceoverVolume / 100 }
+          );
+          if (backingTokenRef.current !== token) {
+            void created.sound.unloadAsync().catch(() => undefined);
+            return;
+          }
+          voice = created.sound;
+          voiceoverPlayerRef.current = voice;
+          voiceoverPlayerUriRef.current = voiceUri;
+        } catch {
+          voice = null;
+        }
+      }
+      if (voice && backingTokenRef.current === token) {
+        try {
+          await voice.setVolumeAsync(state.voiceoverVolume / 100);
+          const status = await voice.getStatusAsync();
+          const durationMs = status.isLoaded ? status.durationMillis ?? 0 : 0;
+          const startMs = durationMs > 0 && positionMs >= durationMs - 100 ? 0 : positionMs;
+          await voice.setPositionAsync(startMs);
+          if (backingTokenRef.current === token) await voice.playAsync();
+        } catch {
+          // playback is best effort
+        }
+      }
+    }
+  }, []);
+
+  // Play music and voiceover with the video preview; pause them when playback stops.
+  useEffect(() => {
+    if (!isPlaying) {
+      void pauseBackingAudio();
+      return;
+    }
+    let cancelled = false;
+    void stopTrackPreview().then(() => {
+      if (!cancelled && useEditorStore.getState().isPlaying) void startBackingAudio();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPlaying, audio?.id, voiceoverUri, stopTrackPreview, startBackingAudio, pauseBackingAudio]);
 
   /* ------------------------------ LUT (Labs) ------------------------------ */
 
@@ -1869,12 +2082,44 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           </Text>
         </TouchableOpacity>
         {voiceoverUri ? (
-          <TouchableOpacity style={styles.ghostMini} onPress={() => setVoiceoverUri(null)} accessibilityRole="button">
+          <TouchableOpacity
+            style={styles.ghostMini}
+            onPress={() => {
+              if (recordingVoice) return;
+              void (previewingVoice ? stopVoiceoverPreview() : startVoiceoverPreview());
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={previewingVoice ? 'Stop voiceover preview' : 'Play voiceover'}>
+            <Ionicons name={previewingVoice ? 'pause' : 'play'} size={13} color={colors.text} />
+            <Text style={styles.ghostMiniText}>{previewingVoice ? 'Stop voiceover' : 'Play voiceover'}</Text>
+          </TouchableOpacity>
+        ) : null}
+        {voiceoverUri ? (
+          <TouchableOpacity
+            style={styles.ghostMini}
+            onPress={() => {
+              void stopVoiceoverPreview();
+              setVoiceoverUri(null);
+            }}
+            accessibilityRole="button">
             <Text style={styles.ghostMiniText}>Remove voiceover</Text>
           </TouchableOpacity>
         ) : null}
       </View>
-      {voiceoverUri ? <Text style={styles.sheetHint}>Voiceover recorded on this project.</Text> : null}
+      {voiceoverUri ? (
+        <>
+          <View style={styles.sliderRow}>
+            <Text style={styles.sliderText}>Voiceover</Text>
+            <View style={styles.sliderFlex}>
+              <Slider value={voiceoverVolume} min={0} max={100} onChange={setVoiceoverVolume} />
+            </View>
+            <Text style={styles.sliderValue}>{Math.round(voiceoverVolume)}</Text>
+          </View>
+          <Text style={styles.sheetHint}>
+            The voiceover plays with the music preview and the video preview at its own volume.
+          </Text>
+        </>
+      ) : null}
 
       <Text style={styles.sheetSection}>Sound Effects</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
@@ -2920,6 +3165,7 @@ const styles = StyleSheet.create({
   ghostMini: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
     minHeight: 34,
     paddingHorizontal: 10,
     borderRadius: radius.pill,
