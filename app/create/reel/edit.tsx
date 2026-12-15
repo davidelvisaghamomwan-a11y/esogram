@@ -77,6 +77,10 @@ export default function ReelTrimScreen() {
   const preview = media[0];
   const clip = Math.max(1, Number(preview?.duration) || 15);
 
+  const [editorTheme, setEditorTheme] = useState<'reels' | 'edits'>('reels');
+  const theme = editorTheme === 'edits'
+    ? { background: '#101014', card: '#20202A', accent: '#B7A1FF', highlight: '#E8DFFF', muted: '#AAA6B8' }
+    : { background: '#0B0B0B', card: '#1C1C1E', accent: '#FF3158', highlight: '#FF3158', muted: '#9A9A9E' };
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [trim, setTrim] = useState({ start: 0, end: clip });
@@ -203,7 +207,18 @@ export default function ReelTrimScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
+      {/* Switch between the two editor visual themes without losing the edit session. */}
+      <View style={styles.themeSwitch}>
+        <Pressable onPress={() => setEditorTheme('reels')} style={[styles.themeOption, { backgroundColor: editorTheme === 'reels' ? theme.accent : theme.card }]} accessibilityRole="button" accessibilityState={{ selected: editorTheme === 'reels' }}>
+          <Ionicons name="play-circle" size={16} color={editorTheme === 'reels' ? '#FFFFFF' : theme.muted} />
+          <Text style={[styles.themeOptionText, { color: editorTheme === 'reels' ? '#FFFFFF' : theme.muted }]}>Reels</Text>
+        </Pressable>
+        <Pressable onPress={() => setEditorTheme('edits')} style={[styles.themeOption, { backgroundColor: editorTheme === 'edits' ? theme.accent : theme.card }]} accessibilityRole="button" accessibilityState={{ selected: editorTheme === 'edits' }}>
+          <Ionicons name="layers" size={16} color={editorTheme === 'edits' ? '#17131F' : theme.muted} />
+          <Text style={[styles.themeOptionText, { color: editorTheme === 'edits' ? '#17131F' : theme.muted }]}>Edits Studio</Text>
+        </Pressable>
+      </View>
       {/* Back, the title block and the info circle. */}
       <View style={styles.header}>
         <Pressable
@@ -282,14 +297,14 @@ export default function ReelTrimScreen() {
       </View>
 
       {/* Trim card: the tool name, the speed and the timer. */}
-      <View style={styles.trimCard}>
+      <View style={[styles.trimCard, { backgroundColor: theme.card }]}>
         <View style={styles.trimTitle}>
           <Ionicons name="cut-outline" size={20} color={DARK.text} />
           <Text style={styles.trimTitleText}>Trim</Text>
         </View>
         <Pressable
           onPress={() => setSpeed((value) => SPEEDS[(SPEEDS.indexOf(value as 0.5 | 1 | 2) + 1) % SPEEDS.length])}
-          style={styles.chip}
+          style={[styles.chip, { backgroundColor: theme.background }]}
           accessibilityRole="button"
           accessibilityLabel={`Speed ${speed} times. Tap to change`}>
           <Ionicons name="speedometer-outline" size={15} color={DARK.text} />
@@ -345,7 +360,7 @@ export default function ReelTrimScreen() {
       <View style={[styles.footer, { paddingBottom: insets.bottom + 8 }]}>
         <Pressable
           onPress={() => setMuted((value) => !value)}
-          style={styles.audioButton}
+          style={[styles.audioButton, { backgroundColor: theme.card }]}
           accessibilityRole="button"
           accessibilityLabel={muted ? 'Turn the sound on' : 'Turn the sound off'}>
           <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={20} color={DARK.text} />
@@ -456,6 +471,9 @@ function RailButton({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: DARK.background },
+  themeSwitch: { flexDirection: 'row', alignSelf: 'center', gap: 6, padding: 4, marginTop: 2, marginBottom: 4, borderRadius: 22, backgroundColor: '#171719' },
+  themeOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 34, paddingHorizontal: 16, borderRadius: 18 },
+  themeOptionText: { fontSize: 12, fontWeight: '700' },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6 },
   circle: {
     width: 44,
@@ -545,7 +563,7 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     borderWidth: 2,
-    borderColor: DARK.yellow,
+    borderColor: theme.highlight,
     borderRadius: 6,
   },
   handle: {
@@ -554,7 +572,7 @@ const styles = StyleSheet.create({
     bottom: -4,
     width: 10,
     borderRadius: 4,
-    backgroundColor: DARK.yellow,
+    backgroundColor: theme.highlight,
   },
   labels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, marginTop: 2 },
   label: { color: DARK.muted, fontSize: 12 },
@@ -583,7 +601,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 22,
     borderRadius: 24,
-    backgroundColor: DARK.blue,
+    backgroundColor: theme.accent,
   },
   nextText: { color: DARK.text, fontSize: 16, fontWeight: '700' },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
