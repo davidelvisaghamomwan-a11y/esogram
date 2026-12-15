@@ -117,6 +117,7 @@ type SettingsState = SettingsData & {
 };
 
 const STORAGE_KEY_PREFIX = 'esogram.settings.v2:';
+const storageKey = () => STORAGE_KEY_PREFIX + (auth?.currentUser?.uid ?? 'anonymous');
 let hydratedUid: string | null = null;
 
 const CACHE_BYTES = STORAGE_CATEGORIES.find((item) => item.key === 'cache')?.bytes ?? 74_000_000;
@@ -258,14 +259,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   updateSetting: (key, value) => {
     set({ [key]: value } as unknown as Partial<SettingsState>);
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting(String(key), value).catch(() => {});
   },
 
   updatePersonal: (patch) => {
     const personal = { ...get().personal, ...patch };
     set({ personal });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     for (const [field, value] of Object.entries(patch)) {
       if (typeof value === 'string') void saveAccountField(field, value).catch(() => {});
     }
@@ -279,7 +280,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       ? current.filter((item) => item !== username)
       : [...current, username];
     set({ [key]: next } as unknown as Partial<SettingsState>);
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting(key, next).catch(() => {});
   },
 
@@ -296,7 +297,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         next = remote;
       }
       set({ [key]: next } as Pick<SettingsData, typeof key>);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+      await AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
       return true;
     });
     storyAudienceQueue = task.catch(() => false);
@@ -308,14 +309,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (!clean) return;
     const next = Array.from(new Set([...get().commentKeywords, clean]));
     set({ commentKeywords: next });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting('commentKeywords', next).catch(() => {});
   },
 
   removeKeyword: (word) => {
     const next = get().commentKeywords.filter((item) => item !== word);
     set({ commentKeywords: next });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting('commentKeywords', next).catch(() => {});
   },
 
@@ -323,24 +324,24 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const device = get().devices.find((item) => item.id === id);
     if (!device || device.current) return;
     set({ devices: get().devices.filter((item) => item.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void logOutDeviceRemote(id).catch(() => {});
   },
 
   logoutOtherDevices: () => {
     set({ devices: get().devices.filter((item) => item.current) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void logOutOtherDevicesRemote().catch(() => {});
   },
 
   setBackupCodes: (codes) => {
     set({ backupCodes: codes });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   removeTrustedDevice: (id) => {
     set({ trustedDevices: get().trustedDevices.filter((device) => device.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   restoreDeleted: (id) => {
@@ -348,17 +349,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (!post) return;
     useProfileStore.getState().addPost(post.image, post.caption);
     set({ deletedPosts: get().deletedPosts.filter((item) => item.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   deleteForever: (id) => {
     set({ deletedPosts: get().deletedPosts.filter((item) => item.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   clearCache: () => {
     set({ cacheBytes: 0 });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   reset: () => {
