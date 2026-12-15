@@ -1,57 +1,106 @@
 /**
- * Connected experiences — /settings/account-center/connected
- *   esogram://settings/account-center/connected
+ * Connected sign-in methods.
  *
- * The profile sync switch and the Facebook login switch. They are local
- * preferences.
+ * This screen reflects the providers actually linked to the current Firebase
+ * user. It does not show local mock switches or claim an unlinked provider is
+ * connected.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import {
   SectionHeader,
   SettingsGroup,
   SettingsNote,
   SettingsScreen,
-  SettingsToggleRow,
+  SettingsRow,
 } from '@/components/settings/ui';
-import { Notice, useNotice } from '@/components/profile/ui';
+import { go } from '@/utils/navigation';
+
+type Provider = { id: string; title: string; icon: string };
+
+const PROVIDERS: Record<string, Omit<Provider, 'id'>> = {
+  password: { title: 'Email and password', icon: 'mail-outline' },
+  'google.com': { title: 'Google', icon: 'logo-google' },
+  'facebook.com': { title: 'Facebook', icon: 'logo-facebook' },
+  'apple.com': { title: 'Apple', icon: 'logo-apple' },
+  phone: { title: 'Phone number', icon: 'call-outline' },
+};
 
 export default function ConnectedExperiencesScreen() {
-  const { notice, show } = useNotice();
-  const [syncProfile, setSyncProfile] = useState(true);
-  const [metaLogin, setMetaLogin] = useState(false);
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!auth) {
+      setProviders([]);
+      setReady(true);
+      return;
+    }
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      const linked = user?.providerData ?? [];
+      setProviders(linked.map((provider) => ({
+        id: provider.providerId,
+        ...(PROVIDERS[provider.providerId] ?? {
+          title: provider.providerId,
+          icon: 'key-outline',
+        }),
+      })));
+      setReady(true);
+    });
+    return unsubscribe;
+  }, []);
+
+  const hasPassword = providers.some((provider) => provider.id === 'password');
 
   return (
-    <SettingsScreen title="Connected experiences">
-      <SectionHeader title="Sync across apps" />
-      <SettingsGroup>
-        <SettingsToggleRow
-          title="Sync profile info"
-          subtitle="Keep name and photo in step"
-          icon="sync-outline"
-          value={syncProfile}
-          onChange={setSyncProfile}
-        />
+    <SettingsScreen title="Connected sign-in methods">
+      <SectionHeader title="Linked to this Esogram account" />
+      <SettingsGroup footer="These are the sign-in providers Firebase reports for the account currently signed in.">
+        {!ready ? (
+          <SettingsRow title="Loading sign-in methods…" icon="time-outline" showChevron={false} />
+        ) : providers.length ? (
+          providers.map((provider) => (
+            <SettingsRow
+              key={provider.id}
+              title={provider.title}
+              subtitle="Linked to this account"
+              icon={provider.icon as never}
+              value="Connected"
+              showChevron={false}
+            />
+          ))
+        ) : (
+          <SettingsRow
+            title="No linked sign-in methods available"
+            subtitle="Sign in again to refresh your authentication details."
+            icon="information-circle-outline"
+            showChevron={false}
+          />
+        )}
       </SettingsGroup>
 
-      <SectionHeader title="Login" />
+      {hasPassword ? (
+        <SettingsGroup>
+          <SettingsRow
+            title="Change password"
+            subtitle="Update the password for this account"
+            icon="lock-closed-outline"
+            onPress={() => go('/settings/account/password')}
+          />
+        </SettingsGroup>
+      ) : null}
+
+      <SectionHeader title="On this device" />
       <SettingsGroup>
-        <SettingsToggleRow
-          title="Facebook login preferences"
-          subtitle="Manage connected login settings"
-          icon="key-outline"
-          value={metaLogin}
-          onChange={(value) => {
-            setMetaLogin(value);
-            show(value ? 'Facebook login on' : 'Facebook login off');
-          }}
-        />
+        <SettingsRow title="Switch account" subtitle="Use another signed-in Esogram account" icon="swap-horizontal-outline" onPress={() => go('/settings/account/switch')} />
+        <SettingsRow title="Add account" subtitle="Log in to another Esogram account" icon="person-add-outline" onPress={() => go('/settings/account/add')} />
       </SettingsGroup>
 
       <SettingsNote
-        icon="information-circle-outline"
-        text="Turning off a switch does not delete the connected account. Use Accounts Center to disconnect it."
+        icon="shield-checkmark-outline"
+        text="Authentication providers are managed by Firebase. Your Esogram posts, messages and account preferences remain tied to your Esogram account."
       />
-      <Notice message={notice} />
     </SettingsScreen>
   );
 }
