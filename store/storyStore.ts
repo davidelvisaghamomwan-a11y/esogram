@@ -173,7 +173,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
   const isVideo = kind === 'video' || kind === 'boomerang';
   const music =
     row.music && typeof row.music === 'object'
-      ? (row.music as { trackId?: string; title?: string; artist?: string })
+      ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; duration?: number })
       : null;
   return {
     id: row.id,
