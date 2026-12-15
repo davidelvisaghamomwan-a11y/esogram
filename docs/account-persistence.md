@@ -9,6 +9,7 @@ Firebase Authentication identifies the account. The Cloudflare Worker verifies t
 | `followPreferences` | Follow preferences and followed-at metadata |
 | `storyAccountState` | Story drafts, settings, reminders, interactions and locally created story metadata |
 | `giftSettings` | Gift receipt and display preferences |
+| `creatorSubscriptionDetails` | Creator plan labels and prices; active subscription membership remains in the dedicated D1 `subscriptions` table |
 | `profileExtras` | Saved collections, archive metadata, activity, link-click counts and profile preference mirrors |
 
 Dedicated relational D1 routes remain authoritative for posts, likes, saves, follows, messages, notifications, wallet balances, coin ledger entries and Stripe subscription entitlements. JSON settings are not a replacement for transaction tables.
