@@ -195,7 +195,7 @@ const Createaccount = () => {
           <View style={[styles.facebookBadge, { backgroundColor: theme.facebook }]}>
             <Text style={styles.facebookBadgeText}>f</Text>
           </View>
-          <Text style={styles.facebookLabel}>{t.login.facebook}</Text>
+          <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
         </TouchableOpacity>
         {facebookNote ? <Text style={styles.facebookNote}>{facebookNote}</Text> : null}
 
@@ -248,7 +248,7 @@ const Createaccount = () => {
             {usernameStatus}
           </Text>
         ) : null}
-        <Text style={styles.fieldLabel, type.overline}>Date of birth</Text>
+        <Text style={[styles.fieldLabel, type.overline]}>Date of birth</Text>
         <DateOfBirthField
           value={dob}
           onChange={(next) => {
@@ -287,7 +287,7 @@ const Createaccount = () => {
           {busy ? (
             <ActivityIndicator color={theme.onAccent} />
           ) : (
-            <Text style={styles.primaryLabel, type.button}>{t.createAccount.next}</Text>
+            <Text style={[styles.primaryLabel, type.button]}>{t.createAccount.next}</Text>
           )}
         </TouchableOpacity>
 
@@ -297,7 +297,7 @@ const Createaccount = () => {
       <View style={styles.footer}>
         <Text style={styles.footerText}>{t.createAccount.haveAccountLink} </Text>
         <TouchableOpacity onPress={() => router.replace('/')} style={styles.footerTap}>
-          <Text style={styles.footerLink, type.bodyStrong}>{t.createAccount.logIn}</Text>
+          <Text style={[styles.footerLink, type.bodyStrong]}>{t.createAccount.logIn}</Text>
         </TouchableOpacity>
       </View>
     </View>
