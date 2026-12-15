@@ -247,6 +247,11 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     );
     set({ accounts });
     save({ accounts, activeId: state.activeId });
+    const profilePatch: { displayName?: string; avatar?: string; pronouns?: string } = {};
+    if (patch.name !== undefined) profilePatch.displayName = patch.name;
+    if (patch.avatar !== undefined) profilePatch.avatar = patch.avatar;
+    if (patch.pronouns !== undefined) profilePatch.pronouns = patch.pronouns;
+    if (Object.keys(profilePatch).length) useProfileStore.getState().updateUser(profilePatch);
   },
 
   clearAll: async () => {
