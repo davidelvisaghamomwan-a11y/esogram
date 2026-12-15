@@ -28,6 +28,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { type as typeStyles } from '@/lib/typography';
 import {
   commentById,
   countFor,
@@ -519,13 +520,13 @@ const styles = StyleSheet.create({
   },
   headerLeft: { flex: 1, alignItems: 'center' },
   sortButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
-  title: { fontSize: 15, fontWeight: '700' },
+  title: { ...typeStyles.label, fontSize: 15 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   list: { flex: 1, minHeight: 120, paddingVertical: 6, paddingBottom: 12 },
   empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },
-  emptyTitle: { fontSize: 17, fontWeight: '700' },
-  emptyBody: { fontSize: 13 },
-  filterNote: { fontSize: 11, textAlign: 'center', paddingVertical: 14, paddingHorizontal: 24 },
+  emptyTitle: { ...typeStyles.h3, fontSize: 17 },
+  emptyBody: { ...typeStyles.caption, fontSize: 13 },
+  filterNote: { ...typeStyles.caption, fontSize: 11, textAlign: 'center', paddingVertical: 14, paddingHorizontal: 24 },
   sheetRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -535,8 +536,8 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   sheetBody: { flex: 1 },
-  sheetTitle: { fontSize: 16 },
-  sheetSubtitle: { fontSize: 12, marginTop: 2 },
+  sheetTitle: { ...typeStyles.h3, fontSize: 16 },
+  sheetSubtitle: { ...typeStyles.caption, marginTop: 2 },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -545,5 +546,5 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     minHeight: 48,
   },
-  menuLabel: { fontSize: 15 },
+  menuLabel: { ...typeStyles.body },
 });
