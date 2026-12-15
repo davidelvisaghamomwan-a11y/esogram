@@ -55,8 +55,10 @@ async function writeMap(map: Record<string, string>): Promise<void> {
 
 export function hydrateVideoCache(): Promise<void> {
   if (hydrated) return hydrated;
-  hydrated = readMap().then((map) => {
+  hydrated = readMap().then(async (map) => {
     memory = map;
+    // Enforce limits on entries restored from a previous app session too.
+    await trimCache();
   });
   return hydrated;
 }
@@ -115,32 +117,44 @@ export function cacheVideo(url: string): Promise<string | null> {
   const running = inFlight.get(url);
   if (running) return running;
 
+  // Bind queued work to the session that requested it. Never let a queued
+  // prefetch pick up a different user's bearer token after an account switch.
+  const requestHeaders = getMediaAuthHeaders();
+  const requestAuthorization = requestHeaders?.Authorization ?? null;
+  const sessionIsCurrent = () =>
+    (getMediaAuthHeaders()?.Authorization ?? null) === requestAuthorization;
+
   const task = downloadQueue.then(async () => {
     await hydrateVideoCache();
+    if (!sessionIsCurrent()) return null;
+
     const known = await getCachedVideoUri(url);
+    if (!sessionIsCurrent()) return null;
     if (known) return known;
 
     try {
       await FileSystem.makeDirectoryAsync(CACHE_DIR, { intermediates: true }).catch(() => undefined);
+      if (!sessionIsCurrent()) return null;
+
       const target = `${CACHE_DIR}${keyFor(url)}.mp4`;
-      const headers = getMediaAuthHeaders();
       const result = await FileSystem.downloadAsync(
         url,
         target,
-        headers ? { headers } : undefined,
+        requestHeaders ? { headers: requestHeaders } : undefined,
       );
-      if (result.status < 200 || result.status >= 300) {
+      // A sign-out/account switch during the request must not publish the
+      // result into the shared cache, even if the old request succeeded.
+      if (!sessionIsCurrent() || result.status < 200 || result.status >= 300) {
         await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => undefined);
         return null;
       }
 
-      // Reinsert to mark this file as the newest cache entry.
       const next = { ...memory };
       delete next[url];
       next[url] = target;
       memory = next;
       await trimCache();
-      return target;
+      return sessionIsCurrent() && memory[url] === target ? target : null;
     } catch {
       return null;
     }
