@@ -602,7 +602,7 @@ export function MediaPickerScreen({ kind }: Props) {
         {kind === 'story' ? 'Add to story' : config.title}
       </Text>
       {kind === 'story' && !selected.length ? (
-        <Pressable onPress={() => go('/story/settings')} style={[styles.headerSide, styles.headerRight]}
+        <Pressable onPress={() => go('/story/privacy-settings')} style={[styles.headerSide, styles.headerRight]}
           accessibilityRole="button" accessibilityLabel="Story settings">
           <Ionicons name="settings-outline" size={23} color={tokens.text} />
         </Pressable>
