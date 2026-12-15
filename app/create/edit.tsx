@@ -428,6 +428,8 @@ function CreateEditBody() {
               <VerticalSlider label="Structure" icon="aperture-outline" value={adjustments.structure} onChange={(v) => setAdjustment('structure', v)} />
               <VerticalSlider label="Warmth" icon="thermometer-outline" value={adjustments.warmth} onChange={(v) => setAdjustment('warmth', v)} />
               <VerticalSlider label="Saturation" icon="water-outline" value={adjustments.saturation} onChange={(v) => setAdjustment('saturation', v)} />
+              <VerticalSlider label="Highlights" icon="sunny" value={adjustments.highlights} onChange={(v) => setAdjustment('highlights', v)} />
+              <VerticalSlider label="Shadows" icon="moon-outline" value={adjustments.shadows} onChange={(v) => setAdjustment('shadows', v)} />
             </View>
           </View>
         ) : activeFilter && activeFilter.id !== 'original' ? (
