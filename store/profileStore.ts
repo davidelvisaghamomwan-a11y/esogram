@@ -779,10 +779,11 @@ async function hydrate(uid: string | null): Promise<void> {
 // Consumers applying authenticated server data wait until Firebase has
 // restored the session and the matching account cache has finished loading.
 let initialHydrationComplete = false;
+const firebaseAuth = auth;
 export const profileStoreReady = canPersist
-  ? (auth
-    ? auth.authStateReady().then(async () => {
-        await hydrate(auth.currentUser?.uid ?? null);
+  ? (firebaseAuth
+    ? firebaseAuth.authStateReady().then(async () => {
+        await hydrate(firebaseAuth.currentUser?.uid ?? null);
         initialHydrationComplete = true;
       })
     : hydrate(null).then(() => { initialHydrationComplete = true; }))
