@@ -1,13 +1,9 @@
 /**
  * Reel video disk cache.
  *
- * A reel video is downloaded once to the app cache directory. The next time the
- * same URL is needed, the local file plays instead of the network. A small
- * AsyncStorage map remembers url -> local file, and the oldest files are removed
- * when the cache grows past MAX_ENTRIES.
- *
- * The map is also kept in memory, so a reel that is already cached can start
- * from its local file on the very first render (no player restart).
+ * Downloads are serialized so background prefetches cannot compete with the
+ * currently playing stream. The cache is bounded by both entry count and disk
+ * size, and evicts the oldest entries first.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -15,19 +11,20 @@ import { Platform } from 'react-native';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
 
 const MAP_KEY = 'esogram.videoCache.v1';
-const MAX_ENTRIES = 40;
+const MAX_ENTRIES = 20;
+const MAX_CACHE_BYTES = 512 * 1024 * 1024;
 const CACHE_DIR = `${FileSystem.cacheDirectory ?? ''}reels/`;
 
 let memory: Record<string, string> = {};
 let hydrated: Promise<void> | null = null;
 const inFlight = new Map<string, Promise<string | null>>();
+let downloadQueue: Promise<void> = Promise.resolve();
 
 function isRemote(url: string): boolean {
   return /^https?:\/\//i.test(url);
 }
 
 function keyFor(url: string): string {
-  // Small, stable hash: enough to name a file, no crypto needed.
   let hash = 5381;
   for (let index = 0; index < url.length; index += 1) {
     hash = ((hash << 5) + hash + url.charCodeAt(index)) | 0;
@@ -40,7 +37,9 @@ async function readMap(): Promise<Record<string, string>> {
     const raw = await AsyncStorage.getItem(MAP_KEY);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
   } catch {
     return {};
   }
@@ -50,11 +49,10 @@ async function writeMap(map: Record<string, string>): Promise<void> {
   try {
     await AsyncStorage.setItem(MAP_KEY, JSON.stringify(map));
   } catch {
-    // The cache is best effort; a failed write only means a later download.
+    // Cache persistence is best effort.
   }
 }
 
-/** Loads the saved url -> file map into memory once per launch. */
 export function hydrateVideoCache(): Promise<void> {
   if (hydrated) return hydrated;
   hydrated = readMap().then((map) => {
@@ -63,13 +61,11 @@ export function hydrateVideoCache(): Promise<void> {
   return hydrated;
 }
 
-/** A cached local file for this URL, if one is already known. */
 export function getCachedVideoUriSync(url: string): string | null {
   if (Platform.OS === 'web' || !url || !isRemote(url)) return null;
   return memory[url] ?? null;
 }
 
-/** Checks the disk and returns the local file for this URL, if it exists. */
 export async function getCachedVideoUri(url: string): Promise<string | null> {
   if (Platform.OS === 'web' || !url || !isRemote(url)) return null;
   await hydrateVideoCache();
@@ -79,25 +75,51 @@ export async function getCachedVideoUri(url: string): Promise<string | null> {
     const info = await FileSystem.getInfoAsync(local);
     if (info.exists) return local;
   } catch {
-    // Fall through and forget the missing file.
+    // Treat inaccessible files as cache misses.
   }
   delete memory[url];
   void writeMap(memory);
   return null;
 }
 
+async function trimCache(): Promise<void> {
+  const entries = Object.entries(memory);
+  const sizes = await Promise.all(entries.map(async ([url, file]) => {
+    try {
+      const info = await FileSystem.getInfoAsync(file);
+      if (!info.exists) return { url, file, size: 0 };
+      return { url, file, size: typeof info.size === 'number' ? info.size : 0 };
+    } catch {
+      return { url, file, size: 0 };
+    }
+  }));
+
+  let total = sizes.reduce((sum, item) => sum + item.size, 0);
+  let count = sizes.length;
+  for (const item of sizes) {
+    if (count <= MAX_ENTRIES && total <= MAX_CACHE_BYTES) break;
+    delete memory[item.url];
+    count -= 1;
+    total -= item.size;
+    void FileSystem.deleteAsync(item.file, { idempotent: true }).catch(() => undefined);
+  }
+  await writeMap(memory);
+}
+
 /**
- * Downloads a video for later playback. A cached URL returns at once, and two
- * calls for the same URL share one download.
+ * Downloads one file at a time. This prevents three adjacent reels from
+ * launching simultaneous full-file downloads while the visible reel streams.
  */
 export function cacheVideo(url: string): Promise<string | null> {
   if (Platform.OS === 'web' || !url || !isRemote(url)) return Promise.resolve(null);
   const running = inFlight.get(url);
   if (running) return running;
-  const task = (async () => {
+
+  const task = downloadQueue.then(async () => {
     await hydrateVideoCache();
     const known = await getCachedVideoUri(url);
     if (known) return known;
+
     try {
       await FileSystem.makeDirectoryAsync(CACHE_DIR, { intermediates: true }).catch(() => undefined);
       const target = `${CACHE_DIR}${keyFor(url)}.mp4`;
@@ -105,27 +127,27 @@ export function cacheVideo(url: string): Promise<string | null> {
       const result = await FileSystem.downloadAsync(
         url,
         target,
-        headers ? { headers } : undefined
+        headers ? { headers } : undefined,
       );
-      if (result.status < 200 || result.status >= 300) return null;
-      memory = { ...memory, [url]: target };
-      const keys = Object.keys(memory);
-      if (keys.length > MAX_ENTRIES) {
-        const stale = keys.slice(0, keys.length - MAX_ENTRIES);
-        for (const key of stale) {
-          const file = memory[key];
-          delete memory[key];
-          if (file) void FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined);
-        }
+      if (result.status < 200 || result.status >= 300) {
+        await FileSystem.deleteAsync(target, { idempotent: true }).catch(() => undefined);
+        return null;
       }
-      await writeMap(memory);
+
+      // Reinsert to mark this file as the newest cache entry.
+      const next = { ...memory };
+      delete next[url];
+      next[url] = target;
+      memory = next;
+      await trimCache();
       return target;
     } catch {
       return null;
-    } finally {
-      inFlight.delete(url);
     }
-  })();
+  });
+
+  downloadQueue = task.then(() => undefined, () => undefined);
   inFlight.set(url, task);
+  void task.finally(() => inFlight.delete(url));
   return task;
 }
