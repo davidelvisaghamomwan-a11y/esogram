@@ -12,6 +12,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { useMemo } from 'react';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import {
   CLOSE_FRIEND_ADDED_AT,
   buildCloseFriends,
@@ -21,7 +24,7 @@ import {
 import { useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
 
-const STORAGE_KEY = 'instaclone.closeFriends.v1';
+const storageKey = () => `esogram.closeFriends.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 type CloseFriendsState = {
   /** username -> ISO time this device added them. */
@@ -40,26 +43,38 @@ function haptic(style = Haptics.ImpactFeedbackStyle.Light) {
 }
 
 function save(addedAt: Record<string, string>) {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ addedAt })).catch(() => {});
+  if (!auth?.currentUser?.uid) return;
+  AsyncStorage.setItem(storageKey(), JSON.stringify({ addedAt })).catch(() => {});
+  void saveSetting('closeFriendsAddedAt', addedAt).catch(() => {});
 }
 
 export const useCloseFriendsStore = create<CloseFriendsState>((set, get) => ({
-  addedAt: { ...CLOSE_FRIEND_ADDED_AT },
+  addedAt: {},
   hydrated: false,
 
   hydrate: async () => {
     if (get().hydrated) return;
-    let saved: Record<string, string> = {};
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) { set({ addedAt: {}, hydrated: true }); return; }
+    let local: Record<string, string> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
         const parsed = JSON.parse(raw) as { addedAt?: Record<string, string> };
-        if (parsed.addedAt && typeof parsed.addedAt === 'object') saved = parsed.addedAt;
+        if (parsed.addedAt && typeof parsed.addedAt === 'object') local = parsed.addedAt;
       }
     } catch {
-      // A broken record keeps the seeded dates.
+      // A broken account cache starts with an empty timestamp map.
     }
-    set({ addedAt: { ...CLOSE_FRIEND_ADDED_AT, ...saved }, hydrated: true });
+    const remote = await loadRemoteSettings();
+    if (auth?.currentUser?.uid !== uid) return;
+    const remoteAddedAt = remote?.closeFriendsAddedAt;
+    const addedAt = remoteAddedAt && typeof remoteAddedAt === 'object' && !Array.isArray(remoteAddedAt)
+      ? remoteAddedAt as Record<string, string>
+      : local;
+    set({ addedAt, hydrated: true });
+    if (!remoteAddedAt) void saveSetting('closeFriendsAddedAt', addedAt).catch(() => {});
   },
 
   addCloseFriend: async (username) => {
@@ -96,11 +111,19 @@ export const useCloseFriendsStore = create<CloseFriendsState>((set, get) => ({
   addedAtFor: (username) => get().addedAt[username],
 
   reset: () => {
-    const seeded = { ...CLOSE_FRIEND_ADDED_AT };
-    set({ addedAt: seeded, hydrated: true });
-    save(seeded);
+    set({ addedAt: {}, hydrated: true });
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
+    void saveSetting('closeFriendsAddedAt', {}).catch(() => {});
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useCloseFriendsStore.setState({ addedAt: {}, hydrated: false });
+    if (user) void useCloseFriendsStore.getState().hydrate();
+  });
+}
 
 /** Reactive Close Friend rows for the signed-in account. */
 export function useCloseFriendRows(): CloseFriend[] {
