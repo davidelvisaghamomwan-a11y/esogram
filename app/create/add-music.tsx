@@ -306,11 +306,11 @@ export default function AddMusicScreen() {
             </Pressable>
           ))
         ) : null}
-        {libraryTab === 'tracks' && loading && rows.length === 0 ? (
+        {libraryTab === 'forYou' && loading && rows.length === 0 ? (
           <ActivityIndicator style={{ marginTop: 24 }} color={theme.textMuted} />
         ) : null}
-        {libraryTab === 'tracks' && !loading && rows.length === 0 && !notice ? <Empty text={query || category.mode === 'search' ? 'No tracks matched. Try another search.' : 'No tracks available in this category.'} /> : null}
-        {libraryTab === 'tracks' ? rows.map((row) => {
+        {libraryTab === 'forYou' && !loading && rows.length === 0 && !notice ? <Empty text={query || category.mode === 'search' ? 'No tracks matched. Try another search.' : 'No tracks available in this category.'} /> : null}
+        {libraryTab === 'forYou' ? rows.map((row) => {
           const isSelected = selected?.id === row.id;
           const isPlaying = playingId === row.id;
           return (
@@ -351,12 +351,12 @@ export default function AddMusicScreen() {
             </View>
           );
         }) : null}
-        {libraryTab === 'tracks' && loadError ? (
+        {libraryTab === 'forYou' && loadError ? (
           <Pressable style={styles.moreButton} onPress={() => void fetchPage(query, category, loadError.offset, loadError.append)}
             accessibilityRole="button" accessibilityLabel="Retry loading music">
             <Text style={{ color: theme.accent, fontWeight: '700' }}>Try again</Text>
           </Pressable>
-        ) : libraryTab === 'tracks' && nextOffset !== null ? (
+        ) : libraryTab === 'forYou' && nextOffset !== null ? (
           <Pressable style={styles.moreButton} onPress={() => void fetchPage(query, category, nextOffset, true)}
             disabled={loading || loadingMore} accessibilityRole="button" accessibilityLabel="Load more songs">
             {loadingMore ? <ActivityIndicator color={theme.accent} /> : <Text style={{ color: theme.accent, fontWeight: '700' }}>Load more</Text>}
