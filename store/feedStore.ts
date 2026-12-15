@@ -13,9 +13,11 @@
  * `AsyncStorage` keeps the "not interested" list: a hidden post stays hidden
  * after a relaunch.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMemo } from 'react';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import {
   isFeedApiConfigured,
   loadHomeFeed,
@@ -447,36 +449,46 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
 /* AsyncStorage: the hidden list survives a relaunch                          */
 /* -------------------------------------------------------------------------- */
 
-const STORAGE_KEY = 'instaclone.feed.v1';
 const canPersist = typeof window !== 'undefined';
 let hydrated = false;
+let hydratedUid: string | null = null;
+let hydrationGeneration = 0;
 
 async function hydrateHidden() {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as { hiddenIds?: string[] };
-      if (Array.isArray(saved.hiddenIds)) {
-        useFeedStore.setState((state) => ({
-          hiddenIds: saved.hiddenIds ?? [],
-          posts: state.posts.filter((post) => !(saved.hiddenIds ?? []).includes(post.id)),
-        }));
-      }
+  const generation = ++hydrationGeneration;
+  hydrated = false;
+  const result = await loadAccountState<string[]>('feedHiddenIds', []);
+  if (generation !== hydrationGeneration || !result.uid || auth?.currentUser?.uid !== result.uid) {
+    if (!result.uid) {
+      hydratedUid = null;
+      useFeedStore.setState({ hiddenIds: [] });
+      hydrated = true;
     }
-  } catch {
-    // A corrupt value simply starts with nothing hidden.
-  } finally {
-    hydrated = true;
+    return;
   }
+  const hiddenIds = Array.isArray(result.value) ? result.value : [];
+  useFeedStore.setState((state) => ({
+    hiddenIds,
+    posts: state.posts.filter((post) => !hiddenIds.includes(post.id)),
+  }));
+  hydratedUid = result.uid;
+  hydrated = true;
 }
 
-if (canPersist) {
+if (canPersist && auth) {
   void hydrateHidden();
+  onAuthStateChanged(auth, (user) => {
+    hydrationGeneration += 1;
+    hydrated = false;
+    hydratedUid = null;
+    useFeedStore.setState({ hiddenIds: [] });
+    if (user) void hydrateHidden();
+    else hydrated = true;
+  });
   useFeedStore.subscribe((state) => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ hiddenIds: state.hiddenIds })).catch(
-      () => {}
-    );
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!hydrated || !uid || uid !== hydratedUid) return;
+    void saveAccountState('feedHiddenIds', state.hiddenIds, uid);
   });
 }
 
