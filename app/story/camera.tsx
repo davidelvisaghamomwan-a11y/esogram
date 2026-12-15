@@ -106,7 +106,10 @@ export default function StoryCameraScreen() {
 
   const cameraRef = useRef<CameraView>(null);
   const cameraReadyRef = useRef(false);
+  const previousVideoMode = useRef(videoMode);
   useEffect(() => {
+    if (previousVideoMode.current === videoMode) return;
+    previousVideoMode.current = videoMode;
     cameraReadyRef.current = false;
     setCameraReady(false);
   }, [videoMode]);
