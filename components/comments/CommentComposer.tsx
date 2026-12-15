@@ -21,6 +21,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { type as typeStyles } from '@/lib/typography';
 import { useProfileStore } from '@/store/profileStore';
 import { Sheet } from '@/components/profile/ui';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
@@ -305,7 +306,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 8,
   },
-  replyText: { fontSize: 12, flex: 1 },
+  replyText: { ...typeStyles.caption, flex: 1 },
   mentionList: {
     maxHeight: 190,
     marginHorizontal: 12,
@@ -315,7 +316,7 @@ const styles = StyleSheet.create({
   },
   mentionRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, minHeight: 44 },
   mentionAvatar: { width: 26, height: 26, borderRadius: 13 },
-  mentionName: { fontSize: 13, fontWeight: '600' },
+  mentionName: { ...typeStyles.bodyStrong, fontSize: 13 },
   quickRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -342,7 +343,7 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
   avatar: { width: 32, height: 32, borderRadius: 16, marginBottom: 4 },
-  input: { flex: 1, minHeight: 38, maxHeight: 120, fontSize: 14, paddingVertical: 8 },
+  input: { ...typeStyles.body, flex: 1, minHeight: 38, maxHeight: 120, paddingVertical: 8 },
   tools: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingBottom: 4 },
   tool: { width: 30, height: 36, alignItems: 'center', justifyContent: 'center' },
   gifBadge: {
@@ -353,7 +354,7 @@ const styles = StyleSheet.create({
   },
   gifText: { fontSize: 9, fontWeight: '800' },
   post: { paddingHorizontal: 6, paddingBottom: 10 },
-  postText: { fontSize: 14, fontWeight: '700' },
+  postText: { ...typeStyles.button, fontSize: 14 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 12 },
   gridWrap: { flexDirection: 'row', flexWrap: 'wrap', paddingBottom: 8 },
   gifTile: { width: '47%', maxWidth: 180 },
@@ -381,5 +382,5 @@ const styles = StyleSheet.create({
     padding: 16,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  disabledText: { fontSize: 13 },
+  disabledText: { ...typeStyles.caption, fontSize: 13 },
 });
