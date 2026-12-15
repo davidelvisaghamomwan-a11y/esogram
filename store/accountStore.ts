@@ -217,12 +217,12 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     const state = get();
     const active = state.active();
     if (!active) {
-      await signOut().catch(() => {});
+      try { await signOut(); } catch { return; }
       set({ activeId: '' });
       save({ accounts: state.accounts, activeId: '' });
       return;
     }
-    await signOut().catch(() => {});
+    try { await signOut(); } catch { return; }
     await deleteAccountToken(active.id).catch(() => {});
     const accounts = state.accounts.filter((account) => account.id !== active.id);
     set({ accounts, activeId: '' });
@@ -249,7 +249,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
 
   clearAll: async () => {
     const ids = get().accounts.map((account) => account.id);
-    await signOut().catch(() => {});
+    try { await signOut(); } catch { return; }
     await Promise.all(ids.map((id) => deleteAccountToken(id)));
     set({ accounts: [], activeId: '' });
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
