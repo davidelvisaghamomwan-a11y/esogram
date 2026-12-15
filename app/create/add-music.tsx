@@ -47,6 +47,9 @@ export default function AddMusicScreen() {
   const selected = useCreateStore((state) => state.music);
   const setMusic = useCreateStore((state) => state.setMusic);
   const [query, setQuery] = useState('');
+  const [pendingTrack, setPendingTrack] = useState<Row | null>(null);
+  const [clipLength, setClipLength] = useState<number>(selected?.duration ?? 15);
+  const [startTime, setStartTime] = useState(String(selected?.startTime ?? 0));
   const [rows, setRows] = useState<Row[]>([]);
   const [category, setCategory] = useState<MusicCategory>(MUSIC_CATEGORIES[0]);
   const [loading, setLoading] = useState(true);
@@ -133,19 +136,41 @@ export default function AddMusicScreen() {
     previewPlay({ id: row.id, title: row.title, artist: row.artist, url: row.previewUrl });
   };
 
+  const chooseTrack = (row: Row) => {
+    setPendingTrack(row);
+    setClipLength(Math.max(1, Math.min(15, Math.floor(row.duration))));
+    setStartTime('0');
+  };
+
   const applyTrack = (row: Row) => {
-    // Save the soundtrack and leave. The mini player keeps the preview going.
+    const start = Math.max(0, Math.min(
+      Math.floor(Number(startTime) || 0),
+      Math.max(0, row.duration - clipLength),
+    ));
+    const duration = Math.max(1, Math.min(clipLength, row.duration - start));
     setMusic({
       id: row.id,
       title: row.title,
       artist: row.artist,
       previewUrl: row.previewUrl,
-      startTime: 0,
-      duration: Math.min(15, row.duration),
+      startTime: start,
+      duration,
       trackDuration: row.duration,
     });
     goBack('/create/caption');
   };
+
+  const currentSelection = pendingTrack ?? (selected ? {
+    ...selected,
+    artworkUrl: null,
+    previewUrl: selected.previewUrl ?? null,
+    duration: selected.trackDuration ?? selected.duration ?? 15,
+  } : null);
+  const clipOptions = pendingTrack
+    ? ([5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration).length
+      ? [5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration)
+      : [Math.max(1, Math.floor(pendingTrack.duration))])
+    : [];
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -153,9 +178,9 @@ export default function AddMusicScreen() {
         title="Add music"
         onBack={() => goBack('/create/caption')}
         right={
-          selected ? (
+          currentSelection ? (
             <Pressable
-              onPress={() => applyTrack({ ...selected, artworkUrl: null, previewUrl: selected.previewUrl ?? null, duration: selected.trackDuration ?? selected.duration ?? 15 })}
+              onPress={() => applyTrack(currentSelection)}
               style={styles.useButton}
               accessibilityRole="button"
               accessibilityLabel="Use this sound">
@@ -232,12 +257,12 @@ export default function AddMusicScreen() {
         ) : null}
         {!loading && rows.length === 0 && !notice ? <Empty text={query || category.mode === 'search' ? 'No tracks matched. Try another search.' : 'No tracks available in this category.'} /> : null}
         {rows.map((row) => {
-          const isSelected = selected?.id === row.id;
+          const isSelected = pendingTrack?.id === row.id || (!pendingTrack && selected?.id === row.id);
           const isPlaying = playingId === row.id;
           return (
             <View key={row.id} style={[styles.row, { borderBottomColor: theme.border }]}>
               <Pressable
-                onPress={() => play(row)}
+                onPress={() => { chooseTrack(row); play(row); }}
                 style={styles.rowMain}
                 accessibilityRole="button"
                 accessibilityLabel={`${isPlaying ? 'Pause' : 'Play'} ${row.title} by ${row.artist}`}>
@@ -261,12 +286,12 @@ export default function AddMusicScreen() {
                 </View>
               </Pressable>
               <Pressable
-                onPress={() => applyTrack(row)}
+                onPress={() => chooseTrack(row)}
                 style={[styles.addButton, { borderColor: isSelected ? theme.accent : theme.border }]}
                 accessibilityRole="button"
                 accessibilityLabel={isSelected ? `Use ${row.title}` : `Add ${row.title} to the post`}>
                 <Text style={{ color: isSelected ? theme.accent : theme.text, fontSize: 12, fontWeight: '700' }}>
-                  {isSelected ? 'Added' : 'Use'}
+                  {isSelected ? 'Selected' : 'Select'}
                 </Text>
               </Pressable>
             </View>
@@ -283,11 +308,50 @@ export default function AddMusicScreen() {
             {loadingMore ? <ActivityIndicator color={theme.accent} /> : <Text style={{ color: theme.accent, fontWeight: '700' }}>Load more</Text>}
           </Pressable>
         ) : null}
+        {pendingTrack ? (
+          <View style={[styles.trimPanel, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.trimTitle, { color: theme.text }]}>Edit music clip</Text>
+            <Text style={[styles.trimLabel, { color: theme.textMuted }]}>Clip length</Text>
+            <View style={styles.trimChips}>
+              {clipOptions.map((seconds) => {
+                const active = clipLength === seconds;
+                return (
+                  <Pressable
+                    key={seconds}
+                    onPress={() => setClipLength(seconds)}
+                    style={[styles.trimChip, { backgroundColor: active ? theme.accent : 'transparent', borderColor: active ? theme.accent : theme.border }]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`${seconds} second music clip`}>
+                    <Text style={{ color: active ? theme.onAccent : theme.text, fontWeight: '700' }}>{seconds}s</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={[styles.trimLabel, { color: theme.textMuted }]}>Start at (seconds into the song)</Text>
+            <TextInput
+              value={startTime}
+              onChangeText={setStartTime}
+              keyboardType="number-pad"
+              placeholder="0"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.startInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]}
+              accessibilityLabel="Music source start time in seconds"
+            />
+            <Text style={[styles.trimHint, { color: theme.textMuted }]}>
+              Choose a segment from 0 to {Math.max(0, Math.floor(pendingTrack.duration - clipLength))} seconds.
+            </Text>
+            <Text style={[styles.trimHint, { color: theme.textMuted }]}>
+              This selected segment is mixed into the final exported Reel.
+            </Text>
+          </View>
+        ) : null}
         <Text style={[styles.attribution, { color: theme.textMuted }]}>Music provided by Audius</Text>
-        {selected ? (
+        {selected || pendingTrack ? (
           <Pressable
             onPress={() => {
               setMusic(null);
+              setPendingTrack(null);
               goBack('/create/caption');
             }}
             style={styles.remove}
@@ -355,6 +419,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   remove: { alignItems: 'center', paddingVertical: 22 },
+  trimPanel: { marginHorizontal: 14, marginTop: 12, padding: 14, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, gap: 10 },
+  trimTitle: { fontSize: 15, fontWeight: '700' },
+  trimLabel: { fontSize: 12, fontWeight: '600' },
+  trimChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  trimChip: { minWidth: 48, minHeight: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  startInput: { minHeight: 40, borderWidth: StyleSheet.hairlineWidth, borderRadius: 9, paddingHorizontal: 10 },
+  trimHint: { fontSize: 12 },
   useButton: { paddingHorizontal: 12, height: 36, justifyContent: 'center' },
   useText: { fontSize: 15, fontWeight: '700' },
 });
