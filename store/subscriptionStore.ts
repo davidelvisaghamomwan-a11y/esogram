@@ -12,8 +12,7 @@ import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { fetchSubscriptions, subscribeCreator, unsubscribeCreator } from '@/lib/subscriptionApi';
-import { GIFTS, type Gift, type GiftReceipt, type SubscriptionPlan } from '@/lib/mockAll';
-import { useProfileStore } from '@/store/profileStore';
+import { type Gift, type GiftReceipt, type SubscriptionPlan } from '@/lib/mockAll';
 
 const storageKey = () => `esogram.subscriptions.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
