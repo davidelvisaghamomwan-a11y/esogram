@@ -27,6 +27,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { type as typeStyles } from '@/lib/typography';
 import {
   ApiError,
   checkUsernameAvailability,
@@ -283,10 +284,11 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  chipText: { fontSize: 14, fontWeight: '600' },
+  chipText: { ...typeStyles.bodyStrong, fontSize: 14 },
   screen: { flex: 1 },
-  intro: { fontSize: 14, lineHeight: 20, marginBottom: 14 },
+  intro: { ...typeStyles.body, lineHeight: 20, marginBottom: 14 },
   input: {
+    ...typeStyles.body,
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 8,
     minHeight: 48,
@@ -302,10 +304,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 48,
   },
-  at: { fontSize: 16, fontWeight: '600' },
-  inputInline: { flex: 1, fontSize: 15, paddingVertical: 10 },
-  helper: { fontSize: 12, marginTop: 6 },
-  error: { fontSize: 13, marginTop: 14 },
+  at: { ...typeStyles.bodyStrong, fontSize: 16 },
+  inputInline: { ...typeStyles.body, flex: 1, paddingVertical: 10 },
+  helper: { ...typeStyles.caption, marginTop: 6 },
+  error: { ...typeStyles.caption, fontSize: 13, marginTop: 14 },
   otherAccount: { minHeight: 48, justifyContent: 'center', marginTop: 18 },
-  otherAccountText: { fontSize: 14, fontWeight: '600', textAlign: 'center' },
+  otherAccountText: { ...typeStyles.bodyStrong, fontSize: 14, textAlign: 'center' },
 });
