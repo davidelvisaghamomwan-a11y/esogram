@@ -13,6 +13,9 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useBlockedStore } from '@/store/blockedStore';
@@ -30,9 +33,10 @@ import {
   endCallRemote,
   missedCallRemote,
   startCallRemote,
+  fetchCallHistory,
 } from '@/lib/callApi';
 
-const STORAGE_KEY = 'instaclone.calls.v1';
+const storageKey = () => `esogram.calls.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 const NO_ANSWER_MS = 30_000;
 
 type StartInput = {
@@ -90,10 +94,12 @@ function clearNoAnswer() {
 }
 
 function persist(state: Pick<CallState, 'history' | 'settings'>) {
+  if (!auth?.currentUser?.uid) return;
   AsyncStorage.setItem(
-    STORAGE_KEY,
+    storageKey(),
     JSON.stringify({ history: state.history, settings: state.settings })
   ).catch(() => {});
+  void saveSetting('callSettings', state.settings).catch(() => {});
 }
 
 function me() {
@@ -138,19 +144,31 @@ export const useCallStore = create<CallState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as Partial<{ history: Call[]; settings: CallSettings }>;
-        set({
-          history: Array.isArray(saved.history) ? saved.history : seedCallHistory(),
-          settings: { ...DEFAULT_CALL_SETTINGS, ...(saved.settings ?? {}) },
-        });
-      }
-    } catch {
-      // Keep the seeded history.
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) {
+      set({ currentCall: null, history: [], settings: DEFAULT_CALL_SETTINGS, status: 'ready' });
+      return;
     }
-    set({ status: 'ready' });
+    let local: Partial<{ history: Call[]; settings: CallSettings }> = {};
+    try {
+      const raw = await AsyncStorage.getItem(storageKey());
+      if (raw) local = JSON.parse(raw) as Partial<{ history: Call[]; settings: CallSettings }>;
+    } catch {
+      // A broken offline cache is ignored; D1 is still queried below.
+    }
+    const [remoteHistory, remoteSettings] = await Promise.all([
+      fetchCallHistory('all'),
+      loadRemoteSettings(),
+    ]);
+    if (auth?.currentUser?.uid !== uid) return;
+    const savedSettings = remoteSettings?.callSettings as Partial<CallSettings> | undefined;
+    const history = remoteHistory.ok && Array.isArray(remoteHistory.data)
+      ? remoteHistory.data
+      : Array.isArray(local.history) ? local.history : [];
+    const settings = { ...DEFAULT_CALL_SETTINGS, ...(savedSettings ?? local.settings ?? {}) };
+    set({ currentCall: null, history, settings, status: 'ready' });
+    if (!savedSettings) void saveSetting('callSettings', settings).catch(() => {});
   },
 
   startCall: ({ threadId, type, incoming }) => {
@@ -411,6 +429,27 @@ export const useCallStore = create<CallState>((set, get) => ({
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    clearNoAnswer();
+    useCallStore.setState({
+      currentCall: null,
+      history: [],
+      settings: DEFAULT_CALL_SETTINGS,
+      isMuted: false,
+      isCameraOff: false,
+      isSpeakerOn: false,
+      isFrontCamera: true,
+      effectId: null,
+      beauty: false,
+      screenSharing: false,
+      status: 'idle',
+    });
+    if (user) void useCallStore.getState().hydrate();
+  });
+}
 
 /** Seconds connected, derived from the start time so every screen agrees. */
 export function callSeconds(call: Call | null, now = Date.now()): number {
