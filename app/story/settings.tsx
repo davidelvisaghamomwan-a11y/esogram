@@ -82,7 +82,7 @@ export default function CameraSettingsScreen() {
               <Ionicons name="chevron-forward" size={17} color="#A8A8AD" />
             </Pressable>
           </View>
-          <SettingSwitch title="Mirror front camera" hint="Keep selfie previews mirrored" value={prefs.beauty} disabled={!ready} onChange={(beauty) => update({ beauty })} />
+          <SettingSwitch title="Mirror front camera" hint="Keep selfie previews mirrored" value={prefs.mirrorFrontCamera} disabled={!ready} onChange={(mirrorFrontCamera) => update({ mirrorFrontCamera })} />
         </View>
 
         <Text style={styles.section}>CAPTURE TOOLS</Text>
