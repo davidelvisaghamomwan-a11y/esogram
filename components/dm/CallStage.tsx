@@ -45,6 +45,7 @@ import { Sheet } from '@/components/profile/ui';
 import { WebRTCMedia } from '@/components/dm/WebRTCMedia';
 import { postCallSignal } from '@/lib/callApi';
 import { go } from '@/utils/navigation';
+import { type } from '@/lib/typography';
 
 const RED = '#FF3040';
 const DARK = '#262626';
@@ -447,7 +448,7 @@ export function CallStage({
               <Ionicons name="chevron-down" size={28} color="#FFFFFF" />
             </Pressable>
             <View style={styles.videoTitleWrap}>
-              <Text style={styles.videoName} numberOfLines={1}>{name}</Text>
+              <Text style={[styles.videoName, type.h3]} numberOfLines={1}>{name}</Text>
               <Text style={styles.videoTimer}>
                 {call?.status === 'connected' ? `${statusText} · ${callDuration(seconds)}` : statusText}
               </Text>
@@ -707,8 +708,8 @@ function AudioChrome({
         <View style={styles.audioAvatarRing}>
           <Image source={{ uri: avatar }} style={styles.audioAvatar} />
         </View>
-        <Text style={styles.audioName}>{name}</Text>
-        <Text style={styles.audioStatus}>{status}</Text>
+        <Text style={[styles.audioName, type.h3]}>{name}</Text>
+        <Text style={[styles.audioStatus, type.caption]}>{status}</Text>
         <Text style={styles.audioCaption}>{connected ? 'End-to-end encrypted' : 'Ringing on Instagram'}</Text>
       </View>
     </>
@@ -769,7 +770,7 @@ function SelfCamera({
         {overlay ? (
           <View style={styles.callingOverlay}>
             <Image source={{ uri: avatar }} style={styles.callingAvatar} />
-            <Text style={styles.callingName}>{name}</Text>
+            <Text style={[styles.callingName, type.h3]}>{name}</Text>
             <Text style={styles.callingLabel}>Calling...</Text>
           </View>
         ) : (
@@ -963,7 +964,7 @@ function GroupGrid({
         })}
       </View>
       <View style={styles.groupHeader}>
-        <Text style={styles.groupTitle}>{name}</Text>
+        <Text style={[styles.groupTitle, type.h3]}>{name}</Text>
         <Text style={styles.groupCount}>{participants.length} on the call</Text>
       </View>
     </View>

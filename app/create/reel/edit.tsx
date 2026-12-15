@@ -47,7 +47,7 @@ import { FilterTray } from '@/components/filters/FilterTray';
 import { IntensitySlider } from '@/components/filters/IntensitySlider';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { VolumeControls } from '@/components/create/VolumeControls';
-import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { getTrackStreamUrl } from '@/lib/audioPlayback';
 import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { NEUTRAL_PARAMS, filterStyle, scaleParams } from '@/lib/filters';
@@ -126,7 +126,6 @@ export default function ReelTrimScreen() {
     status: musicPlayer.status,
   });
   const focused = useIsFocused();
-  const brandFontReady = useBrandFont();
   const musicUrl = music ? getTrackStreamUrl(music) : null;
 
   useEffect(() => {
@@ -278,7 +277,7 @@ export default function ReelTrimScreen() {
           <Ionicons name="chevron-back" size={28} color={DARK.text} />
         </Pressable>
         <View style={styles.headerCenter}>
-          <Text style={[styles.title, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>Edit</Text>
+          <Text style={[styles.title, { fontFamily: fonts2026.sansBold }]}>Edit</Text>
         </View>
         <Pressable
           onPress={next}
@@ -317,7 +316,7 @@ export default function ReelTrimScreen() {
           ) : null}
           {text ? (
             <Text
-              style={[styles.overlayText, brandFontReady ? { fontFamily: BRAND_FONT, fontWeight: 'normal' } : null]}
+              style={[styles.overlayText, { fontFamily: fonts2026.sansMedium, fontWeight: 'normal' }]}
               numberOfLines={3}>
               {text}
             </Text>

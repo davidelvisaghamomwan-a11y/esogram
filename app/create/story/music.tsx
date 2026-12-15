@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { MusicSticker } from '@/components/MusicSticker';
 import { StickerCreateShell } from '@/components/story/StickerCreateShell';
-import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
+import { useLayout } from '@/lib/layout';
 import {
   MUSIC_DURATIONS,
   MUSIC_LIBRARY,
@@ -33,8 +33,7 @@ import { useTheme } from '@/lib/theme';
 export default function AddMusicStoryScreen() {
   const router = useRouter();
   const colors = useTheme();
-  const brandFontReady = useBrandFont();
-  const bold = brandFontReady ? { fontFamily: BRAND_FONT } : null;
+  const { gutter, contentMax } = useLayout();
   const params = useLocalSearchParams<{ uri?: string; kind?: string }>();
   const uri = typeof params.uri === 'string' ? params.uri : '';
 
@@ -77,7 +76,7 @@ export default function AddMusicStoryScreen() {
         />
       }
     >
-      <View style={[styles.searchBar, { backgroundColor: colors.input, borderColor: colors.border }]}>
+      <View style={[styles.searchBar, { backgroundColor: colors.input, borderColor: colors.border, marginHorizontal: gutter, maxWidth: contentMax - gutter * 2, alignSelf: 'center', width: '100%' }]}>
         <Ionicons name="search" size={18} color={colors.textMuted} />
         <TextInput
           value={searchText}
@@ -113,7 +112,7 @@ export default function AddMusicStoryScreen() {
             >
               <Image source={{ uri: item.cover }} style={styles.cover} accessibilityLabel={`${item.title} cover`} />
               <View style={styles.songText}>
-                <Text style={[styles.songTitle, { color: colors.text }, bold]} numberOfLines={1}>
+                <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>
                   {item.title}
                 </Text>
                 <Text style={[styles.songArtist, { color: colors.textMuted }]} numberOfLines={1}>
@@ -161,7 +160,7 @@ export default function AddMusicStoryScreen() {
               accessibilityState={{ selected: active }}
               accessibilityLabel={`${seconds} seconds`}
             >
-              <Text style={[styles.chipText, { color: active ? '#FFFFFF' : colors.text }, bold]}>{`${seconds}s`}</Text>
+              <Text style={[styles.chipText, { color: active ? colors.onAccent : colors.text }]}>{`${seconds}s`}</Text>
             </TouchableOpacity>
           );
         })}
@@ -186,7 +185,7 @@ export default function AddMusicStoryScreen() {
               accessibilityState={{ selected: active }}
               accessibilityLabel={`${value} style`}
             >
-              <Text style={[styles.chipText, { color: active ? '#FFFFFF' : colors.text }, bold]}>
+              <Text style={[styles.chipText, { color: active ? colors.onAccent : colors.text }]}>
                 {value.charAt(0).toUpperCase() + value.slice(1)}
               </Text>
             </TouchableOpacity>
@@ -194,7 +193,7 @@ export default function AddMusicStoryScreen() {
         })}
       </View>
 
-      <Text style={[styles.hint, bold, { color: colors.textMuted }]}>You can add only 1 Music per Story</Text>
+      <Text style={[styles.hint, { color: colors.textMuted }]}>You can add only 1 Music per Story</Text>
     </StickerCreateShell>
   );
 }
@@ -210,13 +209,13 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
   },
-  searchInput: { flex: 1, fontSize: 16, paddingVertical: 8 },
+  searchInput: { flex: 1, fontSize: 15, paddingVertical: 8 },
   songRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderRadius: 12 },
   separator: { height: StyleSheet.hairlineWidth },
   cover: { width: 46, height: 46, borderRadius: 8 },
   songText: { flex: 1 },
-  songTitle: { fontSize: 17, fontWeight: '700' },
-  songArtist: { fontSize: 15 },
+  songTitle: { fontSize: 15, fontWeight: '600' },
+  songArtist: { fontSize: 13 },
   play: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   duration: { fontSize: 13, minWidth: 34, textAlign: 'right' },
   label: { fontSize: 15, fontWeight: '600' },

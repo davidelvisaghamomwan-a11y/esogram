@@ -31,6 +31,7 @@ import { Sheet } from '@/components/profile/ui';
 import { useSettingsPalette, type SettingsPalette } from '@/lib/settingsTheme';
 import type { SettingsIcon } from '@/lib/settingsData';
 import { goBack } from '@/utils/navigation';
+import { type } from '@/lib/typography';
 
 /* -------------------------------------------------------------------------- */
 /* Page + header                                                              */
@@ -73,11 +74,11 @@ export function SettingsScreen({
           <Ionicons name="chevron-back" size={26} color={palette.text} />
         </Pressable>
         <View style={styles.headerCenter}>
-          <Text style={[styles.headerTitle, { color: palette.text }]} numberOfLines={1}>
+          <Text style={[styles.headerTitle, type.h3, { color: palette.text }]} numberOfLines={1}>
             {title}
           </Text>
           {subtitle ? (
-            <Text style={[styles.headerSubtitle, { color: palette.secondary }]} numberOfLines={1}>
+            <Text style={[styles.headerSubtitle, type.caption, { color: palette.secondary }]} numberOfLines={1}>
               {subtitle}
             </Text>
           ) : null}
@@ -182,11 +183,11 @@ export function SettingsRow({
         </View>
       ) : null}
       <View style={styles.rowBody}>
-        <Text style={[styles.rowTitle, { color: titleColor }]} numberOfLines={1}>
+        <Text style={[styles.rowTitle, type.bodyStrong, { color: titleColor }]} numberOfLines={1}>
           {title}
         </Text>
         {subtitle ? (
-          <Text style={[styles.rowSubtitle, { color: palette.secondary }]} numberOfLines={2}>
+          <Text style={[styles.rowSubtitle, type.caption, { color: palette.secondary }]} numberOfLines={2}>
             {subtitle}
           </Text>
         ) : null}
@@ -262,7 +263,7 @@ export function SettingsToggleRow({
         </View>
       ) : null}
       <View style={styles.rowBody}>
-        <Text style={[styles.rowTitle, { color: palette.text }]}>{title}</Text>
+        <Text style={[styles.rowTitle, type.bodyStrong, { color: palette.text }]}>{title}</Text>
         {subtitle ? (
           <Text style={[styles.rowSubtitle, { color: palette.secondary }]}>{subtitle}</Text>
         ) : null}

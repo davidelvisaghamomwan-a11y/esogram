@@ -1,6 +1,3 @@
-import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins/700Bold';
-import { useFonts } from 'expo-font';
 import { useEffect, useState } from 'react';
 import { FlatList, SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SuggestedPeopleForStory } from '@/components/SuggestedPeopleForStory';
@@ -20,7 +17,6 @@ const findPeople = async (query: string): Promise<SearchUser[]> => {
 };
 export function StoryTagPeopleScreen({ searchPeople = findPeople, checkMention = checkStoryMentionEligibility }: { searchPeople?: (query: string) => Promise<SearchUser[]>; checkMention?: (username: string) => Promise<void> } = {}) {
   const theme = useTheme();
-  useFonts({ 'Poppins-Bold': Poppins_700Bold, 'Inter-Regular': Inter_400Regular });
   const draft = useStoryMentionDraft((state) => state.draft);
   const [mentions, setMentions] = useState<Mention[]>(() => draft?.mentions ?? []);
   const [query, setQuery] = useState('');

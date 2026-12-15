@@ -1,13 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Inter_400Regular } from '@expo-google-fonts/inter';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins';
-import { useFonts } from 'expo-font';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ExploreGrid } from '@/components/explore/ExploreGrid';
 import { HashtagSearchRow } from '@/components/explore/HashtagSearchRow';
 import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import type { ExplorePost } from '@/types/ExplorePost';
 import type { HashtagSearchResult } from '@/types/HashtagSearchResult';
 
@@ -34,8 +32,9 @@ type Props = {
 
 export function ExploreScreen({ initialQuery = '', explorePosts, refreshing, gridError = '', onRefresh, onBack, onBrowse, onOpenPost, onOpenTag, onOpenAccount, search }: Props) {
   const theme = useTheme();
+  const { gutter, contentMax } = useLayout();
   const inputRef = useRef<TextInput>(null);
-  const [fontsLoaded] = useFonts({ Inter_400Regular, Poppins_700Bold });
+  const fontsLoaded = true; // Shared fonts are loaded by the root navigator.
   const [searchText, setSearchText] = useState(initialQuery);
   const [results, setResults] = useState<ExploreSearchResponse>({ hashtags: [], accounts: [] });
   const [loading, setLoading] = useState(false);
@@ -83,7 +82,7 @@ export function ExploreScreen({ initialQuery = '', explorePosts, refreshing, gri
         <Text style={[styles.title, { color: theme.text }, fontsLoaded && styles.bold]}>Search</Text>
         <View style={styles.back} />
       </View>
-      <TouchableOpacity activeOpacity={1} onPress={() => inputRef.current?.focus()} style={[styles.search, { backgroundColor: theme.input }]}>
+      <TouchableOpacity activeOpacity={1} onPress={() => inputRef.current?.focus()} style={[styles.search, { backgroundColor: theme.input, marginHorizontal: gutter }]}>
         <Ionicons name="search-outline" size={23} color={theme.textMuted} />
         <TextInput
           ref={inputRef}
@@ -111,6 +110,7 @@ export function ExploreScreen({ initialQuery = '', explorePosts, refreshing, gri
 
   return (
     <SafeAreaView edges={['top']} style={[styles.screen, { backgroundColor: theme.background }]}>
+      <View style={{ width: contentMax, alignSelf: 'center', flex: 1 }}>
       {header}
       {query ? (
         <FlatList
@@ -121,10 +121,10 @@ export function ExploreScreen({ initialQuery = '', explorePosts, refreshing, gri
             <Text style={[styles.emptyText, { color: theme.textMuted }]}>{error || 'No results found.'}</Text>
           )}
           renderItem={({ item }) => {
-            if (item.kind === 'heading') return <Text style={[styles.heading, { color: theme.textMuted }, fontsLoaded && styles.regular]}>{item.title}</Text>;
+            if (item.kind === 'heading') return <Text style={[styles.heading, { color: theme.textMuted, paddingHorizontal: gutter }, fontsLoaded && styles.regular]}>{item.title}</Text>;
             if (item.kind === 'tag') return <HashtagSearchRow result={item.value} onPress={onOpenTag} />;
             return (
-              <TouchableOpacity onPress={() => onOpenAccount(item.value.username)} accessibilityRole="button" style={styles.account}>
+              <TouchableOpacity onPress={() => onOpenAccount(item.value.username)} accessibilityRole="button" style={[styles.account, { paddingHorizontal: gutter }]}>
                 {item.value.avatarUrl ? <Image source={{ uri: item.value.avatarUrl }} style={styles.avatar} /> : <View style={[styles.avatar, { backgroundColor: theme.input }]} />}
                 <View style={styles.accountText}>
                   <Text numberOfLines={1} style={[styles.accountName, { color: theme.text }, fontsLoaded && styles.bold]}>{item.value.username}</Text>
@@ -141,6 +141,7 @@ export function ExploreScreen({ initialQuery = '', explorePosts, refreshing, gri
           footer={<TouchableOpacity accessibilityRole="button" onPress={onBrowse} style={styles.browse}><Text style={[styles.browseText, { color: theme.accent }]}>Browse categories and preferences</Text></TouchableOpacity>}
         />
       )}
+      </View>
     </SafeAreaView>
   );
 }

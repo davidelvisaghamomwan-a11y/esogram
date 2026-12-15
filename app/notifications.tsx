@@ -25,6 +25,8 @@ import {
   NotificationTabs,
 } from '@/components/notifications/NotificationBits';
 import { useNotificationPalette } from '@/lib/notificationTheme';
+import { useLayout } from '@/lib/layout';
+import { type } from '@/lib/typography';
 import {
   groupNotifications,
   NOTIFICATION_TABS,
@@ -47,6 +49,7 @@ const EMPTY_COPY: Record<NotificationFilter, string> = {
 
 export default function NotificationsScreen() {
   const palette = useNotificationPalette();
+  const { contentMax } = useLayout();
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
 
@@ -219,8 +222,8 @@ export default function NotificationsScreen() {
       <View style={[styles.emptyIcon, { borderColor: palette.border }]}>
         <Ionicons name="heart-outline" size={34} color={palette.secondary} />
       </View>
-      <Text style={[styles.emptyTitle, { color: palette.text }]}>No notifications yet</Text>
-      <Text style={[styles.emptyText, { color: palette.secondary }]}>
+      <Text style={[styles.emptyTitle, type.h3, { color: palette.text }]}>No notifications yet</Text>
+      <Text style={[styles.emptyText, type.body, { color: palette.secondary }]}>
         {EMPTY_COPY[filter]}
       </Text>
       <Pressable
@@ -265,10 +268,10 @@ export default function NotificationsScreen() {
             </View>
           ) : null
         }
-        contentContainerStyle={{ width: '100%', maxWidth: 620, alignSelf: 'center', paddingBottom: 40 }}
+        contentContainerStyle={{ width: '100%', maxWidth: contentMax, alignSelf: 'center', paddingBottom: 40 }}
         renderSectionHeader={({ section }) => (
           <View style={[styles.sectionHeader, { backgroundColor: palette.background }]}>
-            <Text style={[styles.sectionTitle, { color: palette.text }]}>{section.title}</Text>
+            <Text style={[styles.sectionTitle, type.bodyStrong, { color: palette.text }]}>{section.title}</Text>
           </View>
         )}
         renderItem={({ item }) => (

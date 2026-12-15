@@ -1,5 +1,3 @@
-import { Poppins_700Bold } from '@expo-google-fonts/poppins';
-import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -20,7 +18,7 @@ export function HashtagFeedScreen({ hashtagName, load, onBack, onOpenPost }: {
   onOpenPost: (post: ExplorePost) => void;
 }) {
   const theme = useTheme();
-  const [fontsLoaded] = useFonts({ Poppins_700Bold });
+  const fontsLoaded = true; // Shared fonts are loaded by the root navigator.
   const [tab, setTab] = useState<HashtagFeedTab>('top');
   const [posts, setPosts] = useState<ExplorePost[]>([]);
   const [loading, setLoading] = useState(true);

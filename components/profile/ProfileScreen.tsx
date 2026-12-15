@@ -24,6 +24,7 @@ import { type HighlightSummary } from '@/lib/highlightApi';
 import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
 import { showDeleteError } from '@/utils/deleteError';
 import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest, deletePost, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
 import { loadProfileReels } from '@/lib/media/profileReels';
@@ -94,6 +95,7 @@ export function ProfileScreen() {
   const params = useLocalSearchParams<{ username?: string; user?: string; tab?: string; publishedPostId?: string }>();
   const router = useRouter();
   const theme = useTheme();
+  const { contentMax } = useLayout();
   const scrollRef = useRef<ScrollView>(null);
 
   const me = useProfileStore((state) => state.me);
@@ -756,7 +758,7 @@ export function ProfileScreen() {
         // The tabs stay sticky; the Upcoming Live card adds one child before
         // them only on your own profile.
         stickyHeaderIndices={[isMe && nextLive ? 2 : 1]}
-        contentContainerStyle={{ paddingBottom: 48, width: '100%', maxWidth: 600, alignSelf: 'center' }}
+        contentContainerStyle={{ paddingBottom: 48, width: '100%', maxWidth: contentMax, alignSelf: 'center' }}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={250}
         onScroll={({ nativeEvent }) => {

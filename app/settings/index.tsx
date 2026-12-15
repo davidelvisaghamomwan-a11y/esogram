@@ -28,6 +28,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { type } from '@/lib/typography';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import { signOut } from '@/lib/api';
 import { clearSecureTokens } from '@/lib/secureTokens';
@@ -123,10 +124,10 @@ export default function SettingsMainScreen() {
               ]}>
               <Image source={{ uri: account?.avatar }} style={styles.avatar} />
               <View style={styles.accountBody}>
-                <Text style={[styles.accountName, { color: palette.text }]} numberOfLines={1}>
+                <Text style={[styles.accountName, type.bodyStrong, { color: palette.text }]} numberOfLines={1}>
                   {account?.displayName ?? me}
                 </Text>
-                <Text style={[styles.accountHandle, { color: palette.secondary }]} numberOfLines={1}>
+                <Text style={[styles.accountHandle, type.caption, { color: palette.secondary }]} numberOfLines={1}>
                   @{me} · {privateAccount ? 'Private' : 'Public'}
                 </Text>
               </View>

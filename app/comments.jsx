@@ -20,6 +20,7 @@ import { createComment, fetchComments, fetchSessionUser } from '@/lib/api';
 import { Avatar } from '@/components/Avatar';
 import { daysSince } from '@/lib/feed';
 import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { type } from '@/lib/typography';
 
 function ageLabel(comment) {
   const days = daysSince(comment.createdAt);
@@ -98,7 +99,7 @@ export default function CommentsScreen() {
               style={[styles.headerIcon, { tintColor: theme.text }]}
             />
           </Pressable>
-          <Text style={[styles.headerTitle, { color: theme.text }]} numberOfLines={1}>
+          <Text style={[styles.headerTitle, type.h3, { color: theme.text }]} numberOfLines={1}>
             {t.comments.title}
           </Text>
           <View style={styles.iconButton} />
@@ -128,7 +129,7 @@ export default function CommentsScreen() {
                   <Text style={styles.commentUser}>{item.username} </Text>
                   {item.text}
                 </Text>
-                <Text style={[styles.commentMeta, { color: theme.textMuted }]}>
+                <Text style={[styles.commentMeta, type.caption, { color: theme.textMuted }]}>
                   {ageLabel(item)}
                 </Text>
               </View>
@@ -167,6 +168,7 @@ export default function CommentsScreen() {
             <Text
               style={[
                 styles.send,
+                type.button,
                 { color: draft.trim() && !sending ? theme.accent : theme.textMuted },
               ]}>
               {t.comments.post}
