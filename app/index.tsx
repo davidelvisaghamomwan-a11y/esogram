@@ -314,7 +314,7 @@ export default function App() {
 
     const restored = await restoreDeletedAccountSession(saved);
     if (!restored) {
-      setError('The account is restored, but this device has reached its account limit.');
+      setError('The account is restored, but this device could not verify the Firebase sign-in. Please log in again.');
       await signOut().catch(() => {});
       goReplace('/login');
       return;
