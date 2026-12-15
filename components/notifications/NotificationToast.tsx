@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { toImageSource } from '@/lib/feed';
+import { type as typeStyles } from '@/lib/typography';
 import { useNotificationStore } from '@/store/notificationStore';
 import { go } from '@/utils/navigation';
 
@@ -119,6 +120,6 @@ const styles = StyleSheet.create({
   avatar: { width: 38, height: 38, borderRadius: 19, backgroundColor: '#3C3C3C' },
   fallback: { alignItems: 'center', justifyContent: 'center' },
   textBlock: { flex: 1 },
-  text: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
-  hint: { color: '#A8A8A8', fontSize: 11, marginTop: 2 },
+  text: { ...typeStyles.bodyStrong, color: '#FFFFFF', fontSize: 14 },
+  hint: { ...typeStyles.caption, color: '#A8A8A8', fontSize: 11, marginTop: 2 },
 });
