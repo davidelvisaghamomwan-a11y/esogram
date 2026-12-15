@@ -77,6 +77,8 @@ export default function StoryCameraScreen() {
   const [countdown, setCountdown] = useState<number | null>(null);
   const [screenFlash, setScreenFlash] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState('');
   const [effectIndex, setEffectIndex] = useState(0);
   const [tool, setTool] = useState<Tool>(null);
   const [caption, setCaption] = useState('');
@@ -164,7 +166,7 @@ export default function StoryCameraScreen() {
   };
 
   const capturePhoto = async () => {
-    if (!cameraRef.current || busy) {
+    if (!cameraRef.current || !cameraReady || busy) {
       photoPending.current = false;
       return;
     }
@@ -193,7 +195,7 @@ export default function StoryCameraScreen() {
   };
 
   const requestPhoto = () => {
-    if (countdown !== null || photoPending.current) return;
+    if (!cameraReady || countdown !== null || photoPending.current) return;
     photoPending.current = true;
     // Hands-free uses the 3 second timer even when the timer is off.
     const seconds = timer || (handsFree ? 3 : 0);
@@ -216,7 +218,7 @@ export default function StoryCameraScreen() {
   };
 
   const beginRecording = async () => {
-    if (!cameraRef.current || recordingRef.current) return;
+    if (!cameraRef.current || !cameraReady || recordingRef.current) return;
     recordingRef.current = true;
     didRecord.current = true;
     startedAt.current = Date.now();
@@ -288,6 +290,8 @@ export default function StoryCameraScreen() {
 
   const flip = () => {
     namedHaptic();
+    setCameraReady(false);
+    setCameraError('');
     setFacing((value) => (value === 'back' ? 'front' : 'back'));
     // 180° turn of the flip control, so the switch reads as a physical turn.
     facingPulse.setValue(0);
@@ -373,13 +377,33 @@ export default function StoryCameraScreen() {
         mode={videoMode ? 'video' : 'picture'}
         mirror={facing === 'front' && mirrorFrontCamera}
         onCameraReady={() => {
+          setCameraReady(true);
+          setCameraError('');
           if (pendingRecord.current) {
             pendingRecord.current = false;
             if (captureTimer.current) clearTimeout(captureTimer.current);
             void beginRecording();
           }
         }}
+        onMountError={({ message }) => {
+          setCameraReady(false);
+          setCameraError(message || 'The camera could not be started.');
+        }}
       />
+      {!cameraReady && !cameraError ? (
+        <View pointerEvents="none" style={styles.cameraStatus}>
+          <ActivityIndicator color={STORY.text} />
+          <Text style={styles.hint}>Starting camera…</Text>
+        </View>
+      ) : null}
+      {cameraError ? (
+        <View style={styles.cameraError}>
+          <Text style={styles.hint}>{cameraError}</Text>
+          <Pressable onPress={() => void Linking.openSettings()} style={styles.outline} accessibilityRole="button">
+            <Text style={styles.outlineText}>Open Settings</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Effects are a tint over the preview; the editor applies the same one. */}
       {effectIndex > 0 ? <View style={[styles.effect, effectTint(effectIndex)]} pointerEvents="none" /> : null}
