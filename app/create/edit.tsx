@@ -46,34 +46,15 @@ import { useProfileStore } from '@/store/profileStore';
 
 // Sticker groups. Each sticker is one emoji, laid on the photo like text.
 const STICKER_GROUPS: { label: string; items: string[] }[] = [
-  {
-    label: 'Faces',
-    items: ['😀', '😎', '🥳', '😍', '🤩', '😂', '😭', '😴', '🤔', '😇', '🥺', '😤', '🤯', '🫶'],
-  },
-  {
-    label: 'Hands',
-    items: ['👍', '👏', '🙌', '🤝', '✌️', '🤞', '👊', '🙏', '💪', '👋', '🤟', '☝️'],
-  },
-  {
-    label: 'Hearts',
-    items: ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '💖', '💘', '💯', '💫'],
-  },
-  {
-    label: 'Nature',
-    items: ['🌍', '🌴', '🌵', '🌸', '🌻', '🌙', '⭐', '☀️', '🌈', '🔥', '❄️', '🍃', '🌊', '🦋'],
-  },
-  {
-    label: 'Food',
-    items: ['☕', '🍕', '🍔', '🍟', '🍩', '🍰', '🍦', '🍹', '🍿', '🍎', '🥑', '🍫'],
-  },
-  {
-    label: 'Things',
-    items: ['🎧', '🎤', '🎸', '🎉', '🎁', '📸', '📍', '✈️', '🚀', '⚽', '🏆', '💎', '🕶️', '📱'],
-  },
-  {
-    label: 'Symbols',
-    items: ['✨', '✅', '❗', '💥', '🔔', '♻️', '🔱', '🆒', '🈶', '💤', '⚡', '🎯'],
-  },
+  { label: 'Faces & moods', items: ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','☺️','😚','😙','🥲','😋','😛','😜','🤪','😝','🤑','🤗','🤭','🫢','🫣','🤫','🤔','🫡','🤐','🤨','😐','😑','😶','🫥','😶‍🌫️','😏','😒','🙄','😬','😮‍💨','🤥','🫨','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤮','🤧','🥵','🥶','🥴','😵','🤯','🥳','🥸','😎','🤓','🧐','😭','😢','🥺','😩','😫','😤','😠','😡','🤬','😱','😨','😰','😥','😓','🫠','🫶'] },
+  { label: 'Hands & people', items: ['👋','🤚','🖐️','✋','🖖','🫱','🫲','🫳','🫴','👌','🤌','🤏','✌️','🤞','🫰','🤟','🤘','🤙','👈','👉','👆','🖕','👇','☝️','👍','👎','✊','👊','🤛','🤜','👏','🙌','🫶','👐','🤲','🤝','🙏','✍️','💅','🤳','💪','🦾','🦿','🦵','🦶','👂','🦻','👃','🧠','🫀','🫁','🦷','🦴','👀','👁️','👅','👄','🫦','👶','🧒','👦','👧','🧑','👨','👩','🧔','👱','👴','👵','🙋','🙆','🙅','💁','🙇','🤦','🤷','🧏','🧍','🧎','🏃','💃','🕺'] },
+  { label: 'Hearts & love', items: ['❤️','🧡','💛','💚','💙','💜','🖤','🩶','🤍','🤎','💔','❤️‍🔥','❤️‍🩹','❣️','💕','💞','💓','💗','💖','💘','💝','💟','♥️','💌','💋','💍','💎','🫶','💑','💏'] },
+  { label: 'Animals & nature', items: ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐻‍❄️','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🙈','🙉','🙊','🐔','🐧','🐦','🦆','🦅','🦉','🦇','🐺','🐗','🐴','🦄','🐝','🪱','🦋','🐌','🐞','🐜','🪰','🪲','🦟','🦗','🕷️','🦂','🐢','🐍','🦎','🦖','🦕','🐙','🦑','🦐','🦞','🦀','🐡','🐠','🐟','🐬','🐳','🦈','🐊','🐅','🐆','🦓','🦍','🦧','🐘','🦛','🦏','🐪','🐫','🦒','🦘','🦬','🐄','🐎','🐖','🐑','🐐','🦌','🐕','🐈','🐓','🦃','🦚','🦜','🦢','🪿','🦩','🕊️','🐇','🦝','🦨','🦡','🦦','🦥','🐁','🐀','🐿️','🦔','🌵','🎄','🌲','🌳','🌴','🪵','🌱','🌿','☘️','🍀','🎍','🪴','🎋','🍃','🍂','🍁','🍄','🌾','💐','🌷','🌹','🥀','🪻','🪷','🌺','🌸','🌼','🌻','🌞','🌝','🌛','🌜','🌚','🌕','🌙','⭐','🌟','✨','⚡','☄️','💥','🔥','🌪️','🌈','☀️','🌤️','⛅','🌧️','⛈️','❄️','☃️','🌊'] },
+  { label: 'Food & drink', items: ['🍏','🍎','🍐','🍊','🍋','🍌','🍉','🍇','🍓','🫐','🍈','🍒','🍑','🥭','🍍','🥥','🥝','🍅','🍆','🥑','🥦','🥬','🥒','🌶️','🫑','🌽','🥕','🫒','🧄','🧅','🥔','🍠','🫘','🥐','🥯','🍞','🥖','🥨','🧀','🥚','🍳','🧈','🥞','🧇','🥓','🥩','🍗','🍖','🌭','🍔','🍟','🍕','🫓','🥪','🥙','🧆','🌮','🌯','🫔','🥗','🥘','🫕','🥫','🍝','🍜','🍲','🍛','🍣','🍱','🥟','🦪','🍤','🍙','🍚','🍘','🍥','🥠','🥮','🍢','🍡','🍧','🍨','🍦','🥧','🧁','🍰','🎂','🍮','🍭','🍬','🍫','🍿','🍩','🍪','🌰','🥜','🍯','🥛','🍼','☕','🫖','🍵','🧃','🥤','🧋','🫗','🍶','🍺','🍻','🥂','🍷','🥃','🍸','🍹','🧉','🍾'] },
+  { label: 'Travel & places', items: ['🌍','🌎','🌏','🌐','🗺️','🧭','🏔️','⛰️','🌋','🗻','🏕️','🏖️','🏜️','🏝️','🏞️','🏟️','🏛️','🏗️','🧱','🛖','🏘️','🏚️','🏠','🏡','🏢','🏣','🏤','🏥','🏦','🏨','🏩','🏪','🏫','🏬','🏭','🏯','🏰','💒','🗼','🗽','⛪','🕌','🛕','🕍','⛩️','🕋','⛲','⛺','🌁','🌃','🏙️','🌄','🌅','🌆','🌇','🌉','♨️','🎠','🛝','🎡','🎢','💈','🎪','🚂','🚃','🚄','🚅','🚆','🚇','🚈','🚉','✈️','🛫','🛬','🛩️','💺','🚁','🚀','🛸','🚗','🚕','🚙','🚌','🚎','🏎️','🚓','🚑','🚒','🚐','🛻','🚚','🚛','🚜','🛵','🏍️','🛺','🚲','🛴','🛹','⛵','🚤','🛥️','🛳️','🚢','⚓'] },
+  { label: 'Activities & sports', items: ['⚽','🏀','🏈','⚾','🥎','🎾','🏐','🏉','🥏','🎱','🪀','🏓','🏸','🏒','🏑','🥍','🏏','🪃','🥅','⛳','🪁','🏹','🎣','🤿','🥊','🥋','🎽','🛹','🛼','🛷','⛸️','🥌','🎿','⛷️','🏂','🏋️','🤼','🤸','⛹️','🤺','🏇','🧘','🏄','🏊','🤽','🚣','🧗','🚴','🚵','🎯','🪂','🎮','🕹️','🎲','♟️','🎭','🎨','🧵','🪡','🧶','🎼','🎤','🎧','🎹','🥁','🎷','🎺','🪗','🎸','🪕','🎻','🪇','🪈','🎬','🎥','📸','📷','🎞️','🎟️','🎫'] },
+  { label: 'Objects & style', items: ['⌚','📱','💻','⌨️','🖥️','🖨️','🖱️','🖲️','💽','💾','💿','📀','📼','📷','📹','🎥','📞','☎️','📟','📠','🔋','🪫','🔌','💡','🔦','🕯️','🪔','🧯','🛢️','🛍️','🛒','🎁','🎀','🎊','🎉','🎈','🎂','🎄','🎃','🎗️','🎟️','🎫','🪄','🪅','🪩','🧸','🪆','🖼️','🪞','🪟','🛏️','🛋️','🪑','🚪','🪜','🧳','🌂','☂️','🧵','🪡','🧶','👓','🕶️','🥽','🥼','🦺','👔','👕','👖','🧣','🧤','🧥','🧦','👗','👘','🥻','🩱','🩲','🩳','👙','👚','👜','👛','👝','🎒','👞','👟','🥾','🥿','👠','👡','🩰','👢','👑','💍','💄','💅','💎'] },
+  { label: 'Symbols & signs', items: ['❤️','💯','💢','💬','🗯️','💭','💤','💫','🌀','♠️','♥️','♦️','♣️','🃏','🀄','🎴','🔇','🔈','🔉','🔊','📢','📣','📯','🔔','🔕','🎵','🎶','💹','🏧','🚮','🚰','♿','🚹','🚺','🚻','🚼','🚾','🛂','🛃','🛄','🛅','⚠️','🚸','⛔','🚫','🚳','🚭','🚯','🚱','🚷','📵','🔞','☢️','☣️','⬆️','↗️','➡️','↘️','⬇️','↙️','⬅️','↖️','↕️','↔️','↩️','↪️','⤴️','⤵️','🔃','🔄','🔙','🔚','🔛','🔜','🔝','🟢','🟡','🟠','🔴','🟣','⚫','⚪','🟤','🔵','🟧','🟨','🟩','🟦','🟪','⬛','⬜','🟥','🟫','✨','🌟','⭐','💥','🔥','⚡','🌈','🎯','✅','☑️','✔️','❌','❎','➕','➖','➗','✖️','♾️','💲','©️','®️','™️','#️⃣','*️⃣','0️⃣','1️⃣','2️⃣','3️⃣','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣','9️⃣'] },
 ];
 
 let overlayCount = 0;
@@ -162,6 +143,7 @@ function CreateEditBody() {
   const [stickers, setStickers] = useState<PhotoOverlayItem[]>([]);
   const [textSheet, setTextSheet] = useState(false);
   const [stickerSheet, setStickerSheet] = useState(false);
+  const [stickerSearch, setStickerSearch] = useState('');
   const [cropSheet, setCropSheet] = useState(false);
   const [draftText, setDraftText] = useState('');
   // The text being written again after a tap, and the box the finger picked.
@@ -533,12 +515,21 @@ function CreateEditBody() {
         ) : null}
       </Sheet>
 
-      <Sheet visible={stickerSheet} onClose={() => setStickerSheet(false)} title="Stickers">
-        {STICKER_GROUPS.map((group) => (
+      <Sheet visible={stickerSheet} onClose={() => { setStickerSheet(false); setStickerSearch(''); }} title="Stickers & Emoji">
+        <TextInput
+          value={stickerSearch}
+          onChangeText={setStickerSearch}
+          placeholder="Search emoji and stickers"
+          placeholderTextColor={theme.textMuted}
+          style={[styles.stickerSearch, { color: theme.text, borderColor: theme.border, backgroundColor: theme.surface }]}
+          autoCorrect={false}
+          accessibilityLabel="Search emoji and stickers"
+        />
+        {STICKER_GROUPS.filter((group) => !stickerSearch.trim() || group.label.toLowerCase().includes(stickerSearch.trim().toLowerCase()) || group.items.some((emoji) => emoji.includes(stickerSearch.trim()))).map((group) => (
           <View key={group.label} style={{ paddingBottom: 6 }}>
             <Text style={[styles.stickerGroupLabel, { color: theme.textMuted }]}>{group.label}</Text>
             <View style={styles.stickerGrid}>
-              {group.items.map((sticker) => (
+              {group.items.filter((emoji) => !stickerSearch.trim() || emoji.includes(stickerSearch.trim()) || group.label.toLowerCase().includes(stickerSearch.trim().toLowerCase())).map((sticker) => (
                 <Pressable
                   key={sticker}
                   onPress={() => {
@@ -549,6 +540,7 @@ function CreateEditBody() {
                     ]);
                     setSelectedId(id);
                     setStickerSheet(false);
+                    setStickerSearch('');
                   }}
                   style={styles.stickerButton}
                   accessibilityRole="button"
@@ -962,6 +954,7 @@ const styles = StyleSheet.create({
   stickerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingBottom: 12 },
   stickerButton: { width: 60, height: 60, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   sticker: { fontSize: 32 },
+  stickerSearch: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, marginBottom: 12, fontSize: 15 },
   stickerGroupLabel: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 },
   deleteBadge: {
     position: 'absolute',
