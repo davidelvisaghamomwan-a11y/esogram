@@ -739,6 +739,8 @@ function Tab({ label, active, onPress }: { label: string; active?: boolean; onPr
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: STORY.background },
+  cameraStatus: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: 'rgba(0,0,0,0.22)' },
+  cameraError: { position: 'absolute', left: 24, right: 24, top: '42%', alignItems: 'center', gap: 8, padding: 16, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.82)' },
   center: {
     flex: 1,
     backgroundColor: STORY.background,
