@@ -19,7 +19,7 @@ import { useCreateStore } from '@/store/createStore';
 import { CreateHeader } from '@/components/create/ui';
 import { Empty } from '@/components/profile/ui';
 import { MUSIC_CATEGORIES, type MusicCategory } from '@/lib/musicDiscovery';
-import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
+import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, searchAudiusArtists, type AudiusArtist, type AudiusTrack } from '@/lib/audius';
 import { goBack } from '@/utils/navigation';
 
 const PAGE_SIZE = 25;
@@ -55,6 +55,9 @@ export default function AddMusicScreen() {
   const selected = useCreateStore((state) => state.music);
   const setMusic = useCreateStore((state) => state.setMusic);
   const [query, setQuery] = useState('');
+  const [libraryTab, setLibraryTab] = useState<'tracks' | 'artists'>('tracks');
+  const [artists, setArtists] = useState<AudiusArtist[]>([]);
+  const [artistLoading, setArtistLoading] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [category, setCategory] = useState<MusicCategory>(MUSIC_CATEGORIES[0]);
   const [loading, setLoading] = useState(true);
@@ -127,6 +130,23 @@ export default function AddMusicScreen() {
     };
   }, [category, fetchPage, query]);
 
+  // Artist discovery uses the same Worker-proxied Audius catalogue.
+  useEffect(() => {
+    if (libraryTab !== 'artists') return;
+    if (!query.trim()) { setArtists([]); setArtistLoading(false); return; }
+    let alive = true;
+    setArtistLoading(true);
+    const timer = setTimeout(() => {
+      void searchAudiusArtists(query).then((result) => {
+        if (alive) setArtists(result);
+      }).catch(() => {
+        if (alive) setArtists([]);
+      }).finally(() => {
+        if (alive) setArtistLoading(false);
+      });
+    }, 350);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [libraryTab, query]);
   // Invalidate pending catalogue requests on unmount. Do not call player.pause()
   // here: useVideoPlayer releases the native player itself, and a pause on the
   // released shared object crashes Android after a track is chosen.
@@ -201,7 +221,7 @@ export default function AddMusicScreen() {
             setCategory(MUSIC_CATEGORIES[0]);
             setQuery(value);
           }}
-          placeholder="Search music"
+          placeholder={libraryTab === 'artists' ? 'Search artists' : 'Search music'}
           placeholderTextColor={theme.textMuted}
           style={[styles.input, { color: theme.text }]}
           autoCorrect={false}
@@ -213,7 +233,21 @@ export default function AddMusicScreen() {
         ) : null}
       </View>
 
-      <ScrollView
+      <View style={styles.libraryTabs}>
+        {(['tracks', 'artists'] as const).map((tab) => {
+          const active = libraryTab === tab;
+          return (
+            <Pressable key={tab} onPress={() => setLibraryTab(tab)}
+              style={[styles.libraryTab, { borderBottomColor: active ? theme.accent : 'transparent' }]}
+              accessibilityRole="button" accessibilityState={{ selected: active }}>
+              <Text style={{ color: active ? theme.text : theme.textMuted, fontSize: 14, fontWeight: active ? '700' : '500' }}>
+                {tab === 'tracks' ? 'Songs' : 'Artists'}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {libraryTab === 'tracks' ? <ScrollView
         horizontal
         style={styles.chipsScroll}
         showsHorizontalScrollIndicator={false}
@@ -244,18 +278,39 @@ export default function AddMusicScreen() {
             </Pressable>
           );
         })}
-      </ScrollView>
+      </ScrollView> : null}
 
       {notice ? (
         <Text style={[styles.notice, { color: theme.textMuted }]}>{notice}</Text>
       ) : null}
 
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 28 }}>
-        {loading && rows.length === 0 ? (
+        {libraryTab === 'artists' ? (
+          artistLoading ? <ActivityIndicator style={{ marginTop: 24 }} color={theme.textMuted} /> :
+          !query.trim() ? <Empty text="Search for an artist to explore their music." /> :
+          artists.length === 0 ? <Empty text="No artists matched. Try another name." /> :
+          artists.map((artist) => (
+            <Pressable key={artist.id}
+              onPress={() => { setLibraryTab('tracks'); setQuery(artist.handle || artist.name); }}
+              style={[styles.row, { borderBottomColor: theme.border }]}
+              accessibilityRole="button" accessibilityLabel={'Explore music by ' + artist.name}>
+              <View style={[styles.art, { backgroundColor: theme.surface }]}>
+                {artist.artworkUrl ? <Image source={{ uri: artist.artworkUrl }} style={styles.artImage} /> :
+                  <Ionicons name="person" size={22} color={theme.text} />}
+              </View>
+              <View style={styles.body}>
+                <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>{artist.name}</Text>
+                <Text style={[styles.artist, { color: theme.textMuted }]} numberOfLines={1}>@{artist.handle}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
+            </Pressable>
+          ))
+        ) : null}
+        {libraryTab === 'tracks' && loading && rows.length === 0 ? (
           <ActivityIndicator style={{ marginTop: 24 }} color={theme.textMuted} />
         ) : null}
-        {!loading && rows.length === 0 && !notice ? <Empty text={query || category.mode === 'search' ? 'No tracks matched. Try another search.' : 'No tracks available in this category.'} /> : null}
-        {rows.map((row) => {
+        {libraryTab === 'tracks' && !loading && rows.length === 0 && !notice ? <Empty text={query || category.mode === 'search' ? 'No tracks matched. Try another search.' : 'No tracks available in this category.'} /> : null}
+        {libraryTab === 'tracks' ? rows.map((row) => {
           const isSelected = selected?.id === row.id;
           const isPlaying = playingId === row.id;
           return (
@@ -295,13 +350,13 @@ export default function AddMusicScreen() {
               </Pressable>
             </View>
           );
-        })}
-        {loadError ? (
+        }) : null}
+        {libraryTab === 'tracks' && loadError ? (
           <Pressable style={styles.moreButton} onPress={() => void fetchPage(query, category, loadError.offset, loadError.append)}
             accessibilityRole="button" accessibilityLabel="Retry loading music">
             <Text style={{ color: theme.accent, fontWeight: '700' }}>Try again</Text>
           </Pressable>
-        ) : nextOffset !== null ? (
+        ) : libraryTab === 'tracks' && nextOffset !== null ? (
           <Pressable style={styles.moreButton} onPress={() => void fetchPage(query, category, nextOffset, true)}
             disabled={loading || loadingMore} accessibilityRole="button" accessibilityLabel="Load more songs">
             {loadingMore ? <ActivityIndicator color={theme.accent} /> : <Text style={{ color: theme.accent, fontWeight: '700' }}>Load more</Text>}
@@ -327,6 +382,8 @@ export default function AddMusicScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  libraryTabs: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#77777733', marginHorizontal: 14, marginTop: 6 },
+  libraryTab: { flex: 1, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 2 },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
