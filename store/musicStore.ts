@@ -6,9 +6,11 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { MOCK_AUDIO, type AudioTrack } from '@/lib/mockAll';
 
-const STORAGE_KEY = 'instaclone.music.v1';
+const storageKey = () => `esogram.music.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 type MusicState = {
   tracks: AudioTrack[];
@@ -23,7 +25,8 @@ type MusicState = {
 };
 
 function persist(savedIds: string[], recentIds: string[]) {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ savedIds, recentIds })).catch(() => {});
+  AsyncStorage.setItem(storageKey(), JSON.stringify({ savedIds, recentIds })).catch(() => {});
+  void saveSetting('musicLibrary', { savedIds, recentIds }).catch(() => {});
 }
 
 export const useMusicStore = create<MusicState>((set, get) => ({
@@ -34,16 +37,26 @@ export const useMusicStore = create<MusicState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) { set({ savedIds: [], recentIds: [], status: 'ready' }); return; }
+    let local: Partial<{ savedIds: string[]; recentIds: string[] }> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
-        const saved = JSON.parse(raw) as Partial<{ savedIds: string[]; recentIds: string[] }>;
-        set({ savedIds: saved.savedIds ?? [], recentIds: saved.recentIds ?? [] });
+        local = JSON.parse(raw) as Partial<{ savedIds: string[]; recentIds: string[] }>;
       }
     } catch {
       // Empty library.
     }
-    set({ status: 'ready' });
+    const remote = await loadRemoteSettings();
+    if (auth?.currentUser?.uid !== uid) return;
+    const remoteLibrary = remote?.musicLibrary as { savedIds?: unknown; recentIds?: unknown } | undefined;
+    const hasRemote = Boolean(remoteLibrary && Array.isArray(remoteLibrary.savedIds) && Array.isArray(remoteLibrary.recentIds));
+    const savedIds = hasRemote ? remoteLibrary!.savedIds as string[] : Array.isArray(local.savedIds) ? local.savedIds : [];
+    const recentIds = hasRemote ? remoteLibrary!.recentIds as string[] : Array.isArray(local.recentIds) ? local.recentIds : [];
+    set({ savedIds, recentIds, status: 'ready' });
+    if (!hasRemote) void saveSetting('musicLibrary', { savedIds, recentIds }).catch(() => {});
   },
 
   byId: (id) => get().tracks.find((track) => track.id === id),
