@@ -13,9 +13,11 @@
  *   Remove follower -> removes only their edge; they are not notified.
  *   Block           -> blockedStore removes both edges and adds the block row.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import {
   DEFAULT_FOLLOW_PREFERENCES,
   type FollowPreferences,
@@ -30,7 +32,6 @@ import { useBlockMuteStore } from '@/store/blockMuteStore';
 import { usePrivateStore } from '@/store/privateStore';
 import { useProfileStore } from '@/store/profileStore';
 
-const STORAGE_KEY = 'instaclone.follow.v1';
 
 type Persisted = {
   preferences: FollowPreferences;
@@ -69,7 +70,7 @@ function save(state: Pick<FollowState, 'preferences' | 'followedAt'>) {
     preferences: state.preferences,
     followedAt: state.followedAt,
   };
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+  void saveAccountState('followPreferences', data);
 }
 
 export const useFollowStore = create<FollowState>((set, get) => ({
@@ -79,21 +80,14 @@ export const useFollowStore = create<FollowState>((set, get) => ({
 
   hydrate: async () => {
     if (get().hydrated) return;
-    let preferences = DEFAULT_FOLLOW_PREFERENCES;
-    let followedAt: Record<string, string> = {};
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as Partial<Persisted>;
-        preferences = { ...DEFAULT_FOLLOW_PREFERENCES, ...(saved.preferences ?? {}) };
-        if (saved.followedAt && typeof saved.followedAt === 'object') {
-          followedAt = saved.followedAt;
-        }
-      }
-    } catch {
-      // A broken record keeps the defaults.
-    }
-    set({ preferences, followedAt, hydrated: true });
+    const result = await loadAccountState<Partial<Persisted>>('followPreferences', {});
+    if (result.uid && auth?.currentUser?.uid !== result.uid) return;
+    const saved = result.value ?? {};
+    set({
+      preferences: { ...DEFAULT_FOLLOW_PREFERENCES, ...(saved.preferences ?? {}) },
+      followedAt: saved.followedAt && typeof saved.followedAt === 'object' ? saved.followedAt : {},
+      hydrated: true,
+    });
   },
 
   followUser: (username) => {
@@ -219,6 +213,14 @@ export const useFollowStore = create<FollowState>((set, get) => ({
       followedAt: {},
       hydrated: false,
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    // D1 and the UID-scoped cache are loaded again for the active account.
   },
 }));
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    useFollowStore.setState({ preferences: DEFAULT_FOLLOW_PREFERENCES, followedAt: {}, hydrated: false });
+    void useFollowStore.getState().hydrate();
+  });
+}
