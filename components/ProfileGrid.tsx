@@ -131,7 +131,7 @@ export function ProfileGrid({
         <TouchableOpacity
           activeOpacity={0.88}
           onPress={() => (item.type === 'reel' ? onPressReel?.(item.id) : onPressPost(item.id))}
-          style={{ width: tileWidth, aspectRatio: tagged ? 1 : item.type === 'reel' ? 9 / 16 : 4 / 5 }}
+          style={{ width: tileWidth, aspectRatio: 1 }}
           accessibilityRole="button"
           accessibilityLabel={item.type === 'reel' ? `Open reel ${item.id}` : `Open post ${item.id}`}>
           {item.sensitive ? <View style={[styles.tile, { backgroundColor: theme.skeleton, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="eye-off-outline" size={24} color={theme.textMuted} /></View> : typeof item.image === 'string' ? <StoryThumbnail uri={item.image} style={[styles.tile, { backgroundColor: theme.skeleton }]} /> : <Image source={toImageSource(item.image)} style={[styles.tile, { backgroundColor: theme.skeleton }]} resizeMode="cover" />}
