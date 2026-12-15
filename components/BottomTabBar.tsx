@@ -24,7 +24,7 @@
  */
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Icon } from '@/components/Icon';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { CreateSheet } from '@/components/CreateSheet';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
@@ -186,21 +186,19 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
               accessibilityLabel={tab.label}
               accessibilityHint={tab.name === 'home' ? 'Long press for feed preferences' : undefined}
               style={styles.slot}>
-              <Ionicons
+              <Icon
                 name={
                   tab.name === 'home'
                     ? active
-                      ? 'home'
-                      : 'home-outline'
+                      ? 'home-filled'
+                      : 'home'
                     : tab.name === 'explore'
-                      ? active
-                        ? 'search'
-                        : 'search-outline'
+                      ? 'search'
                       : active
-                        ? 'play-circle'
-                        : 'play-circle-outline'
+                        ? 'reels-filled'
+                        : 'reels'
                 }
-                size={25}
+                size={26}
                 color={color}
               />
               {dot ? (
@@ -308,9 +306,7 @@ function renderCreate(onPress: () => void, color: string) {
       accessibilityLabel="Create"
       accessibilityHint="Post, reel, story or live"
       style={({ pressed }) => [styles.createButton, pressed && styles.pressed]}>
-      <View style={[styles.createSquare, { borderColor: color }]}>
-        <Ionicons name="add" size={28} color={color} />
-      </View>
+      <Icon name="create" size={31} color={color} />
     </Pressable>
   );
 }
@@ -330,14 +326,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   createButton: { alignItems: 'center', justifyContent: 'center' },
-  createSquare: {
-    width: 34,
-    height: 34,
-    borderRadius: 9,
-    borderWidth: 2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   pressed: { opacity: 0.6 },
   badge: {
     position: 'absolute',
