@@ -45,7 +45,7 @@ export type CreateMusic = {
   id: string;
   title: string;
   artist: string;
-  /** Stream URL for sample tracks; catalogue tracks use their id. */
+  /** Audius stream URL proxied by the Esogram Worker for playback. */
   previewUrl?: string | null;
 };
 
