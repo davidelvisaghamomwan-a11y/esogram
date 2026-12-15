@@ -11,6 +11,8 @@ const profile = { me: 'owner' };
 const mocks = {
   '@react-native-async-storage/async-storage': { __esModule: true, default: storage },
   zustand: { create: (init) => createStore(init) },
+  'firebase/auth': { onAuthStateChanged: () => () => {} },
+  '@/lib/firebase': { auth: null },
   '@/lib/settingsData': { STORAGE_CATEGORIES: [] },
   '@/lib/config': { isApiConfigured: true },
   '@/lib/storyApi': {
