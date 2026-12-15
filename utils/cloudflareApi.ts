@@ -487,8 +487,10 @@ export type StoryMusic = {
   lyrics: string;
   /** Seconds into the song where the clip starts. */
   startTime: number;
-  /** Clip length: 5, 10 or 15 seconds. */
+  /** Clip length, capped by the story duration. */
   duration: number;
+  /** Seconds from the start of the story video where this clip begins. */
+  timelineStart: number;
   style: 'lyrics' | 'cover' | 'minimal';
   createdAt: string;
   expiresAt: string;
