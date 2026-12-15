@@ -485,7 +485,7 @@ if (canPersist && auth) {
     else hydrated = true;
   });
   useFeedStore.subscribe((state) => {
-    const uid = auth.currentUser?.uid ?? null;
+    const uid = auth?.currentUser?.uid ?? null;
     if (!hydrated || !uid || uid !== hydratedUid) return;
     void saveAccountState('feedHiddenIds', state.hiddenIds, uid);
   });
