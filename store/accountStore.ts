@@ -1,24 +1,19 @@
 /**
- * Account state (Zustand + AsyncStorage + SecureStore).
+ * Device account list and the currently authenticated Firebase identity.
  *
- * Owns the multi-account list, the active account and one login token per
- * account:
- *   1. Zustand  — every screen reacts at once to a switch or a profile edit;
- *   2. AsyncStorage — the list survives a restart (no token is written here);
- *   3. SecureStore — the per-account token (`lib/accountTokens.ts`).
- *
- * `switchAccount` also moves `profileStore.me`, because the feed, profile and
- * messages read that one field. Logging out removes one token only; the other
- * accounts stay signed in, as on a phone with several Instagram accounts.
+ * The list is device-local (it contains usernames and login hints only).
+ * Firebase remains the authority for the active identity. We never switch
+ * profiles by changing a local username while keeping another user's Firebase
+ * token active: selecting a different account signs out and asks for a fresh
+ * sign-in. D1 remains authoritative for each account's profile and settings.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
 import { MAX_ACCOUNTS, type AccountRecord } from '@/lib/mockAccount';
-import {
-  deleteAccountToken,
-  ensureAccountToken,
-  readAccountToken,
-} from '@/lib/accountTokens';
+import { deleteAccountToken } from '@/lib/accountTokens';
+import { auth } from '@/lib/firebase';
+import { signOut } from '@/lib/api';
 import { useProfileStore } from '@/store/profileStore';
 
 const STORAGE_KEY = 'esogram.accounts.v2';
@@ -30,6 +25,8 @@ type Persisted = {
 };
 
 export type AddAccountInput = {
+  /** Firebase UID. Required when the account is being activated. */
+  id?: string;
   username: string;
   name: string;
   avatar: string;
@@ -38,35 +35,29 @@ export type AddAccountInput = {
   birthday?: string;
 };
 
+type AuthenticatedAccountInput = AddAccountInput & { id: string };
+
 type AccountState = {
   accounts: AccountRecord[];
+  /** Firebase UID of the account whose Firebase session is currently active. */
   activeId: string;
   status: 'idle' | 'ready';
-  /** The signed-in account, or undefined before hydrate. */
   active: () => AccountRecord | undefined;
-  /** Reads the keychain token for the active account. */
-  token: () => Promise<string | null>;
   hydrate: () => Promise<void>;
-  /** Adds an account and makes it active. False when the limit is reached. */
+  /** Adds or refreshes the account only after Firebase authentication succeeded. */
   addAccount: (input: AddAccountInput) => Promise<boolean>;
-  /** Changes the active account and the profile store `me`. */
+  /** Binds the active device account to the authenticated Firebase UID/profile. */
+  activateAuthenticatedAccount: (input: AuthenticatedAccountInput) => boolean;
+  /** Securely starts a switch: sign out first, then the user re-authenticates. */
   switchAccount: (id: string) => Promise<boolean>;
-  /** Removes one account. Switches to the next one, or signs out. */
   removeAccount: (id: string) => Promise<void>;
-  /** Removes the active account and its token. */
   deactivateActive: () => Promise<void>;
-  /** Signs out the active account; other accounts stay. */
+  /** Signs out but keeps the account listed so it can be signed in again. */
   logout: () => Promise<void>;
-  /** Profile edits write both stores, so the card and profile agree. */
   updateActive: (patch: Partial<AccountRecord>) => void;
-  /** Wipes the list after Delete account. */
   clearAll: () => Promise<void>;
 };
 
-/**
- * Old builds shipped three demo accounts. A saved list can still hold them, so
- * hydrate drops these ids: the app now shows only accounts that logged in.
- */
 const LEGACY_DEMO_IDS = new Set([
   'alex_travels',
   'jordan_hikes',
@@ -78,7 +69,6 @@ const LEGACY_DEMO_IDS = new Set([
   'maya.films',
 ]);
 
-/** No account is signed in until a real login adds one. */
 function seedState(): Persisted {
   return { accounts: [], activeId: '' };
 }
@@ -87,185 +77,213 @@ function save(data: Persisted) {
   AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
 }
 
+function normalizeEmail(value?: string | null) {
+  return (value ?? '').trim().toLowerCase();
+}
+
 export const useAccountStore = create<AccountState>((set, get) => ({
   ...seedState(),
   status: 'idle',
 
   active: () => get().accounts.find((account) => account.id === get().activeId),
 
-  token: async () => {
-    const id = get().activeId;
-    if (!id) return null;
-    return readAccountToken(id);
-  },
-
   hydrate: async () => {
     if (get().status !== 'idle') return;
+    await auth?.authStateReady().catch(() => {});
     let data = seedState();
     try {
       const raw = (await AsyncStorage.getItem(STORAGE_KEY)) ?? await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<Persisted>;
         const kept = (Array.isArray(saved.accounts) ? saved.accounts : []).filter(
-          (account) => !LEGACY_DEMO_IDS.has(account.id)
+          (account) => !LEGACY_DEMO_IDS.has(account.id) && !LEGACY_DEMO_IDS.has(account.username)
         );
-        if (kept.length) {
-          data = {
-            accounts: kept,
-            activeId:
-              saved.activeId && kept.some((account) => account.id === saved.activeId)
-                ? saved.activeId
-                : kept[0].id,
-          };
+        const user = auth?.currentUser;
+        const matching = user
+          ? kept.find((account) => account.id === user.uid)
+            ?? kept.find((account) => normalizeEmail(account.email) === normalizeEmail(user.email))
+          : undefined;
+        const accounts = matching && user && matching.id !== user.uid
+          ? kept.map((account) => account === matching ? { ...account, id: user.uid } : account)
+          : kept;
+        data = {
+          accounts,
+          // A saved local account is not proof of a Firebase session. Only
+          // restore activeId when its UID matches the restored Firebase user.
+          activeId: matching && user ? user.uid : '',
+        };
+        if (matching && user && matching.id !== user.uid) {
+          void deleteAccountToken(matching.id);
         }
       }
     } catch {
-      // A corrupt blob starts with no account.
+      data = seedState();
     }
-
-    // Every account needs a keychain token.
-    await Promise.all(data.accounts.map((account) => ensureAccountToken(account.id)));
 
     set({ ...data, status: 'ready' });
-    // Persist the migration so legacy demo accounts do not return on next launch.
     save(data);
     AsyncStorage.removeItem(LEGACY_STORAGE_KEY).catch(() => {});
-    // The active account is the profile the app shows after a restart.
-    const active = data.accounts.find((account) => account.id === data.activeId);
-    if (active && useProfileStore.getState().users[active.username]) {
-      useProfileStore.getState().replaceMe(active.username);
-    }
   },
 
   addAccount: async (input) => {
+    const id = input.id ?? auth?.currentUser?.uid;
+    if (!id || !auth?.currentUser || auth.currentUser.uid !== id) return false;
+    return get().activateAuthenticatedAccount({ ...input, id });
+  },
+
+  activateAuthenticatedAccount: (input) => {
     const state = get();
+    const id = input.id.trim();
     const username = input.username.trim().toLowerCase();
-    if (!username) return false;
-    if (state.accounts.length >= MAX_ACCOUNTS) return false;
-    if (state.accounts.some((account) => account.username === username)) return false;
+    if (!id || !username || auth?.currentUser?.uid !== id) return false;
+
+    const email = normalizeEmail(input.email ?? auth.currentUser.email);
+    const existing = state.accounts.find((account) =>
+      account.id === id
+      || account.username === username
+      || (email.length > 0 && normalizeEmail(account.email) === email)
+    );
 
     const account: AccountRecord = {
-      id: username,
+      id,
       username,
-      name: input.name.trim() || username,
-      avatar: input.avatar || '',
-      email: input.email ?? '',
-      phone: input.phone ?? '',
-      birthday: input.birthday ?? '',
-      gender: 'Prefer not to say',
-      pronouns: '',
-      showPronouns: true,
-      category: 'personal',
-      verifiedEmail: false,
-      verifiedPhone: false,
-      addedAt: new Date().toISOString(),
+      name: input.name.trim() || existing?.name || username,
+      avatar: input.avatar || existing?.avatar || '',
+      email: input.email ?? existing?.email ?? auth.currentUser.email ?? '',
+      phone: input.phone ?? existing?.phone ?? auth.currentUser.phoneNumber ?? '',
+      birthday: input.birthday ?? existing?.birthday ?? '',
+      gender: existing?.gender ?? 'Prefer not to say',
+      pronouns: existing?.pronouns ?? '',
+      showPronouns: existing?.showPronouns ?? true,
+      category: existing?.category ?? 'personal',
+      verifiedEmail: existing?.verifiedEmail ?? false,
+      verifiedPhone: existing?.verifiedPhone ?? false,
+      addedAt: existing?.addedAt ?? new Date().toISOString(),
     };
 
-    await ensureAccountToken(account.id);
-    const accounts = [...state.accounts, account];
-    set({ accounts, activeId: account.id });
-    save({ accounts, activeId: account.id });
-    // The new account becomes the profile the app shows.
-    if (useProfileStore.getState().users[username]) {
-      useProfileStore.getState().replaceMe(username);
+    let accounts = state.accounts.filter((item) => item !== existing);
+    accounts = [...accounts, account];
+    if (accounts.length > MAX_ACCOUNTS) {
+      const oldestInactive = accounts
+        .filter((item) => item.id !== id && item.id !== state.activeId)
+        .sort((a, b) => a.addedAt.localeCompare(b.addedAt))[0];
+      if (!oldestInactive) return false;
+      accounts = accounts.filter((item) => item.id !== oldestInactive.id);
+      void deleteAccountToken(oldestInactive.id);
     }
+    if (existing && existing.id !== id) void deleteAccountToken(existing.id);
+    set({ accounts, activeId: id });
+    save({ accounts, activeId: id });
     return true;
   },
 
   switchAccount: async (id) => {
     const state = get();
-    const account = state.accounts.find((item) => item.id === id);
-    if (!account) return false;
-    // Reading the token here proves the keychain entry exists for this account.
-    await ensureAccountToken(account.id);
-    set({ activeId: id });
-    save({ accounts: state.accounts, activeId: id });
-    // One write updates the feed, profile, saved items and messages.
-    useProfileStore.getState().replaceMe(account.username);
+    if (!state.accounts.some((account) => account.id === id)) return false;
+    if (state.activeId === id && auth?.currentUser?.uid === id) return true;
+
+    // Firebase Auth has one active user in this app instance. Do not merely
+    // change profileStore.me: that would keep sending the previous user's token.
+    try {
+      await signOut();
+    } catch {
+      return false;
+    }
+    set({ activeId: '' });
+    save({ accounts: state.accounts, activeId: '' });
     return true;
   },
 
   removeAccount: async (id) => {
     const state = get();
-    const remaining = state.accounts.filter((account) => account.id !== id);
-    await deleteAccountToken(id);
-
-    if (remaining.length === 0) {
-      set({ accounts: [], activeId: '' });
-      save({ accounts: [], activeId: '' });
-      return;
-    }
-
-    if (state.activeId === id) {
-      const next = remaining[0];
-      set({ accounts: remaining, activeId: next.id });
-      save({ accounts: remaining, activeId: next.id });
-      if (useProfileStore.getState().users[next.username]) {
-        useProfileStore.getState().replaceMe(next.username);
+    const removingActive = state.activeId === id || auth?.currentUser?.uid === id;
+    if (removingActive) {
+      try {
+        await signOut();
+      } catch {
+        return;
       }
-      return;
     }
-
-    set({ accounts: remaining });
-    save({ accounts: remaining, activeId: state.activeId });
+    await deleteAccountToken(id).catch(() => {});
+    const accounts = state.accounts.filter((account) => account.id !== id);
+    const activeId = removingActive ? '' : state.activeId;
+    set({ accounts, activeId });
+    save({ accounts, activeId });
   },
 
   deactivateActive: async () => {
     const state = get();
     const active = state.active();
-    if (!active) return;
-    const remaining = state.accounts.filter((account) => account.id !== active.id);
-    await deleteAccountToken(active.id);
-    const next = remaining[0];
-    set({ accounts: remaining, activeId: next?.id ?? '' });
-    save({ accounts: remaining, activeId: next?.id ?? '' });
-    if (next && useProfileStore.getState().users[next.username]) {
-      useProfileStore.getState().replaceMe(next.username);
+    if (!active) {
+      await signOut().catch(() => {});
+      set({ activeId: '' });
+      save({ accounts: state.accounts, activeId: '' });
+      return;
     }
+    await signOut().catch(() => {});
+    await deleteAccountToken(active.id).catch(() => {});
+    const accounts = state.accounts.filter((account) => account.id !== active.id);
+    set({ accounts, activeId: '' });
+    save({ accounts, activeId: '' });
   },
 
   logout: async () => {
     const state = get();
-    const active = state.active();
-    if (!active) return;
-    const remaining = state.accounts.filter((account) => account.id !== active.id);
-    await deleteAccountToken(active.id);
-    const next = remaining[0];
-    set({ accounts: remaining, activeId: next?.id ?? '' });
-    save({ accounts: remaining, activeId: next?.id ?? '' });
-    if (next && useProfileStore.getState().users[next.username]) {
-      useProfileStore.getState().replaceMe(next.username);
-    }
+    await signOut();
+    set({ activeId: '' });
+    save({ accounts: state.accounts, activeId: '' });
   },
 
   updateActive: (patch) => {
     const state = get();
     const active = state.active();
-    if (!active) return;
+    if (!active || auth?.currentUser?.uid !== active.id) return;
     const accounts = state.accounts.map((account) =>
       account.id === active.id ? { ...account, ...patch } : account
     );
     set({ accounts });
     save({ accounts, activeId: state.activeId });
-    // Name and photo are profile fields too, so the profile card matches.
-    const profilePatch: { displayName?: string; avatar?: string; pronouns?: string } = {};
-    if (patch.name) profilePatch.displayName = patch.name;
-    if (patch.avatar) profilePatch.avatar = patch.avatar;
-    if (patch.pronouns) profilePatch.pronouns = patch.pronouns;
-    if (Object.keys(profilePatch).length) {
-      useProfileStore.getState().updateUser(profilePatch);
-    }
   },
 
   clearAll: async () => {
     const ids = get().accounts.map((account) => account.id);
+    await signOut().catch(() => {});
     await Promise.all(ids.map((id) => deleteAccountToken(id)));
     set({ accounts: [], activeId: '' });
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    await AsyncStorage.removeItem(LEGACY_STORAGE_KEY).catch(() => {});
   },
 }));
 
-/* Hydrate once on the client. A server render has no AsyncStorage. */
+// Keep the device account list aligned with the actual Firebase session. The
+// profile cache is UID-scoped, so a matching authenticated profile is the
+// authoritative source for the account card shown in Account Center.
 if (typeof window !== 'undefined') {
+  useProfileStore.subscribe((profileState) => {
+    const user = auth?.currentUser;
+    const profile = profileState.me ? profileState.users[profileState.me] : undefined;
+    if (!user || !profile || profile.id !== user.uid) return;
+    const state = useAccountStore.getState();
+    if (state.activeId === user.uid && state.accounts.some((account) => account.id === user.uid)) return;
+    state.activateAuthenticatedAccount({
+      id: user.uid,
+      username: profile.username,
+      name: profile.displayName,
+      avatar: profile.avatar,
+      email: user.email ?? '',
+      phone: user.phoneNumber ?? '',
+    });
+  });
+
+  if (auth) {
+    onAuthStateChanged(auth, (user) => {
+      if (user) return; // profileStore will bind the next authenticated profile.
+      const state = useAccountStore.getState();
+      if (!state.activeId) return;
+      set({ activeId: '' });
+      save({ accounts: state.accounts, activeId: '' });
+    });
+  }
+
   void useAccountStore.getState().hydrate();
 }
