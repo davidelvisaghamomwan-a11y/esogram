@@ -2,7 +2,7 @@
  * The remembered upload quality.
  *
  * Recommended Quality is the default; the choice a user makes is kept on the
- * device so the next upload starts where they left off.
+ * signed-in account so the next upload starts where they left off.
  */
 import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { DEFAULT_QUALITY, QUALITY_PRESETS, type QualityChoice } from './plan';
