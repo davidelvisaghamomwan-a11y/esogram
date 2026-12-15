@@ -2832,7 +2832,7 @@ async function createPost(request, env) {
     tagRows.push({ id: crypto.randomUUID(), target, status, x:clamp(x), y:clamp(y) });
   }
   const tagStatements = tagRows.flatMap((tag) => {
-    const insert = env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at) VALUES (?,?,?,?,?,?,?,?)')
+    const insert = env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
       .bind(tag.id,id,tag.target.id,user.id,tag.x,tag.y,tag.status,timestamp);
     if (tag.target.id === user.id) return [insert];
     return [insert, env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
@@ -3435,7 +3435,7 @@ async function reshareStory(request, env, params) {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
     await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_duration,music_timeline_start,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration,original.music_timeline_start,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0);
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration,original.music_timeline_start,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3467,8 +3467,8 @@ async function reshareArchivedStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_duration,music_timeline_start,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration,original.music_timeline_start,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3540,7 +3540,7 @@ async function createStory(request, env) {
   const link = String(body.link_url ?? body.linkUrl ?? '').trim().slice(0, 500) || null;
   const insert = env.DB.prepare(
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
-       music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
+       music_track_id, music_start_at, music_duration, music_timeline_start, music_title, music_artist, music_cover_url, background_color, audience,
        stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare,
        video_volume, music_volume)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
