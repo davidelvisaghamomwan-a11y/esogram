@@ -28,6 +28,7 @@ type Row = {
   artworkUrl: string | null;
   /** Audius stream URL proxied by the Esogram Worker. */
   previewUrl: string | null;
+  duration: number;
 };
 
 function toRow(track: AudiusTrack): Row {
@@ -37,6 +38,7 @@ function toRow(track: AudiusTrack): Row {
     artist: track.artist,
     artworkUrl: track.artworkUrl,
     previewUrl: getAudiusStreamUrl(track.id),
+    duration: track.duration,
   };
 }
 
@@ -138,6 +140,9 @@ export default function AddMusicScreen() {
       title: row.title,
       artist: row.artist,
       previewUrl: row.previewUrl,
+      startTime: 0,
+      duration: Math.min(15, row.duration),
+      trackDuration: row.duration,
     });
     goBack('/create/caption');
   };
@@ -150,7 +155,7 @@ export default function AddMusicScreen() {
         right={
           selected ? (
             <Pressable
-              onPress={() => applyTrack({ ...selected, artworkUrl: null, previewUrl: selected.previewUrl ?? null })}
+              onPress={() => applyTrack({ ...selected, artworkUrl: null, previewUrl: selected.previewUrl ?? null, duration: selected.trackDuration ?? selected.duration ?? 15 })}
               style={styles.useButton}
               accessibilityRole="button"
               accessibilityLabel="Use this sound">
