@@ -355,6 +355,8 @@ async function ensureSchema(env) {
     'ALTER TABLE stories ADD COLUMN music_volume REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
     'ALTER TABLE stories ADD COLUMN music_start_at INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE stories ADD COLUMN music_duration REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE stories ADD COLUMN music_timeline_start REAL NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN music_title TEXT',
     'ALTER TABLE stories ADD COLUMN music_artist TEXT',
     'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
@@ -3266,6 +3268,8 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
       ? {
           trackId: row.music_track_id,
           startAt: Number(row.music_start_at ?? 0),
+          duration: Number(row.music_duration ?? 0),
+          timelineStart: Number(row.music_timeline_start ?? 0),
           title: row.music_title ?? null,
           artist: row.music_artist ?? null,
           coverUrl: row.music_cover_url ?? null,
@@ -3430,8 +3434,8 @@ async function reshareStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_duration,music_timeline_start,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_duration,original.music_timeline_start,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3551,6 +3555,8 @@ async function createStory(request, env) {
     Number(body.filter_intensity ?? body.filterIntensity ?? 1) || 1,
     String(music.trackId ?? music.track_id ?? '').slice(0, 120) || null,
     Number(music.startAt ?? music.start_at ?? 0) || 0,
+    Math.max(0, Number(music.duration ?? 0) || 0),
+    Math.max(0, Number(music.timelineStart ?? music.timeline_start ?? 0) || 0),
     String(music.title ?? '').slice(0, 120) || null,
     String(music.artist ?? '').slice(0, 120) || null,
     String(music.coverUrl ?? music.cover_url ?? '').slice(0, 500) || null,
