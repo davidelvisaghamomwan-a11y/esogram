@@ -2,9 +2,8 @@
  * Post notifications for another profile.
  *
  * The bell in the profile bar turns "notify me when this account posts" on and
- * off. The choice belongs to this device, so it lives in AsyncStorage and not
- * in the profile row: no other screen has to load it, and a reinstall starts
- * with the bell off, like a fresh follow.
+ * off. The choice belongs to the signed-in account and is saved in D1, so it
+ * follows the user to another device.
  */
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
