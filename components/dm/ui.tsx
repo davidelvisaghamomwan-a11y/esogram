@@ -13,6 +13,7 @@ import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import type { DmThread } from '@/lib/dmData';
 import { useProfileStore } from '@/store/profileStore';
+import { type as typeStyles } from '@/lib/typography';
 
 /** 12 px green dot with a 2 px ring in the screen colour. */
 export function PresenceDot({ online, size = 12 }: { online: boolean; size?: number }) {
@@ -310,7 +311,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     marginTop: 8,
   },
-  searchInput: { flex: 1, fontSize: 15, paddingVertical: 0 },
+  searchInput: { ...typeStyles.body, flex: 1, paddingVertical: 0 },
   empty: { alignItems: 'center', paddingHorizontal: 40, paddingVertical: 56 },
   emptyIcon: {
     width: 76,
@@ -321,10 +322,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 16,
   },
-  emptyTitle: { fontSize: 17, fontWeight: '700', textAlign: 'center' },
-  emptyText: { fontSize: 14, textAlign: 'center', marginTop: 6, lineHeight: 20 },
+  emptyTitle: { ...typeStyles.h3, fontSize: 17, textAlign: 'center' },
+  emptyText: { ...typeStyles.body, textAlign: 'center', marginTop: 6, lineHeight: 20 },
   emptyButton: { marginTop: 20, minHeight: 48, borderRadius: 10, paddingHorizontal: 22, justifyContent: 'center' },
-  emptyButtonText: { fontSize: 14, fontWeight: '700' },
+  emptyButtonText: { ...typeStyles.button, fontSize: 14 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
   sheetBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
   sheet: {
@@ -336,7 +337,7 @@ const styles = StyleSheet.create({
     maxHeight: '80%',
   },
   handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 12 },
-  sheetTitle: { fontSize: 16, fontWeight: '700', marginBottom: 8, textAlign: 'center' },
+  sheetTitle: { ...typeStyles.h3, fontSize: 16, marginBottom: 8, textAlign: 'center' },
   choice: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -345,6 +346,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
   },
-  choiceLabel: { fontSize: 15 },
-  choiceDetail: { fontSize: 12, marginTop: 2, lineHeight: 17 },
+  choiceLabel: { ...typeStyles.body },
+  choiceDetail: { ...typeStyles.caption, marginTop: 2, lineHeight: 17 },
 });
