@@ -839,7 +839,30 @@ export default function StoryEditorScreen() {
     [brush, brushWidth, eraser, height, width]
   );
 
-  const saveGallery = async () => {
+  const prepareStoryVideo = async () => {
+    if (!isVideo || !music) return uri;
+    const videoDurationMs = Math.max(1000, Math.min(15_000, durationMs));
+    const timelineStartMs = Math.max(0, Math.min(
+      Math.round(music.timelineStart * 1000),
+      videoDurationMs - 1
+    ));
+    const musicDurationMs = Math.max(1, Math.min(
+      Math.round(music.duration * 1000),
+      videoDurationMs - timelineStartMs
+    ));
+    if (musicDurationMs <= 0) throw new Error('The selected music clip does not fit in this story.');
+    const mixed = await mixVideoAudio(uri, music.id, {
+      videoDurationMs,
+      musicStartMs: Math.max(0, Math.round(music.startTime * 1000)),
+      musicDurationMs,
+      timelineStartMs,
+      videoVolume,
+      musicVolume,
+    });
+    return mixed.uri;
+  };
+
+  const saveGallery = async (sourceUri?: string) => {
     if (!uri) return false;
     try {
       const permission = await MediaLibrary.requestPermissionsAsync();
@@ -847,11 +870,12 @@ export default function StoryEditorScreen() {
         flash('Allow photo access to download');
         return false;
       }
-      await MediaLibrary.saveToLibraryAsync(uri);
-      flash('Saved to your gallery');
+      const exportUri = sourceUri ?? await prepareStoryVideo();
+      await MediaLibrary.saveToLibraryAsync(exportUri);
+      flash('Saved your edited story to the gallery');
       return true;
-    } catch {
-      flash('Could not save. Try the gallery instead.');
+    } catch (problem) {
+      flash(problem instanceof Error ? problem.message : 'Could not export this story. Try again.');
       return false;
     }
   };
@@ -869,11 +893,13 @@ export default function StoryEditorScreen() {
     setAudience(target);
     let result: Awaited<ReturnType<typeof addStory>>;
     try {
+      const exportUri = isVideo ? await prepareStoryVideo() : uri;
+      const storyDurationMs = isVideo ? Math.max(1000, Math.min(15_000, durationMs)) : durationMs;
       result = await addStory({
         kind,
         image: isVideo ? undefined : uri,
-        video: isVideo ? uri : undefined,
-        durationMs,
+        video: isVideo ? exportUri : undefined,
+        durationMs: storyDurationMs,
         audience: target,
         stickers,
         texts,
@@ -881,12 +907,20 @@ export default function StoryEditorScreen() {
         filter: activeFilter?.name ?? 'Original',
         filterIntensity,
         effect: STORY_EFFECTS[effectIndex] ?? 'None',
-        music: music ?? undefined,
+        music: music ? {
+          id: music.id,
+          title: music.title,
+          artist: music.artist,
+          startAt: music.startTime,
+          duration: music.duration,
+          timelineStart: music.timelineStart,
+          coverUrl: music.coverUrl,
+        } : undefined,
         photoScale: !isVideo && photoScale !== 1 ? photoScale : undefined,
-        // The viewer plays the story at the mix set here.
         videoVolume,
         musicVolume,
       });
+      if (settings?.saveToGallery) void saveGallery(exportUri);
     } catch (problem) {
       // A failed share must never close the editor: keep the canvas and say why.
       setBusy(false);
@@ -898,7 +932,6 @@ export default function StoryEditorScreen() {
       flash(result.message);
       return;
     }
-    if (settings?.saveToGallery) void saveGallery();
     setBusy(false);
 
     if (mode === 'send') {
@@ -1012,6 +1045,7 @@ export default function StoryEditorScreen() {
               volume={videoVolume}
               muted={videoVolume <= 0}
               loop
+              onTimeUpdate={isVideo ? setVideoTimeMs : undefined}
             />
           </View>
         </GestureDetector>
@@ -1496,6 +1530,10 @@ export default function StoryEditorScreen() {
           trackId={music.id}
           playing={tool === null && !busy && !moreOpen && !sendOpen}
           volume={musicVolume}
+          startTime={music.startTime}
+          duration={music.duration}
+          timelineStart={music.timelineStart}
+          videoTimeMs={isVideo ? videoTimeMs : undefined}
         />
       ) : null}
       {tagPicker ? <StoryTagPicker type={tagPicker} onClose={() => setTagPicker(null)} onPick={(result) => {
@@ -1596,11 +1634,24 @@ export default function StoryEditorScreen() {
           ) : null}
 
           {tool === 'music' ? (
-            <StoryMusicPicker selected={music?.id} onSelect={(track) => {
-              setMusic(track);
-              setTool(null);
-              setConfigType(null);
-            }} onRemove={() => setMusic(null)} />
+            <View style={styles.musicEditorBlock}>
+              <Pressable onPress={openMusicEditor} style={styles.musicEditButton}>
+                <Ionicons name="musical-notes-outline" size={18} color={STORY.text} />
+                <Text style={styles.musicEditText}>{music ? 'Edit music clip' : 'Browse and trim music'}</Text>
+                <Ionicons name="chevron-forward" size={16} color={STORY.muted} />
+              </Pressable>
+              {music ? (
+                <>
+                  <Text style={styles.musicMeta} numberOfLines={1}>{music.title} · {music.artist}</Text>
+                  <Text style={styles.musicMeta}>Clip {music.duration}s · starts at {music.timelineStart}s</Text>
+                  <Pressable onPress={() => setMusic(null)} style={styles.musicRemove}>
+                    <Text style={styles.musicRemoveText}>Remove music</Text>
+                  </Pressable>
+                </>
+              ) : (
+                <Text style={styles.volumeHint}>Choose a real Audius track, trim its source range and place it on the story timeline.</Text>
+              )}
+            </View>
           ) : null}
 
           {tool === 'filter' ? (
