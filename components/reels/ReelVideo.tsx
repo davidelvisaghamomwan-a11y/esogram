@@ -10,6 +10,7 @@
  */
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Image as ExpoImage } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -57,7 +58,7 @@ export function ReelVideo({
   const allowed = !reel.sensitive || revealed;
   const playingActive = active && allowed;
   // A video downloaded by the prefetch plays from disk on the first frame.
-  const [cachedUri] = useState(() =>
+  const [cachedUri, setCachedUri] = useState<string | null>(() =>
     Platform.OS === 'web' || typeof reel.video !== 'string'
       ? null
       : getCachedVideoUriSync(reel.video)
@@ -240,15 +241,39 @@ export function ReelVideo({
    * the same source again, which recovers from a dropped connection or a
    * timeout without leaving the player.
    */
-  const retry = () => {
+  const retry = async () => {
     if (!source) return;
     if (Platform.OS === 'web') {
       // Web players keep the old element: reload the page state of this reel.
       setPaused(false);
     }
+
+    let retrySource = source;
+    // Cache eviction may remove a file while a mounted player still references
+    // it. Detect that case and fall back to the authenticated remote URL rather
+    // than retrying the same stale local path forever.
+    if (cachedUri && typeof reel.video === 'string') {
+      let exists = false;
+      try {
+        const info = await FileSystem.getInfoAsync(cachedUri);
+        exists = info.exists;
+      } catch {
+        exists = false;
+      }
+      if (!exists) {
+        setCachedUri(null);
+        retrySource = Platform.OS !== 'web' &&
+          API_BASE_URL &&
+          reel.video.startsWith(`${API_BASE_URL}/media/`)
+          ? { uri: reel.video, headers: getMediaAuthHeaders() }
+          : (toImageSource(reel.video) ?? null) as VideoSource;
+      }
+    }
+
     try {
-      player.replace(source);
+      player.replace(retrySource);
       player.play();
+      setPaused(false);
     } catch {
       // A source that cannot be replaced stays as it is; the button remains.
     }
