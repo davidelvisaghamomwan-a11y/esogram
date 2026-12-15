@@ -82,7 +82,6 @@ import {
   STICKER_LABELS,
   STICKER_TYPES,
   STORY_EFFECTS,
-  STORY_TRACKS,
   type Story,
   type StoryDrawing,
   type StorySticker,
@@ -153,7 +152,7 @@ const DEFAULTS: Record<string, StickerDefaults> = {
   quiz: { a: 'Where is this?', b: 'Kyoto', c: 'Lisbon', emoji: '❓', correct: 0 },
   question: { a: 'Ask me anything', b: '', c: '', emoji: '❓', correct: 0 },
   slider: { a: '🔥', b: '', c: '', emoji: '🔥', correct: 0 },
-  music: { a: 'Night Market', b: 'Kaito', c: '', emoji: '🎧', correct: 0 },
+  music: { a: '', b: '', c: '', emoji: '🎧', correct: 0 },
   countdown: { a: 'Sunrise hike', b: '', c: '', emoji: '⏳', correct: 0 },
   link: { a: 'https://esogram.app', b: 'Open link', c: '', emoji: '🔗', correct: 0 },
   gif: { a: '✨', b: 'GIF', c: '', emoji: '✨', correct: 0 },
@@ -734,7 +733,7 @@ export default function StoryEditorScreen() {
         sticker = { ...base, type: 'link', url: config.a || 'https://esogram.app', label: config.b || 'Open link' };
         break;
       case 'music':
-        sticker = { ...base, type: 'music', audioId: 'audio-night-market', title: config.a, artist: config.b };
+        sticker = { ...base, type: 'music', audioId: '', title: config.a, artist: config.b };
         break;
       case 'countdown':
         sticker = {
@@ -2334,24 +2333,7 @@ function ConfigForm({
   }
 
   if (type === 'music') {
-    return (
-      <>
-        <Text style={styles.fieldLabel}>Track</Text>
-        <View style={styles.chipRow}>
-          {STORY_TRACKS.map((track) => (
-            <Pressable
-              key={track.id}
-              onPress={() => onChange({ a: track.title, b: track.artist })}
-              style={[styles.choiceChip, config.a === track.title && styles.choiceActive]}
-            >
-              <Text style={[styles.choiceText, config.a === track.title && styles.choiceTextActive]}>
-                {track.title}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      </>
-    );
+    return <Text style={styles.fieldLabel}>Choose a real track with the Music tool. Music is loaded from Audius.</Text>;
   }
 
   if (type === 'quiz') {
