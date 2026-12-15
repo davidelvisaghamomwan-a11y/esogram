@@ -102,6 +102,8 @@ export type ProfileState = {
       effectId?: string;
       audioId?: string;
       audioName?: string;
+      videoVolume?: number;
+      musicVolume?: number;
       tagged?: string[];
       location?: string;
     }
@@ -459,6 +461,8 @@ export const useProfileStore = create<ProfileState>()(
               caption: caption.trim(),
               audioId: meta?.audioId ?? `audio-original-${state.me}`,
               audioName: meta?.audioName ?? `Original audio · ${state.me}`,
+              videoVolume: meta?.videoVolume ?? 1,
+              musicVolume: meta?.musicVolume ?? 1,
               video: meta?.video,
               effects: meta?.effectId ? [meta.effectId] : [],
               tagged: meta?.tagged ?? [],

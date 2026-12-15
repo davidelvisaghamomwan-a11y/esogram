@@ -13,8 +13,9 @@
  *   Add Reminder      -> sheet with quick choices
  *   Advanced Settings -> /create/advanced-settings
  */
-import { usePreventRemove } from '@react-navigation/native';
+import { useIsFocused, usePreventRemove } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import { useEvent } from 'expo';
 import { useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as VideoThumbnails from 'expo-video-thumbnails';
@@ -45,6 +46,7 @@ import { isUploadApiConfigured, uploadMedia, validateMedia } from '@/lib/uploads
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
 import { publishVideoReel } from '@/lib/media/publishReel';
+import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { reelFromPostRow } from '@/lib/reels';
 import { useFeedStore } from '@/store/feedStore';
 import { feedPostFromRow, type PostRow } from '@/lib/feed';
@@ -126,6 +128,8 @@ export default function CreateCaptionScreen() {
       ? knownLocations[recentLocationIds[0]]
       : null;
   const music = useCreateStore((state) => state.music);
+  const videoVolume = useCreateStore((state) => state.videoVolume);
+  const musicVolume = useCreateStore((state) => state.musicVolume);
   const reminder = useCreateStore((state) => state.reminder);
   const settings = useCreateStore((state) => state.settings);
   const reelCover = useCreateStore((state) => state.reelCover);
@@ -178,25 +182,70 @@ export default function CreateCaptionScreen() {
     instance.loop = true;
     instance.muted = true;
   });
+  const musicPlayer = useVideoPlayer(null, (instance) => {
+    instance.loop = true;
+    instance.volume = musicVolume;
+  });
+  const { status: musicStatus } = useEvent(musicPlayer, 'statusChange', {
+    status: musicPlayer.status,
+  });
+  const focused = useIsFocused();
+  const musicUrl = music ? getTrackStreamUrl(music) : null;
   usePreventRemove(!editing && !isStory && publishing, () => {});
 
-  // The reel loops while the page is open; the button in the middle pauses it.
+  // The reel loops while the page is on top; the button in the middle pauses it.
+  // Do not pause in the cleanup: useVideoPlayer releases the native player when
+  // the screen closes, and pausing a released object crashes Android.
+  useEffect(() => {
+    if (!isReel || !reelClip) return;
+    setReelPlaying(true);
+  }, [isReel, reelClip]);
+
+  useEffect(() => {
+    reelPlayer.muted = reelMuted || clampVolume(videoVolume) <= 0;
+    reelPlayer.volume = clampVolume(videoVolume);
+  }, [reelMuted, reelPlayer, videoVolume]);
+
   useEffect(() => {
     if (!reelVideoUri) return;
-    setReelPlaying(true);
-    return () => {
-      reelPlayer.pause();
-    };
-  }, [reelVideoUri, reelPlayer]);
+    try {
+      if (focused && reelPlaying) reelPlayer.play();
+      else reelPlayer.pause();
+    } catch {
+      // A closing screen may already own the release; nothing to stop.
+    }
+  }, [focused, reelPlaying, reelPlayer, reelVideoUri]);
 
   useEffect(() => {
-    reelPlayer.muted = reelMuted;
-  }, [reelMuted, reelPlayer]);
+    if (!musicUrl) {
+      try {
+        musicPlayer.pause();
+      } catch {
+        // The track was removed while the caption page was closing.
+      }
+      return;
+    }
+    try {
+      musicPlayer.replace({ uri: musicUrl });
+    } catch {
+      // A missing preview must not stop the caption page.
+    }
+  }, [musicPlayer, musicUrl]);
 
   useEffect(() => {
-    if (reelPlaying) reelPlayer.play();
-    else reelPlayer.pause();
-  }, [reelPlaying, reelPlayer]);
+    musicPlayer.muted = reelMuted || clampVolume(musicVolume) <= 0;
+    musicPlayer.volume = clampVolume(musicVolume);
+  }, [musicPlayer, musicVolume, reelMuted]);
+
+  useEffect(() => {
+    if (!musicUrl) return;
+    try {
+      if (isReel && focused && reelPlaying) musicPlayer.play();
+      else musicPlayer.pause();
+    } catch {
+      // Nothing to stop after the screen has gone.
+    }
+  }, [focused, isReel, musicPlayer, musicStatus, musicUrl, reelPlaying]);
 
   // Cover stills: six real frames of the clip on a phone, the poster on web.
   useEffect(() => {
@@ -369,6 +418,7 @@ export default function CreateCaptionScreen() {
           setCanCancel(true);
           const result = await publishVideoReel({
             media: media[0], cover: reelCover, caption, music, audioId, audioName,
+            videoVolume, musicVolume,
             audience: AUDIENCE_VALUE[audience],
             hideFromFeed: settings.hideFromFeed,
             signal: abort.signal,
@@ -398,12 +448,18 @@ export default function CreateCaptionScreen() {
           return;
         }
         // The cover chosen in the reel editor becomes the still the grid shows.
+        const localAudioId = music?.id ?? audioId;
+        const localAudioName = music
+          ? `${music.title}${music.artist ? ` · ${music.artist}` : ''}`
+          : audioName ?? (audioId ? `Track · ${audioId}` : undefined);
         const reelId = addReel(reelCover ?? media[0].uri, caption, {
           // A recorded video plays in the player; a photo stays a poster frame.
           video: media[0].type === 'video' ? media[0].uri : undefined,
           effectId,
-          audioId,
-          audioName: audioName ?? (audioId ? `Track · ${audioId}` : undefined),
+          audioId: localAudioId,
+          audioName: localAudioName,
+          videoVolume,
+          musicVolume,
         });
         setProgress(100);
         clearCreate();
@@ -523,6 +579,8 @@ export default function CreateCaptionScreen() {
           })),
           caption: caption.trim(),
           tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
+          videoVolume,
+          musicVolume,
           audience: AUDIENCE_VALUE[audience],
           // The Add Music screen stores the selected track in createStore.
           // Use that selection for photo posts and reels instead of relying only

@@ -15,10 +15,9 @@ import { router } from 'expo-router';
 import { useVideoPlayer } from 'expo-video';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { getAudiusStreamUrl } from '@/lib/audius';
+import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
-import { useFeedVideoStore } from '@/store/feedVideoStore';
 
 type Props = {
   audio: PostAudio;
@@ -30,7 +29,6 @@ type Props = {
 
 export function PostAudioRow({ audio, active, playable }: Props) {
   const theme = useTheme();
-  const isMutedGlobal = useFeedVideoStore((state) => state.isMutedGlobal);
 
   const player = useVideoPlayer(null, (instance) => {
     instance.loop = true;
@@ -40,30 +38,36 @@ export function PostAudioRow({ audio, active, playable }: Props) {
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   const [failed, setFailed] = useState(false);
 
-  // Load the track once per id. A photo's track is never muted by the video
-  // switch, because asking to hear the music must actually play it.
+  // Load the track once per id. A photo's music is independent of the video
+  // mute switch: scrolling onto the photo starts its chosen song.
   useEffect(() => {
     if (!playable || !audio.id) return;
     setFailed(false);
+    const url = getTrackStreamUrl(audio);
+    if (!url) {
+      setFailed(true);
+      return;
+    }
     try {
-      player.replace({ uri: getAudiusStreamUrl(audio.id) });
+      player.replace({ uri: url });
       player.muted = false;
+      player.volume = clampVolume(audio.musicVolume);
     } catch {
       setFailed(true);
     }
-  }, [audio.id, playable, player]);
+  }, [audio, playable, player]);
 
-  // Follow the feed: play while the card is visible, stop when it is not.
-  // A silent feed (the global mute is on) stays silent.
+  // Follow the feed: play while the photo is visible, stop when it scrolls
+  // away. No pause in cleanup: expo-video releases the player itself.
   useEffect(() => {
     if (!playable) return;
     try {
-      if (active && !isMutedGlobal && !failed) player.play();
+      if (active && !failed) player.play();
       else player.pause();
     } catch {
       // The player can be gone during a route change; nothing to stop.
     }
-  }, [active, failed, isMutedGlobal, playable, player]);
+  }, [active, failed, playable, player, status]);
 
   const toggle = () => {
     try {
@@ -71,10 +75,16 @@ export function PostAudioRow({ audio, active, playable }: Props) {
         player.pause();
         return;
       }
+      const url = getTrackStreamUrl(audio);
+      if (!url) {
+        setFailed(true);
+        return;
+      }
       if (status === 'error') {
-        player.replace({ uri: getAudiusStreamUrl(audio.id) });
+        player.replace({ uri: url });
       }
       player.muted = false;
+      player.volume = clampVolume(audio.musicVolume);
       player.play();
     } catch {
       setFailed(true);

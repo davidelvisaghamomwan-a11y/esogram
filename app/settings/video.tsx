@@ -25,9 +25,11 @@ export default function VideoSettingsScreen() {
   const autoplay = useFeedVideoStore((state) => state.autoplay);
   const dataSaver = useFeedVideoStore((state) => state.dataSaver);
   const muted = useFeedVideoStore((state) => state.isMutedGlobal);
+  const showVideoHeaderOverlay = useFeedVideoStore((state) => state.showVideoHeaderOverlay);
   const setAutoplay = useFeedVideoStore((state) => state.setAutoplay);
   const setDataSaver = useFeedVideoStore((state) => state.setDataSaver);
   const setMuted = useFeedVideoStore((state) => state.setMuted);
+  const setShowVideoHeaderOverlay = useFeedVideoStore((state) => state.setShowVideoHeaderOverlay);
 
   return (
     <SettingsScreen title="Video">
@@ -46,6 +48,17 @@ export default function VideoSettingsScreen() {
           icon="volume-mute-outline"
           value={muted}
           onChange={setMuted}
+        />
+      </SettingsGroup>
+
+      <SectionHeader title="Video header" />
+      <SettingsGroup footer="When this is on, a video clip shows the avatar, username and audio line over the top-left of the clip. Tap the username to open the profile.">
+        <SettingsToggleRow
+          title="Username over videos"
+          subtitle="Show the clickable account name on top of feed video clips."
+          icon="person-circle-outline"
+          value={showVideoHeaderOverlay}
+          onChange={setShowVideoHeaderOverlay}
         />
       </SettingsGroup>
 

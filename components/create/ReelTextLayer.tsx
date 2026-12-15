@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import type { ReelTextOverlay } from '@/lib/reelText';
+import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 
 type Props = {
   overlay: ReelTextOverlay;
@@ -23,6 +24,7 @@ function clamp(value: number, min: number, max: number) {
 }
 
 export function ReelTextLayer({ overlay, width, height, selected, onSelect, onChange }: Props) {
+  const brandFontReady = useBrandFont();
   const [position, setPosition] = useState({ x: overlay.x, y: overlay.y });
   const origin = useRef({ x: overlay.x, y: overlay.y });
   const latest = useRef({ x: overlay.x, y: overlay.y });
@@ -80,7 +82,12 @@ export function ReelTextLayer({ overlay, width, height, selected, onSelect, onCh
       {...pan.panHandlers}>
       <Text
         maxFontSizeMultiplier={1.4}
-        style={[styles.text, { color: overlay.color, fontSize: overlay.size }, look]}>
+        style={[
+          styles.text,
+          brandFontReady ? styles.brandText : null,
+          { color: overlay.color, fontSize: overlay.size },
+          look,
+        ]}>
         {overlay.text}
       </Text>
     </View>
@@ -100,6 +107,9 @@ const styles = StyleSheet.create({
   },
   wrapSelected: { borderColor: 'rgba(255,255,255,0.9)', borderStyle: 'dashed' },
   text: { fontWeight: '800', textAlign: 'center' },
+  // Uses the bundled Poppins file loaded by expo-font, like the Instagram-style
+  // rounded display type in the reference editor.
+  brandText: { fontFamily: BRAND_FONT, fontWeight: 'normal' },
   box: {
     backgroundColor: 'rgba(0,0,0,0.62)',
     paddingHorizontal: 10,

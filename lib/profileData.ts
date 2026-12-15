@@ -75,6 +75,8 @@ export type ProfileReel = {
   isVerified?: boolean;
   audioId: string;
   audioName: string;
+  videoVolume?: number;
+  musicVolume?: number;
   likes: number;
   comments: number;
   /** Play count, shown on the Reels tab tile. */

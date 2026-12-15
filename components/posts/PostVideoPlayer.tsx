@@ -40,7 +40,7 @@ import { Icon } from '@/components/Icon';
 import { MuteButton } from './MuteButton';
 import { toImageSource, type MediaSource, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
-import { getAudiusStreamUrl } from '@/lib/audius';
+import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import {
   formatVideoTime,
@@ -93,6 +93,7 @@ export function PostVideoPlayer({
     instance.timeUpdateEventInterval = 0.25;
   });
   const audioPlayer = useVideoPlayer(null, (instance) => {
+    instance.loop = true;
     instance.muted = true;
   });
 
@@ -111,6 +112,9 @@ export function PostVideoPlayer({
 
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
+    status: audioPlayer.status,
+  });
   // The player reports every 250ms, so the bar and the clock move smoothly.
   const { currentTime, bufferedPosition } = useEvent(player, 'timeUpdate', {
     currentTime: 0,
@@ -126,11 +130,15 @@ export function PostVideoPlayer({
   const isHd = height >= 900;
   const longClip = needsWatchMore(duration);
 
-  // One global mute choice. The soundtrack follows it too.
+  // One global mute choice, with the editor's mix levels under it.
   useEffect(() => {
-    player.muted = isMutedGlobal;
-    audioPlayer.muted = isMutedGlobal;
-  }, [audioPlayer, isMutedGlobal, player]);
+    const videoLevel = clampVolume(audio?.videoVolume);
+    const musicLevel = clampVolume(audio?.musicVolume);
+    player.muted = isMutedGlobal || videoLevel <= 0;
+    player.volume = videoLevel;
+    audioPlayer.volume = musicLevel;
+    audioPlayer.muted = isMutedGlobal || !audio?.id || musicLevel <= 0;
+  }, [audio?.id, audio?.musicVolume, audio?.videoVolume, audioPlayer, isMutedGlobal, player]);
 
   // Data Saver asks the Worker for the 480p file, when the URL allows it.
   useEffect(() => {
@@ -154,22 +162,24 @@ export function PostVideoPlayer({
   }, [dataSaver]);
 
   // The optional soundtrack (a licensed track) starts with the video.
+  // No pause in cleanup: expo-video releases its player on unmount, and a call
+  // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
-    let cancelled = false;
-    audioPlayer.pause();
     setAudioReady(false);
-    if (!audio?.id) return () => { cancelled = true; };
+    if (!audio?.id) return;
+    const url = getTrackStreamUrl(audio.id);
+    if (!url) return;
     try {
-      audioPlayer.replace({ uri: getAudiusStreamUrl(audio.id) });
-      if (!cancelled) setAudioReady(true);
+      audioPlayer.replace({ uri: url });
     } catch {
       // A missing soundtrack must never stop the video.
     }
-    return () => {
-      cancelled = true;
-      audioPlayer.pause();
-    };
   }, [audio?.id, audioPlayer]);
+
+  useEffect(() => {
+    if (!audio?.id) return;
+    setAudioReady(audioStatus === 'readyToPlay');
+  }, [audio?.id, audioStatus]);
 
   /**
    * Autoplay ON: play when visible, muted. Autoplay OFF: wait for a tap, and do
@@ -187,12 +197,16 @@ export function PostVideoPlayer({
   }, [audioPlayer, player]);
 
   useEffect(() => {
-    if (active && (autoplay || startedByUser) && !failed) {
-      player.play();
-      if (audioReady) audioPlayer.play();
-    } else {
-      player.pause();
-      audioPlayer.pause();
+    try {
+      if (active && (autoplay || startedByUser) && !failed) {
+        player.play();
+        if (audioReady) audioPlayer.play();
+      } else {
+        player.pause();
+        if (audioReady) audioPlayer.pause();
+      }
+    } catch {
+      // The card may be unmounting; expo-video owns the release.
     }
   }, [active, audioReady, audioPlayer, autoplay, failed, player, startedByUser]);
 

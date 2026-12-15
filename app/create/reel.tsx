@@ -5,6 +5,8 @@
  * voiceover -> caption (reused /create/caption) -> POST /reels -> /reel/:id.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { useEvent } from 'expo';
 import * as ImagePicker from 'expo-image-picker';
 import {
   AudioModule,
@@ -15,7 +17,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as VideoThumbnails from 'expo-video-thumbnails';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -49,6 +51,9 @@ import { CreateHeader, PermissionScreen } from '@/components/create/ui';
 import { Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
 import { TrimSlider } from '@/components/TrimSlider';
 import { ReelTextLayer } from '@/components/create/ReelTextLayer';
+import { VolumeControls } from '@/components/create/VolumeControls';
+import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
+import { getTrackStreamUrl } from '@/lib/audioPlayback';
 import {
   REEL_TEXT_COLORS,
   REEL_TEXT_SIZES,
@@ -96,6 +101,11 @@ export default function CreateReelScreen() {
   const setFilter = useCreateStore((state) => state.setFilter);
   const setCaption = useCreateStore((state) => state.setCaption);
   const clearCreate = useCreateStore((state) => state.clearCreate);
+  const music = useCreateStore((state) => state.music);
+  const videoVolume = useCreateStore((state) => state.videoVolume);
+  const musicVolume = useCreateStore((state) => state.musicVolume);
+  const setVideoVolume = useCreateStore((state) => state.setVideoVolume);
+  const setMusicVolume = useCreateStore((state) => state.setMusicVolume);
 
   const [duration, setDuration] = useState<number>(15);
   const [recording, setRecording] = useState(true);
@@ -108,6 +118,7 @@ export default function CreateReelScreen() {
   const [textColor, setTextColor] = useState('#FFFFFF');
   const [textSize, setTextSize] = useState(32);
   const [trimSheet, setTrimSheet] = useState(false);
+  const [volumeSheet, setVolumeSheet] = useState(false);
   const [trim, setTrim] = useState({ start: 0, end: 0 });
   const [coverSheet, setCoverSheet] = useState(false);
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
@@ -151,10 +162,64 @@ export default function CreateReelScreen() {
     instance.loop = true;
     instance.muted = true;
   });
+  const musicPlayer = useVideoPlayer(null, (instance) => {
+    instance.loop = true;
+    instance.volume = musicVolume;
+  });
+  const { status: musicStatus } = useEvent(musicPlayer, 'statusChange', {
+    status: musicPlayer.status,
+  });
+  const focused = useIsFocused();
+  const brandFontReady = useBrandFont();
+  const musicUrl = music ? getTrackStreamUrl(music) : null;
+  const soundtrackLabel = music?.title ?? audioName;
 
   useEffect(() => {
-    player.muted = muted;
-  }, [muted, player]);
+    player.muted = muted || videoVolume <= 0;
+    player.volume = Math.max(0, Math.min(1, videoVolume));
+  }, [muted, player, videoVolume]);
+
+  // Load the chosen soundtrack once; a release on unmount is owned by expo-video.
+  useEffect(() => {
+    if (!musicUrl) {
+      try {
+        musicPlayer.pause();
+      } catch {
+        // The track was removed while the editor was closing.
+      }
+      return;
+    }
+    try {
+      musicPlayer.replace({ uri: musicUrl });
+    } catch {
+      // A track that cannot load keeps the video silent instead of crashing.
+    }
+  }, [musicPlayer, musicUrl]);
+
+  useEffect(() => {
+    musicPlayer.volume = Math.max(0, Math.min(1, musicVolume));
+    musicPlayer.muted = muted || !musicUrl || musicVolume <= 0;
+  }, [musicPlayer, musicVolume, muted, musicUrl]);
+
+  // The added music follows the preview: it plays only while this editor is on
+  // screen and the preview is not paused. Muted still starts it silently, so
+  // unmuting later stays in step with the clip.
+  useEffect(() => {
+    if (!musicUrl) return;
+    try {
+      if (focused && !paused) musicPlayer.play();
+      else musicPlayer.pause();
+    } catch {
+      // The player can be gone during a route change; nothing to stop.
+    }
+  }, [focused, musicPlayer, musicStatus, musicUrl, paused]);
+
+  // Choosing a track returns here: play it at once so the user hears the mix.
+  useEffect(() => {
+    if (!music?.id) return;
+    setMuted(false);
+    setPaused(false);
+  }, [music?.id]);
 
   useEffect(() => {
     setTrim((current) =>
@@ -168,20 +233,28 @@ export default function CreateReelScreen() {
   useEffect(() => {
     if (!isVideo) return;
     player.currentTime = trim.start;
-    player.play();
-    setPaused(false);
   }, [isVideo, player, trim.start]);
+
+  useEffect(() => {
+    if (!isVideo) return;
+    try {
+      if (focused && !paused) player.play();
+      else player.pause();
+    } catch {
+      // The hidden screen or a closing editor may already own the release.
+    }
+  }, [focused, isVideo, paused, player]);
 
   useEffect(() => {
     if (!isVideo) return;
     const timer = setInterval(() => {
       const end = trim.end || clipDuration;
-      if (!paused && player.currentTime >= end - 0.05) {
+      if (focused && !paused && player.currentTime >= end - 0.05) {
         player.currentTime = trim.start;
       }
     }, 250);
     return () => clearInterval(timer);
-  }, [clipDuration, isVideo, paused, player, trim]);
+  }, [clipDuration, focused, isVideo, paused, player, trim]);
 
   const selectedText = texts.find((item) => item.id === selectedTextId) ?? null;
 
@@ -390,7 +463,7 @@ export default function CreateReelScreen() {
         />
 
         {/* What the effect page or the audio page brought with it. */}
-        {effect || audioName ? (
+        {effect || soundtrackLabel ? (
           <View style={styles.recordPresets} pointerEvents="none">
             {effect ? (
               <View style={styles.presetChip}>
@@ -398,11 +471,11 @@ export default function CreateReelScreen() {
                 <Text style={styles.presetChipText}>{effect.name}</Text>
               </View>
             ) : null}
-            {audioName ? (
+            {soundtrackLabel ? (
               <View style={styles.presetChip}>
                 <Ionicons name="musical-note" size={11} color="#FFFFFF" />
                 <Text style={styles.presetChipText} numberOfLines={1}>
-                  {audioName}
+                  {soundtrackLabel}
                 </Text>
               </View>
             ) : null}
@@ -436,7 +509,9 @@ export default function CreateReelScreen() {
           accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color="#FFFFFF" />
         </Pressable>
-        <Text style={styles.editHeaderTitle} numberOfLines={1}>
+        <Text
+          style={[styles.editHeaderTitle, brandFontReady ? { fontFamily: BRAND_FONT } : null]}
+          numberOfLines={1}>
           New Reel
         </Text>
         <Pressable
@@ -520,7 +595,7 @@ export default function CreateReelScreen() {
           <Ionicons name="videocam" size={12} color="#FFFFFF" />
           <Text style={styles.reelBadgeText}>{duration}s</Text>
         </View>
-        {effect || audioName ? (
+        {effect || soundtrackLabel ? (
           <View style={styles.chipRow}>
             {effect ? (
               <View style={styles.presetChip}>
@@ -528,11 +603,11 @@ export default function CreateReelScreen() {
                 <Text style={styles.presetChipText}>{effect.name}</Text>
               </View>
             ) : null}
-            {audioName ? (
+            {soundtrackLabel ? (
               <View style={styles.presetChip}>
                 <Ionicons name="musical-note" size={11} color="#FFFFFF" />
                 <Text style={styles.presetChipText} numberOfLines={1}>
-                  {audioName}
+                  {soundtrackLabel}
                 </Text>
               </View>
             ) : null}
@@ -592,6 +667,7 @@ export default function CreateReelScreen() {
           style={styles.toolScroll}
           contentContainerStyle={styles.toolRow}>
           <TextTool dark icon="musical-notes-outline" label="Music" onPress={() => go('/create/add-music')} />
+          <TextTool dark icon="options-outline" label="Volume" onPress={() => setVolumeSheet(true)} />
           <TextTool dark icon="text-outline" label="Text" onPress={() => openTextSheet(null)} />
           <TextTool dark icon="image-outline" label="Cover" onPress={() => void openCoverSheet()} />
           <TextTool dark icon="cut-outline" label="Trim" onPress={() => setTrimSheet(true)} />
@@ -633,6 +709,7 @@ export default function CreateReelScreen() {
               <Text
                 style={[
                   styles.textSampleValue,
+                  brandFontReady ? { fontFamily: BRAND_FONT, fontWeight: 'normal' } : null,
                   { color: textColor, fontSize: Math.min(28, textSize) },
                   textStyle === 'box'
                     ? styles.textSampleBox
@@ -720,6 +797,29 @@ export default function CreateReelScreen() {
             <PrimaryButton label={textTarget ? 'Save text' : 'Add text'} onPress={saveText} />
           </View>
         </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal visible={volumeSheet} transparent animationType="slide" onRequestClose={() => setVolumeSheet(false)}>
+        <View style={styles.modalRoot}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setVolumeSheet(false)} accessibilityLabel="Close" />
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: 16 + insets.bottom },
+            ]}>
+            <Text style={[styles.modalTitle, { color: theme.text }]}>Volume</Text>
+            <VolumeControls
+              isVideo={Boolean(isVideo)}
+              hasMusic={Boolean(music)}
+              videoVolume={videoVolume}
+              musicVolume={musicVolume}
+              onVideoVolume={setVideoVolume}
+              onMusicVolume={setMusicVolume}
+              hintColor={theme.textMuted}
+            />
+            <PrimaryButton label="Done" onPress={() => setVolumeSheet(false)} />
+          </View>
+        </View>
       </Modal>
 
       <Modal visible={trimSheet} transparent animationType="slide" onRequestClose={() => setTrimSheet(false)}>
@@ -918,11 +1018,12 @@ function TextTool({
   dark?: boolean;
 }) {
   const theme = useTheme();
+  const brandFontReady = useBrandFont();
   const color = danger ? theme.danger : dark ? '#FFFFFF' : theme.text;
   return (
     <Pressable onPress={onPress} style={styles.tool} accessibilityRole="button" accessibilityLabel={label}>
       <Ionicons name={icon} size={20} color={color} />
-      <Text style={[styles.toolLabel, { color }]}>{label}</Text>
+      <Text style={[styles.toolLabel, brandFontReady ? { fontFamily: BRAND_FONT } : null, { color }]}>{label}</Text>
     </Pressable>
   );
 }

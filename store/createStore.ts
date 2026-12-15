@@ -39,7 +39,13 @@ export type CreateLocation = {
   lat?: number;
   lng?: number;
 };
-export type CreateMusic = { id: string; title: string; artist: string };
+export type CreateMusic = {
+  id: string;
+  title: string;
+  artist: string;
+  /** Stream URL for sample tracks; catalogue tracks use their id. */
+  previewUrl?: string | null;
+};
 
 export type Adjustments = {
   brightness: number;
@@ -74,6 +80,10 @@ export type CreateDraft = {
   tags: CreateTag[];
   location: CreateLocation | null;
   music: CreateMusic | null;
+  /** 0 to 1: the clip's own sound level in the edit mix. */
+  videoVolume: number;
+  /** 0 to 1: the added soundtrack level in the edit mix. */
+  musicVolume: number;
   filter: string;
   adjustments: Adjustments;
   /** Filter + sliders for every photo in a carousel, keyed by uri. */
@@ -121,6 +131,8 @@ type CreateState = {
   tags: CreateTag[];
   location: CreateLocation | null;
   music: CreateMusic | null;
+  videoVolume: number;
+  musicVolume: number;
   settings: CreateSettings;
   shareTo: ShareTargets;
   audience: CreateAudience;
@@ -148,6 +160,8 @@ type CreateState = {
   removeTag: (id: string) => void;
   setLocation: (location: CreateLocation | null) => void;
   setMusic: (music: CreateMusic | null) => void;
+  setVideoVolume: (value: number) => void;
+  setMusicVolume: (value: number) => void;
   setSetting: (key: keyof CreateSettings, value: boolean) => void;
   setShareTo: (key: keyof ShareTargets, value: boolean) => void;
   setAudience: (audience: CreateAudience) => void;
@@ -171,6 +185,8 @@ function emptyCreate() {
     tags: [] as CreateTag[],
     location: null,
     music: null,
+    videoVolume: 1,
+    musicVolume: 1,
     settings: { ...DEFAULT_SETTINGS },
     shareTo: { facebook: false, threads: false, whatsapp: false },
     audience: 'Everyone' as CreateAudience,
@@ -199,6 +215,8 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
       caption: '',
       location: null,
       music: null,
+      videoVolume: 1,
+      musicVolume: 1,
       settings: { ...DEFAULT_SETTINGS },
       progress: 0,
       reelCover: null,
@@ -286,6 +304,10 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
 
   setMusic: (music) => set({ music }),
 
+  setVideoVolume: (value) => set({ videoVolume: Math.max(0, Math.min(1, value)) }),
+
+  setMusicVolume: (value) => set({ musicVolume: Math.max(0, Math.min(1, value)) }),
+
   setSetting: (key, value) =>
     set((state) => ({ settings: { ...state.settings, [key]: value } })),
 
@@ -311,6 +333,8 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
       tags: state.tags,
       location: state.location,
       music: state.music,
+      videoVolume: state.videoVolume,
+      musicVolume: state.musicVolume,
       filter: state.filter,
       adjustments: state.adjustments,
       mediaEdits: state.mediaEdits,
@@ -334,6 +358,8 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
       tags: draft.tags,
       location: draft.location,
       music: draft.music,
+      videoVolume: draft.videoVolume ?? 1,
+      musicVolume: draft.musicVolume ?? 1,
       filter: draft.filter,
       adjustments: draft.adjustments,
       mediaEdits: draft.mediaEdits ?? {},

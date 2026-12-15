@@ -25,6 +25,8 @@
  * reel caption page, which publishes.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
+import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -44,6 +46,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { FilterTray } from '@/components/filters/FilterTray';
 import { IntensitySlider } from '@/components/filters/IntensitySlider';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { VolumeControls } from '@/components/create/VolumeControls';
+import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
+import { getTrackStreamUrl } from '@/lib/audioPlayback';
 import { FILTER_SAMPLE_MEDIA } from '@/config/filters';
 import { NEUTRAL_PARAMS, filterStyle, scaleParams } from '@/lib/filters';
 import { gifPreview, type GiphyGif } from '@/lib/giphy';
@@ -74,6 +79,11 @@ export default function ReelTrimScreen() {
   const insets = useSafeAreaInsets();
   const media = useCreateStore((state) => state.media);
   const setFilter = useCreateStore((state) => state.setFilter);
+  const music = useCreateStore((state) => state.music);
+  const videoVolume = useCreateStore((state) => state.videoVolume);
+  const musicVolume = useCreateStore((state) => state.musicVolume);
+  const setVideoVolume = useCreateStore((state) => state.setVideoVolume);
+  const setMusicVolume = useCreateStore((state) => state.setMusicVolume);
   const preview = media[0];
   const clip = Math.max(1, Number(preview?.duration) || 15);
 
@@ -87,6 +97,7 @@ export default function ReelTrimScreen() {
   const [textSheet, setTextSheet] = useState(false);
   const [draft, setDraft] = useState('');
   const [filterSheet, setFilterSheet] = useState(false);
+  const [volumeSheet, setVolumeSheet] = useState(false);
   const [gifSheet, setGifSheet] = useState(false);
   const [gif, setGif] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -107,28 +118,81 @@ export default function ReelTrimScreen() {
     instance.loop = true;
     instance.muted = true;
   });
+  const musicPlayer = useVideoPlayer(null, (instance) => {
+    instance.loop = true;
+    instance.volume = musicVolume;
+  });
+  const { status: musicStatus } = useEvent(musicPlayer, 'statusChange', {
+    status: musicPlayer.status,
+  });
+  const focused = useIsFocused();
+  const brandFontReady = useBrandFont();
+  const musicUrl = music ? getTrackStreamUrl(music) : null;
 
   useEffect(() => {
-    player.muted = muted;
+    player.muted = muted || videoVolume <= 0;
+    player.volume = Math.max(0, Math.min(1, videoVolume));
     player.playbackRate = speed;
-  }, [muted, player, speed]);
+  }, [muted, player, speed, videoVolume]);
 
-  // Play only the kept window, and keep the clock on screen.
+  // Play only the kept window while this screen is on top, and keep the clock on screen.
   useEffect(() => {
     if (!preview) return;
     player.currentTime = trim.start;
-    if (!paused) player.play();
-    else player.pause();
-  }, [paused, player, preview, trim.start]);
+    try {
+      if (focused && !paused) player.play();
+      else player.pause();
+    } catch {
+      // The screen may be closing; expo-video owns the release.
+    }
+  }, [focused, paused, player, preview, trim.start]);
 
   useEffect(() => {
     const tick = setInterval(() => {
       const end = trim.end || clip;
-      if (!paused && player.currentTime >= end - 0.05) player.currentTime = trim.start;
+      if (focused && !paused && player.currentTime >= end - 0.05) player.currentTime = trim.start;
       setNow(player.currentTime);
     }, 200);
     return () => clearInterval(tick);
-  }, [clip, paused, player, trim]);
+  }, [clip, focused, paused, player, trim]);
+
+  useEffect(() => {
+    if (!musicUrl) {
+      try {
+        musicPlayer.pause();
+      } catch {
+        // The track was removed while the editor was closing.
+      }
+      return;
+    }
+    try {
+      musicPlayer.replace({ uri: musicUrl });
+    } catch {
+      // A missing preview leaves the clip's own sound in place.
+    }
+  }, [musicPlayer, musicUrl]);
+
+  useEffect(() => {
+    musicPlayer.volume = Math.max(0, Math.min(1, musicVolume));
+    musicPlayer.muted = muted || !musicUrl || musicVolume <= 0;
+  }, [musicPlayer, musicVolume, muted, musicUrl]);
+
+  useEffect(() => {
+    if (!musicUrl) return;
+    try {
+      if (focused && !paused) musicPlayer.play();
+      else musicPlayer.pause();
+    } catch {
+      // Nothing to stop after the screen has gone.
+    }
+  }, [focused, musicPlayer, musicStatus, musicUrl, paused]);
+
+  // Returning from Add audio starts the song at once so the mix is audible.
+  useEffect(() => {
+    if (!music?.id) return;
+    setMuted(false);
+    setPaused(false);
+  }, [music?.id]);
 
   // Stills for the timeline. A phone reads real frames; the browser reuses the
   // poster, because it cannot decode frames off the main thread.
@@ -214,7 +278,7 @@ export default function ReelTrimScreen() {
           <Ionicons name="chevron-back" size={24} color={DARK.text} />
         </Pressable>
         <View style={styles.headerCenter}>
-          <Text style={styles.title}>Trim</Text>
+          <Text style={[styles.title, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>Trim</Text>
           <Text style={styles.subtitle}>Reel · Edit session</Text>
         </View>
         <Pressable
@@ -244,8 +308,18 @@ export default function ReelTrimScreen() {
             ) : null}
           </View>
           {gif ? <Image source={{ uri: gif }} style={styles.gif} resizeMode="contain" /> : null}
+          {music ? (
+            <View style={styles.musicChip}>
+              <Ionicons name="musical-note" size={12} color={DARK.text} />
+              <Text style={styles.musicChipText} numberOfLines={1}>
+                {music.title}
+              </Text>
+            </View>
+          ) : null}
           {text ? (
-            <Text style={styles.overlayText} numberOfLines={3}>
+            <Text
+              style={[styles.overlayText, brandFontReady ? { fontFamily: BRAND_FONT, fontWeight: 'normal' } : null]}
+              numberOfLines={3}>
               {text}
             </Text>
           ) : null}
@@ -277,6 +351,7 @@ export default function ReelTrimScreen() {
             }}
           />
           <RailButton icon="sparkles" label="Effects" onPress={() => setFilterSheet(true)} />
+          <RailButton icon="options-outline" label="Volume" onPress={() => setVolumeSheet(true)} />
           <RailButton icon="happy-outline" label="Stickers" onPress={() => setGifSheet(true)} />
         </View>
       </View>
@@ -356,6 +431,26 @@ export default function ReelTrimScreen() {
           <Ionicons name="chevron-forward" size={18} color={DARK.text} />
         </Pressable>
       </View>
+
+      {/* Volume: lower the clip, raise the added song. */}
+      <Modal visible={volumeSheet} transparent animationType="slide" onRequestClose={() => setVolumeSheet(false)}>
+        <Pressable style={styles.backdrop} onPress={() => setVolumeSheet(false)} accessibilityLabel="Close" />
+        <View style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <Text style={styles.sheetTitle}>Volume</Text>
+          <VolumeControls
+            isVideo={preview?.type === 'video'}
+            hasMusic={Boolean(music)}
+            videoVolume={videoVolume}
+            musicVolume={musicVolume}
+            onVideoVolume={setVideoVolume}
+            onMusicVolume={setMusicVolume}
+            hintColor={DARK.muted}
+          />
+          <Pressable onPress={() => setVolumeSheet(false)} style={styles.sheetButton} accessibilityRole="button" accessibilityLabel="Done">
+            <Text style={styles.sheetButtonText}>Done</Text>
+          </Pressable>
+        </View>
+      </Modal>
 
       {/* Text sheet. */}
       <Modal visible={textSheet} transparent animationType="slide" onRequestClose={() => setTextSheet(false)}>
@@ -481,6 +576,20 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 12,
   },
+  musicChip: {
+    position: 'absolute',
+    left: 10,
+    top: 10,
+    maxWidth: '75%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  musicChipText: { color: DARK.text, fontSize: 11, fontWeight: '600', flexShrink: 1 },
   clockRow: {
     position: 'absolute',
     left: 10,

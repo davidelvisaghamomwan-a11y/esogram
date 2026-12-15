@@ -8,7 +8,7 @@
 import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { mediaAspectRatio } from '@/lib/layout';
-import { toImageSource, type FeedPost } from '@/lib/feed';
+import { toImageSource, type FeedPost, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { PostVideoPlayer } from './PostVideoPlayer';
 import { FeedPhoto } from './FeedPhoto';
@@ -22,6 +22,8 @@ type Props = {
   /** The post is on screen; videos may play. */
   active: boolean;
   labels: Labels;
+  /** The post's chosen soundtrack, played by any video slide on screen. */
+  audio?: PostAudio;
   onDoubleTapLike: () => void;
   /** One tap on a photo: show or hide tags. */
   onTapMedia: () => void;
@@ -37,6 +39,7 @@ export function PostCarousel({
   height,
   active,
   labels,
+  audio,
   onDoubleTapLike,
   onTapMedia,
   onLongPressMedia,
@@ -95,6 +98,7 @@ export function PostCarousel({
                   height={slideHeight}
                   active={active && page === index}
                   labels={labels}
+                  audio={audio}
                   onDoubleTapLike={onDoubleTapLike}
                   postId={postId}
                   taggedUsers={post.taggedUsers}

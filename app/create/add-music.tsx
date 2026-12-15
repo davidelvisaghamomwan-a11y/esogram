@@ -127,19 +127,14 @@ export default function AddMusicScreen() {
     };
   }, [category, fetchPage, query]);
 
-  // Invalidate pending catalogue requests and stop preview once on unmount.
-  // Do not also pause inside applyTrack: that duplicates the native pause
-  // while expo-video is releasing its player during Android route transitions.
+  // Invalidate pending catalogue requests on unmount. Do not call player.pause()
+  // here: useVideoPlayer releases the native player itself, and a pause on the
+  // released shared object crashes Android after a track is chosen.
   useEffect(() => {
     return () => {
       requestId.current += 1;
-      try {
-        player.pause();
-      } catch {
-        // useVideoPlayer owns native disposal; cleanup is best-effort.
-      }
     };
-  }, [player]);
+  }, []);
 
   const play = (row: Row) => {
     if (!row.previewUrl) {
@@ -164,9 +159,14 @@ export default function AddMusicScreen() {
   };
 
   const applyTrack = (row: Row) => {
-    // Save the soundtrack, then let unmount cleanup stop preview playback once.
-    // Calling pause here too can race expo-video's native disposal on Android.
-    setMusic({ id: row.id, title: row.title, artist: row.artist });
+    // Save the soundtrack and leave. useVideoPlayer releases its native player
+    // on unmount; pausing here or in cleanup can call into a released object.
+    setMusic({
+      id: row.id,
+      title: row.title,
+      artist: row.artist,
+      previewUrl: row.previewUrl,
+    });
     setPlayingId(null);
     goBack('/create/caption');
   };
@@ -179,7 +179,7 @@ export default function AddMusicScreen() {
         right={
           selected ? (
             <Pressable
-              onPress={() => applyTrack({ ...selected, artworkUrl: null, previewUrl: null })}
+              onPress={() => applyTrack({ ...selected, artworkUrl: null, previewUrl: selected.previewUrl ?? null })}
               style={styles.useButton}
               accessibilityRole="button"
               accessibilityLabel="Use this sound">

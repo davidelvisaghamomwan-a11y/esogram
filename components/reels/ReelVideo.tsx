@@ -17,6 +17,7 @@ import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { toImageSource } from '@/lib/feed';
 import { API_BASE_URL } from '@/lib/config';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
+import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { Reel } from '@/lib/reels';
 
 type Props = {
@@ -73,6 +74,13 @@ export function ReelVideo({
       }
     }
   });
+  // Added music plays next to the video, with the mix saved from the editor.
+  // Original-audio reels carry their sound in the video file itself.
+  const musicId = reel.audio.isOriginal ? null : reel.audio.id;
+  const musicUrl = musicId ? getTrackStreamUrl(musicId) : null;
+  const audioPlayer = useVideoPlayer(null, (instance) => {
+    instance.loop = true;
+  });
   const [paused, setPaused] = useState(false);
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
@@ -80,15 +88,42 @@ export function ReelVideo({
 
   const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
+    status: audioPlayer.status,
+  });
 
   useEffect(() => {
-    player.muted = muted;
-  }, [muted, player]);
+    const level = clampVolume(reel.audio.videoVolume);
+    player.muted = muted || level <= 0;
+    // The gift sheet drops the sound to a quarter while the reel plays on.
+    player.volume = (ducked ? 0.25 : 1) * level;
+  }, [ducked, muted, player, reel.audio.videoVolume]);
 
-  // The gift sheet leaves the reel playing, with the sound low behind it.
   useEffect(() => {
-    player.volume = ducked ? 0.25 : 1;
-  }, [ducked, player]);
+    if (!musicUrl) return;
+    try {
+      audioPlayer.replace({ uri: musicUrl });
+    } catch {
+      // A missing soundtrack must never stop the reel video.
+    }
+  }, [audioPlayer, musicUrl]);
+
+  useEffect(() => {
+    const level = clampVolume(reel.audio.musicVolume);
+    audioPlayer.volume = (ducked ? 0.25 : 1) * level;
+    audioPlayer.muted = muted || !musicUrl || level <= 0;
+  }, [audioPlayer, ducked, musicUrl, muted, reel.audio.musicVolume]);
+
+  // Music follows the video: play while the reel is on screen, pause with it.
+  useEffect(() => {
+    if (!musicUrl) return;
+    try {
+      if (playingActive && !paused) audioPlayer.play();
+      else audioPlayer.pause();
+    } catch {
+      // A player released during a route change has nothing left to stop.
+    }
+  }, [audioPlayer, audioStatus, musicUrl, paused, playingActive, status]);
 
   // Playback speed. A player that does not know the property keeps 1x.
   useEffect(() => {
@@ -105,12 +140,16 @@ export function ReelVideo({
     const subscription = AppState.addEventListener('change', (next) => {
       if (next !== 'active') {
         player.pause();
+        if (musicUrl) audioPlayer.pause();
         return;
       }
-      if (playingActive && !paused) player.play();
+      if (playingActive && !paused) {
+        player.play();
+        if (musicUrl) audioPlayer.play();
+      }
     });
     return () => subscription.remove();
-  }, [playingActive, paused, player]);
+  }, [audioPlayer, musicUrl, playingActive, paused, player]);
 
   useEffect(() => {
     if (!playingActive) {
@@ -164,7 +203,14 @@ export function ReelVideo({
     } catch {
       // Some web players refuse a seek before the first frame: harmless.
     }
-  }, [playingActive, player]);
+    if (musicUrl) {
+      try {
+        audioPlayer.currentTime = 0;
+      } catch {
+        // A soundtrack that is not loaded yet starts at zero by itself.
+      }
+    }
+  }, [audioPlayer, musicUrl, playingActive, player]);
 
   useEffect(() => {
     Animated.timing(pauseFade, {

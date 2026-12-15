@@ -10,6 +10,8 @@ export async function publishVideoReel(input: {
   cover: string | null;
   caption: string;
   music: CreateMusic | null;
+  videoVolume?: number;
+  musicVolume?: number;
   audioId?: string;
   audioName?: string;
   taggedUsers?: { username: string; x: number; y: number }[];
@@ -63,6 +65,8 @@ export async function publishVideoReel(input: {
     taggedUsers: input.taggedUsers,
     audience: input.audience,
     hideFromFeed: input.hideFromFeed,
+    videoVolume: input.videoVolume ?? 1,
+    musicVolume: input.musicVolume ?? 1,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
     audio: input.music
       ? { id: input.music.id, name: input.music.title, artist: input.music.artist, artworkUrl: null }

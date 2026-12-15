@@ -120,6 +120,7 @@ export function PostMedia({ post, active, labels, burst, onDoubleTapLike }: Prop
           height={height}
           active={active}
           labels={labels}
+          audio={post.audio}
           postId={post.id}
           onDoubleTapLike={onDoubleTapLike}
           onTapMedia={handleTap}

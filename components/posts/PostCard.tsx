@@ -108,6 +108,7 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const hidePost = useFeedStore((state) => state.hidePost);
   const showToast = useFeedStore((state) => state.showToast);
   const rememberPost = useFeedVideoStore((state) => state.rememberPost);
+  const showVideoHeaderOverlay = useFeedVideoStore((state) => state.showVideoHeaderOverlay);
   const rememberPhotoPosts = useFeedPhotoStore((state) => state.rememberPosts);
   const muteUser = useBlockMuteStore((state) => state.muteUser);
   const unmuteUser = useBlockMuteStore((state) => state.unmuteUser);
@@ -124,6 +125,13 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
   const [meTagRemoved, setMeTagRemoved] = useState(false);
   const [burst, setBurst] = useState(0);
   const isVideo = post.media.some((item) => item.type === 'video');
+  // A video clip shows the account header over the clip, as Instagram does.
+  // A mixed carousel keeps the normal header above the media.
+  const headerOverVideo =
+    isVideo &&
+    showVideoHeaderOverlay &&
+    post.media.length > 0 &&
+    post.media.every((item) => item.type === 'video');
 
   // The video route (/post/:id/video) opens the card that the feed just had.
   useEffect(() => {
@@ -169,8 +177,11 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
     setBurst((value) => value + 1);
   };
 
-  // A tap on the username opens the author's Reels tab of their profile.
-  const openProfile = () => router.push(`/profile/${post.author.username}?tab=reels` as never);
+      // A tap on the username opens the author's profile; videos open their Reels tab.
+  const openProfile = () =>
+    router.push(
+      `/profile/${post.author.username}${headerOverVideo ? '?tab=reels' : ''}` as never
+    );
   const openComments = () => router.push(`/post/${post.id}/comments` as never);
   const openLikes = () => router.push(`/post/${post.id}/likes` as never);
   // Share opens over the feed: the post stays where it is.
@@ -336,12 +347,14 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
 
   return (
     <View style={[styles.card, { backgroundColor: theme.background, borderBottomColor: theme.border }]}>
-      <PostHeader
-        post={post}
-        onOpenProfile={openProfile}
-        onOpenLocation={openLocation}
-        onOpenOptions={openOptions}
-      />
+      {!headerOverVideo ? (
+        <PostHeader
+          post={post}
+          onOpenProfile={openProfile}
+          onOpenLocation={openLocation}
+          onOpenOptions={openOptions}
+        />
+      ) : null}
 
       <View style={styles.mediaWrap}>
         <PostMedia
@@ -351,7 +364,22 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
           burst={burst}
           onDoubleTapLike={doubleTapLike}
         />
-        {isTaggedView ? <View pointerEvents="none" style={styles.taggedPill}><Text style={styles.taggedPillText}>Tagged</Text></View> : null}
+        {headerOverVideo ? (
+          <PostHeader
+            overlay
+            post={post}
+            onOpenProfile={openProfile}
+            onOpenLocation={openLocation}
+            onOpenOptions={openOptions}
+          />
+        ) : null}
+        {isTaggedView ? (
+          <View
+            pointerEvents="none"
+            style={[styles.taggedPill, headerOverVideo ? { top: 62 } : null]}>
+            <Text style={styles.taggedPillText}>Tagged</Text>
+          </View>
+        ) : null}
       </View>
 
       <PostActionBar

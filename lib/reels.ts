@@ -34,6 +34,10 @@ export type ReelAudio = {
   artist: string;
   /** True when the author recorded the sound with the video. */
   isOriginal: boolean;
+  /** 0 to 1: how loud the clip's own sound is under the added music. */
+  videoVolume?: number;
+  /** 0 to 1: how loud the added soundtrack is. */
+  musicVolume?: number;
 };
 
 export type Reel = {
@@ -207,7 +211,12 @@ export function mapProfileReel(
     tagged: reel.tagged ?? [],
     location: reel.location,
     effects: reel.effects ?? [],
-    audio: { id: reel.audioId, ...parseAudioName(reel.audioName, reel.username) },
+    audio: {
+      id: reel.audioId,
+      ...parseAudioName(reel.audioName, reel.username),
+      videoVolume: reel.videoVolume ?? 1,
+      musicVolume: reel.musicVolume ?? 1,
+    },
     createdAt: reel.createdAt ?? new Date().toISOString(),
     likes: Number(reel.likes ?? 0),
     comments: Number(reel.comments ?? 0),
@@ -243,6 +252,8 @@ type ReelRow = {
   audio_id?: string | null;
   audio_name?: string | null;
   audio_artist?: string | null;
+  audio_video_volume?: number | null;
+  audio_music_volume?: number | null;
   likes?: number;
   comments?: number;
   shares?: number;
@@ -279,6 +290,8 @@ function mapRow(row: ReelRow): Reel {
       name: row.audio_name ?? `Original audio · ${row.username}`,
       artist: row.audio_artist ?? row.username,
       isOriginal: !row.audio_id || row.audio_id.startsWith('audio-original'),
+      videoVolume: row.audio_video_volume ?? 1,
+      musicVolume: row.audio_music_volume ?? 1,
     },
     createdAt: row.created_at ?? new Date().toISOString(),
     likes: Number(row.likes ?? 0),
@@ -305,6 +318,8 @@ export function reelFromPostRow(row: PostRow): Reel {
     audio_id: row.audio?.id,
     audio_name: row.audio?.name,
     audio_artist: row.audio?.artist,
+    audio_video_volume: row.audio?.video_volume,
+    audio_music_volume: row.audio?.music_volume,
     created_at: row.created_at,
     likes: row.like_count,
     comments: row.comments?.length,
@@ -326,7 +341,8 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     id: post.id, username: post.author.username, avatar_url: uri(post.author.avatar),
     is_verified: post.author.isVerified, video_url: video, poster_url: uri(media.thumbnail),
     caption: post.caption, audio_id: post.audio?.id, audio_name: post.audio?.name,
-    audio_artist: post.audio?.artist, created_at: post.createdAt, likes: post.likes,
+    audio_artist: post.audio?.artist, audio_video_volume: post.audio?.videoVolume,
+    audio_music_volume: post.audio?.musicVolume, created_at: post.createdAt, likes: post.likes,
     comments: post.comments.length, liked_by_me: Number(post.likedByMe),
     saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
   });

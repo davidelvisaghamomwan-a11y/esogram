@@ -11,12 +11,15 @@ import { usePrivateStore } from '@/store/privateStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
+import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 
 type Props = {
   post: FeedPost;
   onOpenProfile: () => void;
   onOpenLocation: () => void;
   onOpenOptions: () => void;
+  /** Draw the header over a video clip, in white with a soft shadow. */
+  overlay?: boolean;
 };
 
 
@@ -25,8 +28,9 @@ type Props = {
  * The avatar is 32 px and the row is 12 px from the screen edge, as in the
  * Instagram feed. The whole author block opens the profile.
  */
-export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions }: Props) {
+export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false }: Props) {
   const theme = useTheme();
+  const brandFontReady = useBrandFont();
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
@@ -50,19 +54,41 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
   };
   const authorVerified =
     users[post.author.username]?.isVerified ?? post.author.isVerified ?? false;
+  const primaryColor = overlay ? theme.overlayText : theme.text;
+  const secondaryColor = overlay ? theme.overlayText : theme.text;
+  const mutedColor = overlay ? theme.overlayMuted : theme.textMuted;
+  const audioLine = overlay
+    ? post.audio
+      ? post.audio.name === 'Original audio'
+        ? `${post.audio.artist || post.author.username} · Original audio`
+        : `${post.audio.name} · ${post.audio.artist}`
+      : `${post.author.username} · Original audio`
+    : post.audio
+      ? `${post.audio.name} · ${post.audio.artist}`
+      : null;
 
   return (
-    <View style={styles.header}>
+    <View
+      style={[styles.header, overlay ? styles.headerOverlay : null]}
+      pointerEvents={overlay ? 'box-none' : 'auto'}>
       <Pressable
         style={styles.author}
         onPress={onOpenProfile}
+        hitSlop={overlay ? 4 : undefined}
         accessibilityRole="button"
-        accessibilityLabel={post.author.username}>
-        {/* 40 px, as the brief asks. A photo first, then the letter circle. */}
-        <Avatar source={avatar} name={post.author.username} size={40} />
+        accessibilityLabel={`Open ${post.author.username} profile`}>
+        {/* 40 px, as the brief asks. A video overlay uses a smaller avatar. */}
+        <Avatar source={avatar} name={post.author.username} size={overlay ? 32 : 40} />
         <View style={styles.authorText}>
           <View style={styles.nameRow}>
-            <Text style={[styles.username, { color: theme.text }]} numberOfLines={1}>
+            <Text
+              style={[
+                styles.username,
+                overlay ? styles.usernameOverlay : null,
+                brandFontReady ? styles.usernameBrand : null,
+                { color: primaryColor },
+              ]}
+              numberOfLines={1}>
               {post.author.username}
             </Text>
             <VerifiedBadge
@@ -79,7 +105,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
               </View>
             ) : null}
             {post.isSponsored ? (
-              <Text style={[styles.sponsored, { color: theme.textMuted }]}>Sponsored</Text>
+              <Text style={[styles.sponsored, { color: mutedColor }]}>Sponsored</Text>
             ) : null}
           </View>
           {post.location ? (
@@ -88,20 +114,32 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel={`Open ${post.location}`}>
-              <Text style={[styles.secondary, { color: theme.text }]} numberOfLines={1}>
+              <Text
+                style={[
+                  styles.secondary,
+                  overlay ? styles.textOverlay : null,
+                  { color: secondaryColor },
+                ]}
+                numberOfLines={1}>
                 {post.location}
               </Text>
             </Pressable>
-          ) : post.audio ? (
-            <Text style={[styles.secondary, { color: theme.text }]} numberOfLines={1}>
-              {post.audio.name} · {post.audio.artist}
+          ) : audioLine ? (
+            <Text
+              style={[
+                styles.secondary,
+                overlay ? styles.textOverlay : null,
+                { color: secondaryColor },
+              ]}
+              numberOfLines={1}>
+              {audioLine}
             </Text>
           ) : null}
         </View>
       </Pressable>
       {post.source === 'followedHashtag' ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Post from a hashtag you follow" onPress={() => Alert.alert('Following hashtag', 'This post is from a hashtag you follow.')}>
-          <Text style={{ color: theme.textMuted, fontSize: 12 }}>Following</Text>
+          <Text style={{ color: mutedColor, fontSize: 12 }}>Following</Text>
         </Pressable>
       ) : null}
       {!isOwn && !isFollowing ? (
@@ -122,7 +160,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions 
         accessibilityRole="button"
         accessibilityLabel="More options"
         style={styles.moreButton}>
-        <Icon name="more" size={20} color={theme.text} />
+        <Icon name="more" size={20} color={primaryColor} />
       </Pressable>
     </View>
   );
@@ -135,6 +173,17 @@ const styles = StyleSheet.create({
     paddingLeft: 12,
     paddingRight: 2,
     paddingVertical: 2,
+  },
+  headerOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
+    elevation: 10,
+    paddingTop: 8,
+    paddingBottom: 8,
+    backgroundColor: 'rgba(0,0,0,0.22)',
   },
   author: {
     flex: 1,
@@ -158,6 +207,23 @@ const styles = StyleSheet.create({
     fontSize: POST_AUTHOR_FONT_SIZE,
     fontWeight: '700',
     flexShrink: 1,
+  },
+  usernameBrand: {
+    fontFamily: BRAND_FONT,
+    fontWeight: 'normal',
+  },
+  usernameOverlay: {
+    fontSize: 14,
+    textShadowColor: 'rgba(0,0,0,0.65)',
+    textShadowRadius: 3,
+    textShadowOffset: { width: 0, height: 1 },
+  },
+  textOverlay: {
+    fontSize: 12,
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0,0,0,0.65)',
+    textShadowRadius: 3,
+    textShadowOffset: { width: 0, height: 1 },
   },
   verified: {
     width: 13,

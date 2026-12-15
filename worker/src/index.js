@@ -117,7 +117,7 @@ const SCHEMA = [
 
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
-  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, video_volume REAL NOT NULL DEFAULT 1, music_volume REAL NOT NULL DEFAULT 1, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -315,6 +315,9 @@ async function ensureSchema(env) {
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_title TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artist TEXT').run().catch(() => {});
   await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT').run().catch(() => {});
+  // Editor mix: how loud the clip's own sound and the added music play.
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1').run().catch(() => {});
+  await env.DB.prepare('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1').run().catch(() => {});
   await env.DB.prepare("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
   await env.DB.prepare("ALTER TABLE stories ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
   // Smart Media Engine: the extra copies the app uploads beside the main file
@@ -763,7 +766,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -996,7 +999,14 @@ async function mapPosts(request, env, rows, viewerId) {
     location_id: row.location_id ?? null,
     location_name: row.location_name ?? null,
     tags: row.tags ?? '',
-    audio: row.audio_track_id ? { id: row.audio_track_id, name: row.audio_title ?? '', artist: row.audio_artist ?? '', artwork_url: row.audio_artwork_url ?? null } : null,
+    audio: row.audio_track_id ? {
+      id: row.audio_track_id,
+      name: row.audio_title ?? '',
+      artist: row.audio_artist ?? '',
+      artwork_url: row.audio_artwork_url ?? null,
+      video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
+      music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
+    } : null,
     created_at: row.created_at,
     // The app covers this post until the viewer taps it.
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
@@ -2637,6 +2647,14 @@ async function createPost(request, env) {
   const audioTrackId = String(audio?.id ?? '').trim().slice(0, 128) || null;
   const audioTitle = audioTrackId ? String(audio?.name ?? '').trim().slice(0, 160) : null;
   const audioArtist = audioTrackId ? String(audio?.artist ?? '').trim().slice(0, 160) : null;
+  // Editor levels: 0 is a real value (muted), so only a missing field means 1.
+  const level = (value) => {
+    if (value === undefined || value === null || value === '') return 1;
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 1;
+  };
+  const videoVolume = level(body.video_volume ?? audio?.video_volume ?? audio?.videoVolume);
+  const musicVolume = level(body.music_volume ?? audio?.music_volume ?? audio?.musicVolume);
   let audioArtworkUrl = null;
   if (audioTrackId && audio?.artworkUrl) {
     try {
@@ -2658,8 +2676,9 @@ async function createPost(request, env) {
                         mime_type, original_bytes, optimized_bytes, original_width, original_height,
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
+                        video_volume, music_volume,
                         created_at, moderation_status, location_id, audience, hide_from_feed)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -2687,6 +2706,8 @@ async function createPost(request, env) {
     audioTitle,
     audioArtist,
     audioArtworkUrl,
+    videoVolume,
+    musicVolume,
     timestamp,
     moderationStatus,
     locationId || null,
@@ -7660,7 +7681,8 @@ async function aiHostChat(request, env) {
 /* -------------------------------------------------------------------------- */
 
 const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
-         p.audio_title, p.audio_artist, p.created_at, u.username, u.avatar_key, u.is_verified,
+         p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
+         p.created_at, u.username, u.avatar_key, u.is_verified,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.deleted_at IS NULL) AS comment_count,
@@ -7688,6 +7710,8 @@ function mapReel(request, row) {
     audio_id: row.audio_track_id ?? null,
     audio_name: row.audio_title ?? `Original audio · ${row.username}`,
     audio_artist: row.audio_artist ?? row.username,
+    audio_video_volume: row.video_volume === null || row.video_volume === undefined ? 1 : Number(row.video_volume),
+    audio_music_volume: row.music_volume === null || row.music_volume === undefined ? 1 : Number(row.music_volume),
     effects: [],
     created_at: row.created_at,
     likes: Number(row.like_count ?? 0),

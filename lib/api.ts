@@ -978,6 +978,10 @@ export type NewPostInput = {
   tags: string[];
   taggedUsers?: { username: string; x: number; y: number }[];
   locationId?: string;
+  /** 0 to 1: how loud the clip's own sound is under the added music. */
+  videoVolume?: number;
+  /** 0 to 1: how loud the added soundtrack is. */
+  musicVolume?: number;
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
   /** Who can see the post. Defaults to everyone. */
   audience?: PostAudience;
@@ -1025,7 +1029,13 @@ export async function createPost(
         likedByMe: false,
         savedByMe: false,
         comments: [],
-        audio: input.audio ?? undefined,
+        audio: input.audio
+          ? {
+              ...input.audio,
+              videoVolume: input.videoVolume ?? 1,
+              musicVolume: input.musicVolume ?? 1,
+            }
+          : undefined,
       },
     };
   }
@@ -1047,6 +1057,8 @@ export async function createPost(
       tags: input.tags,
       tagged_users: input.taggedUsers ?? [],
       location_id: input.locationId ?? null,
+      video_volume: input.videoVolume ?? 1,
+      music_volume: input.musicVolume ?? 1,
       audio: input.audio ?? null,
       audience: input.audience ?? 'EVERYONE',
       hide_from_feed: input.hideFromFeed ?? false,

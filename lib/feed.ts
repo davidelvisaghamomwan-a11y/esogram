@@ -70,7 +70,16 @@ export type PostMediaItem = {
   altText?: string;
 };
 
-export type PostAudio = { id: string; name: string; artist: string; artworkUrl?: string | null };
+export type PostAudio = {
+  id: string;
+  name: string;
+  artist: string;
+  artworkUrl?: string | null;
+  /** 0 to 1: the clip's own sound level. */
+  videoVolume?: number;
+  /** 0 to 1: the added soundtrack level. */
+  musicVolume?: number;
+};
 
 /** An author can carry the blue check; plain feed users do not. */
 export type FeedAuthor = FeedUser & { isVerified?: boolean };
@@ -154,7 +163,14 @@ export type PostRow = {
   location_id?: string | null;
   location_name?: string | null;
   source?: 'followingUser' | 'followedHashtag';
-  audio?: { id: string; name: string; artist: string; artwork_url?: string | null } | null;
+  audio?: {
+    id: string;
+    name: string;
+    artist: string;
+    artwork_url?: string | null;
+    video_volume?: number | null;
+    music_volume?: number | null;
+  } | null;
   /** The extra slides of a carousel post, in order. Empty for one photo. */
   carousel?: Array<{
     image_key: string;
@@ -318,7 +334,16 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
     comments: (Array.isArray(row.comments) ? row.comments : []).filter((comment) => comment && typeof comment === 'object').map(mapComment),
-    audio: row.audio ? { id: row.audio.id, name: row.audio.name, artist: row.audio.artist, artworkUrl: row.audio.artwork_url ?? null } : undefined,
+    audio: row.audio
+      ? {
+          id: row.audio.id,
+          name: row.audio.name,
+          artist: row.audio.artist,
+          artworkUrl: row.audio.artwork_url ?? null,
+          videoVolume: row.audio.video_volume ?? 1,
+          musicVolume: row.audio.music_volume ?? 1,
+        }
+      : undefined,
   };
 }
 

@@ -9,6 +9,7 @@
  * so the preview updates on every change without re-encoding the file.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import * as VideoThumbnails from 'expo-video-thumbnails';
@@ -613,6 +614,7 @@ function VideoEditBody({
   const clip = Math.max(1, Number(current.duration) || 15);
   const [paused, setPaused] = useState(true);
   const [muted, setMuted] = useState(false);
+  const focused = useIsFocused();
   const [trim, setTrim] = useState({ start: 0, end: clip });
   const [cover, setCover] = useState(0);
   const [frames, setFrames] = useState<string[]>([]);
@@ -622,6 +624,11 @@ function VideoEditBody({
   const selectedFilterId = useFilterStore((state) => state.selectedFilter);
   const applyFilter = useFilterStore((state) => state.applyFilter);
   const setFilter = useCreateStore((state) => state.setFilter);
+  const music = useCreateStore((state) => state.music);
+  const videoVolume = useCreateStore((state) => state.videoVolume);
+  const musicVolume = useCreateStore((state) => state.musicVolume);
+  const setVideoVolume = useCreateStore((state) => state.setVideoVolume);
+  const setMusicVolume = useCreateStore((state) => state.setMusicVolume);
   const activeFilter = postFilters.find((item) => item.id === selectedFilterId) ?? postFilters[0];
 
   const player = useVideoPlayer(current.uri, (instance) => {
@@ -630,23 +637,28 @@ function VideoEditBody({
   });
 
   useEffect(() => {
-    player.muted = muted;
-  }, [muted, player]);
+    player.muted = muted || videoVolume <= 0;
+    player.volume = Math.max(0, Math.min(1, videoVolume));
+  }, [muted, player, videoVolume]);
 
   useEffect(() => {
-    if (paused) player.pause();
-    else player.play();
-  }, [paused, player]);
+    try {
+      if (focused && !paused) player.play();
+      else player.pause();
+    } catch {
+      // The editor may be closing; expo-video owns the release.
+    }
+  }, [focused, paused, player]);
 
   // Play only the kept window, and keep the clock on screen.
   useEffect(() => {
     const tick = setInterval(() => {
       const end = trim.end || clip;
-      if (!paused && player.currentTime >= end - 0.05) player.currentTime = trim.start;
+      if (focused && !paused && player.currentTime >= end - 0.05) player.currentTime = trim.start;
       setNow(player.currentTime);
     }, 200);
     return () => clearInterval(tick);
-  }, [clip, paused, player, trim]);
+  }, [clip, focused, paused, player, trim]);
 
   // Cover stills: real frames on a phone, the poster in the browser.
   useEffect(() => {
@@ -792,6 +804,30 @@ function VideoEditBody({
               thumbColor={VIDEO.text}
               accessibilityLabel="Sound"
             />
+          </View>
+
+          {/* Volume: lower the clip, raise the added song. */}
+          <View style={{ paddingHorizontal: gutter, marginTop: 14 }}>
+            <Text style={styles.videoSection}>Volume</Text>
+            <IntensitySlider
+              label="Video volume"
+              value={videoVolume}
+              onChange={setVideoVolume}
+              surface="story"
+            />
+            {music ? (
+              <IntensitySlider
+                label="Music volume"
+                value={musicVolume}
+                onChange={setMusicVolume}
+                surface="story"
+              />
+            ) : null}
+            <Text style={styles.videoSectionHint}>
+              {music
+                ? 'Lower the video volume and raise the music volume until the song sounds clear.'
+                : 'Drag to set the video sound. Add music on the caption page to mix a song over it.'}
+            </Text>
           </View>
 
           {/* Filters */}

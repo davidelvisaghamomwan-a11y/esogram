@@ -10,6 +10,7 @@
  *   autoplay   - ON: a visible video starts. OFF: a play button waits for a tap.
  *   dataSaver  - ON: ask for a lower quality source when the URL supports it.
  *   muted      - ON by default, so a feed never makes a sudden sound.
+ *   videoHeaderOverlay - ON: draw the username and audio line over feed videos.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
@@ -23,6 +24,8 @@ type FeedVideoState = {
   isMutedGlobal: boolean;
   autoplay: boolean;
   dataSaver: boolean;
+  /** Draw the clickable username and audio line over video clips in the feed. */
+  showVideoHeaderOverlay: boolean;
   /** Feed posts seen this session, so a video deep link can open its card. */
   cachedPosts: Record<string, FeedPost>;
 
@@ -31,6 +34,7 @@ type FeedVideoState = {
   setMuted: (value: boolean) => void;
   setAutoplay: (value: boolean) => void;
   setDataSaver: (value: boolean) => void;
+  setShowVideoHeaderOverlay: (value: boolean) => void;
   rememberPost: (post: FeedPost) => void;
   hydrate: () => Promise<void>;
   reset: () => void;
@@ -43,6 +47,7 @@ function save(state: FeedVideoState) {
       isMutedGlobal: state.isMutedGlobal,
       autoplay: state.autoplay,
       dataSaver: state.dataSaver,
+      showVideoHeaderOverlay: state.showVideoHeaderOverlay,
     })
   ).catch(() => {});
 }
@@ -52,6 +57,7 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
   isMutedGlobal: true,
   autoplay: true,
   dataSaver: false,
+  showVideoHeaderOverlay: true,
   cachedPosts: {},
 
   setPlaying: (currentPlayingId) => {
@@ -80,6 +86,11 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
     save(get());
   },
 
+  setShowVideoHeaderOverlay: (showVideoHeaderOverlay) => {
+    set({ showVideoHeaderOverlay });
+    save(get());
+  },
+
   rememberPost: (post) => {
     set((state) =>
       state.cachedPosts[post.id] === post
@@ -96,11 +107,13 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
         isMutedGlobal: boolean;
         autoplay: boolean;
         dataSaver: boolean;
+        showVideoHeaderOverlay: boolean;
       }>;
       set({
         isMutedGlobal: saved.isMutedGlobal ?? true,
         autoplay: saved.autoplay ?? true,
         dataSaver: saved.dataSaver ?? false,
+        showVideoHeaderOverlay: saved.showVideoHeaderOverlay ?? true,
       });
     } catch {
       // Broken storage keeps the defaults: muted, autoplay on, full quality.
@@ -108,7 +121,13 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
   },
 
   reset: () => {
-    set({ currentPlayingId: null, isMutedGlobal: true, autoplay: true, dataSaver: false });
+    set({
+      currentPlayingId: null,
+      isMutedGlobal: true,
+      autoplay: true,
+      dataSaver: false,
+      showVideoHeaderOverlay: true,
+    });
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
   },
 }));
