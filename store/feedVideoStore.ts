@@ -1,12 +1,12 @@
 /**
- * Feed video state (Zustand + AsyncStorage).
+ * Feed video preferences (Zustand + D1 account settings).
  *
  * One video plays at a time. `currentPlayingId` is the post id that owns the
  * visible video; the feed sets it from `onViewableItemsChanged`, and every
  * other card pauses. The mute choice is global on purpose: unmuting one feed
  * video unmutes the next one too.
  *
- * Settings saved on the device:
+ * Preferences saved to the signed-in account:
  *   autoplay   - ON: a visible video starts. OFF: a play button waits for a tap.
  *   dataSaver  - ON: ask for a lower quality source when the URL supports it.
  *   muted      - ON by default, so a feed never makes a sudden sound.
