@@ -21,7 +21,7 @@ export type SettingsIcon = keyof typeof Ionicons.glyphMap;
 export const MAX_ACCOUNTS = 5;
 
 export type AccountRecord = {
-  /** Stable id; also the keychain key suffix. */
+  /** Firebase UID once the account has authenticated on this device. */
   id: string;
   username: string;
   name: string;
