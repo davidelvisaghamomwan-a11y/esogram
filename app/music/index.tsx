@@ -19,7 +19,7 @@ type Tab = (typeof TABS)[number];
 
 export default function MusicScreen() {
   const theme = useTheme();
-  const { gutter } = useLayout();
+  const { gutter, contentMax } = useLayout();
   const tracks = useMusicStore((state) => state.tracks);
   const savedIds = useMusicStore((state) => state.savedIds);
   const hydrate = useMusicStore((state) => state.hydrate);
@@ -52,27 +52,27 @@ export default function MusicScreen() {
 
       <Pressable
         onPress={() => go('/music/search')}
-        style={[styles.search, { backgroundColor: '#EFEFEF', borderColor: '#DBDBDB' }]}
+        style={[styles.search, { backgroundColor: theme.input, borderColor: theme.border, marginHorizontal: gutter }]}
         accessibilityRole="button"
         accessibilityLabel="Search music">
-        <Ionicons name="search" size={18} color="#737373" />
-        <Text style={styles.searchText}>Search music and artists</Text>
+        <Ionicons name="search" size={18} color={theme.textMuted} />
+        <Text style={[styles.searchText, { color: theme.textMuted }]}>Search music and artists</Text>
       </Pressable>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.tabs, { paddingHorizontal: gutter }]}>
         {TABS.map((item) => (
           <Pressable
             key={item}
             onPress={() => setTab(item)}
-            style={[styles.tab, { backgroundColor: tab === item ? theme.accent : '#EFEFEF' }]}
+            style={[styles.tab, { backgroundColor: tab === item ? theme.accent : theme.surfaceAlt }]}
             accessibilityRole="tab"
             accessibilityState={{ selected: tab === item }}>
-            <Text style={[styles.tabText, { color: tab === item ? '#FFFFFF' : '#000000' }]}>{item}</Text>
+            <Text style={[styles.tabText, { color: tab === item ? theme.onAccent : theme.text }]}>{item}</Text>
           </Pressable>
         ))}
       </ScrollView>
 
-      <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 40, width: contentMax, alignSelf: "center" }}>
         {tab === 'For You' ? (
           <>
             <Text style={[styles.section, { color: theme.text }]}>Made for you</Text>
@@ -117,7 +117,7 @@ const styles = StyleSheet.create({
   icon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, textAlign: 'center', fontSize: 16, fontWeight: '700' },
   search: { flexDirection: 'row', alignItems: 'center', gap: 8, margin: 12, paddingHorizontal: 12, minHeight: 42, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
-  searchText: { color: '#737373', fontSize: 14 },
+  searchText: { fontSize: 14 },
   tabs: { gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
   tab: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
   tabText: { fontSize: 13, fontWeight: '600' },
