@@ -9,20 +9,69 @@ import { STORY } from '@/lib/storyTheme';
 
 type Soundtrack = { id: string; title: string; artist: string };
 
-export function StorySoundtrack({ trackId, playing, volume = 1 }: { trackId: string; playing: boolean; volume?: number }) {
+export function StorySoundtrack({
+  trackId,
+  playing,
+  volume = 1,
+  startTime = 0,
+  duration = 0,
+  timelineStart = 0,
+  videoTimeMs,
+}: {
+  trackId: string;
+  playing: boolean;
+  volume?: number;
+  /** Source offset within the Audius track, in seconds. */
+  startTime?: number;
+  /** Selected clip length, in seconds. */
+  duration?: number;
+  /** Position of the clip on the story timeline, in seconds. */
+  timelineStart?: number;
+  /** Native video clock. Omit for photo stories, where the clip loops. */
+  videoTimeMs?: number;
+}) {
   const focused = useIsFocused();
   const player = useAudioPlayer(isApiConfigured ? getAudiusStreamUrl(trackId) : null);
+  const status = useAudioPlayerStatus(player);
+  const hasVideoClock = typeof videoTimeMs === 'number';
+
   useEffect(() => {
     try {
-      player.loop = true;
-      // The editor's Music slider sets this 0 to 1; 1 is the track's own level.
+      player.loop = false;
       player.volume = Math.max(0, Math.min(1, volume));
-      if (playing && focused && isApiConfigured) player.play();
-      else player.pause();
+      if (!playing || !focused || !isApiConfigured) {
+        player.pause();
+        return;
+      }
+
+      if (hasVideoClock) {
+        const elapsedMs = videoTimeMs - Math.max(0, timelineStart) * 1000;
+        const clipMs = Math.max(0, duration) * 1000;
+        if (elapsedMs < 0 || (clipMs > 0 && elapsedMs >= clipMs)) {
+          player.pause();
+          return;
+        }
+        const expectedSourceTime = Math.max(0, startTime) + elapsedMs / 1000;
+        if (!status.playing || Math.abs(status.currentTime - expectedSourceTime) > 0.75) {
+          player.seekTo(expectedSourceTime);
+        }
+        if (!status.playing) player.play();
+        return;
+      }
+
+      // Photo stories have no video clock: loop only the selected source clip.
+      const clipEnd = Math.max(0, startTime) + Math.max(0, duration);
+      if (!status.playing || status.currentTime < startTime - 0.75) {
+        player.seekTo(Math.max(0, startTime));
+        player.play();
+      } else if (duration > 0 && status.currentTime >= clipEnd) {
+        player.seekTo(Math.max(0, startTime));
+      }
     } catch {
       // The audio player can be released while the story editor closes.
     }
-  }, [player, playing, focused, volume]);
+  }, [player, playing, focused, volume, startTime, duration, timelineStart, videoTimeMs, hasVideoClock, status.playing, status.currentTime]);
+
   return null;
 }
 
