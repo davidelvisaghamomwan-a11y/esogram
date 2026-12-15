@@ -55,7 +55,7 @@ export default function SwitchAccountScreen() {
       return;
     }
     show(`Sign in again to continue as @${username}`);
-    goReplace(`/login?email=${encodeURIComponent(account.email)}&username=${encodeURIComponent(account.username)}`);
+    goReplace(`/login?email=${encodeURIComponent(account.email)}&username=${encodeURIComponent(account.username)}&switchAccount=1`);
   };
 
   const remove = async (id: string, username: string) => {
