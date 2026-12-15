@@ -9,6 +9,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useFeedStore } from '@/store/feedStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
@@ -24,7 +26,7 @@ import {
   type ExploreTile,
 } from '@/lib/exploreData';
 
-const STORAGE_KEY = 'instaclone.explore.v1';
+const storageKey = () => `esogram.explore.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 /** Tiles per page. The wall grows 12 at a time while the end is near. */
 const PAGE_SIZE = 12;
 
@@ -98,7 +100,9 @@ function persist(state: ExploreState) {
     hideSensitive: state.hideSensitive,
     snoozeSuggested: state.snoozeSuggested,
   };
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {
+  AsyncStorage.setItem(storageKey(), JSON.stringify(data)).catch(() => {});
+  void saveSetting('explorePreferences', data).catch(() => {});
+  /*
     // Persistence is best effort: the screen keeps the in-memory state.
   });
 }
@@ -190,32 +194,37 @@ export const useExploreStore = create<ExploreState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status !== 'idle') return;
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const data = JSON.parse(raw) as Partial<Persisted>;
-        set((state) => ({
-          hiddenIds: Array.isArray(data.hiddenIds) ? data.hiddenIds : state.hiddenIds,
-          searchHistory: Array.isArray(data.searchHistory)
-            ? data.searchHistory.slice(0, 20)
-            : state.searchHistory,
-          followedTags: Array.isArray(data.followedTags) ? data.followedTags : state.followedTags,
-          followedCategories: Array.isArray(data.followedCategories)
-            ? data.followedCategories
-            : state.followedCategories,
-          savedLocationIds: Array.isArray(data.savedLocationIds)
-            ? data.savedLocationIds
-            : state.savedLocationIds,
-          likedCategories: Array.isArray(data.likedCategories)
-            ? data.likedCategories
-            : state.likedCategories,
-          hideSensitive: typeof data.hideSensitive === 'boolean' ? data.hideSensitive : true,
-          snoozeSuggested:
-            typeof data.snoozeSuggested === 'boolean' ? data.snoozeSuggested : false,
-        }));
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    let local: Partial<Persisted> = {};
+    if (uid) {
+      try {
+        const raw = await AsyncStorage.getItem(storageKey());
+        if (raw) local = JSON.parse(raw) as Partial<Persisted>;
+      } catch {
+        // A corrupt device cache starts with server defaults.
       }
-    } catch {
-      // A corrupt blob must not block Explore.
+      const remote = await loadRemoteSettings();
+      if (auth?.currentUser?.uid !== uid) return;
+      const remotePrefs = remote?.explorePreferences as Partial<Persisted> | undefined;
+      const hasRemote = Boolean(remotePrefs && typeof remotePrefs === 'object');
+      const data = hasRemote ? remotePrefs! : local;
+      set({
+        hiddenIds: Array.isArray(data.hiddenIds) ? data.hiddenIds : [],
+        searchHistory: Array.isArray(data.searchHistory) ? data.searchHistory.slice(0, 20) : [],
+        followedTags: Array.isArray(data.followedTags) ? data.followedTags : [],
+        followedCategories: Array.isArray(data.followedCategories) ? data.followedCategories : [],
+        savedLocationIds: Array.isArray(data.savedLocationIds) ? data.savedLocationIds : [],
+        likedCategories: Array.isArray(data.likedCategories) ? data.likedCategories : [],
+        hideSensitive: typeof data.hideSensitive === 'boolean' ? data.hideSensitive : true,
+        snoozeSuggested: typeof data.snoozeSuggested === 'boolean' ? data.snoozeSuggested : false,
+      });
+      if (!hasRemote) void saveSetting('explorePreferences', data).catch(() => {});
+    } else {
+      set({
+        hiddenIds: [], searchHistory: [], followedTags: [], followedCategories: [],
+        savedLocationIds: [], likedCategories: [], hideSensitive: true, snoozeSuggested: false,
+      });
     }
     await get().load();
   },
