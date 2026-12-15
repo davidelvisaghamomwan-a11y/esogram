@@ -1,0 +1,881 @@
+/**
+ * Edits editor state (Zustand) for the November 2026 Create flow.
+ *
+ * The whole project lives here so the preview, the layered timeline and the
+ * tool panels read the same numbers. Times are kept in two units:
+ *   - source seconds: `clip.start` / `clip.end` inside the video file;
+ *   - timeline (output) seconds: `playhead`, texts, stickers, captions, scaled
+ *     by `speed`.
+ */
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { create } from 'zustand';
+import { AUDIO_TRACKS, TRENDING_TRACK_IDS } from '../data/audioTracks';
+import {
+  CAPTION_TRANSLATIONS,
+  CAPTION_TRANSCRIPT,
+  RESTYLE_PRESETS,
+  type RestylePresetDef,
+} from '../data/editorPresets';
+import type {
+  AudioTrack,
+  CaptionStyle,
+  CaptionWord,
+  CreateType,
+  EditorClip,
+  EditorDraft,
+  EditorResultData,
+  EffectName,
+  ExportFrameRate,
+  ExportResolution,
+  ExportSettings,
+  FilterName,
+  LogProfile,
+  LutState,
+  MediaAsset,
+  OverlayAnimation,
+  OverlayMedia,
+  RestylePreset,
+  StickerKind,
+  StickerOverlay,
+  TextOverlay,
+} from '../types/create';
+import { clamp } from '../utils/format';
+
+/** A clip can never be trimmed shorter than this. */
+export const MIN_CLIP_SECONDS = 0.5;
+/** A split needs at least this much video on both sides of the playhead. */
+export const SPLIT_MARGIN_SECONDS = 0.2;
+/** A photo acts as a 3 second clip on the timeline. */
+export const PHOTO_CLIP_SECONDS = 3;
+/** First Draft needs at least this many clips. */
+export const FIRST_DRAFT_MIN_CLIPS = 3;
+/** Beat Sync cuts at 120 BPM. */
+export const BEAT_BPM = 120;
+
+let sequence = 0;
+function nextId(prefix: string): string {
+  sequence += 1;
+  return `${prefix}-${Date.now()}-${sequence}`;
+}
+
+export function clipOutputDuration(clip: EditorClip, speed: number): number {
+  return (clip.end - clip.start) / speed;
+}
+
+/** Where a clip starts on the output timeline, in seconds. */
+export function timelineStartOf(clips: EditorClip[], index: number, speed: number): number {
+  let total = 0;
+  for (let i = 0; i < index && i < clips.length; i += 1) total += clipOutputDuration(clips[i], speed);
+  return total;
+}
+
+/** Length of the whole edit on the timeline, in seconds. */
+export function timelineDuration(clips: EditorClip[], speed: number): number {
+  let total = 0;
+  for (const clip of clips) total += clipOutputDuration(clip, speed);
+  return total;
+}
+
+/** The clip that sits under a timeline time. */
+export function clipIndexAtTime(clips: EditorClip[], time: number, speed: number): number {
+  if (clips.length === 0) return 0;
+  let start = 0;
+  for (let i = 0; i < clips.length; i += 1) {
+    const end = start + clipOutputDuration(clips[i], speed);
+    if (time < end || i === clips.length - 1) return i;
+    start = end;
+  }
+  return clips.length - 1;
+}
+
+/** Maps a timeline time to (clip index, source seconds in that clip). */
+export function sourceAtTimeline(
+  clips: EditorClip[],
+  time: number,
+  speed: number
+): { index: number; source: number } {
+  const index = clipIndexAtTime(clips, time, speed);
+  const clip = clips[index];
+  if (!clip) return { index: 0, source: 0 };
+  const start = timelineStartOf(clips, index, speed);
+  return { index, source: clip.start + Math.max(0, time - start) * speed };
+}
+
+export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background'>;
+
+export type EditorState = {
+  projectName: string;
+  selectedAssets: MediaAsset[];
+  createType: CreateType;
+  clips: EditorClip[];
+  currentClip: number;
+  texts: TextOverlay[];
+  stickers: StickerOverlay[];
+  overlay: OverlayMedia | null;
+  audio: AudioTrack | null;
+  voiceoverUri: string | null;
+  soundEffect: string | null;
+  beatSync: boolean;
+  /** 0 to 100. */
+  cameraVolume: number;
+  /** 0 to 100. */
+  musicVolume: number;
+  savedTrackIds: string[];
+  filter: FilterName;
+  filterIntensity: number;
+  restylePreset: RestylePreset | null;
+  effect: EffectName;
+  lut: LutState | null;
+  /** True when a camera clip was recorded with the LOG mode on. */
+  logSource: boolean;
+  /** Log conversion chosen for the footage (LUT panel). */
+  logProfile: LogProfile | null;
+  captions: CaptionWord[];
+  captionsEnabled: boolean;
+  captionsStyle: CaptionStyle;
+  captionsLanguage: string;
+  captionsSecondLanguage: string | null;
+  captionsGenerating: boolean;
+  captionsProgress: number;
+  firstDraft: { status: 'idle' | 'working' | 'ready'; progress: number };
+  exportSettings: ExportSettings;
+  drafts: EditorDraft[];
+  /** Start of the active clip in source seconds. */
+  trimStart: number;
+  /** End of the active clip in source seconds. */
+  trimEnd: number;
+  speed: number;
+  /** Output timeline position in seconds. */
+  playhead: number;
+  isPlaying: boolean;
+
+  initEditor: (assets: MediaAsset[], type: CreateType, options?: { speed?: number }) => void;
+  setProjectName: (name: string) => void;
+  setSpeed: (speed: number) => void;
+  setPlayhead: (time: number) => void;
+  setPlaying: (playing: boolean) => void;
+  setCurrentClip: (index: number) => void;
+  trimActiveClip: (start: number, end: number) => void;
+  splitAtPlayhead: () => boolean;
+  duplicateClip: (index: number) => boolean;
+  discardClip: (index: number) => boolean;
+  replaceClip: (index: number, uri: string, type: MediaAsset['type'], sourceDuration: number) => void;
+  addText: (input: TextInput) => string;
+  updateText: (id: string, patch: Partial<TextInput>) => void;
+  moveText: (id: string, x: number, y: number) => void;
+  setTextAnimation: (id: string, animation: OverlayAnimation) => void;
+  removeText: (id: string) => void;
+  addSticker: (kind: StickerKind, label: string, emoji: string) => string;
+  moveSticker: (id: string, x: number, y: number) => void;
+  setStickerAnimation: (id: string, animation: OverlayAnimation) => void;
+  removeSticker: (id: string) => void;
+  setOverlay: (overlay: OverlayMedia | null) => void;
+  updateOverlay: (patch: Partial<OverlayMedia>) => void;
+  removeOverlay: () => void;
+  setAudio: (track: AudioTrack | null) => void;
+  setCameraVolume: (value: number) => void;
+  setMusicVolume: (value: number) => void;
+  toggleSavedTrack: (id: string) => void;
+  setVoiceoverUri: (uri: string | null) => void;
+  setSoundEffect: (name: string | null) => void;
+  applyBeatSync: () => void;
+  setFilter: (filter: FilterName) => void;
+  setFilterIntensity: (value: number) => void;
+  setEffect: (effect: EffectName) => void;
+  applyRestyle: (preset: RestylePreset) => void;
+  setLut: (lut: LutState) => void;
+  setLutIntensity: (value: number) => void;
+  setLutLogProfile: (profile: LogProfile | null) => void;
+  setLogProfile: (profile: LogProfile | null) => void;
+  removeLut: () => void;
+  setCaptionsEnabled: (enabled: boolean) => void;
+  setCaptionsStyle: (style: CaptionStyle) => void;
+  setCaptionsLanguage: (language: string) => void;
+  setCaptionsSecondLanguage: (language: string | null) => void;
+  generateCaptions: () => void;
+  clearCaptions: () => void;
+  startFirstDraft: () => boolean;
+  setExportResolution: (resolution: ExportResolution) => void;
+  setExportFrameRate: (frameRate: ExportFrameRate) => void;
+  setExportWatermark: (watermark: boolean) => void;
+  saveDraft: () => string;
+  loadDraft: (id: string) => boolean;
+  deleteDraft: (id: string) => void;
+  reset: () => void;
+};
+
+const INITIAL = {
+  projectName: 'Untitled',
+  selectedAssets: [] as MediaAsset[],
+  createType: 'reel' as CreateType,
+  clips: [] as EditorClip[],
+  currentClip: 0,
+  texts: [] as TextOverlay[],
+  stickers: [] as StickerOverlay[],
+  overlay: null as OverlayMedia | null,
+  audio: null as AudioTrack | null,
+  voiceoverUri: null as string | null,
+  soundEffect: null as string | null,
+  beatSync: false,
+  cameraVolume: 100,
+  musicVolume: 80,
+  savedTrackIds: [] as string[],
+  filter: 'Normal' as FilterName,
+  filterIntensity: 100,
+  restylePreset: null as RestylePreset | null,
+  effect: 'Normal' as EffectName,
+  lut: null as LutState | null,
+  logSource: false,
+  logProfile: null as LogProfile | null,
+  captions: [] as CaptionWord[],
+  captionsEnabled: false,
+  captionsStyle: 'Classic' as CaptionStyle,
+  captionsLanguage: 'English',
+  captionsSecondLanguage: null as string | null,
+  captionsGenerating: false,
+  captionsProgress: 0,
+  firstDraft: { status: 'idle' as const, progress: 0 },
+  exportSettings: {
+    resolution: '1080p',
+    frameRate: 30,
+    quality: 'High',
+    watermark: false,
+  } as ExportSettings,
+  trimStart: 0,
+  trimEnd: 0,
+  speed: 1,
+  playhead: 0,
+  isPlaying: false,
+};
+
+function makeClip(asset: MediaAsset): EditorClip {
+  const length = asset.type === 'video' ? Math.max(asset.duration, MIN_CLIP_SECONDS) : PHOTO_CLIP_SECONDS;
+  // "Trim on Import": only the picked range enters the timeline.
+  const start = asset.trim ? clamp(asset.trim.start, 0, Math.max(0, length - MIN_CLIP_SECONDS)) : 0;
+  const end = asset.trim ? clamp(asset.trim.end, start + MIN_CLIP_SECONDS, length) : length;
+  return {
+    id: nextId('clip'),
+    uri: asset.uri,
+    type: asset.type,
+    sourceDuration: length,
+    start,
+    end,
+  };
+}
+
+/** Builds timed words for the background caption job. */
+function buildCaptionWords(total: number, language: string, second: string | null): CaptionWord[] {
+  const lines = CAPTION_TRANSLATIONS[language] ?? CAPTION_TRANSCRIPT;
+  const lines2 = second ? CAPTION_TRANSLATIONS[second] ?? [] : [];
+  const safeTotal = Math.max(total, 1);
+  const perLine = safeTotal / lines.length;
+  const words: CaptionWord[] = [];
+  lines.forEach((line, lineIndex) => {
+    const parts = line.split(' ').filter(Boolean);
+    const secondParts = (lines2[lineIndex] ?? '').split(' ').filter(Boolean);
+    const lineStart = lineIndex * perLine;
+    const perWord = perLine / Math.max(parts.length, 1);
+    parts.forEach((part, partIndex) => {
+      words.push({
+        id: nextId('cap'),
+        text: part,
+        text2: secondParts.length > 0 ? secondParts.join(' ') : '',
+        start: lineStart + partIndex * perWord,
+        end: lineStart + (partIndex + 1) * perWord,
+      });
+    });
+  });
+  return words;
+}
+
+let captionTimer: ReturnType<typeof setInterval> | null = null;
+let firstDraftTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopCaptionTimer(): void {
+  if (captionTimer) clearInterval(captionTimer);
+  captionTimer = null;
+}
+
+function stopFirstDraftTimer(): void {
+  if (firstDraftTimer) clearInterval(firstDraftTimer);
+  firstDraftTimer = null;
+}
+
+function draftFromState(state: EditorState): EditorDraft {
+  return {
+    id: nextId('draft'),
+    name: state.projectName,
+    savedAt: new Date().toISOString(),
+    clips: state.clips,
+    texts: state.texts,
+    stickers: state.stickers,
+    audio: state.audio,
+    voiceoverUri: state.voiceoverUri,
+    soundEffect: state.soundEffect,
+    beatSync: state.beatSync,
+    filter: state.filter,
+    filterIntensity: state.filterIntensity,
+    effect: state.effect,
+    lut: state.lut,
+    logSource: state.logSource,
+    logProfile: state.logProfile,
+    speed: state.speed,
+    cameraVolume: state.cameraVolume,
+    musicVolume: state.musicVolume,
+    overlay: state.overlay,
+    captions: state.captions,
+    captionsEnabled: state.captionsEnabled,
+    captionsStyle: state.captionsStyle,
+    captionsLanguage: state.captionsLanguage,
+    captionsSecondLanguage: state.captionsSecondLanguage,
+    exportSettings: state.exportSettings,
+  };
+}
+
+function findRestyle(id: RestylePreset): RestylePresetDef | undefined {
+  return RESTYLE_PRESETS.find((preset) => preset.id === id);
+}
+
+export const useEditorStore = create<EditorState>()((set, get) => ({
+  ...INITIAL,
+  drafts: [],
+
+  initEditor: (assets, type, options) => {
+    stopCaptionTimer();
+    stopFirstDraftTimer();
+    const clips = assets.map(makeClip);
+    const first = clips[0];
+    const logSource = assets.some((asset) => asset.isLog);
+    set({
+      ...INITIAL,
+      drafts: get().drafts,
+      selectedAssets: assets,
+      createType: type,
+      clips,
+      currentClip: 0,
+      trimStart: first ? first.start : 0,
+      trimEnd: first ? first.end : 0,
+      // The camera can open the editor with a speed already chosen (0.5x, 1x, 2x).
+      speed: clamp(options?.speed ?? 1, 0.25, 4),
+      logSource,
+      logProfile: logSource ? 'S-Log' : null,
+    });
+  },
+
+  setProjectName: (name) => set({ projectName: name.trim() || 'Untitled' }),
+
+  setSpeed: (speed) => {
+    const safe = clamp(speed, 0.25, 4);
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip) {
+      set({ speed: safe });
+      return;
+    }
+    // Keep the same source frame under the playhead after the time scale changes.
+    const oldStart = timelineStartOf(state.clips, state.currentClip, state.speed);
+    const localOutput = clamp(state.playhead - oldStart, 0, clipOutputDuration(clip, state.speed));
+    const sourceOffset = localOutput * state.speed;
+    const newStart = timelineStartOf(state.clips, state.currentClip, safe);
+    const total = timelineDuration(state.clips, safe);
+    set({ speed: safe, playhead: clamp(newStart + sourceOffset / safe, 0, total) });
+  },
+
+  setPlayhead: (time) => {
+    const state = get();
+    set({ playhead: clamp(time, 0, timelineDuration(state.clips, state.speed)) });
+  },
+
+  setPlaying: (isPlaying) => set({ isPlaying }),
+
+  setCurrentClip: (index) => {
+    const state = get();
+    if (state.clips.length === 0) return;
+    const next = clamp(index, 0, state.clips.length - 1);
+    const clip = state.clips[next];
+    set({ currentClip: next, trimStart: clip.start, trimEnd: clip.end, isPlaying: false });
+  },
+
+  trimActiveClip: (start, end) => {
+    const state = get();
+    const current = state.clips[state.currentClip];
+    if (!current) return;
+    const newStart = clamp(start, 0, Math.max(0, current.end - MIN_CLIP_SECONDS));
+    const newEnd = clamp(end, newStart + MIN_CLIP_SECONDS, current.sourceDuration);
+    const clips = state.clips.map((clip, index) =>
+      index === state.currentClip ? { ...clip, start: newStart, end: newEnd } : clip
+    );
+    set({
+      clips,
+      trimStart: newStart,
+      trimEnd: newEnd,
+      playhead: clamp(state.playhead, 0, timelineDuration(clips, state.speed)),
+    });
+  },
+
+  splitAtPlayhead: () => {
+    const state = get();
+    const clip = state.clips[state.currentClip];
+    if (!clip) return false;
+    const startT = timelineStartOf(state.clips, state.currentClip, state.speed);
+    const localOutput = state.playhead - startT;
+    const clipOutput = clipOutputDuration(clip, state.speed);
+    if (localOutput <= SPLIT_MARGIN_SECONDS || localOutput >= clipOutput - SPLIT_MARGIN_SECONDS) {
+      return false;
+    }
+    const splitSource = clip.start + localOutput * state.speed;
+    if (
+      splitSource - clip.start < SPLIT_MARGIN_SECONDS ||
+      clip.end - splitSource < SPLIT_MARGIN_SECONDS
+    ) {
+      return false;
+    }
+    const left: EditorClip = { ...clip, id: nextId('clip'), end: splitSource };
+    const right: EditorClip = { ...clip, id: nextId('clip'), start: splitSource };
+    const clips = [
+      ...state.clips.slice(0, state.currentClip),
+      left,
+      right,
+      ...state.clips.slice(state.currentClip + 1),
+    ];
+    // The right half starts exactly at the playhead, so the playhead stays put.
+    set({
+      clips,
+      currentClip: state.currentClip + 1,
+      trimStart: right.start,
+      trimEnd: right.end,
+      isPlaying: false,
+    });
+    return true;
+  },
+
+  duplicateClip: (index) => {
+    const state = get();
+    const source = state.clips[index];
+    if (!source) return false;
+    const copy: EditorClip = { ...source, id: nextId('clip') };
+    const clips = [...state.clips.slice(0, index + 1), copy, ...state.clips.slice(index + 1)];
+    const active = index + 1;
+    set({
+      clips,
+      currentClip: active,
+      trimStart: copy.start,
+      trimEnd: copy.end,
+      playhead: timelineStartOf(clips, active, state.speed),
+      isPlaying: false,
+    });
+    return true;
+  },
+
+  discardClip: (index) => {
+    const state = get();
+    if (state.clips.length <= 1 || !state.clips[index]) return false;
+    const clips = state.clips.filter((_, itemIndex) => itemIndex !== index);
+    const active = Math.min(index, clips.length - 1);
+    const clip = clips[active];
+    set({
+      clips,
+      currentClip: active,
+      trimStart: clip.start,
+      trimEnd: clip.end,
+      playhead: timelineStartOf(clips, active, state.speed),
+      isPlaying: false,
+    });
+    return true;
+  },
+
+  replaceClip: (index, uri, type, sourceDuration) => {
+    const state = get();
+    const current = state.clips[index];
+    if (!current) return;
+    const length = type === 'video' ? Math.max(sourceDuration, MIN_CLIP_SECONDS) : PHOTO_CLIP_SECONDS;
+    const clips = state.clips.map((clip, itemIndex) =>
+      itemIndex === index
+        ? { ...clip, uri, type, sourceDuration: length, start: 0, end: length }
+        : clip
+    );
+    const next: Partial<EditorState> = { clips, isPlaying: false };
+    if (index === state.currentClip) {
+      next.trimStart = 0;
+      next.trimEnd = length;
+      next.playhead = timelineStartOf(clips, index, state.speed);
+    } else {
+      next.playhead = clamp(state.playhead, 0, timelineDuration(clips, state.speed));
+    }
+    set(next);
+  },
+
+  addText: (input) => {
+    const state = get();
+    const id = nextId('text');
+    const total = timelineDuration(state.clips, state.speed);
+    const start = Math.min(state.playhead, Math.max(0, total - 0.5));
+    const end = clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
+    set({
+      texts: [
+        ...state.texts,
+        { id, ...input, x: 0.5, y: 0.5, start, end, animation: 'None' },
+      ],
+    });
+    return id;
+  },
+
+  updateText: (id, patch) =>
+    set((state) => ({
+      texts: state.texts.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    })),
+
+  moveText: (id, x, y) =>
+    set((state) => ({
+      texts: state.texts.map((item) =>
+        item.id === id ? { ...item, x: clamp(x, 0, 1), y: clamp(y, 0, 1) } : item
+      ),
+    })),
+
+  setTextAnimation: (id, animation) =>
+    set((state) => ({
+      texts: state.texts.map((item) => (item.id === id ? { ...item, animation } : item)),
+    })),
+
+  removeText: (id) => set((state) => ({ texts: state.texts.filter((item) => item.id !== id) })),
+
+  addSticker: (kind, label, emoji) => {
+    const state = get();
+    const id = nextId('sticker');
+    const total = timelineDuration(state.clips, state.speed);
+    const start = Math.min(state.playhead, Math.max(0, total - 0.5));
+    const end = clamp(start + 3, start + 0.5, Math.max(total, start + 0.5));
+    const step = state.stickers.length % 4;
+    set({
+      stickers: [
+        ...state.stickers,
+        { id, kind, label, emoji, x: 0.5, y: clamp(0.35 + step * 0.1, 0, 1), start, end, animation: 'None' },
+      ],
+    });
+    return id;
+  },
+
+  moveSticker: (id, x, y) =>
+    set((state) => ({
+      stickers: state.stickers.map((item) =>
+        item.id === id ? { ...item, x: clamp(x, 0, 1), y: clamp(y, 0, 1) } : item
+      ),
+    })),
+
+  setStickerAnimation: (id, animation) =>
+    set((state) => ({
+      stickers: state.stickers.map((item) => (item.id === id ? { ...item, animation } : item)),
+    })),
+
+  removeSticker: (id) =>
+    set((state) => ({ stickers: state.stickers.filter((item) => item.id !== id) })),
+
+  setOverlay: (overlay) => set({ overlay }),
+  updateOverlay: (patch) =>
+    set((state) => (state.overlay ? { overlay: { ...state.overlay, ...patch } } : {})),
+  removeOverlay: () => set({ overlay: null }),
+
+  setAudio: (track) => set({ audio: track }),
+
+  setCameraVolume: (value) => set({ cameraVolume: clamp(value, 0, 100) }),
+  setMusicVolume: (value) => set({ musicVolume: clamp(value, 0, 100) }),
+  toggleSavedTrack: (id) =>
+    set((state) => ({
+      savedTrackIds: state.savedTrackIds.includes(id)
+        ? state.savedTrackIds.filter((item) => item !== id)
+        : [...state.savedTrackIds, id],
+    })),
+
+  setVoiceoverUri: (voiceoverUri) => set({ voiceoverUri }),
+  setSoundEffect: (soundEffect) => set({ soundEffect }),
+
+  /** Cuts every main clip into beat-length pieces (120 BPM, one cut every 2 beats). */
+  applyBeatSync: () => {
+    const state = get();
+    if (state.clips.length === 0) return;
+    const beatInterval = (60 / BEAT_BPM) * 2; // 1 second of output
+    const nextClips: EditorClip[] = [];
+    for (const clip of state.clips) {
+      const span = clip.end - clip.start;
+      // Long clips are divided into at most 60 cuts so the timeline stays usable.
+      const step = Math.max(beatInterval * state.speed, span / 60);
+      let cursor = clip.start;
+      while (cursor < clip.end - 0.02) {
+        const end = Math.min(clip.end, cursor + step);
+        if (end - cursor >= MIN_CLIP_SECONDS || nextClips.length === 0) {
+          nextClips.push({ ...clip, id: nextId('clip'), start: cursor, end });
+        } else if (nextClips.length > 0) {
+          // Fold a tiny tail into the previous piece.
+          const last = nextClips[nextClips.length - 1];
+          nextClips[nextClips.length - 1] = { ...last, end: last.end + (end - cursor) };
+        }
+        cursor = end;
+      }
+    }
+    const active = Math.min(state.currentClip, nextClips.length - 1);
+    const clip = nextClips[active];
+    set({
+      clips: nextClips,
+      currentClip: active,
+      trimStart: clip.start,
+      trimEnd: clip.end,
+      playhead: 0,
+      beatSync: true,
+      isPlaying: false,
+    });
+  },
+
+  setFilter: (filter) => set({ filter }),
+  setFilterIntensity: (value) => set({ filterIntensity: clamp(value, 0, 100) }),
+  setEffect: (effect) => set({ effect }),
+
+  applyRestyle: (preset) => {
+    const def = findRestyle(preset);
+    if (!def) return;
+    set((state) => ({
+      filter: def.filter,
+      filterIntensity: def.filterIntensity,
+      effect: def.effect,
+      restylePreset: def.id,
+      texts: state.texts.map((item) => ({
+        ...item,
+        font: def.textFont,
+        color: def.textColor,
+        background: def.textBackground,
+      })),
+      stickers: state.stickers.map((item) => ({ ...item, animation: def.stickerAnimation })),
+    }));
+  },
+
+  setLut: (lut) => set({ lut: { ...lut, intensity: clamp(lut.intensity, 0, 100) } }),
+  setLutIntensity: (value) =>
+    set((state) => (state.lut ? { lut: { ...state.lut, intensity: clamp(value, 0, 100) } } : {})),
+  setLutLogProfile: (logProfile) =>
+    set((state) => (state.lut ? { lut: { ...state.lut, logProfile } } : {})),
+  setLogProfile: (logProfile) => set({ logProfile }),
+  removeLut: () => set({ lut: null }),
+
+  setCaptionsEnabled: (captionsEnabled) => set({ captionsEnabled }),
+  setCaptionsStyle: (captionsStyle) => set({ captionsStyle }),
+  setCaptionsLanguage: (captionsLanguage) => set({ captionsLanguage }),
+  setCaptionsSecondLanguage: (captionsSecondLanguage) => set({ captionsSecondLanguage }),
+
+  /**
+   * Background caption job. It keeps running while the user edits, and the
+   * progress pill reads `captionsProgress`.
+   */
+  generateCaptions: () => {
+    const state = get();
+    if (state.captionsGenerating || state.clips.length === 0) return;
+    stopCaptionTimer();
+    set({ captionsGenerating: true, captionsProgress: 0, captionsEnabled: true });
+    let progress = 0;
+    captionTimer = setInterval(() => {
+      progress = Math.min(100, progress + 6 + Math.floor(Math.random() * 7));
+      set({ captionsProgress: progress });
+      if (progress >= 100) {
+        stopCaptionTimer();
+        const current = get();
+        const total = timelineDuration(current.clips, current.speed);
+        set({
+          captions: buildCaptionWords(
+            total,
+            current.captionsLanguage,
+            current.captionsSecondLanguage
+          ),
+          captionsGenerating: false,
+          captionsProgress: 100,
+        });
+      }
+    }, 300);
+  },
+
+  clearCaptions: () => {
+    stopCaptionTimer();
+    set({ captions: [], captionsEnabled: false, captionsGenerating: false, captionsProgress: 0 });
+  },
+
+  /**
+   * First Draft: needs 3 or more clips. It trims every clip to a short cut,
+   * adds music, applies the Cinematic look and starts captions.
+   */
+  startFirstDraft: () => {
+    const state = get();
+    if (state.firstDraft.status === 'working') return false;
+    if (state.clips.length < FIRST_DRAFT_MIN_CLIPS) return false;
+    stopFirstDraftTimer();
+    set({ firstDraft: { status: 'working', progress: 0 }, isPlaying: false });
+    let progress = 0;
+    firstDraftTimer = setInterval(() => {
+      progress = Math.min(100, progress + 12 + Math.floor(Math.random() * 9));
+      set({ firstDraft: { status: 'working', progress } });
+      if (progress >= 100) {
+        stopFirstDraftTimer();
+        const current = get();
+        const def = RESTYLE_PRESETS[0];
+        const clips = current.clips.map((clip) => {
+          const length = Math.min(
+            clip.sourceDuration,
+            clip.type === 'video' ? 2.5 : PHOTO_CLIP_SECONDS
+          );
+          return { ...clip, start: 0, end: Math.max(length, MIN_CLIP_SECONDS) };
+        });
+        const active = Math.min(current.currentClip, clips.length - 1);
+        const music = AUDIO_TRACKS.find((track) => TRENDING_TRACK_IDS.includes(track.id)) ?? AUDIO_TRACKS[0];
+        set({
+          clips,
+          currentClip: active,
+          trimStart: clips[active].start,
+          trimEnd: clips[active].end,
+          playhead: 0,
+          audio: music,
+          filter: def.filter,
+          filterIntensity: def.filterIntensity,
+          effect: def.effect,
+          restylePreset: def.id,
+          texts: current.texts.map((item) => ({
+            ...item,
+            font: def.textFont,
+            color: def.textColor,
+            background: def.textBackground,
+          })),
+          firstDraft: { status: 'ready', progress: 100 },
+        });
+        get().generateCaptions();
+      }
+    }, 250);
+    return true;
+  },
+
+  setExportResolution: (resolution) =>
+    set((state) => ({ exportSettings: { ...state.exportSettings, resolution } })),
+  setExportFrameRate: (frameRate) =>
+    set((state) => ({ exportSettings: { ...state.exportSettings, frameRate } })),
+  setExportWatermark: (watermark) =>
+    set((state) => ({ exportSettings: { ...state.exportSettings, watermark } })),
+
+  saveDraft: () => {
+    const state = get();
+    const draft = draftFromState(state);
+    set((current) => ({ drafts: [draft, ...current.drafts] }));
+    return draft.id;
+  },
+
+  loadDraft: (id) => {
+    const draft = get().drafts.find((item) => item.id === id);
+    if (!draft) return false;
+    stopCaptionTimer();
+    stopFirstDraftTimer();
+    const first = draft.clips[0];
+    set({
+      projectName: draft.name,
+      clips: draft.clips,
+      currentClip: 0,
+      trimStart: first ? first.start : 0,
+      trimEnd: first ? first.end : 0,
+      texts: draft.texts,
+      stickers: draft.stickers,
+      audio: draft.audio,
+      voiceoverUri: draft.voiceoverUri,
+      soundEffect: draft.soundEffect,
+      beatSync: draft.beatSync,
+      filter: draft.filter,
+      filterIntensity: draft.filterIntensity,
+      effect: draft.effect,
+      lut: draft.lut,
+      logSource: draft.logSource ?? false,
+      logProfile: draft.logProfile ?? null,
+      speed: draft.speed,
+      cameraVolume: draft.cameraVolume,
+      musicVolume: draft.musicVolume,
+      overlay: draft.overlay,
+      captions: draft.captions,
+      captionsEnabled: draft.captionsEnabled,
+      captionsStyle: draft.captionsStyle,
+      captionsLanguage: draft.captionsLanguage,
+      captionsSecondLanguage: draft.captionsSecondLanguage,
+      exportSettings: draft.exportSettings,
+      playhead: 0,
+      isPlaying: false,
+      captionsGenerating: false,
+      captionsProgress: 0,
+      firstDraft: { status: 'idle', progress: 0 },
+      restylePreset: null,
+    });
+    return true;
+  },
+
+  deleteDraft: (id) =>
+    set((state) => ({ drafts: state.drafts.filter((draft) => draft.id !== id) })),
+
+  reset: () => {
+    stopCaptionTimer();
+    stopFirstDraftTimer();
+    set({ ...INITIAL, drafts: get().drafts });
+  },
+}));
+
+/** The export payload for the Share step. Returns null when there is no clip. */
+export function buildEditorResult(state: EditorState): EditorResultData | null {
+  const first = state.clips[0];
+  const last = state.clips[state.clips.length - 1];
+  if (!first || !last) return null;
+  return {
+    videoUri: first.uri,
+    trimStart: first.start,
+    trimEnd: last.end,
+    speed: state.speed,
+    filter: state.filter,
+    filterIntensity: state.filterIntensity,
+    effect: state.effect,
+    lut: state.lut,
+    logProfile: state.logProfile,
+    texts: state.texts,
+    stickers: state.stickers,
+    audio: state.audio,
+    voiceoverUri: state.voiceoverUri,
+    soundEffect: state.soundEffect,
+    cameraVolume: state.cameraVolume,
+    musicVolume: state.musicVolume,
+    overlay: state.overlay,
+    captions: state.captions,
+    captionsEnabled: state.captionsEnabled,
+    captionsStyle: state.captionsStyle,
+    clips: state.clips.map((clip) => ({ uri: clip.uri, start: clip.start, end: clip.end })),
+    exportSettings: state.exportSettings,
+    type: state.createType,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Drafts persistence                                                         */
+/* -------------------------------------------------------------------------- */
+
+const DRAFTS_KEY = 'esogram.editor.drafts.v1';
+
+async function loadEditorDrafts(): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(DRAFTS_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      // A draft saved by an older build may miss the LOG fields.
+      const drafts = (parsed as EditorDraft[]).map((draft) => ({
+        ...draft,
+        logSource: draft.logSource ?? false,
+        logProfile: draft.logProfile ?? null,
+      }));
+      useEditorStore.setState({ drafts });
+    }
+  } catch {
+    // A corrupt value starts with no drafts.
+  }
+}
+
+if (typeof window !== 'undefined') {
+  void loadEditorDrafts();
+  useEditorStore.subscribe((state, previous) => {
+    if (state.drafts === previous.drafts) return;
+    AsyncStorage.setItem(DRAFTS_KEY, JSON.stringify(state.drafts)).catch(() => {});
+  });
+}

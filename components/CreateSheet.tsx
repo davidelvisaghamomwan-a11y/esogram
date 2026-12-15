@@ -33,25 +33,25 @@ type Option = {
 
 const OPTIONS: Option[] = [
   {
+    key: 'reel',
+    title: 'Reel',
+    subtitle: 'Pick clips, trim on import and edit in Edits',
+    icon: 'videocam-outline',
+    path: '/create-flow/gallery?mode=reel',
+  },
+  {
     key: 'post',
     title: 'Post',
     subtitle: 'A photo or a video on your grid',
     icon: 'image-outline',
-    path: '/create/post',
-  },
-  {
-    key: 'reel',
-    title: 'Reel',
-    subtitle: 'A short video with sound',
-    icon: 'videocam-outline',
-    path: '/create/reel',
+    path: '/create-flow/gallery?mode=post',
   },
   {
     key: 'story',
     title: 'Story',
     subtitle: 'A photo or a video for 24 hours',
     icon: 'aperture-outline',
-    path: '/create/story',
+    path: '/create-flow/camera?mode=story',
   },
   {
     key: 'live',
@@ -62,11 +62,11 @@ const OPTIONS: Option[] = [
     action: 'live',
   },
   {
-    key: 'studio',
-    title: 'AI Studio',
-    subtitle: 'Captions, edits, covers and an AI co-host',
-    icon: 'sparkles-outline',
-    path: '/studio',
+    key: 'edits-pro',
+    title: 'Edits Pro',
+    subtitle: 'Edits v457.0: First Draft, LUT, captions, layered timeline',
+    icon: 'cut-outline',
+    path: '/create-flow/gallery?mode=edits-pro',
   },
 ];
 

@@ -1,0 +1,3323 @@
+/**
+ * Editor - Edits App v457.0 (November 2026).
+ *
+ * Phone (portrait): preview on top, tool tray, layered timeline at the bottom.
+ * Tablet / iPad: preview on the left, timeline in the middle, tool tray on the right.
+ *
+ * All edits (clips, texts, stickers, audio, LUT, captions, filters, speed,
+ * restyle, export settings) live in `editorStore`.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import {
+  BottomSheetBackdrop,
+  BottomSheetFlatList,
+  BottomSheetModal,
+  BottomSheetScrollView,
+  BottomSheetView,
+  type BottomSheetBackdropProps,
+} from '@gorhom/bottom-sheet';
+import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
+import * as DocumentPicker from 'expo-document-picker';
+import { readAsStringAsync } from 'expo-file-system/legacy';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import * as MediaLibrary from 'expo-media-library';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Animated,
+  KeyboardAvoidingView,
+  Modal,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import AnimatedReanimated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { DraggableOverlay } from '../components/DraggableOverlay';
+import { EditorToolbar, type EditorTool } from '../components/EditorToolbar';
+import { Slider } from '../components/Slider';
+import { publishVideoReel } from '@/lib/media/publishReel';
+import { VideoTimeline } from '../components/VideoTimeline';
+import { AUDIO_TRACKS, TRENDING_TRACK_IDS } from '../data/audioTracks';
+import {
+  CAPTION_LANGUAGES,
+  CAPTION_STYLES,
+  EFFECT_NAMES,
+  FILTER_PRESETS,
+  LOG_PROFILES,
+  OVERLAY_ANIMATIONS,
+  RESTYLE_PRESETS,
+  SOUND_EFFECTS,
+  STICKER_CATALOG,
+  STICKER_CATEGORIES,
+  TEXT_COLORS,
+  TEXT_FONTS,
+  type StickerCategory,
+} from '../data/editorPresets';
+import type { RootStackScreenProps } from '../navigation/types';
+import {
+  FIRST_DRAFT_MIN_CLIPS,
+  clipIndexAtTime,
+  clipOutputDuration,
+  timelineDuration,
+  timelineStartOf,
+  useEditorStore,
+} from '../store/editorStore';
+import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
+import type {
+  AudioTrack,
+  CaptionStyle,
+  CaptionWord,
+  EditorClip,
+  EffectName,
+  FilterName,
+  OverlayAnimation,
+  OverlayMedia,
+  StickerOverlay,
+  TextFont,
+  TextOverlay,
+} from '../types/create';
+import { clamp, formatDuration, formatSpeed } from '../utils/format';
+import { cubePreviewLook, parseCubeLut } from '../utils/lut';
+
+type SheetKind = 'audio' | 'stickers' | 'export' | 'overlay' | 'drafts';
+
+const SHEET_SNAP: Record<SheetKind, string[]> = {
+  audio: ['86%'],
+  stickers: ['84%'],
+  export: ['66%'],
+  overlay: ['36%'],
+  drafts: ['60%'],
+};
+
+const SPEED_OPTIONS: number[] = [0.5, 1, 1.5, 2];
+
+/* -------------------------------------------------------------------------- */
+/* Small building blocks                                                      */
+/* -------------------------------------------------------------------------- */
+
+function Chip({
+  label,
+  active,
+  onPress,
+  accent = colors.primary,
+  badge,
+  green = false,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+  accent?: string;
+  badge?: string | null;
+  green?: boolean;
+}) {
+  return (
+    <TouchableOpacity
+      style={[
+        chipStyles.chip,
+        active ? { backgroundColor: green ? colors.firstDraft : accent, borderColor: 'transparent' } : null,
+      ]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}>
+      <Text style={[chipStyles.label, active ? chipStyles.labelActive : null]}>{label}</Text>
+      {badge ? (
+        <View style={[chipStyles.badge, green ? { backgroundColor: colors.firstDraft } : null]}>
+          <Text style={chipStyles.badgeText}>{badge}</Text>
+        </View>
+      ) : null}
+    </TouchableOpacity>
+  );
+}
+
+const chipStyles = StyleSheet.create({
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    minHeight: 34,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  label: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  labelActive: {
+    color: colors.text,
+  },
+  badge: {
+    backgroundColor: colors.primary,
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  badgeText: {
+    color: colors.text,
+    fontSize: 8,
+    fontWeight: '900',
+  },
+});
+
+function textFontStyle(font: TextFont): TextStyle {
+  if (font === 'Classic') {
+    return { fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }), fontWeight: '600' };
+  }
+  if (font === 'Bold') return { fontWeight: '900' };
+  if (font === 'Typewriter') {
+    return { fontFamily: Platform.select({ ios: 'Courier', android: 'monospace' }), fontWeight: '700' };
+  }
+  return { fontWeight: '600' };
+}
+
+function effectFilterStyle(effect: EffectName): ViewStyle | undefined {
+  switch (effect) {
+    case '4K':
+      return { filter: [{ contrast: 1.12 }, { saturate: 1.08 }] };
+    case '8K':
+      return { filter: [{ contrast: 1.22 }, { saturate: 1.15 }, { brightness: 1.04 }] };
+    case 'Blur':
+      return { filter: [{ brightness: 0.97 }, { contrast: 0.86 }, { saturate: 0.9 }] };
+    case 'Glitch':
+      return { filter: [{ contrast: 1.22 }, { saturate: 1.45 }] };
+    default:
+      return undefined;
+  }
+}
+
+/** Applies the Zoom / Shake / Glitch motion while the reel plays. */
+function EffectBox({
+  effect,
+  playing,
+  style,
+  children,
+}: {
+  effect: EffectName;
+  playing: boolean;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+}) {
+  const zoom = useRef(new Animated.Value(1)).current;
+  const shake = useRef(new Animated.Value(0)).current;
+  const glitch = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    zoom.stopAnimation();
+    shake.stopAnimation();
+    glitch.stopAnimation();
+    zoom.setValue(1);
+    shake.setValue(0);
+    glitch.setValue(1);
+    if (!playing) return;
+    let loop: Animated.CompositeAnimation | null = null;
+    if (effect === 'Zoom') {
+      loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(zoom, { toValue: 1.12, duration: 2400, useNativeDriver: true }),
+          Animated.timing(zoom, { toValue: 1, duration: 2400, useNativeDriver: true }),
+        ])
+      );
+    } else if (effect === 'Shake') {
+      const step = (toValue: number) => Animated.timing(shake, { toValue, duration: 60, useNativeDriver: true });
+      loop = Animated.loop(Animated.sequence([step(-6), step(6), step(-4), step(4), step(0), Animated.delay(220)]));
+    } else if (effect === 'Glitch') {
+      const step = (toValue: number) => Animated.timing(glitch, { toValue, duration: 70, useNativeDriver: true });
+      loop = Animated.loop(Animated.sequence([step(0.35), step(1), step(0.6), step(1), Animated.delay(800)]));
+    }
+    if (loop) loop.start();
+    return () => {
+      loop?.stop();
+    };
+  }, [effect, playing, zoom, shake, glitch]);
+
+  const motionStyle: Animated.WithAnimatedObject<ViewStyle> =
+    effect === 'Zoom'
+      ? { transform: [{ scale: zoom }] }
+      : effect === 'Shake'
+        ? { transform: [{ translateX: shake }] }
+        : effect === 'Glitch'
+          ? { opacity: glitch }
+          : {};
+  const filterStyle = effectFilterStyle(effect);
+
+  return (
+    <Animated.View style={[style, motionStyle]}>
+      <View style={[styles.flex, filterStyle]}>{children}</View>
+    </Animated.View>
+  );
+}
+
+/** Text / sticker entrance animation (Fade In, Pop, Slide, Bounce). */
+function AnimatedOverlayBox({
+  animation,
+  playing,
+  children,
+}: {
+  animation: OverlayAnimation;
+  playing: boolean;
+  children: ReactNode;
+}) {
+  const value = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    value.stopAnimation();
+    value.setValue(0);
+    if (animation === 'None' || !playing) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(value, { toValue: 1, duration: 420, useNativeDriver: true }),
+        Animated.delay(160),
+        Animated.timing(value, { toValue: 0, duration: 420, useNativeDriver: true }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [animation, playing, value]);
+
+  let style: Animated.WithAnimatedObject<ViewStyle> = {};
+  if (animation === 'Fade In') {
+    style = { opacity: value.interpolate({ inputRange: [0, 1], outputRange: [0.25, 1] }) };
+  } else if (animation === 'Pop') {
+    style = { transform: [{ scale: value.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1.08] }) }] };
+  } else if (animation === 'Slide') {
+    style = { transform: [{ translateX: value.interpolate({ inputRange: [0, 1], outputRange: [-24, 0] }) }] };
+  } else if (animation === 'Bounce') {
+    style = { transform: [{ translateY: value.interpolate({ inputRange: [0, 1], outputRange: [0, -10] }) }] };
+  }
+  return <Animated.View style={style}>{children}</Animated.View>;
+}
+
+function SafeZoneOverlay() {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View style={styles.zoneTop} />
+      <View style={styles.zoneBottom} />
+      <View style={styles.zoneLeft} />
+      <View style={styles.zoneRight} />
+    </View>
+  );
+}
+
+function textOverlayStyle(item: TextOverlay): TextStyle {
+  return {
+    color: item.color,
+    fontSize: 22,
+    ...textFontStyle(item.font),
+    ...(item.background
+      ? {
+          backgroundColor: 'rgba(0,0,0,0.62)',
+          paddingHorizontal: 8,
+          paddingVertical: 4,
+          borderRadius: 6,
+          overflow: 'hidden',
+        }
+      : {
+          textShadowColor: 'rgba(0,0,0,0.85)',
+          textShadowOffset: { width: 0, height: 1 },
+          textShadowRadius: 4,
+        }),
+  };
+}
+
+function captionTextStyle(style: CaptionStyle): TextStyle {
+  if (style === 'Bold') {
+    return {
+      color: '#FFFFFF',
+      fontSize: 22,
+      fontWeight: '900',
+      textTransform: 'uppercase',
+      textShadowColor: '#000000',
+      textShadowOffset: { width: 0, height: 2 },
+      textShadowRadius: 5,
+    };
+  }
+  if (style === 'Karaoke') {
+    return {
+      color: '#FFD600',
+      fontSize: 21,
+      fontWeight: '900',
+      backgroundColor: 'rgba(0,0,0,0.55)',
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+      borderRadius: 6,
+      overflow: 'hidden',
+    };
+  }
+  if (style === 'Typewriter') {
+    return {
+      color: '#FFFFFF',
+      fontSize: 18,
+      fontWeight: '700',
+      fontFamily: Platform.select({ ios: 'Courier', android: 'monospace' }),
+      backgroundColor: 'rgba(0,0,0,0.72)',
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+      borderRadius: 4,
+      overflow: 'hidden',
+    };
+  }
+  return {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontWeight: '800',
+    textShadowColor: '#000000',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 5,
+  };
+}
+
+function lutTint(logProfile: string | null): { color: string; opacity: number } {
+  if (logProfile === 'S-Log') return { color: '#7A9CFF', opacity: 0.14 };
+  if (logProfile === 'V-Log') return { color: '#FFB07A', opacity: 0.14 };
+  if (logProfile === 'C-Log') return { color: '#7AFFD0', opacity: 0.12 };
+  return { color: '#FFD9A0', opacity: 0.08 };
+}
+
+function filterOpacityFor(filter: FilterName, intensity: number): number {
+  const preset = FILTER_PRESETS.find((item) => item.name === filter);
+  if (!preset || preset.tint === 'transparent') return 0;
+  return (preset.opacity * clamp(intensity, 0, 100)) / 100;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Editor screen                                                              */
+/* -------------------------------------------------------------------------- */
+
+export default function EditorScreen({ navigation, route }: RootStackScreenProps<'Editor'>) {
+  const { width: winW, height: winH } = useWindowDimensions();
+  const isTablet = winW >= 768 && winW > winH;
+
+  /* ------------------------------ Store state ----------------------------- */
+  const projectName = useEditorStore((state) => state.projectName);
+  const clips = useEditorStore((state) => state.clips);
+  const currentClip = useEditorStore((state) => state.currentClip);
+  const texts = useEditorStore((state) => state.texts);
+  const stickers = useEditorStore((state) => state.stickers);
+  const overlay = useEditorStore((state) => state.overlay);
+  const audio = useEditorStore((state) => state.audio);
+  const voiceoverUri = useEditorStore((state) => state.voiceoverUri);
+  const soundEffect = useEditorStore((state) => state.soundEffect);
+  const beatSync = useEditorStore((state) => state.beatSync);
+  const cameraVolume = useEditorStore((state) => state.cameraVolume);
+  const musicVolume = useEditorStore((state) => state.musicVolume);
+  const savedTrackIds = useEditorStore((state) => state.savedTrackIds);
+  const filter = useEditorStore((state) => state.filter);
+  const filterIntensity = useEditorStore((state) => state.filterIntensity);
+  const restylePreset = useEditorStore((state) => state.restylePreset);
+  const effect = useEditorStore((state) => state.effect);
+  const lut = useEditorStore((state) => state.lut);
+  const logSource = useEditorStore((state) => state.logSource);
+  const logProfile = useEditorStore((state) => state.logProfile);
+  const captions = useEditorStore((state) => state.captions);
+  const captionsEnabled = useEditorStore((state) => state.captionsEnabled);
+  const captionsStyle = useEditorStore((state) => state.captionsStyle);
+  const captionsLanguage = useEditorStore((state) => state.captionsLanguage);
+  const captionsSecondLanguage = useEditorStore((state) => state.captionsSecondLanguage);
+  const captionsGenerating = useEditorStore((state) => state.captionsGenerating);
+  const captionsProgress = useEditorStore((state) => state.captionsProgress);
+  const firstDraft = useEditorStore((state) => state.firstDraft);
+  const exportSettings = useEditorStore((state) => state.exportSettings);
+  const drafts = useEditorStore((state) => state.drafts);
+  const trimStart = useEditorStore((state) => state.trimStart);
+  const trimEnd = useEditorStore((state) => state.trimEnd);
+  const speed = useEditorStore((state) => state.speed);
+  const playhead = useEditorStore((state) => state.playhead);
+  const isPlaying = useEditorStore((state) => state.isPlaying);
+
+  const initEditor = useEditorStore((state) => state.initEditor);
+  const setProjectName = useEditorStore((state) => state.setProjectName);
+  const setCurrentClip = useEditorStore((state) => state.setCurrentClip);
+  const trimActiveClip = useEditorStore((state) => state.trimActiveClip);
+  const moveText = useEditorStore((state) => state.moveText);
+  const moveSticker = useEditorStore((state) => state.moveSticker);
+  const addSticker = useEditorStore((state) => state.addSticker);
+  const updateText = useEditorStore((state) => state.updateText);
+  const removeText = useEditorStore((state) => state.removeText);
+  const removeSticker = useEditorStore((state) => state.removeSticker);
+  const addText = useEditorStore((state) => state.addText);
+  const updateOverlay = useEditorStore((state) => state.updateOverlay);
+  const setOverlay = useEditorStore((state) => state.setOverlay);
+  const removeOverlay = useEditorStore((state) => state.removeOverlay);
+  const setAudio = useEditorStore((state) => state.setAudio);
+  const setMusicVolume = useEditorStore((state) => state.setMusicVolume);
+  const setCameraVolume = useEditorStore((state) => state.setCameraVolume);
+  const toggleSavedTrack = useEditorStore((state) => state.toggleSavedTrack);
+  const setVoiceoverUri = useEditorStore((state) => state.setVoiceoverUri);
+  const setSoundEffect = useEditorStore((state) => state.setSoundEffect);
+  const applyBeatSync = useEditorStore((state) => state.applyBeatSync);
+  const setFilter = useEditorStore((state) => state.setFilter);
+  const setFilterIntensity = useEditorStore((state) => state.setFilterIntensity);
+  const setEffect = useEditorStore((state) => state.setEffect);
+  const applyRestyle = useEditorStore((state) => state.applyRestyle);
+  const setLut = useEditorStore((state) => state.setLut);
+  const setLutIntensity = useEditorStore((state) => state.setLutIntensity);
+  const setLutLogProfile = useEditorStore((state) => state.setLutLogProfile);
+  const setLogProfile = useEditorStore((state) => state.setLogProfile);
+  const removeLut = useEditorStore((state) => state.removeLut);
+  const setCaptionsEnabled = useEditorStore((state) => state.setCaptionsEnabled);
+  const setCaptionsStyle = useEditorStore((state) => state.setCaptionsStyle);
+  const setCaptionsLanguage = useEditorStore((state) => state.setCaptionsLanguage);
+  const setCaptionsSecondLanguage = useEditorStore((state) => state.setCaptionsSecondLanguage);
+  const generateCaptions = useEditorStore((state) => state.generateCaptions);
+  const clearCaptions = useEditorStore((state) => state.clearCaptions);
+  const startFirstDraft = useEditorStore((state) => state.startFirstDraft);
+  const setExportResolution = useEditorStore((state) => state.setExportResolution);
+  const setExportFrameRate = useEditorStore((state) => state.setExportFrameRate);
+  const setExportWatermark = useEditorStore((state) => state.setExportWatermark);
+  const saveDraft = useEditorStore((state) => state.saveDraft);
+  const loadDraft = useEditorStore((state) => state.loadDraft);
+  const deleteDraft = useEditorStore((state) => state.deleteDraft);
+  const duplicateClip = useEditorStore((state) => state.duplicateClip);
+  const discardClip = useEditorStore((state) => state.discardClip);
+  const replaceClip = useEditorStore((state) => state.replaceClip);
+  const setSpeed = useEditorStore((state) => state.setSpeed);
+  const setTextAnimation = useEditorStore((state) => state.setTextAnimation);
+  const setStickerAnimation = useEditorStore((state) => state.setStickerAnimation);
+
+  /* ------------------------------ Local state ----------------------------- */
+  const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
+  const [sheetKind, setSheetKind] = useState<SheetKind | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
+  const [textModal, setTextModal] = useState<{
+    id: string | null;
+    text: string;
+    font: TextFont;
+    color: string;
+    background: boolean;
+  } | null>(null);
+  const [clipMenuId, setClipMenuId] = useState<string | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [safeZone, setSafeZone] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [shareProgress, setShareProgress] = useState<{ value: number; label: string } | null>(null);
+  const [stage, setStage] = useState({ w: 0, h: 0 });
+
+  /* Audio sheet state */
+  const [audioQuery, setAudioQuery] = useState('');
+  const [audioTab, setAudioTab] = useState<'trending' | 'saved'>('trending');
+  const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+
+  /* Stickers sheet state */
+  const [stickerQuery, setStickerQuery] = useState('');
+  const [stickerCategory, setStickerCategory] = useState<StickerCategory>('Trending');
+
+  const soundRef = useRef<Audio.Sound | null>(null);
+  const recordingRef = useRef<Audio.Recording | null>(null);
+  const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const sheetRef = useRef<BottomSheetModal>(null);
+  const videoRef = useRef<Video>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const cameraVolumeRef = useRef(cameraVolume);
+  cameraVolumeRef.current = cameraVolume;
+
+  /* ------------------------------ Init / reset ---------------------------- */
+
+  useEffect(() => {
+    if (route.params?.assets && route.params.assets.length > 0) {
+      initEditor(route.params.assets, route.params.type ?? 'reel', {
+        speed: route.params.speed ?? 1,
+      });
+    }
+    // Run once for the params this screen opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* ------------------------------- Video ---------------------------------- */
+
+  const activeClip: EditorClip | undefined = clips[currentClip];
+
+  const applyPendingVideo = useCallback(async (autoplay: boolean) => {
+    const target = pendingSeekRef.current;
+    pendingSeekRef.current = null;
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      await video.setVolumeAsync(cameraVolumeRef.current / 100);
+      await video.setRateAsync(speedRef.current, true);
+      if (target !== null) await video.setPositionAsync(target * 1000);
+      if (autoplay) await video.playAsync();
+    } catch {
+      // The player may still be loading; the next load event retries.
+    }
+  }, []);
+
+  const onVideoLoad = useCallback(() => {
+    const state = useEditorStore.getState();
+    const clip = state.clips[state.currentClip];
+    if (pendingSeekRef.current === null && clip) pendingSeekRef.current = clip.start;
+    void applyPendingVideo(state.isPlaying);
+  }, [applyPendingVideo]);
+
+  const onPlaybackStatusUpdate = useCallback(
+    (status: AVPlaybackStatus) => {
+      if (!status.isLoaded) return;
+      const state = useEditorStore.getState();
+      if (!state.isPlaying) return;
+      const clip = state.clips[state.currentClip];
+      if (!clip) return;
+      if (pendingSeekRef.current !== null) {
+        void applyPendingVideo(true);
+        return;
+      }
+      const positionSource = (status.positionMillis ?? 0) / 1000;
+      const startT = timelineStartOf(state.clips, state.currentClip, state.speed);
+      if (positionSource >= clip.end - 0.04) {
+        if (state.currentClip + 1 < state.clips.length) {
+          const index = state.currentClip + 1;
+          const next = state.clips[index];
+          const nextStartT = timelineStartOf(state.clips, index, state.speed);
+          if (next.type === 'video') {
+            const continuous = next.uri === clip.uri && Math.abs(next.start - clip.end) < 0.06;
+            if (!continuous) pendingSeekRef.current = next.start;
+          }
+          state.setCurrentClip(index);
+          state.setPlaying(true);
+          state.setPlayhead(nextStartT);
+        } else {
+          const first = state.clips[0];
+          state.setPlayhead(0);
+          if (state.currentClip !== 0) {
+            if (first.uri === clip.uri) {
+              state.setCurrentClip(0);
+              void videoRef.current?.setPositionAsync(first.start * 1000);
+            } else {
+              if (first.type === 'video') pendingSeekRef.current = first.start;
+              state.setCurrentClip(0);
+            }
+          } else {
+            state.setPlaying(false);
+            void videoRef.current?.pauseAsync();
+            void videoRef.current?.setPositionAsync(clip.start * 1000);
+          }
+        }
+        return;
+      }
+      const totalT = timelineDuration(state.clips, state.speed);
+      state.setPlayhead(
+        clamp(startT + (positionSource - clip.start) / state.speed, 0, totalT)
+      );
+    },
+    [applyPendingVideo]
+  );
+
+  const pausePlayback = useCallback(() => {
+    useEditorStore.getState().setPlaying(false);
+    void videoRef.current?.pauseAsync();
+  }, []);
+
+  const seekTo = useCallback((time: number) => {
+    const state = useEditorStore.getState();
+    if (state.clips.length === 0) return;
+    const totalT = timelineDuration(state.clips, state.speed);
+    const t = clamp(time, 0, totalT);
+    const index = clipIndexAtTime(state.clips, t, state.speed);
+    const clip = state.clips[index];
+    const startT = timelineStartOf(state.clips, index, state.speed);
+    const sourcePos = clip.start + (t - startT) * state.speed;
+    const current = state.clips[state.currentClip];
+    const uriChanged = current ? current.uri !== clip.uri : false;
+    const wasPlaying = state.isPlaying;
+    if (clip.type === 'video') {
+      if (uriChanged) pendingSeekRef.current = sourcePos;
+    }
+    state.setCurrentClip(index);
+    state.setPlayhead(t);
+    if (wasPlaying) state.setPlaying(true);
+    if (clip.type === 'video') {
+      if (!uriChanged) {
+        void videoRef.current?.setPositionAsync(sourcePos * 1000).then(() => {
+          if (wasPlaying) void videoRef.current?.playAsync();
+        });
+      }
+    } else {
+      void videoRef.current?.pauseAsync();
+    }
+  }, []);
+
+  const togglePlay = useCallback(() => {
+    const state = useEditorStore.getState();
+    if (state.clips.length === 0) return;
+    if (state.isPlaying) {
+      pausePlayback();
+      return;
+    }
+    const totalT = timelineDuration(state.clips, state.speed);
+    let t = state.playhead;
+    if (t >= totalT - 0.05) t = 0;
+    const index = clipIndexAtTime(state.clips, t, state.speed);
+    const clip = state.clips[index];
+    const startT = timelineStartOf(state.clips, index, state.speed);
+    const sourcePos = clip.start + (t - startT) * state.speed;
+    const current = state.clips[state.currentClip];
+    const sameVideo = Boolean(current && current.uri === clip.uri && clip.type === 'video');
+    state.setCurrentClip(index);
+    state.setPlayhead(t);
+    state.setPlaying(true);
+    if (clip.type === 'video') {
+      if (sameVideo) {
+        void videoRef.current
+          ?.setPositionAsync(sourcePos * 1000)
+          .then(async () => {
+            await videoRef.current?.setRateAsync(state.speed, true);
+            await videoRef.current?.playAsync();
+          });
+      } else {
+        pendingSeekRef.current = sourcePos;
+      }
+    }
+  }, [pausePlayback]);
+
+  // Photo clips advance with a plain timer while playing.
+  useEffect(() => {
+    if (!isPlaying || !activeClip || activeClip.type !== 'photo') return;
+    const id = setInterval(() => {
+      const state = useEditorStore.getState();
+      const clip = state.clips[state.currentClip];
+      if (!clip) return;
+      const totalT = timelineDuration(state.clips, state.speed);
+      const startT = timelineStartOf(state.clips, state.currentClip, state.speed);
+      const clipEndT = startT + clipOutputDuration(clip, state.speed);
+      const nextT = state.playhead + 0.1;
+      if (nextT >= totalT) {
+        state.setPlayhead(totalT);
+        state.setPlaying(false);
+        return;
+      }
+      if (nextT >= clipEndT) {
+        const index = state.currentClip + 1;
+        if (index < state.clips.length) {
+          const next = state.clips[index];
+          const nextStart = timelineStartOf(state.clips, index, state.speed);
+          if (next.type === 'video') pendingSeekRef.current = next.start;
+          state.setCurrentClip(index);
+          state.setPlaying(true);
+          state.setPlayhead(nextStart);
+        } else {
+          state.setPlayhead(totalT);
+          state.setPlaying(false);
+        }
+        return;
+      }
+      state.setPlayhead(nextT);
+    }, 100);
+    return () => clearInterval(id);
+  }, [isPlaying, activeClip, currentClip]);
+
+  // Volume and speed follow the store.
+  useEffect(() => {
+    if (activeClip?.type === 'video') void videoRef.current?.setVolumeAsync(cameraVolume / 100);
+  }, [cameraVolume, activeClip?.type, activeClip?.uri]);
+
+  useEffect(() => {
+    if (activeClip?.type === 'video') void videoRef.current?.setRateAsync(speed, true);
+  }, [speed, activeClip?.type, activeClip?.uri]);
+
+  // Stop the music preview when the volume slider moves.
+  useEffect(() => {
+    if (soundRef.current) void soundRef.current.setVolumeAsync(musicVolume / 100);
+  }, [musicVolume]);
+
+  /* ------------------------------ Cleanup --------------------------------- */
+
+  useEffect(
+    () => () => {
+      if (voiceTimerRef.current) clearInterval(voiceTimerRef.current);
+      if (recordingRef.current) {
+        const recording = recordingRef.current;
+        recordingRef.current = null;
+        void recording.stopAndUnloadAsync().catch(() => undefined);
+      }
+      const sound = soundRef.current;
+      soundRef.current = null;
+      if (sound) {
+        void sound.stopAsync().catch(() => undefined);
+        void sound.unloadAsync().catch(() => undefined);
+      }
+      useEditorStore.getState().setPlaying(false);
+    },
+    []
+  );
+
+  /* ------------------------------ Sheets ---------------------------------- */
+
+  useEffect(() => {
+    if (sheetKind) sheetRef.current?.present();
+  }, [sheetKind]);
+
+  const closeSheet = useCallback(() => {
+    sheetRef.current?.dismiss();
+  }, []);
+
+  const renderBackdrop = useCallback(
+    (props: BottomSheetBackdropProps) => (
+      <BottomSheetBackdrop {...props} appearsOnIndex={0} disappearsOnIndex={-1} pressBehavior="close" />
+    ),
+    []
+  );
+
+  /* ------------------------------ Tool tray ------------------------------- */
+
+  const openTextEditor = (item: TextOverlay | null) => {
+    setSelectedTextId(item ? item.id : null);
+    setTextModal(
+      item
+        ? { id: item.id, text: item.text, font: item.font, color: item.color, background: item.background }
+        : { id: null, text: '', font: 'Modern', color: '#FFFFFF', background: false }
+    );
+  };
+
+  const handleToolSelect = (tool: EditorTool) => {
+    if (tool === 'first-draft') {
+      if (firstDraft.status === 'working') {
+        setActiveTool('first-draft');
+        return;
+      }
+      if (clips.length < FIRST_DRAFT_MIN_CLIPS) {
+        Alert.alert(
+          'First Draft needs 3 or more clips',
+          'Pick 3 or more clips in the gallery, or add clips, then tap First Draft again.'
+        );
+        return;
+      }
+      setActiveTool('first-draft');
+      startFirstDraft();
+      return;
+    }
+    if (tool === 'text') {
+      setActiveTool('text');
+      openTextEditor(null);
+      return;
+    }
+    if (tool === 'audio' || tool === 'stickers' || tool === 'overlay') {
+      if (sheetKind === tool) {
+        closeSheet();
+        return;
+      }
+      setActiveTool(tool);
+      setSheetKind(tool);
+      return;
+    }
+    setActiveTool((current) => (current === tool ? null : tool));
+  };
+
+  /* ----------------------------- Audio sheet ------------------------------ */
+
+  const stopTrackPreview = useCallback(async () => {
+    const sound = soundRef.current;
+    soundRef.current = null;
+    setPreviewTrackId(null);
+    if (!sound) return;
+    try {
+      await sound.stopAsync();
+    } catch {
+      // already stopped
+    }
+    try {
+      await sound.unloadAsync();
+    } catch {
+      // already unloaded
+    }
+  }, []);
+
+  const toggleTrackPreview = async (track: AudioTrack) => {
+    if (previewTrackId === track.id) {
+      await stopTrackPreview();
+      return;
+    }
+    await stopTrackPreview();
+    try {
+      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, allowsRecordingIOS: false });
+      const { sound } = await Audio.Sound.createAsync(
+        { uri: track.previewUrl },
+        { shouldPlay: true, volume: musicVolume / 100 },
+        (status) => {
+          if (status.isLoaded && status.didJustFinish) void stopTrackPreview();
+        }
+      );
+      soundRef.current = sound;
+      setPreviewTrackId(track.id);
+    } catch {
+      Alert.alert('Audio', 'Could not play this track.');
+    }
+  };
+
+  const startVoiceover = async () => {
+    try {
+      const permission = await Audio.requestPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert('Microphone', 'Allow microphone access to record a voiceover.');
+        return;
+      }
+      await stopTrackPreview();
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+      const { recording } = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
+      recordingRef.current = recording;
+      setRecordingVoice(true);
+      setVoiceSeconds(0);
+      const started = Date.now();
+      voiceTimerRef.current = setInterval(() => {
+        setVoiceSeconds((Date.now() - started) / 1000);
+      }, 200);
+    } catch {
+      Alert.alert('Voiceover', 'Could not start the recording.');
+    }
+  };
+
+  const stopVoiceover = async () => {
+    if (voiceTimerRef.current) {
+      clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    const recording = recordingRef.current;
+    recordingRef.current = null;
+    setRecordingVoice(false);
+    if (recording) {
+      try {
+        await recording.stopAndUnloadAsync();
+        const uri = recording.getURI();
+        if (uri) setVoiceoverUri(uri);
+      } catch {
+        // recording was already stopped
+      }
+    }
+    try {
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true });
+    } catch {
+      // audio mode is best effort
+    }
+  };
+
+  /* ------------------------------ LUT (Labs) ------------------------------ */
+
+  const importLut = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || result.assets.length === 0) return;
+      const file = result.assets[0];
+      if (!file.name.toLowerCase().endsWith('.cube')) {
+        Alert.alert('LUT', 'Pick a .cube LUT file.');
+        return;
+      }
+      let name = file.name.replace(/\.cube$/i, '');
+      let tint: string | undefined;
+      let tintOpacity: number | undefined;
+      try {
+        const content = await readAsStringAsync(file.uri, { encoding: 'utf8' });
+        const titleMatch = content.match(/TITLE\s+"([^"]+)"/i);
+        if (titleMatch) name = titleMatch[1];
+        const parsed = parseCubeLut(content);
+        if (!parsed) {
+          Alert.alert('LUT', 'This file is not a valid 3D .cube LUT.');
+          return;
+        }
+        // The preview look comes from the LUT values: the output for a mid grey input.
+        const look = cubePreviewLook(parsed);
+        tint = look.tint;
+        tintOpacity = look.opacity;
+      } catch {
+        // The file name is used when the content cannot be read.
+      }
+      setLut({
+        name,
+        uri: file.uri,
+        intensity: 100,
+        logProfile: lut?.logProfile ?? null,
+        tint,
+        tintOpacity,
+      });
+      setActiveTool('lut');
+    } catch {
+      Alert.alert('LUT', 'Could not open the file picker.');
+    }
+  };
+
+  /* ------------------------------- Overlay -------------------------------- */
+
+  const pickOverlay = async (kind: 'image' | 'video') => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: [kind === 'image' ? 'images' : 'videos'],
+        quality: 1,
+      });
+      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      const aspect = (asset.height || 1920) / (asset.width || 1080);
+      const width = 0.45;
+      const height = clamp(width * (9 / 16) * aspect, 0.12, 0.5);
+      setOverlay({
+        uri: asset.uri,
+        type: kind === 'video' ? 'video' : 'photo',
+        x: 0.5,
+        y: 0.5,
+        width,
+        height,
+      });
+      closeSheet();
+    } catch {
+      Alert.alert('Overlay', 'Could not open your library.');
+    }
+  };
+
+  /* ------------------------------ Clip menu ------------------------------- */
+
+  const replaceClipWithPicker = async (index: number) => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 1 });
+      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      const duration = asset.duration && asset.duration > 0 ? asset.duration / 1000 : 10;
+      replaceClip(index, asset.uri, 'video', duration);
+    } catch {
+      Alert.alert('Replace clip', 'Could not open your library.');
+    }
+  };
+
+  /* ------------------------------- Export --------------------------------- */
+
+  const goExportCameraRoll = async () => {
+    const state = useEditorStore.getState();
+    const first = state.clips[0];
+    if (!first) return;
+    try {
+      const permission = await MediaLibrary.requestPermissionsAsync(true);
+      if (!permission.granted) {
+        Alert.alert('Photos', 'Allow access to save to your Camera Roll.');
+        return;
+      }
+      await MediaLibrary.saveToLibraryAsync(first.uri);
+      Alert.alert(
+        'Saved to Camera Roll',
+        'The video file was saved. Text, stickers, filters and captions are preview-only in this build.'
+      );
+    } catch {
+      Alert.alert('Export', 'Could not save to your Camera Roll.');
+    }
+  };
+
+  const runPublish = async () => {
+    const state = useEditorStore.getState();
+    const clip = state.clips[0];
+    if (!clip || clip.type !== 'video') return;
+    setSharing(true);
+    setShareProgress({ value: 0, label: 'Preparing video' });
+    try {
+      await publishVideoReel({
+        media: {
+          uri: clip.uri,
+          type: 'video',
+          width: 1080,
+          height: 1920,
+          duration: Math.max(1, clip.end - clip.start),
+        },
+        cover: null,
+        caption: state.projectName === 'Untitled' ? '' : state.projectName,
+        music: state.audio
+          ? {
+              id: state.audio.id,
+              title: state.audio.title,
+              artist: state.audio.artist,
+              previewUrl: state.audio.previewUrl,
+            }
+          : null,
+        videoVolume: state.cameraVolume / 100,
+        musicVolume: state.musicVolume / 100,
+        signal: new AbortController().signal,
+        onProgress: (value, label) => setShareProgress({ value, label }),
+        onPublish: () => setShareProgress({ value: 96, label: 'Publishing reel' }),
+      });
+      saveDraft();
+      setSharing(false);
+      setShareProgress(null);
+      closeSheet();
+      Alert.alert('Shared to Esogram', 'Your reel is published.');
+      navigation.navigate('Main');
+    } catch (error) {
+      setSharing(false);
+      setShareProgress(null);
+      Alert.alert('Share failed', error instanceof Error ? error.message : 'Could not publish the reel.');
+    }
+  };
+
+  const shareToEsogram = () => {
+    const state = useEditorStore.getState();
+    const clip = state.clips[0];
+    if (!clip) return;
+    if (clip.type !== 'video') {
+      Alert.alert(
+        'Share to Esogram',
+        'Video clips can be shared to Esogram here. Use Export to Camera Roll for photos.'
+      );
+      return;
+    }
+    Alert.alert(
+      'Share to Esogram',
+      'The video clip uploads with your music and volume mix. Text, stickers, filters and captions stay in the project and are not burned into the uploaded file.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Share',
+          onPress: () => {
+            void runPublish();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSaveDraft = () => {
+    saveDraft();
+    Alert.alert('Saved to Drafts', 'Your project is in Drafts.');
+  };
+
+  const handleLoadDraft = (id: string) => {
+    if (loadDraft(id)) {
+      setActiveTool(null);
+      setSelectedTextId(null);
+      setSelectedStickerId(null);
+      closeSheet();
+    }
+  };
+
+  /* ------------------------------- Frame ---------------------------------- */
+
+  const onStageLayout = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setStage((previous) =>
+      Math.abs(previous.w - width) < 1 && Math.abs(previous.h - height) < 1 ? previous : { w: width, h: height }
+    );
+  };
+
+  const frame = useMemo(() => {
+    if (stage.w <= 0 || stage.h <= 0) return { w: 0, h: 0 };
+    const reserved = isTablet ? 12 : 68;
+    const maxW = Math.max(80, stage.w - reserved);
+    const maxH = Math.max(80, stage.h - 10);
+    const w = Math.min(maxW, (maxH * 9) / 16);
+    return { w, h: (w * 16) / 9 };
+  }, [stage.w, stage.h, isTablet]);
+
+  /* --------------------------- Pinch to zoom ------------------------------ */
+
+  const zoomScale = useSharedValue(1);
+  const savedZoom = useSharedValue(1);
+  const pinch = useMemo(
+    () =>
+      Gesture.Pinch()
+        .onUpdate((event) => {
+          zoomScale.value = Math.min(3, Math.max(1, savedZoom.value * event.scale));
+        })
+        .onEnd(() => {
+          savedZoom.value = zoomScale.value;
+        }),
+    [zoomScale, savedZoom]
+  );
+  const zoomStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: zoomScale.value }],
+  }));
+
+  /* ------------------------- Draggable overlay media ---------------------- */
+
+  const overlayDragStart = useRef({ x: 0.5, y: 0.5 });
+  const overlayResizeStart = useRef({ w: 0.45, h: 0.3 });
+  const overlayRef = useRef<{ overlay: OverlayMedia | null; fw: number; fh: number }>({
+    overlay: null,
+    fw: 0,
+    fh: 0,
+  });
+  overlayRef.current = { overlay, fw: frame.w, fh: frame.h };
+
+  const overlayDragPan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          const current = overlayRef.current.overlay;
+          if (current) overlayDragStart.current = { x: current.x, y: current.y };
+        },
+        onPanResponderMove: (_event, gesture) => {
+          const current = overlayRef.current;
+          const item = current.overlay;
+          if (!item || current.fw <= 0 || current.fh <= 0) return;
+          const halfW = item.width / 2;
+          const halfH = item.height / 2;
+          updateOverlay({
+            x: clamp(overlayDragStart.current.x + gesture.dx / current.fw, halfW, 1 - halfW),
+            y: clamp(overlayDragStart.current.y + gesture.dy / current.fh, halfH, 1 - halfH),
+          });
+        },
+      }),
+    [updateOverlay]
+  );
+
+  const overlayResizePan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          const current = overlayRef.current.overlay;
+          if (current) overlayResizeStart.current = { w: current.width, h: current.height };
+        },
+        onPanResponderMove: (_event, gesture) => {
+          const current = overlayRef.current;
+          const item = current.overlay;
+          if (!item || current.fw <= 0 || current.fh <= 0) return;
+          const nextW = clamp(overlayResizeStart.current.w + gesture.dx / current.fw, 0.15, 1);
+          const nextH = clamp(overlayResizeStart.current.h + gesture.dy / current.fh, 0.1, 1);
+          updateOverlay({
+            width: nextW,
+            height: nextH,
+            x: clamp(item.x, nextW / 2, 1 - nextW / 2),
+            y: clamp(item.y, nextH / 2, 1 - nextH / 2),
+          });
+        },
+      }),
+    [updateOverlay]
+  );
+
+  /* ----------------------------- Derived values --------------------------- */
+
+  const totalT = timelineDuration(clips, speed);
+  const filterPreset = FILTER_PRESETS.find((item) => item.name === filter) ?? FILTER_PRESETS[0];
+  const filterOpacity = filterOpacityFor(filter, filterIntensity);
+  const activeLogProfile = lut?.logProfile ?? logProfile;
+  const lutLook = lut ? lutTint(activeLogProfile) : null;
+  // Imported LUTs use the colour taken from the file; LOG-only clips use the conversion tint.
+  const lutColor = lut?.tint ?? lutLook?.color ?? (logProfile ? lutTint(logProfile).color : null);
+  const lutOpacity = lut
+    ? (lut.tint ? lut.tintOpacity ?? 0.14 : (lutLook?.opacity ?? 0) * 1.6) * (lut.intensity / 100)
+    : logProfile
+      ? lutTint(logProfile).opacity * 1.4
+      : 0;
+  const activeCaption: CaptionWord | undefined = captions.find(
+    (word) => playhead >= word.start && playhead < word.end
+  );
+  const currentCaption =
+    activeCaption ?? (captionsEnabled && playhead >= totalT - 0.05 ? captions[captions.length - 1] : undefined);
+  const clipMenuIndex = clipMenuId ? clips.findIndex((clip) => clip.id === clipMenuId) : -1;
+
+  const selectedAnimateText = selectedTextId ? texts.find((item) => item.id === selectedTextId) : undefined;
+  const selectedAnimateSticker = selectedStickerId
+    ? stickers.find((item) => item.id === selectedStickerId)
+    : undefined;
+  const animateTargetAnimation: OverlayAnimation | null = selectedAnimateText
+    ? selectedAnimateText.animation
+    : selectedAnimateSticker
+      ? selectedAnimateSticker.animation
+      : null;
+
+  const trendingTracks = useMemo(() => {
+    const needle = audioQuery.trim().toLowerCase();
+    return AUDIO_TRACKS.filter((track) => {
+      if (audioTab === 'saved' && !savedTrackIds.includes(track.id)) return false;
+      if (audioTab === 'trending' && !TRENDING_TRACK_IDS.includes(track.id) && audioTab === 'trending') {
+        // Trending tab shows the trending tracks; search covers the full list.
+        if (!needle) return false;
+      }
+      if (!needle) return true;
+      return (
+        track.title.toLowerCase().includes(needle) || track.artist.toLowerCase().includes(needle)
+      );
+    });
+  }, [audioQuery, audioTab, savedTrackIds]);
+
+  const stickerItems = useMemo(() => {
+    const needle = stickerQuery.trim().toLowerCase();
+    return STICKER_CATALOG.filter((item) => {
+      if (catFilterMismatch(item.category, stickerCategory, needle)) return false;
+      if (!needle) return true;
+      return (
+        item.name.toLowerCase().includes(needle) ||
+        item.category.toLowerCase().includes(needle)
+      );
+    });
+  }, [stickerCategory, stickerQuery]);
+
+  /* ------------------------------ Preview --------------------------------- */
+
+  const renderFilterTint = () => {
+    if (filterOpacity <= 0) return null;
+    return (
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterOpacity }]}
+      />
+    );
+  };
+
+  const renderOverlayMedia = () => {
+    if (!overlay || frame.w <= 0 || frame.h <= 0) return null;
+    const boxW = overlay.width * frame.w;
+    const boxH = overlay.height * frame.h;
+    const left = clamp(overlay.x * frame.w - boxW / 2, 0, Math.max(0, frame.w - boxW));
+    const top = clamp(overlay.y * frame.h - boxH / 2, 0, Math.max(0, frame.h - boxH));
+    return (
+      <>
+        <View
+          style={[styles.overlayBox, { left, top, width: boxW, height: boxH }]}
+          {...overlayDragPan.panHandlers}>
+          {overlay.type === 'video' ? (
+            <Video
+              source={{ uri: overlay.uri }}
+              style={StyleSheet.absoluteFill}
+              resizeMode={ResizeMode.COVER}
+              shouldPlay={isPlaying}
+              isLooping
+              isMuted
+              useNativeControls={false}
+            />
+          ) : (
+            <Image source={{ uri: overlay.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          )}
+        </View>
+        <View
+          style={[styles.overlayResize, { left: left + boxW - 14, top: top + boxH - 14 }]}
+          {...overlayResizePan.panHandlers}
+          accessibilityRole="adjustable"
+          accessibilityLabel="Resize overlay">
+          <Ionicons name="resize" size={12} color={colors.text} />
+        </View>
+      </>
+    );
+  };
+
+  const renderTexts = () => {
+    if (frame.w <= 0) return null;
+    return texts.map((item) => {
+      const inTime = playhead >= item.start && playhead <= item.end;
+      const selected = selectedTextId === item.id;
+      if (!inTime && !selected) return null;
+      return (
+        <DraggableOverlay
+          key={item.id}
+          x={item.x}
+          y={item.y}
+          containerWidth={frame.w}
+          containerHeight={frame.h}
+          onMove={(x, y) => moveText(item.id, x, y)}
+          selected={selected}
+          zIndex={8}>
+          <Pressable onPress={() => openTextEditor(item)} accessibilityLabel={`Text: ${item.text}`}>
+            <AnimatedOverlayBox animation={item.animation} playing={isPlaying}>
+              <Text style={textOverlayStyle(item)}>{item.text || 'Text'}</Text>
+            </AnimatedOverlayBox>
+          </Pressable>
+        </DraggableOverlay>
+      );
+    });
+  };
+
+  const renderStickers = () => {
+    if (frame.w <= 0) return null;
+    return stickers.map((item: StickerOverlay) => {
+      const inTime = playhead >= item.start && playhead <= item.end;
+      const selected = selectedStickerId === item.id;
+      if (!inTime && !selected) return null;
+      return (
+        <DraggableOverlay
+          key={item.id}
+          x={item.x}
+          y={item.y}
+          containerWidth={frame.w}
+          containerHeight={frame.h}
+          onMove={(x, y) => moveSticker(item.id, x, y)}
+          selected={selected}
+          zIndex={9}>
+          <View style={styles.stickerBox}>
+            <Pressable
+              onPress={() => setSelectedStickerId(selected ? null : item.id)}
+              accessibilityLabel={`Sticker ${item.label}`}>
+              <AnimatedOverlayBox animation={item.animation} playing={isPlaying}>
+                <View style={styles.stickerContent}>
+                  <Text style={styles.stickerEmoji}>{item.emoji}</Text>
+                  {item.kind !== 'Emoji' ? <Text style={styles.stickerLabel}>{item.label}</Text> : null}
+                </View>
+              </AnimatedOverlayBox>
+            </Pressable>
+            {selected ? (
+              <TouchableOpacity
+                style={styles.stickerRemove}
+                onPress={() => {
+                  removeSticker(item.id);
+                  setSelectedStickerId(null);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Remove sticker">
+                <Ionicons name="close" size={12} color={colors.text} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </DraggableOverlay>
+      );
+    });
+  };
+
+  const renderCaptions = () => {
+    if (!captionsEnabled || !currentCaption) return null;
+    return (
+      <View pointerEvents="none" style={styles.captionWrap}>
+        <Text style={captionTextStyle(captionsStyle)}>{currentCaption.text}</Text>
+        {currentCaption.text2 ? (
+          <Text style={styles.captionSecond}>{currentCaption.text2}</Text>
+        ) : null}
+      </View>
+    );
+  };
+
+  const renderPreview = () => (
+    <View style={styles.stage} onLayout={onStageLayout}>
+      {frame.w > 0 && activeClip ? (
+        <GestureDetector gesture={pinch}>
+          <View style={[styles.frame, { width: frame.w, height: frame.h }]}>
+            <EffectBox effect={effect} playing={isPlaying} style={StyleSheet.absoluteFill}>
+              <AnimatedReanimated.View style={[StyleSheet.absoluteFill, zoomStyle]}>
+                {activeClip.type === 'video' ? (
+                  <Video
+                    key={activeClip.uri}
+                    ref={videoRef}
+                    source={{ uri: activeClip.uri }}
+                    style={StyleSheet.absoluteFill}
+                    resizeMode={ResizeMode.CONTAIN}
+                    shouldPlay={false}
+                    useNativeControls={false}
+                    onLoad={onVideoLoad}
+                    onPlaybackStatusUpdate={onPlaybackStatusUpdate}
+                  />
+                ) : (
+                  <Image
+                    source={{ uri: activeClip.uri }}
+                    style={StyleSheet.absoluteFill}
+                    contentFit="contain"
+                    cachePolicy="memory-disk"
+                  />
+                )}
+              </AnimatedReanimated.View>
+            </EffectBox>
+
+            {renderFilterTint()}
+
+            {lutOpacity > 0 && lutColor ? (
+              <View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, { backgroundColor: lutColor, opacity: lutOpacity }]}
+              />
+            ) : null}
+
+            {renderOverlayMedia()}
+
+            {safeZone ? <SafeZoneOverlay /> : null}
+
+            {renderCaptions()}
+            {renderTexts()}
+            {renderStickers()}
+
+            {/* Center play / pause */}
+            <TouchableOpacity
+              style={styles.playBtn}
+              onPress={togglePlay}
+              accessibilityRole="button"
+              accessibilityLabel={isPlaying ? 'Pause' : 'Play'}>
+              <Ionicons name={isPlaying ? 'pause' : 'play'} size={24} color={colors.text} />
+            </TouchableOpacity>
+
+            {/* Safe zone toggle */}
+            <TouchableOpacity
+              style={[styles.safeChip, safeZone ? styles.safeChipOn : null]}
+              onPress={() => setSafeZone((value) => !value)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: safeZone }}
+              accessibilityLabel="Safe zone overlay">
+              <Ionicons name="scan-outline" size={13} color={colors.text} />
+              <Text style={styles.safeChipText}>Safe Zone</Text>
+            </TouchableOpacity>
+
+            {/* Background captions progress */}
+            {captionsGenerating ? (
+              <View style={styles.progressPill} pointerEvents="none">
+                <ActivityIndicator size="small" color={colors.text} />
+                <Text style={styles.progressText}>Generating captions... {Math.round(captionsProgress)}%</Text>
+              </View>
+            ) : null}
+
+            {/* First Draft progress */}
+            {firstDraft.status === 'working' ? (
+              <View style={styles.draftOverlay} pointerEvents="none">
+                <ActivityIndicator color={colors.firstDraft} size="large" />
+                <Text style={styles.draftProgressText}>
+                  Creating First Draft... {Math.round(firstDraft.progress)}%
+                </Text>
+              </View>
+            ) : null}
+            {firstDraft.status === 'ready' && !captionsGenerating ? (
+              <View style={styles.draftReady} pointerEvents="none">
+                <Ionicons name="checkmark-circle" size={13} color={colors.firstDraft} />
+                <Text style={styles.draftReadyText}>First Draft ready</Text>
+              </View>
+            ) : null}
+          </View>
+        </GestureDetector>
+      ) : (
+        <View style={styles.stageEmpty}>
+          <Ionicons name="film-outline" size={34} color={colors.secondary} />
+          <Text style={styles.stageEmptyText}>No clip yet. Pick media in the gallery.</Text>
+        </View>
+      )}
+    </View>
+  );
+
+  /* ------------------------------ Tool panels ----------------------------- */
+
+  const renderPanel = () => {
+    if (!activeTool) return null;
+    if (
+      activeTool === 'first-draft' ||
+      activeTool === 'audio' ||
+      activeTool === 'text' ||
+      activeTool === 'stickers' ||
+      activeTool === 'overlay'
+    ) {
+      return null;
+    }
+
+    let body: ReactNode = null;
+    if (activeTool === 'trim') {
+      body = (
+        <View style={styles.panelColumn}>
+          <Text style={styles.panelHint}>
+            Drag the blue handles on the main clip, or tap Split at the playhead.
+          </Text>
+          <Text style={styles.panelValue}>
+            Clip {currentClip + 1} of {clips.length}: {formatDuration(trimStart)} – {formatDuration(trimEnd)}{' '}
+            ({formatDuration(Math.max(0, (trimEnd - trimStart) / speed))} at {formatSpeed(speed)})
+          </Text>
+        </View>
+      );
+    } else if (activeTool === 'effects') {
+      body = (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+          {EFFECT_NAMES.map((name) => (
+            <Chip key={name} label={name} active={effect === name} onPress={() => setEffect(name)} />
+          ))}
+        </ScrollView>
+      );
+    } else if (activeTool === 'filters') {
+      body = (
+        <View style={styles.panelColumn}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {FILTER_PRESETS.map((item) => (
+              <Chip
+                key={item.name}
+                label={item.name}
+                active={filter === item.name}
+                badge={item.isNew ? 'NEW' : null}
+                onPress={() => setFilter(item.name)}
+              />
+            ))}
+          </ScrollView>
+          <View style={styles.sliderRow}>
+            <Text style={styles.sliderText}>Intensity</Text>
+            <View style={styles.sliderFlex}>
+              <Slider value={filterIntensity} min={0} max={100} onChange={setFilterIntensity} />
+            </View>
+            <Text style={styles.sliderValue}>{Math.round(filterIntensity)}</Text>
+          </View>
+        </View>
+      );
+    } else if (activeTool === 'captions') {
+      body = (
+        <ScrollView style={styles.panelScroll} showsVerticalScrollIndicator={false}>
+          <View style={styles.panelRow}>
+            <TouchableOpacity
+              style={[styles.primaryMini, captionsGenerating ? styles.disabled : null]}
+              disabled={captionsGenerating}
+              onPress={() => {
+                if (captions.length > 0) clearCaptions();
+                generateCaptions();
+              }}
+              accessibilityRole="button">
+              <Ionicons name="chatbox-ellipses-outline" size={15} color={colors.text} />
+              <Text style={styles.primaryMiniText}>
+                {captions.length > 0 ? 'Regenerate Captions' : 'Generate Captions'}
+              </Text>
+            </TouchableOpacity>
+            {captions.length > 0 ? (
+              <TouchableOpacity style={styles.ghostMini} onPress={clearCaptions} accessibilityRole="button">
+                <Text style={styles.ghostMiniText}>Clear</Text>
+              </TouchableOpacity>
+            ) : null}
+            {captions.length > 0 ? (
+              <TouchableOpacity
+                style={styles.ghostMini}
+                onPress={() => setCaptionsEnabled(!captionsEnabled)}
+                accessibilityRole="button">
+                <Text style={styles.ghostMiniText}>{captionsEnabled ? 'Hide' : 'Show'}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
+          <Text style={styles.panelLabel}>Style</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {CAPTION_STYLES.map((style) => (
+              <Chip
+                key={style}
+                label={style}
+                active={captionsStyle === style}
+                onPress={() => setCaptionsStyle(style)}
+              />
+            ))}
+          </ScrollView>
+
+          <Text style={styles.panelLabel}>Language</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {CAPTION_LANGUAGES.map((language) => (
+              <Chip
+                key={language}
+                label={language}
+                active={captionsLanguage === language}
+                onPress={() => {
+                  setCaptionsLanguage(language);
+                  if (captionsSecondLanguage === language) setCaptionsSecondLanguage(null);
+                }}
+              />
+            ))}
+          </ScrollView>
+
+          <View style={styles.bilingualRow}>
+            <Text style={styles.panelLabel}>Bilingual Captions</Text>
+            <Switch
+              value={captionsSecondLanguage !== null}
+              onValueChange={(enabled) =>
+                setCaptionsSecondLanguage(enabled ? (captionsLanguage === 'English' ? 'Spanish' : 'English') : null)
+              }
+              trackColor={{ false: colors.border, true: colors.primary }}
+              thumbColor={colors.text}
+              style={styles.smallSwitch}
+            />
+          </View>
+          {captionsSecondLanguage ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+              {CAPTION_LANGUAGES.filter((language) => language !== captionsLanguage).map((language) => (
+                <Chip
+                  key={language}
+                  label={language}
+                  active={captionsSecondLanguage === language}
+                  onPress={() => setCaptionsSecondLanguage(language)}
+                />
+              ))}
+            </ScrollView>
+          ) : null}
+        </ScrollView>
+      );
+    } else if (activeTool === 'lut') {
+      body = (
+        <View style={styles.panelColumn}>
+          <View style={styles.panelRow}>
+            <View style={styles.labsBadge}>
+              <Ionicons name="flask-outline" size={11} color="#FFD600" />
+              <Text style={styles.labsBadgeText}>Labs - Experimental</Text>
+            </View>
+            {!lut ? (
+              <TouchableOpacity style={styles.primaryMini} onPress={() => void importLut()} accessibilityRole="button">
+                <Ionicons name="download-outline" size={15} color={colors.text} />
+                <Text style={styles.primaryMiniText}>Import .cube LUT</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {lut ? (
+            <>
+              <View style={styles.panelRow}>
+                <Text style={styles.panelValue} numberOfLines={1}>
+                  LUT: {lut.name}
+                </Text>
+                {lut.tint ? <Text style={styles.lutApplied}>Preview look</Text> : null}
+                <TouchableOpacity style={styles.ghostMini} onPress={removeLut} accessibilityRole="button">
+                  <Text style={styles.ghostMiniText}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.sliderRow}>
+                <Text style={styles.sliderText}>Intensity</Text>
+                <View style={styles.sliderFlex}>
+                  <Slider value={lut.intensity} min={0} max={100} onChange={setLutIntensity} />
+                </View>
+                <Text style={styles.sliderValue}>{Math.round(lut.intensity)}</Text>
+              </View>
+            </>
+          ) : (
+            <Text style={styles.panelHint}>
+              Pick a .cube file from your device. The preview colour is read from the LUT values.
+            </Text>
+          )}
+          {logSource ? (
+            <Text style={styles.lutSourceText}>
+              LOG footage detected from the camera. Pick the conversion that matches the recording.
+            </Text>
+          ) : null}
+          <Text style={styles.panelLabel}>Log footage conversion</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {LOG_PROFILES.map((profile) => (
+              <Chip
+                key={profile}
+                label={profile}
+                active={activeLogProfile === profile}
+                onPress={() => {
+                  const next = activeLogProfile === profile ? null : profile;
+                  if (lut) setLutLogProfile(next);
+                  else setLogProfile(next);
+                }}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      );
+    } else if (activeTool === 'restyle') {
+      body = (
+        <View style={styles.panelColumn}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {RESTYLE_PRESETS.map((preset) => (
+              <Chip
+                key={preset.id}
+                label={preset.id}
+                active={restylePreset === preset.id}
+                onPress={() => applyRestyle(preset.id)}
+              />
+            ))}
+          </ScrollView>
+          <Text style={styles.panelHint}>
+            One tap applies the colour, filter and text style to the whole Reel.
+          </Text>
+        </View>
+      );
+    } else if (activeTool === 'speed') {
+      body = (
+        <View style={styles.panelColumn}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {SPEED_OPTIONS.map((option) => (
+              <Chip
+                key={option}
+                label={formatSpeed(option)}
+                active={Math.abs(speed - option) < 0.001}
+                onPress={() => setSpeed(option)}
+              />
+            ))}
+          </ScrollView>
+          <Text style={styles.panelHint}>Playback rate changes the timeline length.</Text>
+        </View>
+      );
+    } else if (activeTool === 'animate') {
+      body = (
+        <View style={styles.panelColumn}>
+          <Text style={styles.panelHint}>
+            {animateTargetAnimation !== null
+              ? `Animation for the selected ${selectedAnimateText ? 'text' : 'sticker'}`
+              : 'Tap a text or sticker on the preview to select it, then pick an animation.'}
+          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {OVERLAY_ANIMATIONS.map((animation) => (
+              <Chip
+                key={animation}
+                label={animation}
+                active={animateTargetAnimation === animation}
+                onPress={() => {
+                  if (selectedTextId) setTextAnimation(selectedTextId, animation);
+                  else if (selectedStickerId) setStickerAnimation(selectedStickerId, animation);
+                }}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      );
+    }
+
+    if (!body) return null;
+
+    return (
+      <View style={styles.panel}>
+        <View style={styles.panelHeader}>
+          <Text style={styles.panelTitle}>{TOOL_TITLES[activeTool]}</Text>
+          <TouchableOpacity
+            onPress={() => setActiveTool(null)}
+            style={styles.panelClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close panel">
+            <Ionicons name="chevron-down" size={18} color={colors.secondary} />
+          </TouchableOpacity>
+        </View>
+        {body}
+      </View>
+    );
+  };
+
+  /* ------------------------------ Sheet views ----------------------------- */
+
+  const renderAudioSheet = () => (
+    <BottomSheetScrollView
+      style={styles.sheetFill}
+      contentContainerStyle={styles.sheetContent}
+      keyboardShouldPersistTaps="handled">
+      <View style={styles.sheetHeader}>
+        <Text style={styles.sheetTitle}>Audio</Text>
+        <TouchableOpacity onPress={closeSheet} style={styles.sheetClose} accessibilityLabel="Close audio sheet">
+          <Ionicons name="close" size={22} color={colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.searchBar}>
+        <Ionicons name="search" size={16} color={colors.secondary} />
+        <TextInput
+          style={styles.searchInput}
+          value={audioQuery}
+          onChangeText={setAudioQuery}
+          placeholder="Search music"
+          placeholderTextColor={colors.secondary}
+          autoCorrect={false}
+          returnKeyType="search"
+        />
+      </View>
+
+      <View style={styles.segmentRow}>
+        <Chip label="Trending" active={audioTab === 'trending'} onPress={() => setAudioTab('trending')} />
+        <Chip label="Saved" active={audioTab === 'saved'} onPress={() => setAudioTab('saved')} />
+      </View>
+
+      {trendingTracks.length === 0 ? (
+        <Text style={styles.sheetHint}>
+          {audioTab === 'saved' ? 'No saved tracks yet. Tap the bookmark on a track.' : 'No tracks match your search.'}
+        </Text>
+      ) : (
+        trendingTracks.map((track) => {
+          const selected = audio?.id === track.id;
+          const playing = previewTrackId === track.id;
+          const saved = savedTrackIds.includes(track.id);
+          return (
+            <View key={track.id} style={[styles.trackRow, selected ? styles.trackRowSelected : null]}>
+              <TouchableOpacity
+                style={styles.trackPlay}
+                onPress={() => void toggleTrackPreview(track)}
+                accessibilityRole="button"
+                accessibilityLabel={playing ? `Pause ${track.title}` : `Play ${track.title}`}>
+                <Ionicons name={playing ? 'pause' : 'play'} size={17} color={colors.text} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.trackText}
+                onPress={() => setAudio(track)}
+                accessibilityRole="button"
+                accessibilityLabel={`Use ${track.title}`}>
+                <Text style={[styles.trackTitle, selected ? { color: colors.primary } : null]} numberOfLines={1}>
+                  {track.title}
+                </Text>
+                <Text style={styles.trackArtist} numberOfLines={1}>
+                  {track.artist} · {formatDuration(track.duration)}
+                </Text>
+              </TouchableOpacity>
+              {selected ? <Ionicons name="checkmark-circle" size={19} color={colors.primary} /> : null}
+              <TouchableOpacity
+                style={styles.trackSave}
+                onPress={() => toggleSavedTrack(track.id)}
+                accessibilityRole="button"
+                accessibilityLabel={saved ? `Remove ${track.title} from saved` : `Save ${track.title}`}>
+                <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={18} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+          );
+        })
+      )}
+
+      {audio ? (
+        <TouchableOpacity style={styles.ghostMini} onPress={() => setAudio(null)} accessibilityRole="button">
+          <Text style={styles.ghostMiniText}>Remove music</Text>
+        </TouchableOpacity>
+      ) : null}
+
+      <Text style={styles.sheetSection}>Voiceover</Text>
+      <View style={styles.panelRow}>
+        <TouchableOpacity
+          style={[styles.primaryMini, recordingVoice ? styles.recordingMini : null]}
+          onPress={() => void (recordingVoice ? stopVoiceover() : startVoiceover())}
+          accessibilityRole="button">
+          <Ionicons name={recordingVoice ? 'stop' : 'mic-outline'} size={15} color={colors.text} />
+          <Text style={styles.primaryMiniText}>
+            {recordingVoice ? `Stop · ${formatDuration(voiceSeconds)}` : 'Record voiceover'}
+          </Text>
+        </TouchableOpacity>
+        {voiceoverUri ? (
+          <TouchableOpacity style={styles.ghostMini} onPress={() => setVoiceoverUri(null)} accessibilityRole="button">
+            <Text style={styles.ghostMiniText}>Remove voiceover</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+      {voiceoverUri ? <Text style={styles.sheetHint}>Voiceover recorded on this project.</Text> : null}
+
+      <Text style={styles.sheetSection}>Sound Effects</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+        {SOUND_EFFECTS.map((name) => (
+          <Chip
+            key={name}
+            label={name}
+            active={soundEffect === name}
+            onPress={() => setSoundEffect(soundEffect === name ? null : name)}
+          />
+        ))}
+      </ScrollView>
+
+      <Text style={styles.sheetSection}>Beat Sync</Text>
+      <View style={styles.panelRow}>
+        <TouchableOpacity
+          style={[styles.primaryMini, beatSync ? styles.beatOn : null]}
+          onPress={() => {
+            applyBeatSync();
+          }}
+          accessibilityRole="button">
+          <Ionicons name="pulse-outline" size={15} color={colors.text} />
+          <Text style={styles.primaryMiniText}>{beatSync ? 'Beat Synced · 120 BPM' : 'Auto cut to beat'}</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.sliderRow}>
+        <Text style={styles.sliderText}>Camera</Text>
+        <View style={styles.sliderFlex}>
+          <Slider value={cameraVolume} min={0} max={100} onChange={setCameraVolume} />
+        </View>
+        <Text style={styles.sliderValue}>{Math.round(cameraVolume)}</Text>
+      </View>
+      <View style={styles.sliderRow}>
+        <Text style={styles.sliderText}>Music</Text>
+        <View style={styles.sliderFlex}>
+          <Slider value={musicVolume} min={0} max={100} onChange={setMusicVolume} />
+        </View>
+        <Text style={styles.sliderValue}>{Math.round(musicVolume)}</Text>
+      </View>
+      <View style={{ height: 40 }} />
+    </BottomSheetScrollView>
+  );
+
+  const renderStickersSheet = () => (
+    <BottomSheetFlatList
+      style={styles.sheetFill}
+      data={stickerItems}
+      keyExtractor={(item) => item.id}
+      numColumns={5}
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={styles.stickerListContent}
+      columnWrapperStyle={styles.stickerRow}
+      keyboardShouldPersistTaps="handled"
+      ListHeaderComponent={
+        <View style={styles.stickerHeader}>
+          <View style={styles.sheetHeader}>
+            <Text style={styles.sheetTitle}>Stickers</Text>
+            <Text style={styles.stickerCount}>{STICKER_CATALOG.length}+ stickers</Text>
+            <TouchableOpacity onPress={closeSheet} style={styles.sheetClose} accessibilityLabel="Close stickers sheet">
+              <Ionicons name="close" size={22} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+          <View style={styles.searchBar}>
+            <Ionicons name="search" size={16} color={colors.secondary} />
+            <TextInput
+              style={styles.searchInput}
+              value={stickerQuery}
+              onChangeText={setStickerQuery}
+              placeholder="Search stickers"
+              placeholderTextColor={colors.secondary}
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {STICKER_CATEGORIES.map((category) => (
+              <Chip
+                key={category}
+                label={category}
+                active={stickerCategory === category}
+                onPress={() => setStickerCategory(category)}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      }
+      renderItem={({ item }) => (
+        <TouchableOpacity
+          style={styles.stickerCell}
+          onPress={() => {
+            const id = addSticker(item.kind, item.label, item.emoji);
+            setSelectedStickerId(id);
+            closeSheet();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`Add sticker ${item.name}`}>
+          <Text style={styles.stickerCellEmoji}>{item.emoji}</Text>
+          {item.kind !== 'Emoji' ? (
+            <Text style={styles.stickerCellLabel} numberOfLines={1}>
+              {item.label}
+            </Text>
+          ) : null}
+        </TouchableOpacity>
+      )}
+    />
+  );
+
+  const renderExportSheet = () => (
+    <BottomSheetView style={[styles.sheetFill, styles.sheetContent]}>
+      <View style={styles.sheetHeader}>
+        <Text style={styles.sheetTitle}>Export</Text>
+        <TouchableOpacity onPress={closeSheet} style={styles.sheetClose} accessibilityLabel="Close export sheet">
+          <Ionicons name="close" size={22} color={colors.text} />
+        </TouchableOpacity>
+      </View>
+
+      <Text style={styles.sheetSection}>Resolution</Text>
+      <View style={styles.panelRow}>
+        {(['1080p', '4K'] as const).map((option) => (
+          <Chip
+            key={option}
+            label={option}
+            active={exportSettings.resolution === option}
+            onPress={() => setExportResolution(option)}
+          />
+        ))}
+      </View>
+
+      <Text style={styles.sheetSection}>Frame Rate</Text>
+      <View style={styles.panelRow}>
+        {([30, 60] as const).map((option) => (
+          <Chip
+            key={option}
+            label={`${option} fps`}
+            active={exportSettings.frameRate === option}
+            onPress={() => setExportFrameRate(option)}
+          />
+        ))}
+      </View>
+
+      <Text style={styles.sheetSection}>Quality</Text>
+      <View style={styles.panelRow}>
+        <Chip label="High" active onPress={() => undefined} />
+      </View>
+
+      <View style={styles.watermarkRow}>
+        <Text style={styles.watermarkLabel}>Watermark</Text>
+        <Switch
+          value={exportSettings.watermark}
+          onValueChange={setExportWatermark}
+          trackColor={{ false: colors.border, true: colors.primary }}
+          thumbColor={colors.text}
+        />
+        <Text style={[styles.watermarkState, exportSettings.watermark ? null : { color: colors.firstDraft }]}>
+          {exportSettings.watermark ? 'ON' : 'OFF'}
+        </Text>
+      </View>
+
+      {sharing && shareProgress ? (
+        <View style={styles.shareProgress}>
+          <ActivityIndicator size="small" color={colors.text} />
+          <Text style={styles.shareProgressText}>
+            {shareProgress.label}… {Math.round(shareProgress.value)}%
+          </Text>
+        </View>
+      ) : null}
+      <View style={styles.exportActions}>
+        <TouchableOpacity
+          style={[styles.exportSecondary, sharing ? styles.disabled : null]}
+          disabled={sharing}
+          onPress={handleSaveDraft}
+          accessibilityRole="button">
+          <Ionicons name="albums-outline" size={16} color={colors.text} />
+          <Text style={styles.exportSecondaryText}>Save to Drafts</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.exportPrimary, sharing ? styles.disabled : null]}
+          disabled={sharing}
+          onPress={shareToEsogram}
+          accessibilityRole="button">
+          <Ionicons name="paper-plane-outline" size={16} color={colors.text} />
+          <Text style={styles.exportPrimaryText}>{sharing ? 'Sharing…' : 'Share to Esogram'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.exportCamera, sharing ? styles.disabled : null]}
+          disabled={sharing}
+          onPress={() => void goExportCameraRoll()}
+          accessibilityRole="button">
+          <Ionicons name="download-outline" size={16} color={colors.primary} />
+          <Text style={styles.exportCameraText}>Export to Camera Roll</Text>
+        </TouchableOpacity>
+      </View>
+    </BottomSheetView>
+  );
+
+  const renderOverlaySheet = () => (
+    <BottomSheetView style={[styles.sheetFill, styles.sheetContent]}>
+      <View style={styles.sheetHeader}>
+        <Text style={styles.sheetTitle}>Overlay</Text>
+        <TouchableOpacity onPress={closeSheet} style={styles.sheetClose} accessibilityLabel="Close overlay sheet">
+          <Ionicons name="close" size={22} color={colors.text} />
+        </TouchableOpacity>
+      </View>
+      <Text style={styles.sheetHint}>Add a second photo or video over the main clip. Drag it to move, drag the corner to resize.</Text>
+      <View style={styles.exportActions}>
+        <TouchableOpacity style={styles.exportPrimary} onPress={() => void pickOverlay('image')} accessibilityRole="button">
+          <Ionicons name="image-outline" size={16} color={colors.text} />
+          <Text style={styles.exportPrimaryText}>Choose photo</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.exportPrimary} onPress={() => void pickOverlay('video')} accessibilityRole="button">
+          <Ionicons name="videocam-outline" size={16} color={colors.text} />
+          <Text style={styles.exportPrimaryText}>Choose video</Text>
+        </TouchableOpacity>
+        {overlay ? (
+          <TouchableOpacity
+            style={styles.exportSecondary}
+            onPress={() => {
+              removeOverlay();
+              closeSheet();
+            }}
+            accessibilityRole="button">
+            <Ionicons name="trash-outline" size={16} color={colors.danger} />
+            <Text style={[styles.exportSecondaryText, { color: colors.danger }]}>Remove overlay</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </BottomSheetView>
+  );
+
+  const renderDraftsSheet = () => (
+    <BottomSheetView style={[styles.sheetFill, styles.sheetContent]}>
+      <View style={styles.sheetHeader}>
+        <Text style={styles.sheetTitle}>Drafts</Text>
+        <TouchableOpacity onPress={closeSheet} style={styles.sheetClose} accessibilityLabel="Close drafts sheet">
+          <Ionicons name="close" size={22} color={colors.text} />
+        </TouchableOpacity>
+      </View>
+      {drafts.length === 0 ? (
+        <Text style={styles.sheetHint}>No drafts yet. Tap Export then Save to Drafts.</Text>
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {drafts.map((draft) => (
+            <View key={draft.id} style={styles.draftRow}>
+              <View style={styles.draftText}>
+                <Text style={styles.draftName} numberOfLines={1}>
+                  {draft.name}
+                </Text>
+                <Text style={styles.draftMeta}>
+                  {draft.clips.length} clip{draft.clips.length === 1 ? '' : 's'} ·{' '}
+                  {new Date(draft.savedAt).toLocaleString()}
+                </Text>
+              </View>
+              <TouchableOpacity
+                style={styles.ghostMini}
+                onPress={() => handleLoadDraft(draft.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Load draft ${draft.name}`}>
+                <Text style={styles.ghostMiniText}>Load</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.ghostMini}
+                onPress={() => deleteDraft(draft.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Delete draft ${draft.name}`}>
+                <Ionicons name="trash-outline" size={16} color={colors.danger} />
+              </TouchableOpacity>
+            </View>
+          ))}
+        </ScrollView>
+      )}
+    </BottomSheetView>
+  );
+
+  const snapPoints = useMemo(() => (sheetKind ? SHEET_SNAP[sheetKind] : ['50%']), [sheetKind]);
+
+  /* -------------------------------- Render -------------------------------- */
+
+  return (
+    <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+      {/* Top bar */}
+      <View style={styles.topBar}>
+        <TouchableOpacity
+          style={styles.topBtn}
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Back">
+          <Ionicons name="chevron-back" size={26} color={colors.text} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.projectName}
+          onPress={() => {
+            setNameDraft(projectName);
+            setRenameOpen(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={`Project name ${projectName}. Rename`}>
+          <Text style={styles.projectNameText} numberOfLines={1}>
+            {projectName}
+          </Text>
+          <Ionicons name="pencil" size={11} color={colors.secondary} />
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.draftsBtn}
+          onPress={() => {
+            setSheetKind('drafts');
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Drafts">
+          <Ionicons name="albums-outline" size={21} color={colors.text} />
+          {drafts.length > 0 ? (
+            <View style={styles.draftsBadge}>
+              <Text style={styles.draftsBadgeText}>{drafts.length}</Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.exportBtn}
+          onPress={() => setSheetKind('export')}
+          accessibilityRole="button"
+          accessibilityLabel="Export">
+          <Text style={styles.exportBtnText}>Export</Text>
+        </TouchableOpacity>
+      </View>
+
+      {isTablet ? (
+        <View style={styles.tabletBody}>
+          <View style={styles.tabletLeft}>{renderPreview()}</View>
+          <View style={styles.tabletMiddle}>
+            {renderPanel()}
+            <VideoTimeline
+              onSelectClip={(index) => setCurrentClip(index)}
+              onLongPressClip={(clipId) => setClipMenuId(clipId)}
+              onSelectText={(id) => {
+                setSelectedTextId(id);
+                setSelectedStickerId(null);
+                const item = useEditorStore.getState().texts.find((text) => text.id === id);
+                if (item) openTextEditor(item);
+              }}
+              onSelectSticker={(id) => {
+                setSelectedStickerId(id);
+                setSelectedTextId(null);
+              }}
+              onSelectOverlay={() => setSheetKind('overlay')}
+              onSeek={seekTo}
+              onTrim={(start, end) => {
+                if (isPlaying) pausePlayback();
+                trimActiveClip(start, end);
+              }}
+              selectedTextId={selectedTextId}
+              selectedStickerId={selectedStickerId}
+            />
+          </View>
+          <View style={styles.tabletRight}>
+            <EditorToolbar orientation="vertical" activeTool={activeTool} onSelect={handleToolSelect} />
+          </View>
+        </View>
+      ) : (
+        <>
+          {renderPreview()}
+          {renderPanel()}
+          <EditorToolbar activeTool={activeTool} onSelect={handleToolSelect} />
+          <VideoTimeline
+            onSelectClip={(index) => setCurrentClip(index)}
+            onLongPressClip={(clipId) => setClipMenuId(clipId)}
+            onSelectText={(id) => {
+              setSelectedTextId(id);
+              setSelectedStickerId(null);
+              const item = useEditorStore.getState().texts.find((text) => text.id === id);
+              if (item) openTextEditor(item);
+            }}
+            onSelectSticker={(id) => {
+              setSelectedStickerId(id);
+              setSelectedTextId(null);
+            }}
+            onSelectOverlay={() => setSheetKind('overlay')}
+            onSeek={seekTo}
+            onTrim={(start, end) => {
+              if (isPlaying) pausePlayback();
+              trimActiveClip(start, end);
+            }}
+            selectedTextId={selectedTextId}
+            selectedStickerId={selectedStickerId}
+          />
+        </>
+      )}
+
+      {/* Bottom sheet: audio / stickers / export / overlay / drafts */}
+      <BottomSheetModal
+        ref={sheetRef}
+        snapPoints={snapPoints}
+        enablePanDownToClose
+        backdropComponent={renderBackdrop}
+        backgroundStyle={styles.sheetBg}
+        handleIndicatorStyle={styles.sheetHandle}
+        keyboardBlurBehavior="restore"
+        onDismiss={() => {
+          setSheetKind(null);
+          setActiveTool((current) =>
+            current === 'audio' || current === 'stickers' || current === 'overlay' ? null : current
+          );
+        }}>
+        {sheetKind === 'audio' ? renderAudioSheet() : null}
+        {sheetKind === 'stickers' ? renderStickersSheet() : null}
+        {sheetKind === 'export' ? renderExportSheet() : null}
+        {sheetKind === 'overlay' ? renderOverlaySheet() : null}
+        {sheetKind === 'drafts' ? renderDraftsSheet() : null}
+      </BottomSheetModal>
+
+      {/* Text editor modal */}
+      <Modal
+        visible={textModal !== null}
+        transparent
+        animationType="slide"
+        statusBarTranslucent
+        onRequestClose={() => setTextModal(null)}>
+        <KeyboardAvoidingView
+          style={styles.modalRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={styles.modalBackdrop} onPress={() => setTextModal(null)} />
+          {textModal ? (
+            <View style={styles.textPanel}>
+              <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>{textModal.id ? 'Edit text' : 'Add text'}</Text>
+                <TouchableOpacity
+                  onPress={() => setTextModal(null)}
+                  style={styles.sheetClose}
+                  accessibilityLabel="Close text editor">
+                  <Ionicons name="close" size={22} color={colors.text} />
+                </TouchableOpacity>
+              </View>
+              <TextInput
+                style={styles.textInput}
+                value={textModal.text}
+                onChangeText={(text) => setTextModal((current) => (current ? { ...current, text } : current))}
+                placeholder="Add text"
+                placeholderTextColor={colors.secondary}
+                autoFocus
+                multiline
+                maxLength={120}
+              />
+              <Text style={styles.panelLabel}>Font</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+                {TEXT_FONTS.map((font) => (
+                  <Chip
+                    key={font}
+                    label={font}
+                    active={textModal.font === font}
+                    onPress={() => setTextModal((current) => (current ? { ...current, font } : current))}
+                  />
+                ))}
+              </ScrollView>
+              <Text style={styles.panelLabel}>Color</Text>
+              <View style={styles.panelRow}>
+                {TEXT_COLORS.map((color) => (
+                  <TouchableOpacity
+                    key={color}
+                    style={[
+                      styles.swatch,
+                      { backgroundColor: color },
+                      textModal.color === color ? styles.swatchActive : null,
+                    ]}
+                    onPress={() => setTextModal((current) => (current ? { ...current, color } : current))}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Text color ${color}`}
+                  />
+                ))}
+              </View>
+              <View style={styles.watermarkRow}>
+                <Text style={styles.watermarkLabel}>Background</Text>
+                <Switch
+                  value={textModal.background}
+                  onValueChange={(background) =>
+                    setTextModal((current) => (current ? { ...current, background } : current))
+                  }
+                  trackColor={{ false: colors.border, true: colors.primary }}
+                  thumbColor={colors.text}
+                />
+              </View>
+              <View style={styles.textActions}>
+                {textModal.id ? (
+                  <TouchableOpacity
+                    style={styles.deleteBtn}
+                    onPress={() => {
+                      const id = textModal.id;
+                      if (id) {
+                        removeText(id);
+                        if (selectedTextId === id) setSelectedTextId(null);
+                      }
+                      setTextModal(null);
+                    }}
+                    accessibilityRole="button">
+                    <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                    <Text style={[styles.deleteBtnText]}>Delete</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity style={styles.ghostMini} onPress={() => setTextModal(null)} accessibilityRole="button">
+                    <Text style={styles.ghostMiniText}>Cancel</Text>
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  style={styles.primaryMini}
+                  onPress={() => {
+                    const value = textModal.text.trim();
+                    if (!value) {
+                      Alert.alert('Text', 'Type some text first.');
+                      return;
+                    }
+                    if (textModal.id) {
+                      updateText(textModal.id, {
+                        text: value,
+                        font: textModal.font,
+                        color: textModal.color,
+                        background: textModal.background,
+                      });
+                      setSelectedTextId(textModal.id);
+                    } else {
+                      const id = addText({
+                        text: value,
+                        font: textModal.font,
+                        color: textModal.color,
+                        background: textModal.background,
+                      });
+                      setSelectedTextId(id);
+                    }
+                    setTextModal(null);
+                  }}
+                  accessibilityRole="button">
+                  <Text style={styles.primaryMiniText}>{textModal.id ? 'Done' : 'Add'}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Rename project modal */}
+      <Modal visible={renameOpen} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setRenameOpen(false)}>
+        <View style={styles.modalCenter}>
+          <Pressable style={styles.modalBackdrop} onPress={() => setRenameOpen(false)} />
+          <View style={styles.renameCard}>
+            <Text style={styles.sheetTitle}>Project name</Text>
+            <TextInput
+              style={styles.textInput}
+              value={nameDraft}
+              onChangeText={setNameDraft}
+              placeholder="Untitled"
+              placeholderTextColor={colors.secondary}
+              autoFocus
+              maxLength={40}
+            />
+            <View style={styles.textActions}>
+              <TouchableOpacity style={styles.ghostMini} onPress={() => setRenameOpen(false)}>
+                <Text style={styles.ghostMiniText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.primaryMini}
+                onPress={() => {
+                  setProjectName(nameDraft);
+                  setRenameOpen(false);
+                }}>
+                <Text style={styles.primaryMiniText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Clip menu (long press on a clip) */}
+      <Modal
+        visible={clipMenuId !== null}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setClipMenuId(null)}>
+        <View style={styles.modalCenter}>
+          <Pressable style={styles.modalBackdrop} onPress={() => setClipMenuId(null)} />
+          <View style={styles.clipMenu}>
+            <Text style={styles.clipMenuTitle}>Clip {clipMenuIndex >= 0 ? clipMenuIndex + 1 : ''}</Text>
+            <TouchableOpacity
+              style={styles.clipMenuRow}
+              onPress={() => {
+                const id = clipMenuId;
+                setClipMenuId(null);
+                if (id) {
+                  const index = useEditorStore.getState().clips.findIndex((clip) => clip.id === id);
+                  if (index >= 0) duplicateClip(index);
+                }
+              }}
+              accessibilityRole="button">
+              <Ionicons name="copy-outline" size={18} color={colors.text} />
+              <Text style={styles.clipMenuText}>Duplicate</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.clipMenuRow}
+              onPress={() => {
+                const id = clipMenuId;
+                setClipMenuId(null);
+                if (id) {
+                  const index = useEditorStore.getState().clips.findIndex((clip) => clip.id === id);
+                  if (index >= 0) void replaceClipWithPicker(index);
+                }
+              }}
+              accessibilityRole="button">
+              <Ionicons name="swap-horizontal-outline" size={18} color={colors.text} />
+              <Text style={styles.clipMenuText}>Replace</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.clipMenuRow}
+              onPress={() => {
+                const id = clipMenuId;
+                setClipMenuId(null);
+                if (id) {
+                  const index = useEditorStore.getState().clips.findIndex((clip) => clip.id === id);
+                  if (index >= 0 && !discardClip(index)) {
+                    Alert.alert('Keep one clip', 'A reel needs at least one clip. Trim it instead.');
+                  }
+                }
+              }}
+              accessibilityRole="button">
+              <Ionicons name="trash-outline" size={18} color={colors.danger} />
+              <Text style={[styles.clipMenuText, { color: colors.danger }]}>Discard</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+/** Helper used by the sticker list: the search covers every category. */
+function catFilterMismatch(category: StickerCategory, selected: StickerCategory, needle: string): boolean {
+  if (needle.length > 0) return false;
+  return category !== selected;
+}
+
+const TOOL_TITLES: Record<EditorTool, string> = {
+  'first-draft': 'First Draft',
+  trim: 'Trim',
+  audio: 'Audio',
+  text: 'Text',
+  stickers: 'Stickers',
+  effects: 'Effects',
+  filters: 'Filters',
+  captions: 'Captions',
+  lut: 'LUT · Labs',
+  restyle: 'Restyle',
+  overlay: 'Overlay',
+  speed: 'Speed',
+  animate: 'Animate',
+};
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  flex: {
+    flex: 1,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 52,
+    paddingHorizontal: 6,
+    gap: 4,
+  },
+  topBtn: {
+    width: TOUCH,
+    height: TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  projectName: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 6,
+  },
+  projectNameText: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '800',
+    maxWidth: 150,
+  },
+  draftsBtn: {
+    width: TOUCH,
+    height: TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  draftsBadge: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  draftsBadgeText: {
+    color: colors.text,
+    fontSize: 9,
+    fontWeight: '900',
+  },
+  exportBtn: {
+    height: 36,
+    paddingHorizontal: 16,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
+  },
+  exportBtnText: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  tabletBody: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  tabletLeft: {
+    flex: 1.15,
+  },
+  tabletMiddle: {
+    flex: 1.2,
+    justifyContent: 'flex-end',
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  tabletRight: {
+    width: 200,
+  },
+  stage: {
+    flex: 1,
+    minHeight: 150,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  stageEmpty: {
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 24,
+  },
+  stageEmptyText: {
+    color: colors.secondary,
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  frame: {
+    backgroundColor: colors.background,
+    borderRadius: radius.sm,
+    overflow: 'hidden',
+  },
+  playBtn: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '44%',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  safeChip: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  safeChipOn: {
+    backgroundColor: colors.primary,
+  },
+  safeChipText: {
+    color: colors.text,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  progressPill: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    maxWidth: '72%',
+  },
+  progressText: {
+    color: colors.text,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  draftOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 16,
+  },
+  draftProgressText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  draftReady: {
+    position: 'absolute',
+    bottom: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  draftReadyText: {
+    color: colors.firstDraft,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  zoneTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: `${SAFE_ZONE.top * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.8)',
+  },
+  zoneBottom: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: `${SAFE_ZONE.bottom * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.8)',
+  },
+  zoneLeft: {
+    position: 'absolute',
+    top: `${SAFE_ZONE.top * 100}%`,
+    bottom: `${SAFE_ZONE.bottom * 100}%`,
+    left: 0,
+    width: `${SAFE_ZONE.side * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+  },
+  zoneRight: {
+    position: 'absolute',
+    top: `${SAFE_ZONE.top * 100}%`,
+    bottom: `${SAFE_ZONE.bottom * 100}%`,
+    right: 0,
+    width: `${SAFE_ZONE.side * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.34)',
+  },
+  overlayBox: {
+    position: 'absolute',
+    borderRadius: 6,
+    overflow: 'hidden',
+    backgroundColor: colors.card,
+    zIndex: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.5)',
+  },
+  overlayResize: {
+    position: 'absolute',
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
+  },
+  captionWrap: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    bottom: '37%',
+    alignItems: 'center',
+    gap: 4,
+    zIndex: 7,
+  },
+  captionSecond: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.9)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
+  },
+  stickerBox: {
+    position: 'relative',
+  },
+  stickerContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderRadius: radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  stickerEmoji: {
+    fontSize: 22,
+  },
+  stickerLabel: {
+    color: '#111111',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  stickerRemove: {
+    position: 'absolute',
+    top: -8,
+    right: -8,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: colors.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /* Panels */
+  panel: {
+    backgroundColor: '#111111',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+    paddingHorizontal: 12,
+    paddingTop: 6,
+    paddingBottom: 8,
+    maxHeight: 158,
+  },
+  panelHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  panelTitle: {
+    color: colors.secondary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  panelClose: {
+    width: 30,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  panelColumn: {
+    gap: 4,
+  },
+  panelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  panelScroll: {
+    maxHeight: 128,
+  },
+  panelLabel: {
+    color: colors.secondary,
+    fontSize: 10,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  panelHint: {
+    color: colors.secondary,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  panelValue: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  sliderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sliderFlex: {
+    flex: 1,
+  },
+  sliderText: {
+    color: colors.secondary,
+    fontSize: 11,
+    fontWeight: '700',
+    width: 52,
+  },
+  sliderValue: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '800',
+    width: 28,
+    textAlign: 'right',
+  },
+  primaryMini: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  primaryMiniText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  ghostMini: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 34,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+  },
+  ghostMiniText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+  recordingMini: {
+    backgroundColor: colors.danger,
+  },
+  beatOn: {
+    backgroundColor: '#0A7A45',
+  },
+  labsBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderColor: '#FFD600',
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  labsBadgeText: {
+    color: '#FFD600',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  lutApplied: {
+    color: colors.firstDraft,
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  lutSourceText: {
+    color: '#FFD600',
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '600',
+  },
+  shareProgress: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+  },
+  shareProgressText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  bilingualRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 2,
+  },
+  smallSwitch: {
+    transform: [{ scaleX: 0.8 }, { scaleY: 0.8 }],
+  },
+  /* Sheets */
+  sheetBg: {
+    backgroundColor: colors.sheet,
+  },
+  sheetHandle: {
+    backgroundColor: '#444444',
+    width: 40,
+  },
+  sheetFill: {
+    flex: 1,
+  },
+  sheetContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 24,
+    gap: 4,
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  sheetTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+  },
+  sheetClose: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetHint: {
+    color: colors.secondary,
+    fontSize: 12,
+    lineHeight: 17,
+    marginBottom: 6,
+  },
+  sheetSection: {
+    color: colors.secondary,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+    marginTop: 12,
+    marginBottom: 4,
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: 12,
+    height: 42,
+    marginBottom: 8,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  segmentRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 8,
+  },
+  trackRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 52,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    marginBottom: 4,
+  },
+  trackRowSelected: {
+    backgroundColor: 'rgba(0, 149, 246, 0.14)',
+  },
+  trackPlay: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackText: {
+    flex: 1,
+  },
+  trackTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  trackArtist: {
+    color: colors.secondary,
+    fontSize: 12,
+    marginTop: 1,
+  },
+  trackSave: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stickerHeader: {
+    paddingTop: 2,
+  },
+  stickerCount: {
+    color: colors.firstDraft,
+    fontSize: 11,
+    fontWeight: '800',
+    flex: 1,
+    marginLeft: 10,
+  },
+  stickerListContent: {
+    paddingHorizontal: 10,
+    paddingBottom: 40,
+  },
+  stickerRow: {
+    gap: 6,
+  },
+  stickerCell: {
+    width: '19%',
+    aspectRatio: 1,
+    borderRadius: radius.md,
+    backgroundColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 6,
+    paddingHorizontal: 2,
+  },
+  stickerCellEmoji: {
+    fontSize: 26,
+  },
+  stickerCellLabel: {
+    color: colors.secondary,
+    fontSize: 8,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  watermarkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+  },
+  watermarkLabel: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+    flex: 1,
+  },
+  watermarkState: {
+    color: colors.secondary,
+    fontSize: 12,
+    fontWeight: '800',
+    width: 30,
+  },
+  exportActions: {
+    marginTop: 14,
+    gap: 10,
+  },
+  exportPrimary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: TOUCH,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+  },
+  exportPrimaryText: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  exportSecondary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: TOUCH,
+    borderRadius: radius.md,
+    backgroundColor: colors.border,
+  },
+  exportSecondaryText: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  exportCamera: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: TOUCH,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.primary,
+  },
+  exportCameraText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  draftRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  draftText: {
+    flex: 1,
+  },
+  draftName: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  draftMeta: {
+    color: colors.secondary,
+    fontSize: 11,
+    marginTop: 2,
+  },
+  /* Modals */
+  modalRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  modalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: colors.scrim,
+  },
+  modalCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  textPanel: {
+    backgroundColor: colors.sheet,
+    borderTopLeftRadius: radius.md,
+    borderTopRightRadius: radius.md,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 28,
+  },
+  textInput: {
+    backgroundColor: colors.border,
+    color: colors.text,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 16,
+    minHeight: 48,
+    marginBottom: 6,
+  },
+  swatch: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: 'rgba(255,255,255,0.25)',
+  },
+  swatchActive: {
+    borderColor: colors.text,
+    transform: [{ scale: 1.12 }],
+  },
+  textActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 10,
+    marginTop: 14,
+  },
+  deleteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 34,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    marginRight: 'auto',
+  },
+  deleteBtnText: {
+    color: colors.danger,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  renameCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.sheet,
+    borderRadius: radius.md,
+    padding: 16,
+    gap: 8,
+  },
+  clipMenu: {
+    width: 240,
+    backgroundColor: colors.sheet,
+    borderRadius: radius.md,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  clipMenuTitle: {
+    color: colors.secondary,
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  clipMenuRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 46,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+  },
+  clipMenuText: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+});

@@ -1172,9 +1172,9 @@ export function ProfileScreen() {
 
       {/* Create menu */}
       <Sheet visible={createSheet} onClose={() => setCreateSheet(false)} title="Create">
-        <ListRow title="Post" icon="image-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/post'); }} />
-        <ListRow title="Reel" icon="videocam-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/reel'); }} />
-        <ListRow title="Story" icon="aperture-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/story'); }} />
+        <ListRow title="Post" icon="image-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/gallery?mode=post'); }} />
+        <ListRow title="Reel" icon="videocam-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/gallery?mode=reel'); }} />
+        <ListRow title="Story" icon="aperture-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/camera?mode=story'); }} />
         <ListRow title="Live" icon="radio-outline" onPress={() => { if (!guardRestrictedAction('live')) return; setCreateSheet(false); go('/create/live'); }} />
       </Sheet>
 

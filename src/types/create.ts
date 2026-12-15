@@ -1,0 +1,214 @@
+/** Shared types for the Create flow: gallery -> camera -> editor -> export. */
+
+export type MediaKind = 'photo' | 'video';
+
+/** What the Create flow makes. A video goes to the reels editor, a photo to the post editor. */
+export type CreateType = 'post' | 'reel';
+
+/** Entry points of the Create sheet on Home. */
+export type CreateMode = 'reel' | 'post' | 'story' | 'live' | 'edits-pro';
+
+/** Part of a video picked in the "Trim on Import" popup. Seconds in the source file. */
+export type ImportTrim = { start: number; end: number };
+
+/** One asset picked in the gallery or captured in the camera. */
+export type MediaAsset = {
+  id: string;
+  uri: string;
+  type: MediaKind;
+  width: number;
+  height: number;
+  /** Full length in seconds. 0 for a photo. */
+  duration: number;
+  filename?: string;
+  creationTime?: number;
+  albumId?: string | null;
+  thumbnail?: string | null;
+  /** "Trim on Import": only this source range enters the timeline. */
+  trim?: ImportTrim;
+  /** Captured with the LOG video mode in the camera. */
+  isLog?: boolean;
+};
+
+/**
+ * One clip on the main video track.
+ * `start` and `end` are seconds inside the source file.
+ */
+export type EditorClip = {
+  id: string;
+  uri: string;
+  type: MediaKind;
+  /** Full length of the source file in seconds. */
+  sourceDuration: number;
+  start: number;
+  end: number;
+};
+
+export type TextFont = 'Classic' | 'Modern' | 'Bold' | 'Typewriter';
+
+export type OverlayAnimation = 'None' | 'Fade In' | 'Pop' | 'Slide' | 'Bounce';
+
+/**
+ * A text overlay. `x` and `y` are the centre of the box, 0 to 1 of the preview.
+ * `start` and `end` are timeline seconds, drawn as a block on the text track.
+ */
+export type TextOverlay = {
+  id: string;
+  text: string;
+  font: TextFont;
+  color: string;
+  background: boolean;
+  x: number;
+  y: number;
+  start: number;
+  end: number;
+  animation: OverlayAnimation;
+};
+
+export type StickerKind =
+  | 'GIF'
+  | 'Poll'
+  | 'Location'
+  | 'Mention'
+  | 'Hashtag'
+  | 'Music'
+  | 'Timer'
+  | 'Question'
+  | 'Emoji';
+
+export type StickerOverlay = {
+  id: string;
+  kind: StickerKind;
+  label: string;
+  emoji: string;
+  x: number;
+  y: number;
+  start: number;
+  end: number;
+  animation: OverlayAnimation;
+};
+
+/** A second photo or video drawn over the main clip. Sizes are shares of the preview. */
+export type OverlayMedia = {
+  uri: string;
+  type: MediaKind;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type AudioTrack = {
+  id: string;
+  title: string;
+  artist: string;
+  /** Length in seconds. */
+  duration: number;
+  previewUrl: string;
+};
+
+export type CaptionStyle = 'Classic' | 'Bold' | 'Karaoke' | 'Typewriter';
+
+/** One caption word on the captions track. `text2` is the bilingual line. */
+export type CaptionWord = {
+  id: string;
+  text: string;
+  text2: string;
+  start: number;
+  end: number;
+};
+
+export type LogProfile = 'S-Log' | 'V-Log' | 'C-Log';
+
+export type LutState = {
+  name: string;
+  uri: string;
+  /** 0 to 100. */
+  intensity: number;
+  /** Log footage conversion applied before the LUT. */
+  logProfile: LogProfile | null;
+  /** Preview tint taken from the LUT values, when the file could be read. */
+  tint?: string;
+  /** Overlay opacity of `tint` at intensity 100. */
+  tintOpacity?: number;
+};
+
+export type FilterName =
+  | 'Normal'
+  | 'Saudade'
+  | 'Cafuné'
+  | 'Borogodó'
+  | 'Paris'
+  | 'Los Angeles'
+  | 'Oslo';
+
+export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
+
+export type RestylePreset = 'Cinematic' | 'Vintage' | 'Clean' | 'Bold' | 'Soft';
+
+export type ExportResolution = '1080p' | '4K';
+export type ExportFrameRate = 30 | 60;
+
+export type ExportSettings = {
+  resolution: ExportResolution;
+  frameRate: ExportFrameRate;
+  quality: 'High';
+  watermark: boolean;
+};
+
+/** A saved edit project, shown in the Drafts sheet. */
+export type EditorDraft = {
+  id: string;
+  name: string;
+  savedAt: string;
+  clips: EditorClip[];
+  texts: TextOverlay[];
+  stickers: StickerOverlay[];
+  audio: AudioTrack | null;
+  voiceoverUri: string | null;
+  soundEffect: string | null;
+  beatSync: boolean;
+  filter: FilterName;
+  filterIntensity: number;
+  effect: EffectName;
+  lut: LutState | null;
+  logSource: boolean;
+  logProfile: LogProfile | null;
+  speed: number;
+  cameraVolume: number;
+  musicVolume: number;
+  overlay: OverlayMedia | null;
+  captions: CaptionWord[];
+  captionsEnabled: boolean;
+  captionsStyle: CaptionStyle;
+  captionsLanguage: string;
+  captionsSecondLanguage: string | null;
+  exportSettings: ExportSettings;
+};
+
+/** The payload the editor sends out with Export. */
+export type EditorResultData = {
+  videoUri: string;
+  trimStart: number;
+  trimEnd: number;
+  speed: number;
+  filter: FilterName;
+  filterIntensity: number;
+  effect: EffectName;
+  lut: LutState | null;
+  logProfile: LogProfile | null;
+  texts: TextOverlay[];
+  stickers: StickerOverlay[];
+  audio: AudioTrack | null;
+  voiceoverUri: string | null;
+  soundEffect: string | null;
+  cameraVolume: number;
+  musicVolume: number;
+  overlay: OverlayMedia | null;
+  captions: CaptionWord[];
+  captionsEnabled: boolean;
+  captionsStyle: CaptionStyle;
+  clips: { uri: string; start: number; end: number }[];
+  exportSettings: ExportSettings;
+  type: CreateType;
+};

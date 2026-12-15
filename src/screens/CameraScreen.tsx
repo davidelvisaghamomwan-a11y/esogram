@@ -1,0 +1,1202 @@
+/**
+ * Camera - November 2026.
+ *
+ * Full-screen 9:16 CameraView.
+ * Top: [X] [Flash] [Flip] [Timer 3s/10s] [Speed 0.5x/1x/2x] [LOG]
+ * Side: [Filters] [LUT] [Green Screen]
+ * Bottom: Mode selector [Post] [Story] [Reel] [Live] + capture + gallery thumb
+ *
+ * Post = photo. Story / Reel / Live = video. Hold the capture button to record:
+ * at least 3 seconds, at most 3 minutes for a Reel. Recording shows a red
+ * progress ring, a timer and the safe zone overlay.
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { Video, ResizeMode } from 'expo-av';
+import {
+  CameraView,
+  useCameraPermissions,
+  useMicrophonePermissions,
+  type CameraType,
+  type FlashMode,
+} from 'expo-camera';
+import { Image } from 'expo-image';
+import * as MediaLibrary from 'expo-media-library';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Linking,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { RootStackScreenProps } from '../navigation/types';
+import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
+import type { CreateMode, MediaAsset } from '../types/create';
+import { formatDuration } from '../utils/format';
+
+type CameraMode = 'Post' | 'Story' | 'Reel' | 'Live';
+type CaptureMode = 'photo' | 'video';
+
+const CAMERA_MODES: CameraMode[] = ['Post', 'Story', 'Reel', 'Live'];
+const MIN_RECORD_SECONDS = 3;
+const REEL_MAX_SECONDS = 180; // 3 minutes in 2026
+const SHORT_MAX_SECONDS = 60;
+
+const FILTER_LOOKS: { name: string; color: string; opacity: number }[] = [
+  { name: 'None', color: 'transparent', opacity: 0 },
+  { name: 'Warm', color: '#FFAA5A', opacity: 0.16 },
+  { name: 'Cool', color: '#5AA0FF', opacity: 0.16 },
+  { name: 'Mono', color: '#808080', opacity: 0.32 },
+];
+
+const LUT_LOOKS: { name: string; color: string; opacity: number }[] = [
+  { name: 'None', color: 'transparent', opacity: 0 },
+  { name: 'Film', color: '#FFC88C', opacity: 0.14 },
+  { name: 'Teal', color: '#00BEB4', opacity: 0.16 },
+  { name: 'Noir', color: '#14141E', opacity: 0.4 },
+];
+
+type Captured = {
+  uri: string;
+  type: CaptureMode;
+  duration: number;
+  width: number;
+  height: number;
+  isLog: boolean;
+};
+
+function modeFromParam(mode: CreateMode | undefined): CameraMode {
+  if (mode === 'post') return 'Post';
+  if (mode === 'story') return 'Story';
+  if (mode === 'live') return 'Live';
+  return 'Reel';
+}
+
+function createModeForCamera(mode: CameraMode): CreateMode {
+  if (mode === 'Post') return 'post';
+  if (mode === 'Story') return 'story';
+  if (mode === 'Live') return 'live';
+  return 'reel';
+}
+
+function SafeZoneOverlay() {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View style={styles.zoneTop} />
+      <View style={styles.zoneBottom} />
+      <View style={styles.zoneLeft} />
+      <View style={styles.zoneRight} />
+    </View>
+  );
+}
+
+/** 36 dots around the capture button; the red ones show recording progress. */
+function RecordingRing({ progress }: { progress: number }) {
+  const active = Math.round(Math.max(0, Math.min(1, progress)) * 36);
+  return (
+    <View pointerEvents="none" style={styles.ring}>
+      {Array.from({ length: 36 }).map((_, index) => (
+        <View
+          key={index}
+          style={[styles.ringSlot, { transform: [{ rotate: `${index * 10}deg` }] }]}>
+          <View style={[styles.ringDot, index < active ? styles.ringDotOn : null]} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export default function CameraScreen({ navigation, route }: RootStackScreenProps<'Camera'>) {
+  const insets = useSafeAreaInsets();
+  const { width: winW } = useWindowDimensions();
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [micPermission, requestMicrophonePermission] = useMicrophonePermissions();
+
+  const [cameraMode, setCameraMode] = useState<CameraMode>(() => modeFromParam(route.params?.mode));
+  const [facing, setFacing] = useState<CameraType>('back');
+  const [flash, setFlash] = useState<FlashMode>('off');
+  const [timer, setTimer] = useState<0 | 3 | 10>(0);
+  const [speed, setSpeed] = useState<0.5 | 1 | 2>(1);
+  const [logMode, setLogMode] = useState(false);
+  const [filterIndex, setFilterIndex] = useState(0);
+  const [lutIndex, setLutIndex] = useState(0);
+  const [greenScreen, setGreenScreen] = useState(false);
+
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [countdown, setCountdown] = useState<number | null>(null);
+  const [captured, setCaptured] = useState<Captured | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(true);
+  const [galleryUri, setGalleryUri] = useState<string | null>(null);
+  const [hint, setHint] = useState<string | null>(null);
+
+  const cameraRef = useRef<CameraView>(null);
+  const startedAt = useRef(0);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recordTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingRef = useRef(false);
+  const busyRef = useRef(false);
+  const holdRef = useRef(false);
+  const mountedRef = useRef(true);
+  const lastReleaseRef = useRef(0);
+  const askedRef = useRef(false);
+
+  const isVideo = cameraMode !== 'Post';
+  const maxSeconds = cameraMode === 'Reel' ? REEL_MAX_SECONDS : SHORT_MAX_SECONDS;
+  const filterLook = FILTER_LOOKS[filterIndex % FILTER_LOOKS.length];
+  const lutLook = LUT_LOOKS[lutIndex % LUT_LOOKS.length];
+
+  /* ------------------------------ Lifecycle ------------------------------- */
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const camera = cameraRef.current;
+    return () => {
+      mountedRef.current = false;
+      if (holdTimer.current) clearTimeout(holdTimer.current);
+      if (recordTimer.current) clearInterval(recordTimer.current);
+      if (countdownTimer.current) clearInterval(countdownTimer.current);
+      if (recordingRef.current) camera?.stopRecording();
+    };
+  }, []);
+
+  // Ask for camera + microphone once, when the screen opens.
+  useEffect(() => {
+    if (askedRef.current) return;
+    if (cameraPermission && micPermission) {
+      if (!cameraPermission.granted && cameraPermission.canAskAgain) {
+        askedRef.current = true;
+        void requestCameraPermission().then(() => {
+          if (!micPermission.granted && micPermission.canAskAgain) void requestMicrophonePermission();
+        });
+      } else if (!micPermission.granted && micPermission.canAskAgain) {
+        askedRef.current = true;
+        void requestMicrophonePermission();
+      }
+    }
+  }, [cameraPermission, micPermission, requestCameraPermission, requestMicrophonePermission]);
+
+  // Newest gallery photo for the bottom-left thumbnail.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const permission = await MediaLibrary.getPermissionsAsync();
+        if (!permission.granted) return;
+        const page = await MediaLibrary.getAssetsAsync({
+          first: 1,
+          mediaType: ['photo'],
+          sortBy: 'creationTime',
+        });
+        if (alive) setGalleryUri(page.assets[0]?.uri ?? null);
+      } catch {
+        // No thumbnail without library access.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hint) return;
+    const id = setTimeout(() => setHint(null), 1900);
+    return () => clearTimeout(id);
+  }, [hint]);
+
+  /* ------------------------------ Countdown ------------------------------- */
+
+  const cancelCountdown = () => {
+    if (countdownTimer.current) clearInterval(countdownTimer.current);
+    countdownTimer.current = null;
+    setCountdown(null);
+  };
+
+  const runCountdown = (action: () => void) => {
+    if (timer === 0) {
+      action();
+      return;
+    }
+    let left: number = timer;
+    setCountdown(left);
+    countdownTimer.current = setInterval(() => {
+      left -= 1;
+      if (left <= 0) {
+        if (countdownTimer.current) clearInterval(countdownTimer.current);
+        countdownTimer.current = null;
+        setCountdown(null);
+        action();
+        return;
+      }
+      setCountdown(left);
+    }, 1000);
+  };
+
+  /* ------------------------------- Photo ---------------------------------- */
+
+  const takePhoto = async () => {
+    if (!cameraRef.current || busyRef.current) return;
+    busyRef.current = true;
+    try {
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.9 });
+      if (photo?.uri && mountedRef.current) {
+        setCaptured({
+          uri: photo.uri,
+          type: 'photo',
+          duration: 0,
+          width: photo.width ?? 1080,
+          height: photo.height ?? 1920,
+          isLog: false,
+        });
+        setPreviewPlaying(true);
+      }
+    } catch {
+      if (mountedRef.current) Alert.alert('Camera', 'Could not take the photo. Try again.');
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  /* ------------------------------- Video ---------------------------------- */
+
+  const startRecording = async () => {
+    if (!cameraRef.current || recordingRef.current || busyRef.current) return;
+    if (!micPermission?.granted) {
+      setHint('Microphone permission is needed to record video.');
+      return;
+    }
+    const limit = cameraMode === 'Reel' ? REEL_MAX_SECONDS : SHORT_MAX_SECONDS;
+    const log = logMode;
+    recordingRef.current = true;
+    setRecording(true);
+    setRecordSeconds(0);
+    setHint(null);
+    startedAt.current = Date.now();
+
+    recordTimer.current = setInterval(() => {
+      const elapsed = (Date.now() - startedAt.current) / 1000;
+      setRecordSeconds(Math.min(limit, elapsed));
+      if (elapsed >= limit) cameraRef.current?.stopRecording();
+    }, 100);
+
+    try {
+      const video = await cameraRef.current.recordAsync({ maxDuration: limit });
+      const elapsed = (Date.now() - startedAt.current) / 1000;
+      if (video?.uri && mountedRef.current) {
+        if (elapsed < MIN_RECORD_SECONDS) {
+          Alert.alert('Too short', 'Hold the capture button for at least 3 seconds.');
+        } else {
+          setCaptured({
+            uri: video.uri,
+            type: 'video',
+            duration: Math.min(elapsed, limit),
+            width: 1080,
+            height: 1920,
+            isLog: log,
+          });
+          setPreviewPlaying(true);
+        }
+      }
+    } catch {
+      // Recording was cancelled or the camera was busy.
+    } finally {
+      recordingRef.current = false;
+      if (recordTimer.current) {
+        clearInterval(recordTimer.current);
+        recordTimer.current = null;
+      }
+      if (mountedRef.current) {
+        setRecording(false);
+        setRecordSeconds(0);
+      }
+    }
+  };
+
+  const onCapturePressIn = () => {
+    if (!isVideo || captured || busyRef.current) return;
+    holdRef.current = true;
+    holdTimer.current = setTimeout(() => {
+      if (!holdRef.current) return;
+      runCountdown(() => {
+        if (holdRef.current && !recordingRef.current) void startRecording();
+      });
+    }, 250);
+  };
+
+  const onCapturePressOut = () => {
+    if (!isVideo) return;
+    holdRef.current = false;
+    if (holdTimer.current) {
+      clearTimeout(holdTimer.current);
+      holdTimer.current = null;
+    }
+    if (recordingRef.current) {
+      lastReleaseRef.current = Date.now();
+      cameraRef.current?.stopRecording();
+      return;
+    }
+    cancelCountdown();
+  };
+
+  const onCapturePress = () => {
+    if (captured || recordingRef.current) return;
+    if (isVideo) {
+      if (Date.now() - lastReleaseRef.current < 500) return;
+      setHint(
+        cameraMode === 'Reel'
+          ? 'Hold to record. Up to 3:00.'
+          : `Hold to record. Up to ${formatDuration(maxSeconds)}.`
+      );
+      return;
+    }
+    runCountdown(() => {
+      void takePhoto();
+    });
+  };
+
+  /* ------------------------------- Preview -------------------------------- */
+
+  const retake = () => {
+    setCaptured(null);
+    setPreviewPlaying(true);
+    setHint(null);
+  };
+
+  const goEditor = () => {
+    if (!captured) return;
+    const asset: MediaAsset = {
+      id: `camera-${Date.now()}`,
+      uri: captured.uri,
+      type: captured.type === 'video' ? 'video' : 'photo',
+      width: captured.width,
+      height: captured.height,
+      duration: captured.duration,
+      creationTime: Date.now(),
+      isLog: captured.isLog,
+    };
+    navigation.replace('Editor', {
+      assets: [asset],
+      type: captured.type === 'video' ? 'reel' : 'post',
+      // The chosen camera speed opens in the editor, where it is applied to playback and export data.
+      speed: captured.type === 'video' ? speed : 1,
+    });
+  };
+
+  const openGallery = () => {
+    navigation.navigate('GalleryPicker', { mode: createModeForCamera(cameraMode) });
+  };
+
+  /* ------------------------------- Render --------------------------------- */
+
+  if (!cameraPermission || !micPermission) {
+    return (
+      <View style={[styles.root, styles.center]}>
+        <ActivityIndicator color={colors.text} />
+        <Text style={styles.hintText}>Starting the camera…</Text>
+      </View>
+    );
+  }
+
+  if (!cameraPermission.granted || !micPermission.granted) {
+    const canAsk = cameraPermission.canAskAgain || micPermission.canAskAgain;
+    const ask = async () => {
+      if (!canAsk) {
+        await Linking.openSettings();
+        return;
+      }
+      if (!cameraPermission.granted) await requestCameraPermission();
+      if (!micPermission.granted) await requestMicrophonePermission();
+    };
+    return (
+      <View style={[styles.root, styles.center]}>
+        <Ionicons name="camera-outline" size={52} color={colors.text} />
+        <Text style={styles.permTitle}>Allow Esogram to use your camera and microphone</Text>
+        <Text style={styles.permText}>The camera makes your Reels. The microphone records sound.</Text>
+        <TouchableOpacity style={styles.permBtn} onPress={() => void ask()}>
+          <Text style={styles.permBtnText}>{canAsk ? 'Allow camera and microphone' : 'Open Settings'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.permCancel}>
+          <Text style={styles.permCancelText}>Not now</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  if (captured) {
+    return (
+      <View style={styles.root}>
+        <View style={[styles.previewHeader, { paddingTop: insets.top + 6 }]}>
+          <TouchableOpacity
+            style={styles.roundBtn}
+            onPress={retake}
+            accessibilityRole="button"
+            accessibilityLabel="Close preview">
+            <Ionicons name="close" size={24} color={colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.previewTitle}>
+            {captured.type === 'video' ? 'Video preview' : 'Photo preview'}
+          </Text>
+          <View style={styles.roundBtn} />
+        </View>
+
+        <View style={styles.previewStage}>
+          {captured.type === 'video' ? (
+            <Video
+              source={{ uri: captured.uri }}
+              style={StyleSheet.absoluteFill}
+              resizeMode={ResizeMode.CONTAIN}
+              shouldPlay={previewPlaying}
+              isLooping
+              useNativeControls={false}
+            />
+          ) : (
+            <Image
+              source={{ uri: captured.uri }}
+              style={StyleSheet.absoluteFill}
+              contentFit="contain"
+            />
+          )}
+          {captured.type === 'video' ? (
+            <TouchableOpacity
+              style={styles.previewPlay}
+              onPress={() => setPreviewPlaying((value) => !value)}
+              accessibilityRole="button"
+              accessibilityLabel={previewPlaying ? 'Pause video' : 'Play video'}>
+              <Ionicons name={previewPlaying ? 'pause' : 'play'} size={28} color={colors.text} />
+            </TouchableOpacity>
+          ) : null}
+          <View style={styles.capturedMeta}>
+            {captured.type === 'video' ? (
+              <Text style={styles.capturedMetaText}>{formatDuration(captured.duration)}</Text>
+            ) : null}
+            {captured.isLog ? (
+              <View style={styles.logBadge}>
+                <Text style={styles.logBadgeText}>LOG</Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        <View style={[styles.previewActions, { paddingBottom: insets.bottom + 20 }]}>
+          <TouchableOpacity style={styles.retakeBtn} onPress={retake} accessibilityRole="button">
+            <Text style={styles.retakeText}>Retake</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.nextBtn} onPress={goEditor} accessibilityRole="button">
+            <Text style={styles.nextText}>Next</Text>
+            <Ionicons name="arrow-forward" size={16} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  const frameWidth = Math.min(winW * 0.56, 300);
+  const progress = maxSeconds > 0 ? recordSeconds / maxSeconds : 0;
+
+  return (
+    <View style={styles.root}>
+      <CameraView
+        ref={cameraRef}
+        style={StyleSheet.absoluteFill}
+        facing={facing}
+        flash={isVideo ? (flash === 'on' ? 'on' : 'off') : flash}
+        mode={isVideo ? 'video' : 'picture'}
+        mirror={facing === 'front'}
+      />
+
+      {/* Look overlays */}
+      {filterLook.opacity > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: filterLook.color, opacity: filterLook.opacity }]}
+        />
+      ) : null}
+      {lutLook.opacity > 0 ? (
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: lutLook.color, opacity: lutLook.opacity }]}
+        />
+      ) : null}
+      {greenScreen ? (
+        <View pointerEvents="none" style={styles.greenScreenFrame}>
+          <Text style={styles.greenScreenLabel}>Green Screen ON</Text>
+        </View>
+      ) : null}
+      {recording ? <SafeZoneOverlay /> : null}
+
+      {/* Top bar */}
+      <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
+        <TouchableOpacity
+          style={styles.topIcon}
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Close camera">
+          <Ionicons name="close" size={25} color={colors.text} />
+        </TouchableOpacity>
+        <View style={styles.topSpacer} />
+        <TouchableOpacity
+          style={styles.topIcon}
+          onPress={() => setFlash((current) => (current === 'off' ? 'auto' : current === 'auto' ? 'on' : 'off'))}
+          accessibilityRole="button"
+          accessibilityLabel={`Flash ${flash}`}>
+          <Ionicons
+            name={flash === 'off' ? 'flash-off' : flash === 'auto' ? 'flash-outline' : 'flash'}
+            size={21}
+            color={flash === 'auto' ? '#FFD600' : colors.text}
+          />
+          <Text style={styles.topLabel}>{flash === 'off' ? 'Off' : flash === 'auto' ? 'Auto' : 'On'}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.topIcon}
+          onPress={() => setFacing((current) => (current === 'back' ? 'front' : 'back'))}
+          accessibilityRole="button"
+          accessibilityLabel="Flip camera">
+          <Ionicons name="camera-reverse-outline" size={22} color={colors.text} />
+          <Text style={styles.topLabel}>Flip</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.topIcon}
+          onPress={() => setTimer((current) => (current === 0 ? 3 : current === 3 ? 10 : 0))}
+          accessibilityRole="button"
+          accessibilityLabel={timer === 0 ? 'Timer off' : `Timer ${timer} seconds`}>
+          <Ionicons name="timer-outline" size={21} color={timer === 0 ? colors.text : colors.primary} />
+          <Text style={[styles.topLabel, timer !== 0 ? styles.topLabelActive : null]}>
+            {timer === 0 ? 'Timer' : `${timer}s`}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.topIcon}
+          onPress={() => setSpeed((current) => (current === 0.5 ? 1 : current === 1 ? 2 : 0.5))}
+          accessibilityRole="button"
+          accessibilityLabel={`Speed ${speed}x`}>
+          <Ionicons name="speedometer-outline" size={21} color={speed === 1 ? colors.text : colors.primary} />
+          <Text style={[styles.topLabel, speed !== 1 ? styles.topLabelActive : null]}>{speed}x</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.logChip, logMode ? styles.logChipOn : null]}
+          onPress={() => setLogMode((value) => !value)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: logMode }}
+          accessibilityLabel="Log video mode">
+          <Text style={[styles.logChipText, logMode ? styles.logChipTextOn : null]}>LOG</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Recording indicator */}
+      {recording ? (
+        <View style={[styles.recordPill, { top: insets.top + 74 }]} pointerEvents="none">
+          <View style={styles.recordDot} />
+          <Text style={styles.recordText}>
+            {formatDuration(recordSeconds)} / {formatDuration(maxSeconds)}
+          </Text>
+          {logMode ? <Text style={styles.recordLog}>LOG</Text> : null}
+        </View>
+      ) : null}
+
+      {/* Countdown */}
+      {countdown !== null ? (
+        <View pointerEvents="none" style={styles.countdownWrap}>
+          <Text style={styles.countdownText}>{countdown}</Text>
+        </View>
+      ) : null}
+
+      {/* Hint */}
+      {hint ? (
+        <View style={[styles.hintPill, { bottom: insets.bottom + 210 }]} pointerEvents="none">
+          <Text style={styles.hintText}>{hint}</Text>
+        </View>
+      ) : null}
+
+      {/* Side tools: Filters, LUT, Green Screen */}
+      <View style={[styles.sideTools, { top: insets.top + 110 }]}>
+        <TouchableOpacity
+          style={styles.sideBtn}
+          onPress={() => setFilterIndex((index) => (index + 1) % FILTER_LOOKS.length)}
+          accessibilityRole="button"
+          accessibilityLabel={`Camera filter: ${filterLook.name}`}>
+          <View style={[styles.sideIcon, filterIndex !== 0 ? styles.sideIconOn : null]}>
+            <Ionicons name="color-filter-outline" size={19} color={colors.text} />
+          </View>
+          <Text style={styles.sideLabel} numberOfLines={1}>
+            {filterIndex === 0 ? 'Filters' : filterLook.name}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.sideBtn}
+          onPress={() => setLutIndex((index) => (index + 1) % LUT_LOOKS.length)}
+          accessibilityRole="button"
+          accessibilityLabel={`Camera LUT: ${lutLook.name}`}>
+          <View style={[styles.sideIcon, lutIndex !== 0 ? styles.sideIconOn : null]}>
+            <Ionicons name="contrast-outline" size={19} color={colors.text} />
+          </View>
+          <Text style={styles.sideLabel} numberOfLines={1}>
+            {lutIndex === 0 ? 'LUT' : lutLook.name}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.sideBtn}
+          onPress={() => setGreenScreen((value) => !value)}
+          accessibilityRole="button"
+          accessibilityState={{ selected: greenScreen }}
+          accessibilityLabel="Green screen">
+          <View style={[styles.sideIcon, greenScreen ? styles.sideIconGreen : null]}>
+            <Ionicons name="albums-outline" size={19} color={colors.text} />
+          </View>
+          <Text style={styles.sideLabel}>Green</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Preview guide frame (9:16) */}
+      <View pointerEvents="none" style={styles.guideWrap}>
+        <View style={[styles.guideFrame, { width: frameWidth, height: (frameWidth * 16) / 9 }]} />
+      </View>
+
+      {/* Bottom controls */}
+      <View style={[styles.bottom, { paddingBottom: insets.bottom + 12 }]}>
+        <View style={styles.modeRow}>
+          {CAMERA_MODES.map((item) => {
+            const active = item === cameraMode;
+            return (
+              <TouchableOpacity
+                key={item}
+                style={styles.modeBtn}
+                disabled={recording || countdown !== null}
+                onPress={() => {
+                  setCameraMode(item);
+                  setRecordSeconds(0);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}>
+                <Text style={[styles.modeText, active ? styles.modeTextActive : null]}>{item}</Text>
+                {active ? <View style={styles.modeUnderline} /> : null}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        <View style={styles.captureRow}>
+          <TouchableOpacity
+            style={styles.galleryThumb}
+            onPress={openGallery}
+            accessibilityRole="button"
+            accessibilityLabel="Open gallery">
+            {galleryUri ? (
+              <Image
+                source={{ uri: galleryUri }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+              />
+            ) : (
+              <Ionicons name="images-outline" size={22} color={colors.text} />
+            )}
+          </TouchableOpacity>
+
+          <View style={styles.captureWrap}>
+            {recording ? <RecordingRing progress={progress} /> : null}
+            <TouchableOpacity
+              activeOpacity={0.9}
+              style={[styles.capture, recording ? styles.captureRecording : null]}
+              onPress={onCapturePress}
+              onPressIn={isVideo ? onCapturePressIn : undefined}
+              onPressOut={isVideo ? onCapturePressOut : undefined}
+              accessibilityRole="button"
+              accessibilityLabel={
+                isVideo ? 'Hold to record video' : 'Take photo'
+              }>
+              {recording ? (
+                <View style={styles.captureStop} />
+              ) : (
+                <View style={[styles.captureInner, isVideo ? styles.captureVideo : styles.capturePhoto]} />
+              )}
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity
+            style={styles.galleryBtn}
+            onPress={openGallery}
+            accessibilityRole="button"
+            accessibilityLabel="Gallery">
+            <Ionicons name="images-outline" size={24} color={colors.text} />
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    gap: 12,
+  },
+  permTitle: {
+    color: colors.text,
+    fontSize: 20,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  permText: {
+    color: colors.secondary,
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  permBtn: {
+    marginTop: 8,
+    backgroundColor: colors.primary,
+    borderRadius: radius.pill,
+    paddingHorizontal: 22,
+    minHeight: TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  permBtnText: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  permCancel: {
+    padding: 10,
+  },
+  permCancelText: {
+    color: colors.secondary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  topBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 6,
+    zIndex: 20,
+  },
+  topIcon: {
+    minWidth: 46,
+    height: TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 1,
+  },
+  topSpacer: {
+    flex: 1,
+  },
+  topLabel: {
+    color: colors.text,
+    fontSize: 9,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.7)',
+    textShadowRadius: 3,
+  },
+  topLabelActive: {
+    color: colors.primary,
+  },
+  logChip: {
+    marginTop: 10,
+    marginLeft: 2,
+    paddingHorizontal: 8,
+    height: 28,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logChipOn: {
+    backgroundColor: '#FF9F0A',
+    borderColor: '#FF9F0A',
+  },
+  logChipText: {
+    color: colors.text,
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  logChipTextOn: {
+    color: colors.background,
+  },
+  recordPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: 'rgba(0,0,0,0.62)',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    zIndex: 20,
+  },
+  recordDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    backgroundColor: colors.danger,
+  },
+  recordText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  recordLog: {
+    color: '#FF9F0A',
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  countdownWrap: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 25,
+  },
+  countdownText: {
+    color: colors.text,
+    fontSize: 110,
+    fontWeight: '900',
+    textShadowColor: 'rgba(0,0,0,0.6)',
+    textShadowRadius: 16,
+  },
+  hintPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: radius.pill,
+    zIndex: 20,
+  },
+  hintText: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sideTools: {
+    position: 'absolute',
+    right: 8,
+    gap: 12,
+    alignItems: 'center',
+    zIndex: 20,
+  },
+  sideBtn: {
+    alignItems: 'center',
+    width: 52,
+    gap: 3,
+  },
+  sideIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sideIconOn: {
+    backgroundColor: colors.primary,
+  },
+  sideIconGreen: {
+    backgroundColor: '#00B85A',
+  },
+  sideLabel: {
+    color: colors.text,
+    fontSize: 9,
+    fontWeight: '700',
+    textShadowColor: 'rgba(0,0,0,0.7)',
+    textShadowRadius: 3,
+  },
+  greenScreenFrame: {
+    ...StyleSheet.absoluteFillObject,
+    margin: 10,
+    borderWidth: 3,
+    borderColor: 'rgba(0, 255, 110, 0.9)',
+    borderRadius: radius.md,
+    justifyContent: 'flex-end',
+    padding: 10,
+  },
+  greenScreenLabel: {
+    color: '#00FF6E',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  guideWrap: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingBottom: 90,
+  },
+  guideFrame: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255,255,255,0.35)',
+    borderRadius: 4,
+  },
+  zoneTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: `${SAFE_ZONE.top * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.75)',
+  },
+  zoneBottom: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: `${SAFE_ZONE.bottom * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.75)',
+  },
+  zoneLeft: {
+    position: 'absolute',
+    top: `${SAFE_ZONE.top * 100}%`,
+    bottom: `${SAFE_ZONE.bottom * 100}%`,
+    left: 0,
+    width: `${SAFE_ZONE.side * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+  },
+  zoneRight: {
+    position: 'absolute',
+    top: `${SAFE_ZONE.top * 100}%`,
+    bottom: `${SAFE_ZONE.bottom * 100}%`,
+    right: 0,
+    width: `${SAFE_ZONE.side * 100}%`,
+    backgroundColor: 'rgba(0,0,0,0.32)',
+  },
+  bottom: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 12,
+    backgroundColor: 'rgba(0,0,0,0.28)',
+    zIndex: 20,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  modeBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    alignItems: 'center',
+  },
+  modeText: {
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  modeTextActive: {
+    color: colors.text,
+    fontWeight: '900',
+  },
+  modeUnderline: {
+    marginTop: 4,
+    width: 22,
+    height: 2.5,
+    borderRadius: 2,
+    backgroundColor: colors.text,
+  },
+  captureRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 30,
+  },
+  galleryThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
+  },
+  galleryBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.36)',
+  },
+  captureWrap: {
+    width: 100,
+    height: 100,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ring: {
+    position: 'absolute',
+    width: 100,
+    height: 100,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ringSlot: {
+    position: 'absolute',
+    width: 100,
+    height: 100,
+    alignItems: 'center',
+  },
+  ringDot: {
+    width: 3,
+    height: 8,
+    borderRadius: 2,
+    marginTop: 0,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  ringDotOn: {
+    backgroundColor: colors.danger,
+  },
+  capture: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    borderWidth: 4,
+    borderColor: colors.text,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.12)',
+  },
+  captureRecording: {
+    borderColor: colors.danger,
+  },
+  captureInner: {
+    backgroundColor: colors.text,
+  },
+  capturePhoto: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+  },
+  captureVideo: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: colors.danger,
+  },
+  captureStop: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    backgroundColor: colors.danger,
+  },
+  /* Preview */
+  previewHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingBottom: 8,
+  },
+  previewTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  roundBtn: {
+    width: TOUCH,
+    height: TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewStage: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  previewPlay: {
+    position: 'absolute',
+    alignSelf: 'center',
+    top: '44%',
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  capturedMeta: {
+    position: 'absolute',
+    left: 14,
+    bottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  capturedMetaText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    overflow: 'hidden',
+  },
+  logBadge: {
+    backgroundColor: '#FF9F0A',
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  logBadgeText: {
+    color: colors.background,
+    fontSize: 11,
+    fontWeight: '900',
+  },
+  previewActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 24,
+    paddingTop: 16,
+    gap: 14,
+  },
+  retakeBtn: {
+    flex: 1,
+    minHeight: 50,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retakeText: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  nextBtn: {
+    flex: 1,
+    minHeight: 50,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  nextText: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+});
