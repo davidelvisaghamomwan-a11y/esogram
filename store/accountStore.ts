@@ -170,7 +170,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     if (accounts.length > MAX_ACCOUNTS) {
       const oldestInactive = accounts
         .filter((item) => item.id !== id && item.id !== state.activeId)
-        .sort((a, b) => a.addedAt.localeCompare(b.addedAt))[0];
+        .sort((a, b) => (a.addedAt ?? '').localeCompare(b.addedAt ?? ''))[0];
       if (!oldestInactive) return false;
       accounts = accounts.filter((item) => item.id !== oldestInactive.id);
       void deleteAccountToken(oldestInactive.id);
@@ -257,7 +257,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
   clearAll: async () => {
     const ids = get().accounts.map((account) => account.id);
     try { await signOut(); } catch { return; }
-    await Promise.all(ids.map((id) => deleteAccountToken(id)));
+    await Promise.all(ids.map((id) => deleteAccountToken(id).catch(() => {})));
     set({ accounts: [], activeId: '' });
     await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
     await AsyncStorage.removeItem(LEGACY_STORAGE_KEY).catch(() => {});
