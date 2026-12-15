@@ -1,6 +1,3 @@
-import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins/700Bold';
-import { useFonts } from 'expo-font';
 import { useEffect, useState } from 'react';
 import { SafeAreaView, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { TagRadioRow } from '@/components/TagRadioRow';
@@ -20,7 +17,7 @@ export function TagSettingsScreen({ loadSettings, saveSettings, onBack }: {
   onBack: () => void;
 }) {
   const theme = useTheme();
-  const [fontsReady] = useFonts({ 'Poppins-Bold': Poppins_700Bold, 'Inter-Regular': Inter_400Regular });
+  const fontsReady = true; // Loaded once by the root navigator before the app is shown.
   const [settings, setSettings] = useState<TagSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -55,8 +52,8 @@ export function TagSettingsScreen({ loadSettings, saveSettings, onBack }: {
     }
   };
 
-  const bold = fontsReady && styles.bold;
-  const regular = fontsReady && styles.regular;
+  const bold = styles.bold;
+  const regular = styles.regular;
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
       <View style={[styles.nav, { borderBottomColor: theme.border }]}>
