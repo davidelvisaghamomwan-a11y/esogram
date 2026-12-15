@@ -14,7 +14,9 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { Avatar } from '@/components/Avatar';
+import { type as typeStyles } from '@/lib/typography';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import { MAX_ACCOUNTS } from '@/lib/mockAccount';
 import { useAccountStore } from '@/store/accountStore';
@@ -111,7 +113,7 @@ export default function SwitchAccountScreen() {
       <View style={[styles.avatars, { backgroundColor: palette.row, borderColor: palette.border }]}>
         {accounts.map((account) => (
           <View key={account.id} style={styles.avatarItem}>
-            <Image source={{ uri: account.avatar }} style={styles.avatar} />
+            <Avatar source={account.avatar} name={account.username} size={60} style={styles.avatar} />
             <Text
               style={[styles.avatarHandle, { color: account.id === activeId ? palette.accent : palette.secondary }]}
               numberOfLines={1}>
@@ -146,7 +148,7 @@ export default function SwitchAccountScreen() {
 
 const styles = StyleSheet.create({
   badge: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  badgeText: { fontSize: 12, fontWeight: '700' },
+  badgeText: { ...typeStyles.caption, fontWeight: '700' },
   avatars: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -157,6 +159,6 @@ const styles = StyleSheet.create({
   },
   avatarItem: { alignItems: 'center', width: 64, gap: 4 },
   avatar: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#EFEFEF' },
-  avatarHandle: { fontSize: 11, maxWidth: 64 },
+  avatarHandle: { ...typeStyles.caption, fontSize: 11, maxWidth: 64 },
   actions: { paddingHorizontal: 16, paddingTop: 18, gap: 8 },
 });
