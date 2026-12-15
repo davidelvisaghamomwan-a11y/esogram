@@ -20,6 +20,7 @@ import { inboxTime } from '@/lib/dm/format';
 import { useProfileStore } from '@/store/profileStore';
 import { ThreadAvatar } from '@/components/dm/ui';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { type } from '@/lib/typography';
 
 type Props = {
   summary: DmThreadSummary;
@@ -85,7 +86,7 @@ export function ThreadRow({
       <View style={styles.body}>
         <View style={styles.nameRow}>
           <Text
-            style={[styles.name, { color: theme.text, fontWeight: unread ? '700' : '600' }]}
+            style={[styles.name, type.bodyStrong, { color: theme.text, fontWeight: unread ? '700' : '600' }]}
             numberOfLines={1}>
             {name}
           </Text>
