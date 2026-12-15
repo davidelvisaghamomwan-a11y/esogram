@@ -1,5 +1,5 @@
 /**
- * Feed state (Zustand + AsyncStorage).
+ * Feed state (Zustand + D1 account preferences).
  *
  * This is the one place a feed screen reads posts, likes, saves and comments
  * from. The shape is `FeedPost` from `lib/feed.ts`, so the same card works with
@@ -10,8 +10,7 @@
  * goes back. The demo profile store mirrors every write, so a like here shows
  * on the profile, the saved grid and the post detail too.
  *
- * `AsyncStorage` keeps the "not interested" list: a hidden post stays hidden
- * after a relaunch.
+ * D1 keeps the "not interested" list across devices; the UID-scoped cache works offline.
  */
 import { useMemo } from 'react';
 import { create } from 'zustand';
@@ -446,7 +445,7 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
 }));
 
 /* -------------------------------------------------------------------------- */
-/* AsyncStorage: the hidden list survives a relaunch                          */
+/* Account persistence: hidden feed preferences survive logout and device changes */
 /* -------------------------------------------------------------------------- */
 
 const canPersist = typeof window !== 'undefined';
