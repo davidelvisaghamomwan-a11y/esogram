@@ -172,7 +172,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
   const isVideo = kind === 'video' || kind === 'boomerang';
   const music =
     row.music && typeof row.music === 'object'
-      ? (row.music as { trackId?: string; title?: string; artist?: string })
+      ? (row.music as { trackId?: string; title?: string; artist?: string; startAt?: number; duration?: number; timelineStart?: number; coverUrl?: string })
       : null;
   return {
     id: row.id,
@@ -203,7 +203,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
     drawings: Array.isArray(row.drawings) ? (row.drawings as StoryDrawing[]) : undefined,
     music: music?.trackId
-      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '' }
+      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '', startAt: music.startAt ?? 0, duration: music.duration ?? 0, timelineStart: music.timelineStart ?? 0, coverUrl: music.coverUrl }
       : undefined,
     videoVolume: typeof row.video_volume === 'number' ? row.video_volume : undefined,
     musicVolume: typeof row.music_volume === 'number' ? row.music_volume : undefined,
@@ -363,7 +363,15 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     text_layers: story.texts ?? [],
     drawings: story.drawings ?? [],
     caption: story.caption ?? story.text ?? null,
-    music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist } : null,
+    music: story.music ? {
+      trackId: story.music.id,
+      title: story.music.title,
+      artist: story.music.artist,
+      startAt: story.music.startAt ?? 0,
+      duration: story.music.duration ?? Math.max(1, (story.durationMs ?? 5000) / 1000),
+      timelineStart: story.music.timelineStart ?? 0,
+      coverUrl: story.music.coverUrl,
+    } : null,
     video_volume: story.videoVolume,
     music_volume: story.musicVolume,
   });
