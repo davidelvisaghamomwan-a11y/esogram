@@ -77,7 +77,7 @@ export function newStorySlider(question: string, emoji: string, id?: string): St
 
 export function newStoryMusic(
   track: MusicTrack,
-  options: { startTime: number; duration: number; style: MusicStyle },
+  options: { startTime: number; duration: number; timelineStart?: number; style: MusicStyle },
   id?: string
 ): StoryMusic {
   const createdAt = new Date().toISOString();
@@ -91,6 +91,7 @@ export function newStoryMusic(
     lyrics: track.lyrics ?? '',
     startTime: options.startTime,
     duration: options.duration,
+    timelineStart: Math.max(0, options.timelineStart ?? 0),
     style: options.style,
     createdAt,
     expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
