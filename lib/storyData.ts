@@ -309,14 +309,6 @@ export const STORY_EFFECTS = [
   'Cool light',
 ] as const;
 
-/** Music tracks offered by the picker. */
-export const STORY_TRACKS = [
-  { id: 'audio-night-market', title: 'Night Market', artist: 'Kaito' },
-  { id: 'audio-original-1', title: 'Original audio', artist: 'Original creator' },
-  { id: 'audio-original-2', title: 'Original audio', artist: 'Original creator' },
-  { id: 'audio-slow-morning', title: 'Slow Morning', artist: 'Lumen' },
-] as const;
-
 export function findStoryIn(
   stories: Record<string, Story[]>,
   idOrUsername: string
