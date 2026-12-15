@@ -5,6 +5,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
@@ -36,16 +37,18 @@ object AudioMixer {
   ) {
     val sourceStartMs = max(0L, options.musicStartMs.toLong())
     val requestedDurationMs = options.musicDurationMs.toLong()
+    val timelineStartMs = max(0L, options.timelineStartMs.toLong())
     val videoDurationMs = options.videoDurationMs.toLong()
 
-    if (sourceStartMs < 0L || requestedDurationMs <= 0L || videoDurationMs <= 0L) {
+    if (sourceStartMs < 0L || requestedDurationMs <= 0L || videoDurationMs <= 0L || timelineStartMs >= videoDurationMs) {
       promise.reject("ERR_AUDIO_MIX", "Invalid soundtrack trim or video duration", null)
       return
     }
 
     val sourceDurationMs = readDurationMs(context, musicUri)
     val availableMusicMs = sourceDurationMs?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
-    val clipDurationMs = min(requestedDurationMs, min(availableMusicMs, videoDurationMs))
+    val remainingVideoMs = max(0L, videoDurationMs - timelineStartMs)
+    val clipDurationMs = min(requestedDurationMs, min(availableMusicMs, remainingVideoMs))
     if (clipDurationMs <= 0L) {
       promise.reject("ERR_AUDIO_MIX", "The selected music clip is outside the track duration", null)
       return
@@ -78,7 +81,12 @@ object AudioMixer {
     val composition = Composition.Builder(
       listOf(
         EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoEdited)),
-        EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)),
+        EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+          .apply {
+            if (timelineStartMs > 0L) addGap(timelineStartMs * 1000L)
+            addItem(musicEdited)
+          }
+          .build(),
       )
     ).build()
 
