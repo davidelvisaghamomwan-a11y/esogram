@@ -95,6 +95,16 @@ export default function AddMusicStoryScreen() {
     };
   }, [searchText]);
 
+  useEffect(() => {
+    if (typeof params.trackId !== 'string' || !params.trackId || !tracks.length) return;
+    const match = tracks.find((track) => track.id === params.trackId);
+    if (!match) return;
+    setSelected(match);
+    setClipLength((current) => Math.min(current, storyDuration, Math.max(1, Math.floor(match.duration))));
+    setStartTime(typeof params.startTime === 'string' ? params.startTime : '0');
+    setTimelineStart(typeof params.timelineStart === 'string' ? params.timelineStart : '0');
+  }, [params.trackId, params.startTime, params.timelineStart, tracks, storyDuration]);
+
   useEffect(() => () => {
     try { player.pause(); } catch { /* Player may already be released. */ }
   }, [player]);
