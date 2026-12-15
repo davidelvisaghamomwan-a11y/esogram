@@ -35,13 +35,15 @@ export default function AccountCenterScreen() {
       goReplace(`/profile/${username}`);
       return;
     }
+    const account = accounts.find((item) => item.id === id);
+    if (!account) return;
     const ok = await switchAccount(id);
     if (!ok) {
-      show('That account could not be opened.');
+      show('Could not safely sign out. Try again.');
       return;
     }
-    show(`Switched to @${username}`);
-    goReplace(`/profile/${username}`);
+    show(`Sign in again to continue as @${username}`);
+    goReplace(`/login?email=${encodeURIComponent(account.email)}&username=${encodeURIComponent(account.username)}`);
   };
 
   return (
@@ -63,7 +65,7 @@ export default function AccountCenterScreen() {
       </View>
 
       <SectionHeader title="Esogram accounts on this device" />
-      <SettingsGroup footer="Each signed-in account keeps its own Firebase session and account data. Switching does not sign out the account you leave.">
+      <SettingsGroup footer="Accounts saved on this device are login shortcuts. For security, switching signs out the current Firebase session and asks you to authenticate the selected account.">
         {accounts.map((account) => (
           <SettingsRow
             key={account.id}
@@ -99,7 +101,7 @@ export default function AccountCenterScreen() {
 
       <SettingsNote
         icon="shield-checkmark-outline"
-        text="Firebase Authentication protects sign-in. Esogram profile, settings, posts and messages are stored against the signed-in account."
+        text="For security, Esogram verifies the selected account again before changing the active Firebase identity. Profile, settings, posts and messages remain tied to that verified identity."
       />
       <Notice message={notice} />
     </SettingsScreen>
