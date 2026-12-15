@@ -157,7 +157,7 @@ export default function AddMusicStoryScreen() {
               {item.artworkUrl ? <Image source={{ uri: item.artworkUrl }} style={styles.cover} accessibilityLabel={`${item.name} cover`} /> : <View style={[styles.cover, { backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="musical-note" size={20} color={colors.textMuted} /></View>}
               <View style={styles.songText}>
                 <Text style={[styles.songTitle, { color: colors.text }, bold]} numberOfLines={1}>
-                  {item.title}
+                  {item.name}
                 </Text>
                 <Text style={[styles.songArtist, { color: colors.textMuted }]} numberOfLines={1}>
                   {item.artist}
@@ -170,7 +170,7 @@ export default function AddMusicStoryScreen() {
                 }}
                 style={[styles.play, { backgroundColor: colors.accent }]}
                 accessibilityRole="button"
-                accessibilityLabel={`Play ${item.title}`}
+                accessibilityLabel={`Play ${item.name}`}
               >
                 <Ionicons name="play" size={14} color="#FFFFFF" />
               </TouchableOpacity>
