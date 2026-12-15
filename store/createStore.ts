@@ -47,6 +47,12 @@ export type CreateMusic = {
   artist: string;
   /** Audius stream URL proxied by the Esogram Worker for playback. */
   previewUrl?: string | null;
+  /** Start position within the source track, in seconds. */
+  startTime?: number;
+  /** Selected soundtrack clip length, in seconds. */
+  duration?: number;
+  /** Full source track length from the live Audius catalogue, in seconds. */
+  trackDuration?: number;
 };
 
 export type Adjustments = {
