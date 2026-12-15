@@ -17,11 +17,12 @@
  * missing; the library and a demo photo keep the flow testable.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -37,6 +38,7 @@ import {
 import { useResponsive } from '@/hooks/useResponsive';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY, STORY_DURATION } from '@/lib/storyTheme';
+import { getCameraPreferences } from '@/lib/cameraPrefs';
 import { STORY_EFFECTS, STORY_TRACKS } from '@/lib/storyData';
 import { go, goBack } from '@/utils/navigation';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -70,6 +72,7 @@ export default function StoryCameraScreen() {
   const [beauty, setBeauty] = useState(true);
   const [portrait, setPortrait] = useState(false);
   const [dual, setDual] = useState(false);
+  const [mirrorFrontCamera, setMirrorFrontCamera] = useState(true);
   const [timer, setTimer] = useState<0 | 3 | 10>(0);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [screenFlash, setScreenFlash] = useState(false);
@@ -78,6 +81,22 @@ export default function StoryCameraScreen() {
   const [tool, setTool] = useState<Tool>(null);
   const [caption, setCaption] = useState('');
   const [draftText, setDraftText] = useState('');
+
+  // Reapply camera preferences whenever returning from Camera settings.
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void getCameraPreferences().then((saved) => {
+      if (!active) return;
+      setVideoMode(saved.defaultMode === 'video');
+      setGrid(saved.grid);
+      setTimer(saved.timer);
+      setBeauty(saved.beauty);
+      setPortrait(saved.portrait);
+      setDual(saved.dual);
+      setMirrorFrontCamera(saved.mirrorFrontCamera);
+    });
+    return () => { active = false; };
+  }, []));
   const [quickSticker, setQuickSticker] = useState('');
   const [music, setMusic] = useState<(typeof STORY_TRACKS)[number] | null>(null);
   const [galleryUri, setGalleryUri] = useState<string | null>(null);
@@ -359,7 +378,7 @@ export default function StoryCameraScreen() {
         facing={facing}
         flash={flashMode}
         mode={videoMode ? 'video' : 'picture'}
-        mirror={facing === 'front'}
+        mirror={facing === 'front' && mirrorFrontCamera}
         onCameraReady={() => {
           if (pendingRecord.current) {
             pendingRecord.current = false;
@@ -409,7 +428,7 @@ export default function StoryCameraScreen() {
       {/* Dual mode: the back is full-screen, the front is a small circle. */}
       {dual ? (
         <View style={[styles.dual, { top: insets.top + 64 }]} pointerEvents="none">
-          <CameraView style={styles.dualCamera} facing="front" mirror />
+          <CameraView style={styles.dualCamera} facing="front" mirror={mirrorFrontCamera} />
           <Text style={styles.dualLabel}>Dual</Text>
         </View>
       ) : null}
