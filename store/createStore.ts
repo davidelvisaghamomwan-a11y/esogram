@@ -28,6 +28,8 @@ export type CreateMedia = {
   duration?: number;
   /** Still frame of a video, for the trim preview and the timeline. */
   thumbnail?: string;
+  /** True when the local video file already contains the native editor's rendered edits. */
+  editedExport?: boolean;
 };
 
 export type CreateTag = { id: string; username: string; x: number; y: number };
