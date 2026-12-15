@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSettingsPalette } from '@/lib/settingsTheme';
+import { type as typeStyles } from '@/lib/typography';
 import { changePassword } from '@/lib/settingsApi';
 import {
   checkPassword,
@@ -299,19 +300,20 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 8,
     paddingHorizontal: 12,
+    ...typeStyles.body,
     fontSize: 16,
   },
   eye: { position: 'absolute', right: 28, padding: 6 },
-  forgot: { fontSize: 14, fontWeight: '600', paddingHorizontal: 16, paddingBottom: 12 },
+  forgot: { ...typeStyles.bodyStrong, fontSize: 14, paddingHorizontal: 16, paddingBottom: 12 },
   strengthRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 16, paddingTop: 4 },
   strengthBar: { flex: 1, height: 4, borderRadius: 2 },
-  strengthLabel: { fontSize: 12, fontWeight: '700', marginLeft: 6, minWidth: 52 },
+  strengthLabel: { ...typeStyles.caption, fontWeight: '700', marginLeft: 6, minWidth: 52 },
   rules: { paddingHorizontal: 16, paddingVertical: 10, gap: 6 },
   rule: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  ruleText: { fontSize: 13 },
-  helper: { fontSize: 12, paddingHorizontal: 16, paddingBottom: 8 },
-  error: { fontSize: 13, paddingHorizontal: 16, paddingTop: 12 },
+  ruleText: { ...typeStyles.caption, fontSize: 13 },
+  helper: { ...typeStyles.caption, paddingHorizontal: 16, paddingBottom: 8 },
+  error: { ...typeStyles.caption, fontSize: 13, paddingHorizontal: 16, paddingTop: 12 },
   actions: { paddingHorizontal: 16, paddingTop: 16 },
-  sheetBody: { fontSize: 13, lineHeight: 19, paddingVertical: 8 },
+  sheetBody: { ...typeStyles.body, fontSize: 13, lineHeight: 19, paddingVertical: 8 },
   sheetActions: { gap: 8, paddingTop: 8 },
 });
