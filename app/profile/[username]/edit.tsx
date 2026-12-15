@@ -32,6 +32,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
+import { type as typeStyles } from '@/lib/typography';
 import { useLayout } from '@/lib/layout';
 import type { ProfileLink } from '@/lib/profileData';
 import {
@@ -597,16 +598,17 @@ export default function EditProfileScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   saveButton: { minWidth: 64, height: 48, alignItems: 'flex-end', justifyContent: 'center' },
-  saveLabel: { fontSize: 15, fontWeight: '700' },
+  saveLabel: { ...typeStyles.button },
   photoWrap: { alignItems: 'center', paddingTop: 20 },
   changePhoto: { minHeight: 44, justifyContent: 'center' },
-  changePhotoText: { fontSize: 14, fontWeight: '600' },
+  changePhotoText: { ...typeStyles.bodyStrong, fontSize: 14 },
   input: {
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 8,
     minHeight: 48,
     paddingHorizontal: 12,
     paddingVertical: 10,
+    ...typeStyles.body,
     fontSize: 15,
   },
   inputRow: {
@@ -617,10 +619,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 48,
   },
-  inputInline: { flex: 1, fontSize: 15, paddingVertical: 10 },
+  inputInline: { ...typeStyles.body, flex: 1, paddingVertical: 10 },
   multiline: { minHeight: 96, textAlignVertical: 'top' },
-  helper: { fontSize: 12, marginTop: 6 },
-  counter: { fontSize: 12, textAlign: 'right', marginTop: 4 },
+  helper: { ...typeStyles.caption, marginTop: 6 },
+  counter: { ...typeStyles.caption, textAlign: 'right', marginTop: 4 },
   linkRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -631,8 +633,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   linkBody: { flex: 1 },
-  linkTitle: { fontSize: 14, fontWeight: '600' },
-  linkUrl: { fontSize: 12, marginTop: 2 },
+  linkTitle: { ...typeStyles.bodyStrong, fontSize: 14 },
+  linkUrl: { ...typeStyles.caption, marginTop: 2 },
   linkIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   addLink: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 48 },
   switchRow: {
@@ -642,7 +644,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     gap: 12,
   },
-  switchLabel: { fontSize: 15 },
-  addLinkText: { fontSize: 14, fontWeight: '600' },
+  switchLabel: { ...typeStyles.body },
+  addLinkText: { ...typeStyles.bodyStrong, fontSize: 14 },
   sheetGap: { height: 8 },
 });
