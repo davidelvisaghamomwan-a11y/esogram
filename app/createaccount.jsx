@@ -10,8 +10,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useFonts } from 'expo-font';
-import { fonts2026Assets } from '@/src/theme/fonts2026';
 import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -33,7 +31,6 @@ const Createaccount = () => {
   const styles = makeStyles(theme);
   const { width, gutter } = useLayout();
   const logoSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
-  const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
 
   const { t } = useLanguage();
 
@@ -161,7 +158,7 @@ const Createaccount = () => {
     }
   };
 
-  if (!fontsLoaded && !fontError) {
+  if (false) {
     return null; // or a loading spinner
   }
 
