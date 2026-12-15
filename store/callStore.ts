@@ -426,7 +426,7 @@ export const useCallStore = create<CallState>((set, get) => ({
       screenSharing: false,
       status: 'idle',
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
 
