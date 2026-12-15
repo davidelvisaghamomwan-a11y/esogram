@@ -32,6 +32,7 @@ import { ListRow, Sheet } from '@/components/profile/ui';
 import { useNotificationPalette } from '@/lib/notificationTheme';
 import { shortTimeAgo } from '@/lib/notificationData';
 import { useLayout } from '@/lib/layout';
+import { type as typeStyles } from '@/lib/typography';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import type { PrivateRequest } from '@/lib/mockPrivate';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -375,9 +376,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, fontSize: 18, fontWeight: '700' },
+  title: { ...typeStyles.h3, flex: 1 },
   rightButton: { paddingHorizontal: 10, minHeight: 44, justifyContent: 'center' },
-  rightText: { fontSize: 13, fontWeight: '700' },
+  rightText: { ...typeStyles.button, fontSize: 13 },
   search: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -389,8 +390,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 38,
   },
-  searchInput: { flex: 1, fontSize: 14, paddingVertical: 0 },
-  intro: { fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingVertical: 12 },
+  searchInput: { ...typeStyles.body, flex: 1, paddingVertical: 0 },
+  intro: { ...typeStyles.caption, fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingVertical: 12 },
   rowClip: { overflow: 'hidden' },
   row: {
     flexDirection: 'row',
@@ -403,9 +404,9 @@ const styles = StyleSheet.create({
   avatar: { width: 54, height: 54, borderRadius: 27 },
   textBlock: { flex: 1, minWidth: 0 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  username: { fontSize: 14, fontWeight: '700' },
-  name: { fontSize: 13, marginTop: 1 },
-  time: { fontSize: 12, marginTop: 2 },
+  username: { ...typeStyles.bodyStrong, fontSize: 14 },
+  name: { ...typeStyles.caption, fontSize: 13, marginTop: 1 },
+  time: { ...typeStyles.caption, marginTop: 2 },
   actions: { gap: 6 },
   button: {
     minWidth: 84,
@@ -415,8 +416,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 8,
   },
-  confirmText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  deleteText: { fontSize: 13, fontWeight: '700' },
+  confirmText: { ...typeStyles.button, color: '#FFFFFF', fontSize: 13 },
+  deleteText: { ...typeStyles.button, fontSize: 13 },
   empty: { alignItems: 'center', paddingHorizontal: 32, paddingTop: 44, gap: 10 },
   emptyIcon: {
     width: 76,
@@ -426,6 +427,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyTitle: { fontSize: 17, fontWeight: '700' },
-  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 19 },
+  emptyTitle: { ...typeStyles.h3, fontSize: 17 },
+  emptyText: { ...typeStyles.body, textAlign: 'center', lineHeight: 19 },
 });
