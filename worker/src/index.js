@@ -3543,7 +3543,7 @@ async function createStory(request, env) {
        music_track_id, music_start_at, music_duration, music_timeline_start, music_title, music_artist, music_cover_url, background_color, audience,
        stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare,
        video_volume, music_volume)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
