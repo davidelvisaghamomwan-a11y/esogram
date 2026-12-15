@@ -14,6 +14,7 @@ import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
+import { type } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { ApiError, checkUsernameAvailability, isApiConfigured, signUp } from '@/lib/api';
 import { isFirebaseConfigured } from '@/lib/config';
@@ -247,7 +248,7 @@ const Createaccount = () => {
             {usernameStatus}
           </Text>
         ) : null}
-        <Text style={styles.fieldLabel}>Date of birth</Text>
+        <Text style={styles.fieldLabel, type.overline}>Date of birth</Text>
         <DateOfBirthField
           value={dob}
           onChange={(next) => {
@@ -286,7 +287,7 @@ const Createaccount = () => {
           {busy ? (
             <ActivityIndicator color={theme.onAccent} />
           ) : (
-            <Text style={styles.primaryLabel}>{t.createAccount.next}</Text>
+            <Text style={styles.primaryLabel, type.button}>{t.createAccount.next}</Text>
           )}
         </TouchableOpacity>
 
@@ -296,7 +297,7 @@ const Createaccount = () => {
       <View style={styles.footer}>
         <Text style={styles.footerText}>{t.createAccount.haveAccountLink} </Text>
         <TouchableOpacity onPress={() => router.replace('/')} style={styles.footerTap}>
-          <Text style={styles.footerLink}>{t.createAccount.logIn}</Text>
+          <Text style={styles.footerLink, type.bodyStrong}>{t.createAccount.logIn}</Text>
         </TouchableOpacity>
       </View>
     </View>
