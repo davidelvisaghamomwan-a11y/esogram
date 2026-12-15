@@ -55,6 +55,8 @@ export type CreateMusic = {
   duration?: number;
   /** Full source track length from the live Audius catalogue, in seconds. */
   trackDuration?: number;
+  /** Start position of the music clip on the video timeline, in seconds. */
+  timelineStart?: number;
 };
 
 export type Adjustments = {
