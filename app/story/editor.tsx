@@ -98,6 +98,15 @@ import { go, goBack, goReplace } from '@/utils/navigation';
 import { generateReelLink } from '@/utils/deepLink';
 
 const BRUSHES = ['#FFFFFF', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954'];
+const STORY_EMOJIS = [
+  { label: 'Faces', items: ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','🥰','😍','🤩','😘','😋','😜','🤪','🤗','🤭','🤔','😎','🥳','😭','🥺','😤','😱','🤯','🫠','😴','🤒'] },
+  { label: 'Hands', items: ['👋','🤚','✋','🖖','👌','🤌','🤏','✌️','🤞','🫰','🤟','🤘','🤙','👍','👎','✊','👊','👏','🙌','🫶','🤝','🙏','💪','💅'] },
+  { label: 'Hearts', items: ['❤️','🧡','💛','💚','💙','💜','🖤','🩶','🤍','🤎','💔','❤️‍🔥','❤️‍🩹','💕','💞','💓','💗','💖','💘','💝','💟','💋'] },
+  { label: 'Nature', items: ['🐶','🐱','🦊','🐻','🐼','🐸','🐵','🦄','🐝','🦋','🐢','🐬','🦈','🌴','🌵','🌱','🌿','🍀','🌸','🌷','🌹','🌻','🌙','⭐','✨','🔥','🌈','☀️','❄️','🌊'] },
+  { label: 'Food', items: ['🍏','🍎','🍓','🫐','🍒','🍑','🥑','🍕','🍔','🍟','🌮','🌯','🍣','🍜','🍩','🍪','🍰','🧁','🍫','🍿','☕','🧋','🍹'] },
+  { label: 'Travel & fun', items: ['🌍','🗺️','🏖️','🏝️','🏙️','🌅','✈️','🚀','🚗','🚲','⚽','🏀','🎾','🎮','🎯','🎨','🎤','🎧','🎸','📸','🎉','🎁','💎','🕶️','📍'] },
+  { label: 'Symbols', items: ['✨','💫','💥','⚡','💯','✅','❌','❤️‍🔥','🔔','💬','💭','💤','♻️','🎵','🎶','⭐','🌟','🔝','➡️','⬇️','🟢','🔴','🟣'] },
+];
 // The sticker sheet: Question and Poll first, then the five stickers with their
 // own screen, then Location, Mention and Hashtag.
 const STICKER_SHEET_TYPES = [
@@ -335,6 +344,8 @@ export default function StoryEditorScreen() {
 
   // Sticker sheet.
   const [configType, setConfigType] = useState<ConfigType>(null);
+  const [emojiMode, setEmojiMode] = useState(false);
+  const [emojiSearch, setEmojiSearch] = useState('');
   const showLocationSticker = useLocationStore((state) => state.showInStory);
   const [config, setConfig] = useState<StickerDefaults>(DEFAULTS.poll);
   // GIPHY: the sheet, and which GIF sticker on the canvas has its handles.
@@ -637,6 +648,14 @@ export default function StoryEditorScreen() {
     }
     setConfigType(type);
     if (type) setConfig(DEFAULTS[type]);
+  };
+
+  const addEmojiSticker = (emoji: string) => {
+    setStickers((list) => [...list, { id: newId('emoji'), type: 'gif', x: 0.5, y: 0.5, emoji, label: '' }]);
+    setEmojiMode(false);
+    setEmojiSearch('');
+    setTool(null);
+    flash('Emoji added');
   };
 
   const addGifSticker = (gif: GiphyGif) => {
@@ -1482,10 +1501,37 @@ export default function StoryEditorScreen() {
           ]}>
           <View style={styles.handle} />
 
-          {tool === 'sticker' && !configType ? (
+          {tool === 'sticker' && emojiMode ? (
+            <ScrollView contentContainerStyle={styles.sheetContent} keyboardShouldPersistTaps="handled">
+              <Pressable onPress={() => { setEmojiMode(false); setEmojiSearch(''); }} style={styles.backRow}>
+                <Ionicons name="chevron-back" size={18} color={STORY.text} />
+                <Text style={styles.backText}>All stickers</Text>
+              </Pressable>
+              <Text style={styles.sheetTitle}>Emoji</Text>
+              <TextInput value={emojiSearch} onChangeText={setEmojiSearch} placeholder="Search emoji or category" placeholderTextColor={STORY.muted} style={styles.inputSmall} />
+              {STORY_EMOJIS.filter((group) => !emojiSearch.trim() || group.label.toLowerCase().includes(emojiSearch.trim().toLowerCase()) || group.items.some((emoji) => emoji.includes(emojiSearch.trim()))).map((group) => (
+                <View key={group.label}>
+                  <Text style={styles.fieldLabel}>{group.label}</Text>
+                  <View style={styles.emojiGrid}>
+                    {group.items.filter((emoji) => !emojiSearch.trim() || emoji.includes(emojiSearch.trim()) || group.label.toLowerCase().includes(emojiSearch.trim().toLowerCase())).map((emoji, index) => (
+                      <Pressable key={group.label + emoji + index} onPress={() => addEmojiSticker(emoji)} style={styles.emojiGridItem}>
+                        <Text style={styles.emojiGridText}>{emoji}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </ScrollView>
+          ) : null}
+
+          {tool === 'sticker' && !configType && !emojiMode ? (
             <ScrollView contentContainerStyle={styles.sheetContent}>
               <Text style={styles.sheetTitle}>Stickers</Text>
               <View style={styles.stickerGrid}>
+                <Pressable onPress={() => setEmojiMode(true)} style={styles.stickerCell} accessibilityRole="button" accessibilityLabel="Choose emoji">
+                  <Text style={styles.stickerEmoji}>😀</Text>
+                  <Text style={styles.stickerName}>Emoji</Text>
+                </Pressable>
                 {STICKER_SHEET_TYPES.filter((type) => type !== 'location' || showLocationSticker).map((type) => (
                   <Pressable
                     key={type}
@@ -2752,6 +2798,9 @@ const styles = StyleSheet.create({
   primaryText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
   outline: { borderWidth: 1, borderColor: '#4A4A4A', borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
   outlineText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+  emojiGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingBottom: 14 },
+  emojiGridItem: { width: 42, height: 42, borderRadius: 12, backgroundColor: '#29292D', alignItems: 'center', justifyContent: 'center' },
+  emojiGridText: { fontSize: 26 },
   stickerGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between' },
   stickerCell: {
     width: '31%',
