@@ -920,7 +920,6 @@ export default function StoryEditorScreen() {
         videoVolume,
         musicVolume,
       });
-      if (settings?.saveToGallery) void saveGallery(exportUri);
     } catch (problem) {
       // A failed share must never close the editor: keep the canvas and say why.
       setBusy(false);
@@ -932,6 +931,7 @@ export default function StoryEditorScreen() {
       flash(result.message);
       return;
     }
+    if (settings?.saveToGallery) void saveGallery(exportUri);
     setBusy(false);
 
     if (mode === 'send') {
