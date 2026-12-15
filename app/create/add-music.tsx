@@ -45,11 +45,13 @@ function toRow(track: AudiusTrack): Row {
 export default function AddMusicScreen() {
   const theme = useTheme();
   const selected = useCreateStore((state) => state.music);
+  const videoDuration = useCreateStore((state) => state.media[0]?.duration ?? 0);
   const setMusic = useCreateStore((state) => state.setMusic);
   const [query, setQuery] = useState('');
   const [pendingTrack, setPendingTrack] = useState<Row | null>(null);
   const [clipLength, setClipLength] = useState<number>(selected?.duration ?? 15);
   const [startTime, setStartTime] = useState(String(selected?.startTime ?? 0));
+  const [timelineStart, setTimelineStart] = useState(String(selected?.timelineStart ?? 0));
   const [rows, setRows] = useState<Row[]>([]);
   const [category, setCategory] = useState<MusicCategory>(MUSIC_CATEGORIES[0]);
   const [loading, setLoading] = useState(true);
@@ -140,6 +142,7 @@ export default function AddMusicScreen() {
     setPendingTrack(row);
     setClipLength(Math.max(1, Math.min(15, Math.floor(row.duration))));
     setStartTime('0');
+    setTimelineStart('0');
   };
 
   const applyTrack = (row: Row) => {
@@ -147,7 +150,12 @@ export default function AddMusicScreen() {
       Math.floor(Number(startTime) || 0),
       Math.max(0, row.duration - clipLength),
     ));
-    const duration = Math.max(1, Math.min(clipLength, row.duration - start));
+    const requestedTimelineStart = Math.max(0, Math.floor(Number(timelineStart) || 0));
+    const timeline = videoDuration > 0
+      ? Math.min(requestedTimelineStart, Math.max(0, Math.floor(videoDuration - 1)))
+      : requestedTimelineStart;
+    const remainingVideo = videoDuration > 0 ? Math.max(0, videoDuration - timeline) : clipLength;
+    const duration = Math.max(1, Math.min(clipLength, row.duration - start, remainingVideo));
     setMusic({
       id: row.id,
       title: row.title,
@@ -156,6 +164,7 @@ export default function AddMusicScreen() {
       startTime: start,
       duration,
       trackDuration: row.duration,
+      timelineStart: timeline,
     });
     goBack('/create/caption');
   };
@@ -165,6 +174,7 @@ export default function AddMusicScreen() {
     artworkUrl: null,
     previewUrl: selected.previewUrl ?? null,
     duration: selected.trackDuration ?? selected.duration ?? 15,
+    timelineStart: selected.timelineStart ?? 0,
   } : null);
   const clipOptions = pendingTrack
     ? ([5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration).length
@@ -343,6 +353,19 @@ export default function AddMusicScreen() {
               style={[styles.startInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]}
               accessibilityLabel="Music source start time in seconds"
             />
+            <Text style={[styles.trimLabel, { color: theme.textMuted }]}>Place at (seconds into the Reel)</Text>
+            <TextInput
+              value={timelineStart}
+              onChangeText={setTimelineStart}
+              keyboardType="number-pad"
+              placeholder="0"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.startInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]}
+              accessibilityLabel="Music timeline start position in seconds"
+            />
+            <Text style={[styles.trimHint, { color: theme.textMuted }]}>
+              The music begins at this point in the video and is trimmed to fit the remaining duration.
+            </Text>
             <Text style={[styles.trimHint, { color: theme.textMuted }]}>
               Choose a segment from 0 to {Math.max(0, Math.floor(pendingTrack.duration - clipLength))} seconds.
             </Text>
