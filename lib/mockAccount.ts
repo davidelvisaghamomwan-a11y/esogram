@@ -5,9 +5,9 @@
  * `settingsData.ts`. No token is ever written here: tokens belong to the
  * keychain (`lib/accountTokens.ts`).
  *
- * One account can be switched without a logout (up to five). The menu below is
- * the Account Center list: Account, Security, Privacy, Notifications, Content
- * and Login. Every row is a route, so every row is also a deep link.
+ * Up to five account login shortcuts can be saved on a device. Firebase Auth
+ * has one active user per app instance, so switching requires reauthentication.
+ * The menu below is the Account Center route registry.
  */
 import type { Ionicons } from '@expo/vector-icons';
 
