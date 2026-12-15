@@ -20,7 +20,7 @@ import { API_BASE_URL } from '@/lib/config';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { Reel } from '@/lib/reels';
-import { getCachedVideoUriSync } from '@/lib/videoCache';
+import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
 
 type Props = {
   reel: Reel;
@@ -57,7 +57,7 @@ export function ReelVideo({
   const allowed = !reel.sensitive || revealed;
   const playingActive = active && allowed;
   // A video downloaded by the prefetch plays from disk on the first frame.
-  const [cachedUri] = useState(() =>
+  const [cachedUri, setCachedUri] = useState<string | null>(() =>
     Platform.OS === 'web' || typeof reel.video !== 'string'
       ? null
       : getCachedVideoUriSync(reel.video)
@@ -83,6 +83,23 @@ export function ReelVideo({
       }
     }
   });
+  // The disk map loads as the app starts. If this reel mounts before the lookup
+  // finishes, switch to the local file as long as the network copy has not
+  // started playing yet. That removes the wait for a reel opened from a grid.
+  useEffect(() => {
+    if (cachedUri || Platform.OS === 'web' || typeof reel.video !== 'string') return;
+    if (!/^https?:\/\//i.test(reel.video)) return;
+    let alive = true;
+    void getCachedVideoUri(reel.video).then((local) => {
+      if (!alive || !local) return;
+      if (player.playing || player.currentTime > 0.05) return;
+      setCachedUri(local);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [cachedUri, player, reel.video]);
+
   // Added music plays next to the video, with the mix saved from the editor.
   // Original-audio reels carry their sound in the video file itself.
   const musicId = reel.audio.isOriginal ? null : reel.audio.id;

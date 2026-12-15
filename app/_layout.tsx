@@ -35,6 +35,7 @@ import { useSearchStore } from "@/store/searchStore";
 import { useFeedVideoStore } from "@/store/feedVideoStore";
 import { useFeedPhotoStore } from "@/store/feedPhotoStore";
 import { hydrateTagHides } from "@/store/tagHideStore";
+import { hydrateVideoCache } from "@/lib/videoCache";
 import { useNotesStore } from "@/store/notesStore";
 import { useCallStore } from "@/store/callStore";
 import { startCallRealtime } from "@/lib/calls/realtime";
@@ -607,6 +608,9 @@ function RootNavigator() {
     void useSearchStore.getState().hydrate();
     void useFeedVideoStore.getState().hydrate();
     void useFeedPhotoStore.getState().hydrate();
+    // Read the saved reel files once, so an opened reel finds its local copy
+    // on the first render instead of streaming from the network.
+    void hydrateVideoCache();
     // Tags this account removed or hid stay off its Tagged tab after a restart.
     void hydrateTagHides();
     void useNotesStore.getState().hydrate();

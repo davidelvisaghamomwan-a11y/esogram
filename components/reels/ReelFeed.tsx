@@ -152,6 +152,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const [feedMenu, setFeedMenu] = useState(false);
   const listRef = useRef<FlatList<Reel>>(null);
   const [progress, setProgress] = useState(0);
+  // Id of the reel that has really started. Prefetch waits for it, so downloads
+  // do not compete with the first video the user is waiting to see.
+  const [startedId, setStartedId] = useState<string | null>(null);
   // Playback speed for every reel in this session. 1 is normal.
   const [speed, setSpeed] = useState(1);
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -187,15 +190,18 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     void hydrateVideoCache();
   }, [status, load]);
 
-  // Preload the next two reels and the previous one while this one plays.
+  // Once this reel is playing, keep it and its neighbours on disk. Starting
+  // these downloads at mount slowed the first video down on mobile data.
   useEffect(() => {
-    const targets = [currentIndex + 1, currentIndex + 2, currentIndex - 1];
+    const current = list[currentIndex];
+    if (!current || startedId !== current.id) return;
+    const targets = [currentIndex, currentIndex + 1, currentIndex - 1];
     for (const index of targets) {
       if (index < 0 || index >= list.length) continue;
       const video = list[index]?.video;
       if (typeof video === 'string') void cacheVideo(video);
     }
-  }, [currentIndex, list]);
+  }, [currentIndex, list, startedId]);
 
   // The still frames of the first reels load before a swipe, so the next reel
   // never shows a black frame while its video starts.
@@ -481,7 +487,14 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   if (active) setSheet('options');
                 }}
                 onDoubleTapLike={() => likeCurrent(item)}
-                onProgress={active ? setProgress : undefined}
+                onProgress={
+                  active
+                    ? (value) => {
+                        setProgress(value);
+                        if (value > 0) setStartedId(item.id);
+                      }
+                    : undefined
+                }
                 onAutoplayBlocked={autoplayBlocked}
               />
 
