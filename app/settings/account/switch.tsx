@@ -3,14 +3,12 @@
  *
  * Deep link: esogram://settings/account/switch
  *
- * Five accounts can stay signed in. A tap switches with no logout:
- *   1. `accountStore.switchAccount` reads the other account's keychain token;
- *   2. it moves `profileStore.me`, so the feed, profile, saved items and the
- *      message list change at once;
- *   3. the screen replaces itself with `/profile/:newUsername`.
+ * Saved accounts are login shortcuts, not independent Firebase sessions.
+ * Selecting another account signs out the current Firebase user and sends the
+ * user to the login form with the saved email prefilled. The new profile becomes
+ * active only after Firebase and the Worker verify that sign-in.
  *
- * Manage accounts removes one account and its token. The last account cannot be
- * removed here: Log out or Delete handle that.
+ * Removing the active account also signs out. Other saved account shortcuts stay.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
