@@ -23,6 +23,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { type as typeStyles } from '@/lib/typography';
 import { DM_THEMES, type DmTheme } from '@/lib/dmData';
 import { themeById } from '@/data/mockThemes';
 import { previewOf } from '@/lib/dm/format';
@@ -519,9 +520,9 @@ export default function ChatInfoScreen() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   head: { alignItems: 'center', paddingTop: 20, paddingBottom: 14, gap: 5 },
-  name: { fontSize: 20, fontWeight: '700', marginTop: 8 },
-  handleText: { fontSize: 13 },
-  nickname: { fontSize: 11 },
+  name: { ...typeStyles.h3, fontSize: 20, marginTop: 8 },
+  handleText: { ...typeStyles.caption, fontSize: 13 },
+  nickname: { ...typeStyles.caption, fontSize: 11 },
   cameraBadge: {
     position: 'absolute',
     right: 0,
@@ -559,8 +560,8 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   group: { paddingHorizontal: 16 },
-  memberName: { fontSize: 14, fontWeight: '600' },
-  memberSub: { fontSize: 12, marginTop: 2 },
+  memberName: { ...typeStyles.bodyStrong, fontSize: 14 },
+  memberSub: { ...typeStyles.caption, marginTop: 2 },
   removeMember: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   backLink: { minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 10 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
@@ -573,11 +574,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 12 },
-  sheetTitle: { fontSize: 17, fontWeight: '700', textAlign: 'center' },
-  sheetText: { fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 4 },
-  input: { borderRadius: 12, paddingHorizontal: 14, minHeight: 48, fontSize: 15, marginTop: 12 },
+  sheetTitle: { ...typeStyles.h3, fontSize: 17, textAlign: 'center' },
+  sheetText: { ...typeStyles.caption, lineHeight: 18, textAlign: 'center', marginTop: 4 },
+  input: { ...typeStyles.body, borderRadius: 12, paddingHorizontal: 14, minHeight: 48, marginTop: 12 },
   primary: { minHeight: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 14, marginBottom: 8 },
-  primaryText: { fontSize: 14, fontWeight: '700' },
+  primaryText: { ...typeStyles.button, fontSize: 14 },
   themeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -586,7 +587,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   swatch: { width: 28, height: 28, borderRadius: 14 },
-  themeName: { flex: 1, fontSize: 15 },
+  themeName: { ...typeStyles.body, flex: 1 },
   previewWrap: { gap: 8, paddingVertical: 16 },
   previewBubble: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10, alignSelf: 'flex-start' },
   previewMine: { alignSelf: 'flex-end', borderBottomRightRadius: 4 },
