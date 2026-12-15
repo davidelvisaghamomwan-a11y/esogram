@@ -1,8 +1,7 @@
 /**
  * Which feed the Home dropdown shows, and the accounts in Favorites.
  *
- * The Worker keeps the favorites (`/api/favorites`) and the view choice stays on
- * the device. `view` is the choice the dropdown makes:
+ * Favorites and feed view are both account-backed in D1. `view` is the choice the dropdown makes:
  *   forYou    - everyone, mixed at random (the default)
  *   following - only the accounts you follow
  *   followers - only the accounts that follow you
