@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import { useNotificationPalette } from '@/lib/notificationTheme';
+import { type as typeStyles } from '@/lib/typography';
 import {
   NOTIFICATION_TABS,
   filterForKind,
@@ -186,8 +187,8 @@ const styles = StyleSheet.create({
   tabScroll: { flexGrow: 0, borderBottomWidth: StyleSheet.hairlineWidth },
   tabs: { flexDirection: 'row' },
   tab: { paddingHorizontal: 18, paddingTop: 10, alignItems: 'center' },
-  tabText: { fontSize: 14, fontWeight: '500', paddingBottom: 8 },
-  tabTextActive: { fontWeight: '700' },
+  tabText: { ...typeStyles.label, fontWeight: '500', paddingBottom: 8 },
+  tabTextActive: { ...typeStyles.bodyStrong, fontWeight: '700' },
   tabLine: { height: 1.5, width: '100%' },
 
   skeletonRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 12 },
