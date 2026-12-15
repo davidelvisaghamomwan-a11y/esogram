@@ -10,6 +10,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { type } from '@/lib/typography';
 import { MUSIC_TRENDING } from '@/lib/mockAll';
 import { useMusicStore } from '@/store/musicStore';
 import { AudioRow } from '@/components/music/AudioRow';
@@ -61,7 +62,7 @@ export default function MusicSearchScreen() {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40, width: contentMax, alignSelf: 'center' }}>
         {!query ? (
           <View style={{ padding: 14 }}>
-            <Text style={[styles.section, { color: theme.text }]}>Trending searches</Text>
+            <Text style={[styles.section, type.bodyStrong, { color: theme.text }]}>Trending searches</Text>
             <View style={styles.chips}>
               {MUSIC_TRENDING.map((word) => (
                 <Pressable key={word} onPress={() => setQuery(word)} style={[styles.chip, { backgroundColor: theme.surfaceAlt }]}>
