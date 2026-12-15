@@ -10,7 +10,9 @@
  * Reads survive a restart; the seeded rows are rebuilt with fresh times so the
  * rings never go stale in the demo.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { create } from 'zustand';
 import {
   DEFAULT_STORY_SETTINGS,
@@ -46,7 +48,6 @@ import {
   type StoryFeedRow,
 } from '@/lib/storyApi';
 
-const STORAGE_KEY = 'instaclone.stories.v1';
 
 /** The demo rows are fixtures, not accounts. A live feed replaces them. */
 const SEED_IDS = new Set(Object.values(seedStories()).flat().map((story) => story.id));
@@ -409,7 +410,7 @@ function persist(state: StoryState) {
     deletedIds: state.deletedIds,
     serverSynced: state.serverSynced,
   };
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+  void saveAccountState('storyAccountState', data);
 }
 
 /** Replaces the `answered` count on a poll option for the local view. */
@@ -447,13 +448,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status !== 'idle') return;
-    let data: Partial<Persisted> = {};
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) data = JSON.parse(raw) as Partial<Persisted>;
-    } catch {
-      // A corrupt blob starts from the seeds.
-    }
+    const result = await loadAccountState<Partial<Persisted>>('storyAccountState', {});
+    const data: Partial<Persisted> = result.value ?? {};
     const settings = { ...DEFAULT_STORY_SETTINGS, ...(data.settings ?? {}) };
     const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
     // Older builds persisted demo story fixtures under the same storage key.
@@ -843,4 +839,12 @@ export function hasUnseenStories(
 export function sendStoryReply(storyId: string, text: string): Promise<boolean> {
   const remoteId = useStoryStore.getState().storyById(storyId)?.remoteId;
   return remoteId ? replyToStory(remoteId, text) : Promise.resolve(false);
+}
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    useStoryStore.setState({ stories: mergeStories([], []), seen: {}, liked: {}, pollVotes: {}, quizChoices: {}, answers: {}, sliders: {}, reminders: [], drafts: [], settings: DEFAULT_STORY_SETTINGS, archived: [], deletedIds: [], pendingDeleteIds: [], status: 'idle', serverSynced: false });
+    void useStoryStore.getState().hydrate();
+  });
 }
