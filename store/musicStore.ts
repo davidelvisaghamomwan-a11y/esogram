@@ -6,6 +6,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { MOCK_AUDIO, type AudioTrack } from '@/lib/mockAll';
@@ -25,6 +26,7 @@ type MusicState = {
 };
 
 function persist(savedIds: string[], recentIds: string[]) {
+  if (!auth?.currentUser?.uid) return;
   AsyncStorage.setItem(storageKey(), JSON.stringify({ savedIds, recentIds })).catch(() => {});
   void saveSetting('musicLibrary', { savedIds, recentIds }).catch(() => {});
 }
@@ -86,3 +88,11 @@ export const useMusicStore = create<MusicState>((set, get) => ({
     persist(get().savedIds, recentIds);
   },
 }));
+
+
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useMusicStore.setState({ savedIds: [], recentIds: [], status: 'idle' });
+    if (user) void useMusicStore.getState().hydrate();
+  });
+}
