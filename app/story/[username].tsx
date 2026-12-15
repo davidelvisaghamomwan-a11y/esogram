@@ -174,7 +174,7 @@ export default function StoryViewerScreen() {
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
   const [videoTimeMs, setVideoTimeMs] = useState(0);
-  useEffect(() => setVideoTimeMs(0), [story.id]);
+  useEffect(() => setVideoTimeMs(0), [index, owner]);
   const [muted, setMuted] = useState(Platform.OS === 'web');
   const [reply, setReply] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
