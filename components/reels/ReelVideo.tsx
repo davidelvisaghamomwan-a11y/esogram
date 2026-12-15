@@ -77,7 +77,7 @@ export function ReelVideo({
     // one or two seconds after the tap instead of waiting on a large buffer.
     if (Platform.OS !== 'web') {
       try {
-        instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
+        instance.bufferOptions = { preferredForwardBufferDuration: 3, minBufferForPlayback: 0.25 };
       } catch {
         // An older native module keeps its own buffer defaults.
       }
@@ -109,13 +109,19 @@ export function ReelVideo({
   }, [ducked, muted, player, reel.audio.videoVolume]);
 
   useEffect(() => {
-    if (!musicUrl) return;
+    // Mounted neighbouring reels must not fetch/decode their soundtracks.
+    // Load the added track only for the visible reel, and release it on swipe.
     try {
+      if (!musicUrl || !playingActive) {
+        audioPlayer.pause();
+        audioPlayer.replace(null);
+        return;
+      }
       audioPlayer.replace({ uri: musicUrl });
     } catch {
       // A missing soundtrack must never stop the reel video.
     }
-  }, [audioPlayer, musicUrl]);
+  }, [audioPlayer, musicUrl, playingActive]);
 
   useEffect(() => {
     const level = clampVolume(reel.audio.musicVolume);
