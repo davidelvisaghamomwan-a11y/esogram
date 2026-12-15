@@ -16,7 +16,7 @@ import {
   View,
 } from 'react-native';
 import { useFonts } from 'expo-font';
-import { fonts2026Assets } from '@/src/theme/fonts2026';
+import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -237,6 +237,7 @@ const Home = () => {
 
   useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
   const homeTick = useTabStore((state) => state.scrollTicks.home);
+  const openCreateSheet = useTabStore((state) => state.openCreateSheet);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
 
   const showNote = useCallback((message) => {
@@ -699,9 +700,9 @@ const Home = () => {
           style={styles.brandRow}
           accessibilityRole="button"
           accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
-          {/* The feed name, not the brand mark: "For You" is the default. */}
+          {/* Original Esogram wordmark, styled with the app's registered headline face. */}
           <Text style={[styles.feedTitle, { color: theme.text }]} numberOfLines={1}>
-            {viewName}
+            Esogram
           </Text>
           <Image
             source={require('@/assets/images/down-arrow.png')}
@@ -709,6 +710,13 @@ const Home = () => {
           />
         </Pressable>
         <View style={styles.headerActions}>
+          <Pressable
+            onPress={openCreateSheet}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel="Create a post, Reel or Story">
+            <Icon name="create" size={25} color={theme.text} />
+          </Pressable>
           <Pressable
             onPress={() => router.push('/notifications')}
             style={styles.iconButton}
@@ -731,16 +739,6 @@ const Home = () => {
                 </Text>
               </View>
             ) : null}
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              if (!guardRestrictedAction('live')) return;
-              router.push('/live');
-            }}
-            style={[styles.iconButton, { minWidth: 42 }]}
-            accessibilityRole="button"
-            accessibilityLabel="Go live">
-            <Text style={{ color: theme.danger, fontSize: 12, fontWeight: '800' }}>LIVE</Text>
           </Pressable>
         </View>
       </View>
@@ -998,8 +996,11 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   feedTitle: {
-    fontSize: 22,
+    fontFamily: fonts2026.sansHeadline,
+    fontSize: 27,
     fontWeight: '800',
+    fontStyle: 'italic',
+    letterSpacing: -1.15,
   },
   caret: {
     width: 14,
