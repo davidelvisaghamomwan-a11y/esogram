@@ -183,11 +183,11 @@ export function SettingsRow({
         </View>
       ) : null}
       <View style={styles.rowBody}>
-        <Text style={[styles.rowTitle, { color: titleColor }]} numberOfLines={1}>
+        <Text style={[styles.rowTitle, type.bodyStrong, { color: titleColor }]} numberOfLines={1}>
           {title}
         </Text>
         {subtitle ? (
-          <Text style={[styles.rowSubtitle, { color: palette.secondary }]} numberOfLines={2}>
+          <Text style={[styles.rowSubtitle, type.caption, { color: palette.secondary }]} numberOfLines={2}>
             {subtitle}
           </Text>
         ) : null}
@@ -263,7 +263,7 @@ export function SettingsToggleRow({
         </View>
       ) : null}
       <View style={styles.rowBody}>
-        <Text style={[styles.rowTitle, { color: palette.text }]}>{title}</Text>
+        <Text style={[styles.rowTitle, type.bodyStrong, { color: palette.text }]}>{title}</Text>
         {subtitle ? (
           <Text style={[styles.rowSubtitle, { color: palette.secondary }]}>{subtitle}</Text>
         ) : null}
