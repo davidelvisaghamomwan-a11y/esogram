@@ -28,6 +28,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { Image, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { type as typeStyles } from '@/lib/typography';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import { signOut } from '@/lib/api';
 import { clearSecureTokens } from '@/lib/secureTokens';
@@ -225,7 +226,7 @@ const styles = StyleSheet.create({
   },
   avatar: { width: 54, height: 54, borderRadius: 27, backgroundColor: '#EFEFEF' },
   accountBody: { flex: 1, minWidth: 0 },
-  accountName: { fontSize: 16, fontWeight: '700' },
-  accountHandle: { fontSize: 13, marginTop: 3 },
-  footer: { fontSize: 12, textAlign: 'center', marginTop: 28, lineHeight: 18 },
+  accountName: { ...typeStyles.h3, fontSize: 16 },
+  accountHandle: { ...typeStyles.caption, fontSize: 13, marginTop: 3 },
+  footer: { ...typeStyles.caption, textAlign: 'center', marginTop: 28, lineHeight: 18 },
 });
