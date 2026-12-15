@@ -496,7 +496,7 @@ if (canPersist && auth) {
     else hydrated = true;
   });
   useReelsStore.subscribe((state) => {
-    const uid = auth.currentUser?.uid ?? null;
+    const uid = auth?.currentUser?.uid ?? null;
     if (!hydrated || !uid || uid !== hydratedUid) return;
     const value: ReelsAccountState = {
       savedIds: state.savedIds,
