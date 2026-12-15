@@ -61,6 +61,8 @@ export default function App() {
   const { t } = useLanguage();
   const params = useLocalSearchParams<{
     username?: string;
+    email?: string;
+    switchAccount?: string;
     reactivate?: string;
     cancelDeletion?: string;
   }>();
@@ -109,9 +111,17 @@ export default function App() {
   // /login?username=alex_travels&reactivate=1 pre-fills the hande from the
   // deactivated page. The password is never pre-filled.
   useEffect(() => {
-    if (typeof params.username !== 'string' || !params.username) return;
-    setIdentifier(params.username.replace(/^@/, ''));
-  }, [params.username]);
+    if (typeof params.email === 'string' && params.email) {
+      setIdentifier(params.email.trim());
+      if (params.switchAccount === '1' && typeof params.username === 'string' && params.username) {
+        setNotice(`Sign in again to continue as @${params.username.replace(/^@/, '')}.`);
+      }
+      return;
+    }
+    if (typeof params.username === 'string' && params.username) {
+      setIdentifier(params.username.replace(/^@/, ''));
+    }
+  }, [params.email, params.username, params.switchAccount]);
 
   // A deep link with only ?reactivate=1 still knows the account from the store.
   useEffect(() => {
