@@ -14,6 +14,7 @@ export type CameraPreferences = {
   beauty: boolean;
   portrait: boolean;
   dual: boolean;
+  mirrorFrontCamera: boolean;
 };
 
 export const DEFAULT_CAMERA_PREFERENCES: CameraPreferences = {
@@ -23,6 +24,7 @@ export const DEFAULT_CAMERA_PREFERENCES: CameraPreferences = {
   beauty: true,
   portrait: false,
   dual: false,
+  mirrorFrontCamera: true,
 };
 
 const STORAGE_KEY = 'esogram.cameraPrefs.v2';
@@ -39,6 +41,7 @@ export async function getCameraPreferences(): Promise<CameraPreferences> {
       beauty: typeof data.beauty === 'boolean' ? data.beauty : DEFAULT_CAMERA_PREFERENCES.beauty,
       portrait: typeof data.portrait === 'boolean' ? data.portrait : DEFAULT_CAMERA_PREFERENCES.portrait,
       dual: typeof data.dual === 'boolean' ? data.dual : DEFAULT_CAMERA_PREFERENCES.dual,
+      mirrorFrontCamera: typeof data.mirrorFrontCamera === 'boolean' ? data.mirrorFrontCamera : DEFAULT_CAMERA_PREFERENCES.mirrorFrontCamera,
     };
   } catch {
     return DEFAULT_CAMERA_PREFERENCES;
