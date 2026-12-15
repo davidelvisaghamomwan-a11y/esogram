@@ -55,7 +55,7 @@ export default function AddMusicScreen() {
   const selected = useCreateStore((state) => state.music);
   const setMusic = useCreateStore((state) => state.setMusic);
   const [query, setQuery] = useState('');
-  const [libraryTab, setLibraryTab] = useState<'tracks' | 'artists'>('tracks');
+  const [libraryTab, setLibraryTab] = useState<'forYou' | 'artists'>('forYou');
   const [artists, setArtists] = useState<AudiusArtist[]>([]);
   const [artistLoading, setArtistLoading] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
@@ -221,7 +221,7 @@ export default function AddMusicScreen() {
             setCategory(MUSIC_CATEGORIES[0]);
             setQuery(value);
           }}
-          placeholder={libraryTab === 'artists' ? 'Search artists' : 'Search music'}
+          placeholder={libraryTab === 'artists' ? 'Search artists and creators' : 'Search songs, artists or audio'}
           placeholderTextColor={theme.textMuted}
           style={[styles.input, { color: theme.text }]}
           autoCorrect={false}
@@ -234,20 +234,20 @@ export default function AddMusicScreen() {
       </View>
 
       <View style={styles.libraryTabs}>
-        {(['tracks', 'artists'] as const).map((tab) => {
+        {(['forYou', 'artists'] as const).map((tab) => {
           const active = libraryTab === tab;
           return (
             <Pressable key={tab} onPress={() => setLibraryTab(tab)}
               style={[styles.libraryTab, { borderBottomColor: active ? theme.accent : 'transparent' }]}
               accessibilityRole="button" accessibilityState={{ selected: active }}>
               <Text style={{ color: active ? theme.text : theme.textMuted, fontSize: 14, fontWeight: active ? '700' : '500' }}>
-                {tab === 'tracks' ? 'Songs' : 'Artists'}
+                {tab === 'forYou' ? 'For you' : 'Artists'}
               </Text>
             </Pressable>
           );
         })}
       </View>
-      {libraryTab === 'tracks' ? <ScrollView
+      {libraryTab === 'forYou' ? <ScrollView
         horizontal
         style={styles.chipsScroll}
         showsHorizontalScrollIndicator={false}
@@ -291,7 +291,7 @@ export default function AddMusicScreen() {
           artists.length === 0 ? <Empty text="No artists matched. Try another name." /> :
           artists.map((artist) => (
             <Pressable key={artist.id}
-              onPress={() => { setLibraryTab('tracks'); setQuery(artist.handle || artist.name); }}
+              onPress={() => { setLibraryTab('forYou'); setQuery(artist.handle || artist.name); }}
               style={[styles.row, { borderBottomColor: theme.border }]}
               accessibilityRole="button" accessibilityLabel={'Explore music by ' + artist.name}>
               <View style={[styles.art, { backgroundColor: theme.surface }]}>
@@ -382,16 +382,16 @@ export default function AddMusicScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  libraryTabs: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#77777733', marginHorizontal: 14, marginTop: 6 },
-  libraryTab: { flex: 1, alignItems: 'center', paddingVertical: 12, borderBottomWidth: 2 },
+  libraryTabs: { flexDirection: 'row', gap: 26, paddingHorizontal: 16, marginTop: 14, marginBottom: 4 },
+  libraryTab: { alignItems: 'center', paddingVertical: 9, borderBottomWidth: 2 },
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    marginHorizontal: 14,
-    marginTop: 12,
-    paddingHorizontal: 12,
-    borderRadius: 10,
+    marginHorizontal: 16,
+    marginTop: 14,
+    paddingHorizontal: 14,
+    borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth,
   },
   input: { flex: 1, minHeight: 44, fontSize: 15 },
@@ -404,13 +404,13 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    minHeight: 64,
-    paddingHorizontal: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+    minHeight: 76,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
   },
-  rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
-  art: { width: 46, height: 46, borderRadius: 6, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 4 },
+  art: { width: 54, height: 54, borderRadius: 7, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   artImage: { width: '100%', height: '100%' },
   artBadge: {
     position: 'absolute',
@@ -424,16 +424,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   body: { flex: 1 },
-  title: { fontSize: 15, fontWeight: '600' },
-  artist: { fontSize: 12, marginTop: 2 },
+  title: { fontSize: 14, fontWeight: '600' },
+  artist: { fontSize: 13, marginTop: 4 },
   addButton: {
-    minWidth: 54,
-    height: 32,
-    borderRadius: 16,
+    minWidth: 58,
+    height: 34,
+    borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
   },
   remove: { alignItems: 'center', paddingVertical: 22 },
   useButton: { paddingHorizontal: 12, height: 36, justifyContent: 'center' },
