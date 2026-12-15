@@ -10,6 +10,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { type } from '@/lib/typography';
 import { useMusicStore } from '@/store/musicStore';
 import { AudioCard, AudioRow } from '@/components/music/AudioRow';
 import { go } from '@/utils/navigation';
@@ -44,7 +45,7 @@ export default function MusicScreen() {
         <Pressable onPress={() => go('/explore')} style={styles.icon} accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color={theme.text} />
         </Pressable>
-        <Text style={[styles.title, { color: theme.text }]}>Music</Text>
+        <Text style={[styles.title, type.h3, { color: theme.text }]}>Music</Text>
         <Pressable onPress={() => go('/music/saved')} style={styles.icon} accessibilityLabel="Saved audio">
           <Ionicons name={savedIds.length ? 'bookmark' : 'bookmark-outline'} size={22} color={theme.text} />
         </Pressable>
@@ -75,7 +76,7 @@ export default function MusicScreen() {
       <ScrollView contentContainerStyle={{ paddingBottom: 40, width: contentMax, alignSelf: "center" }}>
         {tab === 'For You' ? (
           <>
-            <Text style={[styles.section, { color: theme.text }]}>Made for you</Text>
+            <Text style={[styles.section, type.bodyStrong, { color: theme.text }]}>Made for you</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: gutter }}>
               {tracks.slice(0, 5).map((track, index) => (
                 <AudioCard key={track.id} track={track} index={index} />
