@@ -20,6 +20,8 @@ export type CreateMedia = {
   cropRatio?: number;
   rotation?: number;
   uri: string;
+  /** Original picked file retained so edits can be reset without data loss. */
+  originalUri?: string;
   type: MediaKind;
   width: number;
   height: number;
