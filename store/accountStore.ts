@@ -21,7 +21,8 @@ import {
 } from '@/lib/accountTokens';
 import { useProfileStore } from '@/store/profileStore';
 
-const STORAGE_KEY = 'instaclone.accounts.v1';
+const STORAGE_KEY = 'esogram.accounts.v2';
+const LEGACY_STORAGE_KEY = 'instaclone.accounts.v1';
 
 type Persisted = {
   accounts: AccountRecord[];
@@ -102,7 +103,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     if (get().status !== 'idle') return;
     let data = seedState();
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = (await AsyncStorage.getItem(STORAGE_KEY)) ?? await AsyncStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         const saved = JSON.parse(raw) as Partial<Persisted>;
         const kept = (Array.isArray(saved.accounts) ? saved.accounts : []).filter(
@@ -128,6 +129,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
     set({ ...data, status: 'ready' });
     // Persist the migration so legacy demo accounts do not return on next launch.
     save(data);
+    AsyncStorage.removeItem(LEGACY_STORAGE_KEY).catch(() => {});
     // The active account is the profile the app shows after a restart.
     const active = data.accounts.find((account) => account.id === data.activeId);
     if (active && useProfileStore.getState().users[active.username]) {
@@ -146,7 +148,7 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       id: username,
       username,
       name: input.name.trim() || username,
-      avatar: input.avatar || `https://picsum.photos/seed/${encodeURIComponent(username)}/200/200`,
+      avatar: input.avatar || '',
       email: input.email ?? '',
       phone: input.phone ?? '',
       birthday: input.birthday ?? '',
