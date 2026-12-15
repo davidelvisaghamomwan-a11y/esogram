@@ -21,6 +21,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { useTheme } from '@/lib/theme';
+import { type as typeStyles } from '@/lib/typography';
 import type { Comment } from '@/lib/mockComments';
 import { commentTimeAgo } from '@/lib/mockComments';
 import { CommentText } from '@/components/comments/CommentText';
@@ -168,15 +169,15 @@ const styles = StyleSheet.create({
   rowDense: { paddingVertical: 8 },
   body: { flex: 1, minWidth: 0 },
   pinRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginBottom: 2 },
-  pinLabel: { fontSize: 10, fontWeight: '600' },
+  pinLabel: { ...typeStyles.caption, fontSize: 10, fontWeight: '600' },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  username: { fontSize: 14, fontWeight: '700' },
-  time: { fontSize: 12 },
+  username: { ...typeStyles.bodyStrong, fontSize: 14 },
+  time: { ...typeStyles.caption },
   actionsRow: { flexDirection: 'row', alignItems: 'center', gap: 20, marginTop: 6 },
-  action: { fontSize: 13, fontWeight: '600' },
+  action: { ...typeStyles.caption, fontSize: 13, fontWeight: '600' },
   replyPrompt: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 },
-  replyPromptText: { fontSize: 14, flexShrink: 1 },
+  replyPromptText: { ...typeStyles.body, flexShrink: 1 },
   viewRepliesRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
-  viewReplies: { fontSize: 12, fontWeight: '600' },
+  viewReplies: { ...typeStyles.caption, fontWeight: '600' },
   heart: { paddingTop: 2, minWidth: 32, alignItems: 'center' },
 });
