@@ -1,4 +1,4 @@
-import { VideoEditor, getVideoInfo } from '@dahab-tech/react-native-media-editor';
+import { VideoEditor, getVideoInfo } from '@dahab-tech/react-native-media-editor/videoEditor';
 import { useRouter } from 'expo-router';
 import { Alert, Text, View } from 'react-native';
 import { persistEditorExport } from '@/lib/media/persistEditorExport';
@@ -105,7 +105,7 @@ export default function ReelEditorScreen() {
       }}
       onCoverSelected={(result) => { void handleCoverSelected(result); }}
       onExport={(result) => { void handleExport(result); }}
-      onError={(error) => Alert.alert('Reel editor error', error.message)}
+      onError={(error: Error) => Alert.alert('Reel editor error', error.message)}
     />
   );
 }
