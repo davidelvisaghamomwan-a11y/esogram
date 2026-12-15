@@ -5,6 +5,8 @@ export type AudioMixOptions = {
   musicStartMs: number;
   /** Music clip length, in milliseconds. */
   musicDurationMs: number;
+  /** Start position of the music clip on the video timeline, in milliseconds. */
+  timelineStartMs: number;
   /** Duration of the already-edited video, in milliseconds. */
   videoDurationMs: number;
   /** Original video audio level, normalized to 0..1. */
