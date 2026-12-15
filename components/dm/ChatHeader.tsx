@@ -14,6 +14,7 @@ import { StoryRing } from '@/components/story/StoryRing';
 import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { fonts2026 } from '@/src/theme/fonts2026';
+import { type } from '@/lib/typography';
 
 export function ChatHeader({
   thread,
@@ -88,7 +89,7 @@ export function ChatHeader({
         <View style={styles.identityText}>
           <View style={styles.nameRow}>
             <Text
-              style={[styles.name, { color: theme.text, fontFamily: fonts2026.sansBold }]}
+              style={[styles.name, type.bodyStrong, { color: theme.text, fontFamily: fonts2026.sansBold }]}
               numberOfLines={1}>
               {name}
             </Text>
