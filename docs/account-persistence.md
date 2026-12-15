@@ -15,6 +15,8 @@ Firebase Authentication identifies the account. The Cloudflare Worker verifies t
 | `homeFeedView` | Selected Home feed view; Favorites remain in their dedicated D1 API |
 | `feedVideoPreferences` | Global mute, autoplay and data-saver preferences |
 | `postNotifications` | Per-creator post notification bell preferences |
+| `responsivePreferences` | Text size, reduced motion, high contrast and feed layout preferences |
+| `feedPhotoPreferences` | High-quality upload and automatic alt-text preferences |
 | `profileExtras` | Saved collections, archive metadata, activity, link-click counts and profile preference mirrors |
 
 Dedicated relational D1 routes remain authoritative for posts, likes, saves, follows, messages, notifications, wallet balances, coin ledger entries and Stripe subscription entitlements. JSON settings are not a replacement for transaction tables.
