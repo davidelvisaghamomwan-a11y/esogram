@@ -14,7 +14,6 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { PickerCamera } from '@/components/media-picker/PickerCamera';
 import { PICKER_CONFIG } from '@/lib/mediaPickerData';
 import { PICKER_TOKENS } from '@/lib/mediaPickerTheme';
-import { MOCK_MEDIA } from '@/lib/mockMedia';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { go, goBack } from '@/utils/navigation';
 import { pickerPathForKind } from '@/utils/mediaPickerDeepLink';
@@ -24,12 +23,15 @@ export default function CreateCameraScreen() {
   const kind = useMediaPickerStore((state) => state.kind);
   const addCaptured = useMediaPickerStore((state) => state.addCaptured);
   const selected = useMediaPickerStore((state) => state.selected);
+  const albums = useMediaPickerStore((state) => state.albums);
   const tokens = PICKER_TOKENS[kind];
   const config = PICKER_CONFIG[kind];
 
-  // The newest library thumbnail for the gallery button. The picker already
-  // holds the assets it loaded; on web the demo set is used.
-  const galleryUri = selected[0]?.thumbnail ?? selected[0]?.uri ?? MOCK_MEDIA[0]?.thumbnail ?? null;
+  // Use the real Recents album cover; if the library is empty, show the gallery icon.
+  const galleryUri = albums.find((album) => album.title.toLowerCase() === 'recents')?.cover
+    ?? selected[0]?.thumbnail
+    ?? selected[0]?.uri
+    ?? null;
 
   return (
     <SafeAreaView style={styles.black} edges={['top']}>
