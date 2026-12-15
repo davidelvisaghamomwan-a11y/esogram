@@ -7867,6 +7867,20 @@ async function listFollowRequests(request, env) {
   });
 }
 
+async function listSentFollowRequests(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT r.created_at, u.username
+       FROM follow_requests r JOIN users u ON u.id = r.target_id
+      WHERE r.requester_id = ? ORDER BY r.created_at DESC LIMIT 100`,
+    user.id
+  );
+  return json({
+    requests: rows.map((row) => ({ username: row.username, created_at: row.created_at })),
+  });
+}
+
 /**
  * DELETE /api/follow/request/:username
  * The owner declines an incoming request; the requester cancels an outgoing one.
@@ -10521,6 +10535,7 @@ const ROUTES = [
   ['POST', /^\/api\/follow\/request\/(?<username>[^/]+)\/accept$/, (r, e, p) => respondFollowRequest(r, e, p, true)],
   ['POST', /^\/api\/follow\/request\/(?<username>[^/]+)\/decline$/, (r, e, p) => respondFollowRequest(r, e, p, false)],
   ['GET', /^\/api\/follow\/requests$/, listFollowRequests],
+  ['GET', /^\/api\/follow\/requests\/sent$/, listSentFollowRequests],
   ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
   ['GET', /^\/api\/hashtags\/suggestions$/, hashtagSuggestions],
