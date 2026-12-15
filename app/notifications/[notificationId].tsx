@@ -13,6 +13,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
 import { useNotificationPalette } from '@/lib/notificationTheme';
+import { type as typeStyles } from '@/lib/typography';
 import { toImageSource } from '@/lib/feed';
 import {
   actorAvatar,
@@ -232,7 +233,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  headerTitle: { flex: 1, fontSize: 17, fontWeight: '700', textAlign: 'center' },
+  headerTitle: { ...typeStyles.h3, flex: 1, fontSize: 17, textAlign: 'center' },
   card: {
     alignItems: 'center',
     paddingHorizontal: 24,
@@ -242,9 +243,9 @@ const styles = StyleSheet.create({
   },
   avatar: { width: 76, height: 76, borderRadius: 38 },
   avatarFallback: { alignItems: 'center', justifyContent: 'center' },
-  sentence: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
-  detail: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  time: { fontSize: 12, marginTop: 4 },
+  sentence: { ...typeStyles.h3, fontSize: 16, textAlign: 'center' },
+  detail: { ...typeStyles.body, textAlign: 'center', lineHeight: 20 },
+  time: { ...typeStyles.caption, marginTop: 4 },
   preview: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -257,8 +258,8 @@ const styles = StyleSheet.create({
   },
   previewImage: { width: 64, height: 64, borderRadius: 6 },
   previewText: { flex: 1, minWidth: 0 },
-  previewTitle: { fontSize: 14, fontWeight: '700' },
-  previewSubtitle: { fontSize: 13, marginTop: 3 },
+  previewTitle: { ...typeStyles.bodyStrong, fontSize: 14 },
+  previewSubtitle: { ...typeStyles.caption, fontSize: 13, marginTop: 3 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingHorizontal: 16, marginTop: 20 },
   primary: {
     minHeight: 42,
@@ -268,7 +269,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexGrow: 1,
   },
-  primaryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  primaryText: { ...typeStyles.button, color: '#FFFFFF', fontSize: 14 },
   secondary: {
     minHeight: 42,
     borderRadius: 8,
@@ -277,10 +278,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  secondaryText: { fontSize: 14, fontWeight: '700' },
+  secondaryText: { ...typeStyles.button, fontSize: 14 },
   allLink: { alignItems: 'center', paddingVertical: 24 },
-  allLinkText: { fontSize: 14, fontWeight: '700' },
+  allLinkText: { ...typeStyles.button, fontSize: 14 },
   empty: { alignItems: 'center', paddingHorizontal: 32, paddingTop: 64, gap: 10 },
-  emptyTitle: { fontSize: 17, fontWeight: '700' },
-  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 19 },
+  emptyTitle: { ...typeStyles.h3, fontSize: 17 },
+  emptyText: { ...typeStyles.body, textAlign: 'center', lineHeight: 19 },
 });
