@@ -1,6 +1,3 @@
-import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins/700Bold';
-import { useFonts } from 'expo-font';
 import { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,7 +20,7 @@ export function TagApprovalScreen({
   onDecision: (tagIds: string[], decision: TagDecision) => void;
 }) {
   const theme = useTheme();
-  const [fontsReady] = useFonts({ 'Poppins-Bold': Poppins_700Bold, 'Inter-Regular': Inter_400Regular });
+  const fontsReady = true; // Loaded once by the root navigator before the app is shown.
   const { postId } = route.params;
   const [selected, setSelected] = useState(postId);
   const [showHelp, setShowHelp] = useState(false);
@@ -37,8 +34,8 @@ export function TagApprovalScreen({
   const item = selected ? items.find((row) => row.postId === selected && row.status !== 'declined') : pending[0];
   const pendingItem = item?.status === 'pending';
   const age = item ? tagAge(item.createdAt) : '';
-  const bold = fontsReady && styles.bold;
-  const regular = fontsReady && styles.regular;
+  const bold = styles.bold;
+  const regular = styles.regular;
 
   const header = (
     <View style={styles.content}>
