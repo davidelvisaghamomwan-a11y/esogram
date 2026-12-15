@@ -31,6 +31,7 @@ import { Sheet } from '@/components/profile/ui';
 import { useSettingsPalette, type SettingsPalette } from '@/lib/settingsTheme';
 import type { SettingsIcon } from '@/lib/settingsData';
 import { goBack } from '@/utils/navigation';
+import { type } from '@/lib/typography';
 
 /* -------------------------------------------------------------------------- */
 /* Page + header                                                              */
@@ -73,11 +74,11 @@ export function SettingsScreen({
           <Ionicons name="chevron-back" size={26} color={palette.text} />
         </Pressable>
         <View style={styles.headerCenter}>
-          <Text style={[styles.headerTitle, { color: palette.text }]} numberOfLines={1}>
+          <Text style={[styles.headerTitle, type.h3, { color: palette.text }]} numberOfLines={1}>
             {title}
           </Text>
           {subtitle ? (
-            <Text style={[styles.headerSubtitle, { color: palette.secondary }]} numberOfLines={1}>
+            <Text style={[styles.headerSubtitle, type.caption, { color: palette.secondary }]} numberOfLines={1}>
               {subtitle}
             </Text>
           ) : null}
