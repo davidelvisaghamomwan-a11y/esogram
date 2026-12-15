@@ -17,16 +17,18 @@ type Props = {
   volume?: number;
   /** Keep the clip running, as on the editor page before it is posted. */
   loop?: boolean;
+  /** Current video position in milliseconds, used to sync a soundtrack preview. */
+  onTimeUpdate?: (timeMs: number) => void;
 };
 
 /**
  * Photo, video, boomerang or a coloured text card, full-bleed under the UI.
  * The viewer owns the timer and sound setting; the player follows `paused`.
  */
-export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false }: Props) {
+export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, onTimeUpdate }: Props) {
   const source = useStorySource(story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image);
   if (story.kind === 'video' || story.kind === 'boomerang') {
-    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} source={source} />;
+    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} source={source} onTimeUpdate={onTimeUpdate} />;
   }
 
   if (story.kind === 'text') {
@@ -44,11 +46,12 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   );
 }
 
-function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, source }: Props & { source: VideoSource }) {
+function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, source, onTimeUpdate }: Props & { source: VideoSource }) {
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = story.kind === 'boomerang' || loop;
     instance.muted = muted;
     instance.volume = Math.max(0, Math.min(1, volume));
+    instance.timeUpdateEventInterval = 0.25;
   });
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     source ? 'loading' : 'error'
@@ -92,6 +95,10 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sou
   }, [paused, player]);
 
   const playingEvent = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  const timeUpdate = useEvent(player, 'timeUpdate', { currentTime: player.currentTime });
+  useEffect(() => {
+    onTimeUpdate?.(Math.max(0, Math.round(timeUpdate.currentTime * 1000)));
+  }, [timeUpdate.currentTime, onTimeUpdate]);
   // A browser can refuse to start a video with sound without a tap. When the
   // preview stays still, this button starts it and the sound is full.
   const [blocked, setBlocked] = useState(false);
