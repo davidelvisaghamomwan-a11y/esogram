@@ -26,12 +26,26 @@ export function AudioPreviewPlayer() {
 
   useEffect(() => {
     if (!track?.url) return;
+    let seekSubscription: { remove: () => void } | undefined;
     try {
+      if ((track.startAt ?? 0) > 0) {
+        seekSubscription = player.addListener('statusChange', ({ status }) => {
+          if (status === 'readyToPlay') {
+            try {
+              player.currentTime = track.startAt ?? 0;
+            } catch {
+              // The preview may have been replaced while the seek was queued.
+            }
+            seekSubscription?.remove();
+          }
+        });
+      }
       player.replace({ uri: track.url });
     } catch {
       // A missing preview URL must not break the screen.
     }
-  }, [player, track?.url, track?.id]);
+    return () => seekSubscription?.remove();
+  }, [player, track?.url, track?.id, track?.startAt]);
 
   useEffect(() => {
     try {

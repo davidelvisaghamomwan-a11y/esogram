@@ -4,17 +4,20 @@
  * Back  -> /create/select (selection is still in the store)
  * Next  -> /create/caption
  *
- * Photo posts open the feed photo editor (Skia filter preview, 60 fps slider
- * and white control sheet). Video posts open the cover, sound, filter and trim
- * editor. Both save their edits to createStore before the caption step.
+ * Photo posts use the native full-resolution editor and persist the rendered
+ * output before the caption step. Video posts keep the current trim/audio flow
+ * until the soundtrack-aware export pipeline is ready.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { PhotoEditor } from '@dahab-tech/react-native-media-editor/photoEditor';
+import { persistEditorExport } from '@/lib/media/persistEditorExport';
 import { useIsFocused } from '@react-navigation/native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   Image,
   PanResponder,
   Platform,
@@ -31,7 +34,6 @@ import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateMedia } from '@/store/createStore';
 import { IntensitySlider } from '@/components/filters/IntensitySlider';
 import { useFilterStore } from '@/store/filterStore';
-import { EditorScreen } from '@/components/create/editor/EditorScreen';
 import { CreateHeader } from '@/components/create/ui';
 import { PrimaryButton } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
@@ -57,26 +59,9 @@ function CreateEditBody() {
   const theme = useTheme();
   const { mediaWidth, gutter } = useLayout();
   const router = useRouter();
-  const params = useLocalSearchParams<{ filter?: string; intensity?: string; uri?: string }>();
-
-  // The filter tray shares one store with stories and reels.
-  const postFilters = useFilterStore((state) => state.postFilters);
-  const selectedFilterId = useFilterStore((state) => state.selectedFilter);
-  const filterIntensity = useFilterStore((state) => state.intensity);
-  const applyFilter = useFilterStore((state) => state.applyFilter);
-  const activeFilter = postFilters.find((item) => item.id === selectedFilterId) ?? postFilters[0];
-
-  useEffect(() => {
-    if (typeof params.filter !== 'string' || !params.filter) return;
-    const value = Number(params.intensity);
-    applyFilter(params.filter, Number.isFinite(value) ? value : 1);
-  }, [applyFilter, params.filter, params.intensity]);
 
   const media = useCreateStore((state) => state.media);
   const activeIndex = useCreateStore((state) => state.activeIndex);
-  const adjustments = useCreateStore((state) => state.adjustments);
-  const setFilter = useCreateStore((state) => state.setFilter);
-  const setAdjustment = useCreateStore((state) => state.setAdjustment);
   const current = media[activeIndex];
 
   if (!current) {
@@ -105,22 +90,52 @@ function CreateEditBody() {
     );
   }
 
+  // The native editor accepts a batch of photos, so a carousel is exported
+  // as one ordered set. Mixed-media selections edit only the active photo.
+  const photoIndices = media.every((item) => item.type === 'image')
+    ? media.map((_item, index) => index)
+    : [activeIndex];
+  const photoSources = photoIndices.map((index) => media[index].uri);
+
   return (
-    <EditorScreen
-      uri={current.uri}
-      width={current.width}
-      height={current.height}
-      initialFilter={activeFilter?.name ?? 'Normal'}
-      initialIntensity={filterIntensity}
-      initialAdjustments={adjustments}
-      onBack={() => goBack('/create/select')}
-      onNext={(result) => {
-        useFilterStore.getState().applyFilter(result.filterId, result.intensity);
-        setFilter(result.filterName);
-        (Object.keys(result.adjustments) as (keyof typeof result.adjustments)[]).forEach((key) => {
-          setAdjustment(key, result.adjustments[key]);
-        });
-        router.push('/create/caption');
+    <PhotoEditor
+      source={photoSources}
+      colorScheme="dark"
+      theme={{ colors: { accent: '#0095F6', background: '#000000' } }}
+      exportOptions={{ format: 'jpeg', quality: 94 }}
+      onCancel={() => goBack('/create/select')}
+      onError={(error) => Alert.alert('Could not export photo', error.message)}
+      onExport={async (results) => {
+        try {
+          const nextMedia = [...media];
+          const persisted = await Promise.all(results.map((result, resultIndex) => {
+            const mediaIndex = photoIndices[resultIndex];
+            return persistEditorExport(result.uri, `esogram-edit-${Date.now()}-${mediaIndex}.jpg`);
+          }));
+          results.forEach((result, resultIndex) => {
+            const mediaIndex = photoIndices[resultIndex];
+            const original = media[mediaIndex];
+            if (!original || original.type !== 'image') return;
+            nextMedia[mediaIndex] = {
+              ...original,
+              originalUri: original.originalUri ?? original.uri,
+              uri: persisted[resultIndex],
+              width: result.width,
+              height: result.height,
+              fileName: `esogram-edit-${Date.now()}-${mediaIndex}.jpg`,
+              mimeType: 'image/jpeg',
+              fileSize: null,
+              cropRatio: undefined,
+              rotation: 0,
+            };
+          });
+          // Partial Zustand update intentionally preserves caption, tags, music,
+          // audience and draft state while replacing only the exported media.
+          useCreateStore.setState({ media: nextMedia });
+          router.push('/create/caption');
+        } catch (error) {
+          Alert.alert('Could not save edited photo', error instanceof Error ? error.message : 'Please try again.');
+        }
       }}
     />
   );

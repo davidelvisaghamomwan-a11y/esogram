@@ -80,6 +80,7 @@
       "expo-web-browser",
       "expo-localization",
       "expo-video",
+      "@dahab-tech/react-native-media-editor",
       [
         "@config-plugins/react-native-webrtc",
         {

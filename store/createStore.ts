@@ -20,12 +20,16 @@ export type CreateMedia = {
   cropRatio?: number;
   rotation?: number;
   uri: string;
+  /** Original picked file retained so edits can be reset without data loss. */
+  originalUri?: string;
   type: MediaKind;
   width: number;
   height: number;
   duration?: number;
   /** Still frame of a video, for the trim preview and the timeline. */
   thumbnail?: string;
+  /** True when the local video file already contains the native editor's rendered edits. */
+  editedExport?: boolean;
 };
 
 export type CreateTag = { id: string; username: string; x: number; y: number };
@@ -43,8 +47,14 @@ export type CreateMusic = {
   id: string;
   title: string;
   artist: string;
-  /** Stream URL for sample tracks; catalogue tracks use their id. */
+  /** Audius stream URL proxied by the Esogram Worker for playback. */
   previewUrl?: string | null;
+  /** Start position within the source track, in seconds. */
+  startTime?: number;
+  /** Selected soundtrack clip length, in seconds. */
+  duration?: number;
+  /** Full source track length from the live Audius catalogue, in seconds. */
+  trackDuration?: number;
 };
 
 export type Adjustments = {

@@ -12,6 +12,8 @@ export type AudioPreviewTrack = {
   title: string;
   artist: string;
   url: string;
+  /** Optional seek position within the source track, in seconds. */
+  startAt?: number;
 };
 
 type AudioPreviewState = {
@@ -32,7 +34,7 @@ export const useAudioPreviewStore = create<AudioPreviewState>((set, get) => ({
 
   play: (track) => {
     const current = get().track;
-    if (current?.id === track.id) {
+    if (current?.id === track.id && (current.startAt ?? 0) === (track.startAt ?? 0)) {
       set({ wanted: true, minimized: false });
       return;
     }
