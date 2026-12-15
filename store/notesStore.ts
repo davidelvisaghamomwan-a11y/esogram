@@ -30,7 +30,7 @@ import {
   replyToNote as replyRemote,
 } from '@/lib/notesApi';
 
-const STORAGE_KEY = 'esogram.notes.v1';
+const storageKey = () => `esogram.notes.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 const DAY = 24 * 60 * 60 * 1000;
 
 export type NoteAudience = 'followers' | 'close';
@@ -298,7 +298,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       showInInbox: true,
       status: 'idle',
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
 
