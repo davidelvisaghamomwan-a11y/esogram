@@ -27,6 +27,7 @@ import {
 import { STORY_DURATION } from '@/lib/storyTheme';
 import { liveStories } from '@/lib/storyNavigation';
 import { uploadStoryMedia } from '@/lib/uploads';
+import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { isApiConfigured } from '@/lib/config';
 import { getUploadUrl, uploadToSignedUrl } from '@/utils/cloudflareApi';
 import { useProfileStore } from '@/store/profileStore';
@@ -203,7 +204,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
     drawings: Array.isArray(row.drawings) ? (row.drawings as StoryDrawing[]) : undefined,
     music: music?.trackId
-      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '' }
+      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '', startTime: music.startTime, duration: music.duration }
       : undefined,
     videoVolume: typeof row.video_volume === 'number' ? row.video_volume : undefined,
     musicVolume: typeof row.music_volume === 'number' ? row.music_volume : undefined,
@@ -213,7 +214,21 @@ export function storyFromRow(row: StoryFeedRow): Story {
 /** Uploads the local file first, then posts the full canvas to the Worker. */
 async function publishStory(story: Story): Promise<{ id: string; moderation?: { status: string } } | null> {
   const isVideo = story.kind === 'video' || story.kind === 'boomerang';
-  const source = isVideo ? (typeof story.video === 'string' ? story.video : undefined) : story.image;
+  let source = isVideo ? (typeof story.video === 'string' ? story.video : undefined) : story.image;
+  // Video stories must contain the selected soundtrack in the exported media,
+  // not merely store a music label for the viewer to play separately.
+  if (isVideo && source && story.music?.id) {
+    const videoDurationMs = Math.max(1000, story.durationMs || 5000);
+    const requestedMusicMs = Math.max(1000, Math.round((story.music.duration ?? videoDurationMs / 1000) * 1000));
+    const mixed = await mixVideoAudio(source, story.music.id, {
+      musicStartMs: Math.max(0, Math.round((story.music.startTime ?? 0) * 1000)),
+      musicDurationMs: Math.min(videoDurationMs, requestedMusicMs),
+      videoDurationMs,
+      videoVolume: story.videoVolume ?? 1,
+      musicVolume: story.musicVolume ?? 1,
+    });
+    source = mixed.uri;
+  }
   let mediaKey: string | undefined;
   let mediaUrl: string | undefined;
   if (source && !/^https?:/.test(source)) {
@@ -363,7 +378,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     text_layers: story.texts ?? [],
     drawings: story.drawings ?? [],
     caption: story.caption ?? story.text ?? null,
-    music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist } : null,
+    music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist, startTime: story.music.startTime ?? 0, duration: story.music.duration ?? Math.max(1, story.durationMs / 1000) } : null,
     video_volume: story.videoVolume,
     music_volume: story.musicVolume,
   });
