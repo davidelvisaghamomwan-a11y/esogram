@@ -13,7 +13,6 @@ import { useVideoPlayer } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { MOCK_AUDIO } from '@/lib/mockAll';
 import { useTheme } from '@/lib/theme';
 import { useCreateStore } from '@/store/createStore';
 import { CreateHeader } from '@/components/create/ui';
@@ -23,14 +22,6 @@ import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, search
 import { goBack } from '@/utils/navigation';
 
 const PAGE_SIZE = 25;
-const SAMPLE_ROWS: Row[] = MOCK_AUDIO.map((track) => ({
-  id: track.id,
-  title: track.title,
-  artist: track.artist,
-  artworkUrl: null,
-  previewUrl: track.previewUrl || null,
-}));
-
 type Row = {
   id: string;
   title: string;
@@ -105,11 +96,7 @@ export default function AddMusicScreen() {
         setNextOffset(tracks.length === PAGE_SIZE && offset < 10000 ? offset + PAGE_SIZE : null);
       } catch {
         if (requestId.current !== ticket) return;
-        const showSamples = !append && !value.trim() && style.label === 'Trending';
-        if (showSamples) setRows(SAMPLE_ROWS);
-        setNotice(showSamples
-          ? 'Audius is unavailable. Showing sample tracks.'
-          : 'Could not load music. Check your connection and try again.');
+        setNotice('Could not load music from Audius. Check your connection and try again.');
         setLoadError({ offset, append });
       } finally {
         if (requestId.current === ticket) {
