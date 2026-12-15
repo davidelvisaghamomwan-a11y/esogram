@@ -18,7 +18,8 @@ export async function persistEditorExport(uri: string, fileName: string): Promis
   const safeName = fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
   const destination = new File(editedMediaDirectory, safeName);
   await new File(uri).copy(destination);
-  if (!destination.exists || destination.size <= 0) {
+  const size = destination.size;
+  if (!destination.exists || typeof size !== 'number' || size <= 0) {
     throw new Error('The edited media could not be saved to device storage.');
   }
   return destination.uri;
