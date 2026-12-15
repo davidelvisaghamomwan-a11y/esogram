@@ -14,6 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { loadRemoteSettings } from '@/lib/settingsApi';
 import { useProfileStore } from '@/store/profileStore';
 import { fetchNotificationPage, setAppBadge } from '@/lib/notificationApi';
 import {
@@ -182,11 +183,16 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const mutedUsers = Array.isArray(data.mutedUsers) ? data.mutedUsers : [];
     const disabledKinds = Array.isArray(data.disabledKinds) ? data.disabledKinds : [];
     const handledRequests = Array.isArray(data.handledRequests) ? data.handledRequests : [];
-    const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, ...(data.settings ?? {}) };
-
-    // The Worker is authoritative for notification rows.
-    const remote = await fetchNotificationPage(1);
+    // The Worker is authoritative for notification rows and account preferences.
+    const [remote, remoteSettings] = await Promise.all([fetchNotificationPage(1), loadRemoteSettings()]);
     if (auth?.currentUser?.uid !== uid) return;
+    const savedNotificationSettings = remoteSettings?.notificationSettings;
+    const settings = {
+      ...DEFAULT_NOTIFICATION_SETTINGS,
+      ...((savedNotificationSettings && typeof savedNotificationSettings === 'object'
+        ? savedNotificationSettings
+        : data.settings) as Partial<NotificationSettingsState> | undefined),
+    };
     const notifications = (remote ?? [])
       .map(notificationFromRow)
       .filter((row) => !deletedIds.includes(row.id))
