@@ -25,6 +25,7 @@ import {
   NotificationTabs,
 } from '@/components/notifications/NotificationBits';
 import { useNotificationPalette } from '@/lib/notificationTheme';
+import { useLayout } from '@/lib/layout';
 import {
   groupNotifications,
   NOTIFICATION_TABS,
@@ -47,6 +48,7 @@ const EMPTY_COPY: Record<NotificationFilter, string> = {
 
 export default function NotificationsScreen() {
   const palette = useNotificationPalette();
+  const { contentMax, gutter } = useLayout();
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
 
@@ -265,7 +267,7 @@ export default function NotificationsScreen() {
             </View>
           ) : null
         }
-        contentContainerStyle={{ width: '100%', maxWidth: 620, alignSelf: 'center', paddingBottom: 40 }}
+        contentContainerStyle={{ width: '100%', maxWidth: contentMax, alignSelf: 'center', paddingBottom: 40 }}
         renderSectionHeader={({ section }) => (
           <View style={[styles.sectionHeader, { backgroundColor: palette.background }]}>
             <Text style={[styles.sectionTitle, { color: palette.text }]}>{section.title}</Text>
