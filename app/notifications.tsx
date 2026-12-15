@@ -25,6 +25,7 @@ import {
   NotificationTabs,
 } from '@/components/notifications/NotificationBits';
 import { useNotificationPalette } from '@/lib/notificationTheme';
+import { type as typeStyles } from '@/lib/typography';
 import {
   groupNotifications,
   NOTIFICATION_TABS,
@@ -347,7 +348,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginHorizontal: 2,
   },
-  title: { flex: 1, fontSize: 20, fontWeight: '700', marginLeft: 4 },
+  title: { ...typeStyles.h3, flex: 1, fontSize: 20, marginLeft: 4 },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   headerBadge: {
     position: 'absolute',
@@ -360,7 +361,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
+  headerBadgeText: { ...typeStyles.caption, color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
   markRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -368,12 +369,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
-  markCount: { fontSize: 13 },
-  markButton: { fontSize: 13, fontWeight: '700' },
+  markCount: { ...typeStyles.caption, fontSize: 13 },
+  markButton: { ...typeStyles.button, fontSize: 13 },
   sectionHeader: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 },
-  sectionTitle: { fontSize: 15, fontWeight: '700' },
+  sectionTitle: { ...typeStyles.label, fontSize: 15 },
   footer: { paddingVertical: 16, alignItems: 'center' },
-  footerText: { fontSize: 13 },
+  footerText: { ...typeStyles.caption, fontSize: 13 },
   empty: { alignItems: 'center', paddingHorizontal: 32, paddingTop: 56, gap: 10 },
   emptyIcon: {
     width: 76,
@@ -383,8 +384,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyTitle: { fontSize: 17, fontWeight: '700' },
-  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 19 },
+  emptyTitle: { ...typeStyles.h3, fontSize: 17 },
+  emptyText: { ...typeStyles.body, textAlign: 'center', lineHeight: 19 },
   emptyButton: {
     marginTop: 6,
     minHeight: 40,
@@ -393,7 +394,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  emptyButtonText: { ...typeStyles.button, color: '#FFFFFF', fontSize: 14 },
   headerSkeleton: { paddingHorizontal: 16, paddingVertical: 16 },
   skeletonTitle: { width: 180, height: 20, borderRadius: 6 },
 });
