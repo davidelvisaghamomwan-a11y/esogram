@@ -120,6 +120,8 @@ export const useAccountStore = create<AccountState>((set, get) => ({
       data = seedState();
     }
 
+    // Remove legacy pseudo-tokens. Firebase Auth is the only credential source.
+    await Promise.all(data.accounts.map((account) => deleteAccountToken(account.id).catch(() => {})));
     set({ ...data, status: 'ready' });
     save(data);
     AsyncStorage.removeItem(LEGACY_STORAGE_KEY).catch(() => {});
