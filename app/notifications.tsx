@@ -48,7 +48,7 @@ const EMPTY_COPY: Record<NotificationFilter, string> = {
 
 export default function NotificationsScreen() {
   const palette = useNotificationPalette();
-  const { contentMax, gutter } = useLayout();
+  const { contentMax } = useLayout();
   const router = useRouter();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
 
