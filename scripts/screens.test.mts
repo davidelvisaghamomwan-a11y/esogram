@@ -4,11 +4,13 @@
  * Runs on Node alone (Node 22.6+ strips the types):
  *   node scripts/screens.test.mts
  *
- * Covers the parts that can be proved without a device: the 56-screen map, the
- * card and billing messages, the follow and reaction toggles, the poll maths,
- * and the story tap zones. The screens themselves need a phone or a browser.
+ * Covers the parts that can be proved without a device: the 128-screen map from
+ * screens.md, the card and billing messages, the follow and reaction toggles,
+ * the poll maths, and the story tap zones. The screens themselves need a phone
+ * or a browser.
  */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import {
   US_STATES,
   canSaveCard,
@@ -49,29 +51,35 @@ function equal<T>(actual: T, expected: T, message: string) {
 
 /* --------------------------------- map ---------------------------------- */
 
-equal(SPEC_SCREENS.length, 56, 'the table has 56 screens');
-equal(FLOW_ORDER.length, 8, 'there are 8 flow groups');
+equal(SPEC_SCREENS.length, 128, 'the table has one entry per heading in screens.md');
+equal(FLOW_ORDER.length, 19, 'there are 19 sections');
 equal(
-  FLOW_ORDER.map((group) => screensIn(group).length),
-  [6, 5, 2, 1, 5, 7, 4, 26],
-  'each group has the count from APPSPEC §02'
+  FLOW_ORDER.map((section) => screensIn(section).length),
+  [5, 5, 6, 6, 7, 3, 11, 10, 11, 7, 6, 5, 4, 4, 4, 15, 5, 6, 8],
+  'each section has the count from screens.md'
 );
 ok(
   SPEC_SCREENS.every((screen) => screen.path.startsWith('/')),
   'every screen has a path'
 );
-equal(
-  new Set(SPEC_SCREENS.map((screen) => screen.path)).size,
-  56,
-  'no two screens share a path'
+ok(
+  SPEC_SCREENS.every((screen) => existsSync(new URL(`../${screen.file}`, import.meta.url))),
+  'every screen route file exists'
+);
+ok(
+  SPEC_SCREENS.every(
+    (screen, index) => index === 0 || FLOW_ORDER.indexOf(screen.section) >= FLOW_ORDER.indexOf(SPEC_SCREENS[index - 1].section)
+  ),
+  'screens stay in document order'
 );
 ok(
   SPEC_SCREENS.every((screen) => screen.status === 'existing' || screen.status === 'new'),
   'every screen says if it is new'
 );
-ok(
-  SPEC_SCREENS.filter((screen) => screen.status === 'new').length === 24,
-  '24 routes are new; the rest are reused'
+equal(
+  SPEC_SCREENS.filter((screen) => screen.status === 'new').length,
+  14,
+  '14 routes are new; the rest are reused'
 );
 
 /* ------------------------------ validation ------------------------------ */

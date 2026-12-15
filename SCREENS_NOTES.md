@@ -14,9 +14,13 @@ What this work added, what it assumes, and what it stubs.
 3. **Platform.** APPSPEC targets Android. The app targets Android, iOS and web,
    so every new screen uses the cross-platform components and `AppHeader` for
    safe-area insets.
-4. **Screen count.** §02 says 56 but cuts the "Other" list at "+14 more".
-   `lib/spec/screens.ts` lists the 56 named screens. The 14 hidden ones are not
-   guessed. Their work lives in the routes that already exist under §03 names.
+4. **Screen map.** The map is `screens.md`, the full screen specification:
+   19 sections and 128 screen headings. The old 56-screen list is gone.
+   `lib/spec/screens.ts` has one row per heading, in document order, with the
+   route file that draws it. A heading that the document repeats (for example
+   In-App Browser, Camera Settings, Stories Viewer) stays in the list and
+   points at the same route. All 128 headings now have a route: 114 were
+   already in the app and 14 are new.
 5. **Tests.** The app had no test runner. `scripts/screens.test.mts` runs on
    Node alone (Node 22.6+ strips the types), like `scripts/media-plan.test.mts`.
    Run it with `npm run test:screens`.
@@ -25,7 +29,7 @@ What this work added, what it assumes, and what it stubs.
 
 | Thing | File |
 | --- | --- |
-| Screen map (56) | `lib/spec/screens.ts` |
+| Screen map (128) | `lib/spec/screens.ts` |
 | Stub switch | `lib/spec/flags.ts` |
 | Data layer | `lib/spec/repository.ts` |
 | Fixtures | `lib/spec/fixtures.ts` |
@@ -39,20 +43,29 @@ What this work added, what it assumes, and what it stubs.
 
 ## New routes
 
-- `/browser`, `/browser/settings`, `/browser/permission`,
-  `/browser/camera-access`, `/browser/security-error`, `/browser/page-error`
-- `/pay/add-card`, `/pay/methods`, `/pay/confirm`, `/pay/checkout`,
-  `/pay/shipping`, `/pay/autofill`, `/pay/autofill-settings`
-- `/broadcast/:channelId`, `/broadcast/:channelId/controls`
-- `/family`, `/family/pair`
-- `/ai`, `/ai/settings`
-- `/permissions/camera`
-- `/direct/call/ended`
-- `/explore/friend-map`
-- `/vr/:worldId`
-- `/create/lock-camera`
-- `/sheet`
-- `/profile/edit-bio`
+- `/ai/imagine` — AI Imagine Canvas
+- `/invite` — Invite from Instagram
+- `/follow/invite` — Follow & Invite Friends
+- `/browser/location` — Geolocation permission dialog
+- `/browser/leaving` — External app launch dialog and external link handler
+- `/music/spotify` — Spotify connection and web auth screen
+- `/pay/amazon` — Amazon linking, linked confirmation and declined state
+- `/redirect/whatsapp` — WhatsApp redirect
+- `/family/learn` — Parental access education
+- `/family/approval` — Parent approval interstitial
+- `/vr/launch` — Horizon launchers and web link handler
+- `/vr/loading` — Horizon loading screen
+- `/profile/featured` — Edit featured / profile banners
+- `/post/:postId/options` — Post options bottom sheet
+
+Earlier routes from the 56-screen pass stay: `/browser`, `/browser/settings`,
+`/browser/permission`, `/browser/camera-access`, `/browser/security-error`,
+`/browser/page-error`, `/pay/add-card`, `/pay/methods`, `/pay/confirm`,
+`/pay/checkout`, `/pay/shipping`, `/pay/autofill`, `/pay/autofill-settings`,
+`/broadcast/:channelId`, `/broadcast/:channelId/controls`, `/family`,
+`/family/pair`, `/ai`, `/ai/settings`, `/permissions/camera`,
+`/direct/call/ended`, `/explore/friend-map`, `/vr/:worldId`,
+`/create/lock-camera`, `/sheet`, `/profile/edit-bio`.
 
 ## Stubbed integrations
 
@@ -73,6 +86,13 @@ returns the spec's error state instead of fixtures; wire the real call in
 | Friend map | No map SDK is used. Pins sit on a drawn panel at fixed positions. |
 | Horizon / VR | No VR runtime and no Horizon app. The screen says the launch is a stub. |
 | Lock screen camera | The widget cannot be read from the app. The list is a fixture. |
+| Imagine canvas | No image model is connected. The canvas shows a preview of the prompt and says so. |
+| Follow & Invite Friends | Contacts are fixtures. No address book is read. |
+| Spotify connection | No WebView and no Spotify app. The page is drawn from fixtures and says so. |
+| Amazon linking | No Amazon account is linked. The screen moves between the consent, linked and declined states only. |
+| WhatsApp redirect | Opens a `chat.whatsapp.com` link when one is given; otherwise closes with no message. |
+| Horizon launchers | No VR runtime. `/vr/launch` opens the stub world page; `/vr/loading` says it is a stub. |
+| Featured banners | Banners are stored on the screen only. No account is linked. |
 
 ## Assumptions worth a look
 
@@ -90,5 +110,16 @@ returns the spec's error state instead of fixtures; wire the real call in
   removes images. A real WebView would replace this file without changing the
   toolbar or the menu.
 - **Edit bio.** It writes to `profileStore`, the same store Edit Profile uses.
-- **New-line copy.** Screen titles and button labels follow §03. Where §03
-  wrote "Meta", the text says "Esogram".
+- **New-line copy.** Screen titles and button labels follow screens.md. Where
+  the document wrote "Meta", the text says "Esogram".
+- **Shared routes.** Some headings in screens.md describe the same screen
+  twice (for example In-App Browser in two sections, or the autofill prompt
+  variants). They share one route in the map. The test checks the heading
+  count and that every route file exists.
+- **Reordering banners.** The spec asks for drag-and-drop on Edit featured.
+  The screen uses up and down buttons instead, because they work with a
+  keyboard and a screen reader.
+- **Not yet matched.** The map proves every screens.md screen has a route.
+  It does not prove that every existing route shows the exact layout and copy
+  of its heading. Those screens were built before this document and still
+  need a screen-by-screen check.
