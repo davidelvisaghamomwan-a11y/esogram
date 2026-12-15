@@ -1,5 +1,5 @@
 /**
- * Creator subscriptions (D1-backed) and compatibility wallet actions.
+ * Creator subscriptions (D1-backed) and server-owned wallet actions.
  *
  * A subscription belongs to the signed-in account and one creator. The badge
  * is drawn from `subscriptions[username]`.
@@ -11,6 +11,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { fetchSubscriptions, subscribeCreator, unsubscribeCreator } from '@/lib/subscriptionApi';
 import { type Gift, type GiftReceipt, type SubscriptionPlan } from '@/lib/mockAll';
 
@@ -41,6 +42,7 @@ type SubscriptionState = {
 function persist(state: SubscriptionState) {
   if (!auth?.currentUser?.uid) return;
   AsyncStorage.setItem(storageKey(), JSON.stringify({ subscriptions: state.subscriptions })).catch(() => {});
+  void saveAccountState('creatorSubscriptionDetails', state.subscriptions);
 }
 
 export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
@@ -58,15 +60,17 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
       set({ subscriptions: {}, coins: 0, earnings: 0, history: [], status: 'ready' });
       return;
     }
-    let local: Record<string, Subscription> = {};
+    const details = await loadAccountState<Record<string, Subscription>>('creatorSubscriptionDetails', {});
+    if (auth?.currentUser?.uid !== uid) return;
+    let local = details.value ?? {};
     try {
       const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
         const saved = JSON.parse(raw) as Partial<{ subscriptions: Record<string, Subscription> }>;
-        local = saved.subscriptions ?? {};
+        local = { ...local, ...(saved.subscriptions ?? {}) };
       }
     } catch {
-      // The D1 subscription list is fetched below.
+      // D1 metadata remains available through the shared account state.
     }
     const remote = await fetchSubscriptions();
     if (auth?.currentUser?.uid !== uid) return;
