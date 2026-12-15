@@ -268,25 +268,24 @@ export default function ReelTrimScreen() {
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
-      {/* Back, the title block and the info circle. */}
+      {/* Instagram layout: back chevron · Edit · blue Next. */}
       <View style={styles.header}>
         <Pressable
           onPress={() => goBack('/create/reel/picker')}
-          style={styles.circle}
+          style={styles.headerIcon}
           accessibilityRole="button"
           accessibilityLabel="Back">
-          <Ionicons name="chevron-back" size={24} color={DARK.text} />
+          <Ionicons name="chevron-back" size={28} color={DARK.text} />
         </Pressable>
         <View style={styles.headerCenter}>
-          <Text style={[styles.title, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>Trim</Text>
-          <Text style={styles.subtitle}>Reel · Edit session</Text>
+          <Text style={[styles.title, brandFontReady ? { fontFamily: BRAND_FONT } : null]}>Edit</Text>
         </View>
         <Pressable
-          onPress={() => setInfoOpen(true)}
-          style={styles.circle}
+          onPress={next}
+          style={styles.headerNext}
           accessibilityRole="button"
-          accessibilityLabel="About trimming">
-          <Ionicons name="information" size={22} color={DARK.text} />
+          accessibilityLabel="Next">
+          <Text style={styles.headerNextText}>Next</Text>
         </Pressable>
       </View>
 
@@ -323,6 +322,13 @@ export default function ReelTrimScreen() {
               {text}
             </Text>
           ) : null}
+          <Pressable
+            onPress={() => setMuted((value) => !value)}
+            style={styles.previewMute}
+            accessibilityRole="button"
+            accessibilityLabel={muted ? 'Turn the sound on' : 'Turn the sound off'}>
+            <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color={DARK.text} />
+          </Pressable>
           <View style={styles.clockRow}>
             <View style={styles.clockChip}>
               <Text style={styles.clockText}>
@@ -339,21 +345,6 @@ export default function ReelTrimScreen() {
           </View>
         </View>
 
-        {/* The tool rail on the right. */}
-        <View style={styles.rail}>
-          <RailButton icon="musical-notes" label="Add audio" onPress={() => go('/create/add-music')} />
-          <RailButton
-            icon="text"
-            label="Text"
-            onPress={() => {
-              setDraft(text);
-              setTextSheet(true);
-            }}
-          />
-          <RailButton icon="sparkles" label="Effects" onPress={() => setFilterSheet(true)} />
-          <RailButton icon="options-outline" label="Volume" onPress={() => setVolumeSheet(true)} />
-          <RailButton icon="happy-outline" label="Stickers" onPress={() => setGifSheet(true)} />
-        </View>
       </View>
 
       {/* Trim card: the tool name, the speed and the timer. */}
@@ -361,6 +352,13 @@ export default function ReelTrimScreen() {
         <View style={styles.trimTitle}>
           <Ionicons name="cut-outline" size={20} color={DARK.text} />
           <Text style={styles.trimTitleText}>Trim</Text>
+          <Pressable
+            onPress={() => setInfoOpen(true)}
+            style={styles.trimInfo}
+            accessibilityRole="button"
+            accessibilityLabel="About trimming">
+            <Ionicons name="information-circle-outline" size={20} color={DARK.muted} />
+          </Pressable>
         </View>
         <Pressable
           onPress={() => setSpeed((value) => SPEEDS[(SPEEDS.indexOf(value as 0.5 | 1 | 2) + 1) % SPEEDS.length])}
@@ -416,20 +414,20 @@ export default function ReelTrimScreen() {
         ))}
       </View>
 
-      {/* Audio and Next. */}
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 8 }]}>
-        <Pressable
-          onPress={() => setMuted((value) => !value)}
-          style={styles.audioButton}
-          accessibilityRole="button"
-          accessibilityLabel={muted ? 'Turn the sound on' : 'Turn the sound off'}>
-          <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={20} color={DARK.text} />
-          <Text style={styles.audioText}>Audio</Text>
-        </Pressable>
-        <Pressable onPress={next} style={styles.nextButton} accessibilityRole="button" accessibilityLabel="Next">
-          <Text style={styles.nextText}>Next</Text>
-          <Ionicons name="chevron-forward" size={18} color={DARK.text} />
-        </Pressable>
+      {/* Bottom tool row, under the timeline, as in Instagram. */}
+      <View style={[styles.toolRow, { paddingBottom: insets.bottom + 4 }]}>
+        <ToolButton icon="musical-notes" label="Audio" onPress={() => go('/create/add-music')} />
+        <ToolButton
+          icon="text"
+          label="Text"
+          onPress={() => {
+            setDraft(text);
+            setTextSheet(true);
+          }}
+        />
+        <ToolButton icon="sparkles" label="Effects" onPress={() => setFilterSheet(true)} />
+        <ToolButton icon="options-outline" label="Volume" onPress={() => setVolumeSheet(true)} />
+        <ToolButton icon="happy-outline" label="Stickers" onPress={() => setGifSheet(true)} />
       </View>
 
       {/* Volume: lower the clip, raise the added song. */}
@@ -532,7 +530,7 @@ export default function ReelTrimScreen() {
   );
 }
 
-function RailButton({
+function ToolButton({
   icon,
   label,
   onPress,
@@ -542,29 +540,23 @@ function RailButton({
   onPress: () => void;
 }) {
   return (
-    <Pressable onPress={onPress} style={styles.railButton} accessibilityRole="button" accessibilityLabel={label}>
+    <Pressable onPress={onPress} style={styles.toolButton} accessibilityRole="button" accessibilityLabel={label}>
       <Ionicons name={icon} size={24} color={DARK.text} />
-      <Text style={styles.railLabel}>{label}</Text>
+      <Text style={styles.toolLabel} numberOfLines={1}>{label}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: DARK.background },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6 },
-  circle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: DARK.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  screen: { flex: 1, backgroundColor: '#000000' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, minHeight: 54 },
+  headerIcon: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  headerNext: { minWidth: 64, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  headerNextText: { color: DARK.blue, fontSize: 16, fontWeight: '700' },
   headerCenter: { flex: 1, alignItems: 'center' },
-  title: { color: DARK.text, fontSize: 22, fontWeight: '700' },
-  subtitle: { color: DARK.muted, fontSize: 13, marginTop: 1 },
-  body: { flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingTop: 8, flex: 1 },
-  preview: { flex: 1, borderRadius: 18, overflow: 'hidden', backgroundColor: '#000000' },
+  title: { color: DARK.text, fontSize: 17, fontWeight: '700' },
+  body: { paddingHorizontal: 10, paddingTop: 4, flex: 1 },
+  preview: { flex: 1, borderRadius: 10, overflow: 'hidden', backgroundColor: '#000000' },
   gif: { position: 'absolute', alignSelf: 'center', top: '38%', width: 120, height: 120 },
   overlayText: {
     position: 'absolute',
@@ -590,6 +582,17 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   musicChipText: { color: DARK.text, fontSize: 11, fontWeight: '600', flexShrink: 1 },
+  previewMute: {
+    position: 'absolute',
+    right: 10,
+    top: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   clockRow: {
     position: 'absolute',
     left: 10,
@@ -614,28 +617,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  rail: { width: 84, gap: 10 },
-  railButton: {
+  toolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: 4,
+    paddingTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#262626',
+  },
+  toolButton: {
     flex: 1,
-    borderRadius: 16,
-    backgroundColor: DARK.card,
+    minHeight: 58,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
+    gap: 4,
   },
-  railLabel: { color: DARK.text, fontSize: 12, fontWeight: '600' },
+  toolLabel: { color: DARK.text, fontSize: 11, fontWeight: '600' },
   trimCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     marginHorizontal: 12,
-    marginTop: 10,
+    marginTop: 8,
     padding: 10,
-    borderRadius: 14,
-    backgroundColor: DARK.card,
+    borderRadius: 12,
+    backgroundColor: '#121212',
   },
   trimTitle: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 },
-  trimTitleText: { color: DARK.text, fontSize: 16, fontWeight: '700' },
+  trimTitleText: { color: DARK.text, fontSize: 15, fontWeight: '700' },
+  trimInfo: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -667,34 +678,6 @@ const styles = StyleSheet.create({
   },
   labels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, marginTop: 2 },
   label: { color: DARK.muted, fontSize: 12 },
-  footer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-  },
-  audioButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    minHeight: 48,
-    paddingHorizontal: 14,
-    borderRadius: 24,
-    backgroundColor: DARK.card,
-  },
-  audioText: { color: DARK.text, fontSize: 15, fontWeight: '600' },
-  nextButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    minHeight: 48,
-    paddingHorizontal: 22,
-    borderRadius: 24,
-    backgroundColor: DARK.blue,
-  },
-  nextText: { color: DARK.text, fontSize: 16, fontWeight: '700' },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
   sheet: {
     backgroundColor: DARK.card,

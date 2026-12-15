@@ -1282,34 +1282,42 @@ export default function StoryEditorScreen() {
         </View>
       ) : null}
 
-      {/* Top bar: Back on the left; Sound, Aa, Sticker, Effects and … on the
-          right. Each is a 44 px black circle at 35 % with a white icon. */}
-      {tool !== 'text' ? (!filtersOpen ? <View style={[styles.top, { paddingTop: 8 }]}>
-        <TopButton icon="arrow-back" label="Back" onPress={() => goBack('/story/camera')} />
-        <View style={styles.topSpacer} />
-        <TopButton
-          icon="musical-notes"
-          label="Add music"
-          active={Boolean(music)}
-          onPress={() => setTool('music')}
-        />
-        <TopButton symbol="Aa" label="Text" onPress={() => openText()} />
-        <TopButton icon="happy-outline" label="Sticker" onPress={() => setTool('sticker')} />
-        <TopButton
-          icon="color-filter-outline"
-          label="Effects"
-          active={filtersOpen}
-          onPress={() => setFiltersOpen((value) => !value)}
-        />
-        <TopButton icon="ellipsis-horizontal" label="More tools" onPress={() => setMoreOpen(true)} />
-      </View> : (
+      {/* Instagram story layout: back and more on top, a right-side icon
+          rail for the tools, and the audience buttons along the bottom. */}
+      {tool !== 'text' && !filtersOpen ? (
+        <View style={[styles.top, { paddingTop: 8 }]}>
+          <TopButton icon="arrow-back" label="Back" onPress={() => goBack('/story/camera')} />
+          <View style={styles.topSpacer} />
+          <TopButton icon="ellipsis-horizontal" label="More tools" onPress={() => setMoreOpen(true)} />
+        </View>
+      ) : null}
+      {tool !== 'text' && filtersOpen ? (
         <View style={styles.effectsTop}>
           <Pressable onPress={() => setFiltersOpen(false)} style={styles.effectsDone}
             accessibilityRole="button" accessibilityLabel="Done selecting effects">
             <Text style={styles.effectsDoneText}>Done</Text>
           </Pressable>
         </View>
-      )) : null}
+      ) : null}
+      {tool === null && !filtersOpen ? (
+        <View style={styles.storyRail} pointerEvents="box-none">
+          <TopButton icon="brush-outline" label="Draw" onPress={() => setTool('draw')} />
+          <TopButton symbol="Aa" label="Text" onPress={() => openText()} />
+          <TopButton icon="happy-outline" label="Sticker" onPress={() => setTool('sticker')} />
+          <TopButton
+            icon="musical-notes"
+            label="Add music"
+            active={Boolean(music)}
+            onPress={() => setTool('music')}
+          />
+          <TopButton
+            icon="color-filter-outline"
+            label="Effects"
+            active={filtersOpen}
+            onPress={() => setFiltersOpen(true)}
+          />
+        </View>
+      ) : null}
 
       {/* Music chip. */}
       {music && !filtersOpen && tool !== 'text' ? (
@@ -2437,6 +2445,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   topSpacer: { flex: 1 },
+  storyRail: {
+    position: 'absolute',
+    right: 10,
+    top: 86,
+    alignItems: 'center',
+    gap: 10,
+  },
   topButton: {
     width: 44,
     height: 44,

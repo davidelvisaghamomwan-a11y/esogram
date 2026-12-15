@@ -512,7 +512,7 @@ export default function CreateReelScreen() {
         <Text
           style={[styles.editHeaderTitle, brandFontReady ? { fontFamily: BRAND_FONT } : null]}
           numberOfLines={1}>
-          New Reel
+          Edit
         </Text>
         <Pressable
           onPress={() => go(nextHref)}
@@ -676,15 +676,6 @@ export default function CreateReelScreen() {
           <TextTool dark icon="mic-outline" label="Voice" onPress={() => setVoiceSheet(true)} />
         </ScrollView>
 
-        <View style={{ paddingHorizontal: 16, paddingTop: 8 }}>
-          <Pressable
-            onPress={() => go(nextHref)}
-            style={styles.editNext}
-            accessibilityRole="button"
-            accessibilityLabel="Next">
-            <Text style={styles.editNextText}>Next</Text>
-          </Pressable>
-        </View>
       </View>
 
       <Modal visible={textSheet} transparent animationType="slide" onRequestClose={() => setTextSheet(false)}>
@@ -1036,16 +1027,8 @@ const styles = StyleSheet.create({
   editHeaderSide: { minWidth: 64, minHeight: 48, justifyContent: 'center', paddingHorizontal: 10 },
   editHeaderRight: { alignItems: 'flex-end' },
   editHeaderTitle: { flex: 1, textAlign: 'center', color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
-  editHeaderNext: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  editHeaderNext: { color: '#0095F6', fontSize: 16, fontWeight: '700' },
   editFooter: { backgroundColor: '#000000' },
-  editNext: {
-    minHeight: 50,
-    borderRadius: 25,
-    backgroundColor: '#0095F6',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  editNextText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
   headerAction: { paddingHorizontal: 14, paddingVertical: 10 },
   headerActionText: { fontSize: 15, fontWeight: '700' },
   durationRow: {
