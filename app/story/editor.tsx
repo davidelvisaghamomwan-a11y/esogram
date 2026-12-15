@@ -17,7 +17,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { StoryMusicPicker, StorySoundtrack } from '@/components/story/StoryMusic';
+import { StorySoundtrack } from '@/components/story/StoryMusic';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import {
   useCallback,
@@ -79,6 +79,7 @@ import { useFilterStore } from '@/store/filterStore';
 import { STORY } from '@/lib/storyTheme';
 import { isApiConfigured } from '@/lib/config';
 import { getAudiusStreamUrl } from '@/lib/audius';
+import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import {
   STICKER_LABELS,
   STICKER_TYPES,
@@ -202,6 +203,9 @@ export default function StoryEditorScreen() {
           id: params.musicId,
           title: params.musicTitle ?? 'Original audio',
           artist: params.musicArtist ?? me,
+          startTime: Math.max(0, Number(params.musicStartAt) || 0),
+          duration: Math.max(1, Number(params.musicDuration) || Math.min(15, Math.max(1, durationMs / 1000))),
+          timelineStart: Math.max(0, Number(params.musicTimelineStart) || 0),
         }
       : null;
 
@@ -295,7 +299,8 @@ export default function StoryEditorScreen() {
       liveScale.current = clamp(scaleAtStart.current * scale, 0.5, 4);
       setPhotoScale(liveScale.current);
     }), [isVideo, tool]);
-  const [music, setMusic] = useState<{ id: string; title: string; artist: string } | null>(initialMusic);
+  const [music, setMusic] = useState<{ id: string; title: string; artist: string; startTime: number; duration: number; timelineStart: number; coverUrl?: string } | null>(initialMusic);
+  const [videoTimeMs, setVideoTimeMs] = useState(0);
   // The preview's mix: the video's own sound and the music attached to it.
   const [videoVolume, setVideoVolume] = useState(1);
   const [musicVolume, setMusicVolume] = useState(0.8);
@@ -455,12 +460,26 @@ export default function StoryEditorScreen() {
     }
     setTool(null);
     setConfigType(null);
-    go(`/create/story/${path}?uri=${encodeURIComponent(uri)}&kind=${kind}`);
+    go(`/create/story/${path}?uri=${encodeURIComponent(uri)}&kind=${kind}&duration=${Math.max(1, Math.min(15, durationMs / 1000))}`);
   };
 
   const openQuiz = () => openStickerScreen('quiz', 'quiz', 'Quiz');
   const openSlider = () => openStickerScreen('slider', 'slider', 'Emoji Slider');
   const openMusicSticker = () => openStickerScreen('music', 'music', 'Music');
+  const openMusicEditor = () => {
+    setTool(null);
+    const query = [
+      `uri=${encodeURIComponent(uri)}`,
+      `kind=${kind}`,
+      `duration=${Math.max(1, Math.min(15, durationMs / 1000))}`,
+      music ? `trackId=${encodeURIComponent(music.id)}` : '',
+      music ? `trackTitle=${encodeURIComponent(music.title)}` : '',
+      `startTime=${music?.startTime ?? 0}`,
+      `clipLength=${music?.duration ?? Math.min(15, Math.max(1, durationMs / 1000))}`,
+      `timelineStart=${music?.timelineStart ?? 0}`,
+    ].filter(Boolean).join('&');
+    go(`/create/story/music?${query}`);
+  };
   const openCountdown = () => openStickerScreen('countdown', 'countdown', 'Countdown');
   const openLink = () => openStickerScreen('link', 'link', 'Link');
 
@@ -508,6 +527,15 @@ export default function StoryEditorScreen() {
           });
         }
         if (musicSticker) {
+          setMusic({
+            id: musicSticker.songId,
+            title: musicSticker.title,
+            artist: musicSticker.artist,
+            startTime: musicSticker.startTime,
+            duration: musicSticker.duration,
+            timelineStart: musicSticker.timelineStart ?? 0,
+            coverUrl: musicSticker.cover,
+          });
           upsert({
             id: musicSticker.musicId,
             type: 'music',
