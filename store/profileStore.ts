@@ -771,22 +771,21 @@ async function hydrate(uid: string | null): Promise<void> {
     }
   }
 
-  const remoteExtras = await loadAccountState<Partial<ProfileState>>('profileExtras', {});
-  if (generation === hydrationGeneration && auth?.currentUser?.uid === uid && remoteExtras.uid === uid) {
-    const extras = remoteExtras.value ?? {};
-    useProfileStore.setState({
-      collections: extras.collections ?? useProfileStore.getState().collections,
-      archivePosts: extras.archivePosts ?? useProfileStore.getState().archivePosts,
-      archiveStories: extras.archiveStories ?? useProfileStore.getState().archiveStories,
-      activity: extras.activity ?? useProfileStore.getState().activity,
-      linkClicks: extras.linkClicks ?? useProfileStore.getState().linkClicks,
-      likedStories: extras.likedStories ?? useProfileStore.getState().likedStories,
-      likedReels: extras.likedReels ?? useProfileStore.getState().likedReels,
-      notifications: extras.notifications ?? useProfileStore.getState().notifications,
-    });
-  }
-
   try {
+    const remoteExtras = await loadAccountState<Partial<ProfileState>>('profileExtras', {});
+    if (generation === hydrationGeneration && auth?.currentUser?.uid === uid && remoteExtras.uid === uid) {
+      const extras = remoteExtras.value ?? {};
+      useProfileStore.setState({
+        collections: extras.collections ?? useProfileStore.getState().collections,
+        archivePosts: extras.archivePosts ?? useProfileStore.getState().archivePosts,
+        archiveStories: extras.archiveStories ?? useProfileStore.getState().archiveStories,
+        activity: extras.activity ?? useProfileStore.getState().activity,
+        linkClicks: extras.linkClicks ?? useProfileStore.getState().linkClicks,
+        likedStories: extras.likedStories ?? useProfileStore.getState().likedStories,
+        likedReels: extras.likedReels ?? useProfileStore.getState().likedReels,
+        notifications: extras.notifications ?? useProfileStore.getState().notifications,
+      });
+    }
   } finally {
     if (generation === hydrationGeneration && auth?.currentUser?.uid === uid) {
       hydratedUid = uid;
