@@ -9,6 +9,8 @@ let created = { id: 'server-story' };
 let deleteSucceeds = false;
 let deleteResponse;
 let feedRows = null;
+let failStoryMix = false;
+const storyMixCalls = [];
 const uploads = [];
 const calls = [];
 const mockApi = {
@@ -27,6 +29,7 @@ const mocks = {
   '@/lib/storyTheme': { STORY_DURATION: { photo: 5000, videoFallback: 15000, boomerang: 3000 } },
   '@/lib/storyNavigation': { liveStories: (items) => items },
   '@/lib/config': { isApiConfigured: true },
+  '@/lib/media/mixVideoAudio': { mixVideoAudio: async (uri, trackId, options) => { storyMixCalls.push({ uri, trackId, options }); if (failStoryMix) throw new Error('story audio mix failed'); return { uri: 'file:///mixed-story.mp4', durationMs: options.videoDurationMs }; } },
   '@/lib/uploads': { uploadStoryMedia: async (media) => { uploads.push(media); if (uploadFails) throw Error('offline'); return { key: 'story/owner/media', mocked: false }; } },
   '@/store/profileStore': { useProfileStore: { getState: () => ({ me: 'owner' }) } },
   '@/store/settingsStore': { useSettingsStore: { getState: () => ({ closeFriends: [] }) } },
@@ -61,6 +64,21 @@ new Function('require', 'module', 'exports', js)((id) => {
   assert.equal(uploads.at(-1).uri, 'file:///clip.mov');
   assert.equal(uploads.at(-1).mimeType, 'video/quicktime');
   assert.equal(store.getState().storyById(result.id).remoteId, 'server-story');
+  created = { id: 'music-story' };
+  const musicStory = { ...input, music: { id: 'audius-track', title: 'Real track', artist: 'Artist', startTime: 7, duration: 12 }, videoVolume: 0.4, musicVolume: 0.8 };
+  const musicResult = await store.getState().addStory(musicStory);
+  assert.equal(musicResult.status, 'published');
+  assert.equal(storyMixCalls.at(-1).trackId, 'audius-track');
+  assert.equal(storyMixCalls.at(-1).options.musicStartMs, 7000);
+  assert.equal(storyMixCalls.at(-1).options.musicDurationMs, 12000);
+  assert.equal(storyMixCalls.at(-1).options.musicVolume, 0.8);
+  assert.equal(uploads.at(-1).uri, 'file:///mixed-story.mp4', 'video story upload uses the soundtrack-mixed export');
+  failStoryMix = true;
+  created = { id: 'must-not-publish' };
+  assert.equal((await store.getState().addStory(musicStory)).status, 'failed', 'a failed soundtrack mix blocks story publication');
+  assert.notEqual(uploads.at(-1).uri, 'file:///clip.mov');
+  failStoryMix = false;
+  created = { id: 'server-story' };
   store.getState().toggleLike(result.id);
   store.getState().markSeen(result.id);
   assert.ok(calls.some((call) => call[0] === 'like' && call[1] === 'server-story'));
