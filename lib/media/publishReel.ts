@@ -33,7 +33,7 @@ export async function publishVideoReel(input: {
   input.onProgress(10, 'Preparing video');
   const optimized = await optimizeMedia(picked, DEFAULT_QUALITY, {
     signal: input.signal,
-    onProgress: (stage, value) => input.onProgress(Math.round(10 + (stage === 'compressing' ? value * 20 : stage === 'thumbnails' ? 20 + value * 10 : stage === 'done' ? 30 : 0)), 'Preparing video'),
+    onProgress: (stage, value) => input.onProgress(Math.round(10 + (stage === 'compressing' ? value * 16 : stage === 'thumbnails' ? 16 + value * 9 : stage === 'done' ? 25 : 0)), 'Preparing video'),
   });
   let uploadInput = optimized.media;
   if (input.music) {
@@ -54,7 +54,7 @@ export async function publishVideoReel(input: {
       throw new Error('The selected music clip is outside the track duration. Choose the track again.');
     }
 
-    input.onProgress(38, 'Mixing soundtrack');
+    input.onProgress(36, 'Mixing soundtrack');
     const mixed = await mixVideoAudio(optimized.media.uri, input.music.id, {
       musicStartMs,
       musicDurationMs,
