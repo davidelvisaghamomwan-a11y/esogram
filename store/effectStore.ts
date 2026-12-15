@@ -7,6 +7,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { MOCK_EFFECTS, type Effect } from '@/lib/mockAll';
@@ -26,6 +27,7 @@ type EffectState = {
 };
 
 function persist(savedIds: string[], recentIds: string[]) {
+  if (!auth?.currentUser?.uid) return;
   AsyncStorage.setItem(storageKey(), JSON.stringify({ savedIds, recentIds })).catch(() => {});
   void saveSetting('effectsLibrary', { savedIds, recentIds }).catch(() => {});
 }
@@ -87,3 +89,11 @@ export const useEffectStore = create<EffectState>((set, get) => ({
     persist(get().savedIds, recentIds);
   },
 }));
+
+
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useEffectStore.setState({ savedIds: [], recentIds: [], status: 'idle' });
+    if (user) void useEffectStore.getState().hydrate();
+  });
+}
