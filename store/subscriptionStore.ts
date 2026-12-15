@@ -7,7 +7,9 @@
  * Gifts use coins. A gift is written to `history` once and the creator's share
  * is added to `earnings`; nothing is charged for real in this demo.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
@@ -39,53 +41,18 @@ type SubscriptionState = {
   hydrate: () => Promise<void>;
 };
 
-function persist(state: SubscriptionState) {
-  if (!auth?.currentUser?.uid) return;
-  AsyncStorage.setItem(storageKey(), JSON.stringify({ subscriptions: state.subscriptions })).catch(() => {});
-}
-
 export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
   subscriptions: {},
-  coins: 100,
-  earnings: 120,
+  coins: 0,
+  earnings: 0,
   history: [],
   status: 'idle',
 
   hydrate: async () => {
     if (get().status === 'ready') return;
-    await auth?.authStateReady().catch(() => {});
-    const uid = auth?.currentUser?.uid ?? null;
-    if (!uid) {
-      set({ subscriptions: {}, coins: 0, earnings: 0, history: [], status: 'ready' });
-      return;
-    }
-    let local: Record<string, Subscription> = {};
-    try {
-      const raw = await AsyncStorage.getItem(storageKey());
-      if (raw) {
-        const saved = JSON.parse(raw) as Partial<{ subscriptions: Record<string, Subscription> }>;
-        local = saved.subscriptions ?? {};
-      }
-    } catch {
-      // The D1 subscription list is fetched below.
-    }
-    const remote = await fetchSubscriptions();
-    if (auth?.currentUser?.uid !== uid) return;
-    if (remote?.creators) {
-      const subscriptions = Object.fromEntries(remote.creators.map((creator) => {
-        const cached = local[creator.username];
-        return [creator.username, {
-          username: creator.username,
-          plan: cached?.plan ?? 'monthly',
-          price: cached?.price ?? 'Active',
-          since: creator.since,
-        } satisfies Subscription];
-      }));
-      set({ subscriptions, coins: 0, earnings: 0, history: [], status: 'ready' });
-      persist(get());
-    } else {
-      set({ subscriptions: local, coins: 0, earnings: 0, history: [], status: 'ready' });
-    }
+    const result = await loadAccountState<Record<string, Subscription>>('creatorSubscriptions', {});
+    if (result.uid && auth?.currentUser?.uid !== result.uid) return;
+    set({ subscriptions: result.value ?? {}, coins: 0, earnings: 0, history: [], status: 'ready' });
   },
 
   isSubscribed: (username) => Boolean(get().subscriptions[username]),
@@ -114,9 +81,7 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
   },
 
   buyCoins: (amount) => {
-    set((state) => ({ coins: state.coins + amount }));
-    persist(get());
-    // POST /gifts/buy-coins
+    // Coin purchases must use the verified Stripe checkout + webhook flow; no local credit.
   },
 
   sendGift: ({ giftId, to, context }) => {
@@ -135,17 +100,13 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
       earnings: state.earnings + gift.usd,
       history: [receipt, ...state.history],
     }));
-    persist(get());
-    // POST /live/:id/gift or POST /reels/:id/gift
+    // Gifts and coin balances are handled by the server-backed giftStore.
     return gift;
   },
 
   withdraw: (method) => {
     if (get().earnings <= 0) return false;
-    set({ earnings: 0 });
-    persist(get());
-    // POST /gifts/withdraw { method }
-    return true;
+    return false;
   },
 }));
 
@@ -154,5 +115,13 @@ if (auth) {
   onAuthStateChanged(auth, (user) => {
     useSubscriptionStore.setState({ subscriptions: {}, coins: 0, earnings: 0, history: [], status: 'idle' });
     if (user) void useSubscriptionStore.getState().hydrate();
+  });
+}
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    useSubscriptionStore.setState({ subscriptions: {}, coins: 0, earnings: 0, history: [], status: 'idle' });
+    void useSubscriptionStore.getState().hydrate();
   });
 }
