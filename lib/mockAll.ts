@@ -120,18 +120,5 @@ export type GiftReceipt = {
   context: 'live' | 'reel';
 };
 
-export type MetaAccount = {
-  provider: 'instagram' | 'facebook' | 'threads';
-  name: string;
-  handle: string;
-  connected: boolean;
-};
-
-export const META_ACCOUNTS: MetaAccount[] = [
-  { provider: 'instagram', name: 'Instagram', handle: 'alex_travels', connected: true },
-  { provider: 'facebook', name: 'Facebook', handle: 'Alex Johnson', connected: false },
-  { provider: 'threads', name: 'Threads', handle: 'alex_travels', connected: true },
-];
-
 /** Trending search words on the music page. */
 export const MUSIC_TRENDING = ['Golden Hour', 'Night Market', 'Coast Road', 'original audio'];
