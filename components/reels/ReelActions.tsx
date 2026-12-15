@@ -11,6 +11,7 @@ import { Animated, Image, Pressable, StyleSheet, Text, View } from 'react-native
 import { Icon } from '@/components/Icon';
 import { useTheme } from '@/lib/theme';
 import { formatCount, type Reel } from '@/lib/reels';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
   reel: Reel;
@@ -167,7 +168,7 @@ const styles = StyleSheet.create({
     zIndex: 3,
   },
   item: { alignItems: 'center', gap: 4, minWidth: 48, minHeight: 44, justifyContent: 'center' },
-  count: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  count: { color: '#FFFFFF', fontFamily: fonts2026.monoMedium, fontSize: 12 },
   discPress: { marginTop: 2 },
   disc: {
     width: 44,

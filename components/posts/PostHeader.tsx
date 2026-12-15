@@ -11,7 +11,7 @@ import { usePrivateStore } from '@/store/privateStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useNetworkStatus } from '@/lib/hooks/useNetworkStatus';
-import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
   post: FeedPost;
@@ -30,7 +30,6 @@ type Props = {
  */
 export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions, overlay = false }: Props) {
   const theme = useTheme();
-  const brandFontReady = useBrandFont();
   const { offline, checked } = useNetworkStatus();
   const users = useProfileStore((state) => state.users);
   const me = useProfileStore((state) => state.me);
@@ -85,7 +84,7 @@ export function PostHeader({ post, onOpenProfile, onOpenLocation, onOpenOptions,
               style={[
                 styles.username,
                 overlay ? styles.usernameOverlay : null,
-                brandFontReady ? styles.usernameBrand : null,
+                styles.usernameBrand,
                 { color: primaryColor },
               ]}
               numberOfLines={1}>
@@ -209,7 +208,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   usernameBrand: {
-    fontFamily: BRAND_FONT,
+    fontFamily: fonts2026.sansBold,
     fontWeight: 'normal',
   },
   usernameOverlay: {

@@ -10,8 +10,9 @@
  */
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
+import { Image as ExpoImage } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, AppState, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import { LikeAnimation } from '@/components/posts/LikeAnimation';
 import { toImageSource } from '@/lib/feed';
@@ -19,6 +20,7 @@ import { API_BASE_URL } from '@/lib/config';
 import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { Reel } from '@/lib/reels';
+import { getCachedVideoUriSync } from '@/lib/videoCache';
 
 type Props = {
   reel: Reel;
@@ -54,13 +56,20 @@ export function ReelVideo({
   const [revealed, setRevealed] = useState(false);
   const allowed = !reel.sensitive || revealed;
   const playingActive = active && allowed;
+  // A video downloaded by the prefetch plays from disk on the first frame.
+  const [cachedUri] = useState(() =>
+    Platform.OS === 'web' || typeof reel.video !== 'string'
+      ? null
+      : getCachedVideoUriSync(reel.video)
+  );
   const source = useMemo(() => {
     if (!allowed) return null;
+    if (cachedUri) return { uri: cachedUri } as VideoSource;
     if (Platform.OS !== 'web' && typeof reel.video === 'string' && API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`)) {
       return { uri: reel.video, headers: getMediaAuthHeaders() };
     }
     return (toImageSource(reel.video) ?? null) as VideoSource;
-  }, [allowed, reel.video]);
+  }, [allowed, cachedUri, reel.video]);
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = muted;
@@ -267,10 +276,12 @@ export function ReelVideo({
   if (!reel.video) {
     return (
       <View style={StyleSheet.absoluteFill}>
-        <Image
+        <ExpoImage
           source={toImageSource(reel.poster)}
           style={StyleSheet.absoluteFill}
-          resizeMode="cover"
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={120}
           accessibilityLabel={`Reel by ${reel.username}`}
         />
         <Pressable
@@ -312,7 +323,13 @@ export function ReelVideo({
           reel never starts on a black screen. It takes no touch. */}
       {status !== 'readyToPlay' ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
-          <Image source={toImageSource(reel.poster)} style={StyleSheet.absoluteFill} resizeMode="cover" />
+          <ExpoImage
+            source={toImageSource(reel.poster)}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            transition={120}
+          />
         </View>
       ) : null}
 

@@ -8,6 +8,7 @@ import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import * as Clipboard from 'expo-clipboard';
 import { useNotificationStore } from '@/store/notificationStore';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
   username: string;
@@ -77,7 +78,7 @@ export function PostCaption({
         return (
           <Text
             key={segment.key}
-            style={{ color: theme.accent, fontFamily: 'Poppins-Bold' }}
+            style={{ color: theme.accent, fontFamily: fonts2026.body, fontWeight: '700' }}
             onPress={() =>
               router.push(
                 (isTag
@@ -115,6 +116,6 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   username: {
-    fontWeight: '700',
+    fontFamily: fonts2026.sansBold,
   },
 });

@@ -42,12 +42,12 @@ import { StoryThumbnail } from '@/components/story/StoryMedia';
 import { useHighlightData } from '@/hooks/useHighlightData';
 import { listHighlights, type HighlightSummary } from '@/lib/highlightApi';
 import { StoryRing } from '@/components/story/StoryRing';
-import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
 import { useHighlightDeletionStore } from '@/store/highlightDeletionStore';
 import { GiftButton } from '@/components/gift/GiftButton';
 import { useTopGifterStore } from '@/store/topGifterStore';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 /** 1 000 -> 1K, 10 600 -> 10.6K, 7 304 -> 7.3K. Below 1 000 the plain number. */
 function compactCount(value: number): string {
@@ -115,7 +115,6 @@ export function ProfileHeader({
   const hiddenHighlights = useHighlightDeletionStore((state) => state.hiddenIds);
   const closeFriendCount = useSettingsStore((state) => state.closeFriends.length);
   // Hooks run before the early return, so the order is the same every render.
-  const brandFont = useBrandFont();
   const [bioExpanded, setBioExpanded] = useState(false);
   const storyCount = useStoryStore((state) => (state.stories[username] ?? []).length);
   // The live crown: a badge for 24 hours after winning a live ranking.
@@ -156,7 +155,7 @@ export function ProfileHeader({
               <Ionicons name="arrow-back" size={26} color={theme.text} />
             </Pressable>
             <Text
-              style={[styles.pageName, { color: theme.text, fontFamily: brandFont ? BRAND_FONT : undefined }]}
+              style={[styles.pageName, { color: theme.text }]}
               numberOfLines={1}>
               {account.username}
             </Text>
@@ -524,9 +523,9 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   usernameButton: { flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 1 },
-  username: { fontSize: 20, fontWeight: '700', flexShrink: 1 },
+  username: { fontFamily: fonts2026.sansBold, fontSize: 20, flexShrink: 1 },
   leftCluster: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 4, marginLeft: -8 },
-  pageName: { fontSize: 22, fontWeight: '700', flexShrink: 1 },
+  pageName: { fontFamily: fonts2026.sansBold, fontSize: 22, flexShrink: 1 },
   bellCheck: {
     position: 'absolute',
     right: 7,
@@ -554,10 +553,10 @@ const styles = StyleSheet.create({
   },
   statsRow: { flex: 1, flexDirection: 'row', justifyContent: 'space-around' },
   stat: { alignItems: 'center', paddingHorizontal: 4, paddingVertical: 4 },
-  statValue: { fontSize: 17, fontWeight: '700' },
-  statLabel: { fontSize: 13, marginTop: 1 },
+  statValue: { fontFamily: fonts2026.monoMedium, fontSize: 17 },
+  statLabel: { fontFamily: fonts2026.sansMedium, fontSize: 13, marginTop: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 },
-  displayName: { fontSize: 14, fontWeight: '700', flexShrink: 1 },
+  displayName: { fontFamily: fonts2026.sansBold, fontSize: 14, flexShrink: 1 },
   closeFriendBadge: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
@@ -605,7 +604,7 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 10,
   },
-  actionButtonText: { fontSize: 15, fontWeight: '600' },
+  actionButtonText: { fontFamily: fonts2026.sansBold, fontSize: 15 },
   squareButton: {
     width: 44,
     height: 44,

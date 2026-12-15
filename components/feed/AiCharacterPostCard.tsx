@@ -2,8 +2,8 @@
  * One post from a character account, drawn exactly like a normal post.
  *
  * The card uses the same order as PostCard: author row, photo, action row,
- * caption, comments and time. The author opens the character profile, and the
- * comment icon opens the comments the other characters left on the photo.
+ * caption, comments and time. The author opens the normal profile and the photo
+ * opens the normal post page, because a character is a normal user row.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -87,7 +87,6 @@ export function AiCharacterPostCard({
   const router = useRouter();
   const [liked, setLiked] = useState(false);
   const [saved, setSaved] = useState(false);
-  const [commentsOpen, setCommentsOpen] = useState(false);
   const images = photosOf(post);
   const cover = images[0];
   const isVideo = post.media_type === 'video';
@@ -97,8 +96,11 @@ export function AiCharacterPostCard({
   const replies = post.replies ?? [];
   const total = post.reply_count ?? replies.length;
   const openProfile = () => {
-    if (handle) router.push(`/character/${encodeURIComponent(handle)}` as never);
+    if (handle) router.push(`/profile/${encodeURIComponent(handle)}` as never);
   };
+  // The photo, the comment icon and "View all comments" open the normal post
+  // page, so AI posts use the same viewer and comment sheet as human posts.
+  const openPost = () => router.push(`/post/${encodeURIComponent(post.id)}` as never);
 
   return (
     <View style={[styles.card, { borderBottomColor: theme.border, backgroundColor: theme.background }]}>
@@ -126,7 +128,7 @@ export function AiCharacterPostCard({
         <View style={[styles.photo, { backgroundColor: '#000000' }]}>
           <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} />
           <Pressable
-            onPress={() => setCommentsOpen(true)}
+            onPress={() => openPost()}
             style={StyleSheet.absoluteFill}
             accessibilityRole="button"
             accessibilityLabel={`Video by ${name}. Open the comments`}
@@ -134,7 +136,7 @@ export function AiCharacterPostCard({
         </View>
       ) : (
         <Pressable
-          onPress={() => setCommentsOpen(true)}
+          onPress={() => openPost()}
           accessibilityRole="button"
           accessibilityLabel={`Photo by ${name}. Open the comments`}>
           <Image
@@ -161,7 +163,7 @@ export function AiCharacterPostCard({
           <Icon name={liked ? 'heart-filled' : 'heart'} size={26} color={liked ? theme.heartAccent : theme.text} />
         </Pressable>
         <Pressable
-          onPress={() => setCommentsOpen(true)}
+          onPress={() => openPost()}
           style={styles.action}
           accessibilityRole="button"
           accessibilityLabel="Comments">
@@ -195,7 +197,7 @@ export function AiCharacterPostCard({
       ) : null}
 
       {total > 0 ? (
-        <Pressable onPress={() => setCommentsOpen(true)} hitSlop={6} accessibilityRole="button">
+        <Pressable onPress={() => openPost()} hitSlop={6} accessibilityRole="button">
           <Text style={[styles.viewAll, { color: theme.textMuted }]}>
             View all {total} {total === 1 ? 'comment' : 'comments'}
           </Text>
@@ -207,7 +209,7 @@ export function AiCharacterPostCard({
             style={[styles.commentUser, { color: theme.text }]}
             onPress={() =>
               reply.author_handle
-                ? router.push(`/character/${encodeURIComponent(reply.author_handle)}` as never)
+                ? router.push(`/profile/${encodeURIComponent(reply.author_handle)}` as never)
                 : undefined
             }
             suppressHighlighting>
@@ -221,12 +223,6 @@ export function AiCharacterPostCard({
 
       <Text style={[styles.time, { color: theme.textMuted }]}>{timeAgo(post.created_at)} ago</Text>
 
-      <AiCharacterComments
-        visible={commentsOpen}
-        onClose={() => setCommentsOpen(false)}
-        post={post}
-        author={author}
-      />
     </View>
   );
 }
@@ -280,7 +276,7 @@ export function AiCharacterComments({
               <Pressable
                 onPress={() => {
                   onClose();
-                  router.push(`/character/${encodeURIComponent(author.handle)}` as never);
+                  router.push(`/profile/${encodeURIComponent(author.handle)}` as never);
                 }}
                 style={[styles.profileButton, { borderColor: theme.border }]}
                 accessibilityRole="button">

@@ -710,6 +710,8 @@ function mapUser(request, row) {
     avatar_url: mediaUrl(request, row.avatar_key),
     is_private: Number(row.is_private ?? 0),
     is_verified: Number(row.is_verified ?? 0),
+    is_ai: Number(row.is_ai ?? 0),
+    role: row.role ?? 'user',
     created_at: row.created_at,
   };
 }
@@ -762,7 +764,7 @@ async function profilePayload(request, env, userId, viewerId) {
 
 // A post is shown when it is approved, or when the AI scan found it sensitive:
 // a sensitive post stays in the feed behind a "tap to view" cover.
-const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, p.image_key, p.poster_key, p.media_type,
+const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, u.is_ai, p.image_key, p.poster_key, p.media_type,
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
@@ -969,6 +971,7 @@ async function mapPosts(request, env, rows, viewerId) {
     avatar_key: row.avatar_key ?? null,
     avatar_url: mediaUrl(request, row.avatar_key),
     is_verified: Number(row.is_verified ?? 0),
+    is_ai: Number(row.is_ai ?? 0),
     image_key: row.image_key,
     image_url: mediaUrl(request, row.image_key),
     poster_key: row.poster_key ?? null,
@@ -1913,11 +1916,22 @@ async function updateMe(request, env) {
 
 async function getUser(request, env, params) {
   const viewer = await currentUser(request, env);
-  const row = await one(
+  let row = await one(
     env,
     'SELECT id FROM users WHERE username = ? AND deactivated_at IS NULL AND deletion_requested_at IS NULL',
     params.username
   );
+  if (!row) {
+    // An AI character made before the users mirror existed still opens: create
+    // its normal users row on the first profile visit.
+    const character = await one(env, 'SELECT id, handle, name, bio, avatar_key FROM ai_characters WHERE handle = ? AND active = 1', params.username);
+    if (character) {
+      await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+        VALUES (?, ?, ?, ?, ?, 1, 'user', ?)`,
+      character.id, character.handle, character.name, character.bio, character.avatar_key ?? null, now());
+      row = { id: character.id };
+    }
+  }
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
   return json({ user: await profilePayload(request, env, row.id, viewer?.id ?? null) });
 }
@@ -1964,8 +1978,27 @@ async function deleteMyPosts(request, env) {
 
 async function getUserPosts(request, env, params) {
   const viewer = await currentUser(request, env);
-  const row = await one(env, 'SELECT id FROM users WHERE username = ?', params.username);
+  const row = await one(env, 'SELECT id, is_ai FROM users WHERE username = ?', params.username);
   if (!row) throw new HttpError(404, 'not_found', 'No such profile');
+  // An AI profile keeps its posts in the character table. Copy them into the
+  // normal posts table so the same grid, viewer and comments work.
+  if (Number(row.is_ai) === 1) {
+    const aiPosts = await all(env, 'SELECT id, character_id, body, media_key, media_keys, media_type, created_at FROM ai_character_posts WHERE character_id = ?', row.id);
+    for (const post of aiPosts) {
+      let keys = [];
+      if (post.media_keys) {
+        try {
+          const parsed = JSON.parse(post.media_keys);
+          if (Array.isArray(parsed)) keys = parsed.filter((key) => typeof key === 'string');
+        } catch { /* Old single-photo posts use media_key. */ }
+      }
+      if (!keys.length && post.media_key) keys = [post.media_key];
+      if (!keys.length) continue;
+      await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
+        VALUES (?, ?, ?, NULL, ?, ?, ?)`,
+      post.id, post.character_id, keys[0], post.media_type === 'video' ? 'video' : 'image', post.body || null, post.created_at);
+    }
+  }
   const url = new URL(request.url);
   const requestedLimit = Number(url.searchParams.get('limit') ?? 15);
   const limit = Number.isFinite(requestedLimit) && requestedLimit > 0
@@ -2287,6 +2320,22 @@ async function addComment(request, env, params) {
     now()
   );
   await notify(request, env, post.user_id, user.id, 'comment', params.id, { target: 'comments' });
+  // An AI author answers the comment in character, after the response goes out.
+  const author = await one(env, 'SELECT u.id, u.username, u.display_name, u.bio, u.is_ai FROM users u WHERE u.id = ?', post.user_id);
+  if (author && Number(author.is_ai) === 1 && author.id !== user.id) {
+    inBackground(request, (async () => {
+      try {
+        const system = `You are ${author.display_name || author.username} (@${author.username}), a character on Esogram. Bio: ${author.bio || 'A creator on Esogram.'} Reply to the comment in character. Plain text only: no links or markup. Keep it under 200 characters.`;
+        const prompt = JSON.stringify({ task: 'Reply to this comment on your post.', comment: text });
+        const reply = String(await openaiText(env, system, prompt, 120)).replace(/\s+/g, ' ').trim().slice(0, 300);
+        if (!reply) return;
+        await run(env, 'INSERT INTO comments (id, post_id, user_id, body, created_at) VALUES (?,?,?,?,?)', crypto.randomUUID(), params.id, author.id, reply, now());
+        await notify(request, env, user.id, author.id, 'comment', params.id, { target: 'comments' });
+      } catch {
+        // The AI reply is extra; the user comment is already saved.
+      }
+    })());
+  }
   for (const target of mentionTargets) {
     if (target.id === post.user_id) continue;
     try {
@@ -4157,7 +4206,25 @@ async function sendMessage(request, env, params) {
     params.id,
     user.id
   );
-  if (recipient) await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
+  if (recipient) {
+    await notify(request, env, recipient.user_id, user.id, 'message', null, { threadId: params.id });
+    // An AI account answers a direct message in character, after the response.
+    const peer = await one(env, 'SELECT id, username, display_name, bio, is_ai FROM users WHERE id = ?', recipient.user_id);
+    if (peer && Number(peer.is_ai) === 1 && kind === 'text' && text) {
+      inBackground(request, (async () => {
+        try {
+          const system = `You are ${peer.display_name || peer.username} (@${peer.username}), a character on Esogram. Bio: ${peer.bio || 'A creator on Esogram.'} Reply to the direct message in character. Plain text only: no links or markup. Keep it under 200 characters.`;
+          const reply = String(await openaiText(env, system, JSON.stringify({ message: text }), 120)).replace(/\s+/g, ' ').trim().slice(0, 300);
+          if (!reply) return;
+          await run(env, 'INSERT INTO messages (id, thread_id, sender_id, body, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?)',
+            crypto.randomUUID(), params.id, peer.id, reply, now(), 'text', 0);
+          await notify(request, env, user.id, peer.id, 'message', null, { threadId: params.id });
+        } catch {
+          // The chat message is already saved; the AI reply is extra.
+        }
+      })());
+    }
+  }
   return json({ id, body: text, media_url: mediaKey ? mediaUrl(request, mediaKey) : null, kind, duration_ms: duration, created_at: createdAt }, 201);
 }
 
@@ -4296,10 +4363,10 @@ async function serveMedia(request, env, params) {
   const parts = key.split('/');
   const kind = parts[0];
   const ownerId = parts[1];
-  if (!['avatar', 'post', 'story', 'message', 'ai'].includes(kind) || !ownerId) {
+  if (!['avatar', 'post', 'story', 'message', 'ai', 'ai-character'].includes(kind) || !ownerId) {
     return new Response('Not found', { status: 404, headers: CORS });
   }
-  if (kind === 'ai') {
+  if (kind === 'ai' || kind === 'ai-character') {
     // A random key, like an avatar. The app draws the image with a plain <Image>,
     // which sends no Authorization header.
   } else if (kind === 'post') {

@@ -5,17 +5,15 @@
  * style from `type` instead of writing `fontSize` and `fontWeight` by hand, so
  * headings, labels and captions stay the same across the app.
  *
- * The stack uses the system font on every platform: San Francisco on iOS,
- * Roboto on Android, and the same list in CSS on the web. Nothing is
- * downloaded, so text never flashes in a fallback face.
+ * Headlines use DM Sans (the 2026 Instagram Sans stand-in). Body text keeps
+ * the system face: San Francisco on iOS, Roboto on Android.
  */
-import { Platform, type TextStyle } from 'react-native';
+import type { TextStyle } from 'react-native';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 /** The one font family. Native uses the system face; web gets the CSS stack. */
-export const FONT_FAMILY = Platform.select({
-  web: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif',
-  default: undefined,
-});
+/** Body text uses the system face: SF Pro on iOS, Roboto on Android. */
+export const FONT_FAMILY = fonts2026.body;
 
 /** Weights, named so a screen never writes a number. */
 export const WEIGHT = {
@@ -45,7 +43,7 @@ export type TypeToken =
 export const type: Record<TypeToken, TextStyle> = {
   /** A number or a hero line: 34 / 40. */
   display: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansHeadline,
     fontSize: 34,
     lineHeight: 40,
     fontWeight: WEIGHT.bold,
@@ -53,7 +51,7 @@ export const type: Record<TypeToken, TextStyle> = {
   },
   /** Screen title: 28 / 34. */
   h1: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansBold,
     fontSize: 28,
     lineHeight: 34,
     fontWeight: WEIGHT.bold,
@@ -61,7 +59,7 @@ export const type: Record<TypeToken, TextStyle> = {
   },
   /** Section title: 22 / 28. */
   h2: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansBold,
     fontSize: 22,
     lineHeight: 28,
     fontWeight: WEIGHT.bold,
@@ -69,7 +67,7 @@ export const type: Record<TypeToken, TextStyle> = {
   },
   /** Card title: 18 / 24. */
   h3: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansMedium,
     fontSize: 18,
     lineHeight: 24,
     fontWeight: WEIGHT.semibold,
@@ -91,14 +89,14 @@ export const type: Record<TypeToken, TextStyle> = {
   },
   /** Form labels and list titles: 14 / 20. */
   label: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansMedium,
     fontSize: 14,
     lineHeight: 20,
     fontWeight: WEIGHT.medium,
   },
   /** Button text: 15 / 20. */
   button: {
-    fontFamily: FONT_FAMILY,
+    fontFamily: fonts2026.sansBold,
     fontSize: 15,
     lineHeight: 20,
     fontWeight: WEIGHT.semibold,

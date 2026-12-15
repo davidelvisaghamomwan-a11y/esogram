@@ -10,6 +10,7 @@ import { useTheme } from '@/lib/theme';
 import { storyFromRow } from '@/store/storyStore';
 import { useProfileStore } from '@/store/profileStore';
 import { go, goBack } from '@/utils/navigation';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 function dateKey(date: Date) {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
@@ -34,8 +35,8 @@ export default function StoryArchiveScreen() {
   const days = Array.from({ length: month.getDay() + new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate() }, (_, index) => index - month.getDay() + 1);
   const open = (id: string) => go(`/profile/${encodeURIComponent(username)}/highlight/archive?storyId=${encodeURIComponent(id)}`);
   const header = <View style={{ padding: 16, gap: 14 }}>
-    <Text style={{ color: theme.text, fontFamily: 'Inter-Regular', fontSize: 15, textAlign: 'center' }}>🔒 Only you can see · Private</Text>
-    <Text style={{ color: theme.textMuted, fontFamily: 'Inter-Regular', textAlign: 'center' }}>Your stories are saved here and only visible to you.</Text>
+    <Text style={{ color: theme.text, fontFamily: fonts2026.body, fontSize: 15, textAlign: 'center' }}>🔒 Only you can see · Private</Text>
+    <Text style={{ color: theme.textMuted, fontFamily: fonts2026.body, textAlign: 'center' }}>Your stories are saved here and only visible to you.</Text>
     <View style={{ flexDirection: 'row', gap: 8 }}>
       {(['stories', 'calendar'] as const).map((value) => <Pressable key={value} onPress={() => setTab(value)} accessibilityRole="tab" accessibilityState={{ selected: tab === value }}
         style={{ flex: 1, alignItems: 'center', padding: 12, borderRadius: 8, backgroundColor: tab === value ? theme.accent : theme.surface }}>
@@ -45,7 +46,7 @@ export default function StoryArchiveScreen() {
     {tab === 'calendar' && <>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Pressable accessibilityLabel="Previous month" onPress={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}><Ionicons name="chevron-back" size={26} color={theme.text} /></Pressable>
-        <Text style={{ color: theme.text, fontFamily: 'Poppins-Bold', fontSize: 20 }}>{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Text>
+        <Text style={{ color: theme.text, fontFamily: fonts2026.sansBold, fontSize: 20 }}>{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</Text>
         <Pressable accessibilityLabel="Next month" onPress={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}><Ionicons name="chevron-forward" size={26} color={theme.text} /></Pressable>
       </View>
       <View style={{ flexDirection: 'row' }}>{['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((day) => <Text key={day} style={{ width: '14.2857%', textAlign: 'center', color: theme.textMuted }}>{day}</Text>)}</View>
@@ -62,7 +63,7 @@ export default function StoryArchiveScreen() {
           </Pressable>;
         })}
       </View>
-      <Text style={{ color: theme.text, fontFamily: 'Poppins-Bold', fontSize: 18 }}>{selected.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {dayStories.length} {dayStories.length === 1 ? 'story' : 'stories'}</Text>
+      <Text style={{ color: theme.text, fontFamily: fonts2026.sansBold, fontSize: 18 }}>{selected.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · {dayStories.length} {dayStories.length === 1 ? 'story' : 'stories'}</Text>
       <FlatList horizontal data={dayStories} keyExtractor={(story) => story.id} contentContainerStyle={{ gap: 8 }}
         renderItem={({ item }) => <Pressable onPress={() => open(item.id)} accessibilityLabel="Open archived story" style={{ width: 112, height: 112, borderRadius: 8, overflow: 'hidden', backgroundColor: theme.surface, justifyContent: 'center' }}>
           {item.kind === 'text' ? <Text numberOfLines={4} style={{ color: theme.text, textAlign: 'center' }}>{item.text}</Text> : <StoryThumbnail uri={item.image} style={{ width: '100%', height: '100%' }} />}
@@ -72,7 +73,7 @@ export default function StoryArchiveScreen() {
   return <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: theme.background }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14 }}>
       <Pressable onPress={() => goBack(`/profile/${username}/archive`)} accessibilityLabel="Back"><Ionicons name="chevron-back" size={26} color={theme.text} /></Pressable>
-      <Text style={{ color: theme.text, fontFamily: 'Poppins-Bold', fontSize: 24 }}>Archive</Text>
+      <Text style={{ color: theme.text, fontFamily: fonts2026.sansBold, fontSize: 24 }}>Archive</Text>
       <Pressable onPress={() => go('/story/settings')} accessibilityLabel="Story settings"><Ionicons name="ellipsis-horizontal" size={24} color={theme.text} /></Pressable>
     </View>
     {loading ? <ActivityIndicator /> : error ? <Pressable onPress={reload}><Text style={{ color: theme.accent, padding: 20 }}>Retry loading archive</Text></Pressable> :

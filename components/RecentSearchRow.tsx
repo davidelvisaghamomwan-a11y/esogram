@@ -3,6 +3,7 @@ import { toImageSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import type { RecentSearch } from '@/types/RecentSearch';
 import { Ionicons } from '@expo/vector-icons';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export function RecentSearchRow({ item, following, onOpen, onRemove }: { item: RecentSearch; following?: boolean; onOpen: () => void; onRemove?: () => void }) {
   const theme = useTheme();
@@ -12,4 +13,4 @@ export function RecentSearchRow({ item, following, onOpen, onRemove }: { item: R
     <View style={styles.body}><Text numberOfLines={1} style={[styles.title, { color: theme.text }]}>{item.type === 'hashtag' ? `#${item.hashtagName ?? item.name}` : item.username ?? item.name}</Text>{item.type === 'person' ? <Text numberOfLines={1} style={[styles.subtitle, { color: theme.textMuted }]}>{item.name}{following ? ' · Following' : ''}</Text> : null}</View>
   </TouchableOpacity>{onRemove ? <TouchableOpacity onPress={onRemove} accessibilityRole="button" accessibilityLabel={`Remove ${item.name} from recent searches`} style={[styles.remove, { backgroundColor: theme.surface }]}><Text style={[styles.close, { color: theme.text }]}>×</Text></TouchableOpacity> : null}</View>;
 }
-const styles = StyleSheet.create({ row: { flexDirection:'row', alignItems:'center', gap:12, paddingHorizontal:16, paddingVertical:10 }, main: { flex:1, flexDirection:'row', alignItems:'center', gap:14 }, avatar: { width:54, height:54, borderRadius:27, alignItems:'center', justifyContent:'center' }, icon: { fontSize:26, fontFamily:'Poppins-Bold' }, body: { flex:1 }, title: { fontFamily:'Poppins-Bold', fontSize:18 }, subtitle: { fontFamily:'Inter-Regular', fontSize:14 }, remove: { width:36, height:36, borderRadius:18, alignItems:'center', justifyContent:'center' }, close: { fontFamily:'Poppins-Bold', fontSize:24, lineHeight:30 } });
+const styles = StyleSheet.create({ row: { flexDirection:'row', alignItems:'center', gap:12, paddingHorizontal:16, paddingVertical:10 }, main: { flex:1, flexDirection:'row', alignItems:'center', gap:14 }, avatar: { width:54, height:54, borderRadius:27, alignItems:'center', justifyContent:'center' }, icon: { fontSize:26, fontFamily:fonts2026.sansBold }, body: { flex:1 }, title: { fontFamily:fonts2026.sansBold, fontSize:18 }, subtitle: { fontFamily:fonts2026.body, fontSize:14 }, remove: { width:36, height:36, borderRadius:18, alignItems:'center', justifyContent:'center' }, close: { fontFamily:fonts2026.sansBold, fontSize:24, lineHeight:30 } });

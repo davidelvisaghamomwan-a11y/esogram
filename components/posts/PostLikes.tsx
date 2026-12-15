@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { useSettingsStore } from '@/store/settingsStore';
 
 type Props = {
@@ -45,8 +46,8 @@ export function PostLikes({ count, likedBy, onPress }: Props) {
 
 const styles = StyleSheet.create({
   likes: {
+    fontFamily: fonts2026.monoMedium,
     fontSize: 14,
-    fontWeight: '700',
     paddingHorizontal: 12,
     marginTop: 2,
   },

@@ -1,5 +1,6 @@
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 function blend(from: string, to: string, ratio: number) {
   const channel = (color: string, start: number) => parseInt(color.slice(start, start + 2), 16);
@@ -50,6 +51,6 @@ const styles = StyleSheet.create({
   radio: { width: 30, height: 30, borderWidth: 2, borderRadius: 15, padding: 2 },
   gradient: { flex: 1, borderRadius: 13, overflow: 'hidden', flexDirection: 'row' },
   check: { position: 'absolute', textAlign: 'center', left: 0, right: 0, top: -1, fontSize: 17, fontWeight: '700' },
-  bold: { fontFamily: 'Poppins-Bold', fontWeight: 'normal' },
-  regular: { fontFamily: 'Inter-Regular' },
+  bold: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
+  regular: { fontFamily: fonts2026.body },
 });

@@ -26,6 +26,7 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 /** Shared empty list: a selector must return the same reference for a stable store. */
 const NO_COMMENTS: never[] = [];
@@ -162,7 +163,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 12,
   },
-  title: { fontSize: 15, fontWeight: '700' },
+  title: { fontFamily: fonts2026.sansBold, fontSize: 15 },
   close: { position: 'absolute', right: 8, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   closeText: { fontSize: 17 },
   list: { paddingHorizontal: 14, paddingBottom: 8, flexGrow: 1 },
@@ -172,7 +173,7 @@ const styles = StyleSheet.create({
   commentBody: { flex: 1 },
   commentText: { fontSize: 13, lineHeight: 18 },
   username: { fontWeight: '700' },
-  meta: { fontSize: 11, marginTop: 3 },
+  meta: { fontFamily: fonts2026.mono, fontSize: 11, marginTop: 3 },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -182,5 +183,5 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   input: { flex: 1, fontSize: 14, minHeight: 40 },
-  send: { fontSize: 14, fontWeight: '700' },
+  send: { fontFamily: fonts2026.sansBold, fontSize: 14 },
 });

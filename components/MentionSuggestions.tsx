@@ -4,6 +4,7 @@ import { apiRequest, fetchSearchSuggestions, searchAll, type SearchUser } from '
 import { toImageSource } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 const EMPTY_FOLLOWING: string[] = [];
 
@@ -61,6 +62,6 @@ export function MentionSuggestions({ mentionQuery, visible, onSelectUser }: {
   );
 }
 const styles = StyleSheet.create({
-  card: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 12, elevation: 4 }, heading: { fontFamily: 'Inter-Regular', fontSize: 13, marginBottom: 6 }, list: { maxHeight: 260 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 }, avatar: { width: 44, height: 44, borderRadius: 22 }, initial: { alignItems: 'center', justifyContent: 'center' }, info: { flex: 1 }, username: { fontFamily: 'Poppins-Bold', fontSize: 18 }, name: { fontFamily: 'Inter-Regular', fontSize: 14 }, follow: { borderRadius: 6, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6 }, followText: { fontFamily: 'Poppins-Bold', fontSize: 16 }, empty: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 42 },
+  card: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 12, elevation: 4 }, heading: { fontFamily: fonts2026.body, fontSize: 13, marginBottom: 6 }, list: { maxHeight: 260 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7 }, avatar: { width: 44, height: 44, borderRadius: 22 }, initial: { alignItems: 'center', justifyContent: 'center' }, info: { flex: 1 }, username: { fontFamily: fonts2026.sansBold, fontSize: 18 }, name: { fontFamily: fonts2026.body, fontSize: 14 }, follow: { borderRadius: 6, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6 }, followText: { fontFamily: fonts2026.sansBold, fontSize: 16 }, empty: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 42 },
 });

@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { Location } from '@/lib/mockLocations';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export function NearbyPlacesList({ places, onSelect, empty }: { places: Location[]; onSelect: (place: Location) => void; empty: string }) {
   const theme = useTheme();
@@ -17,6 +18,6 @@ export function NearbyPlacesList({ places, onSelect, empty }: { places: Location
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12, gap: 12 },
   icon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  copy: { flex: 1 }, name: { fontFamily: 'Poppins_700Bold', fontSize: 18 }, detail: { fontFamily: 'Inter_400Regular', fontSize: 14 },
+  copy: { flex: 1 }, name: { fontFamily: fonts2026.sansBold, fontSize: 18 }, detail: { fontFamily: fonts2026.body, fontSize: 14 },
   empty: { padding: 24, textAlign: 'center', fontSize: 14 },
 });

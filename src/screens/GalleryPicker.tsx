@@ -1,16 +1,18 @@
 /**
  * Gallery Picker - November 2026.
  *
- * Top bar: [X] [New Reel + album dropdown] [Next]
- * Preview: 9:16 with the Safe Zone overlay toggle
- * Grid: 4 rounded columns, search bar, blue order badges (up to 10)
+ * Top bar: [X] [New post] [Next]
+ * Preview: large selected photo or video, with a crop/expand button bottom-left
+ * Toolbar: Recents album dropdown, multi-select toggle, camera button
+ * Grid: 4 rounded columns with blue order badges (up to 10)
+ * Bottom bar: POST / STORY / REEL / LIVE mode selector
  * Trim on Import: a video opens a trim popup before it is added, and only the
  * picked source range goes to the Editor.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
-import { ResizeMode, Video } from 'expo-av';
+import { Audio, ResizeMode, Video } from 'expo-av';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,9 +21,7 @@ import {
   Modal,
   Pressable,
   StyleSheet,
-  Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -31,7 +31,7 @@ import { AlbumDropdown, type GalleryAlbum } from '../components/AlbumDropdown';
 import { GalleryGrid } from '../components/GalleryGrid';
 import { Slider } from '../components/Slider';
 import type { RootStackScreenProps } from '../navigation/types';
-import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
+import { colors, radius, TOUCH } from '../theme';
 import type { CreateMode, MediaAsset } from '../types/create';
 import { clamp, formatDuration } from '../utils/format';
 
@@ -39,10 +39,17 @@ const MAX_SELECT = 10;
 const MIN_IMPORT_SECONDS = 1;
 
 function titleForMode(mode: CreateMode): string {
-  if (mode === 'post') return 'New Post';
-  if (mode === 'story') return 'New Story';
-  return 'New Reel';
+  if (mode === 'post') return 'New post';
+  if (mode === 'story') return 'New story';
+  return 'New reel';
 }
+
+const MODE_BAR: { mode: CreateMode; label: string }[] = [
+  { mode: 'post', label: 'POST' },
+  { mode: 'story', label: 'STORY' },
+  { mode: 'reel', label: 'REEL' },
+  { mode: 'live', label: 'LIVE' },
+];
 
 function toAsset(asset: MediaLibrary.Asset): MediaAsset {
   return {
@@ -104,7 +111,7 @@ function TrimImportModal({
                 resizeMode={ResizeMode.CONTAIN}
                 shouldPlay
                 isLooping
-                isMuted
+                volume={1}
                 useNativeControls={false}
               />
             </View>
@@ -137,7 +144,6 @@ function TrimImportModal({
                 <Text style={styles.trimCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.trimImport} onPress={onImport}>
-                <Ionicons name="cut" size={15} color={colors.text} />
                 <Text style={styles.trimImportText}>Import clip</Text>
               </TouchableOpacity>
             </View>
@@ -153,9 +159,9 @@ function TrimImportModal({
 /* -------------------------------------------------------------------------- */
 
 export default function GalleryPicker({ navigation, route }: RootStackScreenProps<'GalleryPicker'>) {
-  const mode: CreateMode = route.params?.mode ?? 'reel';
   const insets = useSafeAreaInsets();
-  const { width: winW, height: winH } = useWindowDimensions();
+  const { height: winH } = useWindowDimensions();
+  const [mode, setMode] = useState<CreateMode>(route.params?.mode ?? 'reel');
   const [permission, requestPermission] = MediaLibrary.usePermissions({
     granularPermissions: ['photo', 'video'],
   });
@@ -169,19 +175,16 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [multiSelect, setMultiSelect] = useState(false);
-  const [safeZone, setSafeZone] = useState(true);
+  const [previewCrop, setPreviewCrop] = useState(true);
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [trimAsset, setTrimAsset] = useState<MediaAsset | null>(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
 
-  const stageHeight = Math.min(winH * 0.36, 320);
-  const frameWidth = Math.min(winW * 0.56, (stageHeight * 9) / 16);
-  const frameHeight = (frameWidth * 16) / 9;
+  const previewHeight = Math.min(winH * 0.46, 430);
   const activeAlbum = albums.find((album) => album.id === albumId) ?? albums[0];
 
   const assetMap = useMemo(() => {
@@ -189,12 +192,6 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
     for (const asset of allAssets) map.set(asset.id, asset);
     return map;
   }, [allAssets]);
-
-  const visibleAssets = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return allAssets;
-    return allAssets.filter((asset) => (asset.filename ?? '').toLowerCase().includes(needle));
-  }, [allAssets, query]);
 
   const activeAsset = activeId ? assetMap.get(activeId) ?? null : null;
 
@@ -290,6 +287,9 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
   /* ------------------------------ Selection ------------------------------- */
 
   const openTrim = (asset: MediaAsset) => {
+    void Audio.setAudioModeAsync({ playsInSilentModeIOS: true, allowsRecordingIOS: false }).catch(
+      () => undefined
+    );
     setTrimAsset(asset);
     setTrimStart(asset.trim?.start ?? 0);
     setTrimEnd(asset.trim?.end ?? asset.duration);
@@ -405,19 +405,9 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
         accessibilityLabel="Close gallery">
         <Ionicons name="close" size={26} color={colors.text} />
       </TouchableOpacity>
-      <Pressable
-        style={styles.titleWrap}
-        onPress={() => setDropdownOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel={`Album ${activeAlbum?.title ?? 'Recents'}. Change album`}>
+      <View style={styles.titleWrap}>
         <Text style={styles.title}>{titleForMode(mode)}</Text>
-        <View style={styles.albumRow}>
-          <Text style={styles.albumName} numberOfLines={1}>
-            {activeAlbum?.title ?? 'Recents'}
-          </Text>
-          <Ionicons name="chevron-down" size={14} color={colors.text} />
-        </View>
-      </Pressable>
+      </View>
       <TouchableOpacity
         style={[styles.nextBtn, selectedIds.length === 0 ? styles.nextBtnDisabled : null]}
         onPress={goNext}
@@ -448,7 +438,7 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
           <Ionicons name="images-outline" size={52} color={colors.text} />
           <Text style={styles.permTitle}>Allow access to photos</Text>
           <Text style={styles.permText}>
-            Esogram needs your photos and videos to build your Reel.
+            Esogram needs your photos and videos to continue.
           </Text>
           <TouchableOpacity style={styles.permBtn} onPress={() => void askForPermission()}>
             <Text style={styles.permBtnText}>Allow access to photos</Text>
@@ -467,104 +457,81 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
     <SafeAreaView style={styles.root} edges={['top']}>
       {header}
 
-      {/* 9:16 preview with safe zone */}
-      <View style={[styles.stage, { height: frameHeight + 8 }]}>
-        <View style={[styles.frame, { width: frameWidth, height: frameHeight }]}>
-          {activeAsset ? (
-            activeAsset.type === 'video' ? (
-              <>
-                <Video
-                  source={{ uri: activeAsset.uri }}
-                  style={StyleSheet.absoluteFill}
-                  resizeMode={ResizeMode.CONTAIN}
-                  shouldPlay={previewPlaying}
-                  isLooping
-                  isMuted
-                  useNativeControls={false}
-                />
-                <TouchableOpacity
-                  style={styles.previewPlay}
-                  onPress={() => setPreviewPlaying((value) => !value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={previewPlaying ? 'Pause preview' : 'Play preview'}>
-                  <Ionicons name={previewPlaying ? 'pause' : 'play'} size={22} color={colors.text} />
-                </TouchableOpacity>
-                <View style={styles.durationBadge}>
-                  <Text style={styles.durationText}>{formatDuration(activeAsset.duration)}</Text>
-                </View>
-              </>
-            ) : (
-              <Image
+      {/* Large preview of the selected photo or video */}
+      <View style={[styles.stage, { height: previewHeight }]}>
+        {activeAsset ? (
+          activeAsset.type === 'video' ? (
+            <>
+              <Video
                 source={{ uri: activeAsset.uri }}
                 style={StyleSheet.absoluteFill}
-                contentFit="contain"
-                cachePolicy="memory-disk"
+                resizeMode={previewCrop ? ResizeMode.COVER : ResizeMode.CONTAIN}
+                shouldPlay={previewPlaying}
+                isLooping
+                isMuted
+                useNativeControls={false}
               />
-            )
+              <TouchableOpacity
+                style={styles.previewPlay}
+                onPress={() => setPreviewPlaying((value) => !value)}
+                accessibilityRole="button"
+                accessibilityLabel={previewPlaying ? 'Pause preview' : 'Play preview'}>
+                <Ionicons name={previewPlaying ? 'pause' : 'play'} size={22} color={colors.text} />
+              </TouchableOpacity>
+              <View style={styles.durationBadge}>
+                <Text style={styles.durationText}>{formatDuration(activeAsset.duration)}</Text>
+              </View>
+            </>
           ) : (
-            <View style={styles.previewEmpty}>
-              <Ionicons name="images-outline" size={34} color={colors.secondary} />
-              <Text style={styles.previewEmptyText}>Select a photo or video</Text>
-            </View>
-          )}
+            <Image
+              source={{ uri: activeAsset.uri }}
+              style={StyleSheet.absoluteFill}
+              contentFit={previewCrop ? 'cover' : 'contain'}
+              cachePolicy="memory-disk"
+            />
+          )
+        ) : null}
 
-          {safeZone && activeAsset ? (
-            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <View style={styles.zoneTop} />
-              <View style={styles.zoneBottom} />
-              <View style={styles.zoneLeft} />
-              <View style={styles.zoneRight} />
-            </View>
-          ) : null}
-        </View>
-      </View>
-
-      {/* Safe zone toggle + multi select */}
-      <View style={styles.controlsRow}>
-        <View style={styles.safeZoneToggle}>
-          <Text style={styles.safeZoneLabel}>Show Safe Zone</Text>
-          <Switch
-            value={safeZone}
-            onValueChange={setSafeZone}
-            trackColor={{ false: colors.border, true: colors.primary }}
-            thumbColor={colors.text}
-            style={styles.switch}
-          />
-        </View>
-        <Text style={styles.countText}>
-          {selectedIds.length}/{MAX_SELECT}
-        </Text>
-        <TouchableOpacity
-          style={[styles.multiBtn, multiSelect ? styles.multiBtnActive : null]}
-          onPress={toggleMultiSelect}
-          accessibilityRole="button"
-          accessibilityState={{ selected: multiSelect }}
-          accessibilityLabel="Select multiple">
-          <Ionicons name="copy-outline" size={16} color={multiSelect ? colors.text : colors.secondary} />
-          <Text style={[styles.multiBtnText, multiSelect ? styles.multiBtnTextActive : null]}>
-            Select
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Search bar */}
-      <View style={styles.searchBar}>
-        <Ionicons name="search" size={16} color={colors.secondary} />
-        <TextInput
-          style={styles.searchInput}
-          value={query}
-          onChangeText={setQuery}
-          placeholder="Search photos"
-          placeholderTextColor={colors.secondary}
-          returnKeyType="search"
-          autoCorrect={false}
-          autoCapitalize="none"
-        />
-        {query.length > 0 ? (
-          <TouchableOpacity onPress={() => setQuery('')} accessibilityLabel="Clear search">
-            <Ionicons name="close-circle" size={18} color={colors.secondary} />
+        {activeAsset ? (
+          <TouchableOpacity
+            style={styles.cropBtn}
+            onPress={() => setPreviewCrop((value) => !value)}
+            accessibilityRole="button"
+            accessibilityLabel={previewCrop ? 'Show the whole photo' : 'Fill the preview'}>
+            <Ionicons name="scan-outline" size={19} color={colors.text} />
           </TouchableOpacity>
         ) : null}
+      </View>
+
+      {/* Recents album, multi-select and camera */}
+      <View style={styles.toolbar}>
+        <Pressable
+          style={styles.albumBtn}
+          onPress={() => setDropdownOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`Album ${activeAlbum?.title ?? 'Recents'}. Change album`}>
+          <Text style={styles.albumBtnText} numberOfLines={1}>
+            {activeAlbum?.title ?? 'Recents'}
+          </Text>
+          <Ionicons name="chevron-down" size={16} color={colors.text} />
+        </Pressable>
+        <View style={styles.toolbarRight}>
+          <TouchableOpacity
+            style={[styles.iconBtn, multiSelect ? styles.iconBtnActive : null]}
+            onPress={toggleMultiSelect}
+            accessibilityRole="button"
+            accessibilityState={{ selected: multiSelect }}
+            accessibilityLabel="Select multiple">
+            <Ionicons name="copy-outline" size={19} color={colors.text} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => navigation.navigate('Camera', { mode })}
+            accessibilityRole="button"
+            accessibilityLabel="Open camera">
+            <Ionicons name="camera-outline" size={22} color={colors.text} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Grid */}
@@ -576,7 +543,7 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
           </View>
         ) : (
           <GalleryGrid
-            assets={visibleAssets}
+            assets={allAssets}
             selectedIds={selectedIds}
             activeId={activeId}
             refreshing={refreshing}
@@ -591,6 +558,30 @@ export default function GalleryPicker({ navigation, route }: RootStackScreenProp
             }
           />
         )}
+      </View>
+
+      {/* Mode selector */}
+      <View style={[styles.modeBar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+        {MODE_BAR.map((item) => {
+          const active = mode === item.mode;
+          return (
+            <TouchableOpacity
+              key={item.mode}
+              style={styles.modeItem}
+              onPress={() => {
+                if (item.mode === 'live') {
+                  navigation.navigate('Camera', { mode: 'live' });
+                  return;
+                }
+                setMode(item.mode);
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={item.label}>
+              <Text style={[styles.modeText, active ? styles.modeTextActive : null]}>{item.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
 
       <AlbumDropdown
@@ -648,54 +639,73 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
-  albumRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    marginTop: 1,
-  },
-  albumName: {
-    color: colors.text,
-    fontSize: 12,
-    fontWeight: '600',
-    maxWidth: 140,
-  },
   nextBtn: {
     minWidth: 64,
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
+    height: 40,
+    paddingHorizontal: 12,
+    alignItems: 'flex-end',
     justifyContent: 'center',
   },
   nextBtnDisabled: {
-    backgroundColor: colors.border,
+    opacity: 0.45,
   },
   nextText: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '800',
+    color: colors.primary,
+    fontSize: 16,
+    fontWeight: '700',
   },
   stage: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#0A0A0A',
-  },
-  frame: {
+    width: '100%',
     backgroundColor: colors.background,
-    borderRadius: radius.sm,
     overflow: 'hidden',
   },
-  previewEmpty: {
-    flex: 1,
+  cropBtn: {
+    position: 'absolute',
+    left: 14,
+    bottom: 14,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
   },
-  previewEmptyText: {
-    color: colors.secondary,
-    fontSize: 13,
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  albumBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 40,
+    flexShrink: 1,
+  },
+  albumBtnText: {
+    color: colors.text,
+    fontSize: 20,
+    fontWeight: '800',
+    maxWidth: 180,
+  },
+  toolbarRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconBtnActive: {
+    backgroundColor: colors.primary,
   },
   previewPlay: {
     position: 'absolute',
@@ -721,107 +731,6 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 11,
     fontWeight: '700',
-  },
-  zoneTop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: `${SAFE_ZONE.top * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.85)',
-    borderStyle: 'dashed',
-  },
-  zoneBottom: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: `${SAFE_ZONE.bottom * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.85)',
-  },
-  zoneLeft: {
-    position: 'absolute',
-    top: `${SAFE_ZONE.top * 100}%`,
-    bottom: `${SAFE_ZONE.bottom * 100}%`,
-    left: 0,
-    width: `${SAFE_ZONE.side * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-  },
-  zoneRight: {
-    position: 'absolute',
-    top: `${SAFE_ZONE.top * 100}%`,
-    bottom: `${SAFE_ZONE.bottom * 100}%`,
-    right: 0,
-    width: `${SAFE_ZONE.side * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-  },
-  controlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingTop: 4,
-    gap: 10,
-  },
-  safeZoneToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-  },
-  safeZoneLabel: {
-    color: colors.text,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  switch: {
-    transform: [{ scaleX: 0.75 }, { scaleY: 0.75 }],
-  },
-  countText: {
-    color: colors.secondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  multiBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    height: 32,
-    borderRadius: radius.pill,
-    backgroundColor: colors.card,
-  },
-  multiBtnActive: {
-    backgroundColor: colors.primary,
-  },
-  multiBtnText: {
-    color: colors.secondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  multiBtnTextActive: {
-    color: colors.text,
-  },
-  searchBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.card,
-    borderRadius: radius.md,
-    marginHorizontal: 12,
-    marginTop: 8,
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    height: 42,
-  },
-  searchInput: {
-    flex: 1,
-    color: colors.text,
-    fontSize: 14,
-    paddingVertical: 0,
   },
   gridWrap: {
     flex: 1,
@@ -879,6 +788,30 @@ const styles = StyleSheet.create({
   emptyText: {
     color: colors.secondary,
     fontSize: 13,
+  },
+  modeBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingTop: 10,
+    backgroundColor: colors.background,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  modeItem: {
+    flex: 1,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modeText: {
+    color: colors.secondary,
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 1,
+  },
+  modeTextActive: {
+    color: colors.text,
   },
   /* Trim popup */
   trimRoot: {
@@ -954,7 +887,7 @@ const styles = StyleSheet.create({
   trimActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    justifyContent: 'space-between',
     gap: 10,
     marginTop: 12,
   },
@@ -973,11 +906,14 @@ const styles = StyleSheet.create({
   trimImport: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
     minHeight: TOUCH,
-    paddingHorizontal: 20,
+    minWidth: 156,
+    paddingHorizontal: 22,
     borderRadius: radius.pill,
     backgroundColor: colors.primary,
+    flexShrink: 0,
   },
   trimImportText: {
     color: colors.text,

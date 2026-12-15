@@ -1,5 +1,6 @@
 import { Platform, StyleSheet, Switch, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export function TagToggleRow({ title, subtitle, value, disabled, fontsReady, onValueChange, color }: {
   title: string;
@@ -35,6 +36,6 @@ const styles = StyleSheet.create({
   copy: { flex: 1, gap: 4 },
   title: { fontSize: 20, fontWeight: '700' },
   subtitle: { fontSize: 15 },
-  bold: { fontFamily: 'Poppins-Bold', fontWeight: 'normal' },
-  regular: { fontFamily: 'Inter-Regular' },
+  bold: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
+  regular: { fontFamily: fonts2026.body },
 });

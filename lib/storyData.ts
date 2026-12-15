@@ -29,7 +29,7 @@ export type StoryTextLayer = {
   y: number;
   color: string;
   size: number;
-  font: 'system' | 'serif' | 'mono' | 'italic' | 'strong' | 'light';
+  font: 'system' | 'serif' | 'mono' | 'pen' | 'italic' | 'strong' | 'light';
   background: boolean;
   /** Optional on older stories; defaults to centered, still text. */
   alignment?: 'left' | 'center' | 'right';

@@ -10,12 +10,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import {
-  Roboto_400Regular,
-  Roboto_500Medium,
-  Roboto_600SemiBold,
-  useFonts,
-} from '@expo-google-fonts/roboto';
+import { useFonts } from 'expo-font';
+import { fonts2026Assets } from '@/src/theme/fonts2026';
 import { router } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -37,11 +33,7 @@ const Createaccount = () => {
   const styles = makeStyles(theme);
   const { width, gutter } = useLayout();
   const logoSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
-  const [fontsLoaded, fontError] = useFonts({
-    Roboto_500Medium,
-    Roboto_400Regular,
-    Roboto_600SemiBold,
-  });
+  const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
 
   const { t } = useLanguage();
 
@@ -351,7 +343,6 @@ const makeStyles = (theme) => ({
     alignSelf: 'center',
   },
   helper: {
-    fontFamily: 'Roboto_400Regular',
     fontSize: 14,
     color: theme.textMuted,
     textAlign: 'center',
@@ -414,7 +405,6 @@ const makeStyles = (theme) => ({
     paddingVertical: 14,
     fontSize: 15,
     color: theme.text,
-    fontFamily: 'Roboto_400Regular',
   },
   usernameStatus: { color: theme.textMuted, fontSize: 12, marginTop: 6 },
   usernameOk: { color: '#2E7D32', fontWeight: '600' },
@@ -438,7 +428,6 @@ const makeStyles = (theme) => ({
     paddingVertical: 14,
     fontSize: 15,
     color: theme.text,
-    fontFamily: 'Roboto_400Regular',
   },
   showButton: {
     minWidth: TOUCH_TARGET,
@@ -474,7 +463,6 @@ const makeStyles = (theme) => ({
     fontSize: 15,
   },
   terms: {
-    fontFamily: 'Roboto_400Regular',
     fontSize: 12,
     color: theme.textMuted,
     textAlign: 'center',

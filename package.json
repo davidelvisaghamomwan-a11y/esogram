@@ -17,6 +17,9 @@
   },
   "dependencies": {
     "@config-plugins/react-native-webrtc": "13.0.0",
+    "@expo-google-fonts/caveat": "^0.4.2",
+    "@expo-google-fonts/dm-mono": "^0.4.2",
+    "@expo-google-fonts/dm-sans": "^0.4.2",
     "@expo-google-fonts/inter": "0.4.3",
     "@expo-google-fonts/lobster": "^0.4.1",
     "@expo-google-fonts/poppins": "0.4.1",

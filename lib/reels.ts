@@ -23,7 +23,7 @@ import type { FeedPost, MediaSource, PostRow } from './feed';
 import type { ProfileReel } from './profileData';
 
 /** How many reels the first load and every "load more" asks for. */
-export const REELS_PAGE_SIZE = 5;
+export const REELS_PAGE_SIZE = 10;
 
 /** Seconds a reel plays before the progress bar fills. */
 export const DEFAULT_REEL_DURATION = 15;

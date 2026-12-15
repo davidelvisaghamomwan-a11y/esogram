@@ -2,6 +2,7 @@ import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { toImageSource } from '@/lib/feed';
 import { tagAge, type TagApprovalItem } from '@/types/TagApproval';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export function PendingTagCard({ item, fontsReady, onPress }: {
   item: TagApprovalItem;
@@ -49,6 +50,6 @@ const styles = StyleSheet.create({
   caption: { fontSize: 15 },
   meta: { fontSize: 14 },
   chevron: { fontSize: 30 },
-  boldFont: { fontFamily: 'Poppins-Bold', fontWeight: 'normal' },
-  regularFont: { fontFamily: 'Inter-Regular' },
+  boldFont: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
+  regularFont: { fontFamily: fonts2026.body },
 });

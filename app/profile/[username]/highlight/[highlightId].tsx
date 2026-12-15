@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -98,7 +99,7 @@ function Playback({ stories, title, username, highlightId, storyId, archive, own
           {story.texts?.map((layer) => <Text key={layer.id}
             style={{ position: 'absolute', left: `${layer.x * 100}%`, top: `${layer.y * 100}%`,
               color: layer.color, fontSize: layer.size, fontWeight: '700',
-              fontFamily: layer.font === 'serif' ? 'Georgia' : layer.font === 'mono' ? 'Courier' : undefined,
+              fontFamily: layer.font === 'pen' ? fonts2026.penBold : layer.font === 'mono' ? fonts2026.mono : layer.font === 'serif' ? 'Georgia' : undefined,
               backgroundColor: layer.background ? STORY.scrim : 'transparent' }}>{layer.text}</Text>)}
           {story.stickers.map((sticker) => <StoryStickerView key={sticker.id} storyId={story.id} sticker={sticker} />)}
         </View>

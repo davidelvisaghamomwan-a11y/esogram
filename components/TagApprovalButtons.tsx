@@ -1,6 +1,7 @@
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import type { TagDecision } from '@/types/TagApproval';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
   onDecision: (decision: TagDecision) => void;
@@ -40,5 +41,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', gap: 10 },
   button: { flex: 1, minHeight: 48, borderWidth: 1, borderRadius: 12, padding: 8, alignItems: 'center', justifyContent: 'center' },
   label: { fontSize: 20, fontWeight: '700', textAlign: 'center' },
-  font: { fontFamily: 'Poppins-Bold', fontWeight: 'normal' },
+  font: { fontFamily: fonts2026.sansBold, fontWeight: 'normal' },
 });

@@ -8,6 +8,7 @@ import { useHighlightData } from '@/hooks/useHighlightData';
 import { createHighlight, fetchStoryArchive } from '@/lib/highlightApi';
 import { useTheme } from '@/lib/theme';
 import { useProfileStore } from '@/store/profileStore';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export default function EditCoverScreen() {
   const { username, title = '', ids = '' } = useLocalSearchParams<{ username: string; title?: string; ids?: string }>();
@@ -39,7 +40,7 @@ export default function EditCoverScreen() {
         <View style={{ alignSelf: 'center', width: 180, height: 180, borderRadius: 90, overflow: 'hidden', borderWidth: 2, borderColor: theme.border, justifyContent: 'center' }}>
           {thumbnail ? <StoryThumbnail uri={thumbnail} style={{ width: '100%', height: '100%' }} /> : <Text style={{ color: theme.text, textAlign: 'center' }}>{cover.caption || 'Story'}</Text>}
         </View>
-        <Text style={{ color: theme.text, fontFamily: 'Poppins-Bold', fontSize: 18 }}>Highlight covers</Text>
+        <Text style={{ color: theme.text, fontFamily: fonts2026.sansBold, fontSize: 18 }}>Highlight covers</Text>
         <FlatList horizontal data={selected} keyExtractor={(item) => item.id} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}
           renderItem={({ item }) => {
             const uri = item.thumbnail_url ?? (item.media_type === 'IMAGE' ? item.media_url : null);

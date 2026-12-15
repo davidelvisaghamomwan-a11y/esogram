@@ -12,7 +12,7 @@ export type TextDraft = Pick<StoryTextLayer, 'text' | 'color' | 'font' | 'size' 
 
 const COLORS = ['#FFFFFF', '#000000', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954', '#FF8C42'];
 const FONTS: { id: StoryTextLayer['font']; label: string }[] = [
-  { id: 'system', label: 'Classic' }, { id: 'serif', label: 'Serif' },
+  { id: 'system', label: 'Classic' }, { id: 'pen', label: 'Pen' }, { id: 'serif', label: 'Serif' },
   { id: 'mono', label: 'Mono' }, { id: 'italic', label: 'Italic' },
   { id: 'strong', label: 'Bold' }, { id: 'light', label: 'Light' },
 ];

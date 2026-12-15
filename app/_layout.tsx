@@ -7,8 +7,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
 import { useFonts } from "expo-font";
-import { Poppins_700Bold } from "@expo-google-fonts/poppins/700Bold";
-import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { fonts2026Assets } from "@/src/theme/fonts2026";
 import { LanguageProvider } from "@/lib/i18n";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { SplashScreen } from "@/components/SplashScreen";
@@ -512,7 +511,8 @@ function isAccountFlowRoute(pathname: string): boolean {
 }
 
 function RootNavigator() {
-  useFonts({ "Poppins-Bold": Poppins_700Bold, "Inter-Regular": Inter_400Regular });
+  // Load the 2026 Instagram families before the splash screen hides.
+  const [instagramFontsLoaded] = useFonts(fonts2026Assets);
   const theme = useTheme();
   const [splashVisible, setSplashVisible] = useState(true);
   const [fontDeadline, setFontDeadline] = useState(false);
@@ -672,7 +672,7 @@ function RootNavigator() {
 
   // The branded splash waits for the wordmark font, so "esogram" never shows in
   // the system font first. A deadline keeps startup moving if the font fails.
-  const splashReady = (brandFontReady && iconsReady) || fontDeadline;
+  const splashReady = (brandFontReady && iconsReady && instagramFontsLoaded) || fontDeadline;
 
   useEffect(() => {
     const timer = setTimeout(() => setFontDeadline(true), 3000);

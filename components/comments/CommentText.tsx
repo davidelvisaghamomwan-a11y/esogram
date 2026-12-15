@@ -14,6 +14,7 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import { parseCommentText, splitGifTokens } from '@/lib/mockComments';
 import { go } from '@/utils/navigation';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export function CommentText({
   text,
@@ -59,7 +60,7 @@ export function CommentText({
           return (
             <Text
               key={`${part.kind}-${index}`}
-              style={[styles.link, { color: theme.accent, fontFamily: 'Poppins-Bold' }]}
+              style={[styles.link, { color: theme.accent, fontFamily: fonts2026.body, fontWeight: '700' }]}
               onPress={() => go(target)}
               suppressHighlighting
               accessibilityRole="link"

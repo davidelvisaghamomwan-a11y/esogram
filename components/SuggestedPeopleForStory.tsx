@@ -2,6 +2,7 @@ import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { toImageSource } from '@/lib/feed';
 import type { SearchUser } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export function SuggestedPeopleForStory({ person, selected, disabled, onPress }: { person: SearchUser; selected: boolean; disabled?: boolean; onPress: () => void }) {
   const theme = useTheme();
@@ -24,8 +25,8 @@ const styles = StyleSheet.create({
   avatar: { width: 48, height: 48, borderRadius: 24 },
   initial: { alignItems: 'center', justifyContent: 'center' },
   info: { flex: 1 },
-  username: { fontFamily: 'Poppins-Bold', fontSize: 18 },
-  name: { fontFamily: 'Inter-Regular', fontSize: 14 },
+  username: { fontFamily: fonts2026.sansBold, fontSize: 18 },
+  name: { fontFamily: fonts2026.body, fontSize: 14 },
   button: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
   plus: { fontSize: 27, lineHeight: 32 },
 });

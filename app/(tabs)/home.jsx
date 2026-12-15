@@ -15,12 +15,8 @@ import {
   Text,
   View,
 } from 'react-native';
-import {
-  Roboto_400Regular,
-  Roboto_500Medium,
-  Roboto_700Bold,
-  useFonts,
-} from '@expo-google-fonts/roboto';
+import { useFonts } from 'expo-font';
+import { fonts2026Assets } from '@/src/theme/fonts2026';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -75,11 +71,7 @@ const AI_POST_FIRST = 6;
 const hasAiPhoto = (post) => Boolean(post.media_url) || Boolean(post.media_urls?.length);
 
 const Home = () => {
-  const [fontsLoaded, fontError] = useFonts({
-    Roboto_400Regular,
-    Roboto_500Medium,
-    Roboto_700Bold,
-  });
+  const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
   const { t } = useLanguage();
   const theme = useTheme();
   const { gutter, contentMax, safeBottom } = useLayout();
@@ -742,16 +734,6 @@ const Home = () => {
           </Pressable>
           <Pressable
             onPress={() => {
-              if (!guardRestrictedAction('post')) return;
-              router.push('/create/post');
-            }}
-            style={styles.iconButton}
-            accessibilityRole="button"
-            accessibilityLabel="New post">
-            <Icon name="create" size={26} color={theme.text} />
-          </Pressable>
-          <Pressable
-            onPress={() => {
               if (!guardRestrictedAction('live')) return;
               router.push('/live');
             }}
@@ -790,6 +772,10 @@ const Home = () => {
         }}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
+        windowSize={5}
+        maxToRenderPerBatch={4}
+        initialNumToRender={4}
+        removeClippedSubviews
         // Ad videos measure their place in the window on every scroll.
         onScroll={notifyScroll}
         scrollEventThrottle={16}
@@ -1036,6 +1022,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    marginRight: 8,
   },
   // Every header control is at least 48 x 48 for a comfortable tap.
   iconButton: {

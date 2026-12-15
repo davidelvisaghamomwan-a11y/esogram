@@ -1,48 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
 import * as Font from 'expo-font';
+import { DMSans_800ExtraBold } from '@expo-google-fonts/dm-sans/800ExtraBold';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
-/** Family name of the bundled geometric sans used for the wordmark. */
-export const BRAND_FONT = 'PoppinsSemiBold';
+/** Family name of the DM Sans headline face used for the wordmark and stickers. */
+export const BRAND_FONT = fonts2026.sansHeadline;
 
-const FONT_ASSET = require('@/assets/fonts/Poppins_600SemiBold.ttf');
+const FONT_ASSET = DMSans_800ExtraBold;
 
-let webLoad: Promise<void> | null = null;
-
-/**
- * The browser refuses to fetch a font file through the dev proxy, so on web the
- * same bundle asset is read with fetch() and handed to the browser as a data
- * URL. Native builds load the file directly with expo-font.
- */
-function loadOnWeb(): Promise<void> {
-  if (webLoad) return webLoad;
-  webLoad = (async () => {
-    // The same file is copied to public/fonts for the web build.
-    const buffer = await (await fetch('/fonts/Poppins_600SemiBold.ttf')).arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    let binary = '';
-    for (let index = 0; index < bytes.length; index += 1) {
-      binary += String.fromCharCode(bytes[index]);
-    }
-    const fonts = (document as unknown as { fonts: { add: (face: FontFace) => void } }).fonts;
-    const face = new (globalThis as unknown as { FontFace: new (family: string, source: string) => FontFace }).FontFace(
-      BRAND_FONT,
-      `url(data:font/ttf;base64,${btoa(binary)})`
-    );
-    await face.load();
-    fonts.add(face);
-  })();
-  return webLoad;
-}
-
-/** True once the brand font can be used; screens keep a bold system fallback. */
+/** True once the headline face is loaded; screens keep a bold fallback. */
 export function useBrandFont(): boolean {
-  const [ready, setReady] = useState(() => Platform.OS !== 'web' && Font.isLoaded(BRAND_FONT));
+  const [ready, setReady] = useState(() => Font.isLoaded(BRAND_FONT));
 
   useEffect(() => {
     let alive = true;
-    const load = Platform.OS === 'web' ? loadOnWeb() : Font.loadAsync({ [BRAND_FONT]: FONT_ASSET });
-    load
+    Font.loadAsync({ [BRAND_FONT]: FONT_ASSET })
       .then(() => {
         if (alive) setReady(true);
       })

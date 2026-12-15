@@ -1,11 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins/700Bold';
-import { useFonts } from 'expo-font';
 import { useTheme } from '@/lib/theme';
 import type { StorySticker } from '@/lib/storyData';
 import type { StoryMentionStyle } from '@/types/StoryMention';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Mention = Extract<StorySticker, { type: 'mention' }>;
 const STYLES: StoryMentionStyle[] = ['gradient', 'white', 'black', 'rainbow'];
@@ -18,7 +17,6 @@ function mix(a: string, b: string, amount: number) {
 
 export function MentionPill({ mention, onPress }: { mention: Mention; onPress?: () => void }) {
   const theme = useTheme();
-  const [fontsReady] = useFonts({ 'Poppins-Bold': Poppins_700Bold });
   const style = mention.style ?? 'gradient';
   const background = style === 'white' ? theme.onAccent : style === 'black' ? theme.mediaBackground : theme.tagRadioTo;
   const foreground = style === 'white' ? theme.mediaBackground : theme.onAccent;
@@ -38,7 +36,7 @@ export function MentionPill({ mention, onPress }: { mention: Mention; onPress?: 
           </View>
         </View>
       ) : null}
-      <Text numberOfLines={1} style={[styles.label, fontsReady && styles.bold, { color: foreground }]}>@{mention.username}</Text>
+      <Text numberOfLines={1} style={[styles.label, styles.bold, { color: foreground }]}>@{mention.username}</Text>
     </View>
   );
   return onPress ? <TouchableOpacity accessibilityRole="link" accessibilityLabel={`Open @${mention.username}`} onPress={onPress}>{pill}</TouchableOpacity> : pill;
@@ -95,5 +93,5 @@ const styles = StyleSheet.create({
   pill: { overflow: 'hidden', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 8 },
   strips: { flex: 1, flexDirection: 'row' },
   label: { fontSize: 20, fontWeight: '700' },
-  bold: { fontFamily: 'Poppins-Bold' },
+  bold: { fontFamily: fonts2026.sansBold },
 });

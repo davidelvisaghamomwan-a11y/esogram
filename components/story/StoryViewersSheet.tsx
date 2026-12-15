@@ -60,6 +60,7 @@ import {
   buildStorySettingsLink,
   buildStoryViewersLink,
 } from '@/utils/storyViewersDeepLink';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 function useViewerStyles() {
   const theme = useTheme();
@@ -772,8 +773,8 @@ const createStyles = (C: { background: string; surface: string; text: string; se
     marginTop: 8,
   },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 8, gap: 6 },
-  title: { fontFamily: 'Poppins-Bold', fontSize: 24, color: C.text },
-  titleCount: { fontFamily: 'Poppins-Bold', fontSize: 20, color: C.text },
+  title: { fontFamily: fonts2026.sansBold, fontSize: 24, color: C.text },
+  titleCount: { fontFamily: fonts2026.sansBold, fontSize: 20, color: C.text },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -826,12 +827,12 @@ const createStyles = (C: { background: string; surface: string; text: string; se
   rowNew: { backgroundColor: C.surface },
   rowText: { flex: 1 },
   nameLine: { flexDirection: 'row', alignItems: 'center' },
-  username: { fontFamily: 'Poppins-Bold', fontSize: 18, color: C.text },
-  meta: { fontFamily: 'Inter-Regular', fontSize: 15, color: C.secondary, marginTop: 2 },
+  username: { fontFamily: fonts2026.sansBold, fontSize: 18, color: C.text },
+  meta: { fontFamily: fonts2026.body, fontSize: 15, color: C.secondary, marginTop: 2 },
   replyText: { fontSize: 13, color: C.text, marginTop: 3 },
   follow: { backgroundColor: C.blue, borderRadius: 8, paddingHorizontal: 14, paddingVertical: 6, minWidth: 78, alignItems: 'center' },
   following: { backgroundColor: C.followingBg },
-  followText: { color: C.onAccent, fontFamily: 'Poppins-Bold', fontSize: 16 },
+  followText: { color: C.onAccent, fontFamily: fonts2026.sansBold, fontSize: 16 },
   followingText: { color: C.text },
   empty: { alignItems: 'center', paddingTop: 44, gap: 6, paddingHorizontal: 30 },
   emptyTitle: { fontSize: 15, fontWeight: '700', color: C.text },

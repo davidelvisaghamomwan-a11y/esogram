@@ -3,6 +3,7 @@ import { Animated, Platform, type TextStyle } from 'react-native';
 import type { StoryTextLayer } from '@/lib/storyData';
 import { hashtagRoute, mentionRoute, parseCaption } from '@/lib/postText';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 import { go } from '@/utils/navigation';
 
 export function storyTextStyle(layer: Pick<StoryTextLayer, 'color' | 'size' | 'font' | 'background' | 'alignment'>): TextStyle {
@@ -12,8 +13,9 @@ export function storyTextStyle(layer: Pick<StoryTextLayer, 'color' | 'size' | 'f
     fontWeight: layer.font === 'light' ? '400' : layer.font === 'strong' ? '900' : '700',
     fontStyle: layer.font === 'italic' ? 'italic' : 'normal',
     textAlign: layer.alignment ?? 'center',
-    fontFamily: layer.font === 'serif' ? (Platform.OS === 'android' ? 'serif' : 'Georgia')
-      : layer.font === 'mono' ? (Platform.OS === 'android' ? 'monospace' : 'Courier') : undefined,
+    fontFamily: layer.font === 'pen' ? fonts2026.penBold
+      : layer.font === 'mono' ? fonts2026.mono
+      : layer.font === 'serif' ? (Platform.OS === 'android' ? 'serif' : 'Georgia') : undefined,
     backgroundColor: layer.background ? 'rgba(0,0,0,0.55)' : 'transparent',
     paddingHorizontal: layer.background ? 8 : 0,
     paddingVertical: layer.background ? 3 : 0,

@@ -22,6 +22,8 @@ export async function ensureAiCharacterPhotoColumns(env) {
     'ALTER TABLE ai_character_posts ADD COLUMN media_key TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN media_keys TEXT',
     "ALTER TABLE ai_character_posts ADD COLUMN media_type TEXT NOT NULL DEFAULT 'image'",
+    'ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0',
+    "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'",
   ]) {
     try {
       await env.DB.prepare(sql).run();
@@ -121,6 +123,26 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       media_urls: keys.map((_, index) => `${url}/${index}`), media_key: undefined, media_keys: undefined };
   };
   const changed = (result) => Number(result.meta?.changes ?? 0) > 0;
+  // An AI character is also a normal user row. The profile, follow, post and
+  // comment screens then work without any AI-only branch.
+  const mirrorUser = async (env, character) => {
+    await run(env, `INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+      VALUES (?, ?, ?, ?, ?, 1, 'user', ?)`,
+    character.id, character.handle, character.name, character.bio, character.avatar_key ?? null, now());
+    await run(env, `UPDATE users SET username=?, display_name=?, bio=?, avatar_key=?, is_ai=1
+      WHERE id=? AND is_ai=1`,
+    character.handle, character.name, character.bio, character.avatar_key ?? null, character.id);
+  };
+  const mirrorPost = async (env, post, keys, body, isVideo) => {
+    if (!keys.length) return;
+    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
+      VALUES (?, ?, ?, NULL, ?, ?, ?)`,
+    post.id, post.character_id, keys[0], isVideo ? 'video' : 'image', body || null, post.created_at ?? now());
+  };
+  const mirrorComment = async (env, commentId, postId, userId, body, createdAt) => {
+    await run(env, 'INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
+      commentId, postId, userId, body, createdAt ?? now());
+  };
   // Generated text is plain words only: no markup, links or media tokens.
   const cleanText = (value) => String(value ?? '')
     .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ')
@@ -146,6 +168,7 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
   return [
     ['GET', /^\/api\/ai\/characters$/, async (request, env) => {
       const characters = await all(env, 'SELECT id, handle, name, bio, avatar_key FROM ai_characters WHERE active=1 ORDER BY name, id');
+      for (const character of characters) await mirrorUser(env, character);
       return json({ characters: characters.map((character) => characterUrl(request, character)) });
     }],
     ['GET', /^\/api\/ai\/character-posts$/, async (request, env) => {
@@ -181,6 +204,12 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
             avatar_key: undefined,
           });
           repliesByPost.set(row.post_id, list);
+        }
+      }
+      for (const post of page) {
+        await mirrorPost(env, post, keysForPost(post), post.body, post.media_type === 'video');
+        for (const reply of repliesByPost.get(post.id) ?? []) {
+          await mirrorComment(env, reply.id, post.id, reply.character_id, reply.body, reply.created_at);
         }
       }
       return json({
@@ -299,6 +328,7 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
           SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM ai_characters) < 50`,
         character.id, handle, character.name, character.bio, key, now());
         if (!changed(result)) throw conflict('This handle is taken or the 50 character limit has been reached.');
+        await mirrorUser(env, { ...character, avatar_key: key });
       } catch (error) {
         await cleanupPhoto(env, key);
         throw error;
@@ -327,6 +357,7 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
           SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
         postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id);
         if (!changed(result)) throw missing();
+        await mirrorPost(env, { id: postId, character_id: params.id, created_at: now() }, keys, body, isVideo);
       } catch (error) {
         await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
         throw error;
@@ -344,8 +375,10 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
             const prompt = JSON.stringify({ task: `Comment on this ${kind} post.`, name: commenter.name, bio: commenter.bio, post: body || `(${kind} post with no caption)` });
             const draft = cleanText(await generateText(env, system, prompt, 120)).slice(0, 200);
             if (!draft) continue;
+            const replyId = id();
             await run(env, `INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
-              VALUES (?, ?, ?, ?, ?)`, id(), postId, commenter.id, draft, now());
+              VALUES (?, ?, ?, ?, ?)`, replyId, postId, commenter.id, draft, now());
+            await mirrorComment(env, replyId, postId, commenter.id, draft, now());
           }
         } catch {
           // Comments are extra: the post is already published.
@@ -365,16 +398,20 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
         WHERE p.id=? AND (SELECT count(*) FROM ai_character_replies WHERE post_id=p.id)<100`,
       replyId, body, now(), characterId, params.id);
       if (!changed(result)) throw conflict('Choose another active character and a visible post with space for replies.');
+      await mirrorComment(env, replyId, params.id, characterId, body, now());
       return json({ id: replyId }, 201);
     })],
     ['DELETE', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       const post = await one(env, 'SELECT media_key, media_keys FROM ai_character_posts WHERE id=?', params.id);
       await run(env, 'DELETE FROM ai_character_posts WHERE id=?', params.id);
+      await run(env, 'UPDATE posts SET deleted_at=? WHERE id=?', now(), params.id);
+      await run(env, 'UPDATE comments SET deleted_at=? WHERE post_id=?', now(), params.id);
       if (post) await Promise.all(keysForPost(post).map((key) => cleanupPhoto(env, key)));
       return json({ ok: true });
     })],
     ['DELETE', /^\/api\/admin\/ai-character-replies\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
       await run(env, 'DELETE FROM ai_character_replies WHERE id=?', params.id);
+      await run(env, 'UPDATE comments SET deleted_at=? WHERE id=?', now(), params.id);
       return json({ ok: true });
     })],
   ];

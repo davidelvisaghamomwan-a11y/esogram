@@ -1,10 +1,8 @@
-import { Inter_400Regular } from '@expo-google-fonts/inter';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins';
-import { useFonts } from 'expo-font';
 import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import type { HashtagSearchResult } from '@/types/HashtagSearchResult';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 function formatCount(count: number): string {
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
@@ -17,7 +15,6 @@ export function HashtagSearchRow({ result, onPress }: {
   onPress: (name: string) => void;
 }) {
   const theme = useTheme();
-  const [fontsLoaded] = useFonts({ Inter_400Regular, Poppins_700Bold });
   const name = result.name.replace(/^#/, '');
   const subtitle = [`${formatCount(result.postsCount)} ${result.postsCount === 1 ? 'post' : 'posts'}`, ...result.categories].join(' · ');
   return (
@@ -27,11 +24,11 @@ export function HashtagSearchRow({ result, onPress }: {
       onPress={() => onPress(name)}
       style={styles.row}>
       <View style={[styles.icon, { backgroundColor: theme.input }]}>
-        <Text style={[styles.hash, { color: theme.textMuted }, fontsLoaded && styles.bold]}>#</Text>
+        <Text style={[styles.hash, { color: theme.textMuted }, styles.bold]}>#</Text>
       </View>
       <View style={styles.details}>
-        <Text numberOfLines={1} style={[styles.name, { color: theme.text }, fontsLoaded && styles.bold]}>#{name}</Text>
-        <Text numberOfLines={2} style={[styles.subtitle, { color: theme.textMuted }, fontsLoaded && styles.regular]}>{subtitle}</Text>
+        <Text numberOfLines={1} style={[styles.name, { color: theme.text }, styles.bold]}>#{name}</Text>
+        <Text numberOfLines={2} style={[styles.subtitle, { color: theme.textMuted }, styles.regular]}>{subtitle}</Text>
       </View>
       <Ionicons name="chevron-forward" size={22} color={theme.textMuted} />
     </TouchableOpacity>
@@ -39,8 +36,8 @@ export function HashtagSearchRow({ result, onPress }: {
 }
 
 const styles = StyleSheet.create({
-  bold: { fontFamily: 'Poppins_700Bold' },
-  regular: { fontFamily: 'Inter_400Regular' },
+  bold: { fontFamily: fonts2026.sansBold },
+  regular: { fontFamily: fonts2026.body },
   row: { flexDirection: 'row', alignItems: 'center', minHeight: 72, gap: 12, paddingHorizontal: 16, paddingVertical: 8 },
   icon: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   hash: { fontSize: 27 },

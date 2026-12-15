@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { apiRequest } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Suggestion = { name: string; postsCount: number };
 export function HashtagSuggestions({ query, visible, onSelect }: { query: string; visible: boolean; onSelect: (tag: string) => void }) {
@@ -33,4 +34,4 @@ export function HashtagSuggestions({ query, visible, onSelect }: { query: string
     </View>
   );
 }
-const styles = StyleSheet.create({ card: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 12, elevation: 4 }, heading: { fontFamily: 'Inter-Regular', fontSize: 13, marginBottom: 6 }, list: { maxHeight: 260 }, row: { flexDirection: 'row', alignItems: 'center', minHeight: 42 }, icon: { fontSize: 22, marginRight: 12 }, tag: { fontFamily: 'Poppins-Bold', fontSize: 16 }, count: { fontFamily: 'Inter-Regular', fontSize: 13 } });
+const styles = StyleSheet.create({ card: { borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, padding: 12, elevation: 4 }, heading: { fontFamily: fonts2026.body, fontSize: 13, marginBottom: 6 }, list: { maxHeight: 260 }, row: { flexDirection: 'row', alignItems: 'center', minHeight: 42 }, icon: { fontSize: 22, marginRight: 12 }, tag: { fontFamily: fonts2026.sansBold, fontSize: 16 }, count: { fontFamily: fonts2026.body, fontSize: 13 } });

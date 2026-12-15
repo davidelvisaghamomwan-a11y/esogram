@@ -8,6 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { formatCount, type Reel } from '@/lib/reels';
 import { REEL_COLORS } from './ReelPage';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
   reels: Reel[];
@@ -75,7 +76,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
   },
-  badgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  badgeText: { color: '#FFFFFF', fontFamily: fonts2026.monoMedium, fontSize: 11 },
   empty: { alignItems: 'center', paddingVertical: 56, gap: 10 },
   emptyText: { color: REEL_COLORS.muted, fontSize: 14, textAlign: 'center', paddingHorizontal: 32 },
 });

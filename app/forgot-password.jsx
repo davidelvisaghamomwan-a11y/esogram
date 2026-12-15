@@ -10,7 +10,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Roboto_400Regular, Roboto_500Medium, Roboto_600SemiBold, useFonts } from '@expo-google-fonts/roboto';
+import { useFonts } from 'expo-font';
+import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
@@ -30,11 +31,7 @@ const ForgottenLogin = () => {
   const styles = makeStyles(theme);
   const { width, gutter } = useLayout();
   const lockSize = Math.round(Math.min(96, Math.max(64, width * 0.22)));
-  const [fontsLoaded, fontError] = useFonts({
-    Roboto_500Medium,
-    Roboto_400Regular,
-    Roboto_600SemiBold,
-  });
+  const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
 
   const { t } = useLanguage();
   // A failed sign-in passes the address it tried, so the field starts filled.
@@ -218,13 +215,12 @@ const makeStyles = (theme) => ({
     borderRadius: 4,
   },
   title: {
-    fontFamily: 'Roboto_600SemiBold',
+    fontFamily: fonts2026.sansBold,
     fontSize: 20,
     color: theme.text,
     textAlign: 'center',
   },
   body: {
-    fontFamily: 'Roboto_400Regular',
     fontSize: 14,
     color: theme.text,
     textAlign: 'center',
@@ -239,7 +235,6 @@ const makeStyles = (theme) => ({
     paddingVertical: 12,
     fontSize: 15,
     color: theme.text,
-    fontFamily: 'Roboto_400Regular',
   },
   primaryButton: {
     backgroundColor: theme.accent,

@@ -1,10 +1,11 @@
-import { useFonts, Roboto_500Medium } from '@expo-google-fonts/roboto';
+import { useFonts } from 'expo-font';
+import { fonts2026, fonts2026Assets } from '@/src/theme/fonts2026';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { EsogramLogo } from '@/components/EsogramLogo';
 
 export function SplashScreen() {
   const { width } = useWindowDimensions();
-  const [fontsLoaded] = useFonts({ Roboto_500Medium });
+  const [fontsLoaded] = useFonts(fonts2026Assets);
 
   // Everything scales off a 375pt-wide reference so the lockup keeps its
   // proportions on small phones and tablets alike.
@@ -15,7 +16,7 @@ export function SplashScreen() {
   const taglineSize = 11.5 * scale;
   // Roboto once it is ready, otherwise the platform's weight so the tagline is
   // never rendered thin while the font loads.
-  const medium = fontsLoaded ? { fontFamily: 'Roboto_500Medium' } : { fontWeight: '500' as const };
+  const medium = fontsLoaded ? { fontFamily: fonts2026.sansMedium } : { fontWeight: '500' as const };
 
   return (
     <View style={styles.container} testID="esogram-splash">

@@ -1,5 +1,6 @@
 import { StyleSheet, Text } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
   createdAt: string;
@@ -31,6 +32,7 @@ export function PostTimestamp({ createdAt, minutesAgo, hoursAgo, daysAgo, today 
 
 const styles = StyleSheet.create({
   time: {
+    fontFamily: fonts2026.mono,
     fontSize: 11,
     paddingHorizontal: 12,
     marginTop: 4,

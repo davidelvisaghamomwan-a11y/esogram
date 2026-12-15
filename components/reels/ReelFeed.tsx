@@ -47,6 +47,7 @@ import { useGiftStore } from '@/store/giftStore';
 import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
+import { cacheVideo, hydrateVideoCache } from '@/lib/videoCache';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { ReelActions } from './ReelActions';
@@ -182,7 +183,19 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   useEffect(() => {
     if (status === 'idle') void load();
     fetchDeliveredAds('REELS').then((result)=>setSponsoredAds(result.ads??[])).catch(()=>{});
+    // Load the url -> file map once, so cached reels start from disk.
+    void hydrateVideoCache();
   }, [status, load]);
+
+  // Preload the next two reels and the previous one while this one plays.
+  useEffect(() => {
+    const targets = [currentIndex + 1, currentIndex + 2, currentIndex - 1];
+    for (const index of targets) {
+      if (index < 0 || index >= list.length) continue;
+      const video = list[index]?.video;
+      if (typeof video === 'string') void cacheVideo(video);
+    }
+  }, [currentIndex, list]);
 
   // The still frames of the first reels load before a swipe, so the next reel
   // never shows a black frame while its video starts.
@@ -442,14 +455,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         style={{ height, width: frameWidth, alignSelf: 'center' }}
         // The next reel mounts at once and starts buffering, so a swipe plays
         // at once instead of opening a new player and waiting.
-        windowSize={5}
+        windowSize={3}
         maxToRenderPerBatch={2}
         initialNumToRender={2}
-        removeClippedSubviews={false}
+        updateCellsBatchingPeriod={50}
+        removeClippedSubviews
         onScroll={onScroll}
         scrollEventThrottle={16}
         onEndReached={() => void useReelsStore.getState().loadMore()}
-        onEndReachedThreshold={2}
+        onEndReachedThreshold={0.5}
         renderItem={({ item, index }) => {
           const active = index === currentIndex;
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);

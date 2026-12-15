@@ -29,6 +29,7 @@ import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { go } from '@/utils/navigation';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 type Props = {
   visible: boolean;
@@ -301,7 +302,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 4,
   },
-  title: { flex: 1, color: '#FFFFFF', fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  title: { flex: 1, color: '#FFFFFF', fontFamily: fonts2026.sansBold, fontSize: 15, textAlign: 'center' },
   headerButton: {
     minWidth: 48,
     minHeight: 44,
@@ -331,7 +332,7 @@ const styles = StyleSheet.create({
   text: { color: '#FFFFFF', fontSize: 13, lineHeight: 18 },
   bold: { fontWeight: '700' },
   metaRow: { flexDirection: 'row', gap: 14, marginTop: 4 },
-  meta: { color: '#D3D3D3', fontSize: 11 },
+  meta: { color: '#D3D3D3', fontFamily: fonts2026.mono, fontSize: 11 },
   heart: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   footer: { color: '#737373', fontSize: 12, textAlign: 'center', paddingVertical: 14 },
   empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },

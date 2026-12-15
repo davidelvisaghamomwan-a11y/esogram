@@ -76,6 +76,7 @@ import { ProfileGrid, type GridItem } from '@/components/ProfileGrid';
 import { PostsViewer } from '@/components/profile/PostsViewer';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
 import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/profile/ui';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 // The profile grid loads 15 posts at a time, as in the Instagram app.
 const GRID_PAGE_SIZE = 15;
@@ -1340,7 +1341,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 12,
   },
-  moderatorBannerTitle: { fontSize: 14, fontWeight: '800' },
+  moderatorBannerTitle: { fontFamily: fonts2026.sansHeadline, fontSize: 14 },
   moderatorBannerSubtitle: { fontSize: 11, marginTop: 3 },
   privateBanner: {
     flexDirection: 'row',
@@ -1355,7 +1356,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   privateBannerText: { flex: 1, fontSize: 13, fontWeight: '600' },
-  privateBannerLink: { fontSize: 13, fontWeight: '700' },
+  privateBannerLink: { fontFamily: fonts2026.sansBold, fontSize: 13 },
   blockedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1364,13 +1365,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   blockedBack: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
-  blockedHeaderTitle: { flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '700' },
+  blockedHeaderTitle: { flex: 1, textAlign: 'center', fontFamily: fonts2026.sansBold, fontSize: 17 },
   blockedBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 28 },
   blockedAvatar: { width: 96, height: 96, borderRadius: 48 },
-  blockedTitle: { fontSize: 22, fontWeight: '800' },
+  blockedTitle: { fontFamily: fonts2026.sansHeadline, fontSize: 22 },
   blockedText: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
   blockedLink: { paddingVertical: 8 },
-  blockedLinkText: { fontSize: 14, fontWeight: '700' },
+  blockedLinkText: { fontFamily: fonts2026.sansBold, fontSize: 14 },
 
   screen: { flex: 1 },
   upcomingCard: {
@@ -1392,12 +1393,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   upcomingBody: { flex: 1, minWidth: 0 },
-  upcomingTitle: { fontSize: 14, fontWeight: '700' },
+  upcomingTitle: { fontFamily: fonts2026.sansBold, fontSize: 14 },
   upcomingMeta: { fontSize: 12, marginTop: 2 },
   sharePreview: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
   shareAvatar: { width: 48, height: 48, borderRadius: 24 },
   sharePreviewText: { flex: 1 },
-  shareName: { fontSize: 15, fontWeight: '700' },
+  shareName: { fontFamily: fonts2026.sansBold, fontSize: 15 },
   shareHandle: { fontSize: 12, marginTop: 2 },
   sheetGap: { height: 8 },
   aboutRow: {
@@ -1422,6 +1423,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 32 },
-  missingTitle: { fontSize: 20, fontWeight: '700' },
+  missingTitle: { fontFamily: fonts2026.sansBold, fontSize: 20 },
   missingText: { fontSize: 14, marginBottom: 12 },
 });

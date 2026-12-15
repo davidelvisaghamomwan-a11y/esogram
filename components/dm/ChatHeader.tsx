@@ -11,9 +11,9 @@ import { useTheme } from '@/lib/theme';
 import type { DmThread } from '@/lib/dmData';
 import { ThreadAvatar } from '@/components/dm/ui';
 import { StoryRing } from '@/components/story/StoryRing';
-import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import { hasUnseenStories, useStoryStore } from '@/store/storyStore';
 import { VerifiedBadge } from '@/components/verified/VerifiedBadge';
+import { fonts2026 } from '@/src/theme/fonts2026';
 
 export function ChatHeader({
   thread,
@@ -52,7 +52,6 @@ export function ChatHeader({
   muted?: boolean;
 }) {
   const theme = useTheme();
-  const brandFont = useBrandFont();
   // A direct chat shows the ring only while a story of theirs is unseen.
   const storyCount = useStoryStore((state) =>
     username ? (state.stories[username] ?? []).length : 0
@@ -89,7 +88,7 @@ export function ChatHeader({
         <View style={styles.identityText}>
           <View style={styles.nameRow}>
             <Text
-              style={[styles.name, { color: theme.text, fontFamily: brandFont ? BRAND_FONT : undefined }]}
+              style={[styles.name, { color: theme.text, fontFamily: fonts2026.sansBold }]}
               numberOfLines={1}>
               {name}
             </Text>
