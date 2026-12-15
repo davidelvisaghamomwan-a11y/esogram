@@ -5,8 +5,9 @@
  * style from `type` instead of writing `fontSize` and `fontWeight` by hand, so
  * headings, labels and captions stay the same across the app.
  *
- * Headlines use DM Sans (the 2026 Instagram Sans stand-in). Body text keeps
- * the system face: San Francisco on iOS, Roboto on Android.
+ * Branded headings use DM Sans. Ordinary UI and reading text use the native
+ * platform face (San Francisco on iOS, Roboto on Android), matching the
+ * restrained native typography used throughout Instagram's mobile UI.
  */
 import type { TextStyle } from 'react-native';
 import { fonts2026 } from '@/src/theme/fonts2026';
