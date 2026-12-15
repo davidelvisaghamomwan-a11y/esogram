@@ -6,7 +6,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Image,
@@ -21,7 +21,6 @@ import { StickerCreateShell } from '@/components/story/StickerCreateShell';
 import { BRAND_FONT, useBrandFont } from '@/lib/brandFont';
 import {
   MUSIC_DURATIONS,
-  MUSIC_LIBRARY,
   MUSIC_STYLES,
   newStoryMusic,
   setMusicDraft,
@@ -29,6 +28,7 @@ import {
   type MusicTrack,
 } from '@/lib/stickerDrafts';
 import { useTheme } from '@/lib/theme';
+import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
 
 export default function AddMusicStoryScreen() {
   const router = useRouter();
@@ -39,21 +39,46 @@ export default function AddMusicStoryScreen() {
   const uri = typeof params.uri === 'string' ? params.uri : '';
 
   const [searchText, setSearchText] = useState('');
-  const [selected, setSelected] = useState<MusicTrack>(MUSIC_LIBRARY[0]);
+  const [selected, setSelected] = useState<AudiusTrack | null>(null);
+  const [tracks, setTracks] = useState<AudiusTrack[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [startTime, setStartTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [clipLength, setClipLength] = useState<number>(15);
   const [style, setStyle] = useState<MusicStyle>('lyrics');
 
-  const results = useMemo(() => {
-    const query = searchText.trim().toLowerCase();
-    if (!query) return MUSIC_LIBRARY;
-    return MUSIC_LIBRARY.filter(
-      (song) => song.title.toLowerCase().includes(query) || song.artist.toLowerCase().includes(query)
-    );
+  useEffect(() => {
+    let alive = true;
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const found = searchText.trim()
+          ? await searchAudiusTracks(searchText.trim())
+          : await getTrendingAudiusTracks();
+        if (alive) setTracks(found.filter((track) => track.id));
+      } catch {
+        if (alive) setTracks([]);
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }, searchText.trim() ? 350 : 0);
+    return () => { alive = false; clearTimeout(timer); };
   }, [searchText]);
 
+  const results = useMemo(() => tracks, [tracks]);
+  const selectedForSticker: MusicTrack | null = selected ? {
+    id: selected.id,
+    title: selected.name,
+    artist: selected.artist,
+    duration: `${Math.floor(selected.duration / 60)}:${String(selected.duration % 60).padStart(2, '0')}`,
+    cover: selected.artworkUrl ?? '',
+    audioUrl: getAudiusStreamUrl(selected.id),
+    lyrics: '',
+  } : null;
+
   const done = () => {
-    setMusicDraft(uri, newStoryMusic(selected, { startTime: 12, duration: clipLength, style }));
+    if (!selectedForSticker) return;
+    setMusicDraft(uri, newStoryMusic(selectedForSticker, { startTime, duration: clipLength, style }));
     if (router.canGoBack()) router.back();
     else router.replace('/story/editor');
   };
@@ -65,11 +90,11 @@ export default function AddMusicStoryScreen() {
       onDone={done}
       preview={
         <MusicSticker
-          title={selected.title}
-          artist={selected.artist}
-          cover={selected.cover}
-          lyrics={selected.lyrics}
-          startTime={12}
+          title={selected?.name ?? 'Choose a song'}
+          artist={selected?.artist ?? 'Audius music'}
+          cover={selected?.artworkUrl ?? undefined}
+          lyrics={undefined}
+          startTime={startTime}
           duration={clipLength}
           playing={playing}
           compact
@@ -96,22 +121,23 @@ export default function AddMusicStoryScreen() {
         scrollEnabled={false}
         ItemSeparatorComponent={() => <View style={[styles.separator, { backgroundColor: colors.border }]} />}
         ListEmptyComponent={
-          <Text style={[styles.note, { color: colors.textMuted }]}>No songs match that search.</Text>
+          <Text style={[styles.note, { color: colors.textMuted }]}>{loading ? 'Loading music…' : 'No tracks found. Try another search.'}</Text>
         }
         renderItem={({ item }) => {
-          const active = item.id === selected.id;
+          const active = item.id === selected?.id;
           return (
             <TouchableOpacity
               onPress={() => {
                 setSelected(item);
+                setStartTime(0);
                 setPlaying(false);
               }}
               style={[styles.songRow, active ? { backgroundColor: colors.surface } : null]}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              accessibilityLabel={`${item.title} by ${item.artist}`}
+              accessibilityLabel={`${item.name} by ${item.artist}`}
             >
-              <Image source={{ uri: item.cover }} style={styles.cover} accessibilityLabel={`${item.title} cover`} />
+              {item.artworkUrl ? <Image source={{ uri: item.artworkUrl }} style={styles.cover} accessibilityLabel={`${item.name} cover`} /> : <View style={[styles.cover, { backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }]}><Ionicons name="musical-note" size={20} color={colors.textMuted} /></View>}
               <View style={styles.songText}>
                 <Text style={[styles.songTitle, { color: colors.text }, bold]} numberOfLines={1}>
                   {item.title}
@@ -131,16 +157,20 @@ export default function AddMusicStoryScreen() {
               >
                 <Ionicons name="play" size={14} color="#FFFFFF" />
               </TouchableOpacity>
-              <Text style={[styles.duration, { color: colors.textMuted }]}>{item.duration}</Text>
+              <Text style={[styles.duration, { color: colors.textMuted }]}>{`${Math.floor(item.duration / 60)}:${String(item.duration % 60).padStart(2, '0')}`}</Text>
             </TouchableOpacity>
           );
         }}
       />
 
-      <Text style={[styles.label, { color: colors.text }]}>Lyrics</Text>
-      <Text style={[styles.lyrics, { color: colors.textMuted }]} numberOfLines={3}>
-        {selected.lyrics}
-      </Text>
+      {selected ? <>
+        <Text style={[styles.label, { color: colors.text }]}>Start position</Text>
+        <View style={styles.chipRow}>
+          <TouchableOpacity onPress={() => setStartTime((value) => Math.max(0, value - 5))} style={[styles.chip, { borderColor: colors.border }]}><Text style={{ color: colors.text }}>−5s</Text></TouchableOpacity>
+          <Text style={[styles.note, { color: colors.textMuted, alignSelf: 'center' }]}>{Math.floor(startTime / 60)}:{String(startTime % 60).padStart(2, '0')}</Text>
+          <TouchableOpacity onPress={() => setStartTime((value) => Math.min(Math.max(0, selected.duration - clipLength), value + 5))} style={[styles.chip, { borderColor: colors.border }]}><Text style={{ color: colors.text }}>+5s</Text></TouchableOpacity>
+        </View>
+      </> : null}
 
       <Text style={[styles.label, { color: colors.text }]}>Clip length</Text>
       <View style={styles.chipRow}>
@@ -149,7 +179,7 @@ export default function AddMusicStoryScreen() {
           return (
             <TouchableOpacity
               key={`duration-${seconds}`}
-              onPress={() => setClipLength(seconds)}
+              onPress={() => { setClipLength(seconds); if (selected) setStartTime((value) => Math.min(value, Math.max(0, selected.duration - seconds))); }}
               style={[
                 styles.chip,
                 {
@@ -194,7 +224,7 @@ export default function AddMusicStoryScreen() {
         })}
       </View>
 
-      <Text style={[styles.hint, bold, { color: colors.textMuted }]}>You can add only 1 Music per Story</Text>
+      <Text style={[styles.hint, bold, { color: colors.textMuted }]}>Choose a track from Audius, then select the clip and its start position.</Text>
     </StickerCreateShell>
   );
 }
