@@ -1,7 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Inter_400Regular } from '@expo-google-fonts/inter';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins';
-import { useFonts } from 'expo-font';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Image, Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -35,7 +32,7 @@ type Props = {
 export function ExploreScreen({ initialQuery = '', explorePosts, refreshing, gridError = '', onRefresh, onBack, onBrowse, onOpenPost, onOpenTag, onOpenAccount, search }: Props) {
   const theme = useTheme();
   const inputRef = useRef<TextInput>(null);
-  const [fontsLoaded] = useFonts({ Inter_400Regular, Poppins_700Bold });
+  const fontsLoaded = true; // Shared fonts are loaded by the root navigator.
   const [searchText, setSearchText] = useState(initialQuery);
   const [results, setResults] = useState<ExploreSearchResponse>({ hashtags: [], accounts: [] });
   const [loading, setLoading] = useState(false);
