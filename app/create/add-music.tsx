@@ -5,13 +5,12 @@
  * the Worker, with songs from many styles and regions. A tap
  * plays the song before it is added; "Use" writes it to createStore and returns
  * to the caption, which shows the title.
- * Sample tracks remain available when the catalogue cannot be reached.
+ * No sample or fabricated tracks are shown when the live catalogue is unavailable.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { MOCK_AUDIO } from '@/lib/mockAll';
 import { useTheme } from '@/lib/theme';
 import { useCreateStore } from '@/store/createStore';
 import { CreateHeader } from '@/components/create/ui';
@@ -22,20 +21,12 @@ import { goBack } from '@/utils/navigation';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 
 const PAGE_SIZE = 25;
-const SAMPLE_ROWS: Row[] = MOCK_AUDIO.map((track) => ({
-  id: track.id,
-  title: track.title,
-  artist: track.artist,
-  artworkUrl: null,
-  previewUrl: track.previewUrl || null,
-}));
-
 type Row = {
   id: string;
   title: string;
   artist: string;
   artworkUrl: string | null;
-  /** Audius stream URL, or a bundled sample. */
+  /** Audius stream URL proxied by the Esogram Worker. */
   previewUrl: string | null;
 };
 
@@ -97,11 +88,8 @@ export default function AddMusicScreen() {
         setNextOffset(tracks.length === PAGE_SIZE && offset < 10000 ? offset + PAGE_SIZE : null);
       } catch {
         if (requestId.current !== ticket) return;
-        const showSamples = !append && !value.trim() && style.label === 'Trending';
-        if (showSamples) setRows(SAMPLE_ROWS);
-        setNotice(showSamples
-          ? 'Audius is unavailable. Showing sample tracks.'
-          : 'Could not load music. Check your connection and try again.');
+        setRows([]);
+        setNotice('Audius is unavailable. No sample tracks are shown; check your connection and try again.');
         setLoadError({ offset, append });
       } finally {
         if (requestId.current === ticket) {
