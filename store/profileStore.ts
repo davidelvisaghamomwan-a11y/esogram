@@ -720,7 +720,6 @@ export const useProfileStore = create<ProfileState>()(
 /* -------------------------------------------------------------------------- */
 
 const STORAGE_KEY_PREFIX = 'esogram.profile.v3:';
-const LEGACY_STORAGE_KEY = 'esogram.profile.v2';
 const LEGACY_DEMO_STORAGE_KEY = 'instaclone.profile.v1';
 
 /**
