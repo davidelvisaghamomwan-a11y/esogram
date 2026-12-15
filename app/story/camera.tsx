@@ -106,6 +106,10 @@ export default function StoryCameraScreen() {
 
   const cameraRef = useRef<CameraView>(null);
   const cameraReadyRef = useRef(false);
+  useEffect(() => {
+    cameraReadyRef.current = false;
+    setCameraReady(false);
+  }, [videoMode]);
   const holdTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startedAt = useRef(0);
   const recordingRef = useRef(false);
@@ -262,7 +266,7 @@ export default function StoryCameraScreen() {
       // The camera restarts in video mode; onCameraReady starts the file.
       setVideoMode(true);
       captureTimer.current = setTimeout(() => {
-        if (pendingRecord.current) {
+        if (pendingRecord.current && cameraReadyRef.current) {
           pendingRecord.current = false;
           void beginRecording();
         }
