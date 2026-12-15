@@ -4,12 +4,13 @@
  * Back  -> /create/select (selection is still in the store)
  * Next  -> /create/caption
  *
- * Photo posts open the feed photo editor (Skia filter preview, 60 fps slider
- * and white control sheet). Video posts open the cover, sound, filter and trim
- * editor. Both save their edits to createStore before the caption step.
+ * Photo posts use the native full-resolution editor and persist the rendered
+ * output before the caption step. Video posts keep the current trim/audio flow
+ * until the soundtrack-aware export pipeline is ready.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { PhotoEditor } from '@dahab-tech/react-native-media-editor/photoEditor';
+import { persistEditorExport } from '@/lib/media/persistEditorExport';
 import { useIsFocused } from '@react-navigation/native';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -58,7 +59,6 @@ function CreateEditBody() {
   const theme = useTheme();
   const { mediaWidth, gutter } = useLayout();
   const router = useRouter();
-  const params = useLocalSearchParams<{ filter?: string; intensity?: string; uri?: string }>();
 
   const media = useCreateStore((state) => state.media);
   const activeIndex = useCreateStore((state) => state.activeIndex);
@@ -105,29 +105,37 @@ function CreateEditBody() {
       exportOptions={{ format: 'jpeg', quality: 94 }}
       onCancel={() => goBack('/create/select')}
       onError={(error) => Alert.alert('Could not export photo', error.message)}
-      onExport={(results) => {
-        const nextMedia = [...media];
-        results.forEach((result, resultIndex) => {
-          const mediaIndex = photoIndices[resultIndex];
-          const original = media[mediaIndex];
-          if (!original || original.type !== 'image') return;
-          nextMedia[mediaIndex] = {
-            ...original,
-            originalUri: original.originalUri ?? original.uri,
-            uri: result.uri,
-            width: result.width,
-            height: result.height,
-            fileName: `esogram-edit-${Date.now()}-${mediaIndex}.jpg`,
-            mimeType: 'image/jpeg',
-            fileSize: null,
-            cropRatio: undefined,
-            rotation: 0,
-          };
-        });
-        // Partial Zustand update intentionally preserves caption, tags, music,
-        // audience and draft state while replacing only the exported media.
-        useCreateStore.setState({ media: nextMedia });
-        router.push('/create/caption');
+      onExport={async (results) => {
+        try {
+          const nextMedia = [...media];
+          const persisted = await Promise.all(results.map((result, resultIndex) => {
+            const mediaIndex = photoIndices[resultIndex];
+            return persistEditorExport(result.uri, `esogram-edit-${Date.now()}-${mediaIndex}.jpg`);
+          }));
+          results.forEach((result, resultIndex) => {
+            const mediaIndex = photoIndices[resultIndex];
+            const original = media[mediaIndex];
+            if (!original || original.type !== 'image') return;
+            nextMedia[mediaIndex] = {
+              ...original,
+              originalUri: original.originalUri ?? original.uri,
+              uri: persisted[resultIndex],
+              width: result.width,
+              height: result.height,
+              fileName: `esogram-edit-${Date.now()}-${mediaIndex}.jpg`,
+              mimeType: 'image/jpeg',
+              fileSize: null,
+              cropRatio: undefined,
+              rotation: 0,
+            };
+          });
+          // Partial Zustand update intentionally preserves caption, tags, music,
+          // audience and draft state while replacing only the exported media.
+          useCreateStore.setState({ media: nextMedia });
+          router.push('/create/caption');
+        } catch (error) {
+          Alert.alert('Could not save edited photo', error instanceof Error ? error.message : 'Please try again.');
+        }
       }}
     />
   );
