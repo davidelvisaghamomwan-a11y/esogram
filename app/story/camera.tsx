@@ -37,7 +37,8 @@ import {
 import { useResponsive } from '@/hooks/useResponsive';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY, STORY_DURATION } from '@/lib/storyTheme';
-import { STORY_EFFECTS, STORY_TRACKS } from '@/lib/storyData';
+import { STORY_EFFECTS } from '@/lib/storyData';
+import { StoryMusicPicker } from '@/components/story/StoryMusic';
 import { go, goBack } from '@/utils/navigation';
 import { useNotificationStore } from '@/store/notificationStore';
 
@@ -52,6 +53,7 @@ function namedHaptic() {
 }
 
 const QUICK_STICKERS = ['✨', '🔥', '🌍', '💛', '📍', '🎧', '🌸', '☕'];
+type StorySoundtrackChoice = { id: string; title: string; artist: string };
 
 export default function StoryCameraScreen() {
   // 60 on a small phone, 70 normal, 80 on a large phone or a tablet.
@@ -79,7 +81,7 @@ export default function StoryCameraScreen() {
   const [caption, setCaption] = useState('');
   const [draftText, setDraftText] = useState('');
   const [quickSticker, setQuickSticker] = useState('');
-  const [music, setMusic] = useState<(typeof STORY_TRACKS)[number] | null>(null);
+  const [music, setMusic] = useState<StorySoundtrackChoice | null>(null);
   const [galleryUri, setGalleryUri] = useState<string | null>(null);
   const [facingPulse] = useState(() => new Animated.Value(0));
 
@@ -629,28 +631,18 @@ export default function StoryCameraScreen() {
           {tool === 'music' ? (
             <>
               <Text style={styles.sheetTitle}>Add music</Text>
-              {STORY_TRACKS.map((track) => (
-                <Pressable
-                  key={track.id}
-                  onPress={() => {
-                    setMusic(track);
-                    setTool(null);
-                    flash(`${track.title} added`);
-                  }}
-                  style={styles.trackRow}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Use ${track.title}`}
-                >
-                  <View style={styles.trackIcon}>
-                    <Ionicons name="musical-note" size={16} color={STORY.text} />
-                  </View>
-                  <View style={styles.trackText}>
-                    <Text style={styles.trackTitle}>{track.title}</Text>
-                    <Text style={styles.trackArtist}>{track.artist}</Text>
-                  </View>
-                  {music?.id === track.id ? <Ionicons name="checkmark" size={18} color={STORY.text} /> : null}
-                </Pressable>
-              ))}
+              <StoryMusicPicker
+                selected={music?.id}
+                onSelect={(track) => {
+                  setMusic(track);
+                  setTool(null);
+                  flash(`${track.title} added`);
+                }}
+                onRemove={() => {
+                  setMusic(null);
+                  setTool(null);
+                }}
+              />
             </>
           ) : null}
           <Pressable onPress={() => setTool(null)} style={styles.cancel}>
