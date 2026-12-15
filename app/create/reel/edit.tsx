@@ -56,12 +56,21 @@ const TIMERS = [15, 30, 60] as const;
 const FRAMES = 8;
 
 const DARK = {
-  background: '#0B0B0B',
+  background: '#000000',
   card: '#1C1C1E',
   text: '#FFFFFF',
-  muted: '#9A9A9E',
-  blue: '#0A84FF',
-  yellow: '#FFD60A',
+  muted: '#A8A8AD',
+  blue: '#C13584',
+  yellow: '#E1306C',
+};
+
+// Instagram-inspired Reel editor palette: one consistent default, no theme toggle.
+const REELS_THEME = {
+  background: '#000000',
+  card: '#1C1C1E',
+  accent: '#E1306C',
+  highlight: '#C13584',
+  muted: '#A8A8AD',
 };
 
 /** 4 -> 00:04. */
@@ -77,10 +86,7 @@ export default function ReelTrimScreen() {
   const preview = media[0];
   const clip = Math.max(1, Number(preview?.duration) || 15);
 
-  const [editorTheme, setEditorTheme] = useState<'reels' | 'edits'>('reels');
-  const theme = editorTheme === 'edits'
-    ? { background: '#101014', card: '#20202A', accent: '#B7A1FF', highlight: '#E8DFFF', muted: '#AAA6B8' }
-    : { background: '#0B0B0B', card: '#1C1C1E', accent: '#FF3158', highlight: '#FF3158', muted: '#9A9A9E' };
+  const theme = REELS_THEME;
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(true);
   const [trim, setTrim] = useState({ start: 0, end: clip });
@@ -208,17 +214,6 @@ export default function ReelTrimScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top', 'bottom']}>
-      {/* Switch between the two editor visual themes without losing the edit session. */}
-      <View style={styles.themeSwitch}>
-        <Pressable onPress={() => setEditorTheme('reels')} style={[styles.themeOption, { backgroundColor: editorTheme === 'reels' ? theme.accent : theme.card }]} accessibilityRole="button" accessibilityState={{ selected: editorTheme === 'reels' }}>
-          <Ionicons name="play-circle" size={16} color={editorTheme === 'reels' ? '#FFFFFF' : theme.muted} />
-          <Text style={[styles.themeOptionText, { color: editorTheme === 'reels' ? '#FFFFFF' : theme.muted }]}>Reels</Text>
-        </Pressable>
-        <Pressable onPress={() => setEditorTheme('edits')} style={[styles.themeOption, { backgroundColor: editorTheme === 'edits' ? theme.accent : theme.card }]} accessibilityRole="button" accessibilityState={{ selected: editorTheme === 'edits' }}>
-          <Ionicons name="layers" size={16} color={editorTheme === 'edits' ? '#17131F' : theme.muted} />
-          <Text style={[styles.themeOptionText, { color: editorTheme === 'edits' ? '#17131F' : theme.muted }]}>Edits Studio</Text>
-        </Pressable>
-      </View>
       {/* Back, the title block and the info circle. */}
       <View style={styles.header}>
         <Pressable
@@ -471,9 +466,6 @@ function RailButton({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: DARK.background },
-  themeSwitch: { flexDirection: 'row', alignSelf: 'center', gap: 6, padding: 4, marginTop: 2, marginBottom: 4, borderRadius: 22, backgroundColor: '#171719' },
-  themeOption: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 34, paddingHorizontal: 16, borderRadius: 18 },
-  themeOptionText: { fontSize: 12, fontWeight: '700' },
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 6 },
   circle: {
     width: 44,
@@ -563,7 +555,7 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     borderWidth: 2,
-    borderColor: theme.highlight,
+    borderColor: REELS_THEME.highlight,
     borderRadius: 6,
   },
   handle: {
@@ -572,7 +564,7 @@ const styles = StyleSheet.create({
     bottom: -4,
     width: 10,
     borderRadius: 4,
-    backgroundColor: theme.highlight,
+    backgroundColor: REELS_THEME.highlight,
   },
   labels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, marginTop: 2 },
   label: { color: DARK.muted, fontSize: 12 },
@@ -601,7 +593,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 22,
     borderRadius: 24,
-    backgroundColor: theme.accent,
+    backgroundColor: REELS_THEME.accent,
   },
   nextText: { color: DARK.text, fontSize: 16, fontWeight: '700' },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
@@ -625,7 +617,7 @@ const styles = StyleSheet.create({
   sheetButton: {
     minHeight: 48,
     borderRadius: 24,
-    backgroundColor: DARK.blue,
+    backgroundColor: REELS_THEME.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
