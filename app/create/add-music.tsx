@@ -124,16 +124,16 @@ export default function AddMusicScreen() {
     };
   }, []);
 
-  const play = (row: Row) => {
+  const play = (row: Row, startAt = 0) => {
     if (!row.previewUrl) {
       setNotice('A preview is not available for this track.');
       return;
     }
-    if (playingId === row.id) {
+    if (playingId === row.id && (previewTrack?.startAt ?? 0) === startAt) {
       useAudioPreviewStore.getState().toggle();
       return;
     }
-    previewPlay({ id: row.id, title: row.title, artist: row.artist, url: row.previewUrl });
+    previewPlay({ id: row.id, title: row.title, artist: row.artist, url: row.previewUrl, startAt });
   };
 
   const chooseTrack = (row: Row) => {
@@ -262,7 +262,7 @@ export default function AddMusicScreen() {
           return (
             <View key={row.id} style={[styles.row, { borderBottomColor: theme.border }]}>
               <Pressable
-                onPress={() => { chooseTrack(row); play(row); }}
+                onPress={() => { const start = pendingTrack?.id === row.id ? Number(startTime) || 0 : 0; chooseTrack(row); play(row, start); }}
                 style={styles.rowMain}
                 accessibilityRole="button"
                 accessibilityLabel={`${isPlaying ? 'Pause' : 'Play'} ${row.title} by ${row.artist}`}>
@@ -332,6 +332,11 @@ export default function AddMusicScreen() {
             <TextInput
               value={startTime}
               onChangeText={setStartTime}
+              onEndEditing={() => {
+                if (pendingTrack?.previewUrl && previewWanted && playingId === pendingTrack.id) {
+                  previewPlay({ id: pendingTrack.id, title: pendingTrack.title, artist: pendingTrack.artist, url: pendingTrack.previewUrl, startAt: Math.max(0, Number(startTime) || 0) });
+                }
+              }}
               keyboardType="number-pad"
               placeholder="0"
               placeholderTextColor={theme.textMuted}
