@@ -156,8 +156,16 @@ export type Story = {
   filterIntensity?: number;
   /** Camera/editor effect name from STORY_EFFECTS. */
   effect?: string;
-  /** Chosen track; also shown as a music pill by the editor. */
-  music?: { id: string; title: string; artist: string };
+  /** Chosen soundtrack and the exact source/timeline range exported into video. */
+  music?: {
+    id: string;
+    title: string;
+    artist: string;
+    startAt?: number;
+    duration?: number;
+    timelineStart?: number;
+    coverUrl?: string;
+  };
   /** Video level set in the editor, 0 to 1. Missing means full volume. */
   videoVolume?: number;
   /** Music level set in the editor, 0 to 1. Missing means full volume. */
