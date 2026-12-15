@@ -70,9 +70,9 @@ export async function deleteNotificationRemote(id: string) {
 
 /** PATCH /api/settings/notifications — one object, every switch. */
 export async function saveNotificationSettings(settings: NotificationSettingsState) {
-  return send('/api/settings/notifications', {
+  return send('/api/settings/notificationSettings', {
     method: 'PATCH',
-    body: JSON.stringify(settings),
+    body: JSON.stringify({ value: settings }),
   });
 }
 
