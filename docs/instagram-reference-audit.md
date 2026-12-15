@@ -41,5 +41,8 @@ The shared typography scale lives in `lib/typography.ts`, spacing/radius/motion 
 ## Implementation in this branch
 
 - `src/theme/fonts2026.ts` now registers the shared type families and legacy aliases from the root font loader.
-- `lib/typography.ts` now documents the native-first body font and DM Sans branded-heading roles accurately.
+- `lib/typography.ts` documents the native-first body font and DM Sans branded-heading roles accurately.
+- `screens/StoryTagPeopleScreen.tsx`, `screens/TagSettingsScreen.tsx`, `screens/TagApprovalScreen.tsx`, `screens/DiscoveryHashtagFeedScreen.tsx`, `screens/AddLocationStoryScreen.tsx`, and `screens/DiscoveryExploreScreen.tsx` no longer load separate Poppins/Inter font bundles per screen; they use the root-loaded shared aliases.
+- Explore now uses the shared responsive content width and adaptive horizontal gutters. Profile uses the same shared content-width token rather than a local hard-coded width.
+- Home, StoryTray, FeedHeader, and other existing screens already consume `lib/layout.ts`; Reels intentionally remains full-bleed for its vertical video player.
 - No APK internals, backend services, account data, or production branch files were replaced.
