@@ -47,13 +47,15 @@ export default function SwitchAccountScreen() {
       goReplace(`/profile/${username}`);
       return;
     }
+    const account = accounts.find((item) => item.id === id);
+    if (!account) return;
     const ok = await switchAccount(id);
     if (!ok) {
-      show('That account could not be opened.');
+      show('Could not safely sign out. Try again.');
       return;
     }
-    show(`Switched to @${username}`);
-    goReplace(`/profile/${username}`);
+    show(`Sign in again to continue as @${username}`);
+    goReplace(`/login?email=${encodeURIComponent(account.email)}&username=${encodeURIComponent(account.username)}`);
   };
 
   const remove = async (id: string, username: string) => {
@@ -64,14 +66,16 @@ export default function SwitchAccountScreen() {
       destructive: true,
     });
     if (!ok) return;
+    const wasActive = id === activeId;
     await removeAccount(id);
     show(`@${username} removed from this device`);
+    if (wasActive) goReplace('/login');
   };
 
   return (
     <SettingsScreen title="Switch account" subtitle={`${accounts.length} of ${MAX_ACCOUNTS} accounts`}>
       <SectionHeader title="Accounts on this device" />
-      <SettingsGroup footer="Each account keeps its own login token in the device keychain.">
+      <SettingsGroup footer="Accounts are saved as login shortcuts on this device; each switch requires Firebase sign-in again.">
         {accounts.map((account) => {
           const active = account.id === activeId;
           return (
@@ -138,7 +142,7 @@ export default function SwitchAccountScreen() {
       </View>
 
       <SettingsNote
-        text="Switching does not log out the account you leave. It stays signed in until you remove it or log out."
+        text="For security, switching signs out the current Firebase session and asks you to sign in to the selected account."
         icon="information-circle-outline"
       />
       <Notice message={notice} />
