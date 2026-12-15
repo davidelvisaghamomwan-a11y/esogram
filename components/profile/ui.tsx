@@ -20,6 +20,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { goBack } from '@/utils/navigation';
+import { type as typeStyles } from '@/lib/typography';
 
 export function ScreenHeader({
   title,
@@ -287,8 +288,8 @@ const styles = StyleSheet.create({
   headerSide: { width: 76, flexDirection: 'row', alignItems: 'center' },
   headerRight: { justifyContent: 'flex-end' },
   headerCenter: { flex: 1, alignItems: 'center' },
-  headerTitle: { fontSize: 16, fontWeight: '700' },
-  headerSubtitle: { fontSize: 11, marginTop: 1 },
+  headerTitle: { ...typeStyles.h3, fontSize: 16, lineHeight: 20 },
+  headerSubtitle: { ...typeStyles.caption, fontSize: 11, marginTop: 1 },
   iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
   sheetBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0, 0, 0, 0.45)' },
@@ -301,7 +302,7 @@ const styles = StyleSheet.create({
     maxHeight: '80%',
   },
   sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 10 },
-  sheetTitle: { fontSize: 14, fontWeight: '700', textAlign: 'center', marginBottom: 8 },
+  sheetTitle: { ...typeStyles.label, textAlign: 'center', marginBottom: 8 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -311,8 +312,8 @@ const styles = StyleSheet.create({
   },
   rowIcon: { marginRight: 12 },
   rowBody: { flex: 1 },
-  rowTitle: { fontSize: 15 },
-  rowSubtitle: { fontSize: 12, marginTop: 2 },
+  rowTitle: { ...typeStyles.body },
+  rowSubtitle: { ...typeStyles.caption, marginTop: 2 },
   button: {
     minHeight: 48,
     borderRadius: 8,
@@ -323,9 +324,10 @@ const styles = StyleSheet.create({
   },
   buttonCompact: { minHeight: 34, borderRadius: 6, paddingHorizontal: 12 },
   buttonGhost: { borderWidth: 0 },
-  buttonLabel: { fontSize: 14, fontWeight: '700' },
-  buttonLabelCompact: { fontSize: 13 },
+  buttonLabel: { ...typeStyles.button, fontSize: 14 },
+  buttonLabelCompact: { ...typeStyles.button, fontSize: 13, lineHeight: 18 },
   sectionLabel: {
+    ...typeStyles.overline,
     fontSize: 12,
     fontWeight: '700',
     textTransform: 'uppercase',
@@ -334,8 +336,8 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   empty: { paddingVertical: 40, alignItems: 'center' },
-  emptyText: { fontSize: 14, textAlign: 'center' },
+  emptyText: { ...typeStyles.body, textAlign: 'center' },
   noticeWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   notice: { borderRadius: 20, paddingHorizontal: 18, paddingVertical: 10, maxWidth: '86%' },
-  noticeText: { fontSize: 13, fontWeight: '600', textAlign: 'center' },
+  noticeText: { ...typeStyles.caption, fontWeight: '600', textAlign: 'center' },
 });
