@@ -13,6 +13,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import {
   type ActivityItem,
   type ArchivePost,
@@ -768,6 +769,21 @@ async function hydrate(uid: string | null): Promise<void> {
       await AsyncStorage.removeItem(STORAGE_KEY_PREFIX + uid).catch(() => {});
       useProfileStore.setState(initialState());
     }
+  try {
+    const remoteExtras = await loadAccountState<Partial<ProfileState>>('profileExtras', {});
+    if (generation === hydrationGeneration && auth?.currentUser?.uid === uid && remoteExtras.uid === uid) {
+      const extras = remoteExtras.value ?? {};
+      useProfileStore.setState({
+        collections: extras.collections ?? useProfileStore.getState().collections,
+        archivePosts: extras.archivePosts ?? useProfileStore.getState().archivePosts,
+        archiveStories: extras.archiveStories ?? useProfileStore.getState().archiveStories,
+        activity: extras.activity ?? useProfileStore.getState().activity,
+        linkClicks: extras.linkClicks ?? useProfileStore.getState().linkClicks,
+        likedStories: extras.likedStories ?? useProfileStore.getState().likedStories,
+        likedReels: extras.likedReels ?? useProfileStore.getState().likedReels,
+        notifications: extras.notifications ?? useProfileStore.getState().notifications,
+      });
+    }
   } finally {
     if (generation === hydrationGeneration && auth?.currentUser?.uid === uid) {
       hydratedUid = uid;
@@ -807,6 +823,11 @@ if (canPersist) {
     const uid = auth?.currentUser?.uid ?? null;
     if (!hydrated || !uid || hydratedUid !== uid) return;
     AsyncStorage.setItem(STORAGE_KEY_PREFIX + uid, JSON.stringify(persistedFields(state))).catch(() => {});
+    void saveAccountState('profileExtras', {
+      collections: state.collections, archivePosts: state.archivePosts, archiveStories: state.archiveStories,
+      activity: state.activity, linkClicks: state.linkClicks, likedStories: state.likedStories,
+      likedReels: state.likedReels, notifications: state.notifications,
+    }, uid);
   });
 }
 
