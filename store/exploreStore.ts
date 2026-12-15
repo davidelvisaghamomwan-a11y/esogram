@@ -104,9 +104,6 @@ function persist(state: ExploreState) {
   };
   AsyncStorage.setItem(storageKey(), JSON.stringify(data)).catch(() => {});
   void saveSetting('explorePreferences', data).catch(() => {});
-  /*
-    // Persistence is best effort: the screen keeps the in-memory state.
-  });
 }
 
 /** The personalisation signal: categories of the posts the viewer liked. */
