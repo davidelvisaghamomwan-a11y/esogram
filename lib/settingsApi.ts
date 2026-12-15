@@ -1,10 +1,9 @@
 /**
  * Settings API calls.
  *
- * The Worker has no settings routes yet, so every call tolerates a 404/405 and
- * reports `offline`. The device state still changes: the store is the source
- * of truth until the routes land. Endpoints are listed in
- * docs/api-contract.md → "Settings".
+ * Account settings are persisted by the Cloudflare Worker in D1. Firebase
+ * Authentication supplies the identity; the Worker derives the user id from
+ * the verified token and never trusts a client-supplied user id.
  */
 import { ApiError, apiRequest } from '@/lib/api';
 import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
