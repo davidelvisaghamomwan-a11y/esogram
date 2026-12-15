@@ -33,7 +33,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { getDefaultMode, setDefaultMode, type CameraDefaultMode } from '@/lib/cameraPrefs';
+import { getCameraPreferences, setCameraPreferences, type CameraDefaultMode } from '@/lib/cameraPrefs';
 import { formatDuration, type PickerAsset } from '@/lib/mediaPickerData';
 import { PICKER_BLUE, type PickerTokens } from '@/lib/mediaPickerTheme';
 
@@ -74,6 +74,7 @@ export function PickerCamera({
   const [beauty, setBeauty] = useState(true);
   const [portrait, setPortrait] = useState(false);
   const [dual, setDual] = useState(false);
+  const [mirrorFrontCamera, setMirrorFrontCamera] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [screenFlash, setScreenFlash] = useState(false);
   const [captured, setCaptured] = useState<PickerAsset | null>(null);
@@ -86,27 +87,53 @@ export function PickerCamera({
   const shortPress = useRef(true);
   const busyRef = useRef(false);
   const startedAt = useRef(0);
-  const defaultApplied = useRef(false);
 
-  // The saved mode applies once, when the camera opens.
+  // Restore saved camera choices when the picker camera opens.
   useEffect(() => {
     let alive = true;
-    void getDefaultMode().then((saved) => {
-      if (!alive || defaultApplied.current) return;
-      defaultApplied.current = true;
-      setDefaultModeState(saved);
-      setMode(saved);
+    void getCameraPreferences().then((saved) => {
+      if (!alive) return;
+      setDefaultModeState(saved.defaultMode);
+      setMode(saved.defaultMode);
+      setGrid(saved.grid);
+      setTimer(saved.timer);
+      setBeauty(saved.beauty);
+      setPortrait(saved.portrait);
+      setDual(saved.dual);
+      setMirrorFrontCamera(saved.mirrorFrontCamera);
     });
-    return () => {
-      alive = false;
-    };
+    return () => { alive = false; };
   }, []);
 
-  /** Picks the mode the camera opens in next time. */
   const chooseDefaultMode = (next: CameraDefaultMode) => {
     setDefaultModeState(next);
     setMode(next);
-    void setDefaultMode(next);
+    void setCameraPreferences({ defaultMode: next });
+  };
+  const toggleGrid = () => {
+    const next = !grid;
+    setGrid(next);
+    void setCameraPreferences({ grid: next });
+  };
+  const cycleTimer = () => {
+    const next = timer === 0 ? 3 : timer === 3 ? 10 : 0;
+    setTimer(next);
+    void setCameraPreferences({ timer: next });
+  };
+  const toggleBeauty = () => {
+    const next = !beauty;
+    setBeauty(next);
+    void setCameraPreferences({ beauty: next });
+  };
+  const togglePortrait = () => {
+    const next = !portrait;
+    setPortrait(next);
+    void setCameraPreferences({ portrait: next });
+  };
+  const toggleDual = () => {
+    const next = !dual;
+    setDual(next);
+    void setCameraPreferences({ dual: next });
   };
 
   useEffect(
@@ -322,7 +349,7 @@ export function PickerCamera({
         facing={facing}
         flash={mode === 'video' || mode === 'boomerang' ? (flash === 'on' ? 'on' : 'off') : flash}
         mode={mode === 'photo' ? 'picture' : 'video'}
-        mirror={facing === 'front'}
+        mirror={facing === 'front' && mirrorFrontCamera}
       />
 
       {/* Dual: live front camera as a small circle (back camera records). */}
@@ -449,7 +476,7 @@ export function PickerCamera({
         {/* Quick chips: the timer and the grid, as in the brief. */}
         <View style={styles.quickRow}>
           <Pressable
-            onPress={() => setTimer(timer === 0 ? 3 : timer === 3 ? 10 : 0)}
+            onPress={cycleTimer}
             style={[styles.chip, timer > 0 ? { backgroundColor: PICKER_BLUE } : null]}
             accessibilityRole="button"
             accessibilityLabel={timer === 0 ? 'Timer off' : `Timer ${timer} seconds`}>
@@ -457,7 +484,7 @@ export function PickerCamera({
             <Text style={styles.chipText}>{timer === 0 ? 'Timer' : `${timer}s`}</Text>
           </Pressable>
           <Pressable
-            onPress={() => setGrid(!grid)}
+            onPress={toggleGrid}
             style={[styles.chip, grid ? { backgroundColor: PICKER_BLUE } : null]}
             accessibilityRole="button"
             accessibilityState={{ selected: grid }}
@@ -467,7 +494,7 @@ export function PickerCamera({
         </View>
 
         <Pressable
-          onPress={() => setDual((value) => !value)}
+          onPress={toggleDual}
           style={[styles.dualToggle, dual ? { backgroundColor: PICKER_BLUE } : null]}
           accessibilityRole="switch"
           accessibilityLabel="Dual camera"
@@ -494,8 +521,8 @@ export function PickerCamera({
               onPress={() => setTimer(timer === 0 ? 3 : timer === 3 ? 10 : 0)}
               tokens={tokens}
             />
-            <Row label="Beauty" value={beauty ? 'On' : 'Off'} onPress={() => setBeauty(!beauty)} tokens={tokens} />
-            <Row label="Portrait" value={portrait ? 'On' : 'Off'} onPress={() => setPortrait(!portrait)} tokens={tokens} />
+            <Row label="Beauty" value={beauty ? 'On' : 'Off'} onPress={toggleBeauty} tokens={tokens} />
+            <Row label="Portrait" value={portrait ? 'On' : 'Off'} onPress={togglePortrait} tokens={tokens} />
             <Row label="Dual camera" value={dual ? 'On' : 'Off'} onPress={() => setDual(!dual)} tokens={tokens} />
             <Text style={[styles.note, { color: tokens.muted }]}>
               Beauty and Portrait add a light veil and a vignette to the selfie preview. Dual records the back camera
