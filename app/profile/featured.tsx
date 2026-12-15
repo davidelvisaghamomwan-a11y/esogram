@@ -1,9 +1,11 @@
 /**
  * Edit featured — /profile/featured
  *
- * screens.md, "Edit Featured / Profile Banners": reorder or remove the banners
- * on the profile, and add the ones that are not there yet. The banners are
- * stored on this screen only while `SPEC_STUBS` is on; no account is linked.
+ * screens.md, "Edit Featured / Profile Banners". The featured items are the
+ * profile links the account already owns in `profileStore`: the visible links
+ * sit on the profile, the hidden links wait under "Add to profile". Add,
+ * remove, show and reorder all write to the same store that Edit profile and
+ * the profile page read.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
@@ -11,50 +13,98 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Card';
+import { ListRow } from '@/components/ui/ListRow';
+import { Sheet } from '@/components/ui/Sheet';
+import { TextField } from '@/components/ui/TextField';
 import { BORDER, RADIUS, SPACE } from '@/lib/design';
+import { MAX_PROFILE_LINKS } from '@/lib/mockAccount';
 import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
+import { useProfileStore } from '@/store/profileStore';
 import { goBack } from '@/utils/navigation';
 
-type Banner = {
-  id: string;
-  title: string;
-  subtitle: string;
-  icon: 'logo-facebook' | 'logo-whatsapp' | 'person-circle-outline';
-};
+/** Adds the scheme when it is missing, then checks the shape of the URL. */
+function normaliseUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const full = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return /^https?:\/\/[^\s/]+\.[^\s/]+/i.test(full) ? full : null;
+}
 
-const AVAILABLE: Banner[] = [
-  { id: 'fb-profile', title: 'Facebook profile', subtitle: 'Share your Facebook profile', icon: 'logo-facebook' },
-  { id: 'fb-page', title: 'Facebook Page', subtitle: 'Marcella’s Kitchen Page', icon: 'logo-facebook' },
-  { id: 'whatsapp', title: 'WhatsApp', subtitle: '+1 (917) 555-0182', icon: 'logo-whatsapp' },
-];
+function shortUrl(url: string): string {
+  return url.replace(/^https?:\/\//, '');
+}
 
 export default function EditFeaturedScreen() {
   const theme = useTheme();
-  const [featured, setFeatured] = useState<Banner[]>([AVAILABLE[0], AVAILABLE[2]]);
+  const links = useProfileStore((state) => state.users[state.me]?.links ?? []);
+  const addLink = useProfileStore((state) => state.addLink);
+  const removeLink = useProfileStore((state) => state.removeLink);
+  const toggleLinkVisible = useProfileStore((state) => state.toggleLinkVisible);
+  const moveLink = useProfileStore((state) => state.moveLink);
+
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [url, setUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [urlError, setUrlError] = useState('');
   const [notice, setNotice] = useState('');
 
-  const has = (id: string) => featured.some((item) => item.id === id);
+  const featured = links.filter((link) => link.visible);
+  const hidden = links.filter((link) => !link.visible);
 
-  const move = (index: number, delta: number) => {
-    const next = index + delta;
-    if (next < 0 || next >= featured.length) return;
-    const copy = [...featured];
-    [copy[index], copy[next]] = [copy[next], copy[index]];
-    setFeatured(copy);
+  const openSheet = () => {
+    setUrl('');
+    setTitle('');
+    setUrlError('');
+    setSheetOpen(true);
   };
 
-  const remove = (id: string) => {
-    const removed = featured.find((item) => item.id === id);
-    setFeatured((current) => current.filter((item) => item.id !== id));
-    if (removed) setNotice(`Removed ${removed.title}.`);
+  const submit = () => {
+    const full = normaliseUrl(url);
+    if (!full) {
+      setUrlError('Enter a valid URL');
+      return;
+    }
+    if (links.length >= MAX_PROFILE_LINKS) {
+      setUrlError(`You can add ${MAX_PROFILE_LINKS} links.`);
+      return;
+    }
+    addLink(title.trim(), full);
+    setSheetOpen(false);
+    setNotice('Link added to your profile.');
   };
 
-  const add = (banner: Banner) => {
-    setFeatured((current) => [...current, banner]);
-    setNotice(`Added ${banner.title}.`);
+  const hide = (id: string, linkTitle: string) => {
+    toggleLinkVisible(id);
+    setNotice(`Removed ${linkTitle} from your profile.`);
   };
+
+  const show = (id: string, linkTitle: string) => {
+    toggleLinkVisible(id);
+    setNotice(`Added ${linkTitle} to your profile.`);
+  };
+
+  const remove = (id: string, linkTitle: string) => {
+    removeLink(id);
+    setNotice(`Deleted ${linkTitle}.`);
+  };
+
+  const iconButton = (
+    label: string,
+    icon: keyof typeof Ionicons.glyphMap,
+    onPress: () => void,
+    options: { disabled?: boolean; color?: string } = {}
+  ) => (
+    <Pressable
+      onPress={options.disabled ? undefined : onPress}
+      disabled={options.disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: Boolean(options.disabled) }}
+      style={[styles.iconButton, { opacity: options.disabled ? 0.3 : 1 }]}>
+      <Ionicons name={icon} size={20} color={options.color ?? theme.textMuted} />
+    </Pressable>
+  );
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['bottom']}>
@@ -65,7 +115,7 @@ export default function EditFeaturedScreen() {
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.sectionRow}>
           <Text style={[type.overline, { color: theme.textMuted }]}>Featured</Text>
-          <Badge label={String(featured.length)} />
+          <Text style={[type.caption, { color: theme.textMuted }]}>{featured.length}</Text>
         </View>
 
         {featured.length === 0 ? (
@@ -78,84 +128,110 @@ export default function EditFeaturedScreen() {
             </Text>
           </View>
         ) : (
-          featured.map((item, index) => (
-            <View
-              key={item.id}
-              style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              <View style={[styles.iconCircle, { backgroundColor: theme.surfaceAlt }]}>
-                <Ionicons name={item.icon} size={20} color={theme.text} />
-              </View>
-              <View style={styles.body}>
-                <Text style={[type.label, { color: theme.text }]} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>
-                  {item.subtitle}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => move(index, -1)}
-                disabled={index === 0}
-                accessibilityRole="button"
-                accessibilityLabel={`Move ${item.title} up`}
-                accessibilityState={{ disabled: index === 0 }}
-                style={[styles.iconButton, { opacity: index === 0 ? 0.3 : 1 }]}>
-                <Ionicons name="chevron-up" size={20} color={theme.textMuted} />
-              </Pressable>
-              <Pressable
-                onPress={() => move(index, 1)}
-                disabled={index === featured.length - 1}
-                accessibilityRole="button"
-                accessibilityLabel={`Move ${item.title} down`}
-                accessibilityState={{ disabled: index === featured.length - 1 }}
-                style={[
-                  styles.iconButton,
-                  { opacity: index === featured.length - 1 ? 0.3 : 1 },
-                ]}>
-                <Ionicons name="chevron-down" size={20} color={theme.textMuted} />
-              </Pressable>
-              <Pressable
-                onPress={() => remove(item.id)}
-                accessibilityRole="button"
-                accessibilityLabel={`Remove ${item.title}`}
-                style={styles.iconButton}>
-                <Ionicons name="close" size={20} color={theme.danger} />
-              </Pressable>
-            </View>
+          featured.map((link, index) => (
+            <ListRow
+              key={link.id}
+              title={link.title}
+              subtitle={shortUrl(link.url)}
+              icon="link-outline"
+              right={
+                <View style={styles.rowActions}>
+                  {iconButton(`Move ${link.title} up`, 'chevron-up', () => moveLink(link.id, -1), {
+                    disabled: index === 0,
+                  })}
+                  {iconButton(
+                    `Move ${link.title} down`,
+                    'chevron-down',
+                    () => moveLink(link.id, 1),
+                    { disabled: index === featured.length - 1 }
+                  )}
+                  {iconButton(`Remove ${link.title} from your profile`, 'close', () =>
+                    hide(link.id, link.title)
+                  )}
+                </View>
+              }
+            />
           ))
         )}
 
         <Text style={[type.overline, { color: theme.textMuted, marginTop: SPACE.lg }]}>
           Add to profile
         </Text>
-        {AVAILABLE.filter((item) => !has(item.id)).map((item) => (
-          <View
-            key={item.id}
-            style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={[styles.iconCircle, { backgroundColor: theme.surfaceAlt }]}>
-              <Ionicons name={item.icon} size={20} color={theme.text} />
-            </View>
-            <View style={styles.body}>
-              <Text style={[type.label, { color: theme.text }]} numberOfLines={1}>
-                {item.title}
-              </Text>
-              <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>
-                {item.subtitle}
-              </Text>
-            </View>
-            <Button label="Add" size="sm" variant="secondary" onPress={() => add(item)} />
-          </View>
-        ))}
+        {hidden.length === 0 ? (
+          <Text style={[type.caption, { color: theme.textMuted }]}>
+            Every link is on your profile. Remove one above to hide it here.
+          </Text>
+        ) : (
+          hidden.map((link) => (
+            <ListRow
+              key={link.id}
+              title={link.title}
+              subtitle={shortUrl(link.url)}
+              icon="link-outline"
+              right={
+                <View style={styles.rowActions}>
+                  <Button label="Add" size="sm" variant="secondary" onPress={() => show(link.id, link.title)} />
+                  {iconButton(`Delete ${link.title}`, 'trash-outline', () =>
+                    remove(link.id, link.title),
+                    { color: theme.danger }
+                  )}
+                </View>
+              }
+            />
+          ))
+        )}
+
+        <Button
+          label="Add link"
+          icon="add"
+          variant="secondary"
+          fullWidth
+          disabled={links.length >= MAX_PROFILE_LINKS}
+          onPress={openSheet}
+        />
+        {links.length >= MAX_PROFILE_LINKS ? (
+          <Text style={[type.caption, { color: theme.textMuted, textAlign: 'center' }]}>
+            You can add {MAX_PROFILE_LINKS} links.
+          </Text>
+        ) : null}
 
         {notice ? (
-          <Text style={[type.caption, { color: theme.textMuted, textAlign: 'center' }]}>
+          <Text style={[type.caption, { color: theme.success, textAlign: 'center' }]}>
             {notice}
           </Text>
         ) : null}
-        <Text style={[type.caption, { color: theme.textMuted, textAlign: 'center' }]}>
-          Stub: adding a banner does not link an account in this build.
-        </Text>
       </ScrollView>
+
+      <Sheet
+        visible={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title="Add link"
+        description="The link appears on your profile and in your featured list."
+        footer={<Button label="Add link" fullWidth onPress={submit} />}>
+        <View style={styles.sheetBody}>
+          <TextField
+            label="URL"
+            placeholder="https://"
+            value={url}
+            onChangeText={(value) => {
+              setUrl(value);
+              if (urlError) setUrlError('');
+            }}
+            error={urlError}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            helper="Example: chefmarcella.com"
+          />
+          <TextField
+            label="Link title"
+            placeholder="My website"
+            value={title}
+            onChangeText={setTitle}
+            helper="Optional. The URL is used when this is empty."
+          />
+        </View>
+      </Sheet>
     </SafeAreaView>
   );
 }
@@ -164,23 +240,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { padding: SPACE.lg, gap: SPACE.sm, paddingBottom: SPACE.xxl },
   sectionRow: { flexDirection: 'row', alignItems: 'center', gap: SPACE.sm },
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACE.md,
-    padding: SPACE.md,
-    borderRadius: RADIUS.md,
-    borderWidth: BORDER.hairline,
-    minHeight: 64,
-  },
-  iconCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  body: { flex: 1, gap: SPACE.xxs },
+  rowActions: { flexDirection: 'row', alignItems: 'center', gap: SPACE.xxs },
   iconButton: {
     width: 40,
     height: 40,
@@ -195,4 +255,5 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.lg,
     borderWidth: BORDER.hairline,
   },
+  sheetBody: { gap: SPACE.md, paddingBottom: SPACE.sm },
 });

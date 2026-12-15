@@ -110,6 +110,8 @@ export type ProfileState = {
   /** DELETE /users/me/links/:id, the name the edit screen uses. */
   removeLink: (id: string) => void;
   toggleLinkVisible: (id: string) => void;
+  /** Moves a link one place up or down on the profile. */
+  moveLink: (id: string, direction: -1 | 1) => void;
   trackLinkClick: (id: string) => void;
   addHighlight: (title: string, image: string, images?: string[]) => string;
   renameHighlight: (id: string, title: string) => void;
@@ -546,6 +548,29 @@ export const useProfileStore = create<ProfileState>()(
       trackLinkClick: (id) =>
         set((state) => ({ linkClicks: { ...state.linkClicks, [id]: (state.linkClicks[id] ?? 0) + 1 } })),
 
+      /**
+       * Moves one link past its nearest neighbour with the same visibility.
+       * Featured links reorder among themselves, hidden links among themselves.
+       */
+      moveLink: (id, direction) =>
+        set((state) => {
+          const links = [...state.users[state.me].links];
+          const index = links.findIndex((link) => link.id === id);
+          if (index < 0) return {};
+          let next = index + direction;
+          while (next >= 0 && next < links.length && links[next].visible !== links[index].visible) {
+            next += direction;
+          }
+          if (next < 0 || next >= links.length) return {};
+          [links[index], links[next]] = [links[next], links[index]];
+          return {
+            users: {
+              ...state.users,
+              [state.me]: { ...state.users[state.me], links },
+            },
+          };
+        }),
+
       addHighlight: (title, image, images = []) => {
         const id = `highlight-${Date.now()}`;
         const sources = images.length ? images : [image];
@@ -731,7 +756,7 @@ function persistedFields(state: ProfileState): Record<string, unknown> {
   const {
     updateUser, updateAvatar, replaceMe, setAuthenticatedProfile, renameMe, toggleFollow, removeFollower, toggleSave,
     toggleLikePost, toggleLikeReel, toggleLikeStory, addComment, addPost, addReel,
-    addLink, updateLink, deleteLink, removeLink, toggleLinkVisible, trackLinkClick, addHighlight,
+    addLink, updateLink, deleteLink, removeLink, toggleLinkVisible, moveLink, trackLinkClick, addHighlight,
     renameHighlight, deleteHighlight, restoreArchivePost, deleteArchivePost, blockUser, unblock, removeTagFromPost, addCollection, addToCollection, removeFromCollection, renameCollection, deleteCollection,
     setNotification, setPrivate, reset, purgeDeletedUser, ...data
   } = state;

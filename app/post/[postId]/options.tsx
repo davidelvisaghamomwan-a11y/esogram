@@ -1,55 +1,180 @@
 /**
- * Post options — /post/:postId/options?own=1&author=
+ * Post options — /post/:postId/options
  *
- * screens.md, "Post Options Bottom Sheet (Three-Dot Menu)": the actions behind
- * the three dots on a post. Actions that change another user (unfollow, mute)
- * stop at a notice; the destructive ones ask first.
+ * screens.md, "Post Options Bottom Sheet (Three-Dot Menu)". The rows use the
+ * same post and the same actions as the three-dot menu on a feed post: real
+ * follow, mute, block, favorite, link, share, edit, archive and delete.
  */
-import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { ListRow } from '@/components/ui/ListRow';
+import { BlockConfirmSheet } from '@/components/BlockConfirmSheet';
 import { SPACE } from '@/lib/design';
+import { loadHomeFeed } from '@/lib/feed';
+import { openPostEditor } from '@/lib/postEdit';
+import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
+import { useBlockMuteStore } from '@/store/blockMuteStore';
+import { useFeedStore, usePost } from '@/store/feedStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { useFeedViewStore } from '@/store/feedViewStore';
+import { useFollowStore } from '@/store/followStore';
+import { useProfileStore } from '@/store/profileStore';
+import { useStaffStore } from '@/store/staffStore';
+import { showDeleteError } from '@/utils/deleteError';
+import { generatePostLink } from '@/utils/deepLink';
 import { go, goBack } from '@/utils/navigation';
 
 export default function PostOptionsScreen() {
   const theme = useTheme();
-  const params = useLocalSearchParams<{ postId?: string; own?: string; author?: string }>();
-  const postId = typeof params.postId === 'string' && params.postId ? params.postId : 'demo';
-  const author = typeof params.author === 'string' && params.author ? params.author : 'adventure.lens';
-  const own = params.own === '1';
-  const [notice, setNotice] = useState('');
+  const params = useLocalSearchParams<{ postId?: string }>();
+  const postId = typeof params.postId === 'string' ? params.postId : '';
+  const post = usePost(postId);
+  const rememberPost = useFeedVideoStore((state) => state.rememberPost);
+  const [loading, setLoading] = useState(!post);
+  const [blockOpen, setBlockOpen] = useState(false);
 
-  const done = (message: string) => {
-    setNotice(message);
-  };
+  const me = useProfileStore((state) => state.me);
+  const followingMap = useProfileStore((state) => state.following);
+  const unfollowUser = useFollowStore((state) => state.unfollowUser);
+  const hidePost = useFeedStore((state) => state.hidePost);
+  const showToast = useFeedStore((state) => state.showToast);
+  const muteUser = useBlockMuteStore((state) => state.muteUser);
+  const unmuteUser = useBlockMuteStore((state) => state.unmuteUser);
+  const mutedFor = useBlockMuteStore((state) => state.mutedFor);
+  const favorites = useFeedViewStore((state) => state.favorites);
+  const toggleFavoriteAuthor = useFeedViewStore((state) => state.toggleFavorite);
+  const staffAccess = useStaffStore((state) => state.hasAccess);
+  const checkStaff = useStaffStore((state) => state.check);
+
+  // A cold start on a shared link: page 1 of the feed fills the cache.
+  useEffect(() => {
+    if (post || !postId) {
+      setLoading(false);
+      return;
+    }
+    let alive = true;
+    setLoading(true);
+    void loadHomeFeed(null, 20)
+      .then((page) => {
+        if (alive) page.posts.forEach(rememberPost);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [post, postId, rememberPost]);
+
+  const author = post?.author.username ?? '';
+  const isOwn = Boolean(post) && author === me;
+
+  useEffect(() => {
+    if (post && !isOwn) void checkStaff();
+  }, [checkStaff, isOwn, post]);
+
+  if (loading) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['bottom']}>
+        <AppHeader title="Options" />
+        <View style={styles.center}>
+          <ActivityIndicator color={theme.accent} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (!post) {
+    return (
+      <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['bottom']}>
+        <AppHeader title="Options" />
+        <View style={styles.center}>
+          <Text style={[type.body, { color: theme.textMuted }]}>
+            This post is not available right now.
+          </Text>
+        </View>
+        <ListRow title="Go back" onPress={() => goBack('/home')} divider={false} />
+      </SafeAreaView>
+    );
+  }
+
+  const following = (followingMap[me] ?? []).includes(author);
+  const muted = Boolean(mutedFor(author));
+  const isFavorite = favorites.includes(author);
+  const canModerate = staffAccess === true && !isOwn;
 
   const copyLink = async () => {
-    try {
-      await Clipboard.setStringAsync(`https://esogram.app/p/${postId}`);
-      done('Link copied');
-    } catch {
-      done('Could not copy the link.');
-    }
+    await Clipboard.setStringAsync(generatePostLink(post.id));
+    showToast('Link copied');
   };
 
-  const confirmDelete = () => {
-    Alert.alert('Delete this item?', 'This post will be removed from your profile.', [
-      { text: 'CANCEL', style: 'cancel' },
-      { text: 'DELETE', style: 'destructive', onPress: () => goBack('/profile') },
+  const notInterested = () => {
+    hidePost(post.id);
+    goBack('/home');
+  };
+
+  const unfollow = () => {
+    Alert.alert(`Unfollow @${author}?`, 'Their posts will no longer show in your feed.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Unfollow',
+        style: 'destructive',
+        onPress: () => {
+          unfollowUser(author);
+          showToast(`Unfollowed ${author}`);
+        },
+      },
     ]);
   };
 
-  const confirmUnfollow = () => {
-    Alert.alert(`Unfollow @${author}?`, 'Their posts will no longer show in your feed.', [
+  const toggleFavorite = () => {
+    const next = !isFavorite;
+    toggleFavoriteAuthor(author);
+    showToast(
+      next ? `Added @${author} to favorites` : `Removed @${author} from favorites`
+    );
+  };
+
+  const toggleMute = () => {
+    if (muted) {
+      unmuteUser(author);
+      showToast(`Unmuted @${author}`);
+    } else {
+      muteUser(author);
+      showToast(`Muted @${author}`);
+    }
+  };
+
+  const archive = () => {
+    archivePostEverywhere(post);
+    showToast('Post moved to your archive');
+    goBack('/profile');
+  };
+
+  const confirmDelete = () => {
+    Alert.alert('Delete post?', 'Move it to your archive, or delete it for good.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Unfollow', style: 'destructive', onPress: () => done(`Unfollowed @${author}.`) },
+      { text: 'Archive', onPress: archive },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const deleted = await deletePostOptimistically(post.id);
+          if (deleted) {
+            showToast('Post deleted');
+            goBack('/profile');
+          } else {
+            showDeleteError('post');
+          }
+        },
+      },
     ]);
   };
 
@@ -57,22 +182,20 @@ export default function PostOptionsScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['bottom']}>
       <AppHeader title="Options" />
       <ScrollView contentContainerStyle={styles.content}>
-        {own ? (
+        {isOwn ? (
           <>
-            <ListRow title="Edit" icon="create-outline" onPress={() => go(`/create/caption?postId=${postId}`)} />
-            <ListRow title="Archive" icon="archive-outline" onPress={() => done('Post archived.')} />
+            <ListRow
+              title="Edit"
+              icon="create-outline"
+              onPress={() => openPostEditor(post)}
+            />
+            <ListRow title="Archive" icon="archive-outline" onPress={archive} />
             <ListRow title="Delete" icon="trash-outline" destructive onPress={confirmDelete} />
             <ListRow title="Copy link" icon="link-outline" onPress={() => void copyLink()} />
-            <ListRow title="Share to…" icon="share-outline" onPress={() => go(`/post/${postId}/share`)} />
             <ListRow
-              title="Turn Off Commenting"
-              icon="chatbubble-outline"
-              onPress={() => done('Commenting is now off for this post.')}
-            />
-            <ListRow
-              title="Pin to Profile"
-              icon="pin-outline"
-              onPress={() => done('Post pinned to your profile.')}
+              title="Share to…"
+              icon="share-outline"
+              onPress={() => go(`/post/${post.id}/share`)}
             />
           </>
         ) : (
@@ -80,26 +203,47 @@ export default function PostOptionsScreen() {
             <ListRow
               title="Report"
               icon="flag-outline"
-              onPress={() => go(`/report/post/${postId}`)}
+              onPress={() => go(`/report/post/${post.id}`)}
+            />
+            {canModerate ? (
+              <ListRow
+                title="Delete post as moderator"
+                icon="trash-outline"
+                destructive
+                onPress={confirmDelete}
+              />
+            ) : null}
+            {following ? (
+              <ListRow
+                title={`Unfollow @${author}`}
+                icon="person-remove-outline"
+                destructive
+                onPress={unfollow}
+              />
+            ) : null}
+            <ListRow
+              title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+              icon="star-outline"
+              onPress={toggleFavorite}
             />
             <ListRow
-              title="Not Interested"
-              icon="eye-off-outline"
-              onPress={() => done('You will see fewer posts like this.')}
-            />
-            <ListRow
-              title={`Unfollow @${author}`}
-              icon="person-remove-outline"
-              onPress={confirmUnfollow}
-            />
-            <ListRow
-              title="Mute"
-              subtitle="Mute Posts, or Mute Posts and Stories"
+              title={muted ? `Unmute @${author}` : `Mute @${author}`}
               icon="notifications-off-outline"
-              onPress={() => done(`Muted @${author}.`)}
+              onPress={toggleMute}
+            />
+            <ListRow
+              title="Block author"
+              icon="ban-outline"
+              destructive
+              onPress={() => setBlockOpen(true)}
             />
             <ListRow title="Copy link" icon="link-outline" onPress={() => void copyLink()} />
-            <ListRow title="Share to…" icon="share-outline" onPress={() => go(`/post/${postId}/share`)} />
+            <ListRow
+              title="Share to…"
+              icon="share-outline"
+              onPress={() => go(`/post/${post.id}/share`)}
+            />
+            <ListRow title="Not interested" icon="eye-off-outline" onPress={notInterested} />
             <ListRow
               title="About this account"
               icon="information-circle-outline"
@@ -109,27 +253,20 @@ export default function PostOptionsScreen() {
         )}
 
         <ListRow title="Cancel" onPress={() => goBack('/home')} divider={false} />
-
-        {notice ? (
-          <View style={[styles.notice, { backgroundColor: theme.surfaceAlt }]}>
-            <Ionicons name="checkmark-circle-outline" size={18} color={theme.success} />
-            <Text style={[type.caption, { color: theme.text, flex: 1 }]}>{notice}</Text>
-          </View>
-        ) : null}
       </ScrollView>
+
+      <BlockConfirmSheet
+        visible={blockOpen}
+        username={author}
+        onClose={() => setBlockOpen(false)}
+        onBlocked={() => showToast(`Blocked @${author}`)}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: SPACE.xl },
   content: { paddingVertical: SPACE.sm },
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACE.sm,
-    margin: SPACE.lg,
-    padding: SPACE.md,
-    borderRadius: SPACE.sm,
-  },
 });

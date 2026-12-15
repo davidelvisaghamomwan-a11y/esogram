@@ -86,13 +86,14 @@ returns the spec's error state instead of fixtures; wire the real call in
 | Friend map | No map SDK is used. Pins sit on a drawn panel at fixed positions. |
 | Horizon / VR | No VR runtime and no Horizon app. The screen says the launch is a stub. |
 | Lock screen camera | The widget cannot be read from the app. The list is a fixture. |
-| Imagine canvas | No image model is connected. The canvas shows a preview of the prompt and says so. |
-| Follow & Invite Friends | Contacts are fixtures. No address book is read. |
+| Imagine canvas | Uses `lib/aiImage.ts`, the same generator as the AI chat. Without `EXPO_PUBLIC_PIXAZO_API_KEY` the screen shows the generator's own "not connected" message. |
+| Follow & Invite Friends | Suggested people come from GET /api/suggested and follow through the shared follow store. Contacts come from the app contact list in `data/mockSuggested.ts`; no device address book is read. |
 | Spotify connection | No WebView and no Spotify app. The page is drawn from fixtures and says so. |
 | Amazon linking | No Amazon account is linked. The screen moves between the consent, linked and declined states only. |
 | WhatsApp redirect | Opens a `chat.whatsapp.com` link when one is given; otherwise closes with no message. |
 | Horizon launchers | No VR runtime. `/vr/launch` opens the stub world page; `/vr/loading` says it is a stub. |
-| Featured banners | Banners are stored on the screen only. No account is linked. |
+| Edit featured | Reads and writes the profile links in `profileStore`. Visible links are the featured list; hidden links sit under Add to profile. Reordering uses a new `moveLink` action in `profileStore`.
+| Post options | Reads the real post through `usePost` and uses the same follow, mute, block, favorite, link, share, edit, archive and delete actions as the feed post card. |
 
 ## Assumptions worth a look
 

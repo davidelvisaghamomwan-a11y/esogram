@@ -1,38 +1,104 @@
 /**
  * Follow and Invite Friends — /follow/invite
  *
- * screens.md, "Follow & Invite Friends": ask for contacts, list the contacts
- * that are on Esogram and the ones to invite. The contacts are fixtures while
- * `SPEC_STUBS.family` is on; no address book is read.
+ * screens.md, "Follow & Invite Friends".
+ *
+ * Suggested people come from `useSuggestedStore` (GET /api/suggested) and
+ * follow through the shared follow store. Contacts come from the app's own
+ * contact list in `data/mockSuggested.ts`, the same list Manage Contacts uses.
+ * No device address book is read.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { ListRow } from '@/components/ui/ListRow';
+import { SuggestedRow } from '@/components/suggested/SuggestedRow';
+import { SUGGESTED_CONTACTS, type SuggestedContact } from '@/data/mockSuggested';
 import { BORDER, RADIUS, SPACE } from '@/lib/design';
 import { useTheme } from '@/lib/theme';
 import { type } from '@/lib/typography';
-import { go } from '@/utils/navigation';
+import { useFollowStore } from '@/store/followStore';
+import { usePrivateStore } from '@/store/privateStore';
+import { useProfileStore } from '@/store/profileStore';
+import { useSuggestedStore } from '@/store/suggestedStore';
+import { go, goBack } from '@/utils/navigation';
 
-const ON_ESOGRAM = [
-  { username: 'sarah_smith', name: 'Sarah Smith', note: 'Follows you' },
-  { username: 'travelwithlena', name: 'Lena Park', note: '3 mutual followers' },
-  { username: 'mike_photo', name: 'Mike Johnson', note: 'Follows you' },
-];
-
-const TO_INVITE = [
-  { name: 'James Rivera', contact: '+1 (555) 234-7891' },
-  { name: 'Maria Lopez', contact: 'maria.lopez@email.com' },
-  { name: 'Noah Patel', contact: '+1 (555) 908-1140' },
-];
+/** Adds a contact that has a handle to the profile store, so a tap opens it. */
+function ensureContactProfiles() {
+  const state = useProfileStore.getState();
+  const users = { ...state.users };
+  let changed = false;
+  for (const contact of SUGGESTED_CONTACTS) {
+    if (!contact.username || users[contact.username]) continue;
+    users[contact.username] = {
+      id: `u-${contact.id}`,
+      username: contact.username,
+      displayName: contact.name,
+      avatar: '',
+      bio: '',
+      website: null,
+      pronouns: '',
+      gender: '',
+      isPrivate: false,
+      isVerified: false,
+      links: [],
+    };
+    changed = true;
+  }
+  if (changed) useProfileStore.setState({ users });
+}
 
 export default function FollowInviteFriendsScreen() {
   const theme = useTheme();
+  const me = useProfileStore((state) => state.me);
+  const followingMap = useProfileStore((state) => state.following);
+  const requested = usePrivateStore((state) => state.requested);
+  const suggested = useSuggestedStore((state) => state.suggested);
+  const refreshing = useSuggestedStore((state) => state.refreshing);
+  const dismissUser = useSuggestedStore((state) => state.dismissUser);
+
   const [connected, setConnected] = useState(false);
-  const [following, setFollowing] = useState<Record<string, boolean>>({});
+  const [invited, setInvited] = useState<string[]>([]);
+
+  useEffect(() => {
+    ensureContactProfiles();
+    let alive = true;
+    void (async () => {
+      const store = useSuggestedStore.getState();
+      await store.hydrate();
+      if (alive) await useSuggestedStore.getState().refreshSuggested(true);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const followingMe = followingMap[me] ?? [];
+  const contactsOnEsogram = SUGGESTED_CONTACTS.filter((contact) => Boolean(contact.username));
+  const toInvite = SUGGESTED_CONTACTS.filter((contact) => !contact.username);
+
+  const followContact = (username: string) => {
+    if (followingMe.includes(username)) {
+      useFollowStore.getState().unfollowUser(username);
+      return;
+    }
+    if (requested.includes(username)) {
+      void usePrivateStore.getState().cancelRequest(username);
+      return;
+    }
+    useFollowStore.getState().followUser(username);
+  };
+
+  const contactLabel = (username: string) =>
+    followingMe.includes(username) ? 'Following' : requested.includes(username) ? 'Requested' : 'Follow';
+
+  const invite = (contact: SuggestedContact) => {
+    setInvited((current) => (current.includes(contact.id) ? current : [...current, contact.id]));
+    go(`/invite?name=${encodeURIComponent(contact.name)}`);
+  };
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['bottom']}>
@@ -51,59 +117,104 @@ export default function FollowInviteFriendsScreen() {
               contacts are not stored.
             </Text>
             <Button label="Connect Contacts" fullWidth onPress={() => setConnected(true)} />
-            <Button label="Not now" variant="ghost" fullWidth onPress={() => setConnected(true)} />
+            <Button label="Not now" variant="ghost" fullWidth onPress={() => goBack('/home')} />
           </View>
         ) : (
           <>
+            <Text style={[type.overline, { color: theme.textMuted }]}>Suggested for you</Text>
+            <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+              {refreshing && suggested.length === 0 ? (
+                <View style={styles.loading}>
+                  <ActivityIndicator color={theme.accent} />
+                </View>
+              ) : suggested.length === 0 ? (
+                <View style={styles.emptyGroup}>
+                  <Text style={[type.caption, { color: theme.textMuted }]}>
+                    No suggestions right now.
+                  </Text>
+                  <Button
+                    label="Refresh"
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => void useSuggestedStore.getState().refreshSuggested()}
+                  />
+                </View>
+              ) : (
+                suggested.map((user) => (
+                  <SuggestedRow
+                    key={user.username}
+                    user={user}
+                    onOpen={() => go(`/profile/${encodeURIComponent(user.username)}`)}
+                    onLongPress={() => go(`/profile/${encodeURIComponent(user.username)}`)}
+                    onDismiss={() => dismissUser(user.username)}
+                  />
+                ))
+              )}
+            </View>
+
             <Text style={[type.overline, { color: theme.textMuted }]}>Contacts on Esogram</Text>
             <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              {ON_ESOGRAM.map((person) => (
-                <ListRow
-                  key={person.username}
-                  title={person.username}
-                  subtitle={person.name}
-                  detail={person.note}
-                  icon="person-circle-outline"
-                  right={
-                    <Button
-                      label={following[person.username] ? 'Following' : 'Follow'}
-                      size="sm"
-                      variant={following[person.username] ? 'secondary' : 'primary'}
-                      onPress={() =>
-                        setFollowing((current) => ({
-                          ...current,
-                          [person.username]: !current[person.username],
-                        }))
-                      }
-                    />
-                  }
-                  onPress={() => go(`/profile/${person.username}`)}
-                />
-              ))}
+              {contactsOnEsogram.map((contact) => {
+                const username = contact.username ?? '';
+                // The contact list marks some people as already invited.
+                const already = Boolean(contact.invited) || invited.includes(contact.id);
+                return (
+                  <ListRow
+                    key={contact.id}
+                    title={username}
+                    subtitle={contact.name}
+                    detail={contact.phone}
+                    icon="person-circle-outline"
+                    right={
+                      already ? (
+                        <Button
+                          label="Invited"
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => invite(contact)}
+                        />
+                      ) : (
+                        <Button
+                          label={contactLabel(username)}
+                          size="sm"
+                          variant={contactLabel(username) === 'Follow' ? 'primary' : 'secondary'}
+                          onPress={() => followContact(username)}
+                        />
+                      )
+                    }
+                    onPress={() => go(`/profile/${encodeURIComponent(username)}`)}
+                  />
+                );
+              })}
             </View>
 
             <Text style={[type.overline, { color: theme.textMuted }]}>Invite to Esogram</Text>
             <View style={[styles.group, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-              {TO_INVITE.map((person) => (
-                <ListRow
-                  key={person.name}
-                  title={person.name}
-                  subtitle={person.contact}
-                  icon="person-add-outline"
-                  right={
-                    <Button
-                      label="Invite"
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => go(`/invite?name=${encodeURIComponent(person.name)}`)}
-                    />
-                  }
-                />
-              ))}
+              {toInvite.map((contact) => {
+                const already = Boolean(contact.invited) || invited.includes(contact.id);
+                return (
+                  <ListRow
+                    key={contact.id}
+                    title={contact.name}
+                    subtitle={contact.phone}
+                    icon="person-add-outline"
+                    right={
+                      <Button
+                        label={already ? 'Invited' : 'Invite'}
+                        size="sm"
+                        variant={already ? 'secondary' : 'primary'}
+                        disabled={already}
+                        onPress={() => invite(contact)}
+                      />
+                    }
+                    onPress={() => invite(contact)}
+                  />
+                );
+              })}
             </View>
 
             <Text style={[type.caption, { color: theme.textMuted, textAlign: 'center' }]}>
-              Contacts come from fixtures in this build. No address book is read.
+              {"Contacts come from the app's contact list. No address book is read."}
             </Text>
           </>
         )}
@@ -124,4 +235,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   group: { borderRadius: RADIUS.lg, borderWidth: BORDER.hairline, overflow: 'hidden' },
+  loading: { padding: SPACE.xl, alignItems: 'center' },
+  emptyGroup: { padding: SPACE.lg, alignItems: 'center', gap: SPACE.sm },
 });
