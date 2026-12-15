@@ -5,8 +5,8 @@
  * the Settings screens show. A change is written three places:
  *   1. Zustand, so every screen reacts at once;
  *   2. AsyncStorage, so a restart keeps it;
- *   3. PATCH /api/settings/:key, so the Worker can store it (404 today: the
- *      device state stands).
+ *   3. PATCH /api/settings/:key, so the Worker stores it in D1 against the
+ *      authenticated account; hydration merges the remote values on sign-in.
  *
  * The global theme mode is still owned by `lib/theme.tsx`: the Theme screen
  * writes both, and this store keeps a copy for the menu subtitle.
