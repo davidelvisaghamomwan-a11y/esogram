@@ -26,6 +26,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { type as typeStyles } from '@/lib/typography';
 import { summarizeThread, useDmStore } from '@/store/dmStore';
 import { useOrganizeActions, useOrganizedThreads, usePinnedCount } from '@/store/chatOrganizeStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -523,10 +524,10 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', minHeight: 52 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   account: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 },
-  accountName: { fontSize: 19, fontWeight: '700', flexShrink: 1 },
+  accountName: { ...typeStyles.h3, fontSize: 19, flexShrink: 1 },
   tabs: { flexDirection: 'row', alignItems: 'stretch', borderBottomWidth: StyleSheet.hairlineWidth, marginTop: 4 },
   tab: { flex: 1, alignItems: 'center', paddingTop: 12, gap: 8 },
-  tabLabel: { fontSize: 14 },
+  tabLabel: { ...typeStyles.label },
   tabLine: { height: 2, width: '100%', borderRadius: 1 },
   pinnedBlock: { paddingTop: 6, paddingBottom: 2 },
   sectionHead: {
@@ -537,8 +538,8 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 4,
   },
-  sectionTitle: { fontSize: 14, fontWeight: '700' },
-  sectionLink: { fontSize: 13, fontWeight: '600' },
+  sectionTitle: { ...typeStyles.label, fontWeight: '700' },
+  sectionLink: { ...typeStyles.caption, fontWeight: '600' },
   archivedRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -548,7 +549,7 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: 8,
   },
-  archivedText: { fontSize: 13, fontWeight: '600', flex: 1 },
+  archivedText: { ...typeStyles.bodyStrong, fontSize: 13, flex: 1 },
   undoBar: {
     position: 'absolute',
     left: 16,
@@ -561,8 +562,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  undoText: { flex: 1, fontSize: 13, fontWeight: '600' },
-  undoAction: { fontSize: 13, fontWeight: '700' },
+  undoText: { ...typeStyles.bodyStrong, flex: 1, fontSize: 13 },
+  undoAction: { ...typeStyles.button, fontSize: 13 },
   aiRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -573,6 +574,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
   aiAvatar: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  aiName: { fontSize: 15, fontWeight: '600' },
-  aiPreview: { fontSize: 13, marginTop: 2 },
+  aiName: { ...typeStyles.bodyStrong },
+  aiPreview: { ...typeStyles.caption, fontSize: 13, marginTop: 2 },
 });
