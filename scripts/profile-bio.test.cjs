@@ -23,6 +23,8 @@ const profile = load('store/profileStore.ts', {
     getItem: () => cached, setItem: async () => {}, removeItem: async () => {},
   } },
   zustand: { create: () => (init) => createStore(init) },
+  'firebase/auth': { onAuthStateChanged: () => () => {} },
+  '@/lib/firebase': { auth: { currentUser: { uid: 'alice-uid' }, authStateReady: async () => {} } },
   '@/lib/restrictedActions': { guardRestrictedAction: () => true },
 });
 let response;
