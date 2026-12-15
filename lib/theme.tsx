@@ -3,13 +3,11 @@
  *
  * One provider reads the phone's appearance (`useColorScheme`, which needs
  * `userInterfaceStyle: "automatic"` in app.json) and follows it in real time.
- * A manual Light / Dark / System choice is stored on the device, so the app
- * reopens with the same look.
+ * A manual Light / Dark / System choice is saved to the signed-in account in D1.
  *
  * Every screen and component takes colours from `useTheme()`. Do not put a hex
  * value in a screen: the two palettes below are the only colour source.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createContext,
   useCallback,
@@ -327,8 +325,6 @@ const DARK: ThemeColors = {
   gradientPurple: '#B65BDD',
 };
 
-const STORAGE_KEY = 'esogram.themeMode';
-
 type ThemeContextValue = ThemeColors & {
   mode: ThemeMode;
   setMode: (mode: ThemeMode) => void;
@@ -361,7 +357,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);
-    AsyncStorage.setItem(STORAGE_KEY, next).catch(() => {});
+    useSettingsStore.getState().updateSetting('theme', next);
   }, []);
 
   const resolved = mode === 'system' ? (system === 'dark' ? 'dark' : 'light') : mode;
