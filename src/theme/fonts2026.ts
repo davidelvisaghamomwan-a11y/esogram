@@ -55,6 +55,8 @@ const legacyFontAliases = {
   'Inter-Medium': DMSans_500Medium,
   'Inter-SemiBold': DMSans_700Bold,
   'Inter-Bold': DMSans_700Bold,
+  Poppins_700Bold: DMSans_700Bold,
+  Inter_400Regular: DMSans_400Regular,
 } as const;
 
 /**
