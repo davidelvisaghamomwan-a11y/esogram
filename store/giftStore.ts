@@ -10,7 +10,9 @@
  * A gift that nobody accepts in seven days expires and the coins go back to
  * the sender.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { create } from 'zustand';
 import { isApiConfigured } from '@/lib/config';
 import {
@@ -254,7 +256,7 @@ export const useGiftStore = create<GiftState>((set, get) => ({
   settlePending: (coins) =>
     set((state) => ({ pendingCoins: Math.max(0, state.pendingCoins - Math.max(0, coins)) })),
 
-  setSetting: (key, value) => set((state) => ({ settings: { ...state.settings, [key]: value } })),
+  setSetting: (key, value) => { const settings = { ...get().settings, [key]: value }; set({ settings }); void saveAccountState('giftSettings', settings); },
 
   reset: () =>
     set({
@@ -268,50 +270,22 @@ export const useGiftStore = create<GiftState>((set, get) => ({
     }),
 }));
 
-/* AsyncStorage persistence                                                   */
-
-type Persisted = Pick<
-  GiftState,
-  'gifts' | 'balance' | 'pendingCoins' | 'earned' | 'spent' | 'settings'
->;
-
-function persistedFields(state: GiftState): Persisted {
-  return {
-    gifts: state.gifts,
-    balance: state.balance,
-    pendingCoins: state.pendingCoins,
-    earned: state.earned,
-    spent: state.spent,
-    settings: state.settings,
-  };
-}
-
+/* Account-scoped hydration. Wallet balances and gift history are server-owned. */
 export async function hydrateGiftStore(): Promise<void> {
-  try {
-    const raw = await AsyncStorage.getItem('esogram.gifts.v1');
-    if (raw) {
-      const saved = JSON.parse(raw) as Partial<Persisted>;
-      useGiftStore.setState({
-        gifts: saved.gifts ?? [],
-        balance: saved.balance ?? 0,
-        pendingCoins: saved.pendingCoins ?? 0,
-        earned: saved.earned ?? 0,
-        spent: saved.spent ?? 0,
-        settings: { ...DEFAULT_SETTINGS, ...(saved.settings ?? {}) },
-      });
-    }
-  } catch {
-    // A bad record starts fresh.
-  }
-  // Then the Worker numbers replace the saved ones.
+  if (!auth) { useGiftStore.getState().reset(); return; }
+  await auth.authStateReady().catch(() => {});
+  const uid = auth.currentUser?.uid ?? null;
+  if (!uid) { useGiftStore.getState().reset(); return; }
+  const settings = await loadAccountState<GiftSettings>('giftSettings', DEFAULT_SETTINGS);
+  if (auth.currentUser?.uid !== uid) return;
+  useGiftStore.setState({ gifts: [], balance: 0, pendingCoins: 0, earned: 0, spent: 0, settings: { ...DEFAULT_SETTINGS, ...(settings.value ?? {}) } });
   await useGiftStore.getState().syncFromServer();
+  if (auth.currentUser?.uid !== uid) useGiftStore.getState().reset();
 }
-
-useGiftStore.subscribe((state) => {
-  AsyncStorage.setItem('esogram.gifts.v1', JSON.stringify(persistedFields(state))).catch(() => {});
-});
-
-void hydrateGiftStore();
+if (auth) {
+  void hydrateGiftStore();
+  onAuthStateChanged(auth, () => { useGiftStore.getState().reset(); void hydrateGiftStore(); });
+}
 
 /** The gift shop item a stored gift came from. */
 export function giftItemOf(gift: Gift): GiftItem {
