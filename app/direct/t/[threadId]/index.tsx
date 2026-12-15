@@ -30,6 +30,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { type as typeStyles } from '@/lib/typography';
 import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
 import type { DmMessage } from '@/lib/dmData';
 import { clockTime, dayLabel, previewOf, sameDay } from '@/lib/dm/format';
@@ -1159,9 +1160,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  pinnedText: { flex: 1, fontSize: 12, fontWeight: '600' },
-  systemLine: { fontSize: 12, textAlign: 'center', paddingHorizontal: 40, paddingVertical: 6 },
-  pinnedLabel: { fontSize: 11 },
+  pinnedText: { ...typeStyles.caption, flex: 1, fontWeight: '600' },
+  systemLine: { ...typeStyles.caption, textAlign: 'center', paddingHorizontal: 40, paddingVertical: 6 },
+  pinnedLabel: { ...typeStyles.caption, fontSize: 11 },
   dateRow: { alignItems: 'center', paddingHorizontal: 24, paddingVertical: 10 },
   giftHead: { paddingBottom: 10, paddingLeft: 12 },
   datePill: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12 },
@@ -1173,14 +1174,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 13,
   },
-  goneText: { flex: 1, fontSize: 13, lineHeight: 18 },
-  dateLabel: { fontSize: 12, fontWeight: '600' },
+  goneText: { ...typeStyles.body, flex: 1, fontSize: 13, lineHeight: 18 },
+  dateLabel: { ...typeStyles.caption, fontWeight: '600' },
   emptyChat: { alignItems: 'center', paddingTop: 70, gap: 8 },
-  emptyName: { fontSize: 20, fontWeight: '700', marginTop: 8 },
-  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
+  emptyName: { ...typeStyles.h3, fontSize: 20, marginTop: 8 },
+  emptyText: { ...typeStyles.body, textAlign: 'center', lineHeight: 20 },
   typingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 8 },
   typingBubble: { borderRadius: 18, paddingHorizontal: 14, paddingVertical: 12 },
-  typingText: { fontSize: 11 },
+  typingText: { ...typeStyles.caption, fontSize: 11 },
   archivedBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1189,9 +1190,9 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  archivedText: { flex: 1, fontSize: 12 },
+  archivedText: { ...typeStyles.caption, flex: 1 },
   archivedButton: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 },
-  archivedButtonText: { fontSize: 12, fontWeight: '700' },
+  archivedButtonText: { ...typeStyles.button, fontSize: 12, lineHeight: 16 },
   viewer: { flex: 1, backgroundColor: '#000000' },
   viewerBar: {
     flexDirection: 'row',
@@ -1201,7 +1202,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   viewerIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  viewerName: { color: '#FFFFFF', fontSize: 14, fontWeight: '600', flex: 1, textAlign: 'center' },
+  viewerName: { ...typeStyles.bodyStrong, color: '#FFFFFF', flex: 1, textAlign: 'center' },
   viewerActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1209,7 +1210,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   viewerAction: { alignItems: 'center', gap: 4, paddingHorizontal: 18 },
-  viewerActionText: { color: '#FFFFFF', fontSize: 11 },
+  viewerActionText: { ...typeStyles.caption, color: '#FFFFFF', fontSize: 11 },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: {
@@ -1220,13 +1221,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   handle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 12 },
-  sheetTitle: { fontSize: 16, fontWeight: '700', textAlign: 'center', marginBottom: 10 },
-  editInput: { borderRadius: 12, padding: 12, fontSize: 15, minHeight: 90, textAlignVertical: 'top' },
+  sheetTitle: { ...typeStyles.h3, fontSize: 16, textAlign: 'center', marginBottom: 10 },
+  editInput: { ...typeStyles.body, borderRadius: 12, padding: 12, minHeight: 90, textAlignVertical: 'top' },
   primary: { minHeight: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 12, marginBottom: 8 },
-  primaryText: { fontSize: 14, fontWeight: '700' },
+  primaryText: { ...typeStyles.button, fontSize: 14 },
   searchBox: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, paddingHorizontal: 12, height: 44 },
-  searchInput: { flex: 1, fontSize: 15 },
-  searchHint: { fontSize: 13, paddingVertical: 18, textAlign: 'center' },
+  searchInput: { ...typeStyles.body, flex: 1 },
+  searchHint: { ...typeStyles.caption, fontSize: 13, paddingVertical: 18, textAlign: 'center' },
   requestBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1235,7 +1236,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  requestText: { flex: 1, fontSize: 12 },
+  requestText: { ...typeStyles.caption, flex: 1 },
   requestAction: { paddingHorizontal: 8, paddingVertical: 8 },
   requestAccept: { borderRadius: 8, paddingHorizontal: 16, paddingVertical: 9 },
 });
