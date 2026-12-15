@@ -43,7 +43,7 @@ export default function AccountCenterScreen() {
       return;
     }
     show(`Sign in again to continue as @${username}`);
-    goReplace(`/login?email=${encodeURIComponent(account.email)}&username=${encodeURIComponent(account.username)}`);
+    goReplace(`/login?email=${encodeURIComponent(account.email)}&username=${encodeURIComponent(account.username)}&switchAccount=1`);
   };
 
   return (
