@@ -36,38 +36,16 @@ export const QUIZ_DEFAULT_OPTIONS = ['Paris', 'London', 'Rome', 'Berlin'];
 /** The emoji row: heart eyes, fire, thumbs up, crying, laughing, star. */
 export const SLIDER_EMOJIS = ['😍', '🔥', '👍', '😢', '😂', '⭐'];
 
-/** The song rows the Add Music screen offers. */
-export const MUSIC_LIBRARY = [
-  {
-    id: 'song-blinding-lights',
-    title: 'Blinding Lights',
-    artist: 'The Weeknd',
-    duration: '3:20',
-    cover: 'https://picsum.photos/seed/blinding-lights/200/200',
-    audioUrl: 'https://cdn.esogram.app/audio/blinding-lights.mp3',
-    lyrics: "I'm blinded by the lights\nNo I can't sleep until I feel your touch",
-  },
-  {
-    id: 'song-levitating',
-    title: 'Levitating',
-    artist: 'Dua Lipa',
-    duration: '3:23',
-    cover: 'https://picsum.photos/seed/levitating/200/200',
-    audioUrl: 'https://cdn.esogram.app/audio/levitating.mp3',
-    lyrics: 'I got you, moonlight, you my starlight',
-  },
-  {
-    id: 'song-as-it-was',
-    title: 'As It Was',
-    artist: 'Harry Styles',
-    duration: '2:47',
-    cover: 'https://picsum.photos/seed/as-it-was/200/200',
-    audioUrl: 'https://cdn.esogram.app/audio/as-it-was.mp3',
-    lyrics: 'In this world, it is just us',
-  },
-] as const;
-
-export type MusicTrack = (typeof MUSIC_LIBRARY)[number];
+/** A track selected from the live Audius catalogue. */
+export type MusicTrack = {
+  id: string;
+  title: string;
+  artist: string;
+  duration: number;
+  cover?: string;
+  audioUrl: string;
+  lyrics?: string;
+};
 
 export const MUSIC_STYLES = ['lyrics', 'cover', 'minimal'] as const;
 export type MusicStyle = (typeof MUSIC_STYLES)[number];
@@ -110,7 +88,7 @@ export function newStoryMusic(
     artist: track.artist,
     cover: track.cover,
     audioUrl: track.audioUrl,
-    lyrics: track.lyrics,
+    lyrics: track.lyrics ?? '',
     startTime: options.startTime,
     duration: options.duration,
     style: options.style,
