@@ -1,31 +1,15 @@
 /**
- * Camera preferences.
- *
- * The camera settings screen lets the user pick the mode the camera starts in
- * (PHOTO or VIDEO). The choice is kept on the phone, so the next launch opens
- * the same way. One key, one small object; a broken value falls back to Photo.
+ * Camera preferences are stored in the signed-in account, with a UID-scoped
+ * offline cache. A new device opens in the same camera mode.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 export type CameraDefaultMode = 'photo' | 'video';
 
-const STORAGE_KEY = 'esogram.cameraPrefs.v1';
-
 export async function getDefaultMode(): Promise<CameraDefaultMode> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return 'photo';
-    const data = JSON.parse(raw) as { defaultMode?: unknown };
-    return data.defaultMode === 'video' ? 'video' : 'photo';
-  } catch {
-    return 'photo';
-  }
+  const result = await loadAccountState<CameraDefaultMode>('cameraDefaultMode', 'photo');
+  return result.value === 'video' ? 'video' : 'photo';
 }
 
 export async function setDefaultMode(mode: CameraDefaultMode): Promise<void> {
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ defaultMode: mode }));
-  } catch {
-    // Storage is full or blocked: the camera still works for this session.
-  }
+  await saveAccountState('cameraDefaultMode', mode);
 }
