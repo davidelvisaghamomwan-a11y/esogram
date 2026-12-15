@@ -1,31 +1,63 @@
 /**
- * Camera preferences.
- *
- * The camera settings screen lets the user pick the mode the camera starts in
- * (PHOTO or VIDEO). The choice is kept on the phone, so the next launch opens
- * the same way. One key, one small object; a broken value falls back to Photo.
+ * Persistent camera preferences shared by the Story camera and media picker.
+ * Values are stored locally so camera choices survive app restarts.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type CameraDefaultMode = 'photo' | 'video';
+export type CameraTimer = 0 | 3 | 10;
 
-const STORAGE_KEY = 'esogram.cameraPrefs.v1';
+export type CameraPreferences = {
+  defaultMode: CameraDefaultMode;
+  grid: boolean;
+  timer: CameraTimer;
+  beauty: boolean;
+  portrait: boolean;
+  dual: boolean;
+};
 
-export async function getDefaultMode(): Promise<CameraDefaultMode> {
+export const DEFAULT_CAMERA_PREFERENCES: CameraPreferences = {
+  defaultMode: 'photo',
+  grid: false,
+  timer: 0,
+  beauty: true,
+  portrait: false,
+  dual: false,
+};
+
+const STORAGE_KEY = 'esogram.cameraPrefs.v2';
+
+export async function getCameraPreferences(): Promise<CameraPreferences> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return 'photo';
-    const data = JSON.parse(raw) as { defaultMode?: unknown };
-    return data.defaultMode === 'video' ? 'video' : 'photo';
+    if (!raw) return DEFAULT_CAMERA_PREFERENCES;
+    const data = JSON.parse(raw) as Partial<CameraPreferences>;
+    return {
+      defaultMode: data.defaultMode === 'video' ? 'video' : 'photo',
+      grid: typeof data.grid === 'boolean' ? data.grid : DEFAULT_CAMERA_PREFERENCES.grid,
+      timer: data.timer === 3 || data.timer === 10 ? data.timer : 0,
+      beauty: typeof data.beauty === 'boolean' ? data.beauty : DEFAULT_CAMERA_PREFERENCES.beauty,
+      portrait: typeof data.portrait === 'boolean' ? data.portrait : DEFAULT_CAMERA_PREFERENCES.portrait,
+      dual: typeof data.dual === 'boolean' ? data.dual : DEFAULT_CAMERA_PREFERENCES.dual,
+    };
   } catch {
-    return 'photo';
+    return DEFAULT_CAMERA_PREFERENCES;
   }
 }
 
-export async function setDefaultMode(mode: CameraDefaultMode): Promise<void> {
+export async function setCameraPreferences(patch: Partial<CameraPreferences>): Promise<void> {
   try {
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ defaultMode: mode }));
+    const current = await getCameraPreferences();
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ ...current, ...patch }));
   } catch {
-    // Storage is full or blocked: the camera still works for this session.
+    // Camera capture remains available if local storage is unavailable.
   }
+}
+
+export async function getDefaultMode(): Promise<CameraDefaultMode> {
+  return (await getCameraPreferences()).defaultMode;
+}
+
+export async function setDefaultMode(mode: CameraDefaultMode): Promise<void> {
+  await setCameraPreferences({ defaultMode: mode });
 }
