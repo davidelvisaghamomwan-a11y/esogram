@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLanguage } from '@/lib/i18n';
 import { useTheme } from '@/lib/theme';
 import { TOUCH_TARGET, useLayout } from '@/lib/layout';
+import { type as typeStyles } from '@/lib/typography';
 import { LanguageMenu } from '@/components/LanguageMenu';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import {
@@ -788,6 +789,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     marginBottom: 12,
   },
   fieldInput: {
+    ...typeStyles.body,
     flex: 1,
     alignSelf: 'stretch',
     paddingVertical: 14,
@@ -795,6 +797,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     color: theme.text,
   },
   error: {
+    ...typeStyles.caption,
     color: theme.danger,
     fontSize: 13,
     marginBottom: 10,
@@ -811,6 +814,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     opacity: 0.6,
   },
   loginLabel: {
+    ...typeStyles.button,
     color: theme.onAccent,
     fontWeight: '600',
     fontSize: 15,
@@ -823,6 +827,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     paddingHorizontal: 12,
   },
   forgotLabel: {
+    ...typeStyles.bodyStrong,
     color: theme.text,
     fontSize: 14,
     fontWeight: '500',
@@ -838,11 +843,13 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     gap: 10,
   },
   linkNotice: {
+    ...typeStyles.caption,
     fontSize: 13,
     color: theme.text,
     lineHeight: 18,
   },
   linkInput: {
+    ...typeStyles.body,
     backgroundColor: theme.elevated,
     borderWidth: 1,
     borderColor: theme.border,
@@ -860,6 +867,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     justifyContent: 'center',
   },
   showLabel: {
+    ...typeStyles.caption,
     color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
@@ -877,6 +885,7 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     backgroundColor: theme.border,
   },
   orText: {
+    ...typeStyles.overline,
     color: theme.textMuted,
     fontSize: 13,
     fontWeight: '600',
@@ -886,8 +895,8 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     minHeight: TOUCH_TARGET, marginBottom: 8, backgroundColor: theme.elevated, borderWidth: 1,
     borderColor: theme.border, borderRadius: 8,
   },
-  googleG: { fontSize: 20, fontWeight: '700' },
-  googleLabel: { color: theme.text, fontSize: 15, fontWeight: '600' },
+  googleG: { ...typeStyles.h3, fontSize: 20 },
+  googleLabel: { ...typeStyles.bodyStrong, color: theme.text, fontSize: 15 },
   facebookRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -903,17 +912,20 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     justifyContent: 'center',
   },
   facebookBadgeText: {
+    ...typeStyles.button,
     color: theme.onAccent,
     fontSize: 15,
     fontWeight: '700',
     lineHeight: 18,
   },
   facebookLabel: {
+    ...typeStyles.bodyStrong,
     color: theme.text,
     fontSize: 15,
     fontWeight: '600',
   },
   facebookNote: {
+    ...typeStyles.caption,
     color: theme.textMuted,
     fontSize: 13,
     textAlign: 'center',
@@ -924,11 +936,13 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     justifyContent: 'center',
   },
   linkAction: {
+    ...typeStyles.button,
     color: theme.accent,
     fontWeight: '600',
     textAlign: 'center',
   },
   linkCancel: {
+    ...typeStyles.caption,
     color: theme.textMuted,
     fontWeight: '600',
     fontSize: 13,
@@ -946,10 +960,12 @@ const makeStyles = (theme: ReturnType<typeof useTheme>) =>
     paddingHorizontal: 6,
   },
   footerText: {
+    ...typeStyles.caption,
     color: theme.textMuted,
     fontSize: 14,
   },
   footerLink: {
+    ...typeStyles.bodyStrong,
     color: theme.accent,
     fontSize: 14,
     fontWeight: '600',
