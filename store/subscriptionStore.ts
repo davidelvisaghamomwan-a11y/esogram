@@ -9,10 +9,13 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { fetchSubscriptions, subscribeCreator, unsubscribeCreator } from '@/lib/subscriptionApi';
 import { GIFTS, type Gift, type GiftReceipt, type SubscriptionPlan } from '@/lib/mockAll';
 import { useProfileStore } from '@/store/profileStore';
 
-const STORAGE_KEY = 'instaclone.subscriptions.v1';
+const storageKey = () => `esogram.subscriptions.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 export type Subscription = {
   username: string;
@@ -37,15 +40,8 @@ type SubscriptionState = {
 };
 
 function persist(state: SubscriptionState) {
-  AsyncStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({
-      subscriptions: state.subscriptions,
-      coins: state.coins,
-      earnings: state.earnings,
-      history: state.history,
-    })
-  ).catch(() => {});
+  if (!auth?.currentUser?.uid) return;
+  AsyncStorage.setItem(storageKey(), JSON.stringify({ subscriptions: state.subscriptions })).catch(() => {});
 }
 
 export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
@@ -57,26 +53,39 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) {
+      set({ subscriptions: {}, coins: 0, earnings: 0, history: [], status: 'ready' });
+      return;
+    }
+    let local: Record<string, Subscription> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
-        const saved = JSON.parse(raw) as Partial<{
-          subscriptions: Record<string, Subscription>;
-          coins: number;
-          earnings: number;
-          history: GiftReceipt[];
-        }>;
-        set({
-          subscriptions: saved.subscriptions ?? {},
-          coins: saved.coins ?? 100,
-          earnings: saved.earnings ?? 120,
-          history: saved.history ?? [],
-        });
+        const saved = JSON.parse(raw) as Partial<{ subscriptions: Record<string, Subscription> }>;
+        local = saved.subscriptions ?? {};
       }
     } catch {
-      // Keep the starting balance.
+      // The D1 subscription list is fetched below.
     }
-    set({ status: 'ready' });
+    const remote = await fetchSubscriptions();
+    if (auth?.currentUser?.uid !== uid) return;
+    if (remote?.creators) {
+      const subscriptions = Object.fromEntries(remote.creators.map((creator) => {
+        const cached = local[creator.username];
+        return [creator.username, {
+          username: creator.username,
+          plan: cached?.plan ?? 'monthly',
+          price: cached?.price ?? 'Active',
+          since: creator.since,
+        } satisfies Subscription];
+      }));
+      set({ subscriptions, coins: 0, earnings: 0, history: [], status: 'ready' });
+      persist(get());
+    } else {
+      set({ subscriptions: local, coins: 0, earnings: 0, history: [], status: 'ready' });
+    }
   },
 
   isSubscribed: (username) => Boolean(get().subscriptions[username]),
@@ -89,6 +98,7 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
       },
     }));
     persist(get());
+    void subscribeCreator(username).catch(() => {});
     // POST /subscriptions/:username
   },
 
@@ -99,6 +109,7 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
       return { subscriptions: next };
     });
     persist(get());
+    void unsubscribeCreator(username).catch(() => {});
     // POST /subscriptions/:username/cancel
   },
 
@@ -137,3 +148,11 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
     return true;
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useSubscriptionStore.setState({ subscriptions: {}, coins: 0, earnings: 0, history: [], status: 'idle' });
+    if (user) void useSubscriptionStore.getState().hydrate();
+  });
+}
