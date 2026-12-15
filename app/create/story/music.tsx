@@ -5,6 +5,7 @@
  * style. The preview shows the music card with its lyric line.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useAudioPlayer } from 'expo-audio';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -44,6 +45,7 @@ export default function AddMusicStoryScreen() {
   const [loading, setLoading] = useState(true);
   const [startTime, setStartTime] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const player = useAudioPlayer(null);
   const [clipLength, setClipLength] = useState<number>(15);
   const [style, setStyle] = useState<MusicStyle>('lyrics');
 
@@ -64,6 +66,20 @@ export default function AddMusicStoryScreen() {
     }, searchText.trim() ? 350 : 0);
     return () => { alive = false; clearTimeout(timer); };
   }, [searchText]);
+
+  useEffect(() => {
+    if (!selected || !playing) {
+      player.pause();
+      return;
+    }
+    try {
+      player.replace({ uri: getAudiusStreamUrl(selected.id) });
+      player.play();
+    } catch {
+      setPlaying(false);
+    }
+    return () => { player.pause(); };
+  }, [player, playing, selected?.id]);
 
   const results = useMemo(() => tracks, [tracks]);
   const selectedForSticker: MusicTrack | null = selected ? {
@@ -97,6 +113,7 @@ export default function AddMusicStoryScreen() {
           startTime={startTime}
           duration={clipLength}
           playing={playing}
+          onTogglePlay={() => setPlaying((value) => !value)}
           compact
           style={styles.previewSticker}
         />
