@@ -410,6 +410,8 @@ function CreateEditBody() {
               <VerticalSlider label="Structure" icon="aperture-outline" value={adjustments.structure} onChange={(v) => setAdjustment('structure', v)} />
               <VerticalSlider label="Warmth" icon="thermometer-outline" value={adjustments.warmth} onChange={(v) => setAdjustment('warmth', v)} />
               <VerticalSlider label="Saturation" icon="water-outline" value={adjustments.saturation} onChange={(v) => setAdjustment('saturation', v)} />
+              <VerticalSlider label="Highlights" icon="sunny" value={adjustments.highlights} onChange={(v) => setAdjustment('highlights', v)} />
+              <VerticalSlider label="Shadows" icon="moon-outline" value={adjustments.shadows} onChange={(v) => setAdjustment('shadows', v)} />
             </View>
           </View>
         ) : activeFilter && activeFilter.id !== 'original' ? (
@@ -938,7 +940,7 @@ const styles = StyleSheet.create({
   adjustTitle: { fontSize: 20, fontWeight: '700' },
   reset: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36 },
   resetText: { fontSize: 14, fontWeight: '600' },
-  adjustRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 2, paddingBottom: 8 },
+  adjustRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', columnGap: 6, rowGap: 12, paddingBottom: 12 },
   toolTabs: { flexDirection: 'row', marginTop: 14, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#DDDDDD' },
   toolTab: { flex: 1, alignItems: 'center', paddingTop: 12 },
   toolTabText: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5 },
