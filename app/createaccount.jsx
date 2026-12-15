@@ -158,10 +158,6 @@ const Createaccount = () => {
     }
   };
 
-  if (false) {
-    return null; // or a loading spinner
-  }
-
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.background }} edges={['top', 'bottom']}>
 <View style={styles.screen}>
