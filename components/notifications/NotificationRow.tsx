@@ -30,6 +30,7 @@ import {
 import { useNotificationPalette } from '@/lib/notificationTheme';
 import { useProfileStore } from '@/store/profileStore';
 import { VerifiedInline } from '@/components/verified/VerifiedBadge';
+import { type as typeStyles } from '@/lib/typography';
 
 const ACTION_WIDTH = 76;
 const SWIPE_WIDTH = ACTION_WIDTH * 2;
@@ -327,7 +328,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   action: { width: ACTION_WIDTH, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  actionText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
+  actionText: { ...typeStyles.caption, color: '#FFFFFF', fontSize: 11, fontWeight: '600' },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -339,11 +340,11 @@ const styles = StyleSheet.create({
   avatar: { width: 44, height: 44, borderRadius: 22 },
   avatarFallback: { alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1, minWidth: 0 },
-  sentence: { fontSize: 14, lineHeight: 18 },
-  username: { fontWeight: '700' },
+  sentence: { ...typeStyles.body, lineHeight: 18 },
+  username: { ...typeStyles.bodyStrong },
   sentenceRest: {},
-  detail: { fontSize: 13, marginTop: 2 },
-  time: { fontSize: 14, marginTop: 3 },
+  detail: { ...typeStyles.caption, fontSize: 13, marginTop: 2 },
+  time: { ...typeStyles.caption, fontSize: 13, marginTop: 3 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   thumbnail: { width: 44, height: 44 },
   unreadDot: { width: 8, height: 8, borderRadius: 4 },
@@ -355,7 +356,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 10,
   },
-  followText: { fontSize: 13, fontWeight: '700' },
+  followText: { ...typeStyles.button, fontSize: 13 },
   requestButtons: { gap: 6 },
   smallButton: {
     minWidth: 78,
@@ -365,7 +366,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 8,
   },
-  smallButtonText: { fontSize: 12, fontWeight: '700' },
+  smallButtonText: { ...typeStyles.button, fontSize: 12, lineHeight: 16 },
   systemIcon: {
     width: 44,
     height: 44,
