@@ -769,6 +769,8 @@ async function hydrate(uid: string | null): Promise<void> {
       await AsyncStorage.removeItem(STORAGE_KEY_PREFIX + uid).catch(() => {});
       useProfileStore.setState(initialState());
     }
+  }
+
   try {
     const remoteExtras = await loadAccountState<Partial<ProfileState>>('profileExtras', {});
     if (generation === hydrationGeneration && auth?.currentUser?.uid === uid && remoteExtras.uid === uid) {
