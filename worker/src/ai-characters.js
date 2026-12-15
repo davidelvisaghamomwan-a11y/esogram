@@ -5,7 +5,7 @@ export const AI_CHARACTER_SCHEMA = [
   )`,
   `CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
-    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, created_at TEXT NOT NULL
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC)`,
   `CREATE TABLE IF NOT EXISTS ai_character_replies (
@@ -21,6 +21,7 @@ export async function ensureAiCharacterPhotoColumns(env) {
     'ALTER TABLE ai_characters ADD COLUMN avatar_key TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN media_key TEXT',
     'ALTER TABLE ai_character_posts ADD COLUMN media_keys TEXT',
+    "ALTER TABLE ai_character_posts ADD COLUMN media_type TEXT NOT NULL DEFAULT 'image'",
   ]) {
     try {
       await env.DB.prepare(sql).run();
@@ -48,15 +49,20 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
   };
   const inputOf = async (request) => {
     if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('multipart/form-data')) {
-      return { body: await bodyOf(request), files: [] };
+      return { body: await bodyOf(request), files: [], videos: [] };
     }
     const form = await request.formData().catch(() => null);
     if (!form) throw invalid('Could not read the uploaded photo.');
-    const files = form.getAll('photo');
+    const files = form.getAll('photo').filter((file) => typeof file !== 'string');
+    const videos = form.getAll('video').filter((file) => typeof file !== 'string');
     if (files.length > 10) throw invalid('Choose at most 10 photos.');
-    if (files.some((file) => typeof file === 'string' || typeof file.arrayBuffer !== 'function')) throw invalid('Choose image files.');
+    if (files.some((file) => typeof file.arrayBuffer !== 'function')) throw invalid('Choose image files.');
+    if (videos.length > 1) throw invalid('Choose one video.');
+    if (videos.some((file) => typeof file.arrayBuffer !== 'function')) throw invalid('Choose a video file.');
+    if (files.length && videos.length) throw invalid('Choose photos or one video, not both.');
     if (files.reduce((total, file) => total + file.size, 0) > 32 * 1024 * 1024) throw new HttpError(413, 'photos_too_large', 'Photos must total no more than 32 MB.');
-    return { body: Object.fromEntries([...form.entries()].filter(([, value]) => typeof value === 'string')), files };
+    if (videos.some((file) => file.size > 80 * 1024 * 1024)) throw new HttpError(413, 'video_too_large', 'Videos must be 80 MB or less.');
+    return { body: Object.fromEntries([...form.entries()].filter(([, value]) => typeof value === 'string')), files, videos };
   };
   const savePhoto = async (env, file) => {
     if (!file) return null;
@@ -83,6 +89,16 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       throw error;
     }
   };
+  const saveVideo = async (env, file) => {
+    if (!file) return null;
+    const allowed = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp'];
+    if (!allowed.includes(file.type)) throw new HttpError(415, 'unsupported_type', 'Choose an MP4, MOV or WebM video.');
+    if (!file.size || file.size > 80 * 1024 * 1024) throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const key = `ai-character/${id()}/${id()}.mp4`;
+    await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
+    return key;
+  };
   const cleanupPhoto = async (env, key) => {
     if (key) await env.FILES.delete(key).catch(() => {});
   };
@@ -100,7 +116,8 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
   const postUrl = (request, post) => {
     const keys = keysForPost(post);
     const url = `${new URL(request.url).origin}/api/ai/character-media/post/${post.id}`;
-    return { ...post, media_url: keys.length ? url : null,
+    return { ...post, media_type: post.media_type === 'video' ? 'video' : 'image',
+      media_url: keys.length ? url : null,
       media_urls: keys.map((_, index) => `${url}/${index}`), media_key: undefined, media_keys: undefined };
   };
   const changed = (result) => Number(result.meta?.changes ?? 0) > 0;
@@ -139,7 +156,7 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
         ? await one(env, 'SELECT created_at FROM ai_character_posts WHERE id=?', before)
         : null;
       if (before && !cursor) throw missing();
-      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.created_at, c.name AS author_name
+      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, c.name AS author_name
         FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
         WHERE (?='' OR p.character_id=?)
         ${cursor ? 'AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))' : ''}
@@ -174,18 +191,67 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
         next: posts.length > 30 ? posts[29].id : null,
       });
     }],
-    ['GET', /^\/api\/ai\/character-media\/(?<kind>avatar|post)\/(?<id>[\w-]+)(?:\/(?<index>\d+))?$/, async (_request, env, params) => {
+    ['POST', /^\/api\/ai\/characters\/(?<id>[\w-]+)\/chat$/, async (request, env, params) => {
+      const character = await one(env, 'SELECT id, handle, name, bio FROM ai_characters WHERE id = ? AND active = 1', params.id);
+      if (!character) throw missing();
+      const body = await bodyOf(request);
+      const message = text(body.message, 1000, 'Message');
+      const history = Array.isArray(body.history)
+        ? body.history.slice(-10).filter((item) => item && (item.role === 'user' || item.role === 'assistant') && typeof item.content === 'string')
+          .map((item) => ({ role: item.role, content: String(item.content).slice(0, 1000) }))
+        : [];
+      let reply = '';
+      if (typeof generateText === 'function') {
+        try {
+          const system = `You are ${character.name} (@${character.handle}), a character on Esogram. Bio: ${character.bio}. Reply in character as a friendly direct message. Use plain text only: no links or markup. Keep the reply under 200 characters.`;
+          const prompt = JSON.stringify({ task: 'Reply to the user in this chat.', conversation: [...history, { role: 'user', content: message }] });
+          reply = cleanText(await generateText(env, system, prompt, 180)).slice(0, 300);
+        } catch {
+          reply = '';
+        }
+      }
+      if (!reply) throw new HttpError(502, 'ai_empty_result', 'This character could not reply right now. Try again.');
+      return json({ reply });
+    }],
+    ['GET', /^\/api\/ai\/character-media\/(?<kind>avatar|post)\/(?<id>[\w-]+)(?:\/(?<index>\d+))?$/, async (request, env, params) => {
       const record = params.kind === 'avatar'
         ? await one(env, 'SELECT avatar_key AS media_key FROM ai_characters WHERE id=? AND active=1', params.id)
-        : await one(env, `SELECT p.media_key, p.media_keys FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`, params.id);
+        : await one(env, `SELECT p.media_key, p.media_keys, p.media_type FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`, params.id);
       if (!record || (params.kind === 'avatar' && params.index !== undefined)) throw missing();
       const index = params.index === undefined ? 0 : Number(params.index);
       const key = params.kind === 'avatar' ? record.media_key : keysForPost(record)[index];
       if (!key) throw missing();
-      const object = await env.FILES.get(key);
+      // Video players read the file in byte ranges; without them the whole clip
+      // has to arrive before the first frame can play.
+      let requestedRange = null;
+      const match = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get('range') ?? '').trim());
+      if (match && (match[1] !== '' || match[2] !== '')) {
+        if (match[1] !== '') {
+          const start = Number(match[1]);
+          const end = match[2] !== '' ? Number(match[2]) : undefined;
+          requestedRange = { offset: start, ...(end !== undefined && end >= start ? { length: end - start + 1 } : {}) };
+        } else if (match[2] !== '') {
+          requestedRange = { suffix: Number(match[2]) };
+        }
+      }
+      const object = await env.FILES.get(key, requestedRange ? { range: requestedRange } : undefined);
       if (!object) throw missing();
-      const headers = new Headers({ 'access-control-allow-origin': '*', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' });
+      const headers = new Headers({ 'access-control-allow-origin': '*', 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' });
       object.writeHttpMetadata(headers);
+      headers.set('accept-ranges', 'bytes');
+      if (record.media_type === 'video') {
+        if (!headers.get('content-type') || headers.get('content-type') === 'application/octet-stream') {
+          headers.set('content-type', 'video/mp4');
+        }
+      }
+      const fullSize = Number(object.size ?? 0);
+      if (requestedRange && object.range) {
+        const offset = Number(object.range.offset) || 0;
+        const length = Number(object.range.length) || Math.max(0, fullSize - offset);
+        headers.set('content-range', `bytes ${offset}-${offset + Math.max(0, length - 1)}/${fullSize}`);
+        headers.set('content-length', String(length));
+        return new Response(object.body, { status: 206, headers });
+      }
       return new Response(object.body, { headers });
     }],
     ['GET', /^\/api\/ai\/character-posts\/(?<id>[\w-]+)\/replies$/, async (_request, env, params) => {
@@ -247,31 +313,35 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       return json({ ok: true });
     })],
     ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/posts$/, asAdmin(async (request, env, params) => {
-      const { body: input, files } = await inputOf(request);
-      const body = files.length && typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
+      const { body: input, files, videos } = await inputOf(request);
+      const isVideo = videos.length === 1;
+      const hasMedia = files.length > 0 || isVideo;
+      const body = hasMedia && typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
       await findCharacter(env, params.id);
       const postId = id();
       const keys = [];
       try {
-        for (const file of files) keys.push(await savePhoto(env, file));
-        const result = await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, created_at)
-          SELECT ?, id, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
-        postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, now(), params.id);
+        if (isVideo) keys.push(await saveVideo(env, videos[0]));
+        else for (const file of files) keys.push(await savePhoto(env, file));
+        const result = await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
+          SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
+        postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id);
         if (!changed(result)) throw missing();
       } catch (error) {
         await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
         throw error;
       }
-      // The other characters comment on the new photo post. A provider that is
-      // not set up, or a failed draft, leaves the post without comments.
-      if (body && keys.length && typeof generateText === 'function') {
+      // The other characters comment on the new photo or video post. A provider
+      // that is not set up, or a failed draft, leaves the post without comments.
+      if (keys.length && typeof generateText === 'function') {
         try {
           const commenters = await all(env,
             'SELECT id, name, bio FROM ai_characters WHERE active=1 AND id!=? ORDER BY RANDOM() LIMIT 2',
             params.id);
-          const system = 'Write one short, natural comment on a photo post. Plain text only: no links, no image or GIF tags. Stay in character and keep it under 120 characters.';
+          const kind = isVideo ? 'video' : 'photo';
+          const system = `Write one short, natural comment on a ${kind} post. Plain text only: no links, no image or GIF tags. Stay in character and keep it under 120 characters.`;
           for (const commenter of commenters) {
-            const prompt = JSON.stringify({ task: 'Comment on this photo post.', name: commenter.name, bio: commenter.bio, post: body });
+            const prompt = JSON.stringify({ task: `Comment on this ${kind} post.`, name: commenter.name, bio: commenter.bio, post: body || `(${kind} post with no caption)` });
             const draft = cleanText(await generateText(env, system, prompt, 120)).slice(0, 200);
             if (!draft) continue;
             await run(env, `INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)

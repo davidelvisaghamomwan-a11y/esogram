@@ -4,9 +4,9 @@
  * Expo Router's Tabs renders this through `tabBar`, so the bar is the only
  * bottom navigation in the app:
  *
- *   Home      Filled black house on /home, grey outline elsewhere. A red badge
- *             shows the unread notifications. Long press -> Feed preferences.
- *             A second tap scrolls the feed to the top.
+ *   Home      Filled black house on /home, grey outline elsewhere. Long press
+ *             -> Feed preferences. A second tap scrolls the feed to the top.
+ *             No badge number is shown on this tab.
  *   Explore   Magnifier. A second tap refreshes the grid.
  *   Create    A larger + in a square. It is an action, not a tab: it opens
  *             `components/CreateSheet.tsx` over the current tab.
@@ -31,7 +31,8 @@ import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import { hasUnseenStories } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
-import { useNotificationStore, useUnreadNotifications } from '@/store/notificationStore';
+import { useNotificationStore } from '@/store/notificationStore';
+import { useReelsStore } from '@/store/reelsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useTabStore, type TabKey } from '@/store/tabStore';
@@ -65,8 +66,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   const setFeedPref = useTabStore((store) => store.setFeedPref);
   const feedPrefs = useTabStore((store) => store.feedPrefs);
 
-  // Badge sources: the notification list and the DM thread list.
-  const unreadNotifications = useUnreadNotifications();
+  // Badge source: the DM thread list. Home shows no number badge.
   const unreadDMs = useDmStore((store) =>
     store.threads.reduce((total, thread) => total + Math.max(0, thread.unread ?? 0), 0)
   );
@@ -77,11 +77,17 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   const seen = useStoryStore((store) => store.seen);
   const ring = hasUnseenStories({ stories, seen }, me);
 
-  // Keep the store in step with both lists, so sockets and taps agree.
+  // Keep the store in step with the DM list, so sockets and taps agree.
   useEffect(() => {
-    setBadge('notifications', unreadNotifications);
+    setBadge('notifications', 0);
     setBadge('dms', unreadDMs);
-  }, [unreadNotifications, unreadDMs, setBadge]);
+  }, [unreadDMs, setBadge]);
+
+  // Load the Reels page while the user is still on another tab, so opening
+  // Reels starts the first video at once instead of waiting for the network.
+  useEffect(() => {
+    if (useReelsStore.getState().status === 'idle') void useReelsStore.getState().load();
+  }, []);
 
   useEffect(() => {
     setActiveTab(activeRoute);
@@ -167,8 +173,6 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
             );
           }
 
-          const badge =
-            tab.name === 'home' && unreadNotifications > 0 ? unreadNotifications : 0;
           const dot = tab.name === 'reels' && reelsDot;
 
           return (
@@ -179,11 +183,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
               delayLongPress={350}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}
-              accessibilityLabel={
-                tab.name === 'home' && badge
-                  ? `Home, ${badge} unread notifications`
-                  : tab.label
-              }
+              accessibilityLabel={tab.label}
               accessibilityHint={tab.name === 'home' ? 'Long press for feed preferences' : undefined}
               style={styles.slot}>
               <Ionicons
@@ -203,11 +203,6 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
                 size={25}
                 color={color}
               />
-              {badge > 0 ? (
-                <View style={[styles.badge, { backgroundColor: theme.danger, borderColor: theme.background }]}>
-                  <Text style={styles.badgeText}>{badge > 99 ? '99+' : badge}</Text>
-                </View>
-              ) : null}
               {dot ? (
                 <View style={[styles.dot, { backgroundColor: theme.accent, borderColor: theme.background }]} />
               ) : null}

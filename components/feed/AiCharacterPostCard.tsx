@@ -7,8 +7,9 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { useState } from 'react';
-import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useEffect, useState } from 'react';
+import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Icon } from '@/components/Icon';
 import { CommentText } from '@/components/comments/CommentText';
@@ -28,6 +29,38 @@ function timeAgo(value: string): string {
 function photosOf(post: AiCharacterEntry): string[] {
   if (post.media_urls?.length) return post.media_urls;
   return post.media_url ? [post.media_url] : [];
+}
+
+/** One looping AI video, muted so it starts by itself in the feed. */
+export function AiCharacterVideo({ uri, style, loop = true, active = true }: { uri: string; style?: object; loop?: boolean; active?: boolean }) {
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.loop = loop;
+    instance.muted = true;
+    if (Platform.OS !== 'web') {
+      try {
+        instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
+      } catch {
+        // An older native module keeps its own buffer defaults.
+      }
+    }
+  });
+  useEffect(() => {
+    try {
+      if (active) player.play();
+      else player.pause();
+    } catch {
+      // The player can be released while a card unmounts.
+    }
+  }, [active, player]);
+  return (
+    <VideoView
+      player={player}
+      style={style}
+      contentFit="cover"
+      nativeControls={false}
+      allowsFullscreen={false}
+    />
+  );
 }
 
 function Avatar({ uri, name, size }: { uri?: string | null; name: string; size: number }) {
@@ -57,6 +90,7 @@ export function AiCharacterPostCard({
   const [commentsOpen, setCommentsOpen] = useState(false);
   const images = photosOf(post);
   const cover = images[0];
+  const isVideo = post.media_type === 'video';
   if (!cover) return null;
   const handle = author?.handle ?? '';
   const name = post.author_name || author?.name || handle || 'Esogram';
@@ -88,17 +122,29 @@ export function AiCharacterPostCard({
         </Pressable>
       </View>
 
-      <Pressable
-        onPress={() => setCommentsOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel={`Photo by ${name}. Open the comments`}>
-        <Image
-          source={{ uri: cover }}
-          style={[styles.photo, { backgroundColor: theme.skeleton }]}
-          contentFit="cover"
-          transition={160}
-        />
-      </Pressable>
+      {isVideo ? (
+        <View style={[styles.photo, { backgroundColor: '#000000' }]}>
+          <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} />
+          <Pressable
+            onPress={() => setCommentsOpen(true)}
+            style={StyleSheet.absoluteFill}
+            accessibilityRole="button"
+            accessibilityLabel={`Video by ${name}. Open the comments`}
+          />
+        </View>
+      ) : (
+        <Pressable
+          onPress={() => setCommentsOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`Photo by ${name}. Open the comments`}>
+          <Image
+            source={{ uri: cover }}
+            style={[styles.photo, { backgroundColor: theme.skeleton }]}
+            contentFit="cover"
+            transition={160}
+          />
+        </Pressable>
+      )}
       {images.length > 1 ? (
         <View style={styles.multiBadge} pointerEvents="none">
           <Ionicons name="copy-outline" size={13} color="#FFFFFF" />

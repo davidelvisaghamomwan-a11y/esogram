@@ -8,8 +8,6 @@
  * Sample tracks remain available when the catalogue cannot be reached.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEvent } from 'expo';
-import { useVideoPlayer } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -21,6 +19,7 @@ import { Empty } from '@/components/profile/ui';
 import { MUSIC_CATEGORIES, type MusicCategory } from '@/lib/musicDiscovery';
 import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type AudiusTrack } from '@/lib/audius';
 import { goBack } from '@/utils/navigation';
+import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 
 const PAGE_SIZE = 25;
 const SAMPLE_ROWS: Row[] = MOCK_AUDIO.map((track) => ({
@@ -62,14 +61,10 @@ export default function AddMusicScreen() {
   const [nextOffset, setNextOffset] = useState<number | null>(null);
   const [notice, setNotice] = useState('');
   const [loadError, setLoadError] = useState<{ offset: number; append: boolean } | null>(null);
-  const [playingId, setPlayingId] = useState<string | null>(null);
-  // Use the same native playback engine as the inline music picker. This avoids
-  // the Android AudioPlayer lifecycle crash when a track is replaced then the
-  // picker immediately navigates away.
-  const player = useVideoPlayer(null, (instance) => {
-    instance.timeUpdateEventInterval = 0.5;
-  });
-  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  const previewTrack = useAudioPreviewStore((state) => state.track);
+  const previewWanted = useAudioPreviewStore((state) => state.wanted);
+  const previewPlay = useAudioPreviewStore((state) => state.play);
+  const playingId = previewWanted ? previewTrack?.id ?? null : null;
   const requestId = useRef(0);
 
   const fetchPage = useCallback(
@@ -141,33 +136,21 @@ export default function AddMusicScreen() {
       setNotice('A preview is not available for this track.');
       return;
     }
-    try {
-      if (playingId === row.id && isPlaying) {
-        player.pause();
-        setPlayingId(null);
-        return;
-      }
-      if (playingId !== row.id) {
-        player.replace({ uri: row.previewUrl });
-      }
-      player.play();
-      setPlayingId(row.id);
-    } catch {
-      setPlayingId(null);
-      setNotice('This track preview could not be played. You can still add the song.');
+    if (playingId === row.id) {
+      useAudioPreviewStore.getState().toggle();
+      return;
     }
+    previewPlay({ id: row.id, title: row.title, artist: row.artist, url: row.previewUrl });
   };
 
   const applyTrack = (row: Row) => {
-    // Save the soundtrack and leave. useVideoPlayer releases its native player
-    // on unmount; pausing here or in cleanup can call into a released object.
+    // Save the soundtrack and leave. The mini player keeps the preview going.
     setMusic({
       id: row.id,
       title: row.title,
       artist: row.artist,
       previewUrl: row.previewUrl,
     });
-    setPlayingId(null);
     goBack('/create/caption');
   };
 

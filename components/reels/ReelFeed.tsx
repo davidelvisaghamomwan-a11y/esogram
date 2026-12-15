@@ -187,7 +187,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // The still frames of the first reels load before a swipe, so the next reel
   // never shows a black frame while its video starts.
   useEffect(() => {
-    list.slice(0, 2).forEach((reel) => {
+    list.slice(0, 5).forEach((reel) => {
       const uri = typeof reel.poster === 'string' ? reel.poster : undefined;
       if (uri) void ExpoImage.prefetch(uri).catch(() => {});
     });

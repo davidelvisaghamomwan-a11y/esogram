@@ -61,8 +61,12 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sou
   }, [source]);
 
   useEffect(() => {
-    player.muted = muted;
-    player.volume = Math.max(0, Math.min(1, volume));
+    try {
+      player.muted = muted;
+      player.volume = Math.max(0, Math.min(1, volume));
+    } catch {
+      // A released player has no sound left to change.
+    }
   }, [player, muted, volume]);
 
   useEffect(() => {
@@ -74,13 +78,17 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sou
   }, [player]);
 
   useEffect(() => {
-    if (paused) {
-      player.pause();
-      return;
+    try {
+      if (paused) {
+        player.pause();
+        return;
+      }
+      // Browsers start muted to allow autoplay; the viewer can enable sound.
+      player.play();
+      first.current = false;
+    } catch {
+      // The native player may already be released when the editor closes.
     }
-    // Browsers start muted to allow autoplay; the viewer can enable sound.
-    player.play();
-    first.current = false;
   }, [paused, player]);
 
   const playingEvent = useEvent(player, 'playingChange', { isPlaying: player.playing });

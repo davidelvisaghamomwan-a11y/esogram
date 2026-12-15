@@ -380,6 +380,10 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
             <Text style={styles.taggedPillText}>Tagged</Text>
           </View>
         ) : null}
+        {/* A photo's music has a mute button over the picture, like Instagram. */}
+        {post.audio && !isVideo ? (
+          <PostAudioRow audio={post.audio} active={isVisible} playable overlay />
+        ) : null}
       </View>
 
       <PostActionBar
@@ -466,9 +470,9 @@ export function PostCard({ post, isVisible, labels: overrides, canDelete, onDele
         today={labels.today}
       />
 
-      {/* The soundtrack: a photo post gets a Play button, a video plays its own. */}
-      {post.audio ? (
-        <PostAudioRow audio={post.audio} active={isVisible} playable={!isVideo} />
+      {/* A video plays its own sound, so only the track name stays here. */}
+      {post.audio && isVideo ? (
+        <PostAudioRow audio={post.audio} active={isVisible} playable={false} />
       ) : null}
 
       <PostOptionsModal

@@ -60,7 +60,7 @@ export function PostPicker({
   onOpenReel,
   onDismissReel,
 }: {
-  /** Post picks photos; Reel picks vertical videos. */
+  /** Post and Reel both show photos and videos; the pick decides the editor. */
   mode?: 'post' | 'reel';
   assets: PickerAsset[];
   selected: PickerAsset[];
@@ -119,7 +119,7 @@ export function PostPicker({
               style={[styles.headerSide, styles.headerRight, styles.selectHeader]}
               accessibilityRole="switch"
               accessibilityState={{ checked: multiSelect }}
-              accessibilityLabel={isReel ? 'Select several videos' : 'Select several photos'}>
+              accessibilityLabel="Select several photos and videos">
               <Text style={styles.selectText}>Select</Text>
               <Ionicons
                 name={multiSelect ? 'checkbox' : 'square-outline'}
@@ -164,7 +164,7 @@ export function PostPicker({
           <View style={styles.reelBanner}>
             <Ionicons name="videocam" size={18} color={DARK.text} />
             <Text style={styles.reelBannerText} numberOfLines={2}>
-              Your video goes to Reels. Your photos stay in this post.
+              Photos with a video become a slideshow. A video alone opens Reels.
             </Text>
             <Pressable
               onPress={onOpenReel}

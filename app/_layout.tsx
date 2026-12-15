@@ -24,6 +24,7 @@ import { startTagMessaging } from "@/lib/tagMessaging";
 import * as ScreenOrientation from "expo-screen-orientation";
 import { useNotificationStore } from "@/store/notificationStore";
 import { NotificationToast } from "@/components/notifications/NotificationToast";
+import { AudioPreviewPlayer } from "@/components/audio/AudioPreviewPlayer";
 import { useStoryViewersStore } from "@/store/storyViewersStore";
 import { usePrivateStore } from "@/store/privateStore";
 import { useFollowStore } from "@/store/followStore";
@@ -782,6 +783,8 @@ export default function RootLayout() {
             <InterstitialHost />
             {/* The same banner on every screen: `flash` from any store. */}
             <NotificationToast />
+            {/* Music preview keeps playing when its screen closes. */}
+            <AudioPreviewPlayer />
             {/* The daily check-in asks once a day, from one place. */}
             <DailyCheckInPrompt />
           </LanguageProvider>

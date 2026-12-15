@@ -111,6 +111,8 @@ type EarnState = {
   lastMystery: MysteryGift | null;
   /** The last day the open-app prompt was shown, so it shows once a day. */
   promptDay: string;
+  /** True only after the saved progress for this account has loaded. */
+  hydrated: boolean;
 
   /** The ads watched on the current day, reset when the day changed. */
   watchedOn: (day?: string) => number;
@@ -208,6 +210,7 @@ export const useEarnStore = create<EarnState>((set, get) => ({
   lastCheckInDay: '',
   lastMystery: null,
   promptDay: '',
+  hydrated: false,
 
   watchedOn: (day = todayKey()) => (get().lastWatchDate === day ? get().watchedToday : 0),
 
@@ -264,7 +267,9 @@ export const useEarnStore = create<EarnState>((set, get) => ({
       coins = coinsForDay(dayNumber);
     }
 
-    set({ streakCount: dayNumber, lastCheckInDay: day, lastMystery: mystery });
+    // A claim also marks today's prompt as done, so the daily card cannot ask
+    // again after the coins are in the wallet.
+    set({ streakCount: dayNumber, lastCheckInDay: day, lastMystery: mystery, promptDay: day });
     credit(coins);
     persist(get());
     return { claimed: true, day: dayNumber, coins, mystery };
@@ -285,6 +290,7 @@ export const useEarnStore = create<EarnState>((set, get) => ({
       lastCheckInDay: '',
       lastMystery: null,
       promptDay: '',
+      hydrated: true,
     });
     AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
@@ -297,7 +303,7 @@ async function hydrateEarnStore(): Promise<void> {
   if (!uid) {
     useEarnStore.setState({
       watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false,
-      streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '',
+      streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '', hydrated: true,
     });
     return;
   }
@@ -308,7 +314,12 @@ async function hydrateEarnStore(): Promise<void> {
   } catch {
     // A bad device cache is ignored; the account record is loaded below.
   }
-  const remote = await loadRemoteSettings();
+  let remote: Awaited<ReturnType<typeof loadRemoteSettings>> = null;
+  try {
+    remote = await loadRemoteSettings();
+  } catch {
+    // Offline or a failed request: the device copy is enough to start.
+  }
   if (auth?.currentUser?.uid !== uid) return;
   const remoteProgress = remote?.earnProgress;
   const saved = remoteProgress && typeof remoteProgress === 'object'
@@ -327,6 +338,7 @@ async function hydrateEarnStore(): Promise<void> {
         : '',
     lastMystery: (saved.lastMystery as MysteryGift | null) ?? null,
     promptDay: String(saved.promptDay ?? ''),
+    hydrated: true,
   });
   if (!remoteProgress) persist(useEarnStore.getState());
 }
@@ -336,9 +348,10 @@ if (typeof window !== 'undefined') {
     onAuthStateChanged(auth, (user) => {
       useEarnStore.setState({
         watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false,
-        streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '',
+        streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '', hydrated: false,
       });
       if (user) void hydrateEarnStore();
+      else useEarnStore.setState({ hydrated: true });
     });
   } else {
     void hydrateEarnStore();

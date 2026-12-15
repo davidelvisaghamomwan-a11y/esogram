@@ -68,7 +68,7 @@ export function ReelVideo({
     // one or two seconds after the tap instead of waiting on a large buffer.
     if (Platform.OS !== 'web') {
       try {
-        instance.bufferOptions = { preferredForwardBufferDuration: 15, minBufferForPlayback: 1 };
+        instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
       } catch {
         // An older native module keeps its own buffer defaults.
       }

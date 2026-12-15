@@ -13,11 +13,15 @@ export function StorySoundtrack({ trackId, playing, volume = 1 }: { trackId: str
   const focused = useIsFocused();
   const player = useAudioPlayer(isApiConfigured ? getAudiusStreamUrl(trackId) : null);
   useEffect(() => {
-    player.loop = true;
-    // The editor's Music slider sets this 0 to 1; 1 is the track's own level.
-    player.volume = Math.max(0, Math.min(1, volume));
-    if (playing && focused && isApiConfigured) player.play();
-    else player.pause();
+    try {
+      player.loop = true;
+      // The editor's Music slider sets this 0 to 1; 1 is the track's own level.
+      player.volume = Math.max(0, Math.min(1, volume));
+      if (playing && focused && isApiConfigured) player.play();
+      else player.pause();
+    } catch {
+      // The audio player can be released while the story editor closes.
+    }
   }, [player, playing, focused, volume]);
   return null;
 }

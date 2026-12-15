@@ -1298,31 +1298,53 @@ async function health(_request, env) {
 }
 
 const AUDIUS_API_BASE = 'https://api.audius.co/v1';
+const AUDIUS_FALLBACK_BASES = [
+  'https://discoveryprovider.audius.co/v1',
+  'https://api.audius.co/v1',
+];
+
+function audiusUrl(base, pathname, params, appName = false) {
+  const url = new URL(`${base}${pathname}`);
+  if (appName) url.searchParams.set('app_name', 'esogram');
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+  }
+  return url.toString();
+}
 
 /** Calls Audius from the Worker so the API key never reaches the app bundle. */
 async function audiusRequest(env, pathname, params = {}) {
   if (!env.AUDIUS_API_KEY) {
     throw new HttpError(503, 'music_not_configured', 'Audius music is not configured on the server');
   }
-  const url = new URL(`${AUDIUS_API_BASE}${pathname}`);
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+  // The keyed gateway can rate-limit search calls while public discovery nodes
+  // still answer. Try the keyed call, then the keyless public endpoints.
+  const attempts = [{ base: AUDIUS_API_BASE, key: env.AUDIUS_API_KEY, appName: false }];
+  for (const base of AUDIUS_FALLBACK_BASES) attempts.push({ base, key: '', appName: true });
+  let lastStatus = 0;
+  let reached = false;
+  for (const attempt of attempts) {
+    let response;
+    try {
+      response = await fetch(audiusUrl(attempt.base, pathname, params, attempt.appName), {
+        headers: { Accept: 'application/json', ...(attempt.key ? { 'x-api-key': attempt.key } : {}) },
+      });
+    } catch {
+      continue;
+    }
+    reached = true;
+    lastStatus = response.status;
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      continue;
+    }
+    const payload = await response.json().catch(() => null);
+    if (!payload || payload.data === undefined) continue;
+    return payload.data;
   }
-  let response;
-  try {
-    response = await fetch(url.toString(), {
-      headers: { Accept: 'application/json', 'x-api-key': env.AUDIUS_API_KEY },
-    });
-  } catch {
-    throw new HttpError(502, 'music_unavailable', 'Audius could not be reached');
-  }
-  if (response.status === 429) throw new HttpError(429, 'music_rate_limited', 'Audius is busy. Try again shortly.');
-  if (!response.ok) throw new HttpError(502, 'music_upstream_error', 'Audius could not complete the music request');
-  const payload = await response.json().catch(() => null);
-  if (!payload || payload.data === undefined) {
-    throw new HttpError(502, 'music_invalid_response', 'Audius returned an invalid response');
-  }
-  return payload.data;
+  if (!reached) throw new HttpError(502, 'music_unavailable', 'Audius could not be reached');
+  if (lastStatus === 429) throw new HttpError(429, 'music_rate_limited', 'Audius is busy. Try again shortly.');
+  throw new HttpError(502, 'music_upstream_error', 'Audius could not complete the music request');
 }
 
 function mapAudiusTrack(track) {
@@ -1476,30 +1498,47 @@ async function musicTrackStream(request, env, params) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(trackId)) {
     throw new HttpError(400, 'invalid_track', 'Invalid Audius track ID');
   }
-  const url = `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(trackId)}/stream`;
-  const headers = { 'x-api-key': env.AUDIUS_API_KEY };
   const range = request.headers.get('range');
-  if (range) headers.Range = range;
-  let upstream;
-  try {
-    // Do not forward the private x-api-key header to Audius' redirected CDN host.
-    const gateway = await fetch(url, { headers, redirect: 'manual' });
-    if (gateway.status >= 300 && gateway.status < 400) {
-      const location = gateway.headers.get('location');
-      if (!location) throw new Error('Audius stream redirect omitted its location');
-      const target = new URL(location, url);
-      if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
-      const streamHeaders = {};
-      if (range) streamHeaders.Range = range;
-      upstream = await fetch(target.toString(), { headers: streamHeaders, redirect: 'follow' });
-    } else {
-      upstream = gateway;
+  // The keyed gateway can rate-limit playback. Fall back to the public
+  // discovery endpoints, which send the same stream redirect without a key.
+  const gateways = [
+    { url: `${AUDIUS_API_BASE}/tracks/${encodeURIComponent(trackId)}/stream`, key: env.AUDIUS_API_KEY },
+    ...AUDIUS_FALLBACK_BASES.map((base) => ({ url: `${base}/tracks/${encodeURIComponent(trackId)}/stream?app_name=esogram`, key: '' })),
+  ];
+  let upstream = null;
+  let lastStatus = 0;
+  for (const gatewayRequest of gateways) {
+    const headers = { ...(gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {}), ...(range ? { Range: range } : {}) };
+    try {
+      // Do not forward the private x-api-key header to Audius' redirected CDN host.
+      const gateway = await fetch(gatewayRequest.url, { headers, redirect: 'manual' });
+      lastStatus = gateway.status;
+      if (gateway.status >= 300 && gateway.status < 400) {
+        const location = gateway.headers.get('location');
+        if (!location) throw new Error('Audius stream redirect omitted its location');
+        const target = new URL(location, gatewayRequest.url);
+        if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
+        const streamHeaders = {};
+        if (range) streamHeaders.Range = range;
+        const result = await fetch(target.toString(), { headers: streamHeaders, redirect: 'follow' });
+        if (result.ok) {
+          upstream = result;
+          break;
+        }
+        lastStatus = result.status;
+        await result.body?.cancel().catch(() => {});
+      } else if (gateway.ok) {
+        upstream = gateway;
+        break;
+      } else {
+        await gateway.body?.cancel().catch(() => {});
+      }
+    } catch {
+      // Try the next gateway.
     }
-  } catch {
-    throw new HttpError(502, 'music_stream_failed', 'Could not connect to the music stream');
   }
-  if (!upstream.ok) {
-    if (upstream.status === 404) throw new HttpError(404, 'track_unavailable', 'This track is no longer available');
+  if (!upstream) {
+    if (lastStatus === 404) throw new HttpError(404, 'track_unavailable', 'This track is no longer available');
     throw new HttpError(502, 'music_stream_failed', 'Audius could not stream this track');
   }
   const responseHeaders = new Headers(CORS);

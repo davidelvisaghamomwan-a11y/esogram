@@ -1,20 +1,16 @@
 /**
- * The soundtrack line under a post.
+ * The soundtrack for a feed post.
  *
- * A video plays its own sound, so this row only names the track there. A photo
- * cannot play itself, so the row gets a Play / Pause button and streams the
- * track from the Worker. The name opens the audio page, and "Use audio" starts
- * a new reel with the same sound.
- *
- * Playback uses `expo-video` (the engine the feed and Reels already use), not
- * `expo-av`. The row owns one player and stops it when the card scrolls away.
+ * A photo post shows a mute / unmute button on the bottom-right corner of the
+ * picture, like Instagram. The track plays while the post is on screen.
+ * A video post plays its own sound, so this only names the track under it.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEvent } from 'expo';
 import { router } from 'expo-router';
 import { useVideoPlayer } from 'expo-video';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
@@ -23,23 +19,24 @@ type Props = {
   audio: PostAudio;
   /** The card is on screen; a photo's track plays only then. */
   active: boolean;
-  /** True for a photo post, which needs its own Play button. */
+  /** True for a photo post, which owns the sound and its mute button. */
   playable: boolean;
+  /** Draw the button over the photo instead of a row under the post. */
+  overlay?: boolean;
 };
 
-export function PostAudioRow({ audio, active, playable }: Props) {
+export function PostAudioRow({ audio, active, playable, overlay = false }: Props) {
   const theme = useTheme();
+  const [muted, setMuted] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const player = useVideoPlayer(null, (instance) => {
     instance.loop = true;
     instance.timeUpdateEventInterval = 1;
   });
-  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
-  const [failed, setFailed] = useState(false);
 
-  // Load the track once per id. A photo's music is independent of the video
-  // mute switch: scrolling onto the photo starts its chosen song.
+  // Load the track once per id.
   useEffect(() => {
     if (!playable || !audio.id) return;
     setFailed(false);
@@ -50,93 +47,61 @@ export function PostAudioRow({ audio, active, playable }: Props) {
     }
     try {
       player.replace({ uri: url });
-      player.muted = false;
       player.volume = clampVolume(audio.musicVolume);
+      player.muted = muted;
     } catch {
       setFailed(true);
     }
-  }, [audio, playable, player]);
+  }, [audio, muted, playable, player]);
 
-  // Follow the feed: play while the photo is visible, stop when it scrolls
-  // away. No pause in cleanup: expo-video releases the player itself.
+  // Play while the photo is visible, stop when it scrolls away. The mute
+  // button only changes the sound, not whether the track runs.
   useEffect(() => {
     if (!playable) return;
     try {
+      player.muted = muted;
       if (active && !failed) player.play();
       else player.pause();
     } catch {
       // The player can be gone during a route change; nothing to stop.
     }
-  }, [active, failed, playable, player, status]);
+  }, [active, failed, muted, playable, player, status]);
 
-  const toggle = () => {
-    try {
-      if (isPlaying) {
-        player.pause();
-        return;
-      }
-      const url = getTrackStreamUrl(audio);
-      if (!url) {
-        setFailed(true);
-        return;
-      }
-      if (status === 'error') {
-        player.replace({ uri: url });
-      }
-      player.muted = false;
-      player.volume = clampVolume(audio.musicVolume);
-      player.play();
-    } catch {
-      setFailed(true);
-    }
-  };
+  // A video post: just the track name under the card. No "Use audio" button.
+  if (!playable && !overlay) {
+    return (
+      <View style={[styles.row, { borderTopColor: theme.border }]}>
+        <Ionicons name="musical-notes-outline" size={18} color={theme.text} />
+        <Pressable
+          onPress={() => router.push(`/reels/audio/${audio.id}` as never)}
+          style={styles.main}
+          accessibilityRole="link"
+          accessibilityLabel={`Open audio ${audio.name}`}>
+          <View style={styles.text}>
+            <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
+              {audio.name}
+            </Text>
+            <Text style={[styles.artist, { color: theme.textMuted }]} numberOfLines={1}>
+              {failed ? 'This music could not play' : audio.artist}
+            </Text>
+          </View>
+        </Pressable>
+      </View>
+    );
+  }
 
   return (
-    <View style={[styles.row, { borderTopColor: theme.border }]}>
-      {playable ? (
-        <Pressable
-          onPress={toggle}
-          hitSlop={8}
-          style={[styles.play, { borderColor: theme.border }]}
-          accessibilityRole="button"
-          accessibilityLabel={isPlaying ? `Pause ${audio.name}` : `Play ${audio.name}`}>
-          {status === 'loading' && !failed ? (
-            <ActivityIndicator size="small" color={theme.text} />
-          ) : (
-            <Ionicons
-              name={isPlaying ? 'pause' : 'play'}
-              size={16}
-              color={failed ? theme.textMuted : theme.text}
-            />
-          )}
-        </Pressable>
-      ) : (
-        <Ionicons name="musical-notes-outline" size={18} color={theme.text} />
-      )}
-
-      <Pressable
-        onPress={() => router.push(`/reels/audio/${audio.id}` as never)}
-        style={styles.main}
-        accessibilityRole="link"
-        accessibilityLabel={`Open audio ${audio.name}`}>
-        <View style={styles.text}>
-          <Text style={[styles.name, { color: theme.text }]} numberOfLines={1}>
-            {audio.name}
-          </Text>
-          <Text style={[styles.artist, { color: theme.textMuted }]} numberOfLines={1}>
-            {failed ? 'This music could not play' : audio.artist}
-          </Text>
-        </View>
-      </Pressable>
-
-      <Pressable
-        onPress={() => router.push(`/create/reel?audio=${audio.id}` as never)}
-        style={[styles.useAudio, { borderColor: theme.border }]}
-        accessibilityRole="button"
-        accessibilityLabel="Use this audio in a reel">
-        <Text style={[styles.useAudioText, { color: theme.text }]}>Use audio</Text>
-      </Pressable>
-    </View>
+    <Pressable
+      onPress={() => setMuted((value) => !value)}
+      style={[styles.muteButton, overlay ? styles.muteOverlay : null]}
+      accessibilityRole="button"
+      accessibilityLabel={muted ? `Unmute ${audio.name}` : `Mute ${audio.name}`}>
+      <Ionicons
+        name={muted || failed ? 'volume-mute' : 'volume-high'}
+        size={18}
+        color="#FFFFFF"
+      />
+    </Pressable>
   );
 }
 
@@ -149,23 +114,22 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  play: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   main: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 32 },
   text: { flex: 1 },
   name: { fontSize: 13, fontWeight: '700' },
   artist: { fontSize: 11, marginTop: 1 },
-  useAudio: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+  muteButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  useAudioText: { fontSize: 12, fontWeight: '700' },
+  muteOverlay: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    zIndex: 5,
+  },
 });

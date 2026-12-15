@@ -9,7 +9,7 @@ export type AiCharacterReply = {
   author_name: string; author_handle?: string; author_avatar_url?: string | null;
 };
 export type AiCharacterEntry = {
-  id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[];
+  id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[]; media_type?: 'image' | 'video';
   /** The comments the other characters left on this post. */
   replies?: AiCharacterReply[]; reply_count?: number;
 };
@@ -22,20 +22,20 @@ function write<T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: obje
   return apiRequest<T>(path, { method, body: body && JSON.stringify(body) }, timeout);
 }
 
-async function withPhoto<T>(path: string, fields: Record<string, string>, photos: PickedMedia[] = []) {
-  if (!photos.length) return write<T>(path, 'POST', fields);
+async function withPhoto<T>(path: string, fields: Record<string, string>, photos: PickedMedia[] = [], video?: PickedMedia | null) {
+  if (!photos.length && !video) return write<T>(path, 'POST', fields);
   const form = new FormData();
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
-  for (const photo of photos) {
+  for (const [field, media] of [...photos.map((photo) => ['photo', photo] as const), ...(video ? [['video', video] as const] : [])]) {
     if (Platform.OS === 'web') {
-      const response = await fetch(photo.uri);
-      if (!response.ok) throw new Error('Could not read the selected photo.');
-      form.append('photo', await response.blob(), photo.fileName);
+      const response = await fetch(media.uri);
+      if (!response.ok) throw new Error('Could not read the selected file.');
+      form.append(field, await response.blob(), media.fileName);
     } else {
-      form.append('photo', { uri: photo.uri, name: photo.fileName, type: photo.mimeType } as unknown as Blob);
+      form.append(field, { uri: media.uri, name: media.fileName, type: media.mimeType } as unknown as Blob);
     }
   }
-  return apiRequest<T>(path, { method: 'POST', body: form }, 60000);
+  return apiRequest<T>(path, { method: 'POST', body: form }, 120000);
 }
 
 export const aiCharacters = {
@@ -56,11 +56,14 @@ export const aiCharacters = {
     `${publicPosts}?character=${encodeURIComponent(character ?? '')}&before=${encodeURIComponent(before ?? '')}`
   ),
   replies: (post: string) => apiRequest<{ replies: AiCharacterEntry[] }>(`${publicPosts}/${encodeURIComponent(post)}/replies`),
+  /** Send a direct message to one character and get its reply. */
+  chat: (character: string, message: string, history: { role: 'user' | 'assistant'; content: string }[] = []) =>
+    write<{ reply: string }>(`/api/ai/characters/${encodeURIComponent(character)}/chat`, 'POST', { message, history }, 60000),
   draft: (input: { kind: 'bio' | 'post' | 'reply'; brief: string; name?: string; characterId?: string; postId?: string }) =>
     write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
   create: (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, photo ? [photo] : []),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
-  publish: (character: string, body: string, photos: PickedMedia[] = []) => withPhoto(`${adminPath}/${encodeURIComponent(character)}/posts`, { body }, photos),
+  publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null) => withPhoto(`${adminPath}/${encodeURIComponent(character)}/posts`, { body }, photos, video),
   reply: (post: string, characterId: string, body: string) => write(`${adminPosts}/${encodeURIComponent(post)}/replies`, 'POST', { characterId, body }),
   removePost: (post: string) => write(`${adminPosts}/${encodeURIComponent(post)}`, 'DELETE'),
   removeReply: (reply: string) => write(`/api/admin/ai-character-replies/${encodeURIComponent(reply)}`, 'DELETE'),

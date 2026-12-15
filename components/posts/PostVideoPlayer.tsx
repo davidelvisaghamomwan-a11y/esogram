@@ -91,6 +91,14 @@ export function PostVideoPlayer({
     instance.loop = true;
     instance.muted = true;
     instance.timeUpdateEventInterval = 0.25;
+    // Start after a small buffer so the clip plays sooner on mobile data.
+    if (Platform.OS !== 'web') {
+      try {
+        instance.bufferOptions = { preferredForwardBufferDuration: 10, minBufferForPlayback: 0.4 };
+      } catch {
+        // An older native module keeps its own buffer defaults.
+      }
+    }
   });
   const audioPlayer = useVideoPlayer(null, (instance) => {
     instance.loop = true;

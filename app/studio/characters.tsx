@@ -28,6 +28,7 @@ export default function AiCharactersScreen() {
   const [bio, setBio] = useState('');
   const [avatar, setAvatar] = useState<PickedMedia | null>(null);
   const [photos, setPhotos] = useState<PickedMedia[]>([]);
+  const [video, setVideo] = useState<PickedMedia | null>(null);
   const [concept, setConcept] = useState('');
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
@@ -99,6 +100,7 @@ export default function AiCharactersScreen() {
     setDraft('');
     setBrief('');
     setPhotos([]);
+    setVideo(null);
   }
   async function selectPhoto(set: (value: PickedMedia | null) => void) {
     try {
@@ -144,7 +146,25 @@ export default function AiCharactersScreen() {
         return;
       }
       setError('');
+      setVideo(null);
       setPhotos(selectedPhotos);
+    } catch (problem) { setError(message(problem)); }
+  }
+  async function selectPostVideo() {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['videos'], quality: 0.9,
+      });
+      if (result.canceled || !result.assets[0]) return;
+      const selectedVideo = toPickedMedia(result.assets[0], 'video');
+      const allowed = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp'];
+      if (validateMedia(selectedVideo) || !allowed.includes(selectedVideo.mimeType) || (selectedVideo.fileSize ?? 0) > 80 * 1024 * 1024) {
+        setError('Choose an MP4, MOV or WebM video up to 80 MB.');
+        return;
+      }
+      setError('');
+      setPhotos([]);
+      setVideo(selectedVideo);
     } catch (problem) { setError(message(problem)); }
   }
   function chooseFilter(id: string) {
@@ -242,16 +262,21 @@ export default function AiCharactersScreen() {
                 {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
                 {!open && <>
                   {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
+                  {button(video ? 'Change post video' : 'Choose post video', () => void selectPostVideo())}
                   {photos.length > 0 && <ScrollView horizontal accessibilityLabel="Selected post photos">
                     {photos.map((photo, index) => <View key={`${photo.uri}-${index}`} style={styles.selectedPhoto}>
                       <Image source={{ uri: photo.uri }} accessibilityLabel={`Selected photo ${index + 1}`} style={styles.avatarPreview} />
                       {button(`Remove photo ${index + 1}`, () => setPhotos((current) => current.filter((_, i) => i !== index)))}
                     </View>)}
                   </ScrollView>}
+                  {video ? <View style={styles.actions}>
+                    <Text style={{ color: theme.text }} numberOfLines={1}>Video: {video.fileName}</Text>
+                    {button('Remove post video', () => setVideo(null))}
+                  </View> : null}
                 </>}
                 {button(open ? 'Publish reply' : 'Publish post', () => void perform(async () => {
                   if (open) await aiCharacters.reply(open.id, selected.id, draft);
-                  else await aiCharacters.publish(selected.id, draft, photos);
+                  else await aiCharacters.publish(selected.id, draft, photos, video);
                   resetComposer();
                   setNotice(open ? 'Reply published.' : 'Post published.');
                   if (open) setReplies((await aiCharacters.replies(open.id)).replies);
@@ -259,7 +284,7 @@ export default function AiCharactersScreen() {
                     setFilter('');
                     await load();
                   }
-                }), !draft.trim() && (Boolean(open) || photos.length === 0))}
+                }), !draft.trim() && (Boolean(open) || (photos.length === 0 && !video)))}
               </>
             ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
             {open ? button('Write a new post instead', () => { setOpen(null); setReplies(null); resetComposer(); }) : null}

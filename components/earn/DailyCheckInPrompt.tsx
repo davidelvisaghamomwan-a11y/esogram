@@ -28,6 +28,7 @@ export function DailyCheckInPrompt() {
   const streakCount = useEarnStore((state) => state.streakCount);
   const lastCheckInDay = useEarnStore((state) => state.lastCheckInDay);
   const promptDay = useEarnStore((state) => state.promptDay);
+  const hydrated = useEarnStore((state) => state.hydrated);
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
 
@@ -41,14 +42,20 @@ export function DailyCheckInPrompt() {
   const onCheckInPage = pathname.startsWith('/ads/checkin');
 
   useEffect(() => {
-    if (onCheckInPage || claimedToday || promptDay === todayKey()) return;
+    // Never ask before the saved progress for this account has loaded. Without
+    // this, a slow load lets the card open again on every app launch.
+    if (!hydrated) return;
+    if (onCheckInPage || claimedToday || promptDay === todayKey()) {
+      setOpen(false);
+      return;
+    }
     // A short wait, so the feed is on screen before the card appears.
     const timer = setTimeout(() => {
       useEarnStore.getState().markPromptShown();
       setOpen(true);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [claimedToday, onCheckInPage, promptDay]);
+  }, [claimedToday, hydrated, onCheckInPage, promptDay]);
 
   const close = () => setOpen(false);
 
