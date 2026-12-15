@@ -1286,7 +1286,7 @@ export default function StoryEditorScreen() {
           rail for the tools, and the audience buttons along the bottom. */}
       {tool !== 'text' && !filtersOpen ? (
         <View style={[styles.top, { paddingTop: 8 }]}>
-          <TopButton icon="arrow-back" label="Back" onPress={() => goBack('/story/camera')} />
+          <TopButton icon="close" label="Close story editor" onPress={() => goBack('/story/camera')} />
           <View style={styles.topSpacer} />
           <TopButton icon="ellipsis-horizontal" label="More tools" onPress={() => setMoreOpen(true)} />
         </View>
@@ -1301,15 +1301,15 @@ export default function StoryEditorScreen() {
       ) : null}
       {tool === null && !filtersOpen ? (
         <View style={styles.storyRail} pointerEvents="box-none">
-          <TopButton icon="brush-outline" label="Draw" onPress={() => setTool('draw')} />
           <TopButton symbol="Aa" label="Text" onPress={() => openText()} />
-          <TopButton icon="happy-outline" label="Sticker" onPress={() => setTool('sticker')} />
+          <TopButton icon="happy-outline" label="Stickers" onPress={() => setTool('sticker')} />
           <TopButton
             icon="musical-notes"
             label="Add music"
             active={Boolean(music)}
             onPress={() => setTool('music')}
           />
+          <TopButton icon="brush-outline" label="Draw" onPress={() => setTool('draw')} />
           <TopButton
             icon="color-filter-outline"
             label="Effects"
@@ -2430,8 +2430,8 @@ function ConfigForm({
 
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, alignItems: 'center', backgroundColor: STORY.background },
-  canvas: { overflow: 'hidden', borderRadius: 24, backgroundColor: STORY.background },
+  screen: { flex: 1, alignItems: 'center', backgroundColor: '#000000' },
+  canvas: { overflow: 'hidden', borderRadius: 18, backgroundColor: '#000000' },
   mediaEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   mediaEmptyText: { color: STORY.muted, fontSize: 14 },
   top: {
@@ -2447,20 +2447,22 @@ const styles = StyleSheet.create({
   topSpacer: { flex: 1 },
   storyRail: {
     position: 'absolute',
-    right: 10,
-    top: 86,
+    right: 12,
+    top: 84,
     alignItems: 'center',
-    gap: 10,
+    gap: 11,
   },
   topButton: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor: 'rgba(18,18,18,0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topButtonActive: { backgroundColor: 'rgba(0,0,0,0.6)' },
+  topButtonActive: { backgroundColor: 'rgba(255,255,255,0.22)', borderColor: 'rgba(255,255,255,0.35)' },
   aaText: { color: '#FFFFFF', fontSize: 18, fontWeight: '800' },
   effectsTop: { position: 'absolute', top: 4, right: 8 },
   effectsDone: { minWidth: 64, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
@@ -2497,11 +2499,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    minHeight: 44,
-    paddingLeft: 6,
-    paddingRight: 14,
-    borderRadius: 22,
-    backgroundColor: 'rgba(0,0,0,0.7)',
+    minHeight: 46,
+    paddingLeft: 7,
+    paddingRight: 15,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+    backgroundColor: 'rgba(18,18,18,0.82)',
     flexShrink: 1,
   },
   pillText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
@@ -2634,7 +2638,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     paddingHorizontal: 14,
-    gap: 8,
+    gap: 9,
   },
   storyPillClose: { backgroundColor: '#1DB954' },
   pillTextClose: { color: '#FFFFFF' },
