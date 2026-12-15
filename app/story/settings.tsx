@@ -1,321 +1,145 @@
-/**
- * Story settings — /story/settings (esogram://story/settings).
- *
- * Writes to `useStoryStore.settings`:
- *   Hide story from     (a list of accounts that never see a story)
- *   Close friends       (audience for the Close Friends story)
- *   Allow message replies: Everyone / Followers / Off
- *   Allow sharing
- *   Save to archive     (ON by default)
- *   Save to gallery
- *
- * Close Friends membership is not stored here: this page reads and writes
- * `settingsStore.closeFriends`, the one list that also drives posts, notes and
- * the close-story viewer star.
- */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Avatar } from '@/components/Avatar';
-import { STORY } from '@/lib/storyTheme';
-import { isApiConfigured } from '@/lib/config';
-import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
-import { useProfileStore } from '@/store/profileStore';
-import { useStoryStore } from '@/store/storyStore';
-import { useSettingsStore } from '@/store/settingsStore';
-import { useCloseFriendsStore } from '@/store/closeFriendsStore';
-import { Notice, useNotice } from '@/components/profile/ui';
-import { go, goBack } from '@/utils/navigation';
+import {
+  DEFAULT_CAMERA_PREFERENCES,
+  getCameraPreferences,
+  setCameraPreferences,
+  type CameraPreferences,
+  type CameraTimer,
+} from '@/lib/cameraPrefs';
+import { goBack } from '@/utils/navigation';
 
-export default function StorySettingsScreen() {
+export default function CameraSettingsScreen() {
   const insets = useSafeAreaInsets();
-  const me = useProfileStore((state) => state.me);
-  const users = useProfileStore((state) => state.users);
-  const followingList = useProfileStore((state) => state.following[state.me]);
-  const following = followingList ?? [];
-  const settings = useStoryStore((state) => state.settings);
-  const updateSettings = useStoryStore((state) => state.updateSettings);
-  const closeFriends = useSettingsStore((state) => state.closeFriends);
-  const hiddenAccounts = useSettingsStore((state) => state.hideStoryFrom);
-  const setAudienceMember = useSettingsStore((state) => state.setStoryAudienceMember);
-  const { notice, show } = useNotice();
-  const [openList, setOpenList] = useState<'hide' | 'close' | null>(null);
-  const [sharingReady, setSharingReady] = useState(!isApiConfigured);
+  const [prefs, setPrefs] = useState<CameraPreferences>(DEFAULT_CAMERA_PREFERENCES);
+  const [ready, setReady] = useState(false);
+
   useEffect(() => {
     let active = true;
-    if (isApiConfigured) void loadRemoteSettings().then((remote) => {
-      if (active && typeof remote?.storyAllowSharing === 'boolean') updateSettings({ allowSharing: remote.storyAllowSharing });
-    }).finally(() => { if (active) setSharingReady(true); });
+    void getCameraPreferences().then((value) => {
+      if (active) {
+        setPrefs(value);
+        setReady(true);
+      }
+    });
     return () => { active = false; };
-  }, [updateSettings]);
+  }, []);
 
-  const people = following.length
-    ? following
-    : Object.keys(users).filter((username) => username !== me);
+  const update = (patch: Partial<CameraPreferences>) => {
+    setPrefs((current) => ({ ...current, ...patch }));
+    void setCameraPreferences(patch);
+  };
+
+  const cycleTimer = () => {
+    const next: CameraTimer = prefs.timer === 0 ? 3 : prefs.timer === 3 ? 10 : 0;
+    update({ timer: next });
+  };
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.header}>
-        <Pressable onPress={() => goBack('/story/camera')} hitSlop={10} accessibilityLabel="Back">
-          <Ionicons name="chevron-back" size={26} color={STORY.text} />
+        <Pressable onPress={() => goBack('/story/camera')} hitSlop={12} accessibilityLabel="Back">
+          <Ionicons name="chevron-back" size={27} color="#FFFFFF" />
         </Pressable>
-        <Text style={styles.title}>Story settings</Text>
-        <View style={{ width: 26 }} />
+        <Text style={styles.headerTitle}>Camera settings</Text>
+        <View style={{ width: 27 }} />
       </View>
 
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 30 }]}>
-        <Section title="Sharing">
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 32 }}>
+        <Text style={styles.intro}>Choose how the camera opens and how your capture tools behave.</Text>
+
+        <Text style={styles.section}>CAMERA</Text>
+        <View style={styles.card}>
           <View style={styles.row}>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Allow message replies</Text>
-              <Text style={styles.rowHint}>Who can answer a story from the reply bar</Text>
+            <View style={styles.copy}>
+              <Text style={styles.label}>Start in</Text>
+              <Text style={styles.hint}>Choose the mode shown when the camera opens</Text>
+            </View>
+            <View style={styles.segment}>
+              {(['photo', 'video'] as const).map((mode) => (
+                <Pressable
+                  key={mode}
+                  disabled={!ready}
+                  onPress={() => update({ defaultMode: mode })}
+                  style={[styles.segmentButton, prefs.defaultMode === mode && styles.segmentActive]}>
+                  <Text style={[styles.segmentText, prefs.defaultMode === mode && styles.segmentTextActive]}>
+                    {mode === 'photo' ? 'Photo' : 'Video'}
+                  </Text>
+                </Pressable>
+              ))}
             </View>
           </View>
-          <View style={styles.segment}>
-            {(['everyone', 'followers', 'off'] as const).map((value) => (
-              <Pressable
-                key={value}
-                onPress={() => updateSettings({ replies: value })}
-                style={[styles.segmentButton, settings.replies === value && styles.segmentActive]}
-                accessibilityRole="button"
-                accessibilityLabel={`Replies ${value}`}
-              >
-                <Text style={[styles.segmentText, settings.replies === value && styles.segmentTextActive]}>
-                  {value === 'everyone' ? 'Everyone' : value === 'followers' ? 'Followers' : 'Off'}
-                </Text>
-              </Pressable>
-            ))}
+          <SettingSwitch title="Grid lines" hint="Show a 3 × 3 guide while framing a shot" value={prefs.grid} disabled={!ready} onChange={(grid) => update({ grid })} />
+          <View style={styles.row}>
+            <View style={styles.copy}>
+              <Text style={styles.label}>Photo timer</Text>
+              <Text style={styles.hint}>Delay before taking a photo</Text>
+            </View>
+            <Pressable disabled={!ready} onPress={cycleTimer} style={styles.valueButton}>
+              <Text style={styles.valueText}>{prefs.timer === 0 ? 'Off' : prefs.timer + ' sec'}</Text>
+              <Ionicons name="chevron-forward" size={17} color="#A8A8AD" />
+            </Pressable>
           </View>
-          <ToggleRow
-            title="Allow sharing"
-            hint="Let people share your story in a message"
-            value={settings.allowSharing}
-            disabled={!sharingReady}
-            onChange={(value) => {
-              if (!isApiConfigured) { updateSettings({ allowSharing: value }); return; }
-              setSharingReady(false);
-              void saveSetting('storyAllowSharing', value).then((result) => {
-                if (result.ok) updateSettings({ allowSharing: value }); else show('Could not save sharing settings. Try again.');
-              }).finally(() => setSharingReady(true));
-            }}
-          />
-          <ToggleRow
-            title="Also share to Facebook"
-            hint="Saves the choice only. No Facebook account is linked in this app."
-            value={settings.shareToFacebook}
-            onChange={(value) => updateSettings({ shareToFacebook: value })}
-          />
-          <ToggleRow
-            title="Save viewers data"
-            hint="Keep viewers and likes after the story expires"
-            value={settings.saveViewers}
-            onChange={(value) => updateSettings({ saveViewers: value })}
-          />
-          <ToggleRow
-            title="Save to archive"
-            hint="Keep the story after 24 hours"
-            value={settings.saveToArchive}
-            onChange={(value) => updateSettings({ saveToArchive: value })}
-          />
-          <ToggleRow
-            title="Save to gallery"
-            hint="Also save the photo or video to the device"
-            value={settings.saveToGallery}
-            onChange={(value) => updateSettings({ saveToGallery: value })}
-          />
-        </Section>
+          <SettingSwitch title="Mirror front camera" hint="Keep selfie previews mirrored" value={prefs.beauty} disabled={!ready} onChange={(beauty) => update({ beauty })} />
+        </View>
 
-        <Section title="Audience">
-          <Pressable
-            onPress={() => setOpenList(openList === 'hide' ? null : 'hide')}
-            style={styles.row}
-            accessibilityRole="button"
-            accessibilityLabel="Hide story from"
-          >
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Hide story from</Text>
-              <Text style={styles.rowHint}>
-                {hiddenAccounts.length ? `${hiddenAccounts.length} account(s)` : 'Nobody yet'}
-              </Text>
-            </View>
-            <Ionicons name={openList === 'hide' ? 'chevron-up' : 'chevron-down'} size={19} color={STORY.muted} />
-          </Pressable>
-          {openList === 'hide'
-            ? people.map((username) => {
-                const hidden = hiddenAccounts.includes(username);
-                return (
-                  <Pressable
-                    key={username}
-                    onPress={() => void setAudienceMember('hideStoryFrom', username, !hidden).then((ok) => {
-                      if (!ok) show('Could not update story privacy. Try again.');
-                    })}
-                    style={styles.personRow}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${hidden ? 'Unhide' : 'Hide'} from ${username}`}
-                  >
-                    <Avatar source={users[username]?.avatar} name={username} size={34} />
-                    <Text style={styles.personName}>{username}</Text>
-                    <Ionicons
-                      name={hidden ? 'eye-off' : 'eye-outline'}
-                      size={18}
-                      color={hidden ? STORY.heart : STORY.muted}
-                    />
-                  </Pressable>
-                );
-              })
-            : null}
+        <Text style={styles.section}>CAPTURE TOOLS</Text>
+        <View style={styles.card}>
+          <SettingSwitch title="Soft selfie light" hint="Add a subtle preview light when using the front camera" value={prefs.beauty} disabled={!ready} onChange={(beauty) => update({ beauty })} />
+          <SettingSwitch title="Portrait preview" hint="Add a soft edge vignette to the preview" value={prefs.portrait} disabled={!ready} onChange={(portrait) => update({ portrait })} />
+          <SettingSwitch title="Dual camera preview" hint="Show the front camera in a small overlay while using the rear camera" value={prefs.dual} disabled={!ready} onChange={(dual) => update({ dual })} />
+        </View>
 
-          <Pressable
-            onPress={() => setOpenList(openList === 'close' ? null : 'close')}
-            style={styles.row}
-            accessibilityRole="button"
-            accessibilityLabel="Close friends list"
-          >
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Close friends</Text>
-              <Text style={styles.rowHint}>{closeFriends.length} people</Text>
-            </View>
-            <Ionicons name={openList === 'close' ? 'chevron-up' : 'chevron-down'} size={19} color={STORY.muted} />
-          </Pressable>
-          {openList === 'close'
-            ? people.map((username) => {
-                const included = closeFriends.includes(username);
-                return (
-                  <Pressable
-                    key={username}
-                    onPress={() => void (async () => {
-                      const friends = useCloseFriendsStore.getState();
-                      const result = included ? await friends.removeCloseFriend(username) : await friends.addCloseFriend(username);
-                      if (result === false || result === 'failed') show('Could not update Close Friends. Try again.');
-                      else if (result === 'not_following') show('Follow this account first.');
-                    })()}
-                    style={styles.personRow}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${included ? 'Remove' : 'Add'} ${username} ${included ? 'from' : 'to'} close friends`}
-                  >
-                    <Avatar source={users[username]?.avatar} name={username} size={34} />
-                    <Text style={styles.personName}>{username}</Text>
-                    <Ionicons
-                      name={included ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={20}
-                      color={included ? STORY.green : STORY.muted}
-                    />
-                  </Pressable>
-                );
-              })
-            : null}
-          <Pressable onPress={() => go('/settings/close-friends')} style={styles.linkRow}>
-            <Text style={styles.linkText}>Manage close friends in Settings</Text>
-            <Ionicons name="chevron-forward" size={16} color={STORY.muted} />
-          </Pressable>
-          <Pressable onPress={() => go('/settings/hide-story')} style={styles.linkRow}>
-            <Text style={styles.linkText}>Manage hidden accounts in Settings</Text>
-            <Ionicons name="chevron-forward" size={16} color={STORY.muted} />
-          </Pressable>
-        </Section>
-
-        <Text style={styles.footnote}>
-          Privacy changes apply to your active stories. Close Friends stories only reach
-          the people on that list.
-        </Text>
+        <Pressable
+          onPress={() => {
+            setPrefs(DEFAULT_CAMERA_PREFERENCES);
+            void setCameraPreferences(DEFAULT_CAMERA_PREFERENCES);
+          }}
+          disabled={!ready}
+          style={styles.reset}>
+          <Text style={styles.resetText}>Reset camera settings</Text>
+        </Pressable>
+        <Text style={styles.footnote}>Your preferences are saved on this device and will be restored the next time you open Esogram.</Text>
       </ScrollView>
-      <Notice message={notice} />
     </View>
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      <View style={styles.card}>{children}</View>
-    </View>
-  );
-}
-
-function ToggleRow({
-  title,
-  hint,
-  value,
-  onChange,
-  disabled,
-}: {
-  title: string;
-  hint: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
-  disabled?: boolean;
+function SettingSwitch({ title, hint, value, disabled, onChange }: {
+  title: string; hint: string; value: boolean; disabled?: boolean; onChange: (value: boolean) => void;
 }) {
   return (
     <View style={styles.row}>
-      <View style={styles.rowText}>
-        <Text style={styles.rowTitle}>{title}</Text>
-        <Text style={styles.rowHint}>{hint}</Text>
+      <View style={styles.copy}>
+        <Text style={styles.label}>{title}</Text>
+        <Text style={styles.hint}>{hint}</Text>
       </View>
-      <Switch
-        value={value}
-        disabled={disabled}
-        onValueChange={onChange}
-        trackColor={{ false: '#3A3A3A', true: STORY.blue }}
-        thumbColor="#FFFFFF"
-        accessibilityLabel={title}
-      />
+      <Switch value={value} disabled={disabled} onValueChange={onChange} trackColor={{ false: '#39393D', true: '#3797F0' }} thumbColor="#FFFFFF" />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: STORY.background },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  title: { color: STORY.text, fontSize: 17, fontWeight: '700' },
-  content: { paddingHorizontal: 16, gap: 18 },
-  section: { gap: 8 },
-  sectionTitle: { color: STORY.muted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6 },
-  card: { backgroundColor: STORY.sheet, borderRadius: 14, paddingHorizontal: 14 },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: STORY.sheetBorder,
-  },
-  rowText: { flex: 1 },
-  rowTitle: { color: STORY.text, fontSize: 15, fontWeight: '500' },
-  rowHint: { color: STORY.muted, fontSize: 12, marginTop: 2 },
-  segment: {
-    flexDirection: 'row',
-    backgroundColor: STORY.input,
-    borderRadius: 10,
-    padding: 3,
-    marginVertical: 8,
-  },
-  segmentButton: { flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: 8 },
+  screen: { flex: 1, backgroundColor: '#000000' },
+  header: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 },
+  headerTitle: { color: '#FFFFFF', fontSize: 17, fontWeight: '700' },
+  intro: { color: '#A8A8AD', fontSize: 13, lineHeight: 19, marginTop: 16, marginBottom: 24 },
+  section: { color: '#A8A8AD', fontSize: 12, fontWeight: '700', letterSpacing: 0.8, marginBottom: 9, marginTop: 8 },
+  card: { backgroundColor: '#171719', borderRadius: 13, paddingHorizontal: 14, marginBottom: 22 },
+  row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#343438' },
+  copy: { flex: 1 },
+  label: { color: '#FFFFFF', fontSize: 15, fontWeight: '500' },
+  hint: { color: '#A8A8AD', fontSize: 12, lineHeight: 17, marginTop: 3 },
+  segment: { flexDirection: 'row', backgroundColor: '#303034', padding: 3, borderRadius: 9 },
+  segmentButton: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 7 },
   segmentActive: { backgroundColor: '#FFFFFF' },
-  segmentText: { color: STORY.text, fontSize: 13, fontWeight: '600' },
-  segmentTextActive: { color: '#000000' },
-  personRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 9,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: STORY.sheetBorder,
-  },
-  personName: { flex: 1, color: STORY.text, fontSize: 14, fontWeight: '500' },
-  linkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-  },
-  linkText: { color: STORY.blue, fontSize: 13, fontWeight: '600' },
-  footnote: { color: STORY.muted, fontSize: 12, lineHeight: 18, paddingHorizontal: 2 },
+  segmentText: { color: '#E5E5E7', fontSize: 12, fontWeight: '600' },
+  segmentTextActive: { color: '#111111' },
+  valueButton: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 8, paddingLeft: 8 },
+  valueText: { color: '#3797F0', fontSize: 14, fontWeight: '600' },
+  reset: { alignItems: 'center', paddingVertical: 16 },
+  resetText: { color: '#3797F0', fontSize: 14, fontWeight: '600' },
+  footnote: { color: '#77777D', fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 4 },
 });
