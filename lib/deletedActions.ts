@@ -12,6 +12,7 @@ import { clearSecureTokens } from '@/lib/secureTokens';
 import { SESSION_STORAGE_KEY } from '@/lib/session';
 import type { DeletedInfo } from '@/data/mockDeleted';
 import { useAccountStore } from '@/store/accountStore';
+import { auth } from '@/lib/firebase';
 import { useProfileStore } from '@/store/profileStore';
 
 /** Remove the signed-in account and every token, keeping its data. */
@@ -36,24 +37,14 @@ export async function endDeletedAccountSession(info: DeletedInfo): Promise<void>
  * already intact; `replaceMe` makes them visible again.
  */
 export async function restoreDeletedAccountSession(info: DeletedInfo): Promise<boolean> {
-  const accounts = useAccountStore.getState();
-  const existing = accounts.accounts.find((account) => account.username === info.username);
-
-  if (existing) {
-    const switched = await accounts.switchAccount(existing.id);
-    if (!switched) return false;
-  } else {
-    const added = await accounts.addAccount({
-      username: info.username,
-      name: info.name,
-      avatar: info.avatar,
-      email: info.email,
-    });
-    if (!added) return false;
-  }
-
-  if (useProfileStore.getState().users[info.username]) {
-    useProfileStore.getState().replaceMe(info.username);
-  }
-  return true;
+  const user = auth?.currentUser;
+  if (!user) return false;
+  return useAccountStore.getState().activateAuthenticatedAccount({
+    id: user.uid,
+    username: info.username,
+    name: info.name,
+    avatar: info.avatar,
+    email: user.email ?? info.email,
+    phone: user.phoneNumber ?? '',
+  });
 }
