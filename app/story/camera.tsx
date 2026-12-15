@@ -105,6 +105,7 @@ export default function StoryCameraScreen() {
   const [facingPulse] = useState(() => new Animated.Value(0));
 
   const cameraRef = useRef<CameraView>(null);
+  const cameraReadyRef = useRef(false);
   const holdTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startedAt = useRef(0);
   const recordingRef = useRef(false);
@@ -166,7 +167,7 @@ export default function StoryCameraScreen() {
   };
 
   const capturePhoto = async () => {
-    if (!cameraRef.current || !cameraReady || busy) {
+    if (!cameraRef.current || !cameraReadyRef.current || busy) {
       photoPending.current = false;
       return;
     }
@@ -195,7 +196,7 @@ export default function StoryCameraScreen() {
   };
 
   const requestPhoto = () => {
-    if (!cameraReady || countdown !== null || photoPending.current) return;
+    if (!cameraReadyRef.current || countdown !== null || photoPending.current) return;
     photoPending.current = true;
     // Hands-free uses the 3 second timer even when the timer is off.
     const seconds = timer || (handsFree ? 3 : 0);
@@ -218,7 +219,7 @@ export default function StoryCameraScreen() {
   };
 
   const beginRecording = async () => {
-    if (!cameraRef.current || !cameraReady || recordingRef.current) return;
+    if (!cameraRef.current || !cameraReadyRef.current || recordingRef.current) return;
     recordingRef.current = true;
     didRecord.current = true;
     startedAt.current = Date.now();
@@ -290,6 +291,7 @@ export default function StoryCameraScreen() {
 
   const flip = () => {
     namedHaptic();
+    cameraReadyRef.current = false;
     setCameraReady(false);
     setCameraError('');
     setFacing((value) => (value === 'back' ? 'front' : 'back'));
@@ -377,6 +379,7 @@ export default function StoryCameraScreen() {
         mode={videoMode ? 'video' : 'picture'}
         mirror={facing === 'front' && mirrorFrontCamera}
         onCameraReady={() => {
+          cameraReadyRef.current = true;
           setCameraReady(true);
           setCameraError('');
           if (pendingRecord.current) {
@@ -386,6 +389,7 @@ export default function StoryCameraScreen() {
           }
         }}
         onMountError={({ message }) => {
+          cameraReadyRef.current = false;
           setCameraReady(false);
           setCameraError(message || 'The camera could not be started.');
         }}
