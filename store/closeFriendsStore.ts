@@ -16,7 +16,6 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import {
-  CLOSE_FRIEND_ADDED_AT,
   buildCloseFriends,
   isSeededCloseFriendOf,
   type CloseFriend,
