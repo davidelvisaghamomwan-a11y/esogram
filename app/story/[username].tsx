@@ -173,6 +173,8 @@ export default function StoryViewerScreen() {
   });
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [videoTimeMs, setVideoTimeMs] = useState(0);
+  useEffect(() => setVideoTimeMs(0), [story.id]);
   const [muted, setMuted] = useState(Platform.OS === 'web');
   const [reply, setReply] = useState('');
   const [moreOpen, setMoreOpen] = useState(false);
@@ -541,9 +543,14 @@ export default function StoryViewerScreen() {
         {/* The music level set in the editor, so the mix here is the mix viewers get. */}
         {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
           volume={story.musicVolume ?? 1}
+          startTime={story.music.startAt ?? 0}
+          duration={story.music.duration ?? story.durationMs / 1000}
+          timelineStart={story.music.timelineStart ?? 0}
+          videoTimeMs={story.kind === 'video' || story.kind === 'boomerang' ? videoTimeMs : undefined}
           playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
         <StoryMedia story={story} muted={muted} volume={story.videoVolume ?? 1}
-          paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />
+          paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen}
+          onTimeUpdate={story.kind === 'video' || story.kind === 'boomerang' ? setVideoTimeMs : undefined} />
       </View>
 
       {/* The editor filter, redrawn from the same numbers, at the same intensity. */}
