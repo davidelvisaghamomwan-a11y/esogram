@@ -33,6 +33,7 @@ import {
   cancelFollowRequest,
   patchPrivate,
   requestFollow,
+  fetchSentFollowRequests,
 } from '@/lib/privateApi';
 import { useNotificationStore } from '@/store/notificationStore';
 import { followersOf, useProfileStore } from '@/store/profileStore';
@@ -115,13 +116,16 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
     } catch {
       // A broken account cache starts with an empty request list.
     }
+    const remoteRequested = await fetchSentFollowRequests();
     if (auth?.currentUser?.uid !== uid) return;
+    if (remoteRequested) requested = remoteRequested;
     const profile = useProfileStore.getState();
     set({
       requested,
       isPrivate: profile.users[profile.me]?.isPrivate ?? false,
       status: 'ready',
     });
+    if (remoteRequested) persist({ requested });
     get().refreshRequests();
   },
 
