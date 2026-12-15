@@ -1,21 +1,21 @@
 /**
- * Feed video state (Zustand + AsyncStorage).
+ * Feed video preferences (Zustand + D1 account settings).
  *
  * One video plays at a time. `currentPlayingId` is the post id that owns the
  * visible video; the feed sets it from `onViewableItemsChanged`, and every
  * other card pauses. The mute choice is global on purpose: unmuting one feed
  * video unmutes the next one too.
  *
- * Settings saved on the device:
+ * Preferences saved to the signed-in account:
  *   autoplay   - ON: a visible video starts. OFF: a play button waits for a tap.
  *   dataSaver  - ON: ask for a lower quality source when the URL supports it.
  *   muted      - ON by default, so a feed never makes a sudden sound.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import type { FeedPost } from '@/lib/feed';
-
-const STORAGE_KEY = 'instaclone.feedVideo.v1';
 
 type FeedVideoState = {
   /** Post id of the one video allowed to play, or null when none is visible. */
@@ -37,14 +37,11 @@ type FeedVideoState = {
 };
 
 function save(state: FeedVideoState) {
-  AsyncStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({
-      isMutedGlobal: state.isMutedGlobal,
-      autoplay: state.autoplay,
-      dataSaver: state.dataSaver,
-    })
-  ).catch(() => {});
+  void saveAccountState('feedVideoPreferences', {
+    isMutedGlobal: state.isMutedGlobal,
+    autoplay: state.autoplay,
+    dataSaver: state.dataSaver,
+  });
 }
 
 export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
@@ -89,26 +86,24 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
   },
 
   hydrate: async () => {
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as Partial<{
-        isMutedGlobal: boolean;
-        autoplay: boolean;
-        dataSaver: boolean;
-      }>;
-      set({
-        isMutedGlobal: saved.isMutedGlobal ?? true,
-        autoplay: saved.autoplay ?? true,
-        dataSaver: saved.dataSaver ?? false,
-      });
-    } catch {
-      // Broken storage keeps the defaults: muted, autoplay on, full quality.
-    }
+    const result = await loadAccountState<Partial<Pick<FeedVideoState, 'isMutedGlobal' | 'autoplay' | 'dataSaver'>>>('feedVideoPreferences', {});
+    if (result.uid && auth?.currentUser?.uid !== result.uid) return;
+    set({
+      isMutedGlobal: result.value.isMutedGlobal ?? true,
+      autoplay: result.value.autoplay ?? true,
+      dataSaver: result.value.dataSaver ?? false,
+    });
   },
 
   reset: () => {
-    set({ currentPlayingId: null, isMutedGlobal: true, autoplay: true, dataSaver: false });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    set({ currentPlayingId: null, isMutedGlobal: true, autoplay: true, dataSaver: false, cachedPosts: {} });
   },
 }));
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    useFeedVideoStore.getState().reset();
+    void useFeedVideoStore.getState().hydrate();
+  });
+}

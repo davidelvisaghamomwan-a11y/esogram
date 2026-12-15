@@ -3,6 +3,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { Platform } from 'react-native';
 import { getLocales } from 'expo-localization';
 import { apiRequest } from '@/lib/api';
+import { useSettingsStore } from '@/store/settingsStore';
 
 /**
  * 20 supported languages. English, Spanish, French and German use bundled
@@ -1094,8 +1095,6 @@ async function loadTranslatedStrings(code: string): Promise<Strings> {
   return output as Strings;
 }
 
-const LANGUAGE_STORAGE_KEY = 'esogram.language';
-
 // Maps a system locale (e.g. "es-MX", "fr_CA") onto one of the supported languages.
 export function detectLanguage(locale: string | null | undefined): Language {
   const code = (locale || '').split(/[-_]/)[0].toLowerCase();
@@ -1122,12 +1121,16 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const [dynamicStrings, setDynamicStrings] = useState<Partial<Record<LanguageKey, Strings>>>({});
 
   useEffect(() => {
-    AsyncStorage.getItem(LANGUAGE_STORAGE_KEY)
-      .then((saved) => {
-        const match = LANGUAGES.find((item) => item.short === saved);
-        if (match) setLanguageState(match);
-      })
-      .catch(() => {});
+    const applySavedLanguage = () => {
+      const settings = useSettingsStore.getState();
+      if (settings.status !== 'ready') return;
+      const match = LANGUAGES.find((item) => item.short === settings.language);
+      if (match) setLanguageState(match);
+    };
+    applySavedLanguage();
+    const unsubscribe = useSettingsStore.subscribe(applySavedLanguage);
+    void useSettingsStore.getState().hydrate();
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
@@ -1160,7 +1163,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       language,
       setLanguage: (next: Language) => {
         setLanguageState(next);
-        AsyncStorage.setItem(LANGUAGE_STORAGE_KEY, next.short).catch(() => {});
+        useSettingsStore.getState().updateSetting('language', next.short);
       },
       // Static tables take priority; other languages are translated and cached on demand.
       t: STRINGS[language.short] ?? dynamicStrings[language.short] ?? STRINGS['English(US)']!,

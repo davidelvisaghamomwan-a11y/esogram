@@ -12,9 +12,11 @@
  * comments are mirrored into `store/profileStore.ts`, so the profile Reels tab
  * and the like count stay on the same number.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMemo } from 'react';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import {
   fetchReelPage,
   deleteReelRemote,
@@ -441,50 +443,54 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
 /* AsyncStorage                                                               */
 /* -------------------------------------------------------------------------- */
 
-const STORAGE_KEY = 'esogram.reels.v2';
 const canPersist = typeof window !== 'undefined';
 let hydrated = false;
+let hydratedUid: string | null = null;
+let hydrationGeneration = 0;
+type ReelsAccountState = { savedIds: string[]; likedIds: Record<string, boolean>; muted: boolean; viewedIds: string[]; hiddenIds: string[] };
 
 async function hydrateReels() {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const saved = JSON.parse(raw) as {
-        savedIds?: string[];
-        likedIds?: Record<string, boolean>;
-        muted?: boolean;
-        viewedIds?: string[];
-        hiddenIds?: string[];
-      };
-      useReelsStore.setState((state) => ({
-        savedIds: Array.isArray(saved.savedIds) ? saved.savedIds : state.savedIds,
-        likedIds: { ...state.likedIds, ...(saved.likedIds ?? {}) },
-        muted: typeof saved.muted === 'boolean' ? saved.muted : state.muted,
-        viewedIds: Array.isArray(saved.viewedIds) ? saved.viewedIds : state.viewedIds,
-        hiddenIds: Array.isArray(saved.hiddenIds) ? saved.hiddenIds : state.hiddenIds,
-      }));
+  const generation = ++hydrationGeneration;
+  hydrated = false;
+  const fallback: ReelsAccountState = { savedIds: [], likedIds: {}, muted: false, viewedIds: [], hiddenIds: [] };
+  const result = await loadAccountState<ReelsAccountState>('reelsAccountState', fallback);
+  if (generation !== hydrationGeneration || !result.uid || auth?.currentUser?.uid !== result.uid) {
+    if (!result.uid) {
+      hydratedUid = null;
+      useReelsStore.setState(fallback);
+      hydrated = true;
     }
-  } catch {
-    // A corrupt value starts from the seeded state.
-  } finally {
-    hydrated = true;
+    return;
   }
+  const saved = result.value ?? fallback;
+  useReelsStore.setState({
+    savedIds: Array.isArray(saved.savedIds) ? saved.savedIds : [],
+    likedIds: saved.likedIds && typeof saved.likedIds === 'object' ? saved.likedIds : {},
+    muted: typeof saved.muted === 'boolean' ? saved.muted : false,
+    viewedIds: Array.isArray(saved.viewedIds) ? saved.viewedIds : [],
+    hiddenIds: Array.isArray(saved.hiddenIds) ? saved.hiddenIds : [],
+  });
+  hydratedUid = result.uid;
+  hydrated = true;
 }
 
-if (canPersist) {
+if (canPersist && auth) {
   void hydrateReels();
+  onAuthStateChanged(auth, (user) => {
+    hydrationGeneration += 1;
+    hydrated = false;
+    hydratedUid = null;
+    useReelsStore.setState({ savedIds: [], likedIds: {}, muted: false, viewedIds: [], hiddenIds: [] });
+    if (user) void hydrateReels();
+    else hydrated = true;
+  });
   useReelsStore.subscribe((state) => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        savedIds: state.savedIds,
-        likedIds: state.likedIds,
-        muted: state.muted,
-        viewedIds: state.viewedIds,
-        hiddenIds: state.hiddenIds,
-      })
-    ).catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!hydrated || !uid || uid !== hydratedUid) return;
+    void saveAccountState('reelsAccountState', {
+      savedIds: state.savedIds, likedIds: state.likedIds, muted: state.muted,
+      viewedIds: state.viewedIds, hiddenIds: state.hiddenIds,
+    }, uid);
   });
 }
 

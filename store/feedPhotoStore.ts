@@ -15,12 +15,12 @@
  * The Hide Like Counts switch stays in `settingsStore`, with the rest of the
  * privacy choices, so the whole app reads the same value.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { create } from 'zustand';
 import type { FeedPost } from '@/lib/feed';
 import { useFeedStore } from '@/store/feedStore';
-
-const STORAGE_KEY = 'instaclone.feedPhoto.v1';
 
 type FeedPhotoState = {
   posts: FeedPost[];
@@ -45,13 +45,10 @@ type FeedPhotoState = {
 };
 
 function save(state: FeedPhotoState) {
-  AsyncStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({
-      highQualityUpload: state.highQualityUpload,
-      autoAltText: state.autoAltText,
-    })
-  ).catch(() => {});
+  void saveAccountState('feedPhotoPreferences', {
+    highQualityUpload: state.highQualityUpload,
+    autoAltText: state.autoAltText,
+  });
 }
 
 export const useFeedPhotoStore = create<FeedPhotoState>((set, get) => ({
@@ -96,20 +93,12 @@ export const useFeedPhotoStore = create<FeedPhotoState>((set, get) => ({
   },
 
   hydrate: async () => {
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as Partial<{
-        highQualityUpload: boolean;
-        autoAltText: boolean;
-      }>;
-      set({
-        highQualityUpload: saved.highQualityUpload ?? false,
-        autoAltText: saved.autoAltText ?? true,
-      });
-    } catch {
-      // Broken storage keeps the defaults.
-    }
+    const result = await loadAccountState<Partial<Pick<FeedPhotoState, 'highQualityUpload' | 'autoAltText'>>>('feedPhotoPreferences', {});
+    if (result.uid && auth?.currentUser?.uid !== result.uid) return;
+    set({
+      highQualityUpload: result.value.highQualityUpload ?? false,
+      autoAltText: result.value.autoAltText ?? true,
+    });
   },
 
   reset: () => {
@@ -123,7 +112,7 @@ export const useFeedPhotoStore = create<FeedPhotoState>((set, get) => ({
       highQualityUpload: false,
       autoAltText: true,
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    // Account preferences remain saved in D1 for the next login.
   },
 }));
 
@@ -147,3 +136,11 @@ export const feedPhotoActions = {
   toggleLike: (postId: string) => useFeedStore.getState().toggleLike(postId),
   toggleSave: (postId: string) => useFeedStore.getState().toggleSave(postId),
 };
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    useFeedPhotoStore.setState({ posts: [], likedIds: {}, savedIds: [], showTags: null, altPostId: null, carouselIndex: {}, highQualityUpload: false, autoAltText: true });
+    void useFeedPhotoStore.getState().hydrate();
+  });
+}

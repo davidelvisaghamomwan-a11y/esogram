@@ -14,10 +14,10 @@
  * `textSize` and `showFullWidthFeed` are display settings. They are saved on
  * the device, because the choice belongs to the person, not the phone.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { create } from 'zustand';
-
-const STORAGE_KEY = 'instaclone.responsive.v1';
 
 export type DeviceType = 'smallPhone' | 'phone' | 'largePhone' | 'tablet' | 'largeTablet';
 export type TextSize = 'small' | 'normal' | 'large';
@@ -59,7 +59,7 @@ function save(state: ResponsiveState) {
     reduceMotion: state.reduceMotion,
     highContrast: state.highContrast,
   };
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+  void saveAccountState('responsivePreferences', data);
 }
 
 /** One place for the breakpoint names, used by the store and the hook. */
@@ -119,19 +119,15 @@ export const useResponsiveStore = create<ResponsiveState>((set, get) => ({
   },
 
   hydrate: async () => {
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as Partial<Persisted>;
-      set({
-        textSize: saved.textSize ?? 'normal',
-        showFullWidthFeed: saved.showFullWidthFeed ?? false,
-        reduceMotion: saved.reduceMotion ?? false,
-        highContrast: saved.highContrast ?? false,
-      });
-    } catch {
-      // Broken data keeps the defaults.
-    }
+    const result = await loadAccountState<Partial<Persisted>>('responsivePreferences', {});
+    if (result.uid && auth?.currentUser?.uid !== result.uid) return;
+    const saved = result.value ?? {};
+    set({
+      textSize: saved.textSize ?? 'normal',
+      showFullWidthFeed: saved.showFullWidthFeed ?? false,
+      reduceMotion: saved.reduceMotion ?? false,
+      highContrast: saved.highContrast ?? false,
+    });
   },
 
   setTextSize: (textSize) => {
@@ -161,6 +157,14 @@ export const useResponsiveStore = create<ResponsiveState>((set, get) => ({
       reduceMotion: false,
       highContrast: false,
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    // D1 preferences remain saved for the next login.
   },
 }));
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    useResponsiveStore.setState({ textSize: 'normal', showFullWidthFeed: false, reduceMotion: false, highContrast: false });
+    void useResponsiveStore.getState().hydrate();
+  });
+}

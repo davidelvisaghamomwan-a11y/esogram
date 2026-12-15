@@ -2,14 +2,13 @@
  * Post notifications for another profile.
  *
  * The bell in the profile bar turns "notify me when this account posts" on and
- * off. The choice belongs to this device, so it lives in AsyncStorage and not
- * in the profile row: no other screen has to load it, and a reinstall starts
- * with the bell off, like a fresh follow.
+ * off. The choice belongs to the signed-in account and is saved in D1, so it
+ * follows the user to another device.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-
-const STORAGE_KEY = 'instaclone.postNotifications.v1';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 
 type PostNotificationsState = {
   /** username -> true when the bell is on. */
@@ -22,7 +21,7 @@ type PostNotificationsState = {
 };
 
 function save(on: Record<string, boolean>) {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ on })).catch(() => {});
+  void saveAccountState('postNotifications', on);
 }
 
 export const usePostNotificationsStore = create<PostNotificationsState>((set, get) => ({
@@ -31,17 +30,9 @@ export const usePostNotificationsStore = create<PostNotificationsState>((set, ge
 
   hydrate: async () => {
     if (get().hydrated) return;
-    let saved: Record<string, boolean> = {};
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { on?: Record<string, boolean> };
-        if (parsed.on && typeof parsed.on === 'object') saved = parsed.on;
-      }
-    } catch {
-      // A broken record means every bell starts off.
-    }
-    set({ on: saved, hydrated: true });
+    const result = await loadAccountState<Record<string, boolean>>('postNotifications', {});
+    if (result.uid && auth?.currentUser?.uid !== result.uid) return;
+    set({ on: result.value ?? {}, hydrated: true });
   },
 
   isOn: (username) => Boolean(get().on[username]),
@@ -54,6 +45,11 @@ export const usePostNotificationsStore = create<PostNotificationsState>((set, ge
   },
 }));
 
-if (typeof window !== 'undefined') {
-  void usePostNotificationsStore.getState().hydrate();
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    usePostNotificationsStore.setState({ on: {}, hydrated: false });
+    void usePostNotificationsStore.getState().hydrate();
+  });
 }

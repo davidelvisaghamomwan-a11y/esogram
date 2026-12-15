@@ -1,5 +1,5 @@
 /**
- * Subscriptions + gifts (Zustand + AsyncStorage).
+ * Creator subscriptions (D1-backed) and server-owned wallet actions.
  *
  * A subscription belongs to the signed-in account and one creator. The badge
  * is drawn from `subscriptions[username]`.
@@ -11,9 +11,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { fetchSubscriptions, subscribeCreator, unsubscribeCreator } from '@/lib/subscriptionApi';
-import { GIFTS, type Gift, type GiftReceipt, type SubscriptionPlan } from '@/lib/mockAll';
-import { useProfileStore } from '@/store/profileStore';
+import { type Gift, type GiftReceipt, type SubscriptionPlan } from '@/lib/mockAll';
 
 const storageKey = () => `esogram.subscriptions.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
@@ -42,12 +42,13 @@ type SubscriptionState = {
 function persist(state: SubscriptionState) {
   if (!auth?.currentUser?.uid) return;
   AsyncStorage.setItem(storageKey(), JSON.stringify({ subscriptions: state.subscriptions })).catch(() => {});
+  void saveAccountState('creatorSubscriptionDetails', state.subscriptions);
 }
 
 export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
   subscriptions: {},
-  coins: 100,
-  earnings: 120,
+  coins: 0,
+  earnings: 0,
   history: [],
   status: 'idle',
 
@@ -59,15 +60,17 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
       set({ subscriptions: {}, coins: 0, earnings: 0, history: [], status: 'ready' });
       return;
     }
-    let local: Record<string, Subscription> = {};
+    const details = await loadAccountState<Record<string, Subscription>>('creatorSubscriptionDetails', {});
+    if (auth?.currentUser?.uid !== uid) return;
+    let local = details.value ?? {};
     try {
       const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
         const saved = JSON.parse(raw) as Partial<{ subscriptions: Record<string, Subscription> }>;
-        local = saved.subscriptions ?? {};
+        local = { ...local, ...(saved.subscriptions ?? {}) };
       }
     } catch {
-      // The D1 subscription list is fetched below.
+      // D1 metadata remains available through the shared account state.
     }
     const remote = await fetchSubscriptions();
     if (auth?.currentUser?.uid !== uid) return;
@@ -113,40 +116,16 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
     // POST /subscriptions/:username/cancel
   },
 
-  buyCoins: (amount) => {
-    set((state) => ({ coins: state.coins + amount }));
-    persist(get());
-    // POST /gifts/buy-coins
+  buyCoins: (_amount) => {
+    // Purchases are credited only by the verified Stripe webhook.
   },
 
-  sendGift: ({ giftId, to, context }) => {
-    const gift = GIFTS.find((item) => item.id === giftId);
-    if (!gift || get().coins < gift.coins) return null;
-    const receipt: GiftReceipt = {
-      id: `gift-${Date.now()}`,
-      giftId: gift.id,
-      from: useProfileStore.getState().me,
-      to,
-      at: new Date().toISOString(),
-      context,
-    };
-    set((state) => ({
-      coins: state.coins - gift.coins,
-      earnings: state.earnings + gift.usd,
-      history: [receipt, ...state.history],
-    }));
-    persist(get());
-    // POST /live/:id/gift or POST /reels/:id/gift
-    return gift;
+  sendGift: (_input) => {
+    // The server-backed giftStore owns wallet debits and gift history.
+    return null;
   },
 
-  withdraw: (method) => {
-    if (get().earnings <= 0) return false;
-    set({ earnings: 0 });
-    persist(get());
-    // POST /gifts/withdraw { method }
-    return true;
-  },
+  withdraw: (_method) => false,
 }));
 
  

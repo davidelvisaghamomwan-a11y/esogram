@@ -1,15 +1,16 @@
 /**
  * Which feed the Home dropdown shows, and the accounts in Favorites.
  *
- * The Worker keeps the favorites (`/api/favorites`) and the view choice stays on
- * the device. `view` is the choice the dropdown makes:
+ * Favorites and feed view are both account-backed in D1. `view` is the choice the dropdown makes:
  *   forYou    - everyone, mixed at random (the default)
  *   following - only the accounts you follow
  *   followers - only the accounts that follow you
  *   favorites - only your favorite accounts
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadAccountState, saveAccountState } from '@/lib/accountPersistence';
 import { fetchFavoriteAccounts, setFavoriteAccount } from '@/lib/api';
 
 export type FeedView = 'forYou' | 'following' | 'followers' | 'favorites';
@@ -23,14 +24,10 @@ type FeedViewState = {
   toggleFavorite: (username: string) => void;
 };
 
-const STORAGE_KEY = 'esogram.feedview.v1';
-
 const VIEWS: FeedView[] = ['forYou', 'following', 'followers', 'favorites'];
 
-function save(view: FeedView, favorites: string[]) {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ view, favorites })).catch(() => {
-    // The in-memory choice still holds for this session.
-  });
+function save(view: FeedView) {
+  void saveAccountState('homeFeedView', view);
 }
 
 export const useFeedViewStore = create<FeedViewState>((set, get) => ({
@@ -40,35 +37,16 @@ export const useFeedViewStore = create<FeedViewState>((set, get) => ({
 
   hydrate: async () => {
     if (get().ready) return;
-    let view: FeedView = 'forYou';
-    let favorites: string[] = [];
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as { view?: string; favorites?: unknown };
-        // 'all' was the old name for the mixed feed.
-        if (saved.view === 'all') view = 'forYou';
-        else if (VIEWS.includes(saved.view as FeedView)) view = saved.view as FeedView;
-        if (Array.isArray(saved.favorites)) {
-          favorites = saved.favorites.filter((item): item is string => typeof item === 'string');
-        }
-      }
-    } catch {
-      // A bad record starts from the mixed feed and no favorites.
-    }
-    set({ view, favorites, ready: true });
-    // The account's favourites come from the Worker, so they follow a new phone.
+    const saved = await loadAccountState<FeedView>('homeFeedView', 'forYou');
+    const view = VIEWS.includes(saved.value) ? saved.value : 'forYou';
     const remote = await fetchFavoriteAccounts().catch(() => []);
-    if (remote.length) {
-      const merged = Array.from(new Set([...favorites, ...remote.map((row) => row.username)]));
-      set({ favorites: merged });
-      save(view, merged);
-    }
+    if (saved.uid && auth?.currentUser?.uid !== saved.uid) return;
+    set({ view, favorites: remote.map((row) => row.username), ready: true });
   },
 
   setView: (view) => {
     set({ view });
-    save(view, get().favorites);
+    save(view);
   },
 
   toggleFavorite: (username) => {
@@ -78,7 +56,15 @@ export const useFeedViewStore = create<FeedViewState>((set, get) => ({
       ? get().favorites.filter((item) => item !== handle)
       : [...get().favorites, handle];
     set({ favorites });
-    save(get().view, favorites);
+    save(get().view);
     void setFavoriteAccount(handle, favorites.includes(handle)).catch(() => {});
   },
 }));
+
+
+if (auth) {
+  onAuthStateChanged(auth, () => {
+    useFeedViewStore.setState({ view: 'forYou', favorites: [], ready: false });
+    void useFeedViewStore.getState().hydrate();
+  });
+}
