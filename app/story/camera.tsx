@@ -12,9 +12,8 @@
  * CAPTURE -> /story/editor with the media, the effect, the text, the quick
  * sticker and the chosen music, so the editor opens with the work in place.
  *
- * Permissions: when denied, the screen explains it and opens the system
- * settings with Linking.openSettings(). On the web build the camera can also be
- * missing; the library and a demo photo keep the flow testable.
+ * Permissions: when denied, the screen explains it, offers the real library,
+ * and opens system settings with Linking.openSettings(). No demo media is used.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
@@ -351,13 +350,6 @@ export default function StoryCameraScreen() {
         </Pressable>
         <Pressable onPress={() => void pickFromLibrary()} style={styles.outline} accessibilityRole="button">
           <Text style={styles.outlineText}>Use the library</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => openEditor('https://picsum.photos/seed/story-camera-demo/720/1280', 'photo', 5000)}
-          style={styles.linkButton}
-          accessibilityRole="button"
-        >
-          <Text style={styles.linkText}>Open the editor with a demo photo</Text>
         </Pressable>
         <Pressable onPress={() => goBack('/home')} style={styles.linkButton}>
           <Text style={styles.linkText}>Close</Text>
