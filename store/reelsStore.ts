@@ -1,5 +1,5 @@
 /**
- * Reels state (Zustand + AsyncStorage).
+ * Reels state (Zustand + account-backed D1 preferences).
  *
  * One store feeds the Reels tab, `/reel/:reelId`, the audio page, the effect
  * page and the saved grid:
@@ -12,7 +12,6 @@
  * comments are mirrored into `store/profileStore.ts`, so the profile Reels tab
  * and the like count stay on the same number.
  */
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -441,7 +440,7 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
 }));
 
 /* -------------------------------------------------------------------------- */
-/* AsyncStorage                                                               */
+/* Account persistence                                                        */
 /* -------------------------------------------------------------------------- */
 
 const canPersist = typeof window !== 'undefined';
