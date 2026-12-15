@@ -1,7 +1,4 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Inter_400Regular } from '@expo-google-fonts/inter';
-import { Poppins_700Bold } from '@expo-google-fonts/poppins';
-import { useFonts } from 'expo-font';
 import * as LocationService from 'expo-location';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
@@ -21,7 +18,7 @@ const variants: { id: LocationStickerStyle; label: string }[] = [
 ];
 export function AddLocationStoryScreen({ sessionId }: { sessionId: string }) {
   const theme = useTheme();
-  const [fontsLoaded] = useFonts({ Poppins_700Bold, Inter_400Regular });
+  const fontsLoaded = true; // Shared fonts are loaded by the root navigator.
   const [query, setQuery] = useState('');
   const [places, setPlaces] = useState<Location[]>([]);
   const [variant, setVariant] = useState<LocationStickerStyle>('classic');
