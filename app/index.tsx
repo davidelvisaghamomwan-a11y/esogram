@@ -622,7 +622,7 @@ export default function App() {
               {busy ? (
                 <ActivityIndicator color={theme.onAccent} />
               ) : (
-                <Text style={styles.loginLabel, type.button}>{t.login.twoFactorSubmit}</Text>
+                <Text style={[styles.loginLabel, type.button]}>{t.login.twoFactorSubmit}</Text>
               )}
             </TouchableOpacity>
             <TouchableOpacity
@@ -663,14 +663,14 @@ export default function App() {
               {busy ? (
                 <ActivityIndicator color={theme.onAccent} />
               ) : (
-                <Text style={styles.loginLabel}>{t.createAccount.next}</Text>
+                <Text style={[styles.loginLabel, type.button]}>{t.createAccount.next}</Text>
               )}
             </TouchableOpacity>
             {!verified ? (
               <>
                 <Text style={styles.linkNotice}>{t.login.linkVerifyNeeded}</Text>
                 <TouchableOpacity onPress={onSendVerify} disabled={busy} style={styles.loginButton}>
-                  <Text style={styles.loginLabel}>{t.login.linkVerifySend}</Text>
+                  <Text style={[styles.loginLabel, type.button]}>{t.login.linkVerifySend}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={onCheckVerified} disabled={busy} style={styles.linkTap}>
                   <Text style={styles.linkAction}>{t.login.linkVerifyDone}</Text>
@@ -678,7 +678,7 @@ export default function App() {
               </>
             ) : (
               <TouchableOpacity onPress={onLinkPress} disabled={busy} style={styles.loginButton}>
-                <Text style={styles.loginLabel}>{t.login.linkAction}</Text>
+                <Text style={[styles.loginLabel, type.button]}>{t.login.linkAction}</Text>
               </TouchableOpacity>
             )}
             {notice ? <Text style={styles.linkNotice}>{notice}</Text> : null}
@@ -695,7 +695,7 @@ export default function App() {
           {busy ? (
             <ActivityIndicator color={theme.onAccent} />
           ) : (
-            <Text style={styles.loginLabel}>{t.login.submit}</Text>
+            <Text style={[styles.loginLabel, type.button]}>{t.login.submit}</Text>
           )}
         </TouchableOpacity>
 
@@ -718,7 +718,7 @@ export default function App() {
           ) : (
             <Text style={[styles.googleG, { color: theme.google }]}>G</Text>
           )}
-          <Text style={styles.googleLabel, type.bodyStrong}>Continue with Google</Text>
+          <Text style={[styles.googleLabel, type.bodyStrong]}>Continue with Google</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -730,14 +730,14 @@ export default function App() {
               <Text style={styles.facebookBadgeText}>f</Text>
             </View>
           )}
-          <Text style={styles.facebookLabel, type.bodyStrong}>{t.login.facebook}</Text>
+          <Text style={[styles.facebookLabel, type.bodyStrong]}>{t.login.facebook}</Text>
         </TouchableOpacity>
       </ScrollView>
 
       <View style={styles.footer}>
         <Text style={styles.footerText}>{t.login.noAccount} </Text>
         <TouchableOpacity onPress={onCreateAccountPress} style={styles.footerTap}>
-          <Text style={styles.footerLink, type.bodyStrong}>{t.login.signUp}</Text>
+          <Text style={[styles.footerLink, type.bodyStrong]}>{t.login.signUp}</Text>
         </TouchableOpacity>
       </View>
     </SafeAreaView>
