@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.ToInt16PcmAudioProcessor
@@ -119,10 +122,22 @@ object AudioMixer {
     }
   }
 
-  private fun audioEffects(volume: Double) = listOf(
-    ToInt16PcmAudioProcessor(),
-    GainProcessor(DefaultGainProvider.Builder(volume.coerceIn(0.0, 1.0).toFloat()).build()),
-  )
+  private fun audioEffects(volume: Double): List<AudioProcessor> {
+    // Transformer compositions require every audio sequence to output 16-bit
+    // PCM with the same channel count. Normalize mono, stereo and surround
+    // inputs to stereo before the two sequences are mixed.
+    val channelMixer = ChannelMixingAudioProcessor()
+    for (inputChannels in 1..6) {
+      channelMixer.putChannelMixingMatrix(
+        ChannelMixingMatrix.createForConstantPower(inputChannels, 2)
+      )
+    }
+    return listOf(
+      ToInt16PcmAudioProcessor(),
+      channelMixer,
+      GainProcessor(DefaultGainProvider.Builder(volume.coerceIn(0.0, 1.0).toFloat()).build()),
+    )
+  }
 
   private fun readDurationMs(context: Context, uri: String): Long? {
     val retriever = MediaMetadataRetriever()
