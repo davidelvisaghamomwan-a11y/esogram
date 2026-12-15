@@ -164,6 +164,9 @@ export default function StoryEditorScreen() {
     intensity?: string;
     musicTitle?: string;
     musicArtist?: string;
+    musicStartAt?: string;
+    musicDuration?: string;
+    musicTimelineStart?: string;
     /** A reel reshare: the poster arrives as `uri`, this adds its link sticker. */
     reelId?: string;
     /** `close_friends` publishes the story to that list. */
