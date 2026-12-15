@@ -274,7 +274,7 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
       ...DEFAULT_PREFS,
       status: 'idle',
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
 
