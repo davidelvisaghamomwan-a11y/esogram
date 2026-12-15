@@ -46,9 +46,6 @@ export const usePostNotificationsStore = create<PostNotificationsState>((set, ge
   },
 }));
 
-if (typeof window !== 'undefined') {
-  void usePostNotificationsStore.getState().hydrate();
-}
 
 
 if (auth) {
