@@ -34,7 +34,7 @@ export function MusicSticker({
   artist,
   cover,
   lyrics,
-  startTime = 12,
+  startTime = 0,
   duration = 30,
   progress = 0,
   playing = false,
