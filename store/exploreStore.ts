@@ -9,6 +9,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useFeedStore } from '@/store/feedStore';
@@ -90,6 +91,7 @@ type ExploreState = {
 };
 
 function persist(state: ExploreState) {
+  if (!auth?.currentUser?.uid) return;
   const data: Persisted = {
     hiddenIds: state.hiddenIds,
     searchHistory: state.searchHistory,
@@ -416,6 +418,31 @@ export const useExploreStore = create<ExploreState>((set, get) => ({
     });
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useExploreStore.setState({
+      status: 'idle',
+      refreshing: false,
+      loadingMore: false,
+      page: 1,
+      hasMore: false,
+      pool: [],
+      tiles: [],
+      hiddenIds: [],
+      searchHistory: [],
+      followedTags: [],
+      followedCategories: [],
+      savedLocationIds: [],
+      likedCategories: [],
+      hideSensitive: true,
+      snoozeSuggested: false,
+      toast: null,
+    });
+    if (user) void useExploreStore.getState().hydrate();
+  });
+}
 
 /* -------------------------------------------------------------------------- */
 /* Small hooks                                                                */
