@@ -26,7 +26,6 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import {
   canViewPrivateProfile,
-  DEMO_SENT_REQUESTS,
   toPrivateRequest,
   type PrivateRequest,
 } from '@/lib/mockPrivate';
@@ -240,7 +239,7 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
 
   reset: () => {
     set({ requested: [], isPrivate: false, followRequests: [], status: 'idle' });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
 
