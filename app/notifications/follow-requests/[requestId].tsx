@@ -20,6 +20,7 @@ import { shortTimeAgo } from '@/lib/notificationData';
 import { usePrivateStore } from '@/store/privateStore';
 import { go, goBack } from '@/utils/navigation';
 import { useLayout } from '@/lib/layout';
+import { type as typeStyles } from '@/lib/typography';
 
 export default function FollowRequestDetailScreen() {
   const theme = useTheme();
@@ -112,18 +113,18 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: { flexDirection: 'row', alignItems: 'center', minHeight: 52 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  title: { flex: 1, fontSize: 17, fontWeight: '700' },
+  title: { ...typeStyles.h3, flex: 1, fontSize: 17 },
   body: { flex: 1, width: '100%', maxWidth: 600, alignSelf: 'center', alignItems: 'center', paddingTop: 34, paddingHorizontal: 28, gap: 8 },
   avatar: { width: 104, height: 104, borderRadius: 52, marginBottom: 6 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  username: { fontSize: 18, fontWeight: '700' },
-  name: { fontSize: 14 },
-  time: { fontSize: 12 },
-  note: { fontSize: 14, textAlign: 'center', lineHeight: 20, marginTop: 6 },
+  username: { ...typeStyles.h3 },
+  name: { ...typeStyles.body },
+  time: { ...typeStyles.caption },
+  note: { ...typeStyles.body, textAlign: 'center', lineHeight: 20, marginTop: 6 },
   primary: { minHeight: 40, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, marginTop: 14, minWidth: 220 },
-  primaryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  primaryText: { ...typeStyles.button, color: '#FFFFFF', fontSize: 14 },
   secondary: { minHeight: 40, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, minWidth: 220 },
-  secondaryText: { fontSize: 14, fontWeight: '700' },
+  secondaryText: { ...typeStyles.button, fontSize: 14 },
   link: { paddingVertical: 10 },
-  linkText: { fontSize: 14, fontWeight: '600' },
+  linkText: { ...typeStyles.bodyStrong, fontSize: 14 },
 });
