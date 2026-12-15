@@ -52,6 +52,7 @@ import { InterstitialHost } from "@/components/ads/InterstitialHost";
 import { DailyCheckInPrompt } from "@/components/earn/DailyCheckInPrompt";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
+import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -775,10 +776,13 @@ export default function RootLayout() {
       <ThemeProvider>
         <SafeAreaProvider>
           <LanguageProvider>
-            {/* A screen that throws shows a message instead of closing the app. */}
-            <AppErrorBoundary>
-              <RootNavigator />
-            </AppErrorBoundary>
+            {/* Bottom sheets in the Create flow editor need this host at the root. */}
+            <BottomSheetModalProvider>
+              {/* A screen that throws shows a message instead of closing the app. */}
+              <AppErrorBoundary>
+                <RootNavigator />
+              </AppErrorBoundary>
+            </BottomSheetModalProvider>
             {/* One host for every interstitial, so no screen draws its own. */}
             <InterstitialHost />
             {/* The same banner on every screen: `flash` from any store. */}

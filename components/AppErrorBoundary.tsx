@@ -35,13 +35,26 @@ type State = {
 class Boundary extends Component<Props, State> {
   state: State = { message: '', stack: '', key: 0 };
 
-  static getDerivedStateFromError(error: Error): Partial<State> {
-    return { message: error?.message || 'Unknown error', stack: error?.stack ?? '' };
+  static getDerivedStateFromError(error: unknown): Partial<State> {
+    let message = 'Unknown error';
+    let stack = '';
+    if (error instanceof Error) {
+      message = error.message || error.name || message;
+      stack = error.stack ?? '';
+    } else if (typeof error === 'string') {
+      message = error || message;
+    } else if (error && typeof error === 'object') {
+      const record = error as { message?: unknown; stack?: unknown };
+      message = typeof record.message === 'string' && record.message ? record.message : message;
+      stack = typeof record.stack === 'string' ? record.stack : '';
+    }
+    return { message, stack };
   }
 
-  componentDidCatch(error: Error) {
+  componentDidCatch(error: unknown) {
     // Reachable in a device log (adb logcat / Xcode) as "ESOGRAM CRASH".
-    console.error('ESOGRAM CRASH', error?.message, error?.stack);
+    const detail = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
+    console.error('ESOGRAM CRASH', detail);
   }
 
   render() {

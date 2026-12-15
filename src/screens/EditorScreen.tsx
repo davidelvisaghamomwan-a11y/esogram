@@ -2398,6 +2398,27 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   /* -------------------------------- Render -------------------------------- */
 
+  if (!activeClip) {
+    return (
+      <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+        <View style={styles.emptyRoot}>
+          <Ionicons name="film-outline" size={44} color={colors.secondary} />
+          <Text style={styles.emptyTitle}>No clips to edit yet</Text>
+          <Text style={styles.emptyText}>
+            Pick a photo or video first. The editor then opens it here.
+          </Text>
+          <TouchableOpacity
+            style={styles.emptyBtn}
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="Go back">
+            <Text style={styles.emptyBtnText}>Go back</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
       {/* Top bar */}
@@ -3160,6 +3181,39 @@ const styles = StyleSheet.create({
   primaryMiniText: {
     color: colors.text,
     fontSize: 12,
+    fontWeight: '800',
+  },
+  emptyRoot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 32,
+    gap: 10,
+  },
+  emptyTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  emptyText: {
+    color: colors.secondary,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  emptyBtn: {
+    marginTop: 8,
+    minHeight: 44,
+    paddingHorizontal: 22,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyBtnText: {
+    color: colors.text,
+    fontSize: 14,
     fontWeight: '800',
   },
   ghostMini: {
