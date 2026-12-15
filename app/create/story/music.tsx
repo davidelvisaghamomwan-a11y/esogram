@@ -1,13 +1,15 @@
 /**
  * Add Music sticker — /create/story/music?uri=…&kind=…
  *
- * Search the song list, pick a track, then choose the clip length and the card
- * style. The preview shows the music card with its lyric line.
+ * Uses the live Audius catalogue through Esogram's Worker. No bundled sample
+ * songs or fabricated stream URLs are used as a fallback.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Image,
   StyleSheet,
@@ -19,9 +21,11 @@ import {
 import { MusicSticker } from '@/components/MusicSticker';
 import { StickerCreateShell } from '@/components/story/StickerCreateShell';
 import { useLayout } from '@/lib/layout';
+import { type } from '@/lib/typography';
+import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks } from '@/lib/audius';
+import { isApiConfigured } from '@/lib/config';
 import {
   MUSIC_DURATIONS,
-  MUSIC_LIBRARY,
   MUSIC_STYLES,
   newStoryMusic,
   setMusicDraft,
@@ -29,6 +33,12 @@ import {
   type MusicTrack,
 } from '@/lib/stickerDrafts';
 import { useTheme } from '@/lib/theme';
+import { useNotificationStore } from '@/store/notificationStore';
+
+function formatDuration(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
+}
 
 export default function AddMusicStoryScreen() {
   const router = useRouter();
@@ -38,21 +48,87 @@ export default function AddMusicStoryScreen() {
   const uri = typeof params.uri === 'string' ? params.uri : '';
 
   const [searchText, setSearchText] = useState('');
-  const [selected, setSelected] = useState<MusicTrack>(MUSIC_LIBRARY[0]);
-  const [playing, setPlaying] = useState(false);
+  const [tracks, setTracks] = useState<MusicTrack[]>([]);
+  const [selected, setSelected] = useState<MusicTrack | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [clipLength, setClipLength] = useState<number>(15);
+  const [startTime, setStartTime] = useState('0');
   const [style, setStyle] = useState<MusicStyle>('lyrics');
+  const player = useAudioPlayer(null);
+  const playerStatus = useAudioPlayerStatus(player);
 
-  const results = useMemo(() => {
-    const query = searchText.trim().toLowerCase();
-    if (!query) return MUSIC_LIBRARY;
-    return MUSIC_LIBRARY.filter(
-      (song) => song.title.toLowerCase().includes(query) || song.artist.toLowerCase().includes(query)
-    );
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    const timer = setTimeout(async () => {
+      try {
+        if (!isApiConfigured) throw new Error('The live music catalogue is not configured.');
+        const rows = searchText.trim()
+          ? await searchAudiusTracks(searchText.trim())
+          : await getTrendingAudiusTracks();
+        if (!active) return;
+        setTracks(rows.map((track) => ({
+          id: track.id,
+          title: track.name,
+          artist: track.artist,
+          duration: track.duration,
+          cover: track.artworkUrl ?? undefined,
+          audioUrl: getAudiusStreamUrl(track.id),
+          lyrics: '',
+        })));
+      } catch (problem) {
+        if (!active) return;
+        setTracks([]);
+        setError(problem instanceof Error ? problem.message : 'Music is unavailable right now.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, searchText.trim() ? 300 : 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [searchText]);
 
+  useEffect(() => () => {
+    try { player.pause(); } catch { /* Player may already be released. */ }
+  }, [player]);
+
+  const chooseTrack = (track: MusicTrack) => {
+    player.pause();
+    setSelected(track);
+  };
+
+  const togglePreview = (track: MusicTrack) => {
+    if (selected?.id === track.id && playerStatus.playing) {
+      player.pause();
+      return;
+    }
+    if (selected?.id !== track.id) {
+      setSelected(track);
+      player.replace(track.audioUrl);
+    }
+    player.play();
+  };
+
+  const selectedStart = selected
+    ? Math.max(0, Math.min(Math.floor(Number(startTime) || 0), Math.max(0, selected.duration - clipLength)))
+    : 0;
+
   const done = () => {
-    setMusicDraft(uri, newStoryMusic(selected, { startTime: 12, duration: clipLength, style }));
+    if (!selected) {
+      useNotificationStore.getState().flash('Choose a track from Audius first');
+      return;
+    }
+    player.pause();
+    setMusicDraft(uri, newStoryMusic(selected, {
+      startTime: selectedStart,
+      duration: clipLength,
+      style,
+    }));
     if (router.canGoBack()) router.back();
     else router.replace('/story/editor');
   };
@@ -63,17 +139,24 @@ export default function AddMusicStoryScreen() {
       uri={uri}
       onDone={done}
       preview={
-        <MusicSticker
-          title={selected.title}
-          artist={selected.artist}
-          cover={selected.cover}
-          lyrics={selected.lyrics}
-          startTime={12}
-          duration={clipLength}
-          playing={playing}
-          compact
-          style={styles.previewSticker}
-        />
+        selected ? (
+          <MusicSticker
+            title={selected.title}
+            artist={selected.artist}
+            cover={selected.cover}
+            lyrics={selected.lyrics}
+            startTime={selectedStart}
+            duration={clipLength}
+            playing={playerStatus.playing}
+            compact
+            style={styles.previewSticker}
+          />
+        ) : (
+          <View style={[styles.emptyPreview, { backgroundColor: colors.surface }]}>
+            <Ionicons name="musical-notes-outline" size={28} color={colors.textMuted} />
+            <Text style={{ color: colors.textMuted }}>Choose a real track to preview it here</Text>
+          </View>
+        )
       }
     >
       <View style={[styles.searchBar, { backgroundColor: colors.input, borderColor: colors.border, marginHorizontal: gutter, maxWidth: contentMax - gutter * 2, alignSelf: 'center', width: '100%' }]}>
@@ -81,125 +164,142 @@ export default function AddMusicStoryScreen() {
         <TextInput
           value={searchText}
           onChangeText={setSearchText}
-          placeholder="Search songs"
+          placeholder="Search Audius songs"
           placeholderTextColor={colors.textMuted}
           style={[styles.searchInput, { color: colors.text }]}
-          accessibilityLabel="Search songs"
+          accessibilityLabel="Search Audius songs"
           autoCorrect={false}
         />
       </View>
 
+      {loading ? <ActivityIndicator color={colors.accent} /> : null}
+      {error ? <Text style={[styles.note, { color: colors.textMuted }]}>{error}</Text> : null}
+      {!loading && !error && !tracks.length ? (
+        <Text style={[styles.note, { color: colors.textMuted }]}>No tracks match that search.</Text>
+      ) : null}
+
       <FlatList
-        data={results}
-        keyExtractor={(song) => song.id}
+        data={tracks}
+        keyExtractor={(track) => track.id}
         scrollEnabled={false}
         ItemSeparatorComponent={() => <View style={[styles.separator, { backgroundColor: colors.border }]} />}
-        ListEmptyComponent={
-          <Text style={[styles.note, { color: colors.textMuted }]}>No songs match that search.</Text>
-        }
         renderItem={({ item }) => {
-          const active = item.id === selected.id;
+          const active = item.id === selected?.id;
+          const playing = active && playerStatus.playing;
           return (
-            <TouchableOpacity
-              onPress={() => {
-                setSelected(item);
-                setPlaying(false);
-              }}
-              style={[styles.songRow, active ? { backgroundColor: colors.surface } : null]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`${item.title} by ${item.artist}`}
-            >
-              <Image source={{ uri: item.cover }} style={styles.cover} accessibilityLabel={`${item.title} cover`} />
-              <View style={styles.songText}>
-                <Text style={[styles.songTitle, { color: colors.text }]} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <Text style={[styles.songArtist, { color: colors.textMuted }]} numberOfLines={1}>
-                  {item.artist}
-                </Text>
-              </View>
+            <View style={[styles.songRow, active ? { backgroundColor: colors.surface } : null]}>
+              {item.cover ? (
+                <Image source={{ uri: item.cover }} style={styles.cover} accessibilityLabel={`${item.title} cover`} />
+              ) : (
+                <View style={[styles.cover, styles.coverFallback, { backgroundColor: colors.input }]}>
+                  <Ionicons name="musical-note" size={18} color={colors.textMuted} />
+                </View>
+              )}
               <TouchableOpacity
-                onPress={() => {
-                  setSelected(item);
-                  setPlaying((current) => (active ? !current : true));
-                }}
+                onPress={() => chooseTrack(item)}
+                style={styles.songText}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={`Select ${item.title} by ${item.artist}`}
+              >
+                <Text style={[styles.songTitle, type.bodyStrong, { color: colors.text }]} numberOfLines={1}>{item.title}</Text>
+                <Text style={[styles.songArtist, { color: colors.textMuted }]} numberOfLines={1}>{item.artist}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => togglePreview(item)}
                 style={[styles.play, { backgroundColor: colors.accent }]}
                 accessibilityRole="button"
-                accessibilityLabel={`Play ${item.title}`}
+                accessibilityLabel={`${playing ? 'Pause' : 'Preview'} ${item.title}`}
               >
-                <Ionicons name="play" size={14} color="#FFFFFF" />
+                <Ionicons name={playing ? 'pause' : 'play'} size={14} color="#FFFFFF" />
               </TouchableOpacity>
-              <Text style={[styles.duration, { color: colors.textMuted }]}>{item.duration}</Text>
-            </TouchableOpacity>
+              <Text style={[styles.duration, { color: colors.textMuted }]}>{formatDuration(item.duration)}</Text>
+            </View>
           );
         }}
       />
 
-      <Text style={[styles.label, { color: colors.text }]}>Lyrics</Text>
-      <Text style={[styles.lyrics, { color: colors.textMuted }]} numberOfLines={3}>
-        {selected.lyrics}
-      </Text>
+      {selected ? (
+        <>
+          <Text style={[styles.label, { color: colors.text }]}>Lyrics</Text>
+          <Text style={[styles.lyrics, { color: colors.textMuted }]} numberOfLines={3}>
+            {selected.lyrics || 'Lyrics are not supplied by the catalogue for this track.'}
+          </Text>
 
-      <Text style={[styles.label, { color: colors.text }]}>Clip length</Text>
-      <View style={styles.chipRow}>
-        {MUSIC_DURATIONS.map((seconds) => {
-          const active = seconds === clipLength;
-          return (
-            <TouchableOpacity
-              key={`duration-${seconds}`}
-              onPress={() => setClipLength(seconds)}
-              style={[
-                styles.chip,
-                {
-                  borderColor: active ? colors.accent : colors.border,
-                  backgroundColor: active ? colors.accent : 'transparent',
-                },
-              ]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`${seconds} seconds`}
-            >
-              <Text style={[styles.chipText, { color: active ? colors.onAccent : colors.text }]}>{`${seconds}s`}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+          <Text style={[styles.label, { color: colors.text }]}>Clip length</Text>
+          <View style={styles.chipRow}>
+            {MUSIC_DURATIONS.map((seconds) => {
+              const active = seconds === clipLength;
+              return (
+                <TouchableOpacity
+                  key={`duration-${seconds}`}
+                  onPress={() => setClipLength(seconds)}
+                  style={[
+                    styles.chip,
+                    {
+                      borderColor: active ? colors.accent : colors.border,
+                      backgroundColor: active ? colors.accent : 'transparent',
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${seconds} seconds`}
+                >
+                  <Text style={[styles.chipText, { color: active ? colors.onAccent : colors.text }]}>{`${seconds}s`}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
 
-      <Text style={[styles.label, { color: colors.text }]}>Style</Text>
-      <View style={styles.chipRow}>
-        {MUSIC_STYLES.map((value) => {
-          const active = value === style;
-          return (
-            <TouchableOpacity
-              key={`style-${value}`}
-              onPress={() => setStyle(value)}
-              style={[
-                styles.chip,
-                {
-                  borderColor: active ? colors.accent : colors.border,
-                  backgroundColor: active ? colors.accent : 'transparent',
-                },
-              ]}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`${value} style`}
-            >
-              <Text style={[styles.chipText, { color: active ? colors.onAccent : colors.text }]}>
-                {value.charAt(0).toUpperCase() + value.slice(1)}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+          <Text style={[styles.label, { color: colors.text }]}>Start at (seconds)</Text>
+          <TextInput
+            value={startTime}
+            onChangeText={setStartTime}
+            keyboardType="number-pad"
+            placeholder="0"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.startInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.input }]}
+            accessibilityLabel="Music clip start time in seconds"
+          />
+          <Text style={[styles.note, { color: colors.textMuted }]}>
+            Available range: 0–{Math.max(0, Math.floor(selected.duration - clipLength))} seconds.
+          </Text>
 
-      <Text style={[styles.hint, { color: colors.textMuted }]}>You can add only 1 Music per Story</Text>
+          <Text style={[styles.label, { color: colors.text }]}>Style</Text>
+          <View style={styles.chipRow}>
+            {MUSIC_STYLES.map((value) => {
+              const active = value === style;
+              return (
+                <TouchableOpacity
+                  key={`style-${value}`}
+                  onPress={() => setStyle(value)}
+                  style={[
+                    styles.chip,
+                    {
+                      borderColor: active ? colors.accent : colors.border,
+                      backgroundColor: active ? colors.accent : 'transparent',
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${value} style`}
+                >
+                  <Text style={[styles.chipText, { color: active ? colors.onAccent : colors.text }]}>
+                    {value.charAt(0).toUpperCase() + value.slice(1)}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </>
+      ) : null}
     </StickerCreateShell>
   );
 }
 
 const styles = StyleSheet.create({
   previewSticker: { width: '100%', minWidth: 0, maxWidth: 260 },
+  emptyPreview: { width: '100%', minHeight: 92, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 12 },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -209,17 +309,19 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
   },
-  searchInput: { flex: 1, fontSize: 15, paddingVertical: 8 },
+  searchInput: { flex: 1, fontSize: 16, paddingVertical: 8 },
   songRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderRadius: 12 },
   separator: { height: StyleSheet.hairlineWidth },
   cover: { width: 46, height: 46, borderRadius: 8 },
-  songText: { flex: 1 },
-  songTitle: { fontSize: 15, fontWeight: '600' },
+  coverFallback: { alignItems: 'center', justifyContent: 'center' },
+  songText: { flex: 1, justifyContent: 'center', minHeight: 46 },
+  songTitle: { fontSize: 15, fontWeight: '700' },
   songArtist: { fontSize: 13 },
   play: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  duration: { fontSize: 13, minWidth: 34, textAlign: 'right' },
-  label: { fontSize: 15, fontWeight: '600' },
-  lyrics: { fontSize: 15, lineHeight: 21 },
+  duration: { fontSize: 12, minWidth: 34, textAlign: 'right' },
+  label: { fontSize: 14, fontWeight: '600' },
+  lyrics: { fontSize: 14, lineHeight: 20 },
+  startInput: { minHeight: 42, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 12 },
   chipRow: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },
   chip: {
     minWidth: 56,
@@ -230,7 +332,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
-  chipText: { fontSize: 15, fontWeight: '700' },
-  note: { fontSize: 14 },
-  hint: { fontSize: 13, fontWeight: '600' },
+  chipText: { fontSize: 14, fontWeight: '700' },
+  note: { fontSize: 13, lineHeight: 18 },
 });

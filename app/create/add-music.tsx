@@ -5,13 +5,12 @@
  * the Worker, with songs from many styles and regions. A tap
  * plays the song before it is added; "Use" writes it to createStore and returns
  * to the caption, which shows the title.
- * Sample tracks remain available when the catalogue cannot be reached.
+ * No sample or fabricated tracks are shown when the live catalogue is unavailable.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { MOCK_AUDIO } from '@/lib/mockAll';
 import { useTheme } from '@/lib/theme';
 import { useCreateStore } from '@/store/createStore';
 import { CreateHeader } from '@/components/create/ui';
@@ -22,21 +21,14 @@ import { goBack } from '@/utils/navigation';
 import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 
 const PAGE_SIZE = 25;
-const SAMPLE_ROWS: Row[] = MOCK_AUDIO.map((track) => ({
-  id: track.id,
-  title: track.title,
-  artist: track.artist,
-  artworkUrl: null,
-  previewUrl: track.previewUrl || null,
-}));
-
 type Row = {
   id: string;
   title: string;
   artist: string;
   artworkUrl: string | null;
-  /** Audius stream URL, or a bundled sample. */
+  /** Audius stream URL proxied by the Esogram Worker. */
   previewUrl: string | null;
+  duration: number;
 };
 
 function toRow(track: AudiusTrack): Row {
@@ -46,6 +38,7 @@ function toRow(track: AudiusTrack): Row {
     artist: track.artist,
     artworkUrl: track.artworkUrl,
     previewUrl: getAudiusStreamUrl(track.id),
+    duration: track.duration,
   };
 }
 
@@ -54,6 +47,9 @@ export default function AddMusicScreen() {
   const selected = useCreateStore((state) => state.music);
   const setMusic = useCreateStore((state) => state.setMusic);
   const [query, setQuery] = useState('');
+  const [pendingTrack, setPendingTrack] = useState<Row | null>(null);
+  const [clipLength, setClipLength] = useState<number>(selected?.duration ?? 15);
+  const [startTime, setStartTime] = useState(String(selected?.startTime ?? 0));
   const [rows, setRows] = useState<Row[]>([]);
   const [category, setCategory] = useState<MusicCategory>(MUSIC_CATEGORIES[0]);
   const [loading, setLoading] = useState(true);
@@ -97,11 +93,8 @@ export default function AddMusicScreen() {
         setNextOffset(tracks.length === PAGE_SIZE && offset < 10000 ? offset + PAGE_SIZE : null);
       } catch {
         if (requestId.current !== ticket) return;
-        const showSamples = !append && !value.trim() && style.label === 'Trending';
-        if (showSamples) setRows(SAMPLE_ROWS);
-        setNotice(showSamples
-          ? 'Audius is unavailable. Showing sample tracks.'
-          : 'Could not load music. Check your connection and try again.');
+        setRows([]);
+        setNotice('Audius is unavailable. No sample tracks are shown; check your connection and try again.');
         setLoadError({ offset, append });
       } finally {
         if (requestId.current === ticket) {
@@ -131,28 +124,53 @@ export default function AddMusicScreen() {
     };
   }, []);
 
-  const play = (row: Row) => {
+  const play = (row: Row, startAt = 0) => {
     if (!row.previewUrl) {
       setNotice('A preview is not available for this track.');
       return;
     }
-    if (playingId === row.id) {
+    if (playingId === row.id && (previewTrack?.startAt ?? 0) === startAt) {
       useAudioPreviewStore.getState().toggle();
       return;
     }
-    previewPlay({ id: row.id, title: row.title, artist: row.artist, url: row.previewUrl });
+    previewPlay({ id: row.id, title: row.title, artist: row.artist, url: row.previewUrl, startAt });
+  };
+
+  const chooseTrack = (row: Row) => {
+    setPendingTrack(row);
+    setClipLength(Math.max(1, Math.min(15, Math.floor(row.duration))));
+    setStartTime('0');
   };
 
   const applyTrack = (row: Row) => {
-    // Save the soundtrack and leave. The mini player keeps the preview going.
+    const start = Math.max(0, Math.min(
+      Math.floor(Number(startTime) || 0),
+      Math.max(0, row.duration - clipLength),
+    ));
+    const duration = Math.max(1, Math.min(clipLength, row.duration - start));
     setMusic({
       id: row.id,
       title: row.title,
       artist: row.artist,
       previewUrl: row.previewUrl,
+      startTime: start,
+      duration,
+      trackDuration: row.duration,
     });
     goBack('/create/caption');
   };
+
+  const currentSelection = pendingTrack ?? (selected ? {
+    ...selected,
+    artworkUrl: null,
+    previewUrl: selected.previewUrl ?? null,
+    duration: selected.trackDuration ?? selected.duration ?? 15,
+  } : null);
+  const clipOptions = pendingTrack
+    ? ([5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration).length
+      ? [5, 10, 15, 30].filter((seconds) => seconds <= pendingTrack.duration)
+      : [Math.max(1, Math.floor(pendingTrack.duration))])
+    : [];
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -160,9 +178,9 @@ export default function AddMusicScreen() {
         title="Add music"
         onBack={() => goBack('/create/caption')}
         right={
-          selected ? (
+          currentSelection ? (
             <Pressable
-              onPress={() => applyTrack({ ...selected, artworkUrl: null, previewUrl: selected.previewUrl ?? null })}
+              onPress={() => applyTrack(currentSelection)}
               style={styles.useButton}
               accessibilityRole="button"
               accessibilityLabel="Use this sound">
@@ -239,12 +257,12 @@ export default function AddMusicScreen() {
         ) : null}
         {!loading && rows.length === 0 && !notice ? <Empty text={query || category.mode === 'search' ? 'No tracks matched. Try another search.' : 'No tracks available in this category.'} /> : null}
         {rows.map((row) => {
-          const isSelected = selected?.id === row.id;
+          const isSelected = pendingTrack?.id === row.id || (!pendingTrack && selected?.id === row.id);
           const isPlaying = playingId === row.id;
           return (
             <View key={row.id} style={[styles.row, { borderBottomColor: theme.border }]}>
               <Pressable
-                onPress={() => play(row)}
+                onPress={() => { const start = pendingTrack?.id === row.id ? Number(startTime) || 0 : 0; chooseTrack(row); play(row, start); }}
                 style={styles.rowMain}
                 accessibilityRole="button"
                 accessibilityLabel={`${isPlaying ? 'Pause' : 'Play'} ${row.title} by ${row.artist}`}>
@@ -268,12 +286,12 @@ export default function AddMusicScreen() {
                 </View>
               </Pressable>
               <Pressable
-                onPress={() => applyTrack(row)}
+                onPress={() => chooseTrack(row)}
                 style={[styles.addButton, { borderColor: isSelected ? theme.accent : theme.border }]}
                 accessibilityRole="button"
                 accessibilityLabel={isSelected ? `Use ${row.title}` : `Add ${row.title} to the post`}>
                 <Text style={{ color: isSelected ? theme.accent : theme.text, fontSize: 12, fontWeight: '700' }}>
-                  {isSelected ? 'Added' : 'Use'}
+                  {isSelected ? 'Selected' : 'Select'}
                 </Text>
               </Pressable>
             </View>
@@ -290,11 +308,55 @@ export default function AddMusicScreen() {
             {loadingMore ? <ActivityIndicator color={theme.accent} /> : <Text style={{ color: theme.accent, fontWeight: '700' }}>Load more</Text>}
           </Pressable>
         ) : null}
+        {pendingTrack ? (
+          <View style={[styles.trimPanel, { backgroundColor: theme.surface, borderColor: theme.border }]}>
+            <Text style={[styles.trimTitle, { color: theme.text }]}>Edit music clip</Text>
+            <Text style={[styles.trimLabel, { color: theme.textMuted }]}>Clip length</Text>
+            <View style={styles.trimChips}>
+              {clipOptions.map((seconds) => {
+                const active = clipLength === seconds;
+                return (
+                  <Pressable
+                    key={seconds}
+                    onPress={() => setClipLength(seconds)}
+                    style={[styles.trimChip, { backgroundColor: active ? theme.accent : 'transparent', borderColor: active ? theme.accent : theme.border }]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    accessibilityLabel={`${seconds} second music clip`}>
+                    <Text style={{ color: active ? theme.onAccent : theme.text, fontWeight: '700' }}>{seconds}s</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={[styles.trimLabel, { color: theme.textMuted }]}>Start at (seconds into the song)</Text>
+            <TextInput
+              value={startTime}
+              onChangeText={setStartTime}
+              onEndEditing={() => {
+                if (pendingTrack?.previewUrl && previewWanted && playingId === pendingTrack.id) {
+                  previewPlay({ id: pendingTrack.id, title: pendingTrack.title, artist: pendingTrack.artist, url: pendingTrack.previewUrl, startAt: Math.max(0, Number(startTime) || 0) });
+                }
+              }}
+              keyboardType="number-pad"
+              placeholder="0"
+              placeholderTextColor={theme.textMuted}
+              style={[styles.startInput, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]}
+              accessibilityLabel="Music source start time in seconds"
+            />
+            <Text style={[styles.trimHint, { color: theme.textMuted }]}>
+              Choose a segment from 0 to {Math.max(0, Math.floor(pendingTrack.duration - clipLength))} seconds.
+            </Text>
+            <Text style={[styles.trimHint, { color: theme.textMuted }]}>
+              This selected segment is mixed into the final exported Reel.
+            </Text>
+          </View>
+        ) : null}
         <Text style={[styles.attribution, { color: theme.textMuted }]}>Music provided by Audius</Text>
-        {selected ? (
+        {selected || pendingTrack ? (
           <Pressable
             onPress={() => {
               setMusic(null);
+              setPendingTrack(null);
               goBack('/create/caption');
             }}
             style={styles.remove}
@@ -362,6 +424,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   remove: { alignItems: 'center', paddingVertical: 22 },
+  trimPanel: { marginHorizontal: 14, marginTop: 12, padding: 14, borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, gap: 10 },
+  trimTitle: { fontSize: 15, fontWeight: '700' },
+  trimLabel: { fontSize: 12, fontWeight: '600' },
+  trimChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  trimChip: { minWidth: 48, minHeight: 34, borderRadius: 17, borderWidth: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  startInput: { minHeight: 40, borderWidth: StyleSheet.hairlineWidth, borderRadius: 9, paddingHorizontal: 10 },
+  trimHint: { fontSize: 12 },
   useButton: { paddingHorizontal: 12, height: 36, justifyContent: 'center' },
   useText: { fontSize: 15, fontWeight: '700' },
 });

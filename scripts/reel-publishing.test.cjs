@@ -21,6 +21,7 @@ const mocks = {
   '@/lib/api': { createPost: async (input) => { calls.push(['create', input]); return { row: { id: 'server-id' }, mocked: false }; } },
   '@/lib/media': { DEFAULT_QUALITY: 'balanced', optimizeMedia: async (media) => { calls.push(['optimize', media.uri]); return { media, poster: generatedPoster, metadata: { kind: 'video' } }; } },
   '@/lib/media/postPhoto': { preparePostMedia: async () => picked },
+  '@/lib/media/mixVideoAudio': { mixVideoAudio: async (uri, trackId, options) => { calls.push(['mix', uri, trackId, options]); return { uri: 'mixed-video', durationMs: options.videoDurationMs }; } },
   '@/lib/uploads': {
     validateMedia: (media) => media.durationMs > 60000 ? 'tooLong' : null,
     uploadMedia: async (media) => { calls.push(['upload', media.uri]); if (failUpload === true || failUpload === media.uri) throw new Error('network error'); return { key: `post/user/${media.fileName}`, url: `https://local.test/${media.fileName}`, mocked: false }; },
@@ -31,7 +32,9 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
 (async () => {
   const response = await publishVideoReel(base);
   assert.equal(response.row.id, 'server-id');
-  assert.deepEqual(calls.map((c) => c[0]), ['optimize', 'upload', 'upload', 'publishing', 'create']);
+  assert.deepEqual(calls.map((c) => c[0]), ['optimize', 'mix', 'upload', 'upload', 'publishing', 'create']);
+  assert.equal(calls[1][2], 'track');
+  assert.equal(calls[2][1], 'mixed-video', 'the soundtrack-mixed file is uploaded, not the silent original');
   const payload = calls.at(-1)[1];
   assert.equal(payload.mediaType, 'video');
   assert.equal(payload.imageKey, 'post/user/video.mp4');

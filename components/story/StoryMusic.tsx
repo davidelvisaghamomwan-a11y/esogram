@@ -7,7 +7,7 @@ import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks, type A
 import { isApiConfigured } from '@/lib/config';
 import { STORY } from '@/lib/storyTheme';
 
-type Soundtrack = { id: string; title: string; artist: string };
+type Soundtrack = { id: string; title: string; artist: string; startTime: number; duration: number };
 
 export function StorySoundtrack({ trackId, playing, volume = 1 }: { trackId: string; playing: boolean; volume?: number }) {
   const focused = useIsFocused();
@@ -36,6 +36,15 @@ export function StoryMusicPicker({ selected, onSelect, onRemove }: {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<string>();
+  const [selectedTrack, setSelectedTrack] = useState<AudiusTrack | null>(null);
+  const [startTime, setStartTime] = useState('0');
+  const [clipDuration, setClipDuration] = useState('15');
+
+  const emitSelection = (track: AudiusTrack, start: string, duration: string) => {
+    const startSeconds = Math.max(0, Math.min(Number(start) || 0, Math.max(0, track.duration - 1)));
+    const durationSeconds = Math.max(1, Math.min(Number(duration) || 15, Math.max(1, track.duration - startSeconds)));
+    onSelect({ id: track.id, title: track.name, artist: track.artist, startTime: startSeconds, duration: durationSeconds });
+  };
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
 
@@ -81,14 +90,42 @@ export function StoryMusicPicker({ selected, onSelect, onRemove }: {
             </Pressable>
             <Pressable style={{ flex: 1, minHeight: 48, justifyContent: 'center' }} accessibilityRole="button"
               accessibilityLabel={`Use ${track.name}`}
-              onPress={() => { player.pause(); onSelect({ id: track.id, title: track.name, artist: track.artist }); }}>
+              onPress={() => {
+                player.pause();
+                setSelectedTrack(track);
+                setStartTime('0');
+                setClipDuration(String(Math.max(1, Math.min(15, Math.floor(track.duration || 15)))));
+                emitSelection(track, '0', String(Math.max(1, Math.min(15, Math.floor(track.duration || 15)))));
+              }}>
               <Text style={{ color: STORY.text, fontWeight: '700' }} numberOfLines={1}>{track.name}{selected === track.id ? ' ✓' : ''}</Text>
               <Text style={{ color: STORY.muted }} numberOfLines={1}>{track.artist}</Text>
             </Pressable>
           </View>
         );
       })}
-      {selected ? <Pressable accessibilityRole="button" onPress={onRemove} style={{ minHeight: 48, justifyContent: 'center' }}>
+      {selectedTrack ? (
+        <View style={{ gap: 8, paddingVertical: 10 }}>
+          <Text style={{ color: STORY.text, fontWeight: '700' }}>Trim soundtrack</Text>
+          <Text style={{ color: STORY.muted }}>Start at (seconds)</Text>
+          <TextInput
+            accessibilityLabel="Story music start time in seconds"
+            keyboardType="number-pad"
+            value={startTime}
+            onChangeText={(value) => { setStartTime(value); emitSelection(selectedTrack, value, clipDuration); }}
+            style={{ minHeight: 44, backgroundColor: STORY.input, color: STORY.text, paddingHorizontal: 12, borderRadius: 10 }}
+          />
+          <Text style={{ color: STORY.muted }}>Clip length (seconds)</Text>
+          <TextInput
+            accessibilityLabel="Story music clip duration in seconds"
+            keyboardType="number-pad"
+            value={clipDuration}
+            onChangeText={(value) => { setClipDuration(value); emitSelection(selectedTrack, startTime, value); }}
+            style={{ minHeight: 44, backgroundColor: STORY.input, color: STORY.text, paddingHorizontal: 12, borderRadius: 10 }}
+          />
+          <Text style={{ color: STORY.muted, fontSize: 12 }}>Available: {Math.max(1, Math.floor(selectedTrack.duration - (Number(startTime) || 0)))} seconds</Text>
+        </View>
+      ) : null}
+      {selected ? <Pressable accessibilityRole="button" onPress={() => { setSelectedTrack(null); onRemove(); }} style={{ minHeight: 48, justifyContent: 'center' }}>
         <Text style={{ color: STORY.text }}>Remove music</Text>
       </Pressable> : null}
     </ScrollView>
