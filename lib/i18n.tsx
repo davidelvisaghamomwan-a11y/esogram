@@ -1095,8 +1095,6 @@ async function loadTranslatedStrings(code: string): Promise<Strings> {
   return output as Strings;
 }
 
-const LANGUAGE_STORAGE_KEY = 'esogram.language';
-
 // Maps a system locale (e.g. "es-MX", "fr_CA") onto one of the supported languages.
 export function detectLanguage(locale: string | null | undefined): Language {
   const code = (locale || '').split(/[-_]/)[0].toLowerCase();
