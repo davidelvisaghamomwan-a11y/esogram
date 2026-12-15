@@ -2,7 +2,7 @@
 
 ## Reference branch inspection
 
-Inspected `upload-source-code` at commit `f8b9e722d80751a7b1c45a085708ddb8f63bdce0`.
+Inspected `upload-source-code` at commit `a510d534d61f2d8a4a89277b2d8cee7053fdac84`.
 
 - The recursive Git tree contains 8,057 paths.
 - It contains no `.js`, `.jsx`, `.ts`, or `.tsx` source files.
@@ -45,4 +45,10 @@ The shared typography scale lives in `lib/typography.ts`, spacing/radius/motion 
 - `screens/StoryTagPeopleScreen.tsx`, `screens/TagSettingsScreen.tsx`, `screens/TagApprovalScreen.tsx`, `screens/DiscoveryHashtagFeedScreen.tsx`, `screens/AddLocationStoryScreen.tsx`, and `screens/DiscoveryExploreScreen.tsx` no longer load separate Poppins/Inter font bundles per screen; they use the root-loaded shared aliases.
 - Explore now uses the shared responsive content width and adaptive horizontal gutters. Profile uses the same shared content-width token rather than a local hard-coded width.
 - Home, StoryTray, FeedHeader, and other existing screens already consume `lib/layout.ts`; Reels intentionally remains full-bleed for its vertical video player.
+- The sign-in and registration routes now use the root-loaded font lifecycle and shared typography tokens instead of registering another font bundle on the registration screen.
+- Comments and notifications use the shared type scale and responsive content width.
+- Direct inbox rows, chat headers, and audio/video call stages use the shared typography scale; existing dark video-call and light audio-call surfaces remain intentionally distinct.
+- Settings headers, account summary, and settings rows use the shared typography scale through the settings UI kit.
+- Music discovery, music search, and the Story music sticker use the shared light/dark palette and responsive content sizing. The Reel trim screen now uses root-loaded typefaces instead of a screen-level font hook.
+- These are visual-system migrations, not a claim that every nested route or every editor interaction has been completed. The camera and full Edits-style editor retain their dedicated full-screen media layouts and need device-level visual validation.
 - No APK internals, backend services, account data, or production branch files were replaced.
