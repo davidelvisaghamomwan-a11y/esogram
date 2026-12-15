@@ -31,6 +31,7 @@ import { Sheet } from '@/components/profile/ui';
 import { useSettingsPalette, type SettingsPalette } from '@/lib/settingsTheme';
 import type { SettingsIcon } from '@/lib/settingsData';
 import { goBack } from '@/utils/navigation';
+import { type as typeStyles } from '@/lib/typography';
 
 /* -------------------------------------------------------------------------- */
 /* Page + header                                                              */
@@ -603,8 +604,8 @@ const styles = StyleSheet.create({
   },
   headerButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   headerCenter: { flex: 1, alignItems: 'center' },
-  headerTitle: { fontSize: 20, fontWeight: '700' },
-  headerSubtitle: { fontSize: 11, marginTop: 1 },
+  headerTitle: { ...typeStyles.h3, fontSize: 20 },
+  headerSubtitle: { ...typeStyles.caption, fontSize: 11, marginTop: 1 },
   headerRight: { width: 76, alignItems: 'flex-end', paddingRight: 12 },
   scrollContent: {
     width: '100%',
@@ -613,6 +614,7 @@ const styles = StyleSheet.create({
     paddingBottom: 44,
   },
   section: {
+    ...typeStyles.overline,
     fontSize: 13,
     fontWeight: '700',
     textTransform: 'uppercase',
@@ -624,6 +626,7 @@ const styles = StyleSheet.create({
   // The last row's own bottom border closes the group, so no double line.
   group: { borderTopWidth: StyleSheet.hairlineWidth },
   groupFooter: {
+    ...typeStyles.caption,
     fontSize: 12,
     lineHeight: 17,
     paddingHorizontal: 16,
@@ -647,9 +650,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   rowBody: { flex: 1, minWidth: 0 },
-  rowTitle: { fontSize: 16, lineHeight: 20 },
-  rowSubtitle: { fontSize: 14, lineHeight: 18, marginTop: 2 },
-  rowValue: { fontSize: 14, maxWidth: '42%' },
+  rowTitle: { ...typeStyles.bodyStrong, fontSize: 16, lineHeight: 20 },
+  rowSubtitle: { ...typeStyles.caption, fontSize: 13, lineHeight: 18, marginTop: 2 },
+  rowValue: { ...typeStyles.bodyStrong, fontSize: 14, maxWidth: '42%' },
   avatar: { width: 44, height: 44, borderRadius: 22 },
   search: {
     flexDirection: 'row',
@@ -662,7 +665,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  searchInput: { flex: 1, fontSize: 15, paddingVertical: 8 },
+  searchInput: { ...typeStyles.body, flex: 1, paddingVertical: 8 },
   searchLink: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -675,7 +678,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  searchLinkText: { fontSize: 15 },
+  searchLinkText: { ...typeStyles.body },
   sheetRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -684,7 +687,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     minHeight: 48,
   },
-  sheetLabel: { fontSize: 16 },
+  sheetLabel: { ...typeStyles.bodyStrong, fontSize: 16 },
   button: {
     minHeight: 48,
     borderRadius: 8,
@@ -693,15 +696,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  buttonLabel: { fontSize: 14, fontWeight: '700' },
+  buttonLabel: { ...typeStyles.button, fontSize: 14 },
   note: {
     flexDirection: 'row',
     gap: 6,
     paddingHorizontal: 16,
     paddingTop: 10,
   },
-  noteText: { flex: 1, fontSize: 12, lineHeight: 17 },
+  noteText: { ...typeStyles.caption, flex: 1, lineHeight: 17 },
   empty: { alignItems: 'center', paddingVertical: 48, gap: 10, paddingHorizontal: 24 },
-  emptyText: { fontSize: 14, textAlign: 'center', lineHeight: 20 },
-  linkText: { fontSize: 14, fontWeight: '700' },
+  emptyText: { ...typeStyles.body, textAlign: 'center', lineHeight: 20 },
+  linkText: { ...typeStyles.button, fontSize: 14 },
 });
