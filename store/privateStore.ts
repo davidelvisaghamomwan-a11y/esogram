@@ -22,9 +22,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import {
   canViewPrivateProfile,
-  DEMO_SENT_REQUESTS,
   toPrivateRequest,
   type PrivateRequest,
 } from '@/lib/mockPrivate';
@@ -32,12 +33,13 @@ import {
   cancelFollowRequest,
   patchPrivate,
   requestFollow,
+  fetchSentFollowRequests,
 } from '@/lib/privateApi';
 import { useNotificationStore } from '@/store/notificationStore';
 import { followersOf, useProfileStore } from '@/store/profileStore';
 import { useSettingsStore } from '@/store/settingsStore';
 
-const STORAGE_KEY = 'instaclone.private.v1';
+const storageKey = () => `esogram.private.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 type Persisted = { requested: string[] };
 
@@ -81,8 +83,9 @@ type PrivateState = {
 };
 
 function persist(state: Pick<PrivateState, 'requested'>) {
+  if (!auth?.currentUser?.uid) return;
   const data: Persisted = { requested: state.requested };
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+  AsyncStorage.setItem(storageKey(), JSON.stringify(data)).catch(() => {});
 }
 
 function haptic(style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) {
@@ -90,28 +93,39 @@ function haptic(style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle
 }
 
 export const usePrivateStore = create<PrivateState>((set, get) => ({
-  requested: DEMO_SENT_REQUESTS,
+  requested: [],
   isPrivate: false,
   followRequests: [],
   status: 'idle',
 
   hydrate: async () => {
-    let requested = DEMO_SENT_REQUESTS;
+    if (get().status === 'ready') return;
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) {
+      set({ requested: [], isPrivate: false, followRequests: [], status: 'ready' });
+      return;
+    }
+    let requested: string[] = [];
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
         const saved = JSON.parse(raw) as Partial<Persisted>;
-        if (Array.isArray(saved.requested)) requested = saved.requested;
+        if (Array.isArray(saved.requested)) requested = saved.requested.filter((item): item is string => typeof item === 'string');
       }
     } catch {
-      // A broken record starts from the demo list.
+      // A broken account cache starts with an empty request list.
     }
+    const remoteRequested = await fetchSentFollowRequests();
+    if (auth?.currentUser?.uid !== uid) return;
+    if (remoteRequested) requested = remoteRequested;
+    const profile = useProfileStore.getState();
     set({
       requested,
-      // Demo switch value: keep the account flag and the settings row equal.
-      isPrivate: useProfileStore.getState().users[useProfileStore.getState().me]?.isPrivate ?? false,
+      isPrivate: profile.users[profile.me]?.isPrivate ?? false,
       status: 'ready',
     });
+    if (remoteRequested) persist({ requested });
     get().refreshRequests();
   },
 
@@ -229,9 +243,17 @@ export const usePrivateStore = create<PrivateState>((set, get) => ({
 
   reset: () => {
     set({ requested: [], isPrivate: false, followRequests: [], status: 'idle' });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    usePrivateStore.setState({ requested: [], isPrivate: false, followRequests: [], status: 'idle' });
+    if (user) void usePrivateStore.getState().hydrate();
+  });
+}
 
 /*
  * Keep the mirrored queue current. `acceptRequest` above already refreshes, but

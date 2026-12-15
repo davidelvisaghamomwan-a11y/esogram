@@ -12,6 +12,9 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useProfileStore } from '@/store/profileStore';
 import { fetchNotificationPage, setAppBadge } from '@/lib/notificationApi';
 import {
@@ -38,7 +41,7 @@ import {
   saveNotificationSettings,
 } from '@/lib/notificationApi';
 
-const STORAGE_KEY = 'instaclone.notifications.v1';
+const storageKey = () => `esogram.notifications.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 const PAGE_SIZE = 12;
 
 export type NotificationToast = {
@@ -123,6 +126,7 @@ function syncBadge(state: NotificationState) {
 }
 
 function persist(state: NotificationState) {
+  if (!auth?.currentUser?.uid) return;
   const data: Persisted = {
     readIds: state.readIds,
     deletedIds: state.deletedIds,
@@ -131,9 +135,10 @@ function persist(state: NotificationState) {
     handledRequests: state.handledRequests,
     settings: state.settings,
   };
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {
+  AsyncStorage.setItem(storageKey(), JSON.stringify(data)).catch(() => {
     // Best effort: the screen keeps the in-memory state.
   });
+  void saveSetting('notificationDisabledKinds', state.disabledKinds).catch(() => {});
 }
 
 export const useNotificationStore = create<NotificationState>((set, get) => ({
@@ -156,24 +161,43 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
   hydrate: async () => {
     if (get().status !== 'idle') return;
     set({ status: 'loading' });
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) {
+      set({
+        notifications: [], followRequests: [], readIds: [], deletedIds: [], mutedUsers: [],
+        disabledKinds: [], handledRequests: [], settings: DEFAULT_NOTIFICATION_SETTINGS,
+        page: 1, hasMore: false, status: 'ready',
+      });
+      syncBadge(get());
+      return;
+    }
     let data: Partial<Persisted> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) data = JSON.parse(raw) as Partial<Persisted>;
     } catch {
       // A corrupt blob must not block Activity.
     }
-
     const readIds = Array.isArray(data.readIds) ? data.readIds : [];
     const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
     const mutedUsers = Array.isArray(data.mutedUsers) ? data.mutedUsers : [];
-    const disabledKinds = Array.isArray(data.disabledKinds) ? data.disabledKinds : [];
+    const localDisabledKinds = Array.isArray(data.disabledKinds) ? data.disabledKinds : [];
     const handledRequests = Array.isArray(data.handledRequests) ? data.handledRequests : [];
-    const settings = { ...DEFAULT_NOTIFICATION_SETTINGS, ...(data.settings ?? {}) };
-
-    // The Worker is the only source. A failed call leaves the list empty:
-    // a made-up row must never mark the badge.
-    const remote = await fetchNotificationPage(1);
+    // The Worker is authoritative for notification rows and account preferences.
+    const [remote, remoteSettings] = await Promise.all([fetchNotificationPage(1), loadRemoteSettings()]);
+    if (auth?.currentUser?.uid !== uid) return;
+    const savedNotificationSettings = remoteSettings?.notificationSettings;
+    const remoteDisabledKinds = remoteSettings?.notificationDisabledKinds;
+    const disabledKinds = Array.isArray(remoteDisabledKinds)
+      ? remoteDisabledKinds as NotificationKind[]
+      : localDisabledKinds;
+    const settings = {
+      ...DEFAULT_NOTIFICATION_SETTINGS,
+      ...((savedNotificationSettings && typeof savedNotificationSettings === 'object'
+        ? savedNotificationSettings
+        : data.settings) as Partial<NotificationSettingsState> | undefined),
+    };
     const notifications = (remote ?? [])
       .map(notificationFromRow)
       .filter((row) => !deletedIds.includes(row.id))
@@ -450,6 +474,30 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     saveNotificationSettings(settings).catch(() => {});
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useNotificationStore.setState({
+      notifications: [],
+      followRequests: [],
+      status: 'idle',
+      refreshing: false,
+      loadingMore: false,
+      page: 1,
+      hasMore: false,
+      filter: 'all',
+      mutedUsers: [],
+      disabledKinds: [],
+      readIds: [],
+      deletedIds: [],
+      handledRequests: [],
+      settings: DEFAULT_NOTIFICATION_SETTINGS,
+      toast: null,
+    });
+    if (user) void useNotificationStore.getState().hydrate();
+  });
+}
 
 /* -------------------------------------------------------------------------- */
 /* Selectors                                                                  */

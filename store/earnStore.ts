@@ -15,13 +15,16 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { AD_UNITS } from '@/config/ads';
 import { claimAdReward } from '@/lib/adsApi';
 import { isApiConfigured } from '@/lib/config';
 import { useGiftStore } from '@/store/giftStore';
 import { useProfileStore } from '@/store/profileStore';
 
-const STORAGE_KEY = 'esogram.earn.v1';
+const storageKey = () => `esogram.earn.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 /** The most ads one account can watch in a day. */
 export const ADS_PER_DAY = 10;
@@ -181,9 +184,8 @@ function rollMystery(): MysteryGift {
 }
 
 function persist(state: EarnState) {
-  AsyncStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({
+  if (!auth?.currentUser?.uid) return;
+  const data = {
       watchedToday: state.watchedToday,
       lastWatchDate: state.lastWatchDate,
       likeDone: state.likeDone,
@@ -192,8 +194,9 @@ function persist(state: EarnState) {
       lastCheckInDay: state.lastCheckInDay,
       lastMystery: state.lastMystery,
       promptDay: state.promptDay,
-    })
-  ).catch(() => {});
+  };
+  AsyncStorage.setItem(storageKey(), JSON.stringify(data)).catch(() => {});
+  void saveSetting('earnProgress', data).catch(() => {});
 }
 
 export const useEarnStore = create<EarnState>((set, get) => ({
@@ -283,36 +286,61 @@ export const useEarnStore = create<EarnState>((set, get) => ({
       lastMystery: null,
       promptDay: '',
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
 
 /** Loads the saved numbers once. */
 async function hydrateEarnStore(): Promise<void> {
-  try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw) as Partial<EarnState> & { lastCheckIn?: string | null };
+  await auth?.authStateReady().catch(() => {});
+  const uid = auth?.currentUser?.uid ?? null;
+  if (!uid) {
     useEarnStore.setState({
-      watchedToday: Number(saved.watchedToday ?? 0),
-      lastWatchDate: String(saved.lastWatchDate ?? ''),
-      likeDone: Boolean(saved.likeDone),
-      followDone: Boolean(saved.followDone),
-      streakCount: Number(saved.streakCount ?? 0),
-      // An older record kept an ISO time; its calendar day is the same day.
-      lastCheckInDay: saved.lastCheckInDay
-        ? String(saved.lastCheckInDay)
-        : saved.lastCheckIn
-          ? todayKey(new Date(saved.lastCheckIn))
-          : '',
-      lastMystery: (saved.lastMystery as MysteryGift | null) ?? null,
-      promptDay: String(saved.promptDay ?? ''),
+      watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false,
+      streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '',
     });
-  } catch {
-    // A bad record starts fresh.
+    return;
   }
+  let local: Partial<EarnState> & { lastCheckIn?: string | null } = {};
+  try {
+    const raw = await AsyncStorage.getItem(storageKey());
+    if (raw) local = JSON.parse(raw) as typeof local;
+  } catch {
+    // A bad device cache is ignored; the account record is loaded below.
+  }
+  const remote = await loadRemoteSettings();
+  if (auth?.currentUser?.uid !== uid) return;
+  const remoteProgress = remote?.earnProgress;
+  const saved = remoteProgress && typeof remoteProgress === 'object'
+    ? remoteProgress as typeof local
+    : local;
+  useEarnStore.setState({
+    watchedToday: Number(saved.watchedToday ?? 0),
+    lastWatchDate: String(saved.lastWatchDate ?? ''),
+    likeDone: Boolean(saved.likeDone),
+    followDone: Boolean(saved.followDone),
+    streakCount: Number(saved.streakCount ?? 0),
+    lastCheckInDay: saved.lastCheckInDay
+      ? String(saved.lastCheckInDay)
+      : saved.lastCheckIn
+        ? todayKey(new Date(saved.lastCheckIn))
+        : '',
+    lastMystery: (saved.lastMystery as MysteryGift | null) ?? null,
+    promptDay: String(saved.promptDay ?? ''),
+  });
+  if (!remoteProgress) persist(useEarnStore.getState());
 }
 
 if (typeof window !== 'undefined') {
-  void hydrateEarnStore();
+  if (auth) {
+    onAuthStateChanged(auth, (user) => {
+      useEarnStore.setState({
+        watchedToday: 0, lastWatchDate: '', likeDone: false, followDone: false,
+        streakCount: 0, lastCheckInDay: '', lastMystery: null, promptDay: '',
+      });
+      if (user) void hydrateEarnStore();
+    });
+  } else {
+    void hydrateEarnStore();
+  }
 }

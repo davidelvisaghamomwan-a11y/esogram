@@ -20,6 +20,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useColorScheme } from 'react-native';
+import { useSettingsStore } from '@/store/settingsStore';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -341,17 +342,21 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>('system');
 
   useEffect(() => {
-    let alive = true;
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((stored) => {
-        if (alive && (stored === 'light' || stored === 'dark' || stored === 'system')) {
-          setModeState(stored);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
+    // The selected appearance belongs to the signed-in account. SettingsStore
+    // hydrates it from D1 after Firebase restores the account session.
+    const applySavedTheme = () => {
+      const settings = useSettingsStore.getState();
+      if (settings.status === 'ready' &&
+          (settings.theme === 'light' || settings.theme === 'dark' || settings.theme === 'system')) {
+        setModeState(settings.theme);
+      } else if (settings.status === 'idle') {
+        setModeState('system');
+      }
     };
+    applySavedTheme();
+    const unsubscribe = useSettingsStore.subscribe(applySavedTheme);
+    void useSettingsStore.getState().hydrate();
+    return unsubscribe;
   }, []);
 
   const setMode = useCallback((next: ThemeMode) => {

@@ -7,9 +7,12 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { MOCK_EFFECTS, type Effect } from '@/lib/mockAll';
 
-const STORAGE_KEY = 'instaclone.effects.v1';
+const storageKey = () => `esogram.effects.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 type EffectState = {
   effects: Effect[];
@@ -24,7 +27,9 @@ type EffectState = {
 };
 
 function persist(savedIds: string[], recentIds: string[]) {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ savedIds, recentIds })).catch(() => {});
+  if (!auth?.currentUser?.uid) return;
+  AsyncStorage.setItem(storageKey(), JSON.stringify({ savedIds, recentIds })).catch(() => {});
+  void saveSetting('effectsLibrary', { savedIds, recentIds }).catch(() => {});
 }
 
 export const useEffectStore = create<EffectState>((set, get) => ({
@@ -35,16 +40,26 @@ export const useEffectStore = create<EffectState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) { set({ savedIds: [], recentIds: [], status: 'ready' }); return; }
+    let local: Partial<{ savedIds: string[]; recentIds: string[] }> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
-        const saved = JSON.parse(raw) as Partial<{ savedIds: string[]; recentIds: string[] }>;
-        set({ savedIds: saved.savedIds ?? [], recentIds: saved.recentIds ?? [] });
+        local = JSON.parse(raw) as Partial<{ savedIds: string[]; recentIds: string[] }>;
       }
     } catch {
       // Empty library.
     }
-    set({ status: 'ready' });
+    const remote = await loadRemoteSettings();
+    if (auth?.currentUser?.uid !== uid) return;
+    const remoteLibrary = remote?.effectsLibrary as { savedIds?: unknown; recentIds?: unknown } | undefined;
+    const hasRemote = Boolean(remoteLibrary && Array.isArray(remoteLibrary.savedIds) && Array.isArray(remoteLibrary.recentIds));
+    const savedIds = hasRemote ? remoteLibrary!.savedIds as string[] : Array.isArray(local.savedIds) ? local.savedIds : [];
+    const recentIds = hasRemote ? remoteLibrary!.recentIds as string[] : Array.isArray(local.recentIds) ? local.recentIds : [];
+    set({ savedIds, recentIds, status: 'ready' });
+    if (!hasRemote) void saveSetting('effectsLibrary', { savedIds, recentIds }).catch(() => {});
   },
 
   byId: (id) => get().effects.find((effect) => effect.id === id),
@@ -74,3 +89,11 @@ export const useEffectStore = create<EffectState>((set, get) => ({
     persist(get().savedIds, recentIds);
   },
 }));
+
+
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useEffectStore.setState({ savedIds: [], recentIds: [], status: 'idle' });
+    if (user) void useEffectStore.getState().hydrate();
+  });
+}

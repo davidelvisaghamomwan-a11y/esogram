@@ -16,6 +16,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { type Note, type NoteMusic } from '@/lib/mockAll';
 import { fetchNotes } from '@/lib/notesApi';
 import { useProfileStore } from '@/store/profileStore';
@@ -27,7 +30,7 @@ import {
   replyToNote as replyRemote,
 } from '@/lib/notesApi';
 
-const STORAGE_KEY = 'esogram.notes.v1';
+const storageKey = () => `esogram.notes.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 const DAY = 24 * 60 * 60 * 1000;
 
 export type NoteAudience = 'followers' | 'close';
@@ -71,8 +74,10 @@ type NotesState = {
 };
 
 function persist(state: NotesState) {
+  if (!auth?.currentUser?.uid) return;
+  const preferences = { hidden: state.hidden, muted: state.muted, allowReplies: state.allowReplies, showInInbox: state.showInInbox };
   AsyncStorage.setItem(
-    STORAGE_KEY,
+    storageKey(),
     JSON.stringify({
       notes: state.notes,
       hidden: state.hidden,
@@ -81,6 +86,7 @@ function persist(state: NotesState) {
       showInInbox: state.showInInbox,
     })
   ).catch(() => {});
+  void saveSetting('notesPreferences', preferences).catch(() => {});
 }
 
 function isLive(note: Note) {
@@ -133,37 +139,44 @@ export const useNotesStore = create<NotesState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) {
+      set({ notes: [], hidden: false, muted: [], allowReplies: 'followers', showInInbox: true, status: 'ready' });
+      return;
+    }
+    let local: Partial<{ notes: LegacyNote[]; hidden: boolean; muted: string[]; allowReplies: NotesSettings['allowReplies']; showInInbox: boolean }> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as Partial<{
-          notes: LegacyNote[];
-          hidden: boolean;
-          muted: string[];
-          allowReplies: NotesSettings['allowReplies'];
-          showInInbox: boolean;
-        }>;
-        if (Array.isArray(saved.notes)) {
-          set({
-            notes: saved.notes.map(normalizeNote),
-            hidden: Boolean(saved.hidden),
-            muted: saved.muted ?? [],
-            allowReplies: saved.allowReplies ?? 'followers',
-            showInInbox: saved.showInInbox ?? true,
-          });
-        }
-      }
+      const raw = await AsyncStorage.getItem(storageKey());
+      if (raw) local = JSON.parse(raw) as typeof local;
     } catch {
-      // A broken blob starts empty.
+      // A broken local cache is ignored; the account data is fetched below.
     }
-    set({ status: 'ready' });
-
-    // The Worker is the shared source; a failed call keeps the device notes.
-    const remote = await fetchNotes().catch(() => null);
-    if (remote?.ok && Array.isArray(remote.data)) {
-      set({ notes: remote.data.map(normalizeNote) });
-      persist(get());
-    }
+    const [remoteNotes, remoteSettings] = await Promise.all([fetchNotes(), loadRemoteSettings()]);
+    if (auth?.currentUser?.uid !== uid) return;
+    const remotePrefs = remoteSettings?.notesPreferences as Partial<{
+      hidden: boolean; muted: string[]; allowReplies: NotesSettings['allowReplies']; showInInbox: boolean;
+    }> | undefined;
+    const hasRemotePrefs = Boolean(remotePrefs && typeof remotePrefs === 'object');
+    const preferences = hasRemotePrefs ? remotePrefs! : local;
+    const notes = remoteNotes?.ok && Array.isArray(remoteNotes.data)
+      ? remoteNotes.data.map(normalizeNote)
+      : Array.isArray(local.notes) ? local.notes.map(normalizeNote) : [];
+    set({
+      notes,
+      hidden: Boolean(preferences.hidden),
+      muted: Array.isArray(preferences.muted) ? preferences.muted : [],
+      allowReplies: preferences.allowReplies ?? 'followers',
+      showInInbox: preferences.showInInbox ?? true,
+      status: 'ready',
+    });
+    if (!hasRemotePrefs) void saveSetting('notesPreferences', {
+      hidden: Boolean(preferences.hidden),
+      muted: Array.isArray(preferences.muted) ? preferences.muted : [],
+      allowReplies: preferences.allowReplies ?? 'followers',
+      showInInbox: preferences.showInInbox ?? true,
+    }).catch(() => {});
+    persist(get());
   },
 
   active: () => {
@@ -285,9 +298,24 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       showInInbox: true,
       status: 'idle',
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useNotesStore.setState({
+      notes: [],
+      hidden: false,
+      muted: [],
+      allowReplies: 'followers',
+      showInInbox: true,
+      status: 'idle',
+    });
+    if (user) void useNotesStore.getState().hydrate();
+  });
+}
 
 // Fade expired notes out while the app is open. One timer for the whole store.
 if (typeof setInterval !== 'undefined') {

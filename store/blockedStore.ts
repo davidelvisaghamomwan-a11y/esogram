@@ -23,6 +23,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { deleteBlock, fetchBlocked, postBlock } from '@/lib/blockedApi';
 import {
   syncEntries,
@@ -33,7 +36,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { useDmStore } from '@/store/dmStore';
 import { useFeedStore } from '@/store/feedStore';
 
-const STORAGE_KEY = 'esogram.blocked.v1';
+const storageKey = () => `esogram.blocked.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 type BlockedPrefs = {
   /** The checkbox in the Block alert starts checked. */
@@ -124,8 +127,9 @@ function purgeBlockedContent(username: string) {
 }
 
 function save(state: BlockedState) {
+  if (!auth?.currentUser?.uid) return;
   AsyncStorage.setItem(
-    STORAGE_KEY,
+    storageKey(),
     JSON.stringify({
       entries: state.entries,
       hasBlockedMe: state.hasBlockedMe,
@@ -133,6 +137,10 @@ function save(state: BlockedState) {
       hideBlockedComments: state.hideBlockedComments,
     })
   ).catch(() => {});
+  void saveSetting('blockedPreferences', {
+    blockAndUnfollowByDefault: state.blockAndUnfollowByDefault,
+    hideBlockedComments: state.hideBlockedComments,
+  }).catch(() => {});
 }
 
 function haptic(style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle.Light) {
@@ -147,11 +155,17 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) {
+      set({ entries: [], hasBlockedMe: [], ...DEFAULT_PREFS, status: 'ready' });
+      return;
+    }
     let entries: BlockedUser[] = [];
     let hasBlockedMe: string[] = [];
-    let prefs = DEFAULT_PREFS;
+    let localPrefs = DEFAULT_PREFS;
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
         const saved = JSON.parse(raw) as Partial<{
           entries: BlockedUser[];
@@ -161,32 +175,33 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
         }>;
         if (Array.isArray(saved.entries)) entries = saved.entries;
         if (Array.isArray(saved.hasBlockedMe)) hasBlockedMe = saved.hasBlockedMe;
-        prefs = {
-          blockAndUnfollowByDefault:
-            saved.blockAndUnfollowByDefault ?? DEFAULT_PREFS.blockAndUnfollowByDefault,
+        localPrefs = {
+          blockAndUnfollowByDefault: saved.blockAndUnfollowByDefault ?? DEFAULT_PREFS.blockAndUnfollowByDefault,
           hideBlockedComments: saved.hideBlockedComments ?? DEFAULT_PREFS.hideBlockedComments,
         };
       }
     } catch {
-      // Broken storage keeps an empty list.
+      // Ignore a corrupt device cache; D1 is queried below.
     }
-
-    // The profile list wins for membership; missing rows get a plain record.
+    const [remotePrefs, remoteBlocks] = await Promise.all([loadRemoteSettings(), fetchBlocked()]);
+    if (auth?.currentUser?.uid !== uid) return;
+    const savedPrefs = remotePrefs?.blockedPreferences as Partial<BlockedPrefs> | undefined;
+    const prefs = savedPrefs && typeof savedPrefs === 'object'
+      ? { ...DEFAULT_PREFS, ...savedPrefs }
+      : localPrefs;
     const names = useProfileStore.getState().blocked;
     const merged = names.map(
-      (username) =>
-        entries.find((entry) => entry.username === username) ??
+      (username) => entries.find((entry) => entry.username === username) ??
         recordFor(username, 'Other', prefs.blockAndUnfollowByDefault)
     );
-    set({ entries: merged, hasBlockedMe, ...prefs, status: 'ready' });
-
-    // GET /blocked refreshes times and reasons when the Worker has the route.
-    void fetchBlocked().then((result) => {
-      if (result.ok && Array.isArray(result.data)) {
-        set({ entries: result.data });
-        save(get());
-      }
-    });
+    const serverEntries = remoteBlocks.ok && Array.isArray(remoteBlocks.data) ? remoteBlocks.data : merged;
+    set({ entries: serverEntries, hasBlockedMe, ...prefs, status: 'ready' });
+    if (remoteBlocks.ok && Array.isArray(remoteBlocks.data)) {
+      const serverNames = remoteBlocks.data.map((entry) => entry.username);
+      useProfileStore.setState({ blocked: serverNames });
+    }
+    if (!savedPrefs) void saveSetting('blockedPreferences', prefs).catch(() => {});
+    save(get());
   },
 
   blockUser: (username, options = {}) => {
@@ -259,9 +274,17 @@ export const useBlockedStore = create<BlockedState>((set, get) => ({
       ...DEFAULT_PREFS,
       status: 'idle',
     });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useBlockedStore.setState({ entries: [], hasBlockedMe: [], ...DEFAULT_PREFS, status: 'idle' });
+    if (user) void useBlockedStore.getState().hydrate();
+  });
+}
 
 /*
  * An outside caller (Safety Center, a DM request, a report sheet) can write

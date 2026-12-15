@@ -17,6 +17,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import {
   EMPTY_MUTE_FLAGS,
   hasAnyMute,
@@ -35,7 +37,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useSafetyStore } from '@/store/safetyStore';
 
-const STORAGE_KEY = 'esogram.blockMute.v1';
+const storageKey = () => `esogram.blockMute.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
 type BlockMuteState = {
   /** Read-only mirror of `blockedStore.entries`, for the requested API shape. */
@@ -69,7 +71,8 @@ function haptic(style: Haptics.ImpactFeedbackStyle = Haptics.ImpactFeedbackStyle
 }
 
 function persist(state: Pick<BlockMuteState, 'muted'>) {
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ muted: state.muted })).catch(() => {});
+  if (!auth?.currentUser?.uid) return;
+  AsyncStorage.setItem(storageKey(), JSON.stringify({ muted: state.muted })).catch(() => {});
 }
 
 function recordFor(username: string, flags: MuteFlags): MutedUser {
@@ -163,11 +166,14 @@ export const useBlockMuteStore = create<BlockMuteState>((set, get) => ({
 
   hydrate: async () => {
     if (get().status === 'ready') return;
+    await auth?.authStateReady().catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) { set({ muted: [], blocked: [], status: 'ready' }); return; }
     await useBlockedStore.getState().hydrate();
 
     let muted: MutedUser[] = [];
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey());
       if (raw) {
         const saved = JSON.parse(raw) as { muted?: MutedUser[] };
         if (Array.isArray(saved.muted)) muted = saved.muted;
@@ -176,7 +182,9 @@ export const useBlockMuteStore = create<BlockMuteState>((set, get) => ({
       // A broken blob keeps an empty list.
     }
 
-    const merged = mergeMuted(muted, legacyMuted());
+    const remote = await fetchMuted();
+    if (auth?.currentUser?.uid !== uid) return;
+    const merged = mergeMuted(remote.ok && Array.isArray(remote.data) ? remote.data : muted, legacyMuted());
     set({
       blocked: useBlockedStore.getState().entries,
       muted: merged,
@@ -184,13 +192,7 @@ export const useBlockMuteStore = create<BlockMuteState>((set, get) => ({
     });
     persist(get());
 
-    // GET /muted refreshes the switches when the Worker has the route.
-    void fetchMuted().then((result) => {
-      if (result.ok && Array.isArray(result.data) && result.data.length > 0) {
-        set({ muted: mergeMuted(result.data, get().muted) });
-        persist(get());
-      }
-    });
+
   },
 
   refresh: async () => {
@@ -279,9 +281,17 @@ export const useBlockMuteStore = create<BlockMuteState>((set, get) => ({
 
   reset: () => {
     set({ muted: [], blocked: [], status: 'idle', refreshing: false });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(storageKey()).catch(() => {});
   },
 }));
+
+ 
+if (auth) {
+  onAuthStateChanged(auth, (user) => {
+    useBlockMuteStore.setState({ muted: [], blocked: [], status: 'idle', refreshing: false });
+    if (user) void useBlockMuteStore.getState().hydrate();
+  });
+}
 
 /* Keep the read-only blocked mirror in step with the canonical block store. */
 useBlockedStore.subscribe((state) => {

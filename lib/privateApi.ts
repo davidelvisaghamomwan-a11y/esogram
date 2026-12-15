@@ -87,6 +87,18 @@ export async function fetchPrivateProfile(
   return { isPrivate, isFollowing, hasRequested };
 }
 
+/** GET /api/follow/requests/sent — outgoing private-account requests. */
+export async function fetchSentFollowRequests(): Promise<string[] | null> {
+  if (!isApiConfigured) return null;
+  try {
+    const data = await apiRequest<{ requests: { username: string }[] }>('/api/follow/requests/sent');
+    if (!Array.isArray(data.requests)) return null;
+    return data.requests.map((row) => row.username).filter((username): username is string => typeof username === 'string');
+  } catch {
+    return null;
+  }
+}
+
 /** GET /api/notifications/follow-requests — the server queue, when it answers. */
 export async function fetchFollowRequests<T>(rows: T[]): Promise<T[]> {
   if (!isApiConfigured) return rows;

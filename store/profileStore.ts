@@ -11,6 +11,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import {
   type ActivityItem,
   type ArchivePost,
@@ -742,15 +744,12 @@ export const useProfileStore = create<ProfileState>()(
 /* AsyncStorage persistence                                                   */
 /* -------------------------------------------------------------------------- */
 
-const STORAGE_KEY = 'esogram.profile.v2';
+const STORAGE_KEY_PREFIX = 'esogram.profile.v3:';
 const LEGACY_DEMO_STORAGE_KEY = 'instaclone.profile.v1';
 
 /**
- * The data fields, without the actions. Zustand's `persist` middleware is not
- * used: its bundle ships `import.meta`, which is invalid in the classic web
- * script that Expo dev serves, and that stopped the whole app from hydrating
- * on web. This keeps the same behaviour (write on change, read on launch) with
- * plain AsyncStorage.
+ * Profile snapshots are only an offline cache. D1 remains authoritative and
+ * the cache must never be shared between Firebase accounts on one device.
  */
 function persistedFields(state: ProfileState): Record<string, unknown> {
   const {
@@ -763,35 +762,76 @@ function persistedFields(state: ProfileState): Record<string, unknown> {
   return data;
 }
 
-// `window` exists on native and in the browser, but not during server render.
 const canPersist = typeof window !== 'undefined';
 let hydrated = false;
+let hydratedUid: string | null = null;
+let hydrationGeneration = 0;
 
-async function hydrate() {
+async function hydrate(uid: string | null): Promise<void> {
+  const generation = ++hydrationGeneration;
+  hydrated = false;
+  hydratedUid = null;
+
+  if (!uid) {
+    useProfileStore.setState(initialState());
+    hydrated = true;
+    return;
+  }
+
   try {
-    // Remove the old seeded demo snapshot once; never import it into Esogram.
     await AsyncStorage.removeItem(LEGACY_DEMO_STORAGE_KEY);
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    const raw = await AsyncStorage.getItem(STORAGE_KEY_PREFIX + uid);
+    if (generation !== hydrationGeneration || auth?.currentUser?.uid !== uid) return;
     if (raw) {
       const saved = JSON.parse(raw) as Partial<ProfileState>;
-      useProfileStore.setState((state) => ({ ...state, ...saved }));
+      useProfileStore.setState({ ...initialState(), ...saved });
+    } else {
+      useProfileStore.setState(initialState());
     }
   } catch {
-    await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
-    useProfileStore.setState(initialState());
+    if (generation === hydrationGeneration && auth?.currentUser?.uid === uid) {
+      await AsyncStorage.removeItem(STORAGE_KEY_PREFIX + uid).catch(() => {});
+      useProfileStore.setState(initialState());
+    }
   } finally {
-    hydrated = true;
+    if (generation === hydrationGeneration && auth?.currentUser?.uid === uid) {
+      hydratedUid = uid;
+      hydrated = true;
+    }
   }
 }
 
-// Consumers applying authenticated server data must wait for the saved
-// snapshot, or a slow storage read can overwrite the fresh profile.
-export const profileStoreReady = canPersist ? hydrate() : Promise.resolve();
+// Consumers applying authenticated server data wait until Firebase has
+// restored the session and the matching account cache has finished loading.
+let initialHydrationComplete = false;
+const firebaseAuth = auth;
+export const profileStoreReady = canPersist
+  ? (firebaseAuth
+    ? firebaseAuth.authStateReady().then(async () => {
+        await hydrate(firebaseAuth.currentUser?.uid ?? null);
+        initialHydrationComplete = true;
+      })
+    : hydrate(null).then(() => { initialHydrationComplete = true; }))
+  : Promise.resolve();
+
+if (canPersist && auth) {
+  onAuthStateChanged(auth, (user) => {
+    // The first auth event is covered by profileStoreReady. Avoid starting a
+    // competing cache read that could finish after the authenticated profile
+    // has already been applied by the home screen.
+    if (!initialHydrationComplete) return;
+    const uid = user?.uid ?? null;
+    if (uid === hydratedUid && hydrated) return;
+    useProfileStore.setState(initialState());
+    void hydrate(uid);
+  });
+}
 
 if (canPersist) {
   useProfileStore.subscribe((state) => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(state))).catch(() => {});
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!hydrated || !uid || hydratedUid !== uid) return;
+    AsyncStorage.setItem(STORAGE_KEY_PREFIX + uid, JSON.stringify(persistedFields(state))).catch(() => {});
   });
 }
 

@@ -13,6 +13,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '@/lib/firebase';
 import {
   STORAGE_CATEGORIES,
   type DeletedPost,
@@ -114,7 +116,9 @@ type SettingsState = SettingsData & {
   reset: () => void;
 };
 
-const STORAGE_KEY = 'esogram.settings.v2';
+const STORAGE_KEY_PREFIX = 'esogram.settings.v2:';
+const storageKey = () => STORAGE_KEY_PREFIX + (auth?.currentUser?.uid ?? 'anonymous');
+let hydratedUid: string | null = null;
 
 const CACHE_BYTES = STORAGE_CATEGORIES.find((item) => item.key === 'cache')?.bytes ?? 74_000_000;
 
@@ -183,9 +187,17 @@ function mergeRemote(base: SettingsData, remote: Record<string, unknown>): Setti
   const target = next as Record<string, unknown>;
   for (const key of Object.keys(base)) {
     const value = remote[key];
-    if (value === undefined || value === null || Array.isArray(value)) continue;
+    if (value === undefined || value === null) continue;
     const current = target[key];
-    if (typeof value === typeof current && typeof value !== 'object') target[key] = value;
+    if (Array.isArray(current) && Array.isArray(value)) {
+      target[key] = value;
+    } else if (typeof value === typeof current && typeof value !== 'object') {
+      target[key] = value;
+    }
+  }
+  // Account privacy is stored on the users row, not as a JSON preference.
+  if (typeof remote.is_private === 'boolean' || remote.is_private === 0 || remote.is_private === 1) {
+    next.privateAccount = remote.is_private === true || remote.is_private === 1;
   }
   if (remote.emails && typeof remote.emails === 'object') {
     next.emails = { ...base.emails, ...(remote.emails as Partial<EmailPreferences>) };
@@ -206,11 +218,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   status: 'idle',
 
   hydrate: async () => {
-    if (get().status !== 'idle') return;
+    const uid = auth?.currentUser?.uid ?? null;
+    if (!uid) return;
+    if (get().status === 'ready' && hydratedUid === uid) return;
+    const storageKey = STORAGE_KEY_PREFIX + uid;
     const seeded = defaults();
     let saved: Partial<SettingsData> = {};
     try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
+      const raw = await AsyncStorage.getItem(storageKey);
       if (raw) saved = JSON.parse(raw) as Partial<SettingsData>;
     } catch {
       // A corrupt blob starts from clean defaults.
@@ -232,24 +247,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     };
 
     const remote = await loadRemoteSettings();
+    // A fast account switch must never apply the previous account's response.
+    if (auth?.currentUser?.uid !== uid) return;
     if (remote) data = mergeRemote(data, remote);
     set({ ...data, status: 'ready' });
-    hydrated = true;
+    hydratedUid = uid;
     if (Array.isArray(saved.backupCodes) && saved.backupCodes.length) {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+      await AsyncStorage.setItem(STORAGE_KEY_PREFIX + (auth?.currentUser?.uid ?? ''), JSON.stringify(persistedFields(get()))).catch(() => {});
     }
   },
 
   updateSetting: (key, value) => {
     set({ [key]: value } as unknown as Partial<SettingsState>);
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting(String(key), value).catch(() => {});
   },
 
   updatePersonal: (patch) => {
     const personal = { ...get().personal, ...patch };
     set({ personal });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     for (const [field, value] of Object.entries(patch)) {
       if (typeof value === 'string') void saveAccountField(field, value).catch(() => {});
     }
@@ -263,7 +280,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       ? current.filter((item) => item !== username)
       : [...current, username];
     set({ [key]: next } as unknown as Partial<SettingsState>);
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting(key, next).catch(() => {});
   },
 
@@ -280,7 +297,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         next = remote;
       }
       set({ [key]: next } as Pick<SettingsData, typeof key>);
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+      await AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
       return true;
     });
     storyAudienceQueue = task.catch(() => false);
@@ -292,14 +309,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (!clean) return;
     const next = Array.from(new Set([...get().commentKeywords, clean]));
     set({ commentKeywords: next });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting('commentKeywords', next).catch(() => {});
   },
 
   removeKeyword: (word) => {
     const next = get().commentKeywords.filter((item) => item !== word);
     set({ commentKeywords: next });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void saveSetting('commentKeywords', next).catch(() => {});
   },
 
@@ -307,24 +324,24 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const device = get().devices.find((item) => item.id === id);
     if (!device || device.current) return;
     set({ devices: get().devices.filter((item) => item.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void logOutDeviceRemote(id).catch(() => {});
   },
 
   logoutOtherDevices: () => {
     set({ devices: get().devices.filter((item) => item.current) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
     void logOutOtherDevicesRemote().catch(() => {});
   },
 
   setBackupCodes: (codes) => {
     set({ backupCodes: codes });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   removeTrustedDevice: (id) => {
     set({ trustedDevices: get().trustedDevices.filter((device) => device.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   restoreDeleted: (id) => {
@@ -332,30 +349,46 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (!post) return;
     useProfileStore.getState().addPost(post.image, post.caption);
     set({ deletedPosts: get().deletedPosts.filter((item) => item.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   deleteForever: (id) => {
     set({ deletedPosts: get().deletedPosts.filter((item) => item.id !== id) });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   clearCache: () => {
     set({ cacheBytes: 0 });
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(get()))).catch(() => {});
+    AsyncStorage.setItem(storageKey(), JSON.stringify(persistedFields(get()))).catch(() => {});
   },
 
   reset: () => {
     set({ ...defaults(), status: 'ready' });
-    AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+    AsyncStorage.removeItem(STORAGE_KEY_PREFIX + (auth?.currentUser?.uid ?? '')).catch(() => {});
   },
 }));
 
 if (canPersist) {
-  void useSettingsStore.getState().hydrate();
+  // Firebase's first auth event fires after it restores the persisted session.
+  // Keep each account's device cache isolated and reload its authoritative D1
+  // settings whenever the signed-in UID changes.
+  if (auth) {
+    onAuthStateChanged(auth, (user) => {
+      const uid = user?.uid ?? null;
+      if (uid === hydratedUid && useSettingsStore.getState().status === 'ready') return;
+      hydratedUid = null;
+      setTimeout(() => {
+        if (auth?.currentUser?.uid === uid) {
+          if (uid) void useSettingsStore.getState().hydrate();
+          else useSettingsStore.setState({ ...defaults(), status: 'idle' });
+        }
+      }, 0);
+    });
+  }
   useSettingsStore.subscribe((state) => {
-    if (!hydrated) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistedFields(state))).catch(() => {});
+    const uid = auth?.currentUser?.uid;
+    if (!uid || hydratedUid !== uid || state.status !== 'ready') return;
+    AsyncStorage.setItem(STORAGE_KEY_PREFIX + uid, JSON.stringify(persistedFields(state))).catch(() => {});
   });
 }
 

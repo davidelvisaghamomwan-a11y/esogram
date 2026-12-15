@@ -5783,6 +5783,13 @@ async function saveSetting(request, env, params) {
   const body = await request.json().catch(() => ({}));
   const key = String(params.key ?? '');
   if (!/^[a-z0-9-]{1,40}$/i.test(key)) throw new HttpError(400, 'invalid_key', 'Bad setting name');
+  // Account privacy is enforced by feed, profile and story queries, so keep it
+  // on the users row rather than only recording a client preference.
+  if (key === 'privateAccount') {
+    if (typeof body.value !== 'boolean') throw new HttpError(400, 'invalid_settings', 'Private account must be true or false');
+    await run(env, 'UPDATE users SET is_private = ? WHERE id = ?', body.value ? 1 : 0, user.id);
+    return json({ saved: true, key, value: body.value });
+  }
   // Keep older versions of the app in sync with the account-scoped settings.
   if (key === 'tagsFrom' || key === 'manualTagReview') {
     const settings = await tagSettingsFor(env, user.id);
@@ -7857,6 +7864,20 @@ async function listFollowRequests(request, env) {
       avatar_url: mediaUrl(request, row.avatar_key),
       created_at: row.created_at,
     })),
+  });
+}
+
+async function listSentFollowRequests(request, env) {
+  const user = await requireUser(request, env);
+  const rows = await all(
+    env,
+    `SELECT r.created_at, u.username
+       FROM follow_requests r JOIN users u ON u.id = r.target_id
+      WHERE r.requester_id = ? ORDER BY r.created_at DESC LIMIT 100`,
+    user.id
+  );
+  return json({
+    requests: rows.map((row) => ({ username: row.username, created_at: row.created_at })),
   });
 }
 
@@ -10514,6 +10535,7 @@ const ROUTES = [
   ['POST', /^\/api\/follow\/request\/(?<username>[^/]+)\/accept$/, (r, e, p) => respondFollowRequest(r, e, p, true)],
   ['POST', /^\/api\/follow\/request\/(?<username>[^/]+)\/decline$/, (r, e, p) => respondFollowRequest(r, e, p, false)],
   ['GET', /^\/api\/follow\/requests$/, listFollowRequests],
+  ['GET', /^\/api\/follow\/requests\/sent$/, listSentFollowRequests],
   ['GET', /^\/api\/notifications\/follow-requests$/, listFollowRequests],
   ['GET', /^\/api\/home$/, home],
   ['GET', /^\/api\/hashtags\/suggestions$/, hashtagSuggestions],
