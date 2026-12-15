@@ -14,7 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
-import { loadRemoteSettings } from '@/lib/settingsApi';
+import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useProfileStore } from '@/store/profileStore';
 import { fetchNotificationPage, setAppBadge } from '@/lib/notificationApi';
 import {
@@ -138,6 +138,7 @@ function persist(state: NotificationState) {
   AsyncStorage.setItem(storageKey(), JSON.stringify(data)).catch(() => {
     // Best effort: the screen keeps the in-memory state.
   });
+  void saveSetting('notificationDisabledKinds', state.disabledKinds).catch(() => {});
 }
 
 export const useNotificationStore = create<NotificationState>((set, get) => ({
@@ -181,12 +182,16 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const readIds = Array.isArray(data.readIds) ? data.readIds : [];
     const deletedIds = Array.isArray(data.deletedIds) ? data.deletedIds : [];
     const mutedUsers = Array.isArray(data.mutedUsers) ? data.mutedUsers : [];
-    const disabledKinds = Array.isArray(data.disabledKinds) ? data.disabledKinds : [];
+    const localDisabledKinds = Array.isArray(data.disabledKinds) ? data.disabledKinds : [];
     const handledRequests = Array.isArray(data.handledRequests) ? data.handledRequests : [];
     // The Worker is authoritative for notification rows and account preferences.
     const [remote, remoteSettings] = await Promise.all([fetchNotificationPage(1), loadRemoteSettings()]);
     if (auth?.currentUser?.uid !== uid) return;
     const savedNotificationSettings = remoteSettings?.notificationSettings;
+    const remoteDisabledKinds = remoteSettings?.notificationDisabledKinds;
+    const disabledKinds = Array.isArray(remoteDisabledKinds)
+      ? remoteDisabledKinds as NotificationKind[]
+      : localDisabledKinds;
     const settings = {
       ...DEFAULT_NOTIFICATION_SETTINGS,
       ...((savedNotificationSettings && typeof savedNotificationSettings === 'object'
