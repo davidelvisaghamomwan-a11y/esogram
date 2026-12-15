@@ -143,7 +143,9 @@ CREATE TABLE IF NOT EXISTS stories (
   shared_story_id TEXT,
   allow_reshare INTEGER NOT NULL DEFAULT 0,
   moderation_status TEXT NOT NULL DEFAULT 'approved',
-  save_to_archive INTEGER NOT NULL DEFAULT 1
+  save_to_archive INTEGER NOT NULL DEFAULT 1,
+  music_duration REAL NOT NULL DEFAULT 0,
+  music_timeline_start REAL NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS story_archive (
