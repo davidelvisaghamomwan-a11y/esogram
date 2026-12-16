@@ -27,9 +27,21 @@ const mappedPost = feedPostFromRow({ id: 'post', user_id: 'owner', username: 'ow
 assert.equal(mappedPost.media[0].thumbnail, undefined, 'a video URL is not used as its poster');
 assert.equal(mappedPost.media[1].thumbnail, undefined, 'carousel videos also avoid video-as-image downloads');
 assert.equal(mappedPost.media[2].thumbnail, 'https://example.test/poster.jpg', 'real posters remain available');
-const { canReuseFeedVideoCache, feedVideoSource, nextFeedImageUris } = load('lib/media/feedPlayback.ts', {
+const { canReuseFeedVideoCache, feedVideoSource, nextFeedImageUris, nextFeedVideoToPrepare } = load('lib/media/feedPlayback.ts', {
   '@/lib/mockFeedVideo': quality,
 });
+const videoRow = (id, sensitive = false) => ({ id, type: 'post', post: { sensitive, media: [{ type: 'video' }] } });
+const photoRow = (id) => ({ id, type: 'post', post: { media: [{ type: 'photo' }] } });
+const feedRows = [videoRow('current'), photoRow('photo'), videoRow('next'), videoRow('later')];
+assert.equal(nextFeedVideoToPrepare(feedRows, 'current', null, false, true), null, 'current video starts before the next video uses bandwidth');
+assert.equal(nextFeedVideoToPrepare(feedRows, 'current', 'current', false, true), 'next', 'one nearby video is prepared after playback starts');
+assert.equal(nextFeedVideoToPrepare(feedRows, 'current', 'current', true, true), null, 'data saver disables video preparation');
+assert.equal(nextFeedVideoToPrepare(feedRows, 'current', 'current', false, false), null, 'autoplay off disables video preparation');
+assert.equal(nextFeedVideoToPrepare(feedRows, null, 'current', false, true), null, 'background or unfocused Home prepares nothing');
+assert.equal(nextFeedVideoToPrepare(feedRows, 'missing', 'current', false, true), null, 'an unknown visible row prepares nothing');
+assert.equal(nextFeedVideoToPrepare([photoRow('current'), videoRow('sensitive', true), videoRow('safe')], 'current', null, false, true), 'safe', 'sensitive videos are never prepared before reveal');
+assert.equal(nextFeedVideoToPrepare([photoRow('current'), photoRow('a'), photoRow('b'), videoRow('far')], 'current', null, false, true), null, 'preparation is bounded to the next two rows');
+assert.equal(nextFeedVideoToPrepare([{ id: 'ai', type: 'ai' }, videoRow('next')], 'ai', null, false, true), 'next', 'a visible AI photo can prepare the next video');
 const protectedSource = { uri: 'https://example.test/video.mp4?token=abc', headers: { Authorization: 'Bearer test' } };
 assert.deepEqual(feedVideoSource(protectedSource, true), {
   uri: 'https://example.test/video.mp4?token=abc&quality=480', headers: { Authorization: 'Bearer test' },

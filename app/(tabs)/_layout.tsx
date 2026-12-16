@@ -32,13 +32,17 @@
  * stack, so Back returns to the tab root, not to another tab.
  */
 import { Tabs } from 'expo-router';
+import { Platform, useWindowDimensions } from 'react-native';
 import { BottomTabBar } from '@/components/BottomTabBar';
+import { WEB_NAV_BREAKPOINT } from '@/lib/layout';
 
 export default function TabsLayout() {
+  const { width } = useWindowDimensions();
+  const desktopWeb = Platform.OS === 'web' && width >= WEB_NAV_BREAKPOINT;
   return (
     <Tabs
       initialRouteName="home"
-      screenOptions={{ headerShown: false }}
+      screenOptions={{ headerShown: false, tabBarPosition: desktopWeb ? 'left' : 'bottom' }}
       // One custom bar for every tab: same order, same badges, same sheets.
       tabBar={(props) => <BottomTabBar {...props} />}>
       <Tabs.Screen name="home" options={{ title: 'Home' }} />

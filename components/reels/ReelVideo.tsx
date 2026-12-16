@@ -256,13 +256,15 @@ export function ReelVideo({
     if (playingActive) return;
     setPaused(false);
     try {
-      player.currentTime = 0;
+      // A newly prepared neighbour is already at the start. Avoid seeking it
+      // while it is filling its first buffer.
+      if (player.currentTime > 0) player.currentTime = 0;
     } catch {
       // Some web players refuse a seek before the first frame: harmless.
     }
     if (musicUrl) {
       try {
-        audioPlayer.currentTime = 0;
+        if (audioPlayer.currentTime > 0) audioPlayer.currentTime = 0;
       } catch {
         // A soundtrack that is not loaded yet starts at zero by itself.
       }

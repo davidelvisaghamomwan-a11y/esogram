@@ -1,4 +1,22 @@
 import type { VideoSource } from 'expo-video';
+
+type FeedRow = { id: string; type: string; post?: { sensitive?: boolean; media?: { type: string }[] } };
+
+/** Prepare at most one nearby feed video after the visible video has started. */
+export function nextFeedVideoToPrepare(
+  rows: FeedRow[], visibleId: string | null, startedId: string | null,
+  dataSaver: boolean, autoplay: boolean
+): string | null {
+  if (!visibleId || dataSaver || !autoplay) return null;
+  const index = rows.findIndex((row) => row.id === visibleId);
+  if (index < 0) return null;
+  const current = rows[index];
+  if (current.type === 'post' && current.post?.media?.[0]?.type === 'video' && startedId !== visibleId) return null;
+  for (const row of rows.slice(index + 1, index + 3)) {
+    if (row.type === 'post' && !row.post?.sensitive && row.post?.media?.[0]?.type === 'video') return row.id;
+  }
+  return null;
+}
 import type { FeedPost } from '@/lib/feed';
 import { withQuality } from '@/lib/mockFeedVideo';
 

@@ -44,7 +44,7 @@ import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { canReuseFeedVideoCache, feedVideoSource } from '@/lib/media/feedPlayback';
 import { API_BASE_URL } from '@/lib/config';
-import { getCachedVideoUri } from '@/lib/videoCache';
+import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
 import {
   formatVideoTime,
   needsWatchMore,
@@ -62,6 +62,9 @@ type Props = {
   height: number;
   /** True while this post is the visible one in the feed. */
   active: boolean;
+  /** Prepare this video without playing it. */
+  prepare?: boolean;
+  onPlaybackStarted?: (postId: string) => void;
   labels: Labels;
   onDoubleTapLike: () => void;
   /** Post id, used by Watch more (/reel/:postId). */
@@ -77,6 +80,8 @@ export function PostVideoPlayer({
   width,
   height,
   active,
+  prepare = false,
+  onPlaybackStarted,
   labels,
   onDoubleTapLike,
   postId,
@@ -98,14 +103,19 @@ export function PostVideoPlayer({
   const originalUri = typeof source === 'string' ? source : typeof source === 'object' && source ? source.uri : source;
   const visiblePoster = posterUri && posterUri !== originalUri ? poster : null;
   const cacheable = canReuseFeedVideoCache(networkSource, dataSaver, API_BASE_URL);
-  const [cacheHit, setCacheHit] = useState<{ url: string; local: string } | null>(null);
+  const [cacheHit, setCacheHit] = useState<{ url: string; local: string } | null>(() => {
+    if (Platform.OS !== 'android' || !cacheable || !networkUri) return null;
+    const local = getCachedVideoUriSync(networkUri);
+    return local ? { url: networkUri, local } : null;
+  });
   const rejectedCache = useRef<string | null>(null);
   const localUri = cacheable && cacheHit && cacheHit.url === networkUri ? cacheHit.local : null;
   const playbackSource = localUri ? { uri: localUri } : networkSource;
   // Don't let off-screen cards compete with the video the user is opening.
   // Keep a card's player once it has appeared so scrolling back can resume it.
   const [hasBeenVisible, setHasBeenVisible] = useState(active);
-  const shouldLoad = active || hasBeenVisible;
+  const shouldLoadAudio = active || hasBeenVisible;
+  const shouldLoad = shouldLoadAudio || prepare;
   useEffect(() => {
     if (active) setHasBeenVisible(true);
   }, [active]);
@@ -147,6 +157,11 @@ export function PostVideoPlayer({
   useEvent(player, 'statusChange', { status: player.status });
   const isPlaying = player.playing;
   const status = player.status;
+  const startedCallback = useRef(onPlaybackStarted);
+  startedCallback.current = onPlaybackStarted;
+  useEffect(() => {
+    if (active && isPlaying && postId) startedCallback.current?.(postId);
+  }, [active, isPlaying, postId]);
   const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
     status: audioPlayer.status,
   });
@@ -202,7 +217,7 @@ export function PostVideoPlayer({
   // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
     setAudioReady(false);
-    if (!shouldLoad || !audio?.id) return;
+    if (!shouldLoadAudio || !audio?.id) return;
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
     try {
@@ -210,7 +225,7 @@ export function PostVideoPlayer({
     } catch {
       // A missing soundtrack must never stop the video.
     }
-  }, [audio?.id, audioPlayer, shouldLoad]);
+  }, [audio?.id, audioPlayer, shouldLoadAudio]);
 
   useEffect(() => {
     if (!audio?.id) return;
