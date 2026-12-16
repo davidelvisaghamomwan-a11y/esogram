@@ -687,18 +687,17 @@ function RootNavigator() {
     if (!splashReady) return;
     // The native splash stays up until the branded one can draw itself.
     NativeSplash.hideAsync().catch(() => {});
-    const timer = setTimeout(() => {
-      Animated.timing(opacity, {
-        toValue: 0,
-        duration: 420,
-        useNativeDriver: true,
-      }).start(() => setSplashVisible(false));
-    }, 1400);
+    const animation = Animated.timing(opacity, {
+      toValue: 0,
+      duration: 160,
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => { if (finished) setSplashVisible(false); });
     // Web can skip the animation callback in a background tab. The app must
     // still open, so a second timer removes the splash without the fade.
-    const fallback = setTimeout(() => setSplashVisible(false), 2400);
+    const fallback = setTimeout(() => setSplashVisible(false), 1000);
     return () => {
-      clearTimeout(timer);
+      animation.stop();
       clearTimeout(fallback);
     };
   }, [splashReady, opacity]);
