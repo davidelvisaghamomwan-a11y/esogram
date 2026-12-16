@@ -48,6 +48,7 @@ import { generateReelLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 import { reelFromFeedPost, type Reel } from '@/lib/reels';
 import { cacheVideo, hydrateVideoCache } from '@/lib/videoCache';
+import { shouldPrepareReel, watchedReelCacheUrl } from '@/lib/media/reelPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
 import { ReelActions } from './ReelActions';
@@ -105,6 +106,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const likedIds = useReelsStore((state) => state.likedIds);
   const savedIds = useReelsStore((state) => state.savedIds);
   const muted = useReelsStore((state) => state.muted);
+  const dataSaver = useFeedVideoStore((state) => state.dataSaver);
   const load = useReelsStore((state) => state.load);
   const setCurrentIndex = useReelsStore((state) => state.setCurrentIndex);
   const toggleLike = useReelsStore((state) => state.toggleLike);
@@ -155,6 +157,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // Id of the reel that has really started. Prefetch waits for it, so downloads
   // do not compete with the first video the user is waiting to see.
   const [startedId, setStartedId] = useState<string | null>(null);
+  const [cacheReadyId, setCacheReadyId] = useState<string | null>(null);
   // Playback speed for every reel in this session. 1 is normal.
   const [speed, setSpeed] = useState(1);
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -190,18 +193,13 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     void hydrateVideoCache();
   }, [status, load]);
 
-  // Once this reel is playing, keep it and its neighbours on disk. Starting
-  // these downloads at mount slowed the first video down on mobile data.
+  // Cache the watched reel after most of it has played. Neighbours are
+  // buffered by their players rather than downloaded as complete extra files.
   useEffect(() => {
     const current = list[currentIndex];
-    if (!current || startedId !== current.id) return;
-    const targets = [currentIndex, currentIndex + 1, currentIndex - 1];
-    for (const index of targets) {
-      if (index < 0 || index >= list.length) continue;
-      const video = list[index]?.video;
-      if (typeof video === 'string') void cacheVideo(video);
-    }
-  }, [currentIndex, list, startedId]);
+    const url = watchedReelCacheUrl(current, cacheReadyId, dataSaver, focused);
+    if (url) void cacheVideo(url);
+  }, [cacheReadyId, currentIndex, dataSaver, focused, list]);
 
   // The still frames of the first reels load before a swipe, so the next reel
   // never shows a black frame while its video starts.
@@ -481,6 +479,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               <ReelVideo
                 reel={item}
                 active={active && sheet === null && focused}
+                prepare={shouldPrepareReel(active, list[currentIndex]?.id, startedId, dataSaver)}
                 muted={muted}
                 ducked={active && giftOpen}
                 rate={speed}
@@ -489,11 +488,12 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                   if (active) setSheet('options');
                 }}
                 onDoubleTapLike={() => likeCurrent(item)}
+                onStarted={active ? () => setStartedId(item.id) : undefined}
                 onProgress={
                   active
                     ? (value) => {
                         setProgress(value);
-                        if (value > 0) setStartedId(item.id);
+                        if (value >= 0.9) setCacheReadyId(item.id);
                       }
                     : undefined
                 }

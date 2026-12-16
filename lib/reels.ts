@@ -193,6 +193,12 @@ export function parseAudioName(
 /* Mapping                                                                    */
 /* -------------------------------------------------------------------------- */
 
+/** A missing poster must not make the image loader download the video. */
+function reelPoster(poster: MediaSource, video?: number | string): MediaSource {
+  const posterUri = typeof poster === 'object' ? poster.uri : poster;
+  return video != null && posterUri === video ? '' : poster;
+}
+
 export function mapProfileReel(
   reel: ProfileReel,
   context: { avatar: MediaSource; following: boolean; liked: boolean; saved: boolean }
@@ -204,7 +210,7 @@ export function mapProfileReel(
     avatar: context.avatar,
     isVerified: Boolean(reel.isVerified),
     video: reel.video,
-    poster: reel.image,
+    poster: reelPoster(reel.image, reel.video),
     caption,
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),
@@ -279,7 +285,7 @@ function mapRow(row: ReelRow): Reel {
     isVerified: Boolean(row.is_verified),
     sensitive: Boolean(row.sensitive),
     video: row.video_url ?? undefined,
-    poster: row.poster_url ?? row.video_url ?? '',
+    poster: reelPoster(row.poster_url ?? '', row.video_url ?? undefined),
     caption,
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),

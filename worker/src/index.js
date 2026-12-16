@@ -273,58 +273,92 @@ const SCHEMA = [
 ];
 
 let schemaReady = false;
+let schemaInitialization = null;
 
-async function ensureSchema(env) {
-  if (schemaReady) return;
+function ensureSchema(env) {
+  if (schemaReady) return Promise.resolve();
+  if (!schemaInitialization) {
+    schemaInitialization = initializeSchema(env).then(() => {
+      schemaReady = true;
+    }, (error) => {
+      schemaInitialization = null;
+      throw error;
+    });
+  }
+  return schemaInitialization;
+}
+
+async function initializeSchema(env) {
   await env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql)));
+  // A mature database already has most columns. Read their names in one D1
+  // round trip, avoiding dozens of failed ALTER requests on every cold start.
+  // If introspection fails, run the original migration statements instead.
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories'];
+  const knownColumns = new Map();
+  try {
+    const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
+    results.forEach((result, index) => {
+      if (Array.isArray(result.results) && result.results.length) {
+        knownColumns.set(tables[index], new Set(result.results.map((column) => column.name)));
+      }
+    });
+  } catch { /* Run every ALTER below if the schema cannot be inspected. */ }
+  const addColumn = async (sql) => {
+    const match = /^ALTER TABLE ([a-z_]+) ADD COLUMN ([a-z_]+)/i.exec(sql);
+    const columns = match ? knownColumns.get(match[1].toLowerCase()) : null;
+    if (columns?.has(match[2])) return;
+    await env.DB.prepare(sql).run().then(() => {
+      if (columns) columns.add(match[2]);
+    }).catch(() => {});
+  };
   // Existing AI character tables may predate optional photo support.
   await ensureAiCharacterPhotoColumns(env);
-  await env.DB.prepare("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'").run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE ads ADD COLUMN advertiser_label TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE ads ADD COLUMN media_key TEXT').run().catch(() => {});
+  await addColumn("ALTER TABLE ads ADD COLUMN source TEXT NOT NULL DEFAULT 'ADVERTISER'");
+  await addColumn('ALTER TABLE ads ADD COLUMN advertiser_label TEXT');
+  await addColumn('ALTER TABLE ads ADD COLUMN media_key TEXT');
   // Databases created before accounts had an email address need the column
   // added; SQLite has no ADD COLUMN IF NOT EXISTS, so the second run throws and
   // is ignored. The index needs the column, so it runs after the ALTER.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN email TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN email TEXT');
   // Optional user-declared city/region/country. Never populate this from GPS without consent.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN location TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN location TEXT');
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email))')
     .run()
     .catch(() => {});
   // Staff accounts (the administrator and every platform moderator) carry the
   // badge: this flag gives it to them and is revoked when access is removed.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE calls ADD COLUMN recipient_id TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN is_verified INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE calls ADD COLUMN recipient_id TEXT');
   // A post can name one place; chat rows can say what kind of message they are.
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN location_id TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE posts ADD COLUMN location_id TEXT');
   // Who can see a post: EVERYONE, FOLLOWERS_ONLY or CLOSE_FRIENDS. A reel can
   // also stay out of the home feed while it lives on the Reels tab.
-  await env.DB.prepare("ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'").run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
-  await env.DB.prepare("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'").run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE messages ADD COLUMN story_id TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE notifications ADD COLUMN story_id TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE stories ADD COLUMN shared_story_id TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE stories ADD COLUMN allow_reshare INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await addColumn("ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'");
+  await addColumn('ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0');
+  await addColumn("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'");
+  await addColumn('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE messages ADD COLUMN story_id TEXT');
+  await addColumn('ALTER TABLE notifications ADD COLUMN story_id TEXT');
+  await addColumn('ALTER TABLE stories ADD COLUMN shared_story_id TEXT');
+  await addColumn('ALTER TABLE stories ADD COLUMN allow_reshare INTEGER NOT NULL DEFAULT 0');
   // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
   // Video posts store a poster frame next to the video; older rows have none.
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN poster_key TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE posts ADD COLUMN poster_key TEXT');
   // Optional Audius soundtrack metadata; old posts remain unchanged.
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_track_id TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_title TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artist TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_track_id TEXT');
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_title TEXT');
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_artist TEXT');
+  await addColumn('ALTER TABLE posts ADD COLUMN audio_artwork_url TEXT');
   // Editor mix: how loud the clip's own sound and the added music play.
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1').run().catch(() => {});
-  await env.DB.prepare("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
-  await env.DB.prepare("ALTER TABLE stories ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'").run().catch(() => {});
+  await addColumn('ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1');
+  await addColumn('ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1');
+  await addColumn("ALTER TABLE posts ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
+  await addColumn("ALTER TABLE stories ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved'");
   // Smart Media Engine: the extra copies the app uploads beside the main file
   // (a 320 px thumbnail and a 1080 px feed preview), plus the sizes, dimensions,
   // duration, frame rate and format measured on the device. Old rows keep NULL
   // and the feed falls back to image_key, so nothing breaks.
-  await env.DB.prepare("ALTER TABLE posts ADD COLUMN upload_status TEXT NOT NULL DEFAULT 'ready'").run().catch(() => {});
+  await addColumn("ALTER TABLE posts ADD COLUMN upload_status TEXT NOT NULL DEFAULT 'ready'");
   for (const sql of [
     'ALTER TABLE posts ADD COLUMN thumb_key TEXT',
     'ALTER TABLE posts ADD COLUMN preview_key TEXT',
@@ -341,7 +375,7 @@ async function ensureSchema(env) {
     'ALTER TABLE posts ADD COLUMN compression_format TEXT',
     'ALTER TABLE posts ADD COLUMN quality TEXT',
   ]) {
-    await env.DB.prepare(sql).run().catch(() => {});
+    await addColumn(sql);
   }
   // Full story canvas: media type, filters, music, stickers, text and audience.
   for (const sql of [
@@ -371,7 +405,7 @@ async function ensureSchema(env) {
     'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
   ]) {
-    await env.DB.prepare(sql).run().catch(() => {});
+    await addColumn(sql);
   }
   // Do not swallow this migration error; it must be visible if legacy data
   // already contains case-only duplicates rather than silently weakening it.
@@ -382,22 +416,22 @@ async function ensureSchema(env) {
     .catch((error) => console.error('username index not created', error));
   // Accounts made before Firebase keep their id and get a `firebase_uid` when
   // they are linked, so their posts, follows and messages stay attached.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN firebase_uid TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN firebase_uid TEXT');
   // Older accounts predate the privacy flag; migrate them as public without data loss.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0');
   // Optional contact details from Settings → Personal details.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN phone TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN birthday TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN phone TEXT');
+  await addColumn('ALTER TABLE users ADD COLUMN birthday TEXT');
   // Profile details from the Edit profile screen. The app used to keep these on
   // the device only, so a reinstall or a second phone lost them.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN gender TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN pronouns TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN gender TEXT');
+  await addColumn('ALTER TABLE users ADD COLUMN pronouns TEXT');
   // Set only after the user enters the code we sent by SMS.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0');
   // A contact address the user proved they own. Kept apart from `email`, which
   // is the Firebase sign-in address the token is checked against.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN verified_email TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN verified_email TEXT');
   await env.DB.prepare(
     `CREATE TABLE IF NOT EXISTS verification_codes (
       user_id TEXT NOT NULL,
@@ -415,9 +449,9 @@ async function ensureSchema(env) {
   // Replaced by verification_codes; the table only held unconfirmed codes.
   await env.DB.prepare('DROP TABLE IF EXISTS phone_codes').run().catch(() => {});
   // Self-service deactivation and the 30-day deletion window live on the row.
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN deactivated_at TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN deletion_requested_at TEXT').run().catch(() => {});
-  await env.DB.prepare('ALTER TABLE users ADD COLUMN deletion_reason TEXT').run().catch(() => {});
+  await addColumn('ALTER TABLE users ADD COLUMN deactivated_at TEXT');
+  await addColumn('ALTER TABLE users ADD COLUMN deletion_requested_at TEXT');
+  await addColumn('ALTER TABLE users ADD COLUMN deletion_reason TEXT');
   await env.DB.prepare(
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_users_firebase ON users (firebase_uid)'
   )
@@ -431,7 +465,6 @@ async function ensureSchema(env) {
     env.DB.prepare('DROP TABLE IF EXISTS sessions'),
     env.DB.prepare('DROP TABLE IF EXISTS link_attempts'),
   ]).catch(() => {});
-  schemaReady = true;
 }
 
 /* -------------------------------------------------------------------------- */

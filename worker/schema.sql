@@ -904,7 +904,7 @@ CREATE TABLE IF NOT EXISTS ai_characters (
   );
 CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
-    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, created_at TEXT NOT NULL
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
   );
 CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC);
 CREATE TABLE IF NOT EXISTS ai_character_replies (

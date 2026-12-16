@@ -94,13 +94,23 @@ export function PostVideoPlayer({
   const networkSource = useMemo(() => feedVideoSource(source, dataSaver), [source, dataSaver]);
   const networkUri = typeof networkSource === 'string' ? networkSource :
     typeof networkSource === 'object' && networkSource ? networkSource.uri : undefined;
+  const posterUri = typeof poster === 'object' && poster ? poster.uri : poster;
+  const originalUri = typeof source === 'string' ? source : typeof source === 'object' && source ? source.uri : source;
+  const visiblePoster = posterUri && posterUri !== originalUri ? poster : null;
   const cacheable = canReuseFeedVideoCache(networkSource, dataSaver, API_BASE_URL);
   const [cacheHit, setCacheHit] = useState<{ url: string; local: string } | null>(null);
   const rejectedCache = useRef<string | null>(null);
   const localUri = cacheable && cacheHit && cacheHit.url === networkUri ? cacheHit.local : null;
   const playbackSource = localUri ? { uri: localUri } : networkSource;
+  // Don't let off-screen cards compete with the video the user is opening.
+  // Keep a card's player once it has appeared so scrolling back can resume it.
+  const [hasBeenVisible, setHasBeenVisible] = useState(active);
+  const shouldLoad = active || hasBeenVisible;
+  useEffect(() => {
+    if (active) setHasBeenVisible(true);
+  }, [active]);
 
-  const player = useVideoPlayer(playbackSource, (instance) => {
+  const player = useVideoPlayer(shouldLoad ? playbackSource : null, (instance) => {
     instance.loop = true;
     instance.muted = true;
     instance.timeUpdateEventInterval = 0.25;
@@ -168,7 +178,7 @@ export function PostVideoPlayer({
   // A disk hit can replace a stream that has not started, but never interrupt
   // a video that is already playing. A failed or stale cache falls back below.
   useEffect(() => {
-    if (Platform.OS === 'web' || !cacheable || !networkUri || localUri || rejectedCache.current === networkUri) return;
+    if (!shouldLoad || Platform.OS === 'web' || !cacheable || !networkUri || localUri || rejectedCache.current === networkUri) return;
     let alive = true;
     void getCachedVideoUri(networkUri).then((local) => {
       if (!alive || !local) return;
@@ -180,7 +190,7 @@ export function PostVideoPlayer({
       }
     });
     return () => { alive = false; };
-  }, [cacheable, localUri, networkUri, player]);
+  }, [cacheable, localUri, networkUri, player, shouldLoad]);
 
   useEffect(() => {
     setFailed(false);
@@ -192,7 +202,7 @@ export function PostVideoPlayer({
   // on that released object crashes Android when a feed card scrolls away.
   useEffect(() => {
     setAudioReady(false);
-    if (!audio?.id) return;
+    if (!shouldLoad || !audio?.id) return;
     const url = getTrackStreamUrl(audio.id);
     if (!url) return;
     try {
@@ -200,7 +210,7 @@ export function PostVideoPlayer({
     } catch {
       // A missing soundtrack must never stop the video.
     }
-  }, [audio?.id, audioPlayer]);
+  }, [audio?.id, audioPlayer, shouldLoad]);
 
   useEffect(() => {
     if (!audio?.id) return;
@@ -351,9 +361,9 @@ export function PostVideoPlayer({
 
   return (
     <View style={{ width, height, backgroundColor: '#000000' }}>
-      {poster ? (
+      {visiblePoster ? (
         <Image
-          source={toImageSource(poster)}
+          source={toImageSource(visiblePoster)}
           style={[styles.poster, { width, height, backgroundColor: theme.skeleton }]}
           resizeMode="cover"
         />

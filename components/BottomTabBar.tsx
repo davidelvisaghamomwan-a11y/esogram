@@ -22,7 +22,7 @@
  * notification and DM stores on every render, then copied into the tab store so
  * a push event and a screen tap always agree.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { Icon } from '@/components/Icon';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
@@ -39,7 +39,6 @@ import { useTabStore, type TabKey } from '@/store/tabStore';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { go, goReplace } from '@/utils/navigation';
-import { cacheVideo } from '@/lib/videoCache';
 
 /** Route names inside app/(tabs)/_layout.tsx, in bar order. */
 const TAB_ROUTES: { name: TabKey; label: string }[] = [
@@ -89,18 +88,6 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   useEffect(() => {
     if (useReelsStore.getState().status === 'idle') void useReelsStore.getState().load();
   }, []);
-
-  // Keep the first two reels on disk before the Reels tab is opened, so the
-  // first video starts from the local file instead of waiting for the network.
-  const reels = useReelsStore((store) => store.reels);
-  const reelsPrefetched = useRef(false);
-  useEffect(() => {
-    if (reelsPrefetched.current || reels.length === 0) return;
-    reelsPrefetched.current = true;
-    for (const reel of reels.slice(0, 2)) {
-      if (typeof reel.video === 'string') void cacheVideo(reel.video);
-    }
-  }, [reels]);
 
   useEffect(() => {
     setActiveTab(activeRoute);

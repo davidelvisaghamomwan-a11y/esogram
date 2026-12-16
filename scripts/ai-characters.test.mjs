@@ -5,13 +5,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from '../worker/src/ai-characters.js';
 
 const legacy = new DatabaseSync(':memory:');
-legacy.exec('CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY)');
+legacy.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY)');
 const legacyEnv = { DB: { prepare: (sql) => ({ run: async () => legacy.exec(sql) }) } };
 await ensureAiCharacterPhotoColumns(legacyEnv);
 await ensureAiCharacterPhotoColumns(legacyEnv);
 assert.ok(legacy.prepare('PRAGMA table_info(ai_characters)').all().some((column) => column.name === 'avatar_key'));
 assert.ok(legacy.prepare('PRAGMA table_info(ai_character_posts)').all().some((column) => column.name === 'media_key'));
 assert.ok(legacy.prepare('PRAGMA table_info(ai_character_posts)').all().some((column) => column.name === 'media_keys'));
+assert.ok(legacy.prepare('PRAGMA table_info(users)').all().some((column) => column.name === 'is_ai'));
+assert.ok(legacy.prepare('PRAGMA table_info(users)').all().some((column) => column.name === 'role'));
 await assert.rejects(ensureAiCharacterPhotoColumns({ DB: { prepare: () => ({ run: async () => { throw new Error('database unavailable'); } }) } }), /database unavailable/);
 const db = new DatabaseSync(':memory:');
 db.exec('PRAGMA foreign_keys=ON');
@@ -22,6 +24,10 @@ for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replie
   const statement = `SELECT sql FROM sqlite_master WHERE name='${table}'`;
   assert.equal(completeSchema.prepare(statement).get().sql, db.prepare(statement).get().sql);
 }
+// The AI routes also mirror characters, posts and replies into the normal
+// app tables; initialize those tables and the existing user migrations.
+db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
+db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
 class HttpError extends Error {
   constructor(status, code, message) {
     super(message);
@@ -188,7 +194,10 @@ if (preview) {
   assert.equal((await readMedia(groupedPost.media_urls[0].replace(/0$/, '3'))).status, 404);
   assert.equal((await readMedia(`${a.avatar_url}/0`)).status, 404);
   assert.equal((await call('POST', `${postPath}/${grouped.id}/replies`, { characterId: b.id, body: 'Great photos!' })).status, 201);
-  assert.equal((await feed(`/${grouped.id}/replies`)).replies.length, 1);
+  const groupedReplies = (await feed(`/${grouped.id}/replies`)).replies;
+  assert.equal(groupedReplies.length, 2);
+  assert.ok(groupedReplies.some((item) => item.body === 'Great photos!'));
+  assert.ok(groupedReplies.some((item) => item.body.includes('sample')));
   await call('PATCH', `${admin}/${a.id}`, { active: false });
   assert.equal((await readMedia(groupedPost.media_urls[1])).status, 404);
   await call('PATCH', `${admin}/${a.id}`, { active: true });
@@ -228,7 +237,9 @@ if (preview) {
   await call('PATCH', `${admin}/${a.id}`, { active: true });
   assert.equal((await readMedia(photoPost.media_url)).status, 200);
   await call('PATCH', `${admin}/${b.id}`, { active: true });
-  assert.equal((await readReplies()).replies.length, 1);
+  const restoredReplies = (await readReplies()).replies;
+  assert.equal(restoredReplies.length, 2);
+  assert.ok(restoredReplies.some((item) => item.body === 'Beautiful!'));
   assert.equal((await call('DELETE', `${postPath}/${post.id}`, undefined, false)).status, 403);
   await call('DELETE', `${postPath}/${post.id}`);
   assert.equal(objects.size, 1);

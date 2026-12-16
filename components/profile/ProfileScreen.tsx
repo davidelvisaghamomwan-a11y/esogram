@@ -28,7 +28,6 @@ import { useLayout } from '@/lib/layout';
 import { AdBanner } from '@/components/ads/AdBanner';
 import { apiRequest, deletePost, fetchProfilePostsPage, type UserPostTile } from '@/lib/api';
 import { loadProfileReels } from '@/lib/media/profileReels';
-import { cacheVideo } from '@/lib/videoCache';
 import { refreshOwnBio } from '@/lib/profileBio';
 import { savePickedAvatar } from '@/lib/profileAvatar';
 import { feedPostFromRow, type FeedPost, type PostRow } from '@/lib/feed';
@@ -258,22 +257,6 @@ export function ProfileScreen() {
         new Date(right.createdAt ?? 0).getTime() - new Date(left.createdAt ?? 0).getTime()
     );
   }, [account, reels, storeReels, pendingDeleteIds]);
-  // On the Reels tab, save the first videos to disk before a tile is tapped,
-  // so the player opens on the local file with no wait for the network.
-  useEffect(() => {
-    if (tab !== 'reels') return;
-    const urls = new Map<string, string>();
-    for (const reel of storeReels) {
-      if (typeof reel.video === 'string') urls.set(reel.id, reel.video);
-    }
-    for (const reel of reels) {
-      if (typeof reel.video === 'string' && !urls.has(reel.id)) urls.set(reel.id, reel.video);
-    }
-    for (const item of myReels.slice(0, 4)) {
-      const url = urls.get(item.id);
-      if (url) void cacheVideo(url);
-    }
-  }, [myReels, reels, storeReels, tab]);
   // Posts tab: first page from the Worker. When the call fails the device
   // posts stay on screen, so an offline launch still shows something.
   const accountName = account?.username;
