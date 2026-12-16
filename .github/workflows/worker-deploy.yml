@@ -6,6 +6,28 @@ on:
     paths:
       - 'worker/**'
       - '.github/workflows/worker-deploy.yml'
+      - 'app/**'
+      - 'assets/**'
+      - 'components/**'
+      - 'config/**'
+      - 'data/**'
+      - 'hooks/**'
+      - 'lib/**'
+      - 'modules/**'
+      - 'public/**'
+      - 'screens/**'
+      - 'scripts/android/**'
+      - 'src/**'
+      - 'store/**'
+      - 'utils/**'
+      - 'app.json'
+      - 'app.config.js'
+      - 'App.tsx'
+      - '*.config.js'
+      - '*.config.cjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
   workflow_dispatch:
 
 # Serialize production deployments without replacing earlier pending deploys.
@@ -27,6 +49,17 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       AUDIUS_API_KEY: ${{ secrets.AUDIUS_API_KEY }}
       CLOUDFLARE_STREAM_API_TOKEN: ${{ secrets.CLOUDFLARE_STREAM_API_TOKEN }}
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      ESOGRAM_WEB_SPA: '1'
+      EXPO_PUBLIC_API_URL: https://esogram-api.davidelvisaghamomwan.workers.dev
+      EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' }}
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'esogram-fa6c6.firebaseapp.com' }}
+      EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'esogram-fa6c6' }}
+      EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || '1:70074875481:web:c8b91cdc21c90d86927b48' }}
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com' }}
+      EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || '70074875481-77l4594e8trrg0tom175rk6gu44bksde.apps.googleusercontent.com' }}
+      EXPO_PUBLIC_FACEBOOK_APP_ID: ${{ secrets.EXPO_PUBLIC_FACEBOOK_APP_ID || '1898082017853289' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +67,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+      - name: Install app dependencies
+        run: npm ci
+      - name: Build website
+        run: npx expo export --platform web --output-dir dist --max-workers 2
       - name: Verify deployment credentials
         shell: bash
         run: |
@@ -64,6 +102,27 @@ jobs:
           const health = await healthResponse.json();
           if (!health.ok || !health.keys?.audius_api_key || !health.keys?.stream_api_token) {
             throw new Error('Worker deployed but AUDIUS_API_KEY or CLOUDFLARE_STREAM_API_TOKEN is not available');
+          }
+
+          // Both public hosts must serve the website and the release association
+          // while continuing to route API traffic to this Worker.
+          const { readFileSync } = await import('node:fs');
+          const expectedLinks = JSON.parse(readFileSync('public/.well-known/assetlinks.json', 'utf8'));
+          for (const host of ['https://esogram.com', 'https://www.esogram.com']) {
+            const [page, association, domainHealth] = await Promise.all([
+              fetch(host + '/'),
+              fetch(host + '/.well-known/assetlinks.json'),
+              fetch(host + '/api/health'),
+            ]);
+            if (!page.ok || !(page.headers.get('content-type') || '').includes('text/html')) {
+              throw new Error(`${host} did not serve the website (${page.status})`);
+            }
+            if (!association.ok || JSON.stringify(await association.json()) !== JSON.stringify(expectedLinks)) {
+              throw new Error(`${host} did not serve the expected Android App Links association`);
+            }
+            if (!domainHealth.ok || (await domainHealth.json()).service !== 'esogram-api') {
+              throw new Error(`${host} did not reach the Esogram API`);
+            }
           }
 
           // Recovery routes must exist but remain authenticated. This smoke

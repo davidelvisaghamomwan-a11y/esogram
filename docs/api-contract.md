@@ -875,9 +875,19 @@ paths automatically:
 - `esogram://live/history`
 - `esogram://live/history/:liveId`
 
-HTTPS App Links are not configured until the real Esogram public domain is supplied and its
-Android assetlinks / iOS apple-app-site-association files are hosted. Do not use the example
-`esogram.app` domain for production.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:a98e292bc3bb24db2d09b192993447f0fdf48de0737ea2d990cd8544b517100e -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:27fbbcedc848050ee476d5e3c564eb745ffdfb2e8777acfec900a0e983a50cb4 -->
+
+Android App Links are configured for `esogram.com` and `www.esogram.com`, with the release certificate in `public/.well-known/assetlinks.json`. They become active after the Worker and website are deployed and an updated APK is installed. The app still parses legacy `esogram.app` links, but new Android builds no longer claim that unresolved domain at the operating-system level; leaving it in the manifest would prevent link verification on Android 11 and older. iOS Universal Links for `esogram.com` still require an Apple association file and app configuration.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Live feature delivery notes:
 

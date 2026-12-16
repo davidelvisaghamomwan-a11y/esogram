@@ -17,10 +17,10 @@
  * A profile link is public to share. What it opens is not: a visitor who is not
  * a follower sees the lock, never the posts.
  */
-const HOSTS = new Set(['esogram.app', 'www.esogram.app']);
+const HOSTS = new Set(['esogram.app', 'www.esogram.app', 'esogram.com', 'www.esogram.com']);
 const SCHEMES = new Set(['esogram:', 'exp:']);
 
-export const PROFILE_BASE = 'https://esogram.app/profile';
+export const PROFILE_BASE = 'https://esogram.com/profile';
 
 export type PrivateLink =
   | { screen: 'profile'; username: string; path: string }
