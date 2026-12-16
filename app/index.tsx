@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useWebGoogleAuth } from '@/lib/useWebGoogleAuth';
 import * as AuthSession from 'expo-auth-session';
 import * as Haptics from 'expo-haptics';
 import * as WebBrowser from 'expo-web-browser';
@@ -31,6 +30,7 @@ import {
   sendVerificationEmail,
   signIn,
   signInWithGoogleIdToken,
+  signInWithGooglePopup,
   signInWithFacebookAccessToken,
   signOut,
   fetchSessionUser,
@@ -85,8 +85,6 @@ export default function App() {
   const [profileFullName, setProfileFullName] = useState('');
   const [googleBusy, setGoogleBusy] = useState(false);
   const [facebookBusy, setFacebookBusy] = useState(false);
-  // Only web uses Expo's browser OAuth request; native uses Google Sign-In.
-  const [googleRequest, , promptGoogle] = useWebGoogleAuth();
   const [facebookRequest, , promptFacebook] = AuthSession.useAuthRequest({
     clientId: FACEBOOK_APP_ID || 'not-configured',
     responseType: AuthSession.ResponseType.Token,
@@ -173,16 +171,9 @@ export default function App() {
     }
     setGoogleBusy(true);
     try {
-      let idToken: string | undefined;
+      let signedIn: Awaited<ReturnType<typeof signInWithGoogleIdToken>>;
       if (Platform.OS === 'web') {
-        // The browser keeps the expo-auth-session flow.
-        if (!googleRequest) {
-          setError('Google sign-in is still loading. Try again in a moment.');
-          return;
-        }
-        const result = await promptGoogle();
-        if (result.type !== 'success') return;
-        idToken = result.authentication?.idToken ?? result.params?.id_token;
+        signedIn = await signInWithGooglePopup();
       } else {
         // Android and iOS use the native Google sheet. Its token carries the
         // Web client in the audience, which is what Firebase accepts.
@@ -192,10 +183,9 @@ export default function App() {
           setError(outcome.message);
           return;
         }
-        idToken = outcome.idToken;
+        if (!outcome.idToken) throw new Error('Google did not return an ID token.');
+        signedIn = await signInWithGoogleIdToken(outcome.idToken);
       }
-      if (!idToken) throw new Error('Google did not return an ID token.');
-      const signedIn = await signInWithGoogleIdToken(idToken);
       if (signedIn.profile) {
         router.replace('/home');
       } else {
@@ -207,6 +197,7 @@ export default function App() {
         });
       }
     } catch (err) {
+      if (err instanceof ApiError && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) return;
       if (openDisabledPage(err, identifier.trim() || 'this account')) return;
       setError(err instanceof ApiError ? err.message : (err instanceof Error ? err.message : 'Google sign-in failed.'));
     } finally {

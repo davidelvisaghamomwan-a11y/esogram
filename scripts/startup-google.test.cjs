@@ -58,21 +58,26 @@ test('native Google sign-in returns tokens and handles configuration failure', a
   assert.equal(configureCount, 2);
 });
 
-test('native login does not initialize browser OAuth', async () => {
-  const native = load('lib/useWebGoogleAuth.native.ts', {});
-  const [request, response, prompt] = native.useWebGoogleAuth();
-  assert.equal(request, null);
-  assert.equal(response, null);
-  assert.deepEqual(await prompt(), { type: 'dismiss' });
+test('native login does not load the web popup', async () => {
+  const native = load('lib/googlePopup.native.ts', {});
+  await assert.rejects(native.openGooglePopup({}), /unavailable on this device/);
 });
 
-test('web login continues to create a Google OAuth request', () => {
-  let received;
-  const result = [{}, null, () => {}];
-  const web = load('lib/useWebGoogleAuth.ts', {
-    '@/lib/config': { GOOGLE_WEB_CLIENT_ID: 'test-client' },
-    'expo-auth-session/providers/google': { useIdTokenAuthRequest(options) { received = options; return result; } },
+test('web login uses Firebase popup and prompts for an account', async () => {
+  let received, parameters;
+  const scopes = [];
+  class GoogleAuthProvider {
+    addScope(value) { scopes.push(value); }
+    setCustomParameters(value) { parameters = value; }
+  }
+  const result = { user: { uid: 'synthetic' } };
+  const web = load('lib/googlePopup.ts', {
+    'firebase/auth': { GoogleAuthProvider, signInWithPopup(auth, provider) { received = { auth, provider }; return Promise.resolve(result); } },
   });
-  assert.equal(web.useWebGoogleAuth(), result);
-  assert.deepEqual(received, { webClientId: 'test-client', selectAccount: true });
+  const auth = {};
+  assert.equal(await web.openGooglePopup(auth), result);
+  assert.equal(received.auth, auth);
+  assert.ok(received.provider instanceof GoogleAuthProvider);
+  assert.deepEqual(parameters, { prompt: 'select_account' });
+  assert.deepEqual(scopes, ['email', 'openid']);
 });

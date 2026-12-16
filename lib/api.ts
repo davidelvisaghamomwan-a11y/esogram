@@ -21,8 +21,10 @@ import {
   signOut as firebaseSignOut,
   updateProfile,
   verifyBeforeUpdateEmail,
+  type User,
 } from 'firebase/auth';
 import { auth } from './firebase';
+import { openGooglePopup } from './googlePopup';
 import { loadSession } from './session';
 import { getAuthSessionToken, setAuthSessionToken, deleteAuthSessionToken, getSecureToken, setSecureToken, deleteSecureToken } from './secureTokens';
 import * as Device from 'expo-device';
@@ -239,10 +241,28 @@ function authInstance() {
   return auth;
 }
 
-/** Exchanges a Google OpenID token for a Firebase session and loads its Esogram profile.
- * A missing profile is returned as null so the login screen can collect a username/full name
- * or securely link a legacy account.
- */
+/** Resolve the Esogram profile after Firebase has authenticated the Google user. */
+async function resolveGoogleProfile(user: User): Promise<{ profile: UserProfile | null; displayName: string }> {
+  try {
+    const data = await apiRequest<AuthResponse>('/api/me');
+    const profile = mapProfile(data.user);
+    // The Google account already has a picture: keep it on the profile.
+    if (!profile.avatar && user.photoURL) {
+      if (await syncProviderPhoto()) {
+        const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
+        if (fresh) return { profile: mapProfile(fresh.user), displayName: user.displayName ?? '' };
+      }
+    }
+    return { profile, displayName: user.displayName ?? '' };
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'profile_missing') {
+      return { profile: null, displayName: user.displayName ?? '' };
+    }
+    throw err;
+  }
+}
+
+/** Exchanges a native Google ID token for a Firebase session and loads its profile. */
 export async function signInWithGoogleIdToken(
   idToken: string
 ): Promise<{ profile: UserProfile | null; displayName: string }> {
@@ -250,24 +270,22 @@ export async function signInWithGoogleIdToken(
   try {
     const credential = GoogleAuthProvider.credential(idToken);
     const result = await signInWithCredential(instance, credential);
-    try {
-      const data = await apiRequest<AuthResponse>('/api/me');
-      const profile = mapProfile(data.user);
-      // The Google account already has a picture: keep it on the profile.
-      if (!profile.avatar && result.user.photoURL) {
-        if (await syncProviderPhoto()) {
-          const fresh = await apiRequest<AuthResponse>('/api/me').catch(() => null);
-          if (fresh) return { profile: mapProfile(fresh.user), displayName: result.user.displayName ?? '' };
-        }
-      }
-      return { profile, displayName: result.user.displayName ?? '' };
-    } catch (err) {
-      if (err instanceof ApiError && err.code === 'profile_missing') {
-        return { profile: null, displayName: result.user.displayName ?? '' };
-      }
-      throw err;
-    }
+    return await resolveGoogleProfile(result.user);
   } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Browser Google sign-in uses Firebase's registered OAuth callback. */
+export async function signInWithGooglePopup(): Promise<{ profile: UserProfile | null; displayName: string }> {
+  const instance = authInstance();
+  try {
+    const result = await openGooglePopup(instance);
+    return await resolveGoogleProfile(result.user);
+  } catch (err) {
+    if ((err as { code?: string })?.code === 'auth/operation-not-allowed') {
+      throw new ApiError('Google sign-in is not enabled in Firebase.', 503, 'auth/operation-not-allowed');
+    }
     throw firebaseError(err);
   }
 }
