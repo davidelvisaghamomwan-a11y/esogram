@@ -292,7 +292,7 @@ export function feedPostFromRow(row: PostRow): FeedPost {
   // A photo shows its 320 px copy while the full one loads. A video keeps the
   // poster frame it already had.
   const thumb = row.thumb_url || mediaUrl(row.thumb_key) || undefined;
-  const thumbnail = type === 'video' ? poster : (thumb ?? undefined);
+  const thumbnail = type === 'video' ? (poster !== url ? poster : undefined) : (thumb ?? undefined);
   // The stored width and height keep the feed box at the true ratio, so a photo
   // does not resize a card after it loads.
   const width = row.media?.optimized_width ?? undefined;
@@ -314,13 +314,14 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       ...(Array.isArray(row.carousel) ? row.carousel : []).filter((slide) => slide && typeof slide === 'object').map((slide, index) => {
         const slideType: PostMediaKind = slide.media_type === 'video' ? 'video' : 'image';
         const slidePoster = slide.poster_url || mediaUrl(slide.poster_key) || undefined;
+        const slideUrl = slide.image_url || mediaUrl(slide.image_key);
         return {
           id: `${row.id}-media-${index + 1}`,
           type: slideType,
-          url: slide.image_url || mediaUrl(slide.image_key),
+          url: slideUrl,
           thumbnail:
             slideType === 'video'
-              ? slidePoster
+              ? (slidePoster !== slideUrl ? slidePoster : undefined)
               : slide.thumb_url || mediaUrl(slide.thumb_key) || undefined,
         };
       }),

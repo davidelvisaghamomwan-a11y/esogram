@@ -15,6 +15,18 @@ function load(path, modules = {}) {
 }
 
 const quality = load('lib/mockFeedVideo.ts');
+const { feedPostFromRow } = load('lib/feed.ts', {
+  './config': { API_BASE_URL: 'https://api.example.test', isApiConfigured: true },
+  './session': { loadSession: async () => null },
+  './media-auth': { getMediaAuthHeaders: () => undefined, setMediaAuthToken: () => {} },
+});
+const mappedPost = feedPostFromRow({ id: 'post', user_id: 'owner', username: 'owner', media_type: 'video', image_url: 'https://example.test/video.mp4', poster_url: 'https://example.test/video.mp4', created_at: '2026-01-01', carousel: [
+  { media_type: 'video', image_url: 'https://example.test/second.mp4', poster_url: 'https://example.test/second.mp4' },
+  { media_type: 'video', image_url: 'https://example.test/third.mp4', poster_url: 'https://example.test/poster.jpg' },
+] });
+assert.equal(mappedPost.media[0].thumbnail, undefined, 'a video URL is not used as its poster');
+assert.equal(mappedPost.media[1].thumbnail, undefined, 'carousel videos also avoid video-as-image downloads');
+assert.equal(mappedPost.media[2].thumbnail, 'https://example.test/poster.jpg', 'real posters remain available');
 const { canReuseFeedVideoCache, feedVideoSource, nextFeedImageUris } = load('lib/media/feedPlayback.ts', {
   '@/lib/mockFeedVideo': quality,
 });
@@ -45,6 +57,25 @@ assert.deepEqual(nextFeedImageUris([posts[0], { ...posts[1], sensitive: true }, 
 assert.deepEqual(nextFeedImageUris([{ id: 'current' }, { id: 'video', media: [{ type: 'video', url: 'large-video.mp4' }] }], 'current'), []);
 assert.deepEqual(nextFeedImageUris(posts, 'missing'), []);
 assert.deepEqual(nextFeedImageUris([posts[0], { id: 'video', media: [{ type: 'video', url: 'video.mp4', thumbnail: { uri: 'video.mp4' } }] }], 'current'), []);
+
+const { shouldPrepareReel, watchedReelCacheUrl, nextReelAudioSource } = load('lib/media/reelPlayback.ts');
+const reel = { id: 'first', video: 'https://example.test/first.mp4' };
+assert.equal(shouldPrepareReel(true, reel.id, null, false), true, 'the visible reel prepares immediately');
+assert.equal(shouldPrepareReel(false, reel.id, null, false), false, 'neighbours wait for the current reel');
+assert.equal(shouldPrepareReel(false, reel.id, 'first', false), true, 'neighbours can buffer after playback starts');
+assert.equal(shouldPrepareReel(false, 'next', 'first', false), false, 'a swipe prioritizes the newly visible reel');
+assert.equal(shouldPrepareReel(false, reel.id, 'first', true), false, 'data saver avoids neighbour preloading');
+assert.equal(watchedReelCacheUrl(reel, null, false, true), null, 'a fresh reel does not start a full download');
+assert.equal(watchedReelCacheUrl(reel, 'first', false, true), reel.video, 'a mostly watched reel can be saved for reuse');
+assert.equal(watchedReelCacheUrl(reel, 'first', true, true), null, 'data saver avoids full downloads');
+assert.equal(watchedReelCacheUrl(reel, 'first', false, false), null, 'background screens do not start downloads');
+assert.equal(watchedReelCacheUrl({ id: 'second', video: 123 }, 'second', false, true), null, 'local assets are not downloaded');
+assert.equal(nextReelAudioSource('track-a', false, null), undefined, 'adjacent soundtrack waits');
+assert.equal(nextReelAudioSource('track-a', true, null), 'track-a', 'active soundtrack loads');
+assert.equal(nextReelAudioSource('track-a', false, 'track-a'), undefined, 'pause retains the loaded soundtrack');
+assert.equal(nextReelAudioSource('track-a', true, 'track-a'), undefined, 'resume does not reload music');
+assert.equal(nextReelAudioSource('track-b', true, 'track-a'), 'track-b', 'new track replaces the old one');
+assert.equal(nextReelAudioSource(null, true, 'track-a'), null, 'removing music clears the old soundtrack');
 
 // Exercise the visibility hook with focus and app-state changes, including
 // viewability events delivered after the app has moved to the background.

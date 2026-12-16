@@ -37,6 +37,16 @@ const { useReelsStore: store } = loadModule('store/reelsStore.ts', mocks);
   await store.getState().load();
   assert.equal(store.getState().reels[0].id, 'a');
   assert.equal(store.getState().reels[0].sensitive, true);
+  assert.equal(store.getState().reels[0].poster, '', 'a missing poster does not load the video as an image');
+  response = { reels: [
+    { id: 'same', username: 'alice', video_url: 'https://example.test/video', poster_url: 'https://example.test/video' },
+    { id: 'poster', username: 'alice', video_url: 'https://example.test/video', poster_url: 'https://example.test/poster.jpg' },
+  ] };
+  const posterRows = await reelLib.fetchReelPage(1);
+  assert.equal(posterRows[0].poster, '', 'old server video fallbacks are not prefetched as images');
+  assert.equal(posterRows[1].poster, 'https://example.test/poster.jpg', 'real posters are preserved');
+  const fromHome = reelLib.reelFromFeedPost({ id: 'home', author: { username: 'alice', avatar: '' }, media: [{ type: 'video', url: 'https://example.test/video' }], caption: '', createdAt: '', likes: 0, comments: [], likedByMe: false, savedByMe: false });
+  assert.equal(fromHome.poster, '', 'home video without a poster opens without downloading it as an image');
   response = new ApiError(500);
   await store.getState().load();
   assert.equal(store.getState().reels[0].id, 'a', 'temporary failure retains this account’s visible reels');

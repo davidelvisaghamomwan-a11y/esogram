@@ -21,11 +21,14 @@ import { getMediaAuthHeaders } from '@/lib/media-auth';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { Reel } from '@/lib/reels';
 import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
+import { nextReelAudioSource } from '@/lib/media/reelPlayback';
 
 type Props = {
   reel: Reel;
   /** The reel is the one on screen. */
   active: boolean;
+  /** Buffer an adjacent reel only after the current reel starts. */
+  prepare?: boolean;
   muted: boolean;
   /** A sheet is open over the player: the sound drops, the video plays on. */
   ducked?: boolean;
@@ -36,6 +39,7 @@ type Props = {
   onLongPress?: () => void;
   onDoubleTapLike: () => void;
   onProgress?: (progress: number) => void;
+  onStarted?: () => void;
   /** Web only: the browser refused a sound-on autoplay. */
   onAutoplayBlocked?: () => void;
 };
@@ -43,6 +47,7 @@ type Props = {
 export function ReelVideo({
   reel,
   active,
+  prepare = true,
   muted,
   ducked = false,
   rate = 1,
@@ -51,6 +56,7 @@ export function ReelVideo({
   onLongPress,
   onDoubleTapLike,
   onProgress,
+  onStarted,
   onAutoplayBlocked,
 }: Props) {
   const [revealed, setRevealed] = useState(false);
@@ -65,13 +71,13 @@ export function ReelVideo({
   const rejectedCache = useRef<string | null>(null);
   const cachedUri = cachedVideo && cachedVideo.url === reel.video ? cachedVideo.local : null;
   const source = useMemo(() => {
-    if (!allowed) return null;
+    if (!allowed || !prepare) return null;
     if (cachedUri) return { uri: cachedUri } as VideoSource;
     if (Platform.OS !== 'web' && typeof reel.video === 'string' && API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`)) {
       return { uri: reel.video, headers: getMediaAuthHeaders() };
     }
     return (toImageSource(reel.video) ?? null) as VideoSource;
-  }, [allowed, cachedUri, reel.video]);
+  }, [allowed, cachedUri, prepare, reel.video]);
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = muted;
@@ -89,7 +95,7 @@ export function ReelVideo({
   // finishes, switch to the local file as long as the network copy has not
   // started playing yet. That removes the wait for a reel opened from a grid.
   useEffect(() => {
-    if (!allowed || cachedUri || Platform.OS === 'web' || typeof reel.video !== 'string' || rejectedCache.current === reel.video) return;
+    if (!allowed || !prepare || cachedUri || Platform.OS === 'web' || typeof reel.video !== 'string' || rejectedCache.current === reel.video) return;
     if (!/^https?:\/\//i.test(reel.video)) return;
     let alive = true;
     void getCachedVideoUri(reel.video).then((local) => {
@@ -104,7 +110,7 @@ export function ReelVideo({
     return () => {
       alive = false;
     };
-  }, [allowed, cachedUri, player, reel.video]);
+  }, [allowed, cachedUri, player, prepare, reel.video]);
 
   // Added music plays next to the video, with the mix saved from the editor.
   // Original-audio reels carry their sound in the video file itself.
@@ -113,6 +119,7 @@ export function ReelVideo({
   const audioPlayer = useVideoPlayer(null, (instance) => {
     instance.loop = true;
   });
+  const loadedMusic = useRef<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [burst, setBurst] = useState(0);
   const lastTap = useRef(0);
@@ -124,6 +131,11 @@ export function ReelVideo({
   useEvent(player, 'statusChange', { status: player.status });
   const isPlaying = player.playing;
   const status = player.status;
+  const startedCallback = useRef(onStarted);
+  startedCallback.current = onStarted;
+  useEffect(() => {
+    if (isPlaying && playingActive) startedCallback.current?.();
+  }, [isPlaying, playingActive]);
   // A file can be evicted or become unreadable after it was cached. Retry the
   // remote source instead of trapping the viewer on the stale local file.
   useEffect(() => {
@@ -143,13 +155,15 @@ export function ReelVideo({
   }, [ducked, muted, player, reel.audio.videoVolume]);
 
   useEffect(() => {
-    if (!musicUrl) return;
     try {
-      audioPlayer.replace({ uri: musicUrl });
+      const next = nextReelAudioSource(musicUrl, playingActive, loadedMusic.current);
+      if (next === undefined) return;
+      audioPlayer.replace(next ? { uri: next } : null);
+      loadedMusic.current = next;
     } catch {
       // A missing soundtrack must never stop the reel video.
     }
-  }, [audioPlayer, musicUrl]);
+  }, [audioPlayer, musicUrl, playingActive]);
 
   useEffect(() => {
     const level = clampVolume(reel.audio.musicVolume);

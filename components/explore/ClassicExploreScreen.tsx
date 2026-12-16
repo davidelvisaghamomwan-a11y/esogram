@@ -10,7 +10,7 @@
  */
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -29,8 +29,6 @@ import { go } from '@/utils/navigation';
 import { useExploreStore, useTileSaved } from '@/store/exploreStore';
 import { useTabStore } from '@/store/tabStore';
 import { useProfileStore } from '@/store/profileStore';
-import { useReelsStore } from '@/store/reelsStore';
-import { cacheVideo } from '@/lib/videoCache';
 import type { ExploreTile } from '@/lib/exploreData';
 
 export default function ExploreScreen() {
@@ -71,29 +69,6 @@ export default function ExploreScreen() {
   );
   const visiblePool = useMemo(() => pool.filter((tile) => canSee(tile.username)), [canSee, pool]);
   const visibleTiles = useMemo(() => tiles.filter((tile) => canSee(tile.username)), [canSee, tiles]);
-
-  // Keep the first reel videos on the wall in the disk cache, so tapping one
-  // plays it from the phone instead of waiting for the network.
-  const storeReels = useReelsStore((state) => state.reels);
-  const deviceReels = useProfileStore((state) => state.reels);
-  const prefetchedReels = useRef('');
-  useEffect(() => {
-    const urls = new Map<string, string>();
-    for (const reel of storeReels) {
-      if (typeof reel.video === 'string') urls.set(reel.id, reel.video);
-    }
-    for (const reel of deviceReels) {
-      if (typeof reel.video === 'string' && !urls.has(reel.id)) urls.set(reel.id, reel.video);
-    }
-    const targets = visibleTiles
-      .filter((tile) => tile.reelId && tile.isVideo && urls.has(tile.reelId))
-      .slice(0, 4)
-      .map((tile) => urls.get(tile.reelId!)!);
-    const key = targets.join('|');
-    if (!key || key === prefetchedReels.current) return;
-    prefetchedReels.current = key;
-    for (const url of targets) void cacheVideo(url);
-  }, [deviceReels, storeReels, visibleTiles]);
 
   const toast = useExploreStore((state) => state.toast);
   const clearToast = useExploreStore((state) => state.clearToast);

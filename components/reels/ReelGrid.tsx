@@ -5,9 +5,7 @@
  * same shape as the Reels tab on a profile.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef } from 'react';
 import { Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { cacheVideo } from '@/lib/videoCache';
 import { formatCount, type Reel } from '@/lib/reels';
 import { REEL_COLORS } from './ReelPage';
 import { fonts2026 } from '@/src/theme/fonts2026';
@@ -24,17 +22,6 @@ export function ReelGrid({ reels, onPressReel, onLongPressReel, emptyText }: Pro
   const gap = 2;
   const columns = 3;
   const tile = Math.floor((Math.min(width, 620) - gap * (columns - 1)) / columns);
-  // Download the first videos while the grid is on screen, so a tap starts
-  // the reel from disk instead of hanging on the network.
-  const requested = useRef(new Set<string>());
-  useEffect(() => {
-    for (const reel of reels.slice(0, 3)) {
-      if (typeof reel.video !== 'string' || requested.current.has(reel.video)) continue;
-      requested.current.add(reel.video);
-      void cacheVideo(reel.video);
-    }
-  }, [reels]);
-
   if (reels.length === 0) {
     return (
       <View style={styles.empty}>

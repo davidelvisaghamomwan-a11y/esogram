@@ -13,6 +13,9 @@ const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
 db.exec(`
   ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0;
+  ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE';
+  ALTER TABLE posts ADD COLUMN video_volume REAL NOT NULL DEFAULT 1;
+  ALTER TABLE posts ADD COLUMN music_volume REAL NOT NULL DEFAULT 1;
   INSERT INTO users (id, username, email, is_private, created_at) VALUES
     ('public', 'public', 'public@example.test', 0, '2026-01-01'),
     ('private', 'private', 'private@example.test', 1, '2026-01-01'),
@@ -35,4 +38,14 @@ assert.deepEqual(publicPage.reels.map((r) => r.id), ['video']);
 assert.equal(publicPage.reels[0].video_url, 'https://local.test/media/post/public/video.mp4');
 assert.deepEqual((await list('private')).reels.map((r) => r.id), ['video', 'private-video']);
 assert.deepEqual((await list('follower')).reels.map((r) => r.id), ['video', 'private-video']);
+db.exec(`
+  INSERT INTO follows (follower_id, following_id, created_at) VALUES ('follower', 'public', '2026-01-01');
+  INSERT INTO user_settings (user_id, key, value, updated_at) VALUES ('public', 'closeFriends', '["follower"]', '2026-01-01');
+  INSERT INTO posts (id, user_id, image_key, media_type, created_at, moderation_status, audience) VALUES
+    ('followers-video', 'public', 'post/public/followers.mp4', 'video', '2026-01-07', 'approved', 'FOLLOWERS_ONLY'),
+    ('close-video', 'public', 'post/public/close.mp4', 'video', '2026-01-06', 'approved', 'CLOSE_FRIENDS');
+`);
+assert.deepEqual((await list()).reels.map((r) => r.id), ['video'], 'restricted audiences stay hidden from guests');
+assert.deepEqual((await list('follower')).reels.map((r) => r.id), ['followers-video', 'close-video', 'video', 'private-video']);
+assert.deepEqual((await list('public')).reels.map((r) => r.id), ['followers-video', 'close-video', 'video']);
 console.log('Reels server visibility and video URL checks passed');
