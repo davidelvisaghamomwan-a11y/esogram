@@ -30,6 +30,13 @@ export async function isStoryPrivacyEnforced(): Promise<boolean> {
   }
 }
 
+export async function isStoryPositionSupported(): Promise<boolean> {
+  try {
+    const result = await apiRequest<{ photo_position?: boolean }>('/api/stories/privacy-capabilities');
+    return result.photo_position === true;
+  } catch { return false; }
+}
+
 /** Update one story privacy-list member and return the server's list. */
 export async function updateStoryAudienceMember(
   list: 'closeFriends' | 'hideStoryFrom', username: string, included: boolean
@@ -68,6 +75,8 @@ export type StoryFeedRow = {
   filter_id: string | null;
   filter_intensity: number;
   photo_scale?: number | null;
+  photo_x?: number | null;
+  photo_y?: number | null;
   music: unknown;
   /** Levels from the editor, 0 to 1. Missing means full volume. */
   video_volume?: number | null;
@@ -124,6 +133,8 @@ export type StoryPayload = {
   filter_id?: string | null;
   filter_intensity?: number;
   photo_scale?: number;
+  photo_x?: number;
+  photo_y?: number;
   music?: unknown;
   /** Levels from the editor, 0 to 1. */
   video_volume?: number;

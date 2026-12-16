@@ -4,6 +4,7 @@ import { Image } from 'expo-image';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -18,6 +19,10 @@ import { formatDuration } from '../utils/format';
 
 const COLUMNS = 4;
 const GAP = 2;
+
+export function galleryRowHeight(width: number): number {
+  return Math.floor((width - GAP * (COLUMNS - 1)) / COLUMNS) + GAP;
+}
 
 const thumbCache = new Map<string, string>();
 const pendingThumbs = new Map<string, Promise<string | null>>();
@@ -80,6 +85,10 @@ type Props = {
   activeId: string | null;
   refreshing: boolean;
   onRefresh: () => void;
+  onLoadMore: () => void;
+  loadingMore: boolean;
+  moreError: boolean;
+  onRetryMore: () => void;
   onPress: (asset: MediaAsset) => void;
   onLongPress: (asset: MediaAsset) => void;
   empty?: ReactElement | null;
@@ -91,21 +100,26 @@ export function GalleryGrid({
   activeId,
   refreshing,
   onRefresh,
+  onLoadMore,
+  loadingMore,
+  moreError,
+  onRetryMore,
   onPress,
   onLongPress,
   empty = null,
 }: Props) {
   const { width } = useWindowDimensions();
-  const cell = Math.floor((width - GAP * (COLUMNS - 1)) / COLUMNS);
-  const rowHeight = cell + GAP;
+  const rowHeight = galleryRowHeight(width);
+  const cell = rowHeight - GAP;
 
   const getItemLayout = useCallback(
     (_data: ArrayLike<MediaAsset> | null | undefined, index: number) => ({
-      length: cell,
-      offset: rowHeight * Math.floor(index / COLUMNS),
+      // FlatList groups columns into rows before calling getItemLayout.
+      length: rowHeight,
+      offset: rowHeight * index,
       index,
     }),
-    [cell, rowHeight]
+    [rowHeight]
   );
 
   const renderItem = useCallback(
@@ -179,6 +193,15 @@ export function GalleryGrid({
       maxToRenderPerBatch={24}
       windowSize={7}
       ListEmptyComponent={empty}
+      onEndReached={onLoadMore}
+      onEndReachedThreshold={0.5}
+      ListFooterComponent={loadingMore ? (
+        <ActivityIndicator style={styles.footer} color={colors.text} />
+      ) : moreError ? (
+        <TouchableOpacity style={styles.footer} onPress={onRetryMore} accessibilityRole="button" accessibilityLabel="Retry loading more media">
+          <Text style={styles.footerText}>Could not load more photos and videos. Try again</Text>
+        </TouchableOpacity>
+      ) : null}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -193,6 +216,16 @@ export function GalleryGrid({
 }
 
 const styles = StyleSheet.create({
+  footer: {
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+  },
+  footerText: {
+    color: colors.text,
+    textAlign: 'center',
+  },
   content: {
     paddingBottom: 120,
   },

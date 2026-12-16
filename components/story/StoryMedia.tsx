@@ -25,6 +25,7 @@ type Props = {
  */
 export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false }: Props) {
   const source = useStorySource(story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image);
+  const [frame, setFrame] = useState({ width: 0, height: 0 });
   if (story.kind === 'video' || story.kind === 'boomerang') {
     return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} source={source} />;
   }
@@ -38,8 +39,8 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   }
 
   return (
-    <View style={styles.fill}>
-      {source ? <Image source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source} style={[styles.fill, story.photoScale ? { transform: [{ scale: story.photoScale }] } : null]} resizeMode="cover" /> : null}
+    <View style={styles.fill} onLayout={(event) => setFrame({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
+      {source ? <Image source={typeof source === 'string' || typeof source === 'number' ? toImageSource(source) : source} style={[styles.fill, { transform: [{ translateX: (story.photoX ?? 0) * frame.width }, { translateY: (story.photoY ?? 0) * frame.height }, { scale: story.photoScale ?? 1 }] }]} resizeMode="cover" /> : null}
     </View>
   );
 }

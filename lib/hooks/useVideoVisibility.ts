@@ -6,7 +6,7 @@ import { useFeedVideoStore } from '@/store/feedVideoStore';
 /**
  * Tells the feed which post is on screen, so only that post plays its video.
  *
- * A post counts as visible when at least half of it shows for 300ms. The id
+ * A post counts as visible when at least half of it shows for 100ms. The id
  * goes into `feedVideoStore.currentPlayingId`, which every video card reads.
  *
  * The id is cleared when the screen loses focus, so leaving Home (another tab,
@@ -19,26 +19,30 @@ export function useVideoVisibility() {
   const setPlaying = useFeedVideoStore((state) => state.setPlaying);
   const isFocused = useIsFocused();
   const lastVisible = useRef<string | null>(null);
+  const focused = useRef(isFocused);
+  focused.current = isFocused;
+  const appActive = useRef(AppState.currentState == null || AppState.currentState === 'active');
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
       const first = viewableItems.length > 0 ? viewableItems[0].item?.id : null;
       const next = typeof first === 'string' ? first : null;
       lastVisible.current = next;
-      setVisibleId(next);
-      setPlaying(next);
+      const playing = focused.current && appActive.current ? next : null;
+      setVisibleId(playing);
+      setPlaying(playing);
     }
   ).current;
 
   // Viewability: half the card, for long enough that a fast flick plays nothing.
   const viewabilityConfig = useRef({
     itemVisiblePercentThreshold: 50,
-    minimumViewTime: 300,
+    minimumViewTime: 100,
   }).current;
 
   // The screen is no longer on top: nothing on it may keep playing.
   useEffect(() => {
-    if (isFocused) {
+    if (isFocused && appActive.current) {
       if (lastVisible.current) {
         setVisibleId(lastVisible.current);
         setPlaying(lastVisible.current);
@@ -51,10 +55,10 @@ export function useVideoVisibility() {
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') {
-        setVisibleId(null);
-        setPlaying(null);
-      }
+      appActive.current = state === 'active';
+      const next = appActive.current && focused.current ? lastVisible.current : null;
+      setVisibleId(next);
+      setPlaying(next);
     });
     return () => subscription.remove();
   }, [setPlaying]);

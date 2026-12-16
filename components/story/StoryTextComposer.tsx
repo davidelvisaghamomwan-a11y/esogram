@@ -12,9 +12,8 @@ export type TextDraft = Pick<StoryTextLayer, 'text' | 'color' | 'font' | 'size' 
 
 const COLORS = ['#FFFFFF', '#000000', '#FF3040', '#FFD166', '#5BC0EB', '#9B5DE5', '#1DB954', '#FF8C42'];
 const FONTS: { id: StoryTextLayer['font']; label: string }[] = [
-  { id: 'system', label: 'Classic' }, { id: 'pen', label: 'Pen' }, { id: 'serif', label: 'Serif' },
-  { id: 'mono', label: 'Mono' }, { id: 'italic', label: 'Italic' },
-  { id: 'strong', label: 'Bold' }, { id: 'light', label: 'Light' },
+  { id: 'system', label: 'Classic' }, { id: 'modern', label: 'Modern' }, { id: 'neon', label: 'Neon' },
+  { id: 'mono', label: 'Typewriter' }, { id: 'strong', label: 'Strong' }, { id: 'dm-sans', label: 'DM Sans' },
 ];
 
 export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, showLocation, visibleHeight }: {
@@ -104,6 +103,7 @@ export function StoryTextComposer({ draft, onChange, onDone, onCancel, onTag, sh
           accessibilityRole="radio" accessibilityState={{ checked: draft.font === font.id }} aria-checked={draft.font === font.id}
           accessibilityLabel={`${font.label} font`} style={[styles.fontButton, draft.font === font.id && styles.fontSelected]}>
           <Text style={[storyTextStyle({ ...draft, font: font.id, color: draft.font === font.id ? STORY.background : STORY.text, size: 21, background: false }), styles.sample]}>Aa</Text>
+          <Text style={[styles.fontLabel, draft.font === font.id && { color: STORY.background }]}>{font.label}</Text>
         </Pressable>)}
       </ScrollView>
       <View style={styles.tags}>
@@ -138,7 +138,8 @@ const styles = StyleSheet.create({
   input: { width: '100%', minHeight: 48 },
   fontStrip: { flexGrow: 0, maxHeight: 60 },
   fontItems: { gap: 8, paddingHorizontal: 12, alignItems: 'center' },
-  fontButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: STORY.scrim },
+  fontButton: { minWidth: 70, minHeight: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: STORY.scrim, paddingHorizontal: 6 },
+  fontLabel: { color: STORY.text, fontSize: 9 },
   fontSelected: { backgroundColor: STORY.text },
   sample: { textAlign: 'center' },
   tags: { flexDirection: 'row', backgroundColor: STORY.scrim },

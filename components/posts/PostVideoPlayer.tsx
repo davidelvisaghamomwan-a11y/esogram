@@ -21,7 +21,7 @@ import { router } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -42,10 +42,12 @@ import { toImageSource, type MediaSource, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
+import { canReuseFeedVideoCache, feedVideoSource } from '@/lib/media/feedPlayback';
+import { API_BASE_URL } from '@/lib/config';
+import { getCachedVideoUri } from '@/lib/videoCache';
 import {
   formatVideoTime,
   needsWatchMore,
-  withQuality,
 } from '@/lib/mockFeedVideo';
 
 type Labels = { play: string; pause: string; mute: string; unmute: string };
@@ -87,7 +89,18 @@ export function PostVideoPlayer({
   const toggleMute = useFeedVideoStore((state) => state.toggleMute);
   const setMuted = useFeedVideoStore((state) => state.setMuted);
 
-  const player = useVideoPlayer(source, (instance) => {
+  // Pick the saved quality before the first request. Reuse an existing Reel
+  // cache entry without waiting for it before starting a network stream.
+  const networkSource = useMemo(() => feedVideoSource(source, dataSaver), [source, dataSaver]);
+  const networkUri = typeof networkSource === 'string' ? networkSource :
+    typeof networkSource === 'object' && networkSource ? networkSource.uri : undefined;
+  const cacheable = canReuseFeedVideoCache(networkSource, dataSaver, API_BASE_URL);
+  const [cacheHit, setCacheHit] = useState<{ url: string; local: string } | null>(null);
+  const rejectedCache = useRef<string | null>(null);
+  const localUri = cacheable && cacheHit && cacheHit.url === networkUri ? cacheHit.local : null;
+  const playbackSource = localUri ? { uri: localUri } : networkSource;
+
+  const player = useVideoPlayer(playbackSource, (instance) => {
     instance.loop = true;
     instance.muted = true;
     instance.timeUpdateEventInterval = 0.25;
@@ -118,8 +131,12 @@ export function PostVideoPlayer({
   const feedback = useRef(new Animated.Value(0)).current;
   const fade = useRef(new Animated.Value(0)).current;
 
-  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
-  const { status } = useEvent(player, 'statusChange', { status: player.status });
+  // useEvent retains its last value when the source creates a new player.
+  // Read the current player so an old cache error cannot poison its fallback.
+  useEvent(player, 'playingChange', { isPlaying: player.playing });
+  useEvent(player, 'statusChange', { status: player.status });
+  const isPlaying = player.playing;
+  const status = player.status;
   const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
     status: audioPlayer.status,
   });
@@ -148,26 +165,27 @@ export function PostVideoPlayer({
     audioPlayer.muted = isMutedGlobal || !audio?.id || musicLevel <= 0;
   }, [audio?.id, audio?.musicVolume, audio?.videoVolume, audioPlayer, isMutedGlobal, player]);
 
-  // Data Saver asks the Worker for the 480p file, when the URL allows it.
+  // A disk hit can replace a stream that has not started, but never interrupt
+  // a video that is already playing. A failed or stale cache falls back below.
   useEffect(() => {
-    const uri = typeof source === 'string' ? source : (source as { uri?: string })?.uri;
-    if (!uri) return;
-    const headers =
-      typeof source === 'object' && source
-        ? (source as { headers?: Record<string, string> }).headers
-        : undefined;
-    const next = withQuality(uri, dataSaver);
-    if (next !== uri) {
+    if (Platform.OS === 'web' || !cacheable || !networkUri || localUri || rejectedCache.current === networkUri) return;
+    let alive = true;
+    void getCachedVideoUri(networkUri).then((local) => {
+      if (!alive || !local) return;
       try {
-        // Keep the Firebase bearer header when swapping to the data-saver URL.
-        player.replace({ uri: next, ...(headers ? { headers } : {}) });
+        if (player.playing || player.currentTime > 0.05) return;
+        setCacheHit({ url: networkUri, local });
       } catch {
-        // A source that cannot be replaced keeps the original file.
+        // The player was released during a route change.
       }
-    }
-    // Only the choice matters; re-running on every render would restart video.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataSaver]);
+    });
+    return () => { alive = false; };
+  }, [cacheable, localUri, networkUri, player]);
+
+  useEffect(() => {
+    setFailed(false);
+    fade.setValue(0);
+  }, [fade, player]);
 
   // The optional soundtrack (a licensed track) starts with the video.
   // No pause in cleanup: expo-video releases its player on unmount, and a call
@@ -244,8 +262,15 @@ export function PostVideoPlayer({
     if (status === 'readyToPlay') {
       Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }).start();
     }
-    if (status === 'error') setFailed(true);
-  }, [fade, status]);
+    if (status === 'error') {
+      if (localUri && networkUri) {
+        rejectedCache.current = networkUri;
+        setCacheHit(null);
+      } else {
+        setFailed(true);
+      }
+    }
+  }, [fade, localUri, networkUri, status]);
 
   useEffect(
     () => () => {
@@ -317,7 +342,7 @@ export function PostVideoPlayer({
   const retry = () => {
     setFailed(false);
     try {
-      player.replace(source);
+      player.replace(playbackSource);
       player.play();
     } catch {
       setFailed(true);

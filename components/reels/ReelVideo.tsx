@@ -56,12 +56,14 @@ export function ReelVideo({
   const [revealed, setRevealed] = useState(false);
   const allowed = !reel.sensitive || revealed;
   const playingActive = active && allowed;
-  // A video downloaded by the prefetch plays from disk on the first frame.
-  const [cachedUri, setCachedUri] = useState<string | null>(() =>
-    Platform.OS === 'web' || typeof reel.video !== 'string'
-      ? null
-      : getCachedVideoUriSync(reel.video)
-  );
+  // A cached file belongs to its original URL, even if this row is reused.
+  const [cachedVideo, setCachedVideo] = useState<{ url: string; local: string } | null>(() => {
+    if (Platform.OS === 'web' || typeof reel.video !== 'string') return null;
+    const local = getCachedVideoUriSync(reel.video);
+    return local ? { url: reel.video, local } : null;
+  });
+  const rejectedCache = useRef<string | null>(null);
+  const cachedUri = cachedVideo && cachedVideo.url === reel.video ? cachedVideo.local : null;
   const source = useMemo(() => {
     if (!allowed) return null;
     if (cachedUri) return { uri: cachedUri } as VideoSource;
@@ -87,18 +89,22 @@ export function ReelVideo({
   // finishes, switch to the local file as long as the network copy has not
   // started playing yet. That removes the wait for a reel opened from a grid.
   useEffect(() => {
-    if (cachedUri || Platform.OS === 'web' || typeof reel.video !== 'string') return;
+    if (!allowed || cachedUri || Platform.OS === 'web' || typeof reel.video !== 'string' || rejectedCache.current === reel.video) return;
     if (!/^https?:\/\//i.test(reel.video)) return;
     let alive = true;
     void getCachedVideoUri(reel.video).then((local) => {
       if (!alive || !local) return;
-      if (player.playing || player.currentTime > 0.05) return;
-      setCachedUri(local);
+      try {
+        if (player.playing || player.currentTime > 0.05) return;
+        setCachedVideo({ url: reel.video as string, local });
+      } catch {
+        // The player was released during a route change.
+      }
     });
     return () => {
       alive = false;
     };
-  }, [cachedUri, player, reel.video]);
+  }, [allowed, cachedUri, player, reel.video]);
 
   // Added music plays next to the video, with the mix saved from the editor.
   // Original-audio reels carry their sound in the video file itself.
@@ -112,8 +118,19 @@ export function ReelVideo({
   const lastTap = useRef(0);
   const pauseFade = useRef(new Animated.Value(0)).current;
 
-  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
-  const { status } = useEvent(player, 'statusChange', { status: player.status });
+  // useEvent retains its last value when the source creates a new player.
+  // Read the current player so an old cache error cannot poison its fallback.
+  useEvent(player, 'playingChange', { isPlaying: player.playing });
+  useEvent(player, 'statusChange', { status: player.status });
+  const isPlaying = player.playing;
+  const status = player.status;
+  // A file can be evicted or become unreadable after it was cached. Retry the
+  // remote source instead of trapping the viewer on the stale local file.
+  useEffect(() => {
+    if (status !== 'error' || !cachedUri || typeof reel.video !== 'string') return;
+    rejectedCache.current = reel.video;
+    setCachedVideo(null);
+  }, [cachedUri, reel.video, status]);
   const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
     status: audioPlayer.status,
   });

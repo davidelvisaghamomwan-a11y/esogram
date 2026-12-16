@@ -17,8 +17,9 @@ for (const method of ['GET', 'POST', 'DELETE']) {
 const db = new DatabaseSync(':memory:');
 for (const sql of api.SCHEMA) db.exec(sql);
 for (const statement of [
-  'ALTER TABLE users ADD COLUMN deactivated_at TEXT', 'ALTER TABLE users ADD COLUMN deletion_requested_at TEXT', 'ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN is_ai INTEGER DEFAULT 0', 'ALTER TABLE users ADD COLUMN deactivated_at TEXT', 'ALTER TABLE users ADD COLUMN deletion_requested_at TEXT', 'ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0',
   "ALTER TABLE posts ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE posts ADD COLUMN location_id TEXT', 'ALTER TABLE posts ADD COLUMN thumb_key TEXT', 'ALTER TABLE posts ADD COLUMN preview_key TEXT', 'ALTER TABLE posts ADD COLUMN original_key TEXT',
+  "ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'", 'ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN mime_type TEXT', 'ALTER TABLE posts ADD COLUMN original_bytes INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_bytes INTEGER',
   'ALTER TABLE posts ADD COLUMN original_width INTEGER', 'ALTER TABLE posts ADD COLUMN original_height INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_width INTEGER',
   'ALTER TABLE posts ADD COLUMN optimized_height INTEGER', 'ALTER TABLE posts ADD COLUMN duration_ms INTEGER', 'ALTER TABLE posts ADD COLUMN frame_rate REAL',
@@ -27,7 +28,8 @@ for (const statement of [
   "ALTER TABLE stories ADD COLUMN media_type TEXT DEFAULT 'IMAGE'", 'ALTER TABLE stories ADD COLUMN poster_key TEXT', 'ALTER TABLE stories ADD COLUMN duration INTEGER', 'ALTER TABLE stories ADD COLUMN filter_id TEXT',
   'ALTER TABLE stories ADD COLUMN filter_intensity REAL', 'ALTER TABLE stories ADD COLUMN music_track_id TEXT', 'ALTER TABLE stories ADD COLUMN music_start_at REAL', 'ALTER TABLE stories ADD COLUMN music_title TEXT', 'ALTER TABLE stories ADD COLUMN music_artist TEXT', 'ALTER TABLE stories ADD COLUMN music_cover_url TEXT',
   'ALTER TABLE stories ADD COLUMN background_color TEXT', "ALTER TABLE stories ADD COLUMN audience TEXT DEFAULT 'EVERYONE'", 'ALTER TABLE stories ADD COLUMN stickers TEXT', 'ALTER TABLE stories ADD COLUMN text_layers TEXT', 'ALTER TABLE stories ADD COLUMN drawings TEXT', 'ALTER TABLE stories ADD COLUMN link_url TEXT', 'ALTER TABLE stories ADD COLUMN caption TEXT',
-  "ALTER TABLE stories ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE stories ADD COLUMN save_to_archive INTEGER DEFAULT 1', 'ALTER TABLE stories ADD COLUMN photo_scale REAL', 'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER DEFAULT 0', 'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
+  "ALTER TABLE stories ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE stories ADD COLUMN save_to_archive INTEGER DEFAULT 1', 'ALTER TABLE stories ADD COLUMN photo_scale REAL', 'ALTER TABLE stories ADD COLUMN photo_x REAL', 'ALTER TABLE stories ADD COLUMN photo_y REAL', 'ALTER TABLE stories ADD COLUMN is_highlighted INTEGER DEFAULT 0', 'ALTER TABLE stories ADD COLUMN highlight_id TEXT',
+  'ALTER TABLE stories ADD COLUMN video_volume REAL DEFAULT 1', 'ALTER TABLE stories ADD COLUMN music_volume REAL DEFAULT 1',
 ]) db.exec(statement);
 db.exec(`
   INSERT INTO users (id,username,created_at) VALUES ('owner','poster','2026-01-01'), ('target','target','2026-01-01'), ('other','other','2026-01-01');

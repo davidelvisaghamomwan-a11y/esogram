@@ -2,8 +2,7 @@
  * Story drafts — /story/drafts (esogram://story/drafts).
  *
  * Saving from the editor writes to `useStoryStore.drafts`. A row reopens the
- * editor with its media and duration; the overlays are not stored in the draft,
- * so the row says how many there were.
+ * editor with its media, duration and saved overlays.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -57,9 +56,9 @@ export default function StoryDraftsScreen() {
             style={styles.card}
             onPress={() => {
               const query = [
-                `uri=${encodeURIComponent(item.uri)}`,
                 `kind=${item.kind}`,
                 `duration=${item.durationMs}`,
+                `draftId=${encodeURIComponent(item.id)}`,
                 item.photoScale ? `photoScale=${item.photoScale}` : '',
                 item.caption ? `caption=${encodeURIComponent(item.caption)}` : '',
               ]

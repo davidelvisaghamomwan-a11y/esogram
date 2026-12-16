@@ -40,6 +40,7 @@ import {
   fetchStoryFeed,
   likeStoryRemote,
   isStoryPrivacyEnforced,
+  isStoryPositionSupported,
   markStorySeen,
   replyToStory,
   slideEmoji,
@@ -78,6 +79,8 @@ export type NewStoryInput = {
   stickers?: StorySticker[];
   highlightId?: string;
   photoScale?: number;
+  photoX?: number;
+  photoY?: number;
   texts?: StoryTextLayer[];
   drawings?: StoryDrawing[];
   filter?: string;
@@ -140,7 +143,7 @@ export type StoryState = {
   answerQuestion: (storyId: string, stickerId: string, text: string) => void;
   setSlider: (storyId: string, stickerId: string, value: number) => void;
   setReminder: (storyId: string) => void;
-  addDraft: (draft: Omit<StoryDraft, 'id' | 'createdAt'>) => void;
+  addDraft: (draft: Omit<StoryDraft, 'id' | 'createdAt'>) => Promise<void>;
   removeDraft: (id: string) => void;
   updateSettings: (patch: Partial<StorySettings>) => void;
   receiveStory: (story: Story) => void;
@@ -201,6 +204,8 @@ export function storyFromRow(row: StoryFeedRow): Story {
     filter: row.filter_id ?? undefined,
     filterIntensity: row.filter_intensity,
     photoScale: row.photo_scale ?? undefined,
+    photoX: row.photo_x ?? undefined,
+    photoY: row.photo_y ?? undefined,
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
     drawings: Array.isArray(row.drawings) ? (row.drawings as StoryDrawing[]) : undefined,
     music: music?.trackId
@@ -369,6 +374,8 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     filter_id: story.filter ?? null,
     filter_intensity: story.filterIntensity ?? 1,
     photo_scale: story.photoScale,
+    photo_x: story.photoX,
+    photo_y: story.photoY,
     background_color: story.background ?? '#000000',
     audience: storyAudience(story.audience),
     // A close story carries the handles; the Worker maps them to account ids.
@@ -407,7 +414,9 @@ function collectArchived(stories: Record<string, Story[]>): Story[] {
     .filter((story) => story.archived);
 }
 
-function persist(state: StoryState) {
+let persistenceTail: Promise<void> = Promise.resolve();
+
+function persistSnapshot(state: StoryState): Promise<void> {
   const data: Persisted = {
     seen: state.seen,
     liked: state.liked,
@@ -424,7 +433,14 @@ function persist(state: StoryState) {
     deletedIds: state.deletedIds,
     serverSynced: state.serverSynced,
   };
-  AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(data)).catch(() => {});
+  const snapshot = JSON.stringify(data);
+  const write = persistenceTail.then(() => AsyncStorage.setItem(STORAGE_KEY, snapshot));
+  persistenceTail = write.catch(() => {});
+  return write;
+}
+
+function persist(state: StoryState) {
+  void persistSnapshot(state).catch(() => {});
 }
 
 /** Replaces the `answered` count on a poll option for the local view. */
@@ -582,6 +598,8 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       archived: get().settings.saveToArchive ? true : undefined,
       texts: input.texts,
       photoScale: input.photoScale,
+      photoX: input.photoX,
+      photoY: input.photoY,
       drawings: input.drawings,
       filter: input.filter,
       filterIntensity: input.filterIntensity,
@@ -592,6 +610,9 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     };
     if (isApiConfigured && !(await isStoryPrivacyEnforced())) {
       return { status: 'failed', message: 'Story privacy is not available on the server yet. Try again later.' };
+    }
+    if (isApiConfigured && (story.photoX || story.photoY) && !(await isStoryPositionSupported())) {
+      return { status: 'failed', message: 'Moving photos is not available on the server yet. Try again after updating.' };
     }
     let created: Awaited<ReturnType<typeof publishStory>> = null;
     try { created = isApiConfigured ? await publishStory(story) : null; }
@@ -767,14 +788,20 @@ export const useStoryStore = create<StoryState>((set, get) => ({
     persist(get());
   },
 
-  addDraft: (draft) => {
+  addDraft: async (draft) => {
     const row: StoryDraft = {
       ...draft,
-      id: `draft-${Date.now()}`,
+      id: `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       createdAt: new Date().toISOString(),
     };
     set((state) => ({ drafts: [row, ...state.drafts] }));
-    persist(get());
+    try {
+      await persistSnapshot(get());
+    } catch (error) {
+      set((state) => ({ drafts: state.drafts.filter((item) => item.id !== row.id) }));
+      persist(get());
+      throw error;
+    }
   },
 
   removeDraft: (id) => {

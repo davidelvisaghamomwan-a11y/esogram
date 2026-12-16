@@ -351,6 +351,8 @@ async function ensureSchema(env) {
     'ALTER TABLE stories ADD COLUMN filter_id TEXT',
     'ALTER TABLE stories ADD COLUMN filter_intensity REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN photo_scale REAL',
+    'ALTER TABLE stories ADD COLUMN photo_x REAL',
+    'ALTER TABLE stories ADD COLUMN photo_y REAL',
     'ALTER TABLE stories ADD COLUMN video_volume REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN music_volume REAL NOT NULL DEFAULT 1',
     'ALTER TABLE stories ADD COLUMN music_track_id TEXT',
@@ -3260,6 +3262,8 @@ function mapStoryRow(request, row, viewerId, extras = {}) {
     filter_id: row.filter_id ?? null,
     filter_intensity: Number(row.filter_intensity ?? 1),
     photo_scale: row.photo_scale ?? null,
+    photo_x: row.photo_x ?? null,
+    photo_y: row.photo_y ?? null,
     video_volume: Number(row.video_volume ?? 1),
     music_volume: Number(row.music_volume ?? 1),
     music: row.music_track_id
@@ -3430,8 +3434,8 @@ async function reshareStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,shared_story_id,allow_reshare,photo_x,photo_y)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,'EVERYONE',original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',0,original.photo_scale,original.id,0,original.photo_x ?? null,original.photo_y ?? null);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3463,8 +3467,8 @@ async function reshareArchivedStory(request, env, params) {
   try {
     const mediaKey = await copy(original.media_key);
     const posterKey = await copy(original.poster_key);
-    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0);
+    await run(env, `INSERT INTO stories (id,user_id,media_key,media_type,poster_key,duration,filter_id,filter_intensity,music_track_id,music_start_at,music_title,music_artist,music_cover_url,background_color,audience,stickers,text_layers,drawings,link_url,caption,created_at,expires_at,moderation_status,save_to_archive,photo_scale,allow_reshare,photo_x,photo_y)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id,user.id,mediaKey,original.media_type,posterKey || null,original.duration,original.filter_id,original.filter_intensity,original.music_track_id,original.music_start_at,original.music_title,original.music_artist,original.music_cover_url,original.background_color,original.audience,original.stickers,original.text_layers,original.drawings,original.link_url,original.caption,createdAt,new Date(Date.now()+86_400_000).toISOString(),'approved',original.save_to_archive,original.photo_scale,0,original.photo_x ?? null,original.photo_y ?? null);
   } catch (error) {
     await Promise.all(copied.map((key) => env.FILES.delete(key).catch(() => {})));
     throw error;
@@ -3538,8 +3542,8 @@ async function createStory(request, env) {
     `INSERT INTO stories (id, user_id, media_key, media_type, poster_key, duration, filter_id, filter_intensity,
        music_track_id, music_start_at, music_title, music_artist, music_cover_url, background_color, audience,
        stickers, text_layers, drawings, link_url, caption, created_at, expires_at, moderation_status, save_to_archive, photo_scale, allow_reshare,
-       video_volume, music_volume)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       video_volume, music_volume, photo_x, photo_y)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -3569,7 +3573,9 @@ async function createStory(request, env) {
       ? Math.max(0.5, Math.min(4, body.photo_scale)) : null,
     sharingAllowed ? 1 : 0,
     level(body.video_volume ?? body.videoVolume),
-    level(body.music_volume ?? body.musicVolume)
+    level(body.music_volume ?? body.musicVolume),
+    mediaType === 'IMAGE' && Number.isFinite(body.photo_x) ? Math.max(-1, Math.min(1, body.photo_x)) : null,
+    mediaType === 'IMAGE' && Number.isFinite(body.photo_y) ? Math.max(-1, Math.min(1, body.photo_y)) : null
   );
   const statements = [insert];
   for (const target of mentions) {
@@ -4104,6 +4110,13 @@ async function ensureThreadMember(env, threadId, userId) {
   if (!member) throw new HttpError(403, 'not_a_member', 'You are not in this thread');
 }
 
+async function ensureThreadUnblocked(env, threadId, userId) {
+  const blocked = await one(env, `SELECT 1 AS hit FROM thread_members peer JOIN user_blocks b
+    ON ((b.blocker_id=peer.user_id AND b.blocked_id=?) OR (b.blocked_id=peer.user_id AND b.blocker_id=?))
+    WHERE peer.thread_id=? AND peer.user_id!=? LIMIT 1`, userId, userId, threadId, userId);
+  if (blocked) throw new HttpError(403, 'message_unavailable', 'This conversation is unavailable');
+}
+
 async function threadMessages(request, env, params) {
   const user = await requireUser(request, env);
   await ensureThreadMember(env, params.id, user.id);
@@ -4161,6 +4174,7 @@ async function markThreadRead(request, env, params) {
 async function sendMessage(request, env, params) {
   const user = await requireUser(request, env);
   await ensureThreadMember(env, params.id, user.id);
+  await ensureThreadUnblocked(env, params.id, user.id);
   const body = await request.json().catch(() => ({}));
   const text = String(body.body ?? '').trim();
   const mediaKey = String(body.media_key ?? body.mediaKey ?? '').trim();
@@ -4195,11 +4209,17 @@ async function sendMessage(request, env, params) {
     });
   }
   const createdAt = now();
-  await run(
+  const inserted = await run(
     env,
-    'INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms) VALUES (?,?,?,?,?,?,?,?)',
-    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt, kind, duration
+    `INSERT INTO messages (id, thread_id, sender_id, body, media_key, created_at, kind, duration_ms)
+     SELECT ?,?,?,?,?,?,?,? WHERE NOT EXISTS (
+       SELECT 1 FROM thread_members peer JOIN user_blocks b
+       ON ((b.blocker_id=peer.user_id AND b.blocked_id=?) OR (b.blocked_id=peer.user_id AND b.blocker_id=?))
+       WHERE peer.thread_id=? AND peer.user_id!=?)`,
+    id, params.id, user.id, text.slice(0, 4000) || null, mediaKey || null, createdAt, kind, duration,
+    user.id, user.id, params.id, user.id
   );
+  if (!inserted.meta?.changes) throw new HttpError(403, 'message_unavailable', 'This conversation is unavailable');
   const recipient = await one(
     env,
     'SELECT user_id FROM thread_members WHERE thread_id = ? AND user_id != ? LIMIT 1',
@@ -4235,6 +4255,8 @@ async function createThread(request, env) {
   if (!peerId || peerId === user.id) throw new HttpError(400, 'invalid_peer', 'Pick someone else');
   const peer = await one(env, 'SELECT id FROM users WHERE id = ?', peerId);
   if (!peer) throw new HttpError(404, 'not_found', 'No such user');
+  const blocked = await one(env, 'SELECT 1 AS hit FROM user_blocks WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?)', user.id, peerId, peerId, user.id);
+  if (blocked) throw new HttpError(403, 'message_unavailable', 'This conversation is unavailable');
   const existing = await one(
     env,
     `SELECT t.id FROM threads t
@@ -10725,7 +10747,14 @@ const ROUTES = [
   ['GET', /^\/api\/explore$/, explore],
   ['GET', /^\/api\/search$/, search],
   ['GET', /^\/api\/search\/suggestions$/, suggestions],
-  ['GET', /^\/api\/stories\/privacy-capabilities$/, () => json({ visibility_enforced: true })],
+  ['GET', /^\/api\/stories\/privacy-capabilities$/, async (_request, env) => {
+    let photoPosition = false;
+    try {
+      await one(env, 'SELECT photo_x, photo_y FROM stories LIMIT 1');
+      photoPosition = true;
+    } catch { /* Older databases cannot preserve photo positioning. */ }
+    return json({ visibility_enforced: true, photo_position: photoPosition });
+  }],
   ['GET', /^\/api\/stories\/mention-eligibility\/(?<username>[^/]+)$/, checkStoryMention],
   ['GET', /^\/api\/stories\/id\/(?<id>[^/]+)$/, storyById],
   ['POST', /^\/api\/stories\/(?<id>[^/]+)\/reshare$/, reshareStory],
@@ -10772,6 +10801,7 @@ const ROUTES = [
   ['DELETE', /^\/api\/notifications\/(?<id>[^/]+)$/, deleteNotification],
   ['GET', /^\/api\/threads$/, listThreads],
   ['POST', /^\/api\/threads$/, createThread],
+  ['GET', /^\/api\/threads\/privacy-capabilities$/, () => json({ photo_blocks_enforced: true })],
   ['GET', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, threadMessages],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/read$/, markThreadRead],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/messages$/, sendMessage],

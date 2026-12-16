@@ -2,8 +2,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const ts = require('typescript');
 const { createStore } = require('zustand/vanilla');
-const storage = { getItem: async () => null, setItem: async () => {} };
+let storageFails = false;
+let lastStored;
+const storage = { getItem: async () => null, setItem: async (_key, value) => { if (storageFails) throw Error('storage full'); lastStored = JSON.parse(value); } };
 let privacy = true;
+let positionSupported = true;
 let uploadFails = false;
 let created = { id: 'server-story' };
 let deleteSucceeds = false;
@@ -15,6 +18,7 @@ const uploads = [];
 const calls = [];
 const mockApi = {
   isStoryPrivacyEnforced: async () => privacy,
+  isStoryPositionSupported: async () => positionSupported,
   createStory: async (body) => { calls.push(['create', body]); return created; },
   deleteStoryRemote: async (id) => { calls.push(['delete', id]); return deleteResponse ?? deleteSucceeds; },
   markStorySeen: async (id) => { calls.push(['seen', id]); return true; },
@@ -101,5 +105,17 @@ new Function('require', 'module', 'exports', js)((id) => {
   assert.equal(store.getState().storyById(result.id), null);
   await store.getState().syncFromServer();
   assert.equal(store.getState().storyById('server-story'), null, 'a stale refresh cannot reinsert a deleted story');
+  positionSupported = false;
+  const uploadsBeforePositionCheck = uploads.length;
+  assert.equal((await store.getState().addStory({ kind: 'photo', image: 'file:///one.jpg', photoX: 0.2 })).status, 'failed');
+  assert.equal(uploads.length, uploadsBeforePositionCheck, 'unsupported framing must not upload or publish');
+  const draft = { uri: 'file:///draft.jpg', kind: 'photo', durationMs: 5000, itemCount: 1, texts: [{ id: 'a', text: 'Hello' }], photoX: 0.2 };
+  await store.getState().addDraft(draft);
+  assert.deepEqual(lastStored.drafts[0].texts, draft.texts);
+  assert.equal(lastStored.drafts[0].photoX, 0.2);
+  storageFails = true;
+  await assert.rejects(() => store.getState().addDraft({ ...draft, uri: 'file:///failed.jpg' }));
+  assert.equal(store.getState().drafts.some((item) => item.uri === 'file:///failed.jpg'), false);
+  storageFails = false;
   console.log('Story publication checks passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

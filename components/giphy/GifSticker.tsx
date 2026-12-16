@@ -35,6 +35,9 @@ type Props = {
   onSelect?: () => void;
   onChange: (next: GifStickerTransform) => void;
   onRemove?: () => void;
+  onDragStart?: () => void;
+  onDragEnd?: (x: number, y: number) => void;
+  onDragCancel?: () => void;
 };
 
 function clamp(value: number, min: number, max: number) {
@@ -57,6 +60,9 @@ export function GifSticker({
   onSelect,
   onChange,
   onRemove,
+  onDragStart,
+  onDragEnd,
+  onDragCancel,
 }: Props) {
   const [position, setPosition] = useState({ x, y });
   const [size, setSize] = useState(scale);
@@ -64,6 +70,10 @@ export function GifSticker({
   const origin = useRef({ x, y });
   const base = useRef({ scale, rotation });
   const pinch = useRef<{ distance: number; angle: number } | null>(null);
+  const dragged = useRef(false);
+  const wasPinching = useRef(false);
+  const dragCallbacks = useRef({ onDragStart, onDragEnd, onDragCancel });
+  dragCallbacks.current = { onDragStart, onDragEnd, onDragCancel };
   const latest = useRef<GifStickerTransform>({ x, y, scale, rotation });
 
   useEffect(() => {
@@ -84,11 +94,16 @@ export function GifSticker({
           origin.current = { x: latest.current.x, y: latest.current.y };
           base.current = { scale: latest.current.scale, rotation: latest.current.rotation };
           pinch.current = null;
+          dragged.current = false;
+          wasPinching.current = false;
           onSelect?.();
         },
         onPanResponderMove: (event, gesture) => {
           const touches = event.nativeEvent.touches;
           if (touches.length >= 2) {
+            if (dragged.current) dragCallbacks.current.onDragCancel?.();
+            dragged.current = false;
+            wasPinching.current = true;
             const [a, b] = touches;
             const distance = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
             const twist = angleOf(a, b);
@@ -101,12 +116,20 @@ export function GifSticker({
             const nextRotation = base.current.rotation + (twist - pinch.current.angle);
             setSize(nextScale);
             setAngle(nextRotation);
+            latest.current = { ...latest.current, scale: nextScale, rotation: nextRotation };
             return;
           }
-          setPosition({
+          if (wasPinching.current) return;
+          if (!dragged.current && Math.abs(gesture.dx) + Math.abs(gesture.dy) > 3) {
+            dragged.current = true;
+            dragCallbacks.current.onDragStart?.();
+          }
+          const next = {
             x: clamp(origin.current.x + gesture.dx / width, 0.03, 0.97),
             y: clamp(origin.current.y + gesture.dy / height, 0.03, 0.97),
-          });
+          };
+          latest.current = { ...latest.current, ...next };
+          setPosition(next);
         },
         onPanResponderRelease: () => {
           pinch.current = null;
@@ -116,9 +139,11 @@ export function GifSticker({
             scale: latest.current.scale,
             rotation: latest.current.rotation,
           });
+          if (dragged.current) dragCallbacks.current.onDragEnd?.(latest.current.x, latest.current.y);
         },
         onPanResponderTerminate: () => {
           pinch.current = null;
+          if (dragged.current) dragCallbacks.current.onDragCancel?.();
         },
       }),
     [height, onSelect, width]
