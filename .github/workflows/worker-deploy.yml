@@ -17,6 +17,8 @@ on:
       - 'public/**'
       - 'screens/**'
       - 'scripts/android/**'
+      - 'scripts/check-domain-deployment.mjs'
+      - 'scripts/check-domain-deployment.test.mjs'
       - 'src/**'
       - 'store/**'
       - 'utils/**'
@@ -70,6 +72,8 @@ jobs:
           cache: npm
       - name: Install app dependencies
         run: npm ci
+      - name: Test domain deployment verification
+        run: node --test scripts/check-domain-deployment.test.mjs
       - name: Build website
         run: npx expo export --platform web --output-dir dist --max-workers 2
       - name: Verify deployment credentials
@@ -107,22 +111,10 @@ jobs:
           // Both public hosts must serve the website and the release association
           // while continuing to route API traffic to this Worker.
           const { readFileSync } = await import('node:fs');
+          const { verifyDomainDeployment } = await import('./scripts/check-domain-deployment.mjs');
           const expectedLinks = JSON.parse(readFileSync('public/.well-known/assetlinks.json', 'utf8'));
           for (const host of ['https://esogram.com', 'https://www.esogram.com']) {
-            const [page, association, domainHealth] = await Promise.all([
-              fetch(host + '/'),
-              fetch(host + '/.well-known/assetlinks.json'),
-              fetch(host + '/api/health'),
-            ]);
-            if (!page.ok || !(page.headers.get('content-type') || '').includes('text/html')) {
-              throw new Error(`${host} did not serve the website (${page.status})`);
-            }
-            if (!association.ok || JSON.stringify(await association.json()) !== JSON.stringify(expectedLinks)) {
-              throw new Error(`${host} did not serve the expected Android App Links association`);
-            }
-            if (!domainHealth.ok || (await domainHealth.json()).service !== 'esogram-api') {
-              throw new Error(`${host} did not reach the Esogram API`);
-            }
+            await verifyDomainDeployment(host, expectedLinks);
           }
 
           // Recovery routes must exist but remain authenticated. This smoke
