@@ -10,8 +10,9 @@
  * The app creates a video player at startup, so the app closes right away.
  *
  * This applies the same two signature changes Expo made for Media3 1.9.0
- * (expo/expo PR #44823). It runs from npm postinstall, so npm ci applies it
- * on the build machine too. It is safe to run more than once.
+ * (expo/expo PR #44823). The module must also compile against 1.9.0;
+ * the app-level version resolution does not affect its compile classpath.
+ * It runs from npm postinstall and is safe to run more than once.
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,6 +36,12 @@ if (!existsSync(target)) {
   process.exit(0);
 }
 
+const gradleTarget = join('node_modules', 'expo-video', 'android', 'build.gradle');
+if (!existsSync(gradleTarget)) {
+  console.error(`[patch-expo-video-media3] ${gradleTarget} not found.`);
+  process.exit(1);
+}
+
 const before = readFileSync(target, 'utf8');
 let after = before;
 
@@ -52,15 +59,17 @@ if (after.includes(preloadOld)) {
   after = after.replace(preloadOld, preloadNew);
 }
 
-if (after === before) {
-  console.log('[patch-expo-video-media3] expo-video DefaultLoadControl already supports Media3 1.9.0.');
-  process.exit(0);
-}
-
-if (!after.includes(allocatorNew)) {
-  console.error('[patch-expo-video-media3] Could not find getAllocator in expo-video DefaultLoadControl.');
+// Verify every expected edit before writing either file. A future package
+// update must fail visibly instead of leaving an incomplete compatibility fix.
+const gradleBefore = readFileSync(gradleTarget, 'utf8');
+const versionOld = 'def androidxMedia3Version = "1.8.0"';
+const versionNew = 'def androidxMedia3Version = "1.9.0"';
+const gradleAfter = gradleBefore.replace(versionOld, versionNew);
+if (!after.includes(allocatorNew) || !after.includes(preloadNew) || !gradleAfter.includes(versionNew)) {
+  console.error('[patch-expo-video-media3] Expected Media3 methods or dependency version not found.');
   process.exit(1);
 }
 
-writeFileSync(target, after);
-console.log('[patch-expo-video-media3] Patched expo-video DefaultLoadControl for Media3 1.9.0.');
+if (after !== before) writeFileSync(target, after);
+if (gradleAfter !== gradleBefore) writeFileSync(gradleTarget, gradleAfter);
+console.log('[patch-expo-video-media3] expo-video source and dependency support Media3 1.9.0.');

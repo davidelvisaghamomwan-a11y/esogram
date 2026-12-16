@@ -67,7 +67,9 @@ jobs:
 
       - name: Verify expo-video Media3 1.9.0 patch
         run: |
+          node --test scripts/android/patch-expo-video-media3.test.mjs
           node scripts/android/patch-expo-video-media3.mjs
+          grep -q 'def androidxMedia3Version = "1.9.0"' node_modules/expo-video/android/build.gradle || { echo "::error::expo-video Media3 compile version is incorrect"; exit 1; }
           FILE=node_modules/expo-video/android/src/main/java/expo/modules/video/player/DefaultLoadControl.java
           grep -q "getAllocator(PlayerId playerId)" "$FILE" || { echo "::error::expo-video getAllocator patch is missing"; exit 1; }
           grep -q "PlayerId playerId, Timeline timeline" "$FILE" || { echo "::error::expo-video shouldContinuePreloading patch is missing"; exit 1; }
