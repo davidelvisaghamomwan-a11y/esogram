@@ -9,7 +9,7 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { AUDIO_TRACKS, TRENDING_TRACK_IDS } from '../data/audioTracks';
+import { getAudiusStreamUrl, getTrendingAudiusTracks } from '@/lib/audius';
 import {
   CAPTION_TRANSLATIONS,
   CAPTION_TRANSCRIPT,
@@ -727,14 +727,12 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
           return { ...clip, start: 0, end: Math.max(length, MIN_CLIP_SECONDS) };
         });
         const active = Math.min(current.currentClip, clips.length - 1);
-        const music = AUDIO_TRACKS.find((track) => TRENDING_TRACK_IDS.includes(track.id)) ?? AUDIO_TRACKS[0];
         set({
           clips,
           currentClip: active,
           trimStart: clips[active].start,
           trimEnd: clips[active].end,
           playhead: 0,
-          audio: music,
           filter: def.filter,
           filterIntensity: def.filterIntensity,
           effect: def.effect,
@@ -747,6 +745,24 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
           })),
           firstDraft: { status: 'ready', progress: 100 },
         });
+        // Add the first trending track from the global catalogue.
+        void getTrendingAudiusTracks('')
+          .then((tracks) => {
+            const first = tracks[0];
+            if (!first) return;
+            if (get().audio) return;
+            set({
+              audio: {
+                id: first.id,
+                title: first.name,
+                artist: first.artist,
+                duration: Math.max(1, Math.round(first.duration || 0)),
+                previewUrl: getAudiusStreamUrl(first.id),
+                artworkUrl: first.artworkUrl ?? null,
+              },
+            });
+          })
+          .catch(() => undefined);
         get().generateCaptions();
       }
     }, 250);

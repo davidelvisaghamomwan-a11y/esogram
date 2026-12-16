@@ -3,15 +3,17 @@
  *
  * Tabs: For You, Trending, Saved, Original Audio. Search opens /music/search;
  * a row opens /reels/audio/:audioId. Use sends the track to the reel camera.
+ * Tracks come from the global Audius catalogue through the Worker.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
 import { useMusicStore } from '@/store/musicStore';
+import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { AudioCard, AudioRow } from '@/components/music/AudioRow';
 import { go } from '@/utils/navigation';
 
@@ -23,10 +25,13 @@ export default function MusicScreen() {
   const { gutter, contentMax } = useLayout();
   const tracks = useMusicStore((state) => state.tracks);
   const savedIds = useMusicStore((state) => state.savedIds);
+  const status = useMusicStore((state) => state.status);
   const hydrate = useMusicStore((state) => state.hydrate);
   const toggleSave = useMusicStore((state) => state.toggleSave);
+  const previewTrack = useAudioPreviewStore((state) => state.track);
+  const previewWanted = useAudioPreviewStore((state) => state.wanted);
+  const playPreview = useAudioPreviewStore((state) => state.play);
   const [tab, setTab] = useState<Tab>('For You');
-  const [playing, setPlaying] = useState<string | null>(null);
 
   useEffect(() => {
     void hydrate();
@@ -38,6 +43,8 @@ export default function MusicScreen() {
       : tab === 'For You'
         ? tracks
         : tracks.filter((track) => (tab === 'Trending' ? track.mood === 'Trending' : track.mood === 'Original Audio'));
+
+  const loading = status === 'loading' && tracks.length === 0;
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -74,7 +81,7 @@ export default function MusicScreen() {
       </ScrollView>
 
       <ScrollView contentContainerStyle={{ paddingBottom: 40, width: contentMax, alignSelf: "center" }}>
-        {tab === 'For You' ? (
+        {tab === 'For You' && tracks.length > 0 ? (
           <>
             <Text style={[styles.section, type.bodyStrong, { color: theme.text }]}>Made for you</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: gutter }}>
@@ -85,27 +92,34 @@ export default function MusicScreen() {
           </>
         ) : null}
         <Text style={[styles.section, { color: theme.text }]}>{tab}</Text>
-        {list.length === 0 ? (
+        {loading ? (
+          <ActivityIndicator style={{ marginTop: 24 }} color={theme.textMuted} />
+        ) : list.length === 0 ? (
           <View style={styles.empty}>
             <Ionicons name="musical-notes-outline" size={40} color={theme.textMuted} />
             <Text style={[styles.emptyText, { color: theme.textMuted }]}>No audio here yet.</Text>
           </View>
         ) : (
-          list.map((track, index) => (
-            <AudioRow
-              key={track.id}
-              track={track}
-              index={index}
-              saved={savedIds.includes(track.id)}
-              playing={playing === track.id}
-              onPlay={() => {
-                setPlaying(playing === track.id ? null : track.id);
-                // A 15-second preview; the next tap stops it.
-                if (playing !== track.id) setTimeout(() => setPlaying((value) => (value === track.id ? null : value)), 15000);
-              }}
-              onSave={() => toggleSave(track.id)}
-            />
-          ))
+          list.map((track, index) => {
+            const playing = previewWanted && previewTrack?.id === track.id;
+            return (
+              <AudioRow
+                key={track.id}
+                track={track}
+                index={index}
+                saved={savedIds.includes(track.id)}
+                playing={playing}
+                onPlay={() => {
+                  if (playing) {
+                    useAudioPreviewStore.getState().toggle();
+                    return;
+                  }
+                  playPreview({ id: track.id, title: track.title, artist: track.artist, url: track.previewUrl });
+                }}
+                onSave={() => toggleSave(track.id)}
+              />
+            );
+          })
         )}
       </ScrollView>
     </SafeAreaView>

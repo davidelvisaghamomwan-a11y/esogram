@@ -1,32 +1,12 @@
 /**
- * Fixtures for the smaller systems: notes, music, effects, subscriptions,
+ * Fixtures for the smaller systems: notes, effects, subscriptions,
  * gifts and Meta accounts.
  *
  * These rows are demo data, not network responses. A real API call stays in the
  * matching store, and a missing Worker route falls back to this file.
+ * Music is not in this file: every music list reads the global catalogue in
+ * `lib/globalMusic.ts`.
  */
-export type AudioTrack = {
-  id: string;
-  title: string;
-  artist: string;
-  durationSec: number;
-  /** Username of the account that owns an original sound. */
-  creator: string;
-  uses: number;
-  mood: 'For You' | 'Trending' | 'Original Audio';
-  /** Demo 15-second streaming clip for a note preview. */
-  previewUrl: string;
-};
-
-export const MOCK_AUDIO: AudioTrack[] = [
-  { id: '789', title: 'Night Market', artist: 'Kaito', durationSec: 15, creator: 'kaito', uses: 12400, mood: 'Trending', previewUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3' },
-  { id: 'audio-slow-morning', title: 'Slow Morning', artist: 'Maya Okafor', durationSec: 15, creator: 'maya.films', uses: 8600, mood: 'For You', previewUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-2.mp3' },
-  { id: 'audio-coast-road', title: 'Coast Road', artist: 'The Wanders', durationSec: 15, creator: 'theo_wanders', uses: 22100, mood: 'Trending', previewUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-3.mp3' },
-  { id: 'audio-city-lights', title: 'City Lights', artist: 'Lagos Nights', durationSec: 15, creator: 'lagosnights', uses: 9400, mood: 'For You', previewUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-4.mp3' },
-  { id: 'audio-golden-hour', title: 'Golden Hour', artist: 'Juno Park', durationSec: 15, creator: 'juno', uses: 45200, mood: 'Trending', previewUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-5.mp3' },
-  { id: 'audio-original-alex', title: 'Original audio', artist: 'alex_travels', durationSec: 15, creator: 'alex_travels', uses: 318, mood: 'Original Audio', previewUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-6.mp3' },
-];
-
 export type Effect = {
   id: string;
   name: string;
@@ -132,6 +112,3 @@ export const META_ACCOUNTS: MetaAccount[] = [
   { provider: 'facebook', name: 'Facebook', handle: 'Alex Johnson', connected: false },
   { provider: 'threads', name: 'Threads', handle: 'alex_travels', connected: true },
 ];
-
-/** Trending search words on the music page. */
-export const MUSIC_TRENDING = ['Golden Hour', 'Night Market', 'Coast Road', 'original audio'];

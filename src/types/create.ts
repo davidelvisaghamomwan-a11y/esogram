@@ -105,6 +105,8 @@ export type AudioTrack = {
   /** Length in seconds. */
   duration: number;
   previewUrl: string;
+  /** Cover image from the global catalogue, when there is one. */
+  artworkUrl?: string | null;
 };
 
 export type CaptionStyle = 'Classic' | 'Bold' | 'Karaoke' | 'Typewriter';

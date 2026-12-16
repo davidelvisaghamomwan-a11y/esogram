@@ -31,7 +31,7 @@ import {
 } from '@/lib/exploreData';
 import type { MediaSource } from '@/lib/feed';
 import { matchRank } from '@/lib/mockSearch';
-import { MOCK_AUDIO } from '@/lib/mockAll';
+import { getTrackStreamUrl } from '@/lib/audioPlayback';
 import type { ProfileReel } from '@/lib/profileData';
 
 /* -------------------------------------------------------------------------- */
@@ -160,15 +160,6 @@ export const TAG_SEEDS: string[] = [
   'portrait',
 ];
 
-/** A stable number for a word, used where the backend would return a count. */
-function hash(text: string): number {
-  let value = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    value = (value * 31 + text.charCodeAt(index)) % 100_000;
-  }
-  return value;
-}
-
 export function tagPostsCount(tag: string, tiles: ExploreTile[]): number {
   return hashtagPostCount(tiles, normalise(tag));
 }
@@ -222,12 +213,9 @@ function audioCover(reels: ProfileReel[], audioId: string): string {
   return reel && typeof reel.image === 'string' ? reel.image : '';
 }
 
-/** The 15-second preview. A real track id wins; otherwise a stable mock. */
+/** The stream URL for a track id from the global music catalogue. */
 export function audioPreviewUrl(audioId: string): string {
-  const track =
-    MOCK_AUDIO.find((item) => item.id === audioId) ??
-    MOCK_AUDIO[hash(audioId) % Math.max(1, MOCK_AUDIO.length)];
-  return track?.previewUrl ?? '';
+  return getTrackStreamUrl({ id: audioId }) ?? '';
 }
 
 /* -------------------------------------------------------------------------- */

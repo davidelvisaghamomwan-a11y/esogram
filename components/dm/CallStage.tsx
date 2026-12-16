@@ -12,7 +12,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { AudioModule, setAudioModeAsync, useAudioPlayer } from 'expo-audio';
+import { AudioModule } from 'expo-audio';
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -35,7 +35,6 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MOCK_EFFECTS } from '@/lib/mockAll';
-import { CALL_RINGTONE_URL } from '@/lib/mockCalls';
 import { notifyOngoingCall } from '@/lib/calls/notifications';
 import { callDuration, type Call } from '@/lib/mockCalls';
 import { callSeconds, useCallStore } from '@/store/callStore';
@@ -96,7 +95,6 @@ export function CallStage({
   const vibrationOn = useCallStore((state) => state.settings.vibration);
 
   const [now, setNow] = useState(Date.now());
-  const ringPlayer = useAudioPlayer(CALL_RINGTONE_URL);
   const [micDenied, setMicDenied] = useState(false);
   const [startFailed, setStartFailed] = useState(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
@@ -157,22 +155,16 @@ export function CallStage({
     return () => clearInterval(timer);
   }, [call?.status]);
 
-  /* Outgoing ring: sound and vibration until the call is answered. */
+  /* Outgoing ring: vibration until the call is answered. */
   useEffect(() => {
     if (call?.status !== 'calling') {
-      ringPlayer.pause();
       Vibration.cancel();
       return;
     }
-    void setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-    ringPlayer.loop = true;
-    ringPlayer.play();
     if (vibrationOn && Platform.OS !== 'web') Vibration.vibrate([0, 600, 500, 600], true);
     return () => {
-      ringPlayer.pause();
       Vibration.cancel();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [call?.status, vibrationOn]);
 
   /* Backgrounding an active call leaves a notification that returns to it. */

@@ -2,14 +2,15 @@
  * Music library (Zustand + AsyncStorage).
  *
  * One list of tracks feeds /music, /music/search, /music/saved and the audio
- * page. A saved track is a bookmark; it does not affect the post's audio.
+ * page. Tracks come from the global Audius catalogue through the Worker; a
+ * saved track is a bookmark and does not affect the post's audio.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '@/lib/firebase';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
-import { MOCK_AUDIO, type AudioTrack } from '@/lib/mockAll';
+import { fetchGlobalTracks, type AudioTrack } from '@/lib/globalMusic';
 
 const storageKey = () => `esogram.music.v2:${auth?.currentUser?.uid ?? 'anonymous'}`;
 
@@ -17,9 +18,9 @@ type MusicState = {
   tracks: AudioTrack[];
   savedIds: string[];
   recentIds: string[];
-  status: 'idle' | 'ready';
+  status: 'idle' | 'loading' | 'ready';
   byId: (id: string) => AudioTrack | undefined;
-  search: (query: string) => AudioTrack[];
+  searchTracks: (query: string) => Promise<AudioTrack[]>;
   toggleSave: (id: string) => void;
   remember: (id: string) => void;
   hydrate: () => Promise<void>;
@@ -31,47 +32,62 @@ function persist(savedIds: string[], recentIds: string[]) {
   void saveSetting('musicLibrary', { savedIds, recentIds }).catch(() => {});
 }
 
+/** New rows first; a track that already exists keeps one copy. */
+function mergeTracks(existing: AudioTrack[], incoming: AudioTrack[]): AudioTrack[] {
+  const seen = new Set<string>();
+  const merged: AudioTrack[] = [];
+  for (const track of [...incoming, ...existing]) {
+    if (seen.has(track.id)) continue;
+    seen.add(track.id);
+    merged.push(track);
+  }
+  return merged;
+}
+
 export const useMusicStore = create<MusicState>((set, get) => ({
-  tracks: MOCK_AUDIO,
+  tracks: [],
   savedIds: [],
   recentIds: [],
   status: 'idle',
 
   hydrate: async () => {
-    if (get().status === 'ready') return;
+    if (get().status !== 'idle') return;
+    set({ status: 'loading' });
+    const trendingPromise = fetchGlobalTracks().catch(() => [] as AudioTrack[]);
     await auth?.authStateReady().catch(() => {});
     const uid = auth?.currentUser?.uid ?? null;
-    if (!uid) { set({ savedIds: [], recentIds: [], status: 'ready' }); return; }
-    let local: Partial<{ savedIds: string[]; recentIds: string[] }> = {};
-    try {
-      const raw = await AsyncStorage.getItem(storageKey());
-      if (raw) {
-        local = JSON.parse(raw) as Partial<{ savedIds: string[]; recentIds: string[] }>;
+    let savedIds: string[] = [];
+    let recentIds: string[] = [];
+    if (uid) {
+      let local: Partial<{ savedIds: string[]; recentIds: string[] }> = {};
+      try {
+        const raw = await AsyncStorage.getItem(storageKey());
+        if (raw) {
+          local = JSON.parse(raw) as Partial<{ savedIds: string[]; recentIds: string[] }>;
+        }
+      } catch {
+        // Empty library.
       }
-    } catch {
-      // Empty library.
+      const remote = await loadRemoteSettings();
+      if (auth?.currentUser?.uid !== uid) return;
+      const remoteLibrary = remote?.musicLibrary as { savedIds?: unknown; recentIds?: unknown } | undefined;
+      const hasRemote = Boolean(remoteLibrary && Array.isArray(remoteLibrary.savedIds) && Array.isArray(remoteLibrary.recentIds));
+      savedIds = hasRemote ? remoteLibrary!.savedIds as string[] : Array.isArray(local.savedIds) ? local.savedIds : [];
+      recentIds = hasRemote ? remoteLibrary!.recentIds as string[] : Array.isArray(local.recentIds) ? local.recentIds : [];
+      if (!hasRemote) void saveSetting('musicLibrary', { savedIds, recentIds }).catch(() => {});
     }
-    const remote = await loadRemoteSettings();
-    if (auth?.currentUser?.uid !== uid) return;
-    const remoteLibrary = remote?.musicLibrary as { savedIds?: unknown; recentIds?: unknown } | undefined;
-    const hasRemote = Boolean(remoteLibrary && Array.isArray(remoteLibrary.savedIds) && Array.isArray(remoteLibrary.recentIds));
-    const savedIds = hasRemote ? remoteLibrary!.savedIds as string[] : Array.isArray(local.savedIds) ? local.savedIds : [];
-    const recentIds = hasRemote ? remoteLibrary!.recentIds as string[] : Array.isArray(local.recentIds) ? local.recentIds : [];
-    set({ savedIds, recentIds, status: 'ready' });
-    if (!hasRemote) void saveSetting('musicLibrary', { savedIds, recentIds }).catch(() => {});
+    const tracks = mergeTracks(get().tracks, await trendingPromise);
+    set({ tracks, savedIds, recentIds, status: 'ready' });
   },
 
   byId: (id) => get().tracks.find((track) => track.id === id),
 
-  search: (query) => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return get().tracks;
-    return get().tracks.filter(
-      (track) =>
-        track.title.toLowerCase().includes(needle) ||
-        track.artist.toLowerCase().includes(needle) ||
-        track.creator.toLowerCase().includes(needle)
-    );
+  searchTracks: async (query) => {
+    const value = query.trim();
+    if (!value) return get().tracks;
+    const rows = await fetchGlobalTracks(value);
+    if (rows.length > 0) set({ tracks: mergeTracks(get().tracks, rows) });
+    return rows;
   },
 
   toggleSave: (id) => {
@@ -88,7 +104,6 @@ export const useMusicStore = create<MusicState>((set, get) => ({
     persist(get().savedIds, recentIds);
   },
 }));
-
 
 if (auth) {
   onAuthStateChanged(auth, (user) => {

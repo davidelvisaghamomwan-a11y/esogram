@@ -61,10 +61,6 @@ export const CALL_RINGTONES = [
   { id: 'soft', label: 'Soft bells' },
 ];
 
-/** A short public-domain demo loop; a real call uses the native ringtone. */
-export const CALL_RINGTONE_URL =
-  'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3';
-
 const avatar = (handle: string) =>
   `https://i.pravatar.cc/240?u=${encodeURIComponent(handle)}`;
 

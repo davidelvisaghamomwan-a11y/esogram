@@ -10,17 +10,12 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Image, Platform, Pressable, StyleSheet, Text, Vibration, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  CALL_RINGTONE_URL,
-  demoIncomingCall,
-  type Call,
-} from '@/lib/mockCalls';
+import { demoIncomingCall, type Call } from '@/lib/mockCalls';
 import { scheduleCallReminder } from '@/lib/calls/notifications';
 import { hasActiveCall, useCallStore } from '@/store/callStore';
 import { useProfileStore } from '@/store/profileStore';
@@ -49,7 +44,6 @@ export default function IncomingCallScreen() {
   const [snoozed, setSnoozed] = useState(false);
   const pulse = useRef(new Animated.Value(1)).current;
   const entrance = useRef(new Animated.Value(0)).current;
-  const player = useAudioPlayer(CALL_RINGTONE_URL);
   const handled = useRef(false);
 
   useEffect(() => {
@@ -68,9 +62,6 @@ export default function IncomingCallScreen() {
   }, [callId]);
 
   useEffect(() => {
-    void setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-    player.loop = true;
-    player.play();
     if (vibrationOn && Platform.OS !== 'web') {
       Vibration.vibrate([0, 800, 500, 800], true);
     }
@@ -89,7 +80,6 @@ export default function IncomingCallScreen() {
     }).start();
     return () => {
       loop.stop();
-      player.pause();
       Vibration.cancel();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,9 +87,8 @@ export default function IncomingCallScreen() {
 
   useEffect(() => {
     if (mode === 'ringing') return;
-    player.pause();
     Vibration.cancel();
-  }, [mode, player]);
+  }, [mode]);
 
   useEffect(() => {
     if (mode !== 'busy' && mode !== 'blocked') return;
@@ -111,7 +100,6 @@ export default function IncomingCallScreen() {
   }, [call.id, call.threadId, declineCall, mode, router]);
 
   const stopAndGo = (after: () => void) => {
-    player.pause();
     Vibration.cancel();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     after();
@@ -141,7 +129,6 @@ export default function IncomingCallScreen() {
     await scheduleCallReminder(call);
     snoozeIncoming(call);
     setSnoozed(true);
-    player.pause();
     Vibration.cancel();
     setTimeout(() => router.replace(`/direct/t/${call.threadId}` as never), 700);
   };

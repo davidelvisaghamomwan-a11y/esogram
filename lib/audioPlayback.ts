@@ -1,13 +1,10 @@
 /**
  * Shared helpers for playing a chosen soundtrack.
  *
- * Audius tracks stream through the Worker. Bundled sample rows (used when the
- * catalogue cannot be reached) carry their own preview URL instead. Both map to
- * one URL here, so every screen plays the same track.
+ * Every track streams from the global Audius catalogue through the Worker.
  */
 import { getAudiusStreamUrl } from './audius';
 import { isApiConfigured } from './config';
-import { MOCK_AUDIO } from './mockAll';
 
 export type PlayableTrack = {
   id?: string | null;
@@ -21,9 +18,6 @@ export function getTrackStreamUrl(track: PlayableTrack | string | null | undefin
   const previewUrl = typeof track === 'string' ? null : track.previewUrl;
   if (previewUrl) return previewUrl;
   if (!id) return null;
-  // Demo rows use short ids such as "789"; they play their own sample file.
-  const sample = MOCK_AUDIO.find((item) => item.id === id);
-  if (sample?.previewUrl) return sample.previewUrl;
   if (!isApiConfigured) return null;
   return getAudiusStreamUrl(id);
 }

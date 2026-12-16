@@ -10,7 +10,7 @@
  */
 import { Platform } from 'react-native';
 import { ensureNotificationPermission } from '@/lib/notificationApi';
-import { CALL_RINGTONE_URL, type Call } from '@/lib/mockCalls';
+import type { Call } from '@/lib/mockCalls';
 
 let channelReady = false;
 
@@ -45,7 +45,6 @@ export async function notifyIncomingCall(call: Call): Promise<boolean> {
           threadId: call.threadId,
           callType: call.type,
           call: true,
-          ringtone: CALL_RINGTONE_URL,
         },
         sound: true,
         categoryIdentifier: 'incoming_call',

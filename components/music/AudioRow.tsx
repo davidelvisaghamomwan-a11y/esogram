@@ -6,7 +6,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
-import type { AudioTrack } from '@/lib/mockAll';
+import { formatTrackTime, type AudioTrack } from '@/lib/globalMusic';
 import { go } from '@/utils/navigation';
 
 const COLORS = ['#F3D9C6', '#D9E7F2', '#E7DDF3', '#DDF3E4', '#F3E7C9', '#F2D9DE'];
@@ -45,7 +45,7 @@ export function AudioRow({
           {track.title}
         </Text>
         <Text style={[styles.meta, { color: theme.textMuted }]} numberOfLines={1}>
-          {track.artist} · 0:{String(track.durationSec).padStart(2, '0')} · {track.uses.toLocaleString('en-US')} reels
+          {track.artist} · {formatTrackTime(track.durationSec)}
         </Text>
       </Pressable>
       <Pressable onPress={onSave} hitSlop={8} style={styles.icon} accessibilityRole="button" accessibilityLabel={saved ? 'Unsave audio' : 'Save audio'}>

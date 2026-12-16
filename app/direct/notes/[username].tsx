@@ -18,7 +18,7 @@ import { useTheme } from '@/lib/theme';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useNotesStore } from '@/store/notesStore';
-import { MOCK_AUDIO } from '@/lib/mockAll';
+import { getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useProfileStore } from '@/store/profileStore';
 import { canSeeCloseFriendsContent } from '@/store/closeFriendsStore';
 import { Empty, ScreenHeader } from '@/components/profile/ui';
@@ -51,7 +51,7 @@ export default function NoteViewerScreen() {
   const user = useProfileStore((state) => state.users[username]);
   const me = useProfileStore((state) => state.me);
   const bubble = useRef(new Animated.Value(0.9)).current;
-  const track = MOCK_AUDIO.find((item) => item.id === note?.music?.audioId);
+  const trackUrl = getTrackStreamUrl(note?.music ? { id: note.music.audioId } : null);
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
   const playing = status.playing;
@@ -67,12 +67,12 @@ export default function NoteViewerScreen() {
 
   // A music note previews itself when the viewer opens.
   useEffect(() => {
-    if (!track) return;
-    player.replace(track.previewUrl);
+    if (!trackUrl) return;
+    player.replace(trackUrl);
     player.play();
     return () => player.pause();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [track?.id]);
+  }, [trackUrl]);
 
   if (
     !note ||
@@ -147,7 +147,7 @@ export default function NoteViewerScreen() {
                 <Pressable
                   onPress={() => {
                     if (playing) player.pause();
-                    else player.play();
+                    else if (trackUrl) player.play();
                     Haptics.selectionAsync().catch(() => {});
                   }}
                   style={[styles.play, { backgroundColor: '#0095F6' }]}
