@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
   text: { color: '#FFFFFF', fontSize: 13, lineHeight: 18 },
   bold: { fontWeight: '700' },
   metaRow: { flexDirection: 'row', gap: 14, marginTop: 4 },
-  meta: { color: '#D3D3D3', fontFamily: fonts2026.mono, fontSize: 11 },
+  meta: { color: '#D3D3D3', fontSize: 12 },
   heart: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   footer: { color: '#737373', fontSize: 12, textAlign: 'center', paddingVertical: 14 },
   empty: { alignItems: 'center', paddingVertical: 48, gap: 6 },

@@ -553,7 +553,7 @@ const styles = StyleSheet.create({
   },
   statsRow: { flex: 1, flexDirection: 'row', justifyContent: 'space-around' },
   stat: { alignItems: 'center', paddingHorizontal: 4, paddingVertical: 4 },
-  statValue: { fontFamily: fonts2026.monoMedium, fontSize: 17 },
+  statValue: { fontFamily: fonts2026.sansBold, fontSize: 17 },
   statLabel: { fontFamily: fonts2026.sansMedium, fontSize: 13, marginTop: 1 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 },
   displayName: { fontFamily: fonts2026.sansBold, fontSize: 14, flexShrink: 1 },

@@ -168,7 +168,7 @@ const styles = StyleSheet.create({
     zIndex: 3,
   },
   item: { alignItems: 'center', gap: 4, minWidth: 48, minHeight: 44, justifyContent: 'center' },
-  count: { color: '#FFFFFF', fontFamily: fonts2026.monoMedium, fontSize: 12 },
+  count: { color: '#FFFFFF', fontFamily: fonts2026.sansSemiBold, fontSize: 12 },
   discPress: { marginTop: 2 },
   disc: {
     width: 44,

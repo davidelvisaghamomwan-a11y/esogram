@@ -3,8 +3,8 @@ import * as Font from 'expo-font';
 import { DMSans_800ExtraBold } from '@expo-google-fonts/dm-sans/800ExtraBold';
 import { fonts2026 } from '@/src/theme/fonts2026';
 
-/** Family name of the DM Sans headline face used for the wordmark and stickers. */
-export const BRAND_FONT = fonts2026.sansHeadline;
+/** Family name of the DM Sans extra-bold face used for the wordmark and stickers. */
+export const BRAND_FONT = fonts2026.brand;
 
 const FONT_ASSET = DMSans_800ExtraBold;
 

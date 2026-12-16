@@ -46,7 +46,7 @@ export function PostLikes({ count, likedBy, onPress }: Props) {
 
 const styles = StyleSheet.create({
   likes: {
-    fontFamily: fonts2026.monoMedium,
+    fontFamily: fonts2026.sansSemiBold,
     fontSize: 14,
     paddingHorizontal: 12,
     marginTop: 2,
