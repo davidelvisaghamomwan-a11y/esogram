@@ -75,6 +75,9 @@ export type NewStoryInput = {
   background?: string;
   durationMs?: number;
   audience?: Story['audience'];
+  expiresIn?: '24h';
+  photo?: string;
+  viewers?: StoryViewer[];
   caption?: string;
   stickers?: StorySticker[];
   highlightId?: string;
@@ -593,7 +596,9 @@ export const useStoryStore = create<StoryState>((set, get) => ({
       stickers: input.stickers ?? [],
       likes: 0,
       replies: 0,
-      viewers: [],
+      viewers: input.viewers ?? [],
+      expiresIn: input.expiresIn,
+      photo: input.photo,
       highlightId: input.highlightId,
       archived: get().settings.saveToArchive ? true : undefined,
       texts: input.texts,

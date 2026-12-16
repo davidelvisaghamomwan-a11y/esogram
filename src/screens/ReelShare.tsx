@@ -1,0 +1,773 @@
+/**
+ * Esogram REEL — SHARE REEL Page (Caption + rows, same style as Post Caption).
+ * The LAST page before Post. Comes from ReelEditor > Next.
+ *
+ *   ┌──────────────────────────────────┐
+ *   │ <        Share Reel         Share│  white top bar, blue Share pill
+ *   ├──────────────────────────────────┤
+ *   │   ┌ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┐   │
+ *   │   │      (camera) / video    │   │  EMPTY user video placeholder
+ *   │   │ USER VIDEO WILL GO HERE  │   │  #F3F4F6 dashed, no stock media.
+ *   │   │        - EMPTY           │   │  Tap = back to ReelEditor.
+ *   │   └ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ┘   │
+ *   │ Write a caption...               │  EMPTY, user types own caption.
+ *   │ [img][GIF][😊][@][📍]            │  colored caption icons
+ *   ├──────────────────────────────────┤
+ *   │ 👤+ Tag people                  >│  BLUE icon
+ *   │ 📍 Add location                 >│  GREEN icon
+ *   │ ♫  Add music                    >│  PINK icon
+ *   │ 👥 Audience        Everyone     >│  BLUE icon
+ *   │ ⚙  Advanced settings            >│  dark icon
+ *   │ 🖼 Add cover                     >│  dark icon
+ *   ├──────────────────────────────────┤
+ *   │ [             Share           ]  │  BLUE button
+ *   └──────────────────────────────────┘
+ *
+ * No demo caption: caption starts empty (createStore caption, shared with the
+ * former Post Caption page).
+ *
+ * Back -> ReelEditor (caption + edits kept). Video box -> ReelEditor.
+ * GIF icon / image icon -> GIPHY picker sheet. Smiley -> emoji strip + keyboard.
+ * @ -> mention picker sheet. Location pin / Add location -> /create/add-location.
+ * Tag people -> /create/tag-people. Add music -> /reel/audio.
+ * Audience -> /create/audience. Advanced settings -> /create/advanced-settings.
+ * Add cover -> /reel/cover.
+ * Share (top and bottom) -> burns text + stickers, publishes through
+ * publishVideoReel, then opens /home (Feed + Profile > Reels).
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { ResizeMode, Video } from 'expo-av';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { fetchSearchSuggestions, searchAll, type PostAudience } from '@/lib/api';
+import { gifPreview, gifUrl, type GiphyGif } from '@/lib/giphy';
+import { burnStickersIntoReel } from '@/lib/media/burnReelStickers';
+import { burnTextsIntoReel } from '@/lib/media/burnReelText';
+import { publishVideoReel } from '@/lib/media/publishReel';
+import { feedPostFromRow } from '@/lib/feed';
+import { reelFromPostRow } from '@/lib/reels';
+import { isUploadApiConfigured } from '@/lib/uploads';
+import { useCreateStore, type CreateMedia, type CreateMusic } from '@/store/createStore';
+import { useFeedStore } from '@/store/feedStore';
+import { useNotificationStore } from '@/store/notificationStore';
+import { useProfileStore } from '@/store/profileStore';
+import { useReelsStore } from '@/store/reelsStore';
+import { peekPostDraft, type AudienceChoice } from '../navigation/PostFlow';
+import { clearReelDraft, DEFAULT_REEL_ADVANCED, peekReelDraft, type ReelAdvanced } from '../navigation/reelDraft';
+import { fonts2026 } from '../theme/fonts2026';
+
+const WHITE = '#FFFFFF';
+const TEXT = '#111111';
+const MUTED = '#8E8E8E';
+const LINE = '#E5E5E5';
+const BLUE = '#0095F6';
+const BOX_BG = '#F3F4F6';
+const BOX_BORDER = '#D1D5DB';
+const ICON_TAG = '#2196F3';
+const ICON_LOCATION = '#22C55E';
+const ICON_MUSIC = '#EC4899';
+const ICON_AUDIENCE = '#2196F3';
+const ICON_ADVANCED = '#111111';
+const ICON_COVER = '#111111';
+const ICON_IMAGE = '#E1306C';
+
+const EMOJIS = ['😀', '❤️', '🔥', '✨', '😍', '😂', '🥳', '🙌', '🌊', '🍕'];
+
+function flash(message: string) {
+  useNotificationStore.getState().flash(message);
+}
+
+const AUDIENCE_LABEL: Record<AudienceChoice, string> = {
+  everyone: 'Everyone',
+  close_friends: 'Close Friends',
+  only_me: 'Only Me',
+};
+
+const AUDIENCE_VALUE: Record<AudienceChoice, PostAudience> = {
+  everyone: 'EVERYONE',
+  close_friends: 'CLOSE_FRIENDS',
+  only_me: 'CLOSE_FRIENDS',
+};
+
+export default function ReelShare() {
+  const insets = useSafeAreaInsets();
+
+  // Same caption as the former Post Caption page.
+  const caption = useCreateStore((state) => state.caption);
+  const setCaption = useCreateStore((state) => state.setCaption);
+  const tags = useCreateStore((state) => state.tags);
+  const location = useCreateStore((state) => state.location);
+  const settings = useCreateStore((state) => state.settings);
+
+  const [cover, setCover] = useState<string | null>(peekReelDraft().cover);
+  const [audioTitle, setAudioTitle] = useState(
+    (() => {
+      const a = peekReelDraft().audio;
+      return a ? `${a.title}${a.artist ? ` · ${a.artist}` : ''}` : '';
+    })(),
+  );
+  const [audience, setAudience] = useState<AudienceChoice>(() => peekPostDraft().audience ?? 'everyone');
+  const [reelAdvanced, setReelAdvanced] = useState<ReelAdvanced>(() => ({
+    ...DEFAULT_REEL_ADVANCED,
+    ...peekReelDraft().advanced,
+  }));
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [gifOpen, setGifOpen] = useState(false);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionUsers, setMentionUsers] = useState<{ username: string; displayName: string }[]>([]);
+  const [publishing, setPublishing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const inputRef = useRef<TextInput>(null);
+
+  const draft = peekReelDraft();
+  const video = draft.video;
+
+  // Refresh rows that live on other pages when coming back here.
+  useFocusEffect(
+    useCallback(() => {
+      const current = peekReelDraft();
+      setCover(current.cover);
+      setAudioTitle(
+        current.audio ? `${current.audio.title}${current.audio.artist ? ` · ${current.audio.artist}` : ''}` : '',
+      );
+      setAudience(peekPostDraft().audience ?? 'everyone');
+      setReelAdvanced({ ...DEFAULT_REEL_ADVANCED, ...current.advanced });
+    }, []),
+  );
+
+  /* ---------------- Mention picker (real accounts, same as Tag People) ---------------- */
+  useEffect(() => {
+    if (!mentionOpen) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      const query = mentionQuery.trim();
+      const request = query ? searchAll(query).then((r) => r.users) : fetchSearchSuggestions().then((r) => r.users);
+      request
+        .then((users) => {
+          if (alive) setMentionUsers(users.slice(0, 12).map((u) => ({ username: u.username, displayName: u.displayName })));
+        })
+        .catch(() => {
+          if (alive) setMentionUsers([]);
+        });
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [mentionOpen, mentionQuery]);
+
+  const appendText = (value: string) => {
+    const current = useCreateStore.getState().caption;
+    const needsSpace = current.length > 0 && !/\s$/.test(current);
+    setCaption(`${current}${needsSpace ? ' ' : ''}${value}`);
+  };
+
+  const onPickGif = (gif: GiphyGif) => {
+    appendText(gifUrl(gif));
+    setGifOpen(false);
+    flash('GIF added to caption');
+  };
+
+  const onPickMention = (username: string) => {
+    appendText(`@${username} `);
+    setMentionOpen(false);
+    setMentionQuery('');
+    inputRef.current?.focus();
+  };
+
+  const onSmiley = () => {
+    // Opens the keyboard and shows a quick emoji strip for the caption.
+    setEmojiOpen((open) => !open);
+    inputRef.current?.focus();
+  };
+
+  const onImageIcon = () => setGifOpen(true);
+
+  /* ---------------- Navigation ---------------- */
+  const goEditor = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/create/reel/edit' as never);
+  };
+
+  const open = (path: string) => {
+    if (publishing) return;
+    router.push(path as never);
+  };
+
+  /* ---------------- Share (top and bottom) ---------------- */
+  const onShare = async () => {
+    if (inFlight.current) return;
+    const current = peekReelDraft();
+    const store = useCreateStore.getState();
+    const fallback = store.media[0];
+    const sourceVideo = current.video ?? fallback?.uri ?? null;
+    if (!sourceVideo) {
+      setError('Pick a video first.');
+      return;
+    }
+    const trimLength = current.trim.end > current.trim.start ? current.trim.end - current.trim.start : 0;
+    const duration = trimLength > 0 ? trimLength : current.duration || 15;
+    const media: CreateMedia = {
+      uri: sourceVideo,
+      type: 'video',
+      width: 1080,
+      height: 1920,
+      duration,
+    };
+    const music: CreateMusic | null = current.audio
+      ? {
+          id: current.audio.id,
+          title: current.audio.title,
+          artist: current.audio.artist,
+          previewUrl: current.audio.url,
+          duration: current.audio.duration ?? duration,
+          trackDuration: current.audio.duration,
+        }
+      : null;
+
+    inFlight.current = true;
+    setPublishing(true);
+    setError(null);
+    try {
+      // Without a server, save the reel on this device so it still appears in
+      // Profile > Reels and opens in the Reels player.
+      if (!isUploadApiConfigured) {
+        const reelId = useProfileStore.getState().addReel(current.cover ?? media.uri, store.caption, {
+          video: media.uri,
+          audioId: current.audio?.id,
+          audioName: current.audio ? `${current.audio.title}${current.audio.artist ? ` · ${current.audio.artist}` : ''}` : undefined,
+          videoVolume: 1,
+          musicVolume: 1,
+        });
+        await useReelsStore.getState().load();
+        store.clearCreate();
+        clearReelDraft();
+        flash(reelId ? 'Your reel was saved on this device' : 'Your reel was shared');
+        router.replace('/home' as never);
+        return;
+      }
+      // Burn the text overlays into the video file so the posted reel keeps them.
+      let finalMedia = media;
+      if (current.texts.length > 0) {
+        const burnedUri = await burnTextsIntoReel(media.uri, current.texts);
+        finalMedia = { ...finalMedia, uri: burnedUri, editedExport: true };
+      }
+      // Burn the stickers too, so they stay visible on the posted reel.
+      if (current.stickers.length > 0) {
+        const stickeredUri = await burnStickersIntoReel(finalMedia.uri, current.stickers);
+        finalMedia = { ...finalMedia, uri: stickeredUri, editedExport: true };
+      }
+      const abort = new AbortController();
+      const result = await publishVideoReel({
+        media: finalMedia,
+        cover: current.cover,
+        caption: store.caption,
+        music,
+        videoVolume: 1,
+        musicVolume: 1,
+        audioId: current.audio?.id,
+        audioName: current.audio?.title,
+        taggedUsers: store.tags.map((tag) => ({ username: tag.username, x: tag.x, y: tag.y })),
+        locationId: store.location?.id,
+        audience: AUDIENCE_VALUE[audience],
+        hideFromFeed: store.settings.hideFromFeed,
+        signal: abort.signal,
+        onProgress: () => {},
+        onPublish: () => {},
+      });
+      if (result.moderation?.status === 'blocked') {
+        setError('This media cannot be shared. Choose a different video.');
+        return;
+      }
+      const row = result.row;
+      if (!row?.id || row.media_type !== 'video') {
+        throw new Error('The server did not confirm the reel.');
+      }
+      // Show the new reel in Feed + Profile > Reels right away.
+      const reelsStore = useReelsStore.getState();
+      await reelsStore.load();
+      reelsStore.addPublished(reelFromPostRow({
+        ...row,
+        sensitive: result.moderation?.status === 'sensitive' || row.sensitive,
+      }));
+      if (!store.settings.hideFromFeed) useFeedStore.getState().prependPost(feedPostFromRow(row));
+      store.clearCreate();
+      clearReelDraft();
+      flash('Your reel was shared');
+      router.replace('/home' as never);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not share the reel. Try again.');
+    } finally {
+      inFlight.current = false;
+      setPublishing(false);
+    }
+  };
+
+  const tagValue = tags.length ? `Tagged ${tags.length} ${tags.length === 1 ? 'person' : 'people'}` : undefined;
+  const locationValue = location ? `${location.name}${location.country ? `, ${location.country}` : ''}` : undefined;
+  const scheduled = Boolean(reelAdvanced.scheduleEnabled && reelAdvanced.scheduledAt);
+  const advancedValue = scheduled
+    ? `Scheduled · ${reelAdvanced.scheduledAt?.date} ${reelAdvanced.scheduledAt?.time}`
+    : reelAdvanced.hideLikesThisPost || reelAdvanced.commentsOff || reelAdvanced.hideLikesAll || !reelAdvanced.allowDownloads
+      ? 'Custom'
+      : undefined;
+  const shareLabel = scheduled ? 'Schedule' : 'Share';
+
+  return (
+    <View style={[styles.root, { paddingTop: insets.top }]}>
+      {/* Top bar: Back, Share Reel, Share pill */}
+      <View style={styles.topBar}>
+        <Pressable
+          style={styles.backBtn}
+          onPress={goEditor}
+          disabled={publishing}
+          accessibilityRole="button"
+          accessibilityLabel="Back to Reel Editor">
+          <Ionicons name="chevron-back" size={30} color={TEXT} />
+        </Pressable>
+        <Text style={styles.topTitle}>Share Reel</Text>
+        <Pressable
+          style={[styles.topShare, publishing ? styles.disabled : null]}
+          onPress={() => void onShare()}
+          disabled={publishing}
+          accessibilityRole="button"
+          accessibilityLabel="Share reel">
+          <Text style={styles.topShareText}>{publishing ? 'Sharing…' : shareLabel}</Text>
+        </Pressable>
+      </View>
+
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          {/* Video box: empty placeholder for the user's own video, or their video */}
+          <Pressable
+            style={styles.videoBox}
+            onPress={goEditor}
+            accessibilityRole="button"
+            accessibilityLabel="Open Reel Editor full screen">
+            {video ? (
+              <Video
+                key={video}
+                source={{ uri: video }}
+                style={styles.userVideo}
+                resizeMode={ResizeMode.COVER}
+                isMuted
+                isLooping
+                shouldPlay
+                useNativeControls={false}
+              />
+            ) : (
+              <View style={styles.emptyVideo} pointerEvents="none">
+                <Ionicons name="camera-outline" size={56} color={BOX_BORDER} />
+                <Text style={styles.emptyText}>{'USER VIDEO WILL GO HERE\n- EMPTY'}</Text>
+              </View>
+            )}
+          </Pressable>
+
+          {/* Caption: EMPTY by default; user types their own */}
+          <View style={styles.captionSection}>
+            <TextInput
+              ref={inputRef}
+              style={styles.captionInput}
+              value={caption}
+              onChangeText={setCaption}
+              placeholder="Write a caption..."
+              placeholderTextColor={MUTED}
+              multiline
+              maxLength={2200}
+              textAlignVertical="top"
+              accessibilityLabel="Write a caption"
+            />
+
+            {/* Colored caption icons: image, GIF, smiley, @ mention, location pin */}
+            <View style={styles.captionIcons}>
+              <Pressable style={styles.captionIcon} onPress={onImageIcon} accessibilityRole="button" accessibilityLabel="Add image or GIF to caption">
+                <Ionicons name="image-outline" size={26} color={ICON_IMAGE} />
+              </Pressable>
+              <Pressable style={styles.captionIcon} onPress={() => setGifOpen(true)} accessibilityRole="button" accessibilityLabel="Add GIF to caption">
+                <View style={styles.gifBadge}>
+                  <Text style={styles.gifBadgeText}>GIF</Text>
+                </View>
+              </Pressable>
+              <Pressable style={styles.captionIcon} onPress={onSmiley} accessibilityRole="button" accessibilityLabel="Add emoji to caption">
+                <Ionicons name="happy-outline" size={27} color={TEXT} />
+              </Pressable>
+              <Pressable style={styles.captionIcon} onPress={() => setMentionOpen(true)} accessibilityRole="button" accessibilityLabel="Mention someone">
+                <Ionicons name="at-circle-outline" size={27} color={TEXT} />
+              </Pressable>
+              <Pressable style={styles.captionIcon} onPress={() => open('/create/add-location')} accessibilityRole="button" accessibilityLabel="Add location">
+                <Ionicons name="location-outline" size={27} color={TEXT} />
+              </Pressable>
+            </View>
+
+            {emojiOpen ? (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiRow}>
+                {EMOJIS.map((emoji) => (
+                  <Pressable
+                    key={emoji}
+                    style={styles.emojiBtn}
+                    onPress={() => setCaption(`${caption}${emoji}`)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add ${emoji}`}>
+                    <Text style={styles.emojiText}>{emoji}</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            ) : null}
+          </View>
+
+          {/* Rows: same style as Post Caption, colored icons */}
+          <View style={styles.rows}>
+            <Row
+              ionicon="person-add-outline"
+              iconColor={ICON_TAG}
+              label="Tag people"
+              value={tagValue}
+              onPress={() => open('/create/tag-people')}
+            />
+            <Row
+              ionicon="location-outline"
+              iconColor={ICON_LOCATION}
+              label="Add location"
+              value={locationValue}
+              onPress={() => open('/create/add-location')}
+            />
+            <Row
+              ionicon="musical-notes"
+              iconColor={ICON_MUSIC}
+              label="Add music"
+              value={audioTitle || undefined}
+              onPress={() => open('/reel/audio')}
+            />
+            <Row
+              ionicon="people-outline"
+              iconColor={ICON_AUDIENCE}
+              label="Audience"
+              value={AUDIENCE_LABEL[audience]}
+              onPress={() => open('/create/audience')}
+            />
+            <Row
+              ionicon="options-outline"
+              iconColor={ICON_ADVANCED}
+              label="Advanced settings"
+              value={advancedValue}
+              onPress={() => open('/reel/advanced-settings')}
+            />
+            <Row
+              ionicon="image-outline"
+              iconColor={ICON_COVER}
+              label="Add cover"
+              thumbnail={cover}
+              onPress={() => open('/reel/cover')}
+              last
+            />
+          </View>
+
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Bottom Share */}
+      <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
+        <Pressable
+          style={[styles.shareBtn, publishing ? styles.disabled : null]}
+          onPress={() => void onShare()}
+          disabled={publishing}
+          accessibilityRole="button"
+          accessibilityLabel="Share reel"
+          accessibilityState={{ disabled: publishing }}>
+          {publishing ? (
+            <ActivityIndicator color={WHITE} />
+          ) : (
+            <Text style={styles.shareText}>{shareLabel}</Text>
+          )}
+        </Pressable>
+      </View>
+
+      {/* GIF picker (former GIPHY sheet) */}
+      <GiphyPickerSheet
+        visible={gifOpen}
+        mode="reel"
+        initialTab="gifs"
+        onClose={() => setGifOpen(false)}
+        onPick={onPickGif}
+      />
+
+      {/* Mention picker sheet */}
+      <Modal visible={mentionOpen} transparent animationType="slide" onRequestClose={() => setMentionOpen(false)}>
+        <View style={styles.sheetRoot}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setMentionOpen(false)} accessibilityLabel="Close mention picker" />
+          <View style={styles.sheetPanel}>
+            <View style={styles.sheetHandle} />
+            <Text style={styles.sheetTitle}>Mention someone</Text>
+            <View style={styles.mentionSearch}>
+              <Ionicons name="search" size={19} color={MUTED} />
+              <TextInput
+                value={mentionQuery}
+                onChangeText={setMentionQuery}
+                placeholder="Search people"
+                placeholderTextColor={MUTED}
+                style={styles.mentionInput}
+                autoCapitalize="none"
+                autoCorrect={false}
+                accessibilityLabel="Search people to mention"
+              />
+            </View>
+            <ScrollView style={styles.mentionList} keyboardShouldPersistTaps="handled">
+              {mentionUsers.length === 0 ? (
+                <Text style={styles.mentionEmpty}>No people found.</Text>
+              ) : (
+                mentionUsers.map((user) => (
+                  <Pressable
+                    key={user.username}
+                    style={styles.mentionRow}
+                    onPress={() => onPickMention(user.username)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Mention ${user.username}`}>
+                    <View style={styles.mentionAvatar}>
+                      <Ionicons name="person" size={18} color={MUTED} />
+                    </View>
+                    <View style={styles.mentionInfo}>
+                      <Text style={styles.mentionUsername}>@{user.username}</Text>
+                      <Text style={styles.mentionName} numberOfLines={1}>{user.displayName}</Text>
+                    </View>
+                  </Pressable>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+function Row({
+  ionicon,
+  iconColor,
+  label,
+  value,
+  thumbnail,
+  onPress,
+  last,
+}: {
+  ionicon: keyof typeof Ionicons.glyphMap;
+  iconColor: string;
+  label: string;
+  value?: string;
+  thumbnail?: string | null;
+  onPress: () => void;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      style={[styles.row, last ? styles.rowLast : null]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${label}, ${value}` : label}>
+      <Ionicons name={ionicon} size={25} color={iconColor} />
+      <Text style={styles.rowLabel} numberOfLines={1}>
+        {label}
+      </Text>
+      {thumbnail ? <Image source={{ uri: thumbnail }} style={styles.rowThumb} resizeMode="cover" /> : null}
+      {value ? (
+        <Text style={styles.rowValue} numberOfLines={1}>
+          {value}
+        </Text>
+      ) : null}
+      <Ionicons name="chevron-forward" size={20} color={MUTED} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: WHITE },
+  flex: { flex: 1 },
+  topBar: {
+    height: 58,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  backBtn: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
+  topTitle: { flex: 1, textAlign: 'center', color: TEXT, fontSize: 21, fontFamily: fonts2026.sansBold },
+  topShare: {
+    minWidth: 78,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: BLUE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    marginRight: 4,
+  },
+  topShareText: { color: WHITE, fontSize: 16, fontFamily: fonts2026.sansSemiBold },
+  disabled: { opacity: 0.6 },
+  videoBox: {
+    marginTop: 14,
+    marginHorizontal: 18,
+    height: 250,
+    borderRadius: 16,
+    backgroundColor: BOX_BG,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: BOX_BORDER,
+    overflow: 'hidden',
+  },
+  userVideo: { width: '100%', height: '100%' },
+  emptyVideo: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 },
+  emptyText: {
+    color: MUTED,
+    fontSize: 16,
+    lineHeight: 22,
+    letterSpacing: 0.4,
+    textAlign: 'center',
+    fontFamily: fonts2026.sansMedium,
+  },
+  captionSection: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  captionInput: {
+    minHeight: 64,
+    fontSize: 17,
+    color: TEXT,
+    fontFamily: fonts2026.sans,
+    paddingTop: 0,
+    paddingBottom: 0,
+  },
+  captionIcons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 20,
+    marginTop: 10,
+  },
+  captionIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
+  gifBadge: {
+    width: 28,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: TEXT,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gifBadgeText: { color: TEXT, fontSize: 10, fontFamily: fonts2026.sansBold },
+  emojiRow: { gap: 8, paddingTop: 10, paddingBottom: 2 },
+  emojiBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: BOX_BG,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emojiText: { fontSize: 21 },
+  rows: { backgroundColor: WHITE },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 56,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  rowLast: { borderBottomWidth: 0 },
+  rowLabel: { flex: 1, color: TEXT, fontSize: 17, fontFamily: fonts2026.sans },
+  rowValue: { color: MUTED, fontSize: 15, fontFamily: fonts2026.sans, maxWidth: 150 },
+  rowThumb: { width: 34, height: 44, borderRadius: 6, backgroundColor: BOX_BG },
+  errorText: {
+    color: '#EF4444',
+    fontSize: 14,
+    textAlign: 'center',
+    marginTop: 12,
+    paddingHorizontal: 18,
+    fontFamily: fonts2026.sansMedium,
+  },
+  bottomBar: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    backgroundColor: WHITE,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: LINE,
+  },
+  shareBtn: {
+    height: 52,
+    borderRadius: 14,
+    backgroundColor: BLUE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  shareText: { color: WHITE, fontSize: 18, fontFamily: fonts2026.sansSemiBold },
+  sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+  sheetBackdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.4)' },
+  sheetPanel: {
+    maxHeight: '72%',
+    backgroundColor: WHITE,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 24,
+  },
+  sheetHandle: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#D0D0D0', marginBottom: 10 },
+  sheetTitle: { color: TEXT, fontSize: 18, fontFamily: fonts2026.sansBold, marginBottom: 8 },
+  mentionSearch: {
+    height: 44,
+    borderRadius: 12,
+    backgroundColor: BOX_BG,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  mentionInput: { flex: 1, color: TEXT, fontSize: 16, paddingVertical: 0, fontFamily: fonts2026.sans },
+  mentionList: { marginTop: 8 },
+  mentionEmpty: { color: MUTED, fontSize: 14, textAlign: 'center', paddingVertical: 20, fontFamily: fonts2026.sans },
+  mentionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  mentionAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: BOX_BG,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mentionInfo: { flex: 1 },
+  mentionUsername: { color: TEXT, fontSize: 15, fontFamily: fonts2026.sansSemiBold },
+  mentionName: { color: MUTED, fontSize: 13, fontFamily: fonts2026.sans },
+});

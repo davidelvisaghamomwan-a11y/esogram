@@ -402,7 +402,7 @@ export default function CreateReelScreen() {
     ]
       .filter(Boolean)
       .join('&');
-    return `/create/caption?${query}`;
+    return `/create/reel/caption?${query}`;
   }, [effectId, audioId, audioName]);
 
   const startVoice = async () => {

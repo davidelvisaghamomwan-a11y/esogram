@@ -120,7 +120,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         key: 'hide-story',
         title: 'Hide story from',
         icon: 'eye-off-outline',
-        path: '/settings/hide-story',
+        path: '/story/hide-from',
         keywords: 'story hidden people',
       },
       {

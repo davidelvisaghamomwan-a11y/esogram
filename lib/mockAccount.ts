@@ -98,7 +98,7 @@ export const ACCOUNT_CENTER_GROUPS: AccountGroup[] = [
       { key: 'privacy', title: 'Account privacy', icon: 'lock-closed-outline', path: '/settings/privacy', valueKey: 'private', keywords: 'private public' },
       { key: 'blocked', title: 'Blocked', icon: 'ban-outline', path: '/settings/blocked', valueKey: 'blocked', keywords: 'unblock people' },
       { key: 'close-friends', title: 'Close friends', icon: 'star-outline', path: '/settings/close-friends', valueKey: 'closeFriends', keywords: 'story list green' },
-      { key: 'hide-story', title: 'Hide story from', icon: 'eye-off-outline', path: '/settings/hide-story', keywords: 'story hidden people' },
+      { key: 'hide-story', title: 'Hide story from', icon: 'eye-off-outline', path: '/story/hide-from', keywords: 'story hidden people' },
       { key: 'muted', title: 'Muted accounts', icon: 'notifications-off-outline', path: '/settings/muted', keywords: 'mute posts stories notes' },
       { key: 'restricted', title: 'Restricted accounts', icon: 'alert-circle-outline', path: '/settings/restricted', keywords: 'restrict comments messages' },
     ],

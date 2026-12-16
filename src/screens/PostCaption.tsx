@@ -1,0 +1,492 @@
+/**
+ * Esogram POST — CAPTION / SHARE Page (new Post flow, MAIN).
+ *
+ *   ┌──────────────────────────────────┐
+ *   │ <       New post        [Share]  │  white top bar
+ *   ├──────────────────────────────────┤
+ *   │ [gray]  Write a caption…         │  thumbnail + caption input
+ *   ├──────────────────────────────────┤
+ *   │ Tag people                    >  │
+ *   │ Add location                  >  │
+ *   │ Add music                     >  │
+ *   │ Also share to Facebook     (off) │
+ *   │ Add reminder                  >  │
+ *   │ Add AI label                  >  │
+ *   ├──────────────────────────────────┤
+ *   │ Audience          Everyone    >  │
+ *   │ Advanced settings             >  │
+ *   └──────────────────────────────────┘
+ *
+ * Only the ONE selected photo from the Filters page is shown, as a gray
+ * placeholder thumbnail (#E5E5E5 box, no <Image />). The gallery is never
+ * loaded here.
+ *
+ * Back returns to Filters and keeps the caption (createStore). Share uploads
+ * the photo with crop + filter + caption, then opens Home and shows the toast
+ * "Your post was shared".
+ */
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { publishSinglePhotoPost } from '@/lib/media/publishPost';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { useCreateStore } from '@/store/createStore';
+import { useFeedStore } from '@/store/feedStore';
+import { fonts2026 } from '../theme/fonts2026';
+import { backToPostFilter, peekPostDraft, type AudienceChoice } from '../navigation/PostFlow';
+
+const WHITE = '#FFFFFF';
+const TEXT = '#111111';
+const MUTED = '#8E8E8E';
+const LINE = '#E5E5E5';
+const BLUE = '#0095F6';
+const THUMB = '#E5E5E5';
+
+export default function PostCaption() {
+  const insets = useSafeAreaInsets();
+
+  const caption = useCreateStore((state) => state.caption);
+  const setCaption = useCreateStore((state) => state.setCaption);
+  const tags = useCreateStore((state) => state.tags);
+  const location = useCreateStore((state) => state.location);
+  const music = useCreateStore((state) => state.music);
+  const reminder = useCreateStore((state) => state.reminder);
+  const shareTo = useCreateStore((state) => state.shareTo);
+  const setShareTo = useCreateStore((state) => state.setShareTo);
+  const clearCreate = useCreateStore((state) => state.clearCreate);
+
+  const focused = useIsFocused();
+  const [aiLabelYes, setAiLabelYes] = useState<boolean | null>(() => {
+    const current = peekPostDraft().aiLabel;
+    return current ? current.isAI : null;
+  });
+  useEffect(() => {
+    if (!focused) return;
+    const current = peekPostDraft().aiLabel;
+    setAiLabelYes(current ? current.isAI : null);
+  }, [focused]);
+  const [draftAudience, setDraftAudience] = useState<AudienceChoice>(() => peekPostDraft().audience ?? 'everyone');
+  useEffect(() => {
+    if (!focused) return;
+    setDraftAudience(peekPostDraft().audience ?? 'everyone');
+  }, [focused]);
+  const audienceLabel =
+    draftAudience === 'close_friends' ? 'Close Friends' : draftAudience === 'only_me' ? 'Only Me' : 'Everyone';
+  const [scheduledAt, setScheduledAt] = useState<boolean>(() => Boolean(peekPostDraft().advanced?.scheduledAt));
+  useEffect(() => {
+    if (!focused) return;
+    setScheduledAt(Boolean(peekPostDraft().advanced?.scheduledAt));
+  }, [focused]);
+  const [publishing, setPublishing] = useState(false);
+  const [postingLabel, setPostingLabel] = useState('Posting...');
+
+  const onBack = useCallback(() => {
+    if (publishing) return;
+    backToPostFilter();
+  }, [publishing]);
+
+  const onShare = useCallback(async () => {
+    if (publishing) return;
+    if (!guardRestrictedAction('post')) return;
+    const state = useCreateStore.getState();
+    const media = state.media[0];
+    if (!media) {
+      Alert.alert('Add a photo first', 'Go back and pick a photo for this post.');
+      return;
+    }
+    setPublishing(true);
+    setPostingLabel('Posting...');
+    try {
+      await publishSinglePhotoPost({
+        media,
+        caption: state.caption,
+        tags: state.tags,
+        location: state.location,
+        music: state.music,
+        audience: state.audience,
+        settings: state.settings,
+        onProgress: (_value, label) => setPostingLabel(label || 'Posting...'),
+      });
+      clearCreate();
+      useFeedStore.getState().showToast('Your post was shared');
+      router.replace('/home' as never);
+    } catch (error) {
+      setPublishing(false);
+      Alert.alert('Could not share', error instanceof Error ? error.message : 'Please try again.');
+    }
+  }, [clearCreate, publishing]);
+
+  const open = (path: string) => {
+    if (publishing) return;
+    router.push(path as never);
+  };
+
+  const locationValue = location
+    ? [location.name, location.country].filter(Boolean).join(', ')
+    : undefined;
+  const musicValue = music ? `${music.title}${music.artist ? ` · ${music.artist}` : ''}` : undefined;
+  const tagValue = tags.length ? `Tagged ${tags.length} ${tags.length === 1 ? 'person' : 'people'}` : undefined;
+
+  return (
+    <View style={[styles.root, { paddingTop: insets.top }]}>
+      {/* Top bar: Back, New post, Share */}
+      <View style={styles.topBar}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={onBack}
+          disabled={publishing}
+          accessibilityRole="button"
+          accessibilityLabel="Back to filters">
+          <Ionicons name="chevron-back" size={28} color={TEXT} />
+        </TouchableOpacity>
+        <View style={styles.titleWrap}>
+          <Text style={styles.title}>New post</Text>
+        </View>
+        <TouchableOpacity
+          style={[styles.shareBtn, publishing ? styles.disabled : null]}
+          onPress={() => void onShare()}
+          disabled={publishing}
+          accessibilityRole="button"
+          accessibilityLabel={scheduledAt ? 'Schedule post' : 'Share post'}>
+          <Text style={styles.shareText}>
+            {publishing ? 'Sharing…' : scheduledAt ? 'Schedule' : 'Share'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          {/* Top row: gray thumbnail + caption input */}
+          <View style={styles.captionRow}>
+            <View style={styles.thumb}>
+              <Ionicons name="image-outline" size={28} color="#9A9A9A" />
+            </View>
+            <TextInput
+              style={styles.captionInput}
+              value={caption}
+              onChangeText={setCaption}
+              placeholder="Write a caption..."
+              placeholderTextColor="#9A9A9A"
+              multiline
+              maxLength={2200}
+              textAlignVertical="top"
+              accessibilityLabel="Write a caption"
+            />
+          </View>
+
+          {/* Main rows */}
+          <View style={styles.rows}>
+            <Row
+              icon="person-outline"
+              label="Tag people"
+              value={tagValue}
+              onPress={() => open('/create/tag-people')}
+            />
+            <Row
+              icon="location-outline"
+              label="Add location"
+              value={locationValue}
+              onPress={() => open('/create/add-location')}
+            />
+            <Row
+              icon="musical-notes-outline"
+              label="Add music"
+              value={musicValue}
+              onPress={() => open('/create/add-music')}
+            />
+            <View style={styles.row}>
+              <Ionicons name="logo-facebook" size={24} color={TEXT} />
+              <Text style={styles.rowLabel}>Also share to Facebook</Text>
+              <Switch
+                value={shareTo.facebook}
+                onValueChange={(value) => setShareTo('facebook', value)}
+                trackColor={{ false: '#E0E0E0', true: BLUE }}
+                thumbColor={WHITE}
+                ios_backgroundColor="#E0E0E0"
+                accessibilityLabel="Also share to Facebook"
+              />
+            </View>
+            <Row
+              icon="notifications-outline"
+              label="Add reminder"
+              value={reminder ? `Reminder - ${reminder}` : undefined}
+              onPress={() => open('/create/add-reminder')}
+            />
+            <Row
+              icon="sparkles-outline"
+              label="Add AI label"
+              value={aiLabelYes === null ? undefined : `AI Label - ${aiLabelYes ? 'Yes' : 'No'}`}
+              onPress={() => open('/create/add-ai-label')}
+            />
+          </View>
+
+          <View style={styles.sectionGap} />
+
+          {/* Bottom rows */}
+          <View style={styles.rows}>
+            <Row
+              icon="people-outline"
+              label="Audience"
+              value={audienceLabel}
+              onPress={() => open('/create/audience')}
+            />
+            <Row
+              icon="settings-outline"
+              label="Advanced settings"
+              onPress={() => open('/create/advanced-settings')}
+              last
+            />
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Posting overlay */}
+      <Modal visible={publishing} transparent animationType="fade" statusBarTranslucent>
+        <View style={styles.postingBackdrop}>
+          <View style={styles.postingCard}>
+            <ActivityIndicator color={BLUE} />
+            <Text style={styles.postingTitle}>Posting...</Text>
+            <Text style={styles.postingSub}>{postingLabel}</Text>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+function Row({
+  icon,
+  label,
+  value,
+  onPress,
+  last,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  value?: string;
+  onPress: () => void;
+  last?: boolean;
+}) {
+  return (
+    <Pressable
+      style={[styles.row, last ? styles.rowLast : null]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${label}, ${value}` : label}>
+      <Ionicons name={icon} size={24} color={TEXT} />
+      <Text style={styles.rowLabel} numberOfLines={1}>
+        {label}
+      </Text>
+      {value ? (
+        <Text style={styles.rowValue} numberOfLines={1}>
+          {value}
+        </Text>
+      ) : null}
+      <Ionicons name="chevron-forward" size={20} color={MUTED} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: WHITE,
+  },
+  flex: {
+    flex: 1,
+  },
+  topBar: {
+    height: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  backBtn: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    color: TEXT,
+    fontSize: 18,
+    fontFamily: fonts2026.sansBold,
+  },
+  shareBtn: {
+    minWidth: 72,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: BLUE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    marginRight: 4,
+  },
+  shareText: {
+    color: WHITE,
+    fontSize: 15,
+    fontFamily: fonts2026.sansSemiBold,
+  },
+  disabled: {
+    opacity: 0.5,
+  },
+  captionRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  thumb: {
+    width: 76,
+    height: 76,
+    borderRadius: 8,
+    backgroundColor: THUMB,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  captionInput: {
+    flex: 1,
+    minHeight: 76,
+    fontSize: 16,
+    color: TEXT,
+    fontFamily: fonts2026.sans,
+    paddingTop: 4,
+    padding: 0,
+  },
+  rows: {
+    backgroundColor: WHITE,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 56,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  rowLast: {
+    borderBottomWidth: 0,
+  },
+  rowLabel: {
+    flex: 1,
+    color: TEXT,
+    fontSize: 17,
+    fontFamily: fonts2026.sans,
+  },
+  rowValue: {
+    color: MUTED,
+    fontSize: 15,
+    fontFamily: fonts2026.sans,
+    maxWidth: 140,
+  },
+  sectionGap: {
+    height: 8,
+    backgroundColor: '#F2F2F2',
+  },
+  sheetRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  sheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+  },
+  sheetPanel: {
+    backgroundColor: WHITE,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 28,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#D0D0D0',
+    marginBottom: 10,
+  },
+  sheetTitle: {
+    color: TEXT,
+    fontSize: 17,
+    fontFamily: fonts2026.sansBold,
+    marginBottom: 6,
+  },
+  sheetRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LINE,
+  },
+  sheetRowText: {
+    color: TEXT,
+    fontSize: 16,
+    fontFamily: fonts2026.sans,
+  },
+  sheetRowTextActive: {
+    fontFamily: fonts2026.sansSemiBold,
+  },
+  postingBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  postingCard: {
+    minWidth: 180,
+    borderRadius: 16,
+    backgroundColor: WHITE,
+    paddingHorizontal: 24,
+    paddingVertical: 22,
+    alignItems: 'center',
+    gap: 8,
+  },
+  postingTitle: {
+    color: TEXT,
+    fontSize: 17,
+    fontFamily: fonts2026.sansBold,
+  },
+  postingSub: {
+    color: MUTED,
+    fontSize: 13,
+    fontFamily: fonts2026.sans,
+  },
+});
