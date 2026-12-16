@@ -98,7 +98,26 @@
         }
       ],
       "@react-native-google-signin/google-signin",
-      "react-native-compressor"
+      "react-native-compressor",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Esogram uses your photos so you can pick pictures and videos to post.",
+          "savePhotosPermission": "Esogram saves your edited photos and videos to your gallery.",
+          "granularPermissions": [
+            "photo",
+            "video"
+          ]
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Esogram uses your photos so you can pick pictures and videos to post.",
+          "cameraPermission": "Esogram uses your camera to take pictures and videos.",
+          "microphonePermission": "Esogram uses your microphone to record video."
+        }
+      ]
     ],
     "extra": {
       "facebookAppId": "1898082017853289"

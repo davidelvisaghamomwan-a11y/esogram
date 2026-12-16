@@ -186,7 +186,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     let alive = true;
     void (async () => {
       try {
-        const permission = await MediaLibrary.getPermissionsAsync();
+        const permission = await MediaLibrary.getPermissionsAsync(false, ['photo', 'video']);
         if (!permission.granted) return;
         const page = await MediaLibrary.getAssetsAsync({
           first: 1,

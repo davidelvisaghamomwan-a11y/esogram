@@ -30,7 +30,9 @@ export default function CreateAlbumsScreen() {
   const tokens = PICKER_TOKENS[kind];
 
   const [loading, setLoading] = useState(true);
-  const [permission, requestPermission] = MediaLibrary.usePermissions();
+  const [permission, requestPermission] = MediaLibrary.usePermissions({
+    granularPermissions: ['photo', 'video'],
+  });
 
   useEffect(() => {
     let alive = true;
@@ -98,7 +100,7 @@ export default function CreateAlbumsScreen() {
               <Text style={[styles.permissionText, { color: tokens.muted }]}>
                 Allow photo access to list the albums on this phone.
               </Text>
-              <PrimaryButton label="Allow access" onPress={() => void requestPermission()} compact />
+              <PrimaryButton label="Allow access" onPress={() => void requestPermission().catch(() => setAlbums([{ id: 'recents', title: 'Recents', count: 0 }]))} compact />
             </View>
           ) : null}
         </ScrollView>
