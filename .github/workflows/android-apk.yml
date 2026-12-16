@@ -65,6 +65,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Verify expo-video Media3 1.9.0 patch
+        run: |
+          node scripts/android/patch-expo-video-media3.mjs
+          FILE=node_modules/expo-video/android/src/main/java/expo/modules/video/player/DefaultLoadControl.java
+          grep -q "getAllocator(PlayerId playerId)" "$FILE" || { echo "::error::expo-video getAllocator patch is missing"; exit 1; }
+          grep -q "PlayerId playerId, Timeline timeline" "$FILE" || { echo "::error::expo-video shouldContinuePreloading patch is missing"; exit 1; }
+          grep -n "getAllocator\|shouldContinuePreloading" "$FILE"
+
       - name: Set monotonic Android version code
         id: android_version
         run: |
@@ -137,7 +145,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         # Release APKs target real Android devices; emulator-only x86 ABIs add lengthy native C++ builds without helping phone installs.
-        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon --build-cache --stacktrace
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a --no-daemon --stacktrace
 
       - name: Verify the release APK signature
         working-directory: android
@@ -175,6 +183,9 @@ jobs:
           }
           console.log('PASS: APK signing certificate matches a Firebase Android Google OAuth client.');
           NODE
+
+      - name: Verify expo-video Media3 1.9.0 methods in the APK
+        run: python3 scripts/android/check_apk_media3.py android/app/build/outputs/apk/release/app-release.apk
 
       - name: Verify APK identity, version and production endpoints
         working-directory: android
