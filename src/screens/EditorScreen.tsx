@@ -53,7 +53,13 @@ import { EditorToolbar, type EditorTool } from '../components/EditorToolbar';
 import { Slider } from '../components/Slider';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { VideoTimeline } from '../components/VideoTimeline';
-import { AUDIO_TRACKS, TRENDING_TRACK_IDS } from '../data/audioTracks';
+import {
+  getAudiusStreamUrl,
+  getTrendingAudiusTracks,
+  searchAudiusTracks,
+  type AudiusTrack,
+} from '@/lib/audius';
+import { isApiConfigured } from '@/lib/config';
 import {
   CAPTION_LANGUAGES,
   CAPTION_STYLES,
@@ -98,7 +104,7 @@ import { cubePreviewLook, parseCubeLut } from '../utils/lut';
 type SheetKind = 'audio' | 'stickers' | 'export' | 'overlay' | 'drafts';
 
 const SHEET_SNAP: Record<SheetKind, string[]> = {
-  audio: ['86%'],
+  audio: ['90%'],
   stickers: ['84%'],
   export: ['66%'],
   overlay: ['36%'],
@@ -106,6 +112,18 @@ const SHEET_SNAP: Record<SheetKind, string[]> = {
 };
 
 const SPEED_OPTIONS: number[] = [0.5, 1, 1.5, 2];
+
+/** Maps a global Audius track to the editor's audio shape. */
+function toEditorTrack(track: AudiusTrack): AudioTrack {
+  return {
+    id: track.id,
+    title: track.name,
+    artist: track.artist,
+    duration: Math.max(1, Math.round(track.duration || 0)),
+    previewUrl: getAudiusStreamUrl(track.id),
+    artworkUrl: track.artworkUrl ?? null,
+  };
+}
 
 /* -------------------------------------------------------------------------- */
 /* Small building blocks                                                      */
@@ -518,6 +536,10 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const [audioQuery, setAudioQuery] = useState('');
   const [audioTab, setAudioTab] = useState<'trending' | 'saved'>('trending');
   const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
+  const [audioResults, setAudioResults] = useState<AudioTrack[]>([]);
+  const [seenTracks, setSeenTracks] = useState<Record<string, AudioTrack>>({});
+  const [audioLoading, setAudioLoading] = useState(false);
+  const [audioError, setAudioError] = useState('');
   const [previewingVoice, setPreviewingVoice] = useState(false);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
@@ -761,6 +783,43 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     }
   }, [voiceoverVolume]);
 
+  // Audio sheet: load global Audius tracks (trending, or search results).
+  useEffect(() => {
+    if (sheetKind !== 'audio') return;
+    let active = true;
+    const needle = audioQuery.trim();
+    setAudioLoading(true);
+    setAudioError('');
+    const timer = setTimeout(async () => {
+      try {
+        if (!isApiConfigured) throw new Error('The live music catalogue is not configured.');
+        const rows = needle
+          ? await searchAudiusTracks(needle)
+          : await getTrendingAudiusTracks('');
+        if (!active) return;
+        const mapped = rows.map(toEditorTrack);
+        setAudioResults(mapped);
+        setSeenTracks((previous) => {
+          const next = { ...previous };
+          mapped.forEach((track) => {
+            next[track.id] = track;
+          });
+          return next;
+        });
+      } catch {
+        if (!active) return;
+        setAudioResults([]);
+        setAudioError('Music is unavailable right now. Check your connection and try again.');
+      } finally {
+        if (active) setAudioLoading(false);
+      }
+    }, needle ? 400 : 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [audioQuery, sheetKind]);
+
   /* ------------------------------ Cleanup --------------------------------- */
 
   useEffect(
@@ -806,9 +865,15 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => (
-      <BottomSheetBackdrop {...props} appearsOnIndex={0} disappearsOnIndex={-1} pressBehavior="close" />
+      <BottomSheetBackdrop
+        {...props}
+        appearsOnIndex={0}
+        disappearsOnIndex={-1}
+        pressBehavior="close"
+        opacity={sheetKind === 'audio' ? 0.2 : 0.5}
+      />
     ),
-    []
+    [sheetKind]
   );
 
   /* ------------------------------ Tool tray ------------------------------- */
@@ -1450,18 +1515,16 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   const trendingTracks = useMemo(() => {
     const needle = audioQuery.trim().toLowerCase();
-    return AUDIO_TRACKS.filter((track) => {
-      if (audioTab === 'saved' && !savedTrackIds.includes(track.id)) return false;
-      if (audioTab === 'trending' && !TRENDING_TRACK_IDS.includes(track.id) && audioTab === 'trending') {
-        // Trending tab shows the trending tracks; search covers the full list.
-        if (!needle) return false;
-      }
-      if (!needle) return true;
-      return (
+    const source =
+      audioTab === 'saved'
+        ? Object.values(seenTracks).filter((track) => savedTrackIds.includes(track.id))
+        : audioResults;
+    if (!needle) return source;
+    return source.filter(
+      (track) =>
         track.title.toLowerCase().includes(needle) || track.artist.toLowerCase().includes(needle)
-      );
-    });
-  }, [audioQuery, audioTab, savedTrackIds]);
+    );
+  }, [audioQuery, audioTab, audioResults, savedTrackIds, seenTracks]);
 
   const stickerItems = useMemo(() => {
     const needle = stickerQuery.trim().toLowerCase();
@@ -1994,36 +2057,73 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const renderAudioSheet = () => (
     <BottomSheetScrollView
       style={styles.sheetFill}
-      contentContainerStyle={styles.sheetContent}
+      contentContainerStyle={[styles.sheetContent, styles.audioSheetContent]}
+      showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled">
-      <View style={styles.sheetHeader}>
-        <Text style={styles.sheetTitle}>Audio</Text>
-        <TouchableOpacity onPress={closeSheet} style={styles.sheetClose} accessibilityLabel="Close audio sheet">
-          <Ionicons name="close" size={22} color={colors.text} />
-        </TouchableOpacity>
-      </View>
-
       <View style={styles.searchBar}>
-        <Ionicons name="search" size={16} color={colors.secondary} />
+        <Ionicons name="search" size={19} color="rgba(255, 255, 255, 0.8)" />
         <TextInput
           style={styles.searchInput}
           value={audioQuery}
           onChangeText={setAudioQuery}
           placeholder="Search music"
-          placeholderTextColor={colors.secondary}
+          placeholderTextColor="rgba(255, 255, 255, 0.65)"
           autoCorrect={false}
           returnKeyType="search"
         />
+        {audioQuery.length > 0 ? (
+          <TouchableOpacity
+            onPress={() => setAudioQuery('')}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search">
+            <Ionicons name="close-circle" size={18} color="rgba(255, 255, 255, 0.65)" />
+          </TouchableOpacity>
+        ) : null}
       </View>
 
-      <View style={styles.segmentRow}>
-        <Chip label="Trending" active={audioTab === 'trending'} onPress={() => setAudioTab('trending')} />
-        <Chip label="Saved" active={audioTab === 'saved'} onPress={() => setAudioTab('saved')} />
+      <View style={styles.audioTabs}>
+        <TouchableOpacity
+          style={styles.audioTab}
+          onPress={() => setAudioTab('trending')}
+          accessibilityRole="button"
+          accessibilityLabel="For you">
+          <Text
+            style={[styles.audioTabText, audioTab === 'trending' ? styles.audioTabTextActive : null]}>
+            For you
+          </Text>
+          {audioTab === 'trending' ? <View style={styles.audioTabUnderline} /> : null}
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.audioTab}
+          onPress={() => setAudioTab('saved')}
+          accessibilityRole="button"
+          accessibilityLabel="Saved">
+          <Text
+            style={[styles.audioTabText, audioTab === 'saved' ? styles.audioTabTextActive : null]}>
+            Saved
+          </Text>
+          {audioTab === 'saved' ? <View style={styles.audioTabUnderline} /> : null}
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.audioClose}
+          onPress={closeSheet}
+          accessibilityRole="button"
+          accessibilityLabel="Close audio sheet">
+          <Ionicons name="close" size={20} color="#FFFFFF" />
+        </TouchableOpacity>
       </View>
 
-      {trendingTracks.length === 0 ? (
-        <Text style={styles.sheetHint}>
-          {audioTab === 'saved' ? 'No saved tracks yet. Tap the bookmark on a track.' : 'No tracks match your search.'}
+      {audioLoading && trendingTracks.length === 0 ? (
+        <ActivityIndicator style={styles.audioHint} color={colors.text} />
+      ) : trendingTracks.length === 0 ? (
+        <Text style={styles.audioHint}>
+          {audioError
+            ? audioError
+            : audioTab === 'saved'
+              ? 'No saved tracks yet. Tap the bookmark on a track.'
+              : audioQuery.trim()
+                ? 'No tracks match your search.'
+                : 'No tracks available right now.'}
         </Text>
       ) : (
         trendingTracks.map((track) => {
@@ -2033,31 +2133,53 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           return (
             <View key={track.id} style={[styles.trackRow, selected ? styles.trackRowSelected : null]}>
               <TouchableOpacity
-                style={styles.trackPlay}
-                onPress={() => void toggleTrackPreview(track)}
-                accessibilityRole="button"
-                accessibilityLabel={playing ? `Pause ${track.title}` : `Play ${track.title}`}>
-                <Ionicons name={playing ? 'pause' : 'play'} size={17} color={colors.text} />
-              </TouchableOpacity>
-              <TouchableOpacity
                 style={styles.trackText}
                 onPress={() => setAudio(track)}
                 accessibilityRole="button"
                 accessibilityLabel={`Use ${track.title}`}>
-                <Text style={[styles.trackTitle, selected ? { color: colors.primary } : null]} numberOfLines={1}>
-                  {track.title}
-                </Text>
-                <Text style={styles.trackArtist} numberOfLines={1}>
-                  {track.artist} · {formatDuration(track.duration)}
-                </Text>
+                {track.artworkUrl ? (
+                  <Image
+                    source={{ uri: track.artworkUrl }}
+                    style={styles.trackArtwork}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <View style={[styles.trackArtwork, styles.trackArtworkFallback]}>
+                    <Ionicons name="musical-notes" size={22} color="#FFFFFF" />
+                  </View>
+                )}
+                <View style={styles.trackMeta}>
+                  <View style={styles.trackTitleRow}>
+                    <Text
+                      style={[styles.trackTitle, selected ? { color: colors.primary } : null]}
+                      numberOfLines={1}>
+                      {track.title}
+                    </Text>
+                    {selected ? <Ionicons name="checkmark-circle" size={16} color={colors.primary} /> : null}
+                  </View>
+                  <Text style={styles.trackArtist} numberOfLines={1}>
+                    {track.artist} · {formatDuration(track.duration)}
+                  </Text>
+                </View>
               </TouchableOpacity>
-              {selected ? <Ionicons name="checkmark-circle" size={19} color={colors.primary} /> : null}
               <TouchableOpacity
                 style={styles.trackSave}
                 onPress={() => toggleSavedTrack(track.id)}
                 accessibilityRole="button"
                 accessibilityLabel={saved ? `Remove ${track.title} from saved` : `Save ${track.title}`}>
-                <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={18} color={colors.text} />
+                <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={19} color="#FFFFFF" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.trackPlay}
+                onPress={() => void toggleTrackPreview(track)}
+                accessibilityRole="button"
+                accessibilityLabel={playing ? `Pause ${track.title}` : `Play ${track.title}`}>
+                <Ionicons
+                  name={playing ? 'pause' : 'play'}
+                  size={17}
+                  color="#FFFFFF"
+                  style={playing ? undefined : styles.trackPlayIcon}
+                />
               </TouchableOpacity>
             </View>
           );
@@ -2534,8 +2656,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         snapPoints={snapPoints}
         enablePanDownToClose
         backdropComponent={renderBackdrop}
-        backgroundStyle={styles.sheetBg}
-        handleIndicatorStyle={styles.sheetHandle}
+        backgroundStyle={sheetKind === 'audio' ? styles.audioSheetBg : styles.sheetBg}
+        handleIndicatorStyle={sheetKind === 'audio' ? styles.audioSheetHandle : styles.sheetHandle}
         keyboardBlurBehavior="restore"
         onDismiss={() => {
           setSheetKind(null);
@@ -3289,9 +3411,22 @@ const styles = StyleSheet.create({
   sheetBg: {
     backgroundColor: colors.sheet,
   },
+  audioSheetBg: {
+    backgroundColor: 'rgba(18, 18, 20, 0.78)',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+  },
   sheetHandle: {
     backgroundColor: '#444444',
     width: 40,
+  },
+  audioSheetHandle: {
+    backgroundColor: 'rgba(255, 255, 255, 0.55)',
+    width: 40,
+  },
+  audioSheetContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 32,
   },
   sheetFill: {
     flex: 1,
@@ -3336,62 +3471,127 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.border,
+    gap: 10,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     borderRadius: radius.md,
-    paddingHorizontal: 12,
-    height: 42,
-    marginBottom: 8,
+    paddingHorizontal: 16,
+    height: 48,
+    marginBottom: 6,
   },
   searchInput: {
     flex: 1,
-    color: colors.text,
-    fontSize: 14,
+    color: '#FFFFFF',
+    fontSize: 16,
     paddingVertical: 0,
   },
-  segmentRow: {
+  audioTabs: {
     flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
+    alignItems: 'center',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(255, 255, 255, 0.18)',
+    marginBottom: 4,
+  },
+  audioTab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  audioTabText: {
+    color: 'rgba(255, 255, 255, 0.55)',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  audioTabTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+  },
+  audioTabUnderline: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 2,
+    backgroundColor: '#FFFFFF',
+  },
+  audioClose: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 4,
+  },
+  audioHint: {
+    color: 'rgba(255, 255, 255, 0.75)',
+    fontSize: 14,
+    lineHeight: 20,
+    paddingVertical: 20,
+    textAlign: 'center',
   },
   trackRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    minHeight: 52,
-    paddingHorizontal: 6,
+    gap: 8,
+    minHeight: 68,
+    paddingVertical: 6,
     borderRadius: 12,
-    marginBottom: 4,
   },
   trackRowSelected: {
-    backgroundColor: 'rgba(0, 149, 246, 0.14)',
-  },
-  trackPlay: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
   },
   trackText: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 4,
   },
-  trackTitle: {
-    color: colors.text,
-    fontSize: 14,
-    fontWeight: '700',
+  trackArtwork: {
+    width: 52,
+    height: 52,
+    borderRadius: 8,
   },
-  trackArtist: {
-    color: colors.secondary,
-    fontSize: 12,
-    marginTop: 1,
-  },
-  trackSave: {
-    width: 36,
-    height: 36,
+  trackArtworkFallback: {
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  trackMeta: {
+    flex: 1,
+  },
+  trackTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  trackTitle: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  trackArtist: {
+    color: 'rgba(255, 255, 255, 0.68)',
+    fontSize: 14,
+    marginTop: 2,
+  },
+  trackSave: {
+    width: 34,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackPlay: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 4,
+  },
+  trackPlayIcon: {
+    marginLeft: 2,
   },
   stickerHeader: {
     paddingTop: 2,

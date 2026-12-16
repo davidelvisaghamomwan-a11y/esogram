@@ -16,7 +16,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useTheme } from '@/lib/theme';
-import { MOCK_AUDIO } from '@/lib/mockAll';
 import { useNotesStore, type NoteAudience, type NoteType } from '@/store/notesStore';
 import { useProfileStore } from '@/store/profileStore';
 import { Notice, Sheet, useNotice } from '@/components/profile/ui';
@@ -30,6 +29,8 @@ export default function CreateNoteScreen() {
     text?: string;
     emoji?: string;
     musicId?: string;
+    musicTitle?: string;
+    musicArtist?: string;
     audience?: string;
     noteType?: string;
   }>();
@@ -55,6 +56,12 @@ export default function CreateNoteScreen() {
   const [musicId, setMusicId] = useState<string | undefined>(
     typeof params.musicId === 'string' ? params.musicId : mine?.music?.audioId
   );
+  const [musicTitle, setMusicTitle] = useState<string>(
+    typeof params.musicTitle === 'string' ? params.musicTitle : mine?.music?.title ?? ''
+  );
+  const [musicArtist, setMusicArtist] = useState<string>(
+    typeof params.musicArtist === 'string' ? params.musicArtist : mine?.music?.artist ?? ''
+  );
   const [videoUrl, setVideoUrl] = useState<string | null>(mine?.videoUrl ?? null);
   const [videoPoster, setVideoPoster] = useState<string | null>(mine?.videoPoster ?? null);
   const [audience, setAudience] = useState<NoteAudience>(
@@ -74,10 +81,14 @@ export default function CreateNoteScreen() {
   }, [hydrate]);
 
   useEffect(() => {
-    if (typeof params.musicId === 'string' && params.musicId) setMusicId(params.musicId);
-  }, [params.musicId]);
+    if (typeof params.musicId === 'string' && params.musicId) {
+      setMusicId(params.musicId);
+      if (typeof params.musicTitle === 'string') setMusicTitle(params.musicTitle);
+      if (typeof params.musicArtist === 'string') setMusicArtist(params.musicArtist);
+    }
+  }, [params.musicId, params.musicTitle, params.musicArtist]);
 
-  const music = MOCK_AUDIO.find((item) => item.id === musicId);
+  const music = musicId ? { id: musicId, title: musicTitle || 'Music', artist: musicArtist } : undefined;
 
   // Keep the draft while the music picker is open. It replaces itself with this
   // screen, so the text has to travel in the URL.
@@ -293,7 +304,11 @@ export default function CreateNoteScreen() {
               </Text>
               {music ? (
                 <Pressable
-                  onPress={() => setMusicId(undefined)}
+                  onPress={() => {
+                    setMusicId(undefined);
+                    setMusicTitle('');
+                    setMusicArtist('');
+                  }}
                   hitSlop={8}
                   accessibilityLabel="Remove music">
                   <Ionicons name="close" size={18} color={theme.textMuted} />

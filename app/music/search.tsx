@@ -1,42 +1,73 @@
 /**
  * Music search — /music/search (esogram://music/search)
  *
- * Debounced live filter over the local library. Trending words fill the empty
- * field, so a cold search is one tap away.
+ * Debounced live search over the global Audius catalogue through the Worker.
+ * Style chips fill the empty field, so a cold search is one tap away.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { type } from '@/lib/typography';
-import { MUSIC_TRENDING } from '@/lib/mockAll';
+import { MUSIC_CATEGORIES } from '@/lib/musicDiscovery';
+import { MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
 import { useMusicStore } from '@/store/musicStore';
+import { useAudioPreviewStore } from '@/store/audioPreviewStore';
 import { AudioRow } from '@/components/music/AudioRow';
 import { goBack } from '@/utils/navigation';
+
+const SUGGESTIONS = MUSIC_CATEGORIES.slice(1, 9).map((item) => item.label);
 
 export default function MusicSearchScreen() {
   const theme = useTheme();
   const { gutter, contentMax } = useLayout();
-  const search = useMusicStore((state) => state.search);
+  const searchTracks = useMusicStore((state) => state.searchTracks);
   const savedIds = useMusicStore((state) => state.savedIds);
   const toggleSave = useMusicStore((state) => state.toggleSave);
   const hydrate = useMusicStore((state) => state.hydrate);
+  const previewTrack = useAudioPreviewStore((state) => state.track);
+  const previewWanted = useAudioPreviewStore((state) => state.wanted);
+  const playPreview = useAudioPreviewStore((state) => state.play);
   const [query, setQuery] = useState('');
-  const [debounced, setDebounced] = useState('');
-  const [playing, setPlaying] = useState<string | null>(null);
+  const [results, setResults] = useState<AudioTrack[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(query), 300);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  const results = search(debounced);
+    const value = query.trim();
+    if (!value) {
+      setResults([]);
+      setLoading(false);
+      setError('');
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    setError('');
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await searchTracks(value);
+        if (active) setResults(rows);
+      } catch {
+        if (active) {
+          setResults([]);
+          setError(MUSIC_UNAVAILABLE);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query, searchTracks]);
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -62,9 +93,9 @@ export default function MusicSearchScreen() {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 40, width: contentMax, alignSelf: 'center' }}>
         {!query ? (
           <View style={{ padding: 14 }}>
-            <Text style={[styles.section, type.bodyStrong, { color: theme.text }]}>Trending searches</Text>
+            <Text style={[styles.section, type.bodyStrong, { color: theme.text }]}>Browse styles</Text>
             <View style={styles.chips}>
-              {MUSIC_TRENDING.map((word) => (
+              {SUGGESTIONS.map((word) => (
                 <Pressable key={word} onPress={() => setQuery(word)} style={[styles.chip, { backgroundColor: theme.surfaceAlt }]}>
                   <Text style={[styles.chipText, { color: theme.text }]}>{word}</Text>
                 </Pressable>
@@ -72,20 +103,33 @@ export default function MusicSearchScreen() {
             </View>
           </View>
         ) : null}
-        {query && results.length === 0 ? (
+        {loading ? <ActivityIndicator style={{ marginTop: 30 }} color={theme.textMuted} /> : null}
+        {query && error ? (
+          <Text style={[styles.empty, { color: theme.textMuted }]}>{error}</Text>
+        ) : null}
+        {query && !loading && !error && results.length === 0 ? (
           <Text style={[styles.empty, { color: theme.textMuted }]}>No music matches “{query}”.</Text>
         ) : null}
-        {results.map((track, index) => (
-          <AudioRow
-            key={track.id}
-            track={track}
-            index={index}
-            saved={savedIds.includes(track.id)}
-            playing={playing === track.id}
-            onPlay={() => setPlaying(playing === track.id ? null : track.id)}
-            onSave={() => toggleSave(track.id)}
-          />
-        ))}
+        {results.map((track, index) => {
+          const playing = previewWanted && previewTrack?.id === track.id;
+          return (
+            <AudioRow
+              key={track.id}
+              track={track}
+              index={index}
+              saved={savedIds.includes(track.id)}
+              playing={playing}
+              onPlay={() => {
+                if (playing) {
+                  useAudioPreviewStore.getState().toggle();
+                  return;
+                }
+                playPreview({ id: track.id, title: track.title, artist: track.artist, url: track.previewUrl });
+              }}
+              onSave={() => toggleSave(track.id)}
+            />
+          );
+        })}
       </ScrollView>
     </SafeAreaView>
   );
@@ -101,5 +145,5 @@ const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },
   chipText: { fontSize: 13 },
-  empty: { textAlign: 'center', paddingTop: 40, fontSize: 14 },
+  empty: { textAlign: 'center', paddingTop: 40, fontSize: 14, paddingHorizontal: 16 },
 });
