@@ -21,6 +21,8 @@ type Props = {
   height: number;
   /** The post is on screen; videos may play. */
   active: boolean;
+  prepare?: boolean;
+  onPlaybackStarted?: (postId: string) => void;
   labels: Labels;
   /** The post's chosen soundtrack, played by any video slide on screen. */
   audio?: PostAudio;
@@ -38,6 +40,8 @@ export function PostCarousel({
   width,
   height,
   active,
+  prepare = false,
+  onPlaybackStarted,
   labels,
   audio,
   onDoubleTapLike,
@@ -97,6 +101,8 @@ export function PostCarousel({
                   width={width}
                   height={slideHeight}
                   active={active && page === index}
+                  prepare={prepare && index === 0}
+                  onPlaybackStarted={onPlaybackStarted}
                   labels={labels}
                   audio={audio}
                   onDoubleTapLike={onDoubleTapLike}

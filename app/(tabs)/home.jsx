@@ -6,6 +6,7 @@ import {
   FlatList,
   Image,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -30,7 +31,7 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import { useTabStore } from '@/store/tabStore';
 import { useFeedViewStore } from '@/store/feedViewStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
-import { TOUCH_TARGET, useLayout } from '@/lib/layout';
+import { TOUCH_TARGET, useLayout, WEB_ASIDE_BREAKPOINT, WEB_NAV_BREAKPOINT } from '@/lib/layout';
 import { Icon } from '@/components/Icon';
 import { PostCard } from '@/components/PostCard';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
@@ -46,6 +47,7 @@ import { AdBanner } from '@/components/ads/AdBanner';
 import { FeedToast } from '@/components/feed/FeedToast';
 import { PLACEMENTS } from '@/config/ads';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
+import { WebHomeAside } from '@/components/feed/WebHomeAside';
 import { useSuggestedStore } from '@/store/suggestedStore';
 import {
   fetchSessionUser,
@@ -55,9 +57,10 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
-import { nextFeedImageUris } from '@/lib/media/feedPlayback';
+import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useDmStore } from '@/store/dmStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
@@ -75,7 +78,9 @@ const Home = () => {
   const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
   const { t } = useLanguage();
   const theme = useTheme();
-  const { gutter, contentMax, safeBottom } = useLayout();
+  const { gutter, contentMax, safeBottom, width } = useLayout();
+  const desktopWeb = Platform.OS === 'web' && width >= WEB_NAV_BREAKPOINT;
+  const showWebAside = desktopWeb && width >= WEB_ASIDE_BREAKPOINT;
   const router = useRouter();
 
   const [posts, setPosts] = useState([]);
@@ -253,6 +258,13 @@ const Home = () => {
   const homeTick = useTabStore((state) => state.scrollTicks.home);
   const openCreateSheet = useTabStore((state) => state.openCreateSheet);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
+  const [startedVideoId, setStartedVideoId] = useState(null);
+  const videoDataSaver = useFeedVideoStore((state) => state.dataSaver);
+  const videoAutoplay = useFeedVideoStore((state) => state.autoplay);
+  const videoPrefsReady = useFeedVideoStore((state) => state.preferencesHydrated);
+  useEffect(() => {
+    if (!visibleId) setStartedVideoId(null);
+  }, [visibleId]);
 
   const showNote = useCallback((message) => {
     setNote(message);
@@ -681,6 +693,9 @@ const Home = () => {
     // Any AI post left over goes to the end of the loaded feed.
     return next < extra.length ? [...mixed, ...extra.slice(next)] : mixed;
   }, [feedPosts, aiPosts, aiAuthors, aiWanted]);
+  const preparedVideoId = Platform.OS === 'android' && videoPrefsReady
+    ? nextFeedVideoToPrepare(feedItems, visibleId, startedVideoId, videoDataSaver, videoAutoplay)
+    : null;
   const viewName =
     feedView === 'following'
       ? 'Following'
@@ -780,6 +795,7 @@ const Home = () => {
         </View>
       ) : null}
 
+      <View style={desktopWeb ? styles.webFeedRow : styles.feedRow}>
       <FlatList
         ref={listRef}
         data={feedItems}
@@ -796,7 +812,7 @@ const Home = () => {
         // Ad videos measure their place in the window on every scroll.
         onScroll={notifyScroll}
         scrollEventThrottle={16}
-        style={styles.list}
+        style={[styles.list, desktopWeb && styles.webFeedList, desktopWeb && { maxWidth: contentMax }]}
         contentContainerStyle={[
           styles.listContent,
           { width: '100%', maxWidth: contentMax, alignSelf: 'center', paddingBottom: 8 + safeBottom },
@@ -911,6 +927,8 @@ const Home = () => {
                 post={item.post}
                 labels={labels}
                 isVisible={visibleId === item.post.id}
+                prepareVideo={preparedVideoId === item.post.id}
+                onPlaybackStarted={setStartedVideoId}
                 onToggleLike={handleToggleLike}
                 onToggleSave={handleToggleSave}
                 onOpenComments={handleOpenComments}
@@ -942,6 +960,8 @@ const Home = () => {
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.6}
       />
+      {showWebAside ? <WebHomeAside /> : null}
+      </View>
 
       {/* Bottom banner: 320x50, dismissible, above the tab bar. */}
       <AdBanner placement="feed" />
@@ -1094,6 +1114,9 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
   },
+  feedRow: { flex: 1 },
+  webFeedRow: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'stretch' },
+  webFeedList: { flexGrow: 1, flexShrink: 1 },
   listContent: {
     flexGrow: 1,
   },

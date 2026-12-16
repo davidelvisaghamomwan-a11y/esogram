@@ -12,6 +12,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 /** Minimum touch target, in density-independent pixels. */
 export const TOUCH_TARGET = 48;
 
+/** Desktop web navigation and feed breakpoints; native layouts stay unchanged. */
+export const WEB_NAV_BREAKPOINT = 768;
+export const WEB_WIDE_NAV_BREAKPOINT = 1260;
+export const WEB_ASIDE_BREAKPOINT = 1200;
+export const WEB_NAV_WIDTH = 240;
+export const WEB_COMPACT_NAV_WIDTH = 72;
+export const WEB_ASIDE_WIDTH = 300;
+
 /** Author names in feed and profile post cards. */
 export const POST_AUTHOR_FONT_SIZE = 17;
 

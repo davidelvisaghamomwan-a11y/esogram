@@ -24,6 +24,8 @@ type FeedVideoState = {
   isMutedGlobal: boolean;
   autoplay: boolean;
   dataSaver: boolean;
+  /** Optional preloads wait until the saved preferences have been read. */
+  preferencesHydrated: boolean;
   /** Draw the clickable username and audio line over video clips in the feed. */
   showVideoHeaderOverlay: boolean;
   /** Feed posts seen this session, so a video deep link can open its card. */
@@ -57,6 +59,7 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
   isMutedGlobal: true,
   autoplay: true,
   dataSaver: false,
+  preferencesHydrated: false,
   showVideoHeaderOverlay: true,
   cachedPosts: {},
 
@@ -117,6 +120,8 @@ export const useFeedVideoStore = create<FeedVideoState>((set, get) => ({
       });
     } catch {
       // Broken storage keeps the defaults: muted, autoplay on, full quality.
+    } finally {
+      set({ preferencesHydrated: true });
     }
   },
 
