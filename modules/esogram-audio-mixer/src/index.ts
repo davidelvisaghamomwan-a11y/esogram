@@ -1,4 +1,4 @@
-import { requireNativeModule } from 'expo-modules-core';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 
 export type AudioMixOptions = {
   /** Offset into the selected music file, in milliseconds. */
@@ -22,4 +22,28 @@ type NativeAudioMixer = {
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
 };
 
-export default requireNativeModule<NativeAudioMixer>('EsogramAudioMixer');
+/**
+ * Optional on purpose: an app build that does not include this native module
+ * (Expo Go, web, or an older installed build) must still open. Only mixing a
+ * soundtrack needs the native module, and that throws a clear error below.
+ */
+const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
+
+export function isAudioMixerAvailable(): boolean {
+  return NativeMixer != null;
+}
+
+export default {
+  async mix(
+    videoUri: string,
+    musicUri: string,
+    options: AudioMixOptions,
+  ): Promise<AudioMixResult> {
+    if (!NativeMixer) {
+      throw new Error(
+        'Soundtrack mixing needs the latest Esogram app build. Update the app and try again.',
+      );
+    }
+    return NativeMixer.mix(videoUri, musicUri, options);
+  },
+} satisfies NativeAudioMixer;

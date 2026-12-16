@@ -1,7 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
-const editedMediaDirectory = new Directory(Paths.document, 'edited-media');
-
 /**
  * Editor SDK outputs live in the cache directory. Copy them into documents
  * before storing a draft so Android/iOS cache eviction cannot discard edits.
@@ -11,6 +9,9 @@ export async function persistEditorExport(uri: string, fileName: string): Promis
     throw new Error('The editor returned a file that is not stored locally.');
   }
 
+  // Resolve the directory lazily: this module is loaded at app start through
+  // the story store, where the document directory may not exist yet (web).
+  const editedMediaDirectory = new Directory(Paths.document, 'edited-media');
   if (!editedMediaDirectory.exists) {
     editedMediaDirectory.create({ idempotent: true, intermediates: true });
   }
