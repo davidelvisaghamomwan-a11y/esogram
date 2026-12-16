@@ -100,8 +100,8 @@ export function PostCaption({
     </Text>
     <Sheet visible={actionsOpen} onClose={() => setActionsOpen(false)} title="Caption">
       <ListRow title="Copy Caption" onPress={() => void copy(caption)} />
-      {mention ? <ListRow title="Copy Mention Link" onPress={() => void copy(`https://esogram.app${mentionRoute(mention.value)}`)} /> : null}
-      {hashtag ? <ListRow title="Copy Hashtag Link" onPress={() => void copy(`https://esogram.app${hashtagRoute(hashtag.value)}`)} /> : null}
+      {mention ? <ListRow title="Copy Mention Link" onPress={() => void copy(`https://esogram.com${mentionRoute(mention.value)}`)} /> : null}
+      {hashtag ? <ListRow title="Copy Hashtag Link" onPress={() => void copy(`https://esogram.com${hashtagRoute(hashtag.value)}`)} /> : null}
       {onReport ? <ListRow title="Report" onPress={() => { setActionsOpen(false); onReport(); }} /> : null}
     </Sheet>
     </>

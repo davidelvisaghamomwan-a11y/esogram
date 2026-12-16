@@ -157,6 +157,18 @@ jobs:
           test -n "$APKSIGNER" || { echo "::error::Android apksigner was not found"; exit 1; }
           "$APKSIGNER" verify --verbose --print-certs "$APK" | tee /tmp/esogram-apk-signature.txt
           grep -Eq "(Signer #1|V[0-9]+ Signer): certificate SHA-256 digest:" /tmp/esogram-apk-signature.txt
+          node <<'NODE'
+          const fs = require('node:fs');
+          const output = fs.readFileSync('/tmp/esogram-apk-signature.txt', 'utf8');
+          const match = output.match(/(?:Signer #1|V[0-9]+ Signer): certificate SHA-256 digest:\s*([0-9a-f:]+)/i);
+          const links = JSON.parse(fs.readFileSync('../public/.well-known/assetlinks.json', 'utf8'));
+          const fingerprints = links.filter(link => link.target?.package_name === 'com.esogram.app')
+            .flatMap(link => link.target.sha256_cert_fingerprints || [])
+            .map(value => value.replace(/:/g, '').toLowerCase());
+          if (!match || !fingerprints.includes(match[1].replace(/:/g, '').toLowerCase())) {
+            throw new Error('Release signing certificate does not match the Android App Links association.');
+          }
+          NODE
 
       - name: Verify Google Sign-In Android signing certificate
         working-directory: android

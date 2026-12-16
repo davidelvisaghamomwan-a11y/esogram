@@ -37,7 +37,11 @@
           "data": [
             {
               "scheme": "https",
-              "host": "esogram.app"
+              "host": "esogram.com"
+            },
+            {
+              "scheme": "https",
+              "host": "www.esogram.com"
             }
           ],
           "category": [

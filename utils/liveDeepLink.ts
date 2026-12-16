@@ -15,7 +15,7 @@
  * stream. `esogram://live/go`, `/live/schedule` and `/live/archive` are the
  * static screens, checked before the id so "go" is never an id.
  */
-import { APP_SCHEME, APP_DOMAIN } from '@/utils/deepLink';
+import { APP_SCHEME, APP_DOMAIN, stripLinkPrefix } from '@/utils/deepLink';
 
 export const LIVE_LINK_PATHS = {
   'live/go': 'live/go',
@@ -45,14 +45,6 @@ export function shareLiveLink(liveId: string): string {
   return buildLiveWebLink('live/watch', liveId);
 }
 
-const PREFIXES = [
-  'esogram://',
-  'https://esogram.app/',
-  'https://esogram.app',
-  'https://www.esogram.app/',
-  'esogram://',
-];
-
 export type ParsedLiveLink = {
   screen: LiveScreenName | null;
   path: string;
@@ -69,12 +61,10 @@ export type ParsedLiveLink = {
  */
 export function parseLiveLink(url: string | null | undefined): ParsedLiveLink | null {
   if (!url) return null;
-  const prefix = PREFIXES.find((candidate) =>
-    url.trim().toLowerCase().startsWith(candidate.toLowerCase())
-  );
-  if (!prefix) return null;
+  const path = stripLinkPrefix(url.trim());
+  if (path === null) return null;
 
-  const rest = url.trim().slice(prefix.length).split('#')[0];
+  const rest = path.split('#')[0];
   const [rawPath, query = ''] = rest.split('?');
   const parts = rawPath
     .replace(/^\/+|\/+$/g, '')

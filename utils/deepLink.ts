@@ -11,16 +11,20 @@
  * and from `Linking.addEventListener('url')` (warm start).
  */
 
-export const APP_DOMAIN = 'https://esogram.app';
+export const APP_DOMAIN = 'https://esogram.com';
 export const APP_SCHEME = 'esogram://';
 
 /** Every prefix the app answers to, longest first so `esogram://` wins over `esogram:`. */
 export const LINK_PREFIXES = [
   'esogram://',
+  'https://esogram.com/',
+  'https://esogram.com',
+  'https://www.esogram.com/',
+  'https://www.esogram.com',
   'https://esogram.app/',
   'https://esogram.app',
   'https://www.esogram.app/',
-  'esogram://',
+  'https://www.esogram.app',
 ] as const;
 
 export type DeepLinkRoute =
@@ -240,9 +244,11 @@ function parseQuery(query: string): Record<string, string> {
 }
 
 /** Removes the scheme or the https host. Returns null for an unknown prefix. */
-function stripPrefix(url: string): string | null {
+export function stripLinkPrefix(url: string): string | null {
   for (const prefix of LINK_PREFIXES) {
-    if (url.toLowerCase().startsWith(prefix.toLowerCase())) {
+    const next = url[prefix.length];
+    if (url.toLowerCase().startsWith(prefix.toLowerCase()) &&
+        (prefix.endsWith('/') || next === undefined || next === '?' || next === '#')) {
       return url.slice(prefix.length).replace(/^\/+/, '');
     }
   }
@@ -257,7 +263,10 @@ function stripPrefix(url: string): string | null {
  */
 export function parseDeepLink(url: string | null | undefined): DeepLink | null {
   if (!url) return null;
-  const rest = stripPrefix(url.trim());
+  const clean = url.trim();
+  // Let the root URL use the normal sign-in/session restoration flow.
+  if (/^https:\/\/(?:www\.)?esogram\.com\/?(?:[?#].*)?$/i.test(clean)) return null;
+  const rest = stripLinkPrefix(clean);
   if (rest === null) return null;
 
   const { path, query } = splitUrl(rest);

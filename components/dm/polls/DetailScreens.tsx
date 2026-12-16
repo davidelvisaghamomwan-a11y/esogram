@@ -183,7 +183,7 @@ export function PollDetailScreen({ pollId }: { pollId: string }) {
       ) : null}
       <Pressable
         onPress={() =>
-          void Share.share({ message: `https://esogram.app/direct/t/${poll.threadId}/poll/${poll.id}` })
+          void Share.share({ message: `https://esogram.com/direct/t/${poll.threadId}/poll/${poll.id}` })
         }
         style={[styles.primary, { backgroundColor: theme.accent }]}
         accessibilityRole="button">
