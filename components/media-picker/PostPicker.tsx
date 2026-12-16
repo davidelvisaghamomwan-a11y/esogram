@@ -16,8 +16,9 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
-import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AssetThumb } from '@/components/media-picker/AssetThumb';
 import type { PickerAsset } from '@/lib/mediaPickerData';
 import { useLayout } from '@/lib/layout';
 
@@ -45,6 +46,7 @@ export function PostPicker({
   multiSelect,
   album,
   error,
+  loading,
   loadingMore,
   onClose,
   onSettings,
@@ -67,6 +69,8 @@ export function PostPicker({
   multiSelect: boolean;
   album: string;
   error: string | null;
+  /** True while the first page of the library loads. */
+  loading?: boolean;
   loadingMore: boolean;
   onClose: () => void;
   onSettings: () => void;
@@ -216,7 +220,7 @@ export function PostPicker({
                 accessibilityLabel={`${asset.type === 'video' ? 'Video' : 'Photo'}, ${asset.width} by ${asset.height}${
                   order >= 0 ? `, selected number ${order + 1}` : ''
                 }`}>
-                <Image source={{ uri: asset.thumbnail ?? asset.uri }} style={styles.image} />
+                <AssetThumb asset={asset} />
                 {asset.type === 'video' ? (
                   <View style={styles.durationBadge}>
                     <Ionicons name="play" size={10} color="#FFFFFF" />
@@ -231,15 +235,24 @@ export function PostPicker({
               </Pressable>
             );
           }}
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <Text style={styles.emptyText}>No photos in Recents.</Text>
-              <Pressable onPress={onFiles} style={styles.filesButton} accessibilityRole="button" accessibilityLabel="Choose photos or videos">
-                <Text style={styles.filesText}>Choose photos or videos</Text>
-              </Pressable>
-            </View>
+          ListFooterComponent={
+            loading ? (
+              <ActivityIndicator color={DARK.text} style={{ paddingVertical: 24 }} />
+            ) : loadingMore ? (
+              <ActivityIndicator color={DARK.text} style={{ paddingVertical: 16 }} />
+            ) : !assets.length && !error ? (
+              // The camera tile keeps the list non-empty, so the empty message lives here.
+              <View style={styles.empty}>
+                <Text style={styles.emptyText}>No photos or videos found.</Text>
+                <Text style={styles.emptyHint}>
+                  If your gallery has items, allow photo access in Settings or choose files instead.
+                </Text>
+                <Pressable onPress={onFiles} style={styles.filesButton} accessibilityRole="button" accessibilityLabel="Choose photos or videos">
+                  <Text style={styles.filesText}>Choose photos or videos</Text>
+                </Pressable>
+              </View>
+            ) : null
           }
-          ListFooterComponent={loadingMore ? <ActivityIndicator color={DARK.text} style={{ paddingVertical: 16 }} /> : null}
         />
       </View>
     </View>
@@ -307,6 +320,7 @@ const styles = StyleSheet.create({
   },
   durationText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   image: { width: '100%', height: '100%' },
+  emptyHint: { color: DARK.muted, fontSize: 12, lineHeight: 17, textAlign: 'center', paddingHorizontal: 24 },
   videoBadge: {
     position: 'absolute',
     right: 6,

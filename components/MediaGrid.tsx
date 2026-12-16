@@ -13,8 +13,9 @@
  * add or remove. Multi-select off: a tap replaces the previous choice.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { memo, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AssetThumb } from '@/components/media-picker/AssetThumb';
 import { formatDuration, withinLimit, type PickerAsset } from '@/lib/mediaPickerData';
 import { PICKER_LAYOUT, type PickerTokens } from '@/lib/mediaPickerTheme';
 
@@ -128,7 +129,7 @@ function MediaGrid({
               order >= 0 ? `, selected ${order + 1}` : ''
             }${tooLong ? (trimOnTooLong ? ', too long, tap to trim' : ', too long') : ''}`}>
             <View style={[styles.tile, { backgroundColor: tokens.surface }]}>
-              <Thumb asset={item} />
+              <AssetThumb asset={item} />
 
               {/* Video: duration bottom-left + play icon in the middle. */}
               {item.type === 'video' ? (
@@ -164,57 +165,10 @@ function MediaGrid({
   );
 }
 
-/**
- * The still frame of a tile.
- *
- * On native a video has no poster in expo-media-library, so the frame is made
- * once with expo-video-thumbnails and cached by uri. On web the demo asset
- * already carries a thumbnail.
- */
-function Thumb({ asset }: { asset: PickerAsset }) {
-  const [uri, setUri] = useState(asset.thumbnail ?? (asset.type === 'image' ? asset.uri : ''));
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setUri(asset.thumbnail ?? (asset.type === 'image' ? asset.uri : ''));
-    setFailed(false);
-  }, [asset.id, asset.thumbnail, asset.type, asset.uri]);
-
-  // A video with no poster: ask the platform thumbnailer for frame 1s.
-  useEffect(() => {
-    if (uri || asset.type !== 'video') return;
-    let alive = true;
-    (async () => {
-      try {
-        const mod = await import('expo-video-thumbnails');
-        const result = await mod.getThumbnailAsync(asset.uri, { time: 1000 });
-        if (alive) setUri(result.uri);
-      } catch {
-        if (alive) setFailed(true);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [asset.type, asset.uri, uri]);
-
-  if (!uri || failed) {
-    return (
-      <View style={styles.thumbFallback}>
-        <Ionicons name={asset.type === 'video' ? 'videocam-outline' : 'image-outline'} size={22} color="#8E8E8E" />
-      </View>
-    );
-  }
-
-  return <Image source={{ uri }} style={styles.image} resizeMode="cover" />;
-}
-
 const styles = StyleSheet.create({
   list: { flex: 1 },
   content: { paddingBottom: 8 },
-  tile: { flex: 1, overflow: 'hidden' },
-  image: { width: '100%', height: '100%' },
-  thumbFallback: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#262626' },
+  tile: { flex: 1, overflow: 'hidden', minHeight: 1 },
   playBadge: {
     position: 'absolute',
     top: '50%',

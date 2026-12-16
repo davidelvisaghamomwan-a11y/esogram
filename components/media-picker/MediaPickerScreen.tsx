@@ -155,7 +155,12 @@ export function MediaPickerScreen({ kind }: Props) {
   // A video from a pick that also has photos waits here: the banner under the
   // album row opens it in the reel editor. The photos stay in this post.
   const [reelVideo, setReelVideo] = useState<PickerAsset | null>(null);
-  const [permission, requestPermission] = MediaLibrary.usePermissions();
+  // Only photos and videos are requested. Asking for audio on Android 14+
+  // makes "selected photos" access look like a denial.
+  const [permission, requestPermission] = MediaLibrary.usePermissions({
+    granularPermissions: ['photo', 'video'],
+  });
+  const [permissionError, setPermissionError] = useState<string | null>(null);
 
   // Prepare the store for this mode (a mode change starts clean).
   useEffect(() => {
@@ -219,6 +224,8 @@ export function MediaPickerScreen({ kind }: Props) {
       if (/storage|space|disk/i.test(message)) {
         Alert.alert('Storage is full', 'Free some space on your phone, then try again.');
       } else {
+        setRawAssets([]);
+        setAlbums([{ id: 'recents', title: 'Recents', count: 0 }]);
         setError('Could not read your photos. Try again.');
       }
     } finally {
@@ -261,8 +268,17 @@ export function MediaPickerScreen({ kind }: Props) {
         await loadLibrary();
         return;
       }
-      const status = permission?.granted ? permission : await requestPermission();
-      if (alive && status?.granted) await loadLibrary();
+      try {
+        const status = permission?.granted ? permission : await requestPermission();
+        if (!alive) return;
+        setPermissionError(null);
+        if (status?.granted) await loadLibrary();
+      } catch (cause) {
+        // A failed permission check must be shown, never read as an empty gallery.
+        if (!alive) return;
+        const detail = cause instanceof Error ? cause.message : '';
+        setPermissionError(detail || 'Esogram could not check your photo access.');
+      }
     })();
     return () => {
       alive = false;
@@ -270,6 +286,17 @@ export function MediaPickerScreen({ kind }: Props) {
     // The granted flag is the trigger; the permission object is read inside.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [permission?.granted, requestPermission, loadLibrary]);
+
+  /** Permission screen button: ask again and show any failure. */
+  const askForPermission = async () => {
+    setPermissionError(null);
+    try {
+      await requestPermission();
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : '';
+      setPermissionError(detail || 'Esogram could not check your photo access.');
+    }
+  };
 
   /* ------------------------------- Derived -------------------------------- */
   const assets = useMemo(() => {
@@ -814,26 +841,31 @@ export function MediaPickerScreen({ kind }: Props) {
     );
 
   /* ------------------------------- Permission ----------------------------- */
-  if (Platform.OS !== 'web' && permission && !permission.granted) {
+  if (Platform.OS !== 'web' && !permission?.granted) {
     return (
       <SafeAreaView style={[styles.screen, { backgroundColor: tokens.background }]} edges={['top']}>
         {header}
         <View style={styles.permission}>
           <Ionicons name="images-outline" size={54} color={tokens.muted} />
-          <Text style={[styles.permissionTitle, { color: tokens.text }]}>Allow access to photos</Text>
-          <Text style={[styles.permissionBody, { color: tokens.muted }]}>
-            The picker needs your gallery to show photos and videos. You can change this at any time.
+          <Text style={[styles.permissionTitle, { color: tokens.text }]}>
+            {permissionError ? 'Your photos are not available' : 'Allow access to photos'}
+          </Text>
+          <Text style={[styles.permissionBody, { color: permissionError ? '#FF6B6B' : tokens.muted }]}>
+            {permissionError ?? 'The picker needs your gallery to show photos and videos. You can change this at any time.'}
           </Text>
           <View style={{ height: 12 }} />
-          <PrimaryButton label="Allow access" onPress={() => void requestPermission()} />
+          <PrimaryButton
+            label={permissionError ? 'Try again' : 'Allow access'}
+            onPress={() => void askForPermission()}
+          />
           <Pressable onPress={openSettings} style={styles.settingsButton} accessibilityRole="button" accessibilityLabel="Open Settings">
             <Text style={[styles.settingsText, { color: tokens.muted }]}>Open Settings</Text>
           </Pressable>
-          {permission.canAskAgain ? null : (
+          {permission && !permission.canAskAgain ? (
             <Text style={[styles.permissionBody, { color: tokens.muted }]}>
               Access was denied. Open Settings to turn it on.
             </Text>
-          )}
+          ) : null}
         </View>
       </SafeAreaView>
     );
@@ -851,6 +883,7 @@ export function MediaPickerScreen({ kind }: Props) {
           multiSelect={multiSelect}
           album={currentAlbum}
           error={error ?? selectionError ?? null}
+          loading={loading}
           loadingMore={loadingMore}
           reelVideo={reelVideo ? { duration: reelVideo.duration } : null}
           onOpenReel={() => {
@@ -896,6 +929,7 @@ export function MediaPickerScreen({ kind }: Props) {
           multiSelect={multiSelect}
           album={currentAlbum}
           error={error ?? selectionError ?? null}
+          loading={loading}
           loadingMore={loadingMore}
           onClose={() => goBack('/home')}
           onSettings={() => go('/create/advanced-settings')}

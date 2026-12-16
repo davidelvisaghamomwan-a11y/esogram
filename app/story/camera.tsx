@@ -121,7 +121,7 @@ export default function StoryCameraScreen() {
     let alive = true;
     (async () => {
       try {
-        const status = await MediaLibrary.getPermissionsAsync();
+        const status = await MediaLibrary.getPermissionsAsync(false, ['photo', 'video']);
         if (!status.granted) return;
         const page = await MediaLibrary.getAssetsAsync({
           first: 1,
