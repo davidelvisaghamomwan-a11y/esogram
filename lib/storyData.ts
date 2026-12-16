@@ -29,7 +29,7 @@ export type StoryTextLayer = {
   y: number;
   color: string;
   size: number;
-  font: 'system' | 'serif' | 'mono' | 'pen' | 'italic' | 'strong' | 'light';
+  font: 'system' | 'serif' | 'mono' | 'pen' | 'italic' | 'strong' | 'light' | 'modern' | 'neon' | 'dm-sans';
   background: boolean;
   /** Optional on older stories; defaults to centered, still text. */
   alignment?: 'left' | 'center' | 'right';
@@ -83,7 +83,7 @@ export type StorySticker =
   | (StickerBase & { type: 'slider'; emoji: string; value: number; question?: string; scale?: number })
   | (StickerBase & { type: 'mention'; username: string; userId?: string; userPhotoUrl?: string; scale?: number; style?: StoryMentionStyle })
   | (StickerBase & { type: 'location'; locationId: string; name: string; address?: string; latitude?: number; longitude?: number; scale?: number; style?: LocationStickerStyle })
-  | (StickerBase & { type: 'hashtag'; tag: string })
+  | (StickerBase & { type: 'hashtag'; tag: string; scale?: number })
   | (StickerBase & { type: 'link'; url: string; label: string; linkId?: string; scale?: number })
   | (StickerBase & {
       type: 'music';
@@ -148,6 +148,8 @@ export type Story = {
   archived?: boolean;
   /** Editor layers. */
   photoScale?: number;
+  photoX?: number;
+  photoY?: number;
   texts?: StoryTextLayer[];
   drawings?: StoryDrawing[];
   /** Filter name (config/filters.ts); the viewer redraws the same numbers. */
@@ -174,6 +176,18 @@ export type StoryDraft = {
   /** How many overlays the draft holds, for the row subtitle. */
   itemCount: number;
   photoScale?: number;
+  photoX?: number;
+  photoY?: number;
+  texts?: StoryTextLayer[];
+  stickers?: StorySticker[];
+  drawings?: StoryDrawing[];
+  filterId?: string;
+  filterIntensity?: number;
+  effect?: string;
+  music?: Story['music'];
+  videoVolume?: number;
+  musicVolume?: number;
+  audience?: Story['audience'];
 };
 
 export type StorySettings = {

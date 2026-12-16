@@ -55,6 +55,7 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { nextFeedImageUris } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
 import { useDmStore } from '@/store/dmStore';
@@ -445,17 +446,11 @@ const Home = () => {
     }
   }, []);
 
-  // Preload the next two photos once the visible post is known. expo-image
-  // keeps them in its memory/disk cache, so a swipe shows no grey box.
+  // Preload photos and video posters, without downloading videos as images.
   useEffect(() => {
     if (!visibleId) return;
-    const index = posts.findIndex((item) => item.id === visibleId);
-    if (index < 0) return;
-    posts.slice(index + 1, index + 3).forEach((post) => {
-      const media = post.media?.[0];
-      const raw = media?.url;
-      const uri = typeof raw === 'string' ? raw : raw?.uri;
-      if (uri) ExpoImage.prefetch(uri).catch(() => {});
+    nextFeedImageUris(posts, visibleId).forEach((uri) => {
+      ExpoImage.prefetch(uri).catch(() => {});
     });
   }, [posts, visibleId]);
 

@@ -15,7 +15,10 @@ export function storyTextStyle(layer: Pick<StoryTextLayer, 'color' | 'size' | 'f
     textAlign: layer.alignment ?? 'center',
     fontFamily: layer.font === 'pen' ? fonts2026.penBold
       : layer.font === 'mono' ? fonts2026.mono
+      : layer.font === 'modern' ? fonts2026.sansMedium
+      : layer.font === 'dm-sans' ? fonts2026.sansBold
       : layer.font === 'serif' ? (Platform.OS === 'android' ? 'serif' : 'Georgia') : undefined,
+    ...(layer.font === 'neon' ? { textShadowColor: layer.color, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 10 } : {}),
     backgroundColor: layer.background ? 'rgba(0,0,0,0.55)' : 'transparent',
     paddingHorizontal: layer.background ? 8 : 0,
     paddingVertical: layer.background ? 3 : 0,

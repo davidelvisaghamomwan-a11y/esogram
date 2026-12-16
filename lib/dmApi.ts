@@ -11,6 +11,14 @@
  */
 import { apiRequest } from '@/lib/api';
 
+/** Only send new story attachments when the server enforces recipient blocks. */
+export async function supportsMessageBlocks(): Promise<boolean> {
+  try {
+    const result = await apiRequest<{ photo_blocks_enforced?: boolean }>('/api/threads/privacy-capabilities');
+    return result.photo_blocks_enforced === true;
+  } catch { return false; }
+}
+
 export type ThreadRow = {
   id: string;
   created_at: string;

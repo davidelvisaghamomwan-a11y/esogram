@@ -136,7 +136,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
     const votes: [number, number] = [sticker.options[0]?.votes ?? 0, sticker.options[1]?.votes ?? 0];
     const answer = pollVote === 'no' ? 'No' : pollVote === 'yes' ? 'Yes' : null;
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <PollSticker
           question={sticker.question}
           option1={sticker.options[0]?.label ?? 'Yes'}
@@ -166,7 +166,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
     const correctIndex = quizResults?.correctIndex ?? correctFromSticker;
     const myVote = quizChoice ? sticker.options.findIndex((option) => option.id === quizChoice) : null;
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <QuizSticker
           question={sticker.question}
           options={sticker.options.map((option) => option.label)}
@@ -204,7 +204,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
       flash('Answer sent');
     };
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <QuestionSticker
           title="Ask me anything"
           question={sticker.question}
@@ -250,7 +250,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
   if (sticker.type === 'slider') {
     const myValue = sliderValue ?? sliderResults?.myValue ?? null;
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <EmojiSliderSticker
           question={sticker.question ?? 'How do you like this'}
           emoji={sticker.emoji}
@@ -288,7 +288,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
 
   if (sticker.type === 'hashtag') {
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <Pressable
           accessibilityRole="link"
           accessibilityLabel={`Open hashtag ${sticker.tag}`}
@@ -309,7 +309,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
       flash('Opening link');
     };
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <LinkSticker
           text={sticker.label}
           url={sticker.url}
@@ -324,7 +324,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
 
   if (sticker.type === 'music') {
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <MusicSticker
           title={sticker.title}
           artist={sticker.artist}
@@ -343,7 +343,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
 
   if (sticker.type === 'countdown') {
     return (
-      <View style={[styles.anchor, base]}>
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
         <CountdownSticker
           title={sticker.title}
           targetDate={sticker.endsAt}
@@ -391,7 +391,7 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
   }
 
   return (
-    <View style={[styles.anchor, base]}>
+    <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
       <View style={styles.gif}>
         <Text style={styles.gifEmoji}>{sticker.emoji}</Text>
         <Text style={styles.gifLabel}>{sticker.label}</Text>

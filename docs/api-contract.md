@@ -330,7 +330,14 @@ Worker configuration: `STRIPE_PREMIUM_MONTHLY_PRICE_ID`, `STRIPE_PREMIUM_YEARLY_
 
 | GET | `/api/threads/:id/messages` | Latest 200 messages, oldest first. A story reply includes its caption and thumbnail only while the requester may view that story; `seen` is returned for the sender when a recipient has read receipts enabled. |
 | POST | `/api/threads/:id/read` | Body `{ messageIds: string[] }`; records up to 200 received messages in this thread, subject to the reader's `readReceipts` setting. |
-| POST | `/api/threads/:id/messages` | body `{ body, media_key? }` |
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:be78612dbe37b804b0e0b2609bd22abf257b4d317e4b39a35dd6782f7c62121c -->
+
+| GET | `/api/threads/privacy-capabilities` | Returns `{ photo_blocks_enforced: true }` when message delivery enforces blocks in both directions. |
+| POST | `/api/threads/:id/messages` | Sends text or an owned media attachment; blocked participants cannot send messages. |
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 | POST | `/api/threads/:id/poll` | body `{ question, options, duration, allowMultiple }`; returns the poll |
@@ -1243,7 +1250,13 @@ Each text layer can also include `alignment` (`left`, `center`, or `right`) and 
 
 <!-- /coderabbit-ai-generated:v1 -->
 
-Photo stories optionally accept `photo_scale` (0.5–4), a centered zoom multiplier returned in story responses. Omitted values preserve the default framing.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:ed7a60f22cfaeee1485ffda6ff82d78d30418022b8e96f62ffc3e677861a8683 -->
+
+Photo stories optionally accept `photo_scale` (0.5–4), a zoom multiplier, and `photo_x` and `photo_y` (-1–1), offsets as fractions of the canvas width and height. Story responses return these fields. Omitted values preserve the default framing. The `/api/stories/privacy-capabilities` response advertises `photo_position: true` when offsets are supported.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 Every story accepts `video_volume` and `music_volume` (0–1), the levels set in the editor. The Worker stores them in `stories.video_volume` and `stories.music_volume` (default 1) and returns them on every story row, so the viewer plays the same mix as the editor. A missing value means full volume; 0 means muted.
 

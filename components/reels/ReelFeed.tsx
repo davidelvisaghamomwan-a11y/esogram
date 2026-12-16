@@ -471,7 +471,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         onEndReached={() => void useReelsStore.getState().loadMore()}
         onEndReachedThreshold={0.5}
         renderItem={({ item, index }) => {
-          const active = index === currentIndex;
+          // The requested reel can play on its first render, before the store
+          // synchronizes its index in the opening effect.
+          const active = index === (opened.current ? currentIndex : startIndex);
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
           const saved = Boolean(savedIds.includes(item.id) || item.savedByMe);
           return (
