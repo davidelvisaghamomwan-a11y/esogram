@@ -234,9 +234,22 @@ const Home = () => {
   // screen: Instagram scrolls the feed to the top instead of reloading it.
   const listRef = useRef(null);
   const seenHashtagPosts = useRef(null);
+  const feedGeneration = useRef(0);
+  const feedOwner = useRef({ username: me, id: suggestionOwnerId });
   const [newHashtagPosts, setNewHashtagPosts] = useState(0);
 
   useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
+  useEffect(() => {
+    if (feedOwner.current.username === me && feedOwner.current.id === suggestionOwnerId) return;
+    feedOwner.current = { username: me, id: suggestionOwnerId };
+    setPosts([]);
+    setStories([]);
+    setLiveSessions([]);
+    setSponsoredAds([]);
+    setCursor(null);
+    setFeedError(null);
+    setLoading(true);
+  }, [me, suggestionOwnerId]);
   const homeTick = useTabStore((state) => state.scrollTicks.home);
   const openCreateSheet = useTabStore((state) => state.openCreateSheet);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
@@ -283,15 +296,22 @@ const Home = () => {
   };
 
   const loadFirstPage = useCallback(async () => {
+    const generation = ++feedGeneration.current;
+    const isCurrent = () => {
+      const profile = useProfileStore.getState();
+      return generation === feedGeneration.current && profile.me === me && profile.users[me]?.id === suggestionOwnerId;
+    };
     try {
-      const [page, liveNow, adResult] = await Promise.all([
-        loadHomeFeed(null, PAGE_SIZE, feedView),
-        fetchLiveSessions().catch(() => []),
-        fetchDeliveredAds('FEED').catch(() => ({ ads: [] })),
-        // A story-sync outage must not prevent the post feed from rendering.
-        useStoryStore.getState().syncFromServer().catch(() => {}),
-      ]);
-      setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
+      const pageRequest = loadHomeFeed(null, PAGE_SIZE, feedView);
+      const storySync = useStoryStore.getState().syncFromServer().catch(() => {});
+      void fetchLiveSessions().catch(() => []).then((liveNow) => {
+        if (isCurrent()) setLiveSessions(liveNow);
+      });
+      void fetchDeliveredAds('FEED').catch(() => ({ ads: [] })).then((adResult) => {
+        if (isCurrent()) setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
+      });
+      const page = await pageRequest;
+      if (!isCurrent()) return;
       const safePosts = Array.isArray(page?.posts) ? page.posts.filter((post) => post && typeof post.id === 'string' && post.author && typeof post.author.username === 'string' && Array.isArray(post.media)) : [];
       const hashtagIds = safePosts.filter((post) => post.source === 'followedHashtag').map((post) => post.id);
       if (feedView === 'forYou' && !page.error && seenHashtagPosts.current) setNewHashtagPosts(hashtagIds.filter((id) => !seenHashtagPosts.current.has(id)).length);
@@ -299,21 +319,25 @@ const Home = () => {
       setPosts(safePosts.filter((post) => !hiddenPostIds.includes(post.id)));
       // A failed request shows its reason, not a bare "No posts yet".
       setFeedError(page.error ?? null);
-      setStories(Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : []);
-      setLiveSessions(liveNow);
+      // Keep the story tray in sync before adding the feed's story rows, but
+      // do not hold the posts while that separate request is pending.
+      void storySync.then(() => {
+        if (isCurrent()) setStories(Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : []);
+      });
       setCursor(page.cursor);
     } catch {
-      showNote('Could not refresh the feed. Pull down to try again.');
+      if (isCurrent()) showNote('Could not refresh the feed. Pull down to try again.');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, [feedView, hiddenPostIds, showNote]);
+  }, [feedView, hiddenPostIds, me, suggestionOwnerId, showNote]);
 
   // Tabs keep Home mounted while users open the post composer. Refresh
   // whenever Home regains focus so newly published D1 posts appear immediately.
   useFocusEffect(
     useCallback(() => {
       void loadFirstPage();
+      return () => { feedGeneration.current += 1; };
     }, [loadFirstPage])
   );
 
