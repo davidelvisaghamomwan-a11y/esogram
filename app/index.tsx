@@ -49,6 +49,7 @@ import { useAccountDeleteStore } from '@/store/accountDeleteStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
+import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -141,11 +142,14 @@ export default function App() {
         return;
       }
       try {
-        const profile = await fetchSessionUser();
+        const profile = await (Platform.OS === 'android' && !reactivateMode && !cancelDeletionMode
+          ? restoreAndroidHome(fetchSessionUser, () => active)
+          : fetchSessionUser());
         if (active && profile) router.replace('/home');
       } catch (err) {
         // A temporary network/server failure must not erase the saved Firebase session.
         // A 403 disabled/suspended account is not temporary: open the reason page.
+        if (!active) return;
         openDisabledPage(err, 'this account');
         if (err instanceof ApiError && err.code === 'two_factor_required') {
           setTwoFactorPrompt(true);
@@ -160,7 +164,7 @@ export default function App() {
     };
     // openDisabledPage only calls stable store methods and router.replace.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+  }, [router, reactivateMode, cancelDeletionMode]);
 
   const onGoogleLoginPress = async () => {
     if (busy || googleBusy) return;

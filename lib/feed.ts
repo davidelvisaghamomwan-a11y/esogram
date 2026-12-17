@@ -549,3 +549,22 @@ function samplePage(): FeedPage {
   // No sample accounts: an empty feed is better than fake profiles.
   return emptyPage();
 }
+
+/** A small, anonymous public feed read for Android's startup preview. */
+export async function loadPublicHomePreviewRows(): Promise<PostRow[]> {
+  if (!isFeedApiConfigured) return [];
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${API_BASE}/api/home?limit=20&view=for_you`, {
+      credentials: 'omit',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error('Could not refresh the public Home preview');
+    const data: HomeResponse = await response.json();
+    return Array.isArray(data.posts) ? data.posts : [];
+  } finally {
+    clearTimeout(timeout);
+  }
+}

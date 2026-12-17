@@ -58,6 +58,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-background-task",
       "@react-native-firebase/app",
       "@react-native-firebase/messaging",
       [
