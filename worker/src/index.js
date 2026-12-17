@@ -11004,8 +11004,14 @@ export default {
     }
 
     try {
-      await ensureSchema(env);
       const url = new URL(request.url);
+      const websiteHost = url.hostname === 'esogram.com' || url.hostname === 'www.esogram.com';
+      const backendPath = url.pathname === '/api' || url.pathname.startsWith('/api/') ||
+        url.pathname === '/media' || url.pathname.startsWith('/media/');
+      if (websiteHost && !backendPath && (request.method === 'GET' || request.method === 'HEAD') && env.ASSETS) {
+        return await env.ASSETS.fetch(request);
+      }
+      await ensureSchema(env);
       const recoveryRoute =
         (request.method === 'GET' && url.pathname === '/api/account/status') ||
         (request.method === 'POST' && url.pathname === '/api/account/appeals');

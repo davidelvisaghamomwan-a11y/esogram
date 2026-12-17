@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.esogram.app",
+      "sha256_cert_fingerprints": [
+        "BD:7F:46:64:15:20:5F:5D:FB:88:AC:A4:A7:F5:98:0D:27:A9:78:F4:4A:38:63:36:94:1A:AE:91:AC:0F:BD:F7"
+      ]
+    }
+  }
+]

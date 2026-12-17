@@ -6,6 +6,7 @@ import {
   FlatList,
   Image,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -30,7 +31,7 @@ import { useSuspendedStore } from '@/store/suspendedStore';
 import { useTabStore } from '@/store/tabStore';
 import { useFeedViewStore } from '@/store/feedViewStore';
 import { useBlockMuteStore } from '@/store/blockMuteStore';
-import { TOUCH_TARGET, useLayout } from '@/lib/layout';
+import { TOUCH_TARGET, useLayout, WEB_ASIDE_BREAKPOINT, WEB_ASIDE_WIDTH, WEB_COMPACT_NAV_WIDTH, WEB_FEED_WIDTH, WEB_NAV_BREAKPOINT, WEB_NAV_WIDTH, WEB_WIDE_NAV_BREAKPOINT } from '@/lib/layout';
 import { Icon } from '@/components/Icon';
 import { PostCard } from '@/components/PostCard';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
@@ -46,6 +47,7 @@ import { AdBanner } from '@/components/ads/AdBanner';
 import { FeedToast } from '@/components/feed/FeedToast';
 import { PLACEMENTS } from '@/config/ads';
 import { SuggestedSection } from '@/components/suggested/SuggestedSection';
+import { WebHomeAside } from '@/components/feed/WebHomeAside';
 import { useSuggestedStore } from '@/store/suggestedStore';
 import {
   fetchSessionUser,
@@ -55,9 +57,10 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
-import { nextFeedImageUris } from '@/lib/media/feedPlayback';
+import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 import { useDmStore } from '@/store/dmStore';
 import { registerForPushToken } from '@/lib/notificationApi';
 import { Image as ExpoImage } from 'expo-image';
@@ -75,7 +78,12 @@ const Home = () => {
   const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
   const { t } = useLanguage();
   const theme = useTheme();
-  const { gutter, contentMax, safeBottom } = useLayout();
+  const { gutter, contentMax, safeBottom, width } = useLayout();
+  const desktopWeb = Platform.OS === 'web' && width >= WEB_NAV_BREAKPOINT;
+  const showWebAside = desktopWeb && width >= WEB_ASIDE_BREAKPOINT;
+  const feedContentMax = desktopWeb ? Math.min(contentMax, WEB_FEED_WIDTH) : contentMax;
+  const desktopNavWidth = width >= WEB_WIDE_NAV_BREAKPOINT ? WEB_NAV_WIDTH : WEB_COMPACT_NAV_WIDTH;
+  const desktopMenuLeft = desktopNavWidth + Math.max(0, (width - desktopNavWidth - (showWebAside ? WEB_ASIDE_WIDTH : 0) - feedContentMax) / 2) + gutter;
   const router = useRouter();
 
   const [posts, setPosts] = useState([]);
@@ -253,6 +261,13 @@ const Home = () => {
   const homeTick = useTabStore((state) => state.scrollTicks.home);
   const openCreateSheet = useTabStore((state) => state.openCreateSheet);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
+  const [startedVideoId, setStartedVideoId] = useState(null);
+  const videoDataSaver = useFeedVideoStore((state) => state.dataSaver);
+  const videoAutoplay = useFeedVideoStore((state) => state.autoplay);
+  const videoPrefsReady = useFeedVideoStore((state) => state.preferencesHydrated);
+  useEffect(() => {
+    if (!visibleId) setStartedVideoId(null);
+  }, [visibleId]);
 
   const showNote = useCallback((message) => {
     setNote(message);
@@ -681,6 +696,9 @@ const Home = () => {
     // Any AI post left over goes to the end of the loaded feed.
     return next < extra.length ? [...mixed, ...extra.slice(next)] : mixed;
   }, [feedPosts, aiPosts, aiAuthors, aiWanted]);
+  const preparedVideoId = Platform.OS === 'android' && videoPrefsReady
+    ? nextFeedVideoToPrepare(feedItems, visibleId, startedVideoId, videoDataSaver, videoAutoplay)
+    : null;
   const viewName =
     feedView === 'following'
       ? 'Following'
@@ -701,7 +719,7 @@ const Home = () => {
             : 'No favorite accounts yet. Open a post, tap the three dots and choose Add to favorites.'
           : t.home.noPosts;
 
-  if (!fontsLoaded && !fontError) {
+  if (Platform.OS !== 'web' && !fontsLoaded && !fontError) {
     return null;
   }
 
@@ -709,7 +727,7 @@ const Home = () => {
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
       edges={['top']}>
-      <View
+      {!desktopWeb ? <View
         style={[
           styles.header,
           { borderBottomColor: theme.border, paddingHorizontal: gutter, backgroundColor: theme.background },
@@ -760,7 +778,7 @@ const Home = () => {
             ) : null}
           </Pressable>
         </View>
-      </View>
+      </View> : null}
       <RestrictedBanner />
       {note ? (
         <Text style={[styles.note, { color: theme.textMuted, borderBottomColor: theme.border }]}>
@@ -780,6 +798,7 @@ const Home = () => {
         </View>
       ) : null}
 
+      <View style={desktopWeb ? styles.webFeedRow : styles.feedRow}>
       <FlatList
         ref={listRef}
         data={feedItems}
@@ -796,10 +815,10 @@ const Home = () => {
         // Ad videos measure their place in the window on every scroll.
         onScroll={notifyScroll}
         scrollEventThrottle={16}
-        style={styles.list}
+        style={[styles.list, desktopWeb && styles.webFeedList, desktopWeb && { maxWidth: feedContentMax }]}
         contentContainerStyle={[
           styles.listContent,
-          { width: '100%', maxWidth: contentMax, alignSelf: 'center', paddingBottom: 8 + safeBottom },
+          { width: '100%', maxWidth: feedContentMax, alignSelf: 'center', paddingBottom: 8 + safeBottom },
         ]}
         refreshControl={
           <RefreshControl
@@ -810,6 +829,16 @@ const Home = () => {
         }
         ListHeaderComponent={
           <View>
+            {desktopWeb ? (
+              <Pressable
+                onPress={() => setFeedMenuOpen(true)}
+                style={[styles.desktopFeedHeader, { paddingHorizontal: gutter }]}
+                accessibilityRole="button"
+                accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
+                <Text style={[styles.desktopFeedTitle, { color: theme.text }]}>{viewName}</Text>
+                <Image source={require('@/assets/images/down-arrow.png')} style={[styles.caret, { tintColor: theme.text }]} />
+              </Pressable>
+            ) : null}
             {newHashtagPosts > 0 ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 12, backgroundColor: theme.surface }}><Text style={{ color: theme.text }}>{newHashtagPosts} new posts from hashtags you follow</Text><Pressable accessibilityRole="button" onPress={() => { const index = feedItems.findIndex((row) => row.type === 'post' && row.post.source === 'followedHashtag'); if (index >= 0) listRef.current?.scrollToIndex({ index, animated: true }); setNewHashtagPosts(0); }}><Text style={{ color: theme.accent }}>View</Text></Pressable></View> : null}
             {liveSessions.length > 0 ? (
               <View style={{ paddingTop: 12, paddingBottom: 8 }}>
@@ -911,6 +940,9 @@ const Home = () => {
                 post={item.post}
                 labels={labels}
                 isVisible={visibleId === item.post.id}
+                mediaWidth={desktopWeb ? feedContentMax : undefined}
+                prepareVideo={preparedVideoId === item.post.id}
+                onPlaybackStarted={setStartedVideoId}
                 onToggleLike={handleToggleLike}
                 onToggleSave={handleToggleSave}
                 onOpenComments={handleOpenComments}
@@ -942,6 +974,8 @@ const Home = () => {
         onEndReached={handleLoadMore}
         onEndReachedThreshold={0.6}
       />
+      {showWebAside ? <WebHomeAside /> : null}
+      </View>
 
       {/* Bottom banner: 320x50, dismissible, above the tab bar. */}
       <AdBanner placement="feed" />
@@ -959,6 +993,7 @@ const Home = () => {
             style={[
               styles.menuSheet,
               { backgroundColor: theme.background, borderColor: theme.border },
+              desktopWeb && { left: desktopMenuLeft },
             ]}>
             {[
               { key: 'forYou', title: 'For You', body: 'Posts from people you follow, your followers and suggestions' },
@@ -1008,6 +1043,8 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  desktopFeedHeader: { minHeight: TOUCH_TARGET, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  desktopFeedTitle: { fontSize: 16, fontWeight: '700' },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1094,6 +1131,9 @@ const styles = StyleSheet.create({
   list: {
     flex: 1,
   },
+  feedRow: { flex: 1 },
+  webFeedRow: { flex: 1, flexDirection: 'row', justifyContent: 'center', alignItems: 'stretch' },
+  webFeedList: { flexGrow: 1, flexShrink: 1 },
   listContent: {
     flexGrow: 1,
   },

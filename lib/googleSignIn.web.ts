@@ -2,7 +2,7 @@
  * Google Sign-In on the web.
  *
  * The native module has no web build, so the browser uses the
- * expo-auth-session flow in `app/index.tsx`. This file keeps the import safe.
+ * Firebase popup flow. This file keeps the native import safe on the web.
  */
 import type { GoogleSignInResult } from './googleSignIn';
 

@@ -52,7 +52,7 @@ export default function GifDetailScreen() {
   }, [addRecent, getGifById, gifId]);
 
   const favorite = Boolean(gif && favorites.some((item) => item.id === gif.id));
-  const link = gif ? `https://esogram.app/giphy/${gif.id}` : '';
+  const link = gif ? `https://esogram.com/giphy/${gif.id}` : '';
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.background }]} edges={['top']}>

@@ -23,11 +23,13 @@
  * a push event and a screen tap always agree.
  */
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { Icon } from '@/components/Icon';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { CreateSheet } from '@/components/CreateSheet';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
+import { EsogramLogo } from '@/components/EsogramLogo';
 import { ListRow, Sheet } from '@/components/profile/ui';
 import { hasUnseenStories } from '@/store/storyStore';
 import { useDmStore } from '@/store/dmStore';
@@ -37,7 +39,7 @@ import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useTabStore, type TabKey } from '@/store/tabStore';
 import { useTheme } from '@/lib/theme';
-import { useLayout } from '@/lib/layout';
+import { useLayout, WEB_COMPACT_NAV_WIDTH, WEB_NAV_BREAKPOINT, WEB_NAV_WIDTH, WEB_WIDE_NAV_BREAKPOINT } from '@/lib/layout';
 import { go, goReplace } from '@/utils/navigation';
 
 /** Route names inside app/(tabs)/_layout.tsx, in bar order. */
@@ -53,7 +55,9 @@ const SLOTS: (TabKey | 'create')[] = ['home', 'explore', 'create', 'reels', 'pro
 
 export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   const theme = useTheme();
-  const { safeBottom, tablet } = useLayout();
+  const { safeBottom, tablet, width } = useLayout();
+  const desktopWeb = Platform.OS === 'web' && width >= WEB_NAV_BREAKPOINT;
+  const compactWeb = width < WEB_WIDE_NAV_BREAKPOINT;
 
   const activeRoute = (state.routes[state.index]?.name ?? 'home') as TabKey;
   const activeTab = useTabStore((store) => store.activeTab);
@@ -125,7 +129,44 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   };
 
   return (
-    <View>
+    <View style={desktopWeb ? { width: compactWeb ? WEB_COMPACT_NAV_WIDTH : WEB_NAV_WIDTH, alignSelf: 'stretch', backgroundColor: theme.background, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: theme.border } : undefined}>
+      {desktopWeb ? (
+        <View style={styles.desktopBar}>
+          <Pressable onPress={() => press('home')} accessibilityRole="button" accessibilityLabel="Esogram home" style={styles.desktopLogo}>
+            <EsogramLogo tone={theme.isDark ? 'light' : 'dark'} markWidth={compactWeb ? 30 : 38} fontSize={23} showWordmark={!compactWeb} />
+          </Pressable>
+          {([
+            { key: 'home', label: 'Home', icon: 'home-outline' },
+            { key: 'search', label: 'Search', icon: 'search-outline' },
+            { key: 'explore', label: 'Explore', icon: 'compass-outline' },
+            { key: 'reels', label: 'Reels', icon: 'film-outline' },
+            { key: 'messages', label: 'Messages', icon: 'paper-plane-outline' },
+            { key: 'notifications', label: 'Notifications', icon: 'heart-outline' },
+            { key: 'create', label: 'Create', icon: 'add-circle-outline' },
+            { key: 'profile', label: 'Profile', icon: 'person-outline' },
+          ] as const).map((item) => {
+            const selected = item.key === activeRoute;
+            const onPress = () => {
+              if (item.key === 'home' || item.key === 'explore' || item.key === 'reels' || item.key === 'profile') press(item.key);
+              else if (item.key === 'create') openCreateSheet();
+              else if (item.key === 'messages') go('/direct/inbox');
+              else if (item.key === 'notifications') go('/notifications');
+              else go('/search');
+            };
+            return (
+              <Pressable key={item.key} onPress={onPress} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={selected ? { selected: true } : undefined} style={({ pressed }) => [styles.desktopItem, compactWeb && styles.desktopCompactItem, pressed && { backgroundColor: theme.surfaceAlt }]}>
+                {item.key === 'profile' ? <EsogramAvatar imageUrl={myAvatar} username={me} size={26} fallbackIcon="person" ringColor={ring ? theme.accent : undefined} ringWidth={1} /> : <Ionicons name={item.icon} size={26} color={theme.text} />}
+                {!compactWeb ? <Text style={[styles.desktopLabel, { color: theme.text, fontWeight: selected ? '700' : '400' }]}>{item.label}</Text> : null}
+                {item.key === 'messages' && unreadDMs > 0 && !compactWeb ? <Text style={[styles.desktopCount, { color: theme.accent }]}>{unreadDMs > 9 ? '9+' : unreadDMs}</Text> : null}
+              </Pressable>
+            );
+          })}
+          <Pressable onPress={() => go('/settings')} accessibilityRole="button" accessibilityLabel="Settings" style={[styles.desktopItem, styles.desktopSettings, compactWeb && styles.desktopCompactItem]}>
+            <Ionicons name="menu-outline" size={26} color={theme.text} />
+            {!compactWeb ? <Text style={[styles.desktopLabel, { color: theme.text }]}>Settings</Text> : null}
+          </Pressable>
+        </View>
+      ) : (
       <View
         style={[
           styles.bar,
@@ -210,6 +251,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
         })}
 
       </View>
+      )}
 
       <CreateSheet />
 
@@ -313,6 +355,13 @@ function renderCreate(onPress: () => void, color: string) {
 }
 
 const styles = StyleSheet.create({
+  desktopBar: { flex: 1, paddingHorizontal: 12, paddingVertical: 16 },
+  desktopLogo: { minHeight: 76, justifyContent: 'center', paddingHorizontal: 10, marginBottom: 12 },
+  desktopItem: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 12, borderRadius: 8, marginBottom: 4 },
+  desktopCompactItem: { justifyContent: 'center', paddingHorizontal: 0 },
+  desktopLabel: { fontSize: 16, flexShrink: 1 },
+  desktopCount: { fontSize: 12, fontWeight: '700', marginLeft: 'auto' },
+  desktopSettings: { marginTop: 'auto' },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',

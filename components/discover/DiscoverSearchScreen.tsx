@@ -306,7 +306,7 @@ export function DiscoverSearchScreen({
   };
 
   const shareLink = async (path: string) => {
-    await Clipboard.setStringAsync(`https://esogram.app${path}`);
+    await Clipboard.setStringAsync(`https://esogram.com${path}`);
     setActionRow(null);
     show('Link copied');
   };

@@ -15,7 +15,7 @@
  * The table is the same list as the brief's `linking.config.screens`, written
  * as data because Expo Router already maps the file tree (`app/settings/...`).
  */
-import { APP_SCHEME, APP_DOMAIN, generateProfileLink } from '@/utils/deepLink';
+import { APP_SCHEME, APP_DOMAIN, generateProfileLink, stripLinkPrefix } from '@/utils/deepLink';
 
 /** Screen name -> path. `:username` is filled from the active account. */
 export const ACCOUNT_LINK_SCREENS = {
@@ -64,14 +64,6 @@ export function editProfileLink(username: string): string {
   return `${APP_SCHEME}profile/${encodeURIComponent(username)}/edit`;
 }
 
-const PREFIXES = [
-  'esogram://',
-  'https://esogram.app/',
-  'https://esogram.app',
-  'https://www.esogram.app/',
-  'esogram://',
-];
-
 export type ParsedAccountLink = {
   /** The screen from the table, when the path matches one exactly. */
   screen: AccountScreenName | null;
@@ -104,12 +96,10 @@ function split(raw: string): { path: string; params: Record<string, string> } {
  */
 export function parseAccountLink(url: string | null | undefined): ParsedAccountLink | null {
   if (!url) return null;
-  const prefix = PREFIXES.find((candidate) =>
-    url.trim().toLowerCase().startsWith(candidate.toLowerCase())
-  );
-  if (!prefix) return null;
+  const rest = stripLinkPrefix(url.trim());
+  if (rest === null) return null;
 
-  const { path, params } = split(url.trim().slice(prefix.length));
+  const { path, params } = split(rest);
   if (!path) return { screen: 'account-settings', path: '/settings/account', params };
 
   // Profile edit keeps the handle in the path, because the route has a slot.

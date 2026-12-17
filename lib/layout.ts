@@ -6,11 +6,20 @@
  * Content stays readable on a 320-pixel phone and on a tablet: media is always
  * a share of the width, and the feed stops growing past `contentMax`.
  */
-import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayoutDimensions } from '@/lib/layoutViewport';
 
 /** Minimum touch target, in density-independent pixels. */
 export const TOUCH_TARGET = 48;
+
+/** Desktop web navigation and feed breakpoints; native layouts stay unchanged. */
+export const WEB_NAV_BREAKPOINT = 768;
+export const WEB_WIDE_NAV_BREAKPOINT = 1260;
+export const WEB_ASIDE_BREAKPOINT = 1200;
+export const WEB_NAV_WIDTH = 240;
+export const WEB_COMPACT_NAV_WIDTH = 72;
+export const WEB_ASIDE_WIDTH = 300;
+export const WEB_FEED_WIDTH = 470;
 
 /** Author names in feed and profile post cards. */
 export const POST_AUTHOR_FONT_SIZE = 17;
@@ -57,7 +66,7 @@ export type Layout = {
 };
 
 export function useLayout(): Layout {
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useLayoutDimensions();
   const insets = useSafeAreaInsets();
   const small = width < 380;
   const normal = width >= 380 && width <= 430;

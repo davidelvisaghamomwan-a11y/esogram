@@ -47,6 +47,12 @@ function loadOnWeb(): Promise<void> {
   return webLoad;
 }
 
+// Begin loading before the navigator mounts. The browser no longer waits on a
+// splash, and icon components can share this in-flight font request.
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  void loadOnWeb().catch(() => {});
+}
+
 /** True once the icon font can draw glyphs; `Ionicons` waits for the same font. */
 export function useIconFont(): boolean {
   const [ready, setReady] = useState(() => Platform.OS !== 'web' && Font.isLoaded(ICON_FONT));
