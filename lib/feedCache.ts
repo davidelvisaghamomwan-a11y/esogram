@@ -10,7 +10,13 @@ import { isFeedApiConfigured, loadHomeFeed, type FeedPost, type FeedStory, type 
 import { aiCharacters, type AiCharacter, type AiCharacterEntry } from './aiCharactersApi';
 
 const PREFIX = 'esogram.home.cache.v1';
+const LAST_ACCOUNT_KEY = 'esogram.home.cache.account';
 const HOME_PAGE_SIZE = 10;
+
+/** The last account whose Home page was saved, for the OS background task. */
+async function rememberAccount(account: string) {
+  if (account) await AsyncStorage.setItem(LAST_ACCOUNT_KEY, account).catch(() => {});
+}
 
 export type CachedHome = {
   posts: FeedPost[];
@@ -52,6 +58,7 @@ export function writeCachedHome(
   view: FeedViewKey,
   page: { posts: FeedPost[]; stories: FeedStory[]; cursor: string | null }
 ): void {
+  void rememberAccount(account);
   void AsyncStorage.setItem(
     key(account, `home:${view}`),
     JSON.stringify({ ...page, savedAt: Date.now() } satisfies CachedHome)
@@ -68,6 +75,7 @@ export function writeCachedAi(
   account: string,
   page: { characters: AiCharacter[]; posts: AiCharacterEntry[]; next: string | null }
 ): void {
+  void rememberAccount(account);
   void AsyncStorage.setItem(
     key(account, 'ai'),
     JSON.stringify({ ...page, savedAt: Date.now() } satisfies CachedAi)
@@ -97,4 +105,14 @@ export async function syncHomeCache(account: string, view: FeedViewKey = 'forYou
       next: aiPage.next ?? null,
     });
   }
+}
+
+/**
+ * Syncs the saved Home page for the last signed-in account. Used by the OS
+ * background task, where no screen or React state is available.
+ */
+export async function syncLastSyncedAccount(): Promise<void> {
+  const account = await AsyncStorage.getItem(LAST_ACCOUNT_KEY).catch(() => null);
+  if (!account) throw new Error('No account cached yet');
+  await syncHomeCache(account, 'forYou');
 }

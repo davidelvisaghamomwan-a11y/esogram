@@ -59,6 +59,7 @@ import {
 } from '@/lib/api';
 import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
+import { registerHomeBackgroundSync } from '@/lib/backgroundSync';
 import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
@@ -398,6 +399,12 @@ const Home = () => {
     });
     return () => subscription.remove();
   }, [me, feedView]);
+
+  // Native background sync: lets the OS refresh the saved Home page while the
+  // app is closed. Registered once the account is known.
+  useEffect(() => {
+    if (me) void registerHomeBackgroundSync();
+  }, [me]);
 
   useEffect(() => {
     const ad=sponsoredAds[0];

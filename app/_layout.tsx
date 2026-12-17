@@ -55,6 +55,9 @@ import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { auth } from "@/lib/firebase";
 import { observeStartupSession, startupSplashPolicy, type StartupSession } from "@/lib/startupSplash";
+// Defines the Home background-sync task as soon as the app starts, so the OS
+// can run it even when no screen is mounted.
+import "@/lib/backgroundSync";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
