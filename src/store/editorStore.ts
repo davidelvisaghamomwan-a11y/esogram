@@ -200,7 +200,6 @@ export type EditorState = {
   startFirstDraft: () => boolean;
   setExportResolution: (resolution: ExportResolution) => void;
   setExportFrameRate: (frameRate: ExportFrameRate) => void;
-  setExportWatermark: (watermark: boolean) => void;
   saveDraft: () => string;
   loadDraft: (id: string) => boolean;
   deleteDraft: (id: string) => void;
@@ -243,7 +242,6 @@ const INITIAL = {
     resolution: '1080p',
     frameRate: 30,
     quality: 'High',
-    watermark: false,
   } as ExportSettings,
   trimStart: 0,
   trimEnd: 0,
@@ -773,8 +771,6 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     set((state) => ({ exportSettings: { ...state.exportSettings, resolution } })),
   setExportFrameRate: (frameRate) =>
     set((state) => ({ exportSettings: { ...state.exportSettings, frameRate } })),
-  setExportWatermark: (watermark) =>
-    set((state) => ({ exportSettings: { ...state.exportSettings, watermark } })),
 
   saveDraft: () => {
     const state = get();

@@ -1,5 +1,5 @@
 /**
- * Publishes ONE photo post from the new Post flow.
+ * Publishes a photo post (one photo or a carousel) from the new Post flow.
  *
  * Pipeline: preparePostMedia (crop/rotation) -> validateMedia -> optimizeMedia
  * -> uploadMedia -> createPost -> feed + profile stores. The same Worker upload
@@ -32,7 +32,8 @@ const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CL
 };
 
 export type PublishPostInput = {
-  media: CreateMedia;
+  /** One photo, or several in carousel order. */
+  media: CreateMedia | CreateMedia[];
   caption: string;
   tags: CreateTag[];
   location: CreateLocation | null;
@@ -51,58 +52,105 @@ export type PublishPostResult = {
 
 export async function publishSinglePhotoPost(input: PublishPostInput): Promise<PublishPostResult> {
   const { media, caption, tags, location, music, audience, settings, signal, onProgress } = input;
+  const mediaList = Array.isArray(media) ? media : [media];
+  if (mediaList.length === 0) throw new Error('Choose a photo first.');
   const report = (value: number, label: string) => onProgress?.(value, label);
 
   report(3, 'Preparing photo');
-  const picked = await preparePostMedia(media);
-  const invalid = validateMedia(picked);
-  if (invalid) {
-    throw new Error(
-      invalid === 'tooLong'
-        ? 'Videos must be 60 seconds or shorter.'
-        : invalid === 'tooLarge'
-          ? 'Choose photos under 8 MB and videos under 60 MB.'
-          : 'This file is not a supported photo or video.'
-    );
+  const prepared = [];
+  for (let index = 0; index < mediaList.length; index += 1) {
+    const picked = await preparePostMedia(mediaList[index]);
+    const invalid = validateMedia(picked);
+    if (invalid) {
+      throw new Error(
+        invalid === 'tooLong'
+          ? 'Videos must be 60 seconds or shorter.'
+          : invalid === 'tooLarge'
+            ? 'Choose photos under 8 MB and videos under 60 MB.'
+            : 'This file is not a supported photo or video.'
+      );
+    }
+    prepared.push(picked);
+    report(3 + Math.round(((index + 1) / mediaList.length) * 7), 'Preparing photo');
   }
+  const cover = prepared[0];
   report(10, 'Uploading photo');
 
   let createdRow: PostRow | null = null;
   let sensitive = false;
 
   if (isUploadApiConfigured) {
-    const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
-      signal,
-      onProgress: (stage, value) =>
-        report(
-          10 + Math.round((stage === 'reading' ? 0 : stage === 'compressing' ? value * 0.25 : stage === 'thumbnails' ? 0.25 + value * 0.15 : 0.4) * 60),
-          'Uploading photo'
-        ),
-    });
-    const uploaded = await uploadMedia(result.media, {
-      signal,
-      onProgress: (fraction) => report(70 + Math.round(fraction * 20), 'Uploading photo'),
-    });
-    const thumbUpload = result.thumbnail
-      ? await uploadMedia(result.thumbnail, { signal }).catch(() => null)
-      : null;
-    const previewUpload = result.preview
-      ? await uploadMedia(result.preview, { signal }).catch(() => null)
-      : null;
+    type UploadedFile = {
+      key: string;
+      url: string;
+      mediaType: 'image' | 'video';
+      thumbKey: string | null;
+      thumbUrl: string | null;
+      previewKey: string | null;
+      previewUrl: string | null;
+      metadata: Awaited<ReturnType<typeof optimizeMedia>>['metadata'];
+    };
+    const uploadedFiles: UploadedFile[] = [];
+    const step = 60 / prepared.length;
+
+    for (let index = 0; index < prepared.length; index += 1) {
+      const picked = prepared[index];
+      const base = 10 + index * step;
+      const result = await optimizeMedia(picked, DEFAULT_QUALITY, {
+        signal,
+        onProgress: (stage, value) =>
+          report(
+            Math.round(
+              base +
+                (stage === 'reading' ? 0 : stage === 'compressing' ? value * 0.25 : stage === 'thumbnails' ? 0.25 + value * 0.15 : 0.4) *
+                  step
+            ),
+            'Uploading photo'
+          ),
+      });
+      const uploaded = await uploadMedia(result.media, {
+        signal,
+        onProgress: (fraction) => report(Math.round(base + (0.4 + fraction * 0.55) * step), 'Uploading photo'),
+      });
+      const thumbUpload = result.thumbnail
+        ? await uploadMedia(result.thumbnail, { signal }).catch(() => null)
+        : null;
+      const previewUpload = result.preview
+        ? await uploadMedia(result.preview, { signal }).catch(() => null)
+        : null;
+      uploadedFiles.push({
+        key: uploaded.key,
+        url: uploaded.url,
+        mediaType: picked.kind,
+        thumbKey: thumbUpload?.key ?? null,
+        thumbUrl: thumbUpload?.url ?? null,
+        previewKey: previewUpload?.key ?? null,
+        previewUrl: previewUpload?.url ?? null,
+        metadata: result.metadata,
+      });
+    }
 
     report(92, 'Publishing post');
+    const uploadedCover = uploadedFiles[0];
+    const slides = uploadedFiles.slice(1);
     const { moderation, row } = await createPost({
-      imageKey: uploaded.key,
-      mediaUrl: uploaded.url,
-      mediaType: picked.kind,
+      imageKey: uploadedCover.key,
+      mediaUrl: uploadedCover.url,
+      mediaType: uploadedCover.mediaType,
       posterKey: null,
       posterUrl: null,
-      thumbKey: thumbUpload?.key ?? null,
-      thumbUrl: thumbUpload?.url ?? null,
-      previewKey: previewUpload?.key ?? null,
-      previewUrl: previewUpload?.url ?? null,
-      mediaMetadata: result.metadata,
-      carousel: [],
+      thumbKey: uploadedCover.thumbKey,
+      thumbUrl: uploadedCover.thumbUrl,
+      previewKey: uploadedCover.previewKey,
+      previewUrl: uploadedCover.previewUrl,
+      mediaMetadata: uploadedCover.metadata,
+      carousel: slides.map((slide) => ({
+        imageKey: slide.key,
+        mediaType: slide.mediaType,
+        posterKey: null,
+        thumbKey: slide.thumbKey,
+        previewKey: slide.previewKey,
+      })),
       caption: caption.trim(),
       tags: (caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),
       taggedUsers: tags.map((tag) => ({ username: tag.username, x: tag.x, y: tag.y })),
@@ -129,8 +177,13 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
   const addPost = useProfileStore.getState().addPost;
   const id =
     createdRow?.id ??
-    addPost(picked.uri, caption, {
-      media: [{ url: picked.uri, type: picked.kind, width: picked.width, height: picked.height }],
+    addPost(cover.uri, caption, {
+      media: prepared.map((item) => ({
+        url: item.uri,
+        type: item.kind,
+        width: item.width,
+        height: item.height,
+      })),
       locationId: location?.id,
       locationName: location?.name,
       tagged: tags.map((tag) => tag.username),
@@ -149,10 +202,9 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
 /** Reads the current createStore draft as the post payload. */
 export function currentPostPayload(): PublishPostInput | null {
   const state = useCreateStore.getState();
-  const media = state.media[0];
-  if (!media) return null;
+  if (state.media.length === 0) return null;
   return {
-    media,
+    media: state.media,
     caption: state.caption,
     tags: state.tags,
     location: state.location,

@@ -15,11 +15,11 @@
  * This screen gets ONLY one selectedPhoto { uri, createdAt } from the picker.
  * It never loads the gallery and never sorts photos.
  *
- * The preview is a gray placeholder box only (#1A1A1A). It never renders an
- * <Image /> tag or a real photo. Pinch and drag move the gray "photo" layer
- * inside the crop box; Next hands the result to the Filters / Edit page.
+ * The preview shows the picked photo inside the crop box. Pinch and drag move
+ * the photo inside the box; Next hands the result to the Filters / Edit page.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
@@ -332,14 +332,29 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
             style={[styles.cropBox, { width: boxWidth, height: boxHeight }]}
             onLayout={onBoxLayout}
             {...panResponder.panHandlers}>
-            <View
-              pointerEvents="none"
-              style={[
-                styles.photoPlaceholder,
-                { width: boxWidth, height: boxHeight },
-                { transform: [{ translateX: transform.x }, { translateY: transform.y }, { scale: transform.scale }] },
-              ]}
-            />
+            {selectedPhoto?.uri ? (
+              <Image
+                pointerEvents="none"
+                source={{ uri: selectedPhoto.uri }}
+                style={[
+                  styles.photoPlaceholder,
+                  { width: boxWidth, height: boxHeight },
+                  { transform: [{ translateX: transform.x }, { translateY: transform.y }, { scale: transform.scale }] },
+                ]}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                accessibilityLabel="Photo to crop"
+              />
+            ) : (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.photoPlaceholder,
+                  { width: boxWidth, height: boxHeight },
+                  { transform: [{ translateX: transform.x }, { translateY: transform.y }, { scale: transform.scale }] },
+                ]}
+              />
+            )}
             <CropCorners />
           </View>
         ) : null}

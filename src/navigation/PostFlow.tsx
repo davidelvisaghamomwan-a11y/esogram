@@ -53,6 +53,8 @@ export type AiLabelData = {
 
 export type PostDraft = {
   selectedPhoto: CropPhoto | null;
+  /** All photos picked for a carousel; the first one is the active preview. */
+  selectedPhotos: CropPhoto[];
   cropData: CropData | null;
   filterId: FilterPresetId;
   strength: number;
@@ -67,6 +69,7 @@ export type PostDraft = {
 
 let draft: PostDraft = {
   selectedPhoto: null,
+  selectedPhotos: [],
   cropData: null,
   filterId: 'normal',
   strength: 100,
@@ -93,6 +96,7 @@ export function setPostDraft(patch: Partial<PostDraft>): void {
 export function clearPostDraft(): void {
   draft = {
     selectedPhoto: null,
+    selectedPhotos: [],
     cropData: null,
     filterId: 'normal',
     strength: 100,
@@ -119,9 +123,10 @@ export function openPostFlow(): void {
 }
 
 /** Picker Next: starts a fresh draft for the one selected photo. */
-export function goToPostCrop(photo: CropPhoto): void {
+export function goToPostCrop(photo: CropPhoto, photos?: CropPhoto[]): void {
   draft = {
     selectedPhoto: photo,
+    selectedPhotos: photos && photos.length > 0 ? photos : [photo],
     cropData: null,
     filterId: 'normal',
     strength: 100,

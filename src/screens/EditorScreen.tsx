@@ -501,7 +501,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const startFirstDraft = useEditorStore((state) => state.startFirstDraft);
   const setExportResolution = useEditorStore((state) => state.setExportResolution);
   const setExportFrameRate = useEditorStore((state) => state.setExportFrameRate);
-  const setExportWatermark = useEditorStore((state) => state.setExportWatermark);
   const saveDraft = useEditorStore((state) => state.saveDraft);
   const loadDraft = useEditorStore((state) => state.loadDraft);
   const deleteDraft = useEditorStore((state) => state.deleteDraft);
@@ -2388,19 +2387,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         <Chip label="High" active onPress={() => undefined} />
       </View>
 
-      <View style={styles.watermarkRow}>
-        <Text style={styles.watermarkLabel}>Watermark</Text>
-        <Switch
-          value={exportSettings.watermark}
-          onValueChange={setExportWatermark}
-          trackColor={{ false: colors.border, true: colors.primary }}
-          thumbColor={colors.text}
-        />
-        <Text style={[styles.watermarkState, exportSettings.watermark ? null : { color: colors.firstDraft }]}>
-          {exportSettings.watermark ? 'ON' : 'OFF'}
-        </Text>
-      </View>
-
       {sharing && shareProgress ? (
         <View style={styles.shareProgress}>
           <ActivityIndicator size="small" color={colors.text} />
@@ -2731,8 +2717,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
                   />
                 ))}
               </View>
-              <View style={styles.watermarkRow}>
-                <Text style={styles.watermarkLabel}>Background</Text>
+              <View style={styles.settingRow}>
+                <Text style={styles.settingLabel}>Background</Text>
                 <Switch
                   value={textModal.background}
                   onValueChange={(background) =>
@@ -3629,23 +3615,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 2,
   },
-  watermarkRow: {
+  settingRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     marginTop: 12,
   },
-  watermarkLabel: {
+  settingLabel: {
     color: colors.text,
     fontSize: 14,
     fontWeight: '700',
     flex: 1,
-  },
-  watermarkState: {
-    color: colors.secondary,
-    fontSize: 12,
-    fontWeight: '800',
-    width: 30,
   },
   exportActions: {
     marginTop: 14,
