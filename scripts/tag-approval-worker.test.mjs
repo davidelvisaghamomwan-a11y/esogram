@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { AI_CHARACTER_SCHEMA as CHARACTER_SCHEMA, aiCharacterRoutes as characterRoutes } from '../worker/src/ai-characters.js';
 
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').replace(/^import .*?;\n/gm, '');
 const start = source.indexOf('async function currentUser(request, env) {');
@@ -8,7 +9,7 @@ const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
 source = source.slice(0, start) + "async function currentUser(request, env) { return one(env, 'SELECT * FROM users WHERE id=?', request.headers.get('x-test-user')); }\n" + source.slice(end);
 source = 'const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
-source += '\nexport { ROUTES, SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, followedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications };';
+source += '\nexport { ROUTES, SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, followedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications, likePost, savePost, listSavedPosts, addComment, listComments };';
 const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 for (const method of ['GET', 'POST', 'DELETE']) {
   const route = api.ROUTES.find(([verb, pattern]) => verb === method && pattern.test('/api/locations/loc/follow'));
@@ -16,8 +17,9 @@ for (const method of ['GET', 'POST', 'DELETE']) {
 }
 const db = new DatabaseSync(':memory:');
 for (const sql of api.SCHEMA) db.exec(sql);
+for (const sql of CHARACTER_SCHEMA) db.exec(sql);
 for (const statement of [
-  'ALTER TABLE users ADD COLUMN is_ai INTEGER DEFAULT 0', 'ALTER TABLE users ADD COLUMN deactivated_at TEXT', 'ALTER TABLE users ADD COLUMN deletion_requested_at TEXT', 'ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN is_ai INTEGER DEFAULT 0', "ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'user'", 'ALTER TABLE users ADD COLUMN deactivated_at TEXT', 'ALTER TABLE users ADD COLUMN deletion_requested_at TEXT', 'ALTER TABLE users ADD COLUMN is_verified INTEGER DEFAULT 0',
   "ALTER TABLE posts ADD COLUMN moderation_status TEXT DEFAULT 'approved'", 'ALTER TABLE posts ADD COLUMN location_id TEXT', 'ALTER TABLE posts ADD COLUMN thumb_key TEXT', 'ALTER TABLE posts ADD COLUMN preview_key TEXT', 'ALTER TABLE posts ADD COLUMN original_key TEXT',
   "ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'", 'ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE posts ADD COLUMN mime_type TEXT', 'ALTER TABLE posts ADD COLUMN original_bytes INTEGER', 'ALTER TABLE posts ADD COLUMN optimized_bytes INTEGER',
@@ -210,5 +212,58 @@ db.exec("INSERT INTO follows (follower_id,following_id,created_at) VALUES ('targ
 assert.equal((await get('getLocation','target',{id:'loc'})).postsCount,2);
 const noPoint = await (await call('createLocation','owner',{}, {name:'No coordinates',address:'Here'})).json();
 assert.equal(noPoint.coordinatesAvailable,false);
+
+// Exercise character publication against the same database and the actual
+// normal post endpoints, including saved feed and pause/resume visibility.
+const characterApi = characterRoutes({
+  requireAdmin: async () => {},
+  currentUser: async req => req.headers.get('x-test-user') ? { id: req.headers.get('x-test-user') } : null,
+  all: async (_env, sql, ...args) => db.prepare(sql).all(...args),
+  one: async (_env, sql, ...args) => db.prepare(sql).get(...args),
+  run: async (_env, sql, ...args) => ({ meta: db.prepare(sql).run(...args) }),
+  json: (body, status = 200) => Response.json(body, { status }),
+  HttpError: class extends Error { constructor(status, code, message) { super(message); this.status = status; this.code = code; } },
+  now: () => '2026-12-17T12:00:00.000Z',
+});
+const characterCall = async (method, path, body, user = 'target') => {
+  const url = `https://local.test/api/${path}`;
+  const req = new Request(url, { method, headers: { 'x-test-user': user }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const route = characterApi.find(([verb, pattern]) => verb === method && pattern.test(new URL(url).pathname));
+  assert.ok(route, `${method} ${path}`);
+  return (await route[2](req, env, route[1].exec(new URL(url).pathname).groups ?? {})).json();
+};
+const character = (await characterCall('POST', 'admin/ai-characters', { handle: 'sky_artist', name: 'Sky Artist', bio: 'Creates art.' })).character;
+db.exec("INSERT INTO posts (id,user_id,image_key,media_type,caption,created_at) VALUES ('unrelated-text','target','','text','Unrelated','2026-01-01')");
+await assert.rejects(() => characterCall('PATCH', 'admin/ai-characters/target', { active: false }), { status: 404 });
+assert.equal(db.prepare("SELECT deleted_at FROM posts WHERE id='unrelated-text'").get().deleted_at, null);
+db.exec("DELETE FROM posts WHERE id='unrelated-text'");
+const textPost = (await characterCall('POST', `admin/ai-characters/${character.id}/posts`, { body: 'Today’s update' })).id;
+assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(textPost).media_type, 'text');
+await assert.rejects(() => call('likePost', null, { id: textPost }, { liked: true }), { status: 401 });
+await call('likePost', 'target', { id: textPost }, { liked: true });
+await call('likePost', 'target', { id: textPost }, { liked: true });
+await call('savePost', 'target', { id: textPost }, { saved: true });
+const savedText = (await get('listSavedPosts', 'target', {})).posts.find(post => post.id === textPost);
+assert.equal(savedText.caption, 'Today’s update');
+assert.equal(savedText.media_type, 'text');
+assert.equal(savedText.liked_by_me, true);
+assert.equal(savedText.saved_by_me, true);
+const characterFeed = (await characterCall('GET', 'ai/character-posts')).posts.find(post => post.id === textPost);
+assert.equal(characterFeed.like_count, 1);
+assert.equal(characterFeed.liked_by_me, 1);
+assert.equal(characterFeed.saved_by_me, 1);
+assert.equal((await get('listSavedPosts', 'other', {})).posts.some(post => post.id === textPost), false);
+await call('addComment', 'target', { id: textPost }, { body: 'Hello!' });
+assert.ok((await get('listComments', 'target', { id: textPost })).some(comment => comment.body === 'Hello!'));
+await characterCall('PATCH', `admin/ai-characters/${character.id}`, { active: false });
+await assert.rejects(() => call('savePost', 'target', { id: textPost }, { saved: true }), { status: 404 });
+assert.equal((await get('listSavedPosts', 'target', {})).posts.some(post => post.id === textPost), false);
+await characterCall('PATCH', `admin/ai-characters/${character.id}`, { active: true });
+assert.equal((await get('listSavedPosts', 'target', {})).posts.some(post => post.id === textPost), true);
+await call('likePost', 'target', { id: textPost }, { liked: false });
+await call('savePost', 'target', { id: textPost }, { saved: false });
+assert.equal((await get('listSavedPosts', 'target', {})).posts.some(post => post.id === textPost), false);
+assert.equal(db.prepare('SELECT count(*) AS n FROM likes WHERE post_id=?').get(textPost).n, 0);
+console.log('Character text likes, saves, comments and pause visibility passed');
 console.log('D1 places search, privacy, bookmarks and post publication checks passed');
 console.log('D1 tag privacy, approval, notifications and settings checks passed');

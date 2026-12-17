@@ -10526,7 +10526,7 @@ async function requireAiCharacterAdmin(request, env) {
 }
 
 const ROUTES = [
-  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, all, one, run, json, HttpError, now, generateText: openaiText, inspectMedia: inspectR2Media }),
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, inspectMedia: inspectR2Media }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],

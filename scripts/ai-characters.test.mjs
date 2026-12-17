@@ -27,7 +27,7 @@ for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replie
 // The AI routes also mirror characters, posts and replies into the normal
 // app tables; initialize those tables and the existing user migrations.
 db.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
-db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+db.exec("ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'; ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0");
 class HttpError extends Error {
   constructor(status, code, message) {
     super(message);
@@ -40,7 +40,10 @@ let scanDecision = 'approved';
 let failAtScan = 0;
 let scanCount = 0;
 const objects = new Map();
-const env = { FILES: {
+const env = { DB: {
+  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, run() { return { meta: db.prepare(sql).run(...args) }; } }; },
+  async batch(statements) { db.exec('BEGIN'); try { const result = statements.map(statement => statement.run()); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } },
+}, FILES: {
   async put(key, bytes, options) { objects.set(key, { bytes, type: options.httpMetadata.contentType }); },
   async get(key) {
     const object = objects.get(key);
@@ -59,6 +62,7 @@ const routes = aiCharacterRoutes({
       throw new HttpError(403, 'admin_required', 'Administrator only');
     }
   },
+  currentUser: async (request) => request.headers.get('x-test-user') ? { id: request.headers.get('x-test-user') } : null,
   now: () => '2026-12-12T00:00:00.000Z',
   generateText: async (_env, _system, prompt) => {
     calls++;
@@ -165,11 +169,43 @@ if (preview) {
   assert.equal((await publish('Private attempt', false)).status, 403);
   assert.equal((await call('POST', `${admin}/draft`, { kind: 'post', characterId: a.id, brief: 'Water the sky' })).status, 200);
   assert.deepEqual((await feed()).posts, []);
+  db.exec("CREATE TRIGGER reject_mirror BEFORE INSERT ON posts WHEN NEW.media_type='text' BEGIN SELECT RAISE(ABORT, 'mirror failed'); END");
+  await assert.rejects(() => publish('Rejected text'), /mirror failed/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM ai_character_posts WHERE body='Rejected text'").get().n, 0);
+  db.exec('DROP TRIGGER reject_mirror');
   const post = await withPhoto(`${admin}/${a.id}/posts`, { body: '' }, png);
   assert.equal(post.status, 201);
   const photoPost = (await feed()).posts[0];
   assert.equal(photoPost.body, '');
   assert.equal((await readMedia(photoPost.media_url)).status, 200);
+  // Text posts are mirrored for normal post actions; old text rows are
+  // backfilled when read, and viewer-specific interaction flags stay private.
+  const textPost = await publish('Text-only update');
+  assert.equal(textPost.status, 201);
+  const textRow = db.prepare('SELECT image_key,media_type,hide_from_feed FROM posts WHERE id=?').get(textPost.id);
+  assert.deepEqual({ ...textRow }, { image_key: '', media_type: 'text', hide_from_feed: 1 });
+  db.prepare('INSERT INTO likes (post_id,user_id,created_at) VALUES (?,?,?)').run(textPost.id, 'viewer', '2026-12-12');
+  db.prepare('INSERT INTO saves (post_id,user_id,created_at) VALUES (?,?,?)').run(textPost.id, 'viewer', '2026-12-12');
+  const signedResponse = await dispatch(new Request('https://example.test/api/ai/character-posts', { headers: { 'x-test-user': 'viewer' } }));
+  const signedPost = (await signedResponse.json()).posts.find(item => item.id === textPost.id);
+  assert.equal(signedPost.like_count, 1);
+  assert.equal(signedPost.liked_by_me, 1);
+  assert.equal(signedPost.saved_by_me, 1);
+  const anonymousPost = (await feed()).posts.find(item => item.id === textPost.id);
+  assert.equal(anonymousPost.liked_by_me, 0);
+  assert.equal(anonymousPost.saved_by_me, 0);
+  db.exec("CREATE TRIGGER reject_pause BEFORE UPDATE OF deleted_at ON posts WHEN NEW.deleted_at='ai-character-paused' BEGIN SELECT RAISE(ABORT, 'pause failed'); END");
+  await assert.rejects(() => call('PATCH', `${admin}/${a.id}`, { active: false }), /pause failed/);
+  assert.equal(db.prepare('SELECT active FROM ai_characters WHERE id=?').get(a.id).active, 1);
+  db.exec('DROP TRIGGER reject_pause');
+  await call('PATCH', `${admin}/${a.id}`, { active: false });
+  assert.equal(db.prepare('SELECT deleted_at FROM posts WHERE id=?').get(textPost.id).deleted_at, 'ai-character-paused');
+  await call('PATCH', `${admin}/${a.id}`, { active: true });
+  assert.equal(db.prepare('SELECT deleted_at FROM posts WHERE id=?').get(textPost.id).deleted_at, null);
+  db.prepare('DELETE FROM posts WHERE id=?').run(textPost.id);
+  await feed();
+  assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(textPost.id).media_type, 'text');
+  await call('DELETE', `${postPath}/${textPost.id}`);
   const png2 = Uint8Array.from([...png, 1]);
   const png3 = Uint8Array.from([...png, 2]);
   const groupPath = `${admin}/${a.id}/posts`;

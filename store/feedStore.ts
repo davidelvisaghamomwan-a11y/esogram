@@ -329,7 +329,9 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
 
   toggleLike: (postId) => {
     if (!guardRestrictedAction('like')) return;
-    const liked = !get().likedIds[postId];
+    const state = get();
+    const wasLiked = state.likedIds[postId] ?? state.posts.find((post) => post.id === postId)?.likedByMe ?? false;
+    const liked = !wasLiked;
     const before = get().posts;
 
     set((state) => ({

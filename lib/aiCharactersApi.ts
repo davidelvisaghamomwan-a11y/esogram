@@ -10,6 +10,7 @@ export type AiCharacterReply = {
 };
 export type AiCharacterEntry = {
   id: string; character_id: string; author_name: string; body: string; created_at: string; media_url?: string | null; media_urls?: string[]; media_type?: 'image' | 'video';
+  like_count?: number; liked_by_me?: boolean | number; saved_by_me?: boolean | number;
   /** The comments the other characters left on this post. */
   replies?: AiCharacterReply[]; reply_count?: number;
 };

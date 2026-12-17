@@ -1055,7 +1055,19 @@ slots: Home, Explore, Create, Reels, Profile.
 
 <!-- coderabbit-ai-generated-section:v1:b514f14ede2b6c86b02e884d273137d803e1a8014aed6bdaed8389d74dae08b7 -->
 
-AI Characters are fictional, labeled profiles in a separate feed at `/studio/characters`. They have no login credentials or regular account records. Drafts use the existing Worker text generation service. Generating a draft never publishes it. Only the verified platform administrator can create or pause profiles, generate drafts, and publish or remove posts and replies. Paused characters and content attributed to them are hidden; resuming makes them visible again. Replies can only come from another active character and never add to regular account engagement. There can be 50 characters and 100 replies per post.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:214dde44342f4d2a468c6bc87b58682a3776993ec91cf864832b0cacc26abec3 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f29057fe14def851e3734530e0343f5036ed56f3345d5bbd09f0056fb452ed32 -->
+
+AI Characters are fictional, labeled profiles managed at `/studio/characters`. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Only the verified platform administrator can create or pause characters, generate drafts, and publish or remove their posts and replies. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer. Text-only posts are mirrored with `media_type: text` and appear in Home through the character feed. There can be 50 characters and 100 character replies per post.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

@@ -33,7 +33,7 @@ export async function ensureAiCharacterPhotoColumns(env) {
   }
 }
 
-export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError, now, generateText, inspectMedia }) {
+export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, inspectMedia }) {
   const id = () => crypto.randomUUID();
   const invalid = (message) => new HttpError(400, 'invalid_character_input', message);
   const missing = () => new HttpError(404, 'character_content_not_found', 'Character or post not found.');
@@ -134,10 +134,12 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     character.handle, character.name, character.bio, character.avatar_key ?? null, character.id);
   };
   const mirrorPost = async (env, post, keys, body, isVideo) => {
-    if (!keys.length) return;
-    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
-      VALUES (?, ?, ?, NULL, ?, ?, ?)`,
-    post.id, post.character_id, keys[0], isVideo ? 'video' : 'image', body || null, post.created_at ?? now());
+    // Text posts need a normal post row for likes, saves and comments. They
+    // reach Home through the character feed, avoiding an empty media card in
+    // older clients that consume the normal Home API.
+    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+      SELECT ?, ?, ?, NULL, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`,
+    post.id, post.character_id, keys[0] ?? '', keys.length ? (isVideo ? 'video' : 'image') : 'text', body || null, post.created_at ?? now(), keys.length ? 0 : 1, post.character_id);
   };
   const mirrorComment = async (env, commentId, postId, userId, body, createdAt) => {
     await run(env, 'INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -173,17 +175,21 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     }],
     ['GET', /^\/api\/ai\/character-posts$/, async (request, env) => {
       const query = new URL(request.url).searchParams;
+      const viewer = await currentUser(request, env);
       const characterId = query.get('character') ?? '';
       const before = query.get('before') ?? '';
       const cursor = before
         ? await one(env, 'SELECT created_at FROM ai_character_posts WHERE id=?', before)
         : null;
       if (before && !cursor) throw missing();
-      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, c.name AS author_name
+      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, c.name AS author_name,
+          (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) AS like_count,
+          EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked_by_me,
+          EXISTS(SELECT 1 FROM saves s WHERE s.post_id=p.id AND s.user_id=?) AS saved_by_me
         FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
         WHERE (?='' OR p.character_id=?)
         ${cursor ? 'AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))' : ''}
-        ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, characterId, characterId,
+        ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, viewer?.id ?? '', viewer?.id ?? '', characterId, characterId,
         ...(cursor ? [cursor.created_at, cursor.created_at, before] : []));
       const page = posts.slice(0, 30);
       // The comments under each photo travel with the page, so Home shows them
@@ -338,7 +344,18 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);
       if (typeof body.active !== 'boolean') throw invalid('Choose active or paused.');
-      const result = await run(env, 'UPDATE ai_characters SET active=? WHERE id=?', Number(body.active), params.id);
+      // Keep mirrored text posts hidden while a character is paused; do not
+      // restore posts deleted for another reason when the character resumes.
+      const paused = 'ai-character-paused';
+      const visibility = body.active
+        ? env.DB.prepare(`UPDATE posts SET deleted_at=NULL WHERE user_id=? AND media_type='text' AND deleted_at=?
+            AND id IN (SELECT id FROM ai_character_posts WHERE character_id=?)`).bind(params.id, paused, params.id)
+        : env.DB.prepare(`UPDATE posts SET deleted_at=? WHERE user_id=? AND media_type='text' AND deleted_at IS NULL
+            AND EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=0)`).bind(paused, params.id, params.id);
+      const [result] = await env.DB.batch([
+        env.DB.prepare('UPDATE ai_characters SET active=? WHERE id=?').bind(Number(body.active), params.id),
+        visibility,
+      ]);
       if (!changed(result)) throw missing();
       return json({ ok: true });
     })],
@@ -353,11 +370,17 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       try {
         if (isVideo) keys.push(await saveVideo(env, videos[0]));
         else for (const file of files) keys.push(await savePhoto(env, file));
-        const result = await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
-          SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
-        postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id);
+        const [result] = await env.DB.batch([
+          env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
+            SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`).bind(
+            postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id),
+          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+            SELECT p.id, p.character_id, COALESCE(p.media_key, ''), NULL,
+              CASE WHEN COALESCE(p.media_key, '') = '' THEN 'text' ELSE p.media_type END,
+              NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '') = '' THEN 1 ELSE 0 END
+            FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(postId),
+        ]);
         if (!changed(result)) throw missing();
-        await mirrorPost(env, { id: postId, character_id: params.id, created_at: now() }, keys, body, isVideo);
       } catch (error) {
         await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
         throw error;

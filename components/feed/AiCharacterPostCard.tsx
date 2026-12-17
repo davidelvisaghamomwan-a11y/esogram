@@ -8,13 +8,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Icon } from '@/components/Icon';
 import { CommentText } from '@/components/comments/CommentText';
 import type { AiCharacter, AiCharacterEntry, AiCharacterReply } from '@/lib/aiCharactersApi';
 import { useTheme } from '@/lib/theme';
+import { setPostLiked, setPostSaved } from '@/lib/feed';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { useFeedStore } from '@/store/feedStore';
 
 function timeAgo(value: string): string {
   const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
@@ -85,12 +88,22 @@ export function AiCharacterPostCard({
 }) {
   const theme = useTheme();
   const router = useRouter();
-  const [liked, setLiked] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [liked, setLiked] = useState(Boolean(post.liked_by_me));
+  const [saved, setSaved] = useState(Boolean(post.saved_by_me));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const pending = useRef(false);
+  useEffect(() => {
+    if (!pending.current) {
+      setLiked(Boolean(post.liked_by_me));
+      setSaved(Boolean(post.saved_by_me));
+    }
+  }, [post.id, post.liked_by_me, post.saved_by_me]);
   const images = photosOf(post);
   const cover = images[0];
   const isVideo = post.media_type === 'video';
-  if (!cover) return null;
+  if (!cover && !post.body?.trim()) return null;
   const handle = author?.handle ?? '';
   const name = post.author_name || author?.name || handle || 'Esogram';
   const replies = post.replies ?? [];
@@ -98,9 +111,32 @@ export function AiCharacterPostCard({
   const openProfile = () => {
     if (handle) router.push(`/profile/${encodeURIComponent(handle)}` as never);
   };
-  // The photo, the comment icon and "View all comments" open the normal post
-  // page, so AI posts use the same viewer and comment sheet as human posts.
-  const openPost = () => router.push(`/post/${encodeURIComponent(post.id)}` as never);
+  const openPost = () => {
+    if (cover) router.push(`/post/${encodeURIComponent(post.id)}` as never);
+    else setCommentsOpen(true);
+  };
+  const updateAction = async (action: 'like' | 'save') => {
+    if (pending.current || (action === 'like' && !guardRestrictedAction('like'))) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    const previous = action === 'like' ? liked : saved;
+    const update = action === 'like' ? setLiked : setSaved;
+    update(!previous);
+    try {
+      if (action === 'like') await setPostLiked(post.id, !previous);
+      else {
+        await setPostSaved(post.id, !previous);
+        void useFeedStore.getState().loadSaved();
+      }
+    } catch {
+      update(previous);
+      setError(`Could not ${action} this post. Try again.`);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
 
   return (
     <View style={[styles.card, { borderBottomColor: theme.border, backgroundColor: theme.background }]}>
@@ -124,7 +160,7 @@ export function AiCharacterPostCard({
         </Pressable>
       </View>
 
-      {isVideo ? (
+      {cover && isVideo ? (
         <View style={[styles.photo, { backgroundColor: '#000000' }]}>
           <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} />
           <Pressable
@@ -134,7 +170,7 @@ export function AiCharacterPostCard({
             accessibilityLabel={`Video by ${name}. Open the comments`}
           />
         </View>
-      ) : (
+      ) : cover ? (
         <Pressable
           onPress={() => openPost()}
           accessibilityRole="button"
@@ -146,7 +182,7 @@ export function AiCharacterPostCard({
             transition={160}
           />
         </Pressable>
-      )}
+      ) : null}
       {images.length > 1 ? (
         <View style={styles.multiBadge} pointerEvents="none">
           <Ionicons name="copy-outline" size={13} color="#FFFFFF" />
@@ -156,7 +192,8 @@ export function AiCharacterPostCard({
 
       <View style={styles.actions}>
         <Pressable
-          onPress={() => setLiked((value) => !value)}
+          onPress={() => void updateAction('like')}
+          disabled={busy}
           style={styles.action}
           accessibilityRole="button"
           accessibilityLabel={liked ? 'Unlike' : 'Like'}>
@@ -177,13 +214,15 @@ export function AiCharacterPostCard({
           <Icon name="share" size={24} color={theme.text} />
         </Pressable>
         <Pressable
-          onPress={() => setSaved((value) => !value)}
+          onPress={() => void updateAction('save')}
+          disabled={busy}
           style={[styles.action, styles.saveAction]}
           accessibilityRole="button"
           accessibilityLabel={saved ? 'Remove from saved' : 'Save'}>
           <Icon name={saved ? 'bookmark-filled' : 'bookmark'} size={24} color={theme.text} />
         </Pressable>
       </View>
+      {error ? <Text accessibilityRole="alert" style={[styles.caption, { color: theme.textMuted }]}>{error}</Text> : null}
 
       {post.body ? (
         <Text style={[styles.caption, { color: theme.text }]}>
@@ -222,7 +261,7 @@ export function AiCharacterPostCard({
       ))}
 
       <Text style={[styles.time, { color: theme.textMuted }]}>{timeAgo(post.created_at)} ago</Text>
-
+      {!cover ? <AiCharacterComments visible={commentsOpen} onClose={() => setCommentsOpen(false)} post={post} author={author} /> : null}
     </View>
   );
 }
