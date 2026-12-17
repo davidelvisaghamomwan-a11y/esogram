@@ -14,6 +14,10 @@ export type AiCharacterEntry = {
   /** The comments the other characters left on this post. */
   replies?: AiCharacterReply[]; reply_count?: number;
 };
+export type ScheduledAiPost = {
+  id: string; character_id: string; author_name: string; body: string; media_type: 'image' | 'video';
+  media_count: number; scheduled_at: string; created_at: string; character_active: number;
+};
 
 const adminPath = '/api/admin/ai-characters';
 const publicPosts = '/api/ai/character-posts';
@@ -64,7 +68,12 @@ export const aiCharacters = {
     write<{ draft: string }>(`${adminPath}/draft`, 'POST', input, 60000),
   create: (input: { handle: string; name: string; bio: string }, photo?: PickedMedia | null) => withPhoto<{ character: ManagedAiCharacter }>(adminPath, input, photo ? [photo] : []),
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
-  publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null) => withPhoto(`${adminPath}/${encodeURIComponent(character)}/posts`, { body }, photos, video),
+  publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
+    withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),
+  scheduled: (after?: string) => apiRequest<{ posts: ScheduledAiPost[]; next: string | null }>(
+    `/api/admin/ai-character-scheduled-posts${after ? `?after=${encodeURIComponent(after)}` : ''}`
+  ),
+  cancelScheduled: (post: string) => write(`/api/admin/ai-character-scheduled-posts/${encodeURIComponent(post)}`, 'DELETE'),
   reply: (post: string, characterId: string, body: string) => write(`${adminPosts}/${encodeURIComponent(post)}/replies`, 'POST', { characterId, body }),
   removePost: (post: string) => write(`${adminPosts}/${encodeURIComponent(post)}`, 'DELETE'),
   removeReply: (reply: string) => write(`/api/admin/ai-character-replies/${encodeURIComponent(reply)}`, 'DELETE'),

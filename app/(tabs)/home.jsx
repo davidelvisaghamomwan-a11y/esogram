@@ -74,7 +74,7 @@ const AI_POST_FIRST = 6;
 const hasAiContent = (post) => Boolean(post.media_url) || Boolean(post.media_urls?.length) || Boolean(post.body?.trim());
 
 const Home = () => {
-  const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
+  const [fontsLoaded] = useFonts(fonts2026Assets);
   const { t } = useLanguage();
   const theme = useTheme();
   const { gutter, contentMax, safeBottom, width } = useLayout();
@@ -711,10 +711,6 @@ const Home = () => {
             : 'No favorite accounts yet. Open a post, tap the three dots and choose Add to favorites.'
           : t.home.noPosts;
 
-  if (Platform.OS !== 'web' && !fontsLoaded && !fontError) {
-    return null;
-  }
-
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
@@ -730,7 +726,7 @@ const Home = () => {
           accessibilityRole="button"
           accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
           {/* Original Esogram wordmark, styled with the app's registered headline face. */}
-          <Text style={[styles.feedTitle, { color: theme.text }]} numberOfLines={1}>
+          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: fontsLoaded ? fonts2026.brand : undefined }]} numberOfLines={1}>
             Esogram
           </Text>
           <Image
@@ -1044,7 +1040,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   feedTitle: {
-    fontFamily: fonts2026.brand,
     fontSize: 27,
     fontWeight: '800',
     fontStyle: 'italic',

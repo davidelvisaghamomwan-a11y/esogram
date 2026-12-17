@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from '../worker/src/ai-characters.js';
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts } from '../worker/src/ai-characters.js';
 
 const legacy = new DatabaseSync(':memory:');
 legacy.exec('CREATE TABLE users (id TEXT PRIMARY KEY); CREATE TABLE ai_characters (id TEXT PRIMARY KEY); CREATE TABLE ai_character_posts (id TEXT PRIMARY KEY)');
@@ -20,7 +20,7 @@ db.exec('PRAGMA foreign_keys=ON');
 for (const sql of AI_CHARACTER_SCHEMA) db.exec(sql);
 const completeSchema = new DatabaseSync(':memory:');
 completeSchema.exec(readFileSync(new URL('../worker/schema.sql', import.meta.url), 'utf8'));
-for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replies']) {
+for (const table of ['ai_characters', 'ai_character_posts', 'ai_character_replies', 'ai_character_scheduled_posts']) {
   const statement = `SELECT sql FROM sqlite_master WHERE name='${table}'`;
   assert.equal(completeSchema.prepare(statement).get().sql, db.prepare(statement).get().sql);
 }
@@ -36,20 +36,24 @@ class HttpError extends Error {
   }
 }
 let calls = 0;
-let scanDecision = 'approved';
-let failAtScan = 0;
 let scanCount = 0;
+let putCount = 0;
+let failAtPut = 0;
 const objects = new Map();
+let failDelete = false;
 const env = { DB: {
-  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, run() { return { meta: db.prepare(sql).run(...args) }; } }; },
+  prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, run() { return { meta: db.prepare(sql).run(...args) }; }, all() { return { results: db.prepare(sql).all(...args) }; } }; },
   async batch(statements) { db.exec('BEGIN'); try { const result = statements.map(statement => statement.run()); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } },
 }, FILES: {
-  async put(key, bytes, options) { objects.set(key, { bytes, type: options.httpMetadata.contentType }); },
+  async put(key, bytes, options) {
+    if (++putCount === failAtPut) throw new Error('synthetic storage failure');
+    objects.set(key, { bytes, type: options.httpMetadata.contentType });
+  },
   async get(key) {
     const object = objects.get(key);
     return object ? { body: object.bytes, writeHttpMetadata(headers) { headers.set('content-type', object.type); } } : null;
   },
-  async delete(key) { objects.delete(key); },
+  async delete(key) { if (failDelete) throw Error('synthetic storage failure'); objects.delete(key); },
 } };
 const json = (data, status = 200) => Response.json(data, { status });
 const preview = process.argv.includes('--preview');
@@ -69,7 +73,7 @@ const routes = aiCharacterRoutes({
     const { task, name } = JSON.parse(prompt);
     return `${name}: sample ${task.includes('reply') ? 'reply' : 'draft'} for local verification.`;
   },
-  inspectMedia: async () => ({ enabled: true, decision: ++scanCount === failAtScan ? 'review' : scanDecision }),
+  inspectMedia: async () => { scanCount++; throw new Error('scanner unavailable'); },
   json,
   HttpError,
 });
@@ -143,11 +147,9 @@ if (preview) {
   assert.equal((await withPhoto(admin, profile, png, 'image/jpeg')).status, 415);
   assert.equal((await withPhoto(admin, profile, new Uint8Array(8 * 1024 * 1024 + 1))).status, 413);
   assert.equal(objects.size, 0);
-  scanDecision = 'review';
-  assert.equal((await withPhoto(admin, profile, png)).status, 422);
-  assert.equal(objects.size, 0);
-  scanDecision = 'approved';
+  // Even an unavailable scanner cannot block an administrator's photo.
   const a = (await withPhoto(admin, profile, png)).character;
+  assert.equal(scanCount, 0);
   assert.equal(objects.size, 1);
   assert.equal((await withPhoto(admin, profile, png)).status, 409);
   assert.equal(objects.size, 1);
@@ -156,6 +158,93 @@ if (preview) {
   assert.equal((await readMedia(a.avatar_url)).headers.get('content-type'), 'image/png');
   const b = (await call('POST', admin, { ...profile, name: 'Fern', handle: 'fern' })).character;
   assert.equal((await call('POST', admin, { ...profile, handle: 'NOVA' })).status, 409);
+  const schedules = 'admin/ai-character-scheduled-posts';
+  const scheduleFor = '2026-12-12T00:05:00.000Z';
+  assert.equal((await call('GET', schedules, undefined, false)).status, 403);
+  assert.equal((await call('POST', `${admin}/${a.id}/posts`, { body: 'No access', scheduledAt: scheduleFor }, false)).status, 403);
+  for (const invalid of ['', '2026-12-12T00:00:00.000Z', '2026-02-30T12:00:00.000Z', '2026-12-13T00:00:00', 'not-a-date']) {
+    assert.equal((await call('POST', `${admin}/${a.id}/posts`, { body: 'Invalid', scheduledAt: invalid })).status, 400);
+  }
+  const future = await call('POST', `${admin}/${a.id}/posts`, { body: 'Scheduled text', scheduledAt: scheduleFor });
+  assert.equal(future.status, 201);
+  assert.equal(future.scheduled_at, scheduleFor);
+  assert.equal((await feed()).posts.some(item => item.id === future.id), false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM posts WHERE id=?').get(future.id).n, 0);
+  const upcoming = await call('GET', schedules);
+  const pending = upcoming.posts.find(item => item.id === future.id);
+  assert.equal(pending.body, 'Scheduled text');
+  assert.equal('media_key' in pending, false);
+  await publishDueAiCharacterPosts(env, '2026-12-12T00:04:59.999Z');
+  assert.equal((await feed()).posts.some(item => item.id === future.id), false);
+  await Promise.all([publishDueAiCharacterPosts(env, scheduleFor), publishDueAiCharacterPosts(env, scheduleFor)]);
+  assert.equal((await feed()).posts.filter(item => item.id === future.id).length, 1);
+  assert.equal(db.prepare('SELECT created_at FROM posts WHERE id=?').get(future.id).created_at, scheduleFor);
+  assert.equal((await call('DELETE', `${schedules}/${future.id}`)).status, 409);
+  await call('DELETE', `${postPath}/${future.id}`);
+
+  assert.equal((await withPhoto(`${admin}/${a.id}/posts`, { body: 'No access', scheduledAt: scheduleFor }, png, 'image/png', false)).status, 403);
+  const scheduledPhoto = await withPhoto(`${admin}/${a.id}/posts`, { body: 'Photo at launch', scheduledAt: scheduleFor }, png);
+  assert.equal(scheduledPhoto.status, 201);
+  assert.equal(scanCount, 0);
+  let scheduledDrafts = 0;
+  await publishDueAiCharacterPosts(env, scheduleFor, async () => { scheduledDrafts++; return 'Wonderful photo!'; });
+  await publishDueAiCharacterPosts(env, scheduleFor, async () => { scheduledDrafts++; return 'Duplicate'; });
+  assert.equal(scheduledDrafts, 1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_replies WHERE post_id=?').get(scheduledPhoto.id).n, 1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM comments WHERE post_id=? AND deleted_at IS NULL').get(scheduledPhoto.id).n, 1);
+  await call('DELETE', `${postPath}/${scheduledPhoto.id}`);
+
+  const videoForm = new FormData();
+  videoForm.append('body', 'Scheduled video');
+  videoForm.append('scheduledAt', scheduleFor);
+  videoForm.append('video', new Blob([new Uint8Array([0, 0, 0, 8])], { type: 'video/mp4' }), 'clip.mp4');
+  const videoResponse = await dispatch(new Request(`https://example.test/api/${admin}/${a.id}/posts`, {
+    method: 'POST', headers: { 'x-test-admin': 'verified' }, body: videoForm,
+  }));
+  assert.equal(videoResponse.status, 201);
+  const scheduledVideo = await videoResponse.json();
+  const queuedVideo = db.prepare('SELECT media_type, media_key FROM ai_character_scheduled_posts WHERE id=?').get(scheduledVideo.id);
+  assert.equal(queuedVideo.media_type, 'video');
+  assert.match(queuedVideo.media_key, /^ai-scheduled\//);
+  assert.equal((await feed()).posts.some(item => item.id === scheduledVideo.id), false);
+  await publishDueAiCharacterPosts(env, scheduleFor);
+  assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(scheduledVideo.id).media_type, 'video');
+  assert.equal((await readMedia(`https://example.test/api/ai/character-media/post/${scheduledVideo.id}`)).status, 200);
+  await call('DELETE', `${postPath}/${scheduledVideo.id}`);
+
+  const pendingPhoto = await withPhoto(`${admin}/${a.id}/posts`, { body: 'Later photo', scheduledAt: scheduleFor }, png);
+  const pendingKey = db.prepare('SELECT media_key FROM ai_character_scheduled_posts WHERE id=?').get(pendingPhoto.id).media_key;
+  assert.equal((await readMedia(`https://example.test/api/ai/character-media/post/${pendingPhoto.id}`)).status, 404);
+  assert.equal((await call('DELETE', `${schedules}/${pendingPhoto.id}`, undefined, false)).status, 403);
+  failDelete = true;
+  assert.equal((await call('DELETE', `${schedules}/${pendingPhoto.id}`)).status, 200);
+  assert.equal(db.prepare('SELECT status FROM ai_character_scheduled_posts WHERE id=?').get(pendingPhoto.id).status, 'cancelled');
+  assert.ok(objects.has(pendingKey));
+  failDelete = false;
+  await publishDueAiCharacterPosts(env, scheduleFor);
+  assert.equal(objects.has(pendingKey), false);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_posts WHERE id=?').get(pendingPhoto.id).n, 0);
+
+  const delayed = await call('POST', `${admin}/${a.id}/posts`, { body: 'Wait for resume', scheduledAt: scheduleFor });
+  await call('PATCH', `${admin}/${a.id}`, { active: false });
+  await publishDueAiCharacterPosts(env, scheduleFor);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_scheduled_posts WHERE id=?').get(delayed.id).n, 1);
+  await call('PATCH', `${admin}/${a.id}`, { active: true });
+  db.exec("CREATE TRIGGER reject_scheduled BEFORE INSERT ON posts WHEN NEW.caption='Wait for resume' BEGIN SELECT RAISE(ABORT, 'scheduled failure'); END");
+  await assert.rejects(() => publishDueAiCharacterPosts(env, scheduleFor), /need retry/);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM ai_character_posts WHERE id=?').get(delayed.id).n, 0);
+  db.exec('DROP TRIGGER reject_scheduled');
+  await publishDueAiCharacterPosts(env, '2026-12-12T00:10:00.000Z');
+  assert.equal(db.prepare('SELECT created_at FROM posts WHERE id=?').get(delayed.id).created_at, '2026-12-12T00:10:00.000Z');
+  await call('DELETE', `${postPath}/${delayed.id}`);
+  const insertScheduled = db.prepare(`INSERT INTO ai_character_scheduled_posts (id, character_id, body, scheduled_at, created_at) VALUES (?,?,?,?,?)`);
+  for (let i = 0; i < 52; i++) insertScheduled.run(`schedule-page-${String(i).padStart(2, '0')}`, a.id, 'Page item', scheduleFor, '2026-12-12T00:00:00.000Z');
+  const scheduledPage = await call('GET', schedules);
+  assert.equal(scheduledPage.posts.length, 50);
+  const scheduledLast = await call('GET', `${schedules}?after=${encodeURIComponent(scheduledPage.next)}`);
+  assert.equal(scheduledLast.posts.length, 2);
+  assert.ok(!scheduledLast.posts.some(item => scheduledPage.posts.some(first => first.id === item.id)));
+  db.exec("DELETE FROM ai_character_scheduled_posts WHERE id LIKE 'schedule-page-%'");
   objects.set('legacy/single', { bytes: png, type: 'image/png' });
   db.prepare('INSERT INTO ai_character_posts (id, character_id, body, media_key, created_at) VALUES (?, ?, ?, ?, ?)')
     .run('legacy-post', a.id, 'Legacy single photo', 'legacy/single', '2026-12-12T00:00:00.000Z');
@@ -214,12 +303,14 @@ if (preview) {
   assert.equal(objects.size, beforeObjects);
   assert.equal((await withPhotos(groupPath, Array.from({ length: 11 }, () => png))).status, 400);
   assert.equal(objects.size, beforeObjects);
-  failAtScan = scanCount + 2;
-  assert.equal((await withPhotos(groupPath, [png, png2, png3])).status, 422);
-  failAtScan = 0;
+  // A storage failure still cleans up earlier photos in the same upload.
+  failAtPut = putCount + 2;
+  await assert.rejects(() => withPhotos(groupPath, [png, png2, png3]), /synthetic storage failure/);
+  failAtPut = 0;
   assert.equal(objects.size, beforeObjects);
   const grouped = await withPhotos(groupPath, [png, png2, png3]);
   assert.equal(grouped.status, 201);
+  assert.equal(scanCount, 0);
   const groupedPost = (await feed()).posts.find((item) => item.id === grouped.id);
   assert.equal(groupedPost.media_urls.length, 3);
   for (const [index, value] of [png, png2, png3].entries()) {

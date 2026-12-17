@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { AI_CHARACTER_SCHEMA as CHARACTER_SCHEMA, aiCharacterRoutes as characterRoutes } from '../worker/src/ai-characters.js';
+import { AI_CHARACTER_SCHEMA as CHARACTER_SCHEMA, aiCharacterRoutes as characterRoutes, publishDueAiCharacterPosts } from '../worker/src/ai-characters.js';
 
 let source = readFileSync(new URL('../worker/src/index.js', import.meta.url), 'utf8').replace(/^import .*?;\n/gm, '');
 const start = source.indexOf('async function currentUser(request, env) {');
@@ -9,7 +9,7 @@ const end = source.indexOf('\nasync function requireUser(request, env)', start);
 assert.ok(start >= 0 && end > start);
 source = source.slice(0, start) + "async function currentUser(request, env) { return one(env, 'SELECT * FROM users WHERE id=?', request.headers.get('x-test-user')); }\n" + source.slice(end);
 source = 'const AI_CHARACTER_SCHEMA=[],aiCharacterRoutes=()=>[],createSubscriptionCheckout=()=>{},createSubscriptionPortal=()=>{},getSubscriptionStatus=()=>{},subscriptionReturn=()=>{},createCoinCheckout=()=>{},createAdvertiserCheckout=()=>{},handleStripeWebhook=()=>{},checkoutReturn=()=>{},checkoutCancel=()=>{},createCreatorPayoutOnboarding=()=>{},creatorPayoutStatus=()=>{},creatorPayoutReturn=()=>{};\n' + source;
-source += '\nexport { ROUTES, SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, followedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications, likePost, savePost, listSavedPosts, addComment, listComments };';
+source += '\nexport { ROUTES, SCHEMA, tagSettings, saveSetting, createPost, updatePost, home, hashtagSuggestions, hashtagFeed, followHashtag, muteHashtag, followedHashtags, searchLocations, nearbyLocations, getLocation, locationPosts, createLocation, savedPlace, followedPlace, createStory, storyById, reshareStory, threadMessages, checkStoryMention, checkTagPermission, addPostTag, myPendingTags, decidePendingTags, listPostTags, taggedPosts, notifications, likePost, savePost, listSavedPosts, addComment, listComments, serveMedia };';
 const api = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 for (const method of ['GET', 'POST', 'DELETE']) {
   const route = api.ROUTES.find(([verb, pattern]) => verb === method && pattern.test('/api/locations/loc/follow'));
@@ -43,7 +43,7 @@ const DB = {
   prepare(sql) { let args = []; return { bind(...values) { args = values; return this; }, first() { return db.prepare(sql).get(...args); }, all() { return { results: db.prepare(sql).all(...args) }; }, run() { return { meta: { changes: Number(db.prepare(sql).run(...args).changes) } }; } }; },
   batch(statements) { db.exec('BEGIN'); try { const result = statements.map((statement) => statement.run()); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; } },
 };
-const env = { DB, FILES: { head: async () => ({}), get: async () => ({ body: 'image', httpMetadata: { contentType: 'image/jpeg' } }), put: async () => {}, delete: async () => {} } };
+const env = { DB, FILES: { head: async () => ({}), get: async () => ({ body: 'image', httpEtag: 'test', httpMetadata: { contentType: 'image/jpeg' }, writeHttpMetadata: headers => headers.set('content-type', 'image/jpeg') }), put: async () => {}, delete: async () => {} } };
 const request = (id, method = 'GET', body) => new Request('https://local.test', { method, headers: id ? { 'x-test-user': id } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
 const call = (name, user, params = {}, body, method = body ? 'POST' : 'GET') => api[name](request(user, method, body), env, params);
 const settings = (value) => call('tagSettings', 'target', {}, value, 'PUT');
@@ -235,6 +235,21 @@ const characterCall = async (method, path, body, user = 'target') => {
   return (await route[2](req, env, route[1].exec(new URL(url).pathname).groups ?? {})).json();
 };
 const character = (await characterCall('POST', 'admin/ai-characters', { handle: 'sky_artist', name: 'Sky Artist', bio: 'Creates art.' })).character;
+const scheduledKey = 'ai-scheduled/example/unpublished';
+const secondKey = 'ai-scheduled/example/second';
+db.prepare(`INSERT INTO ai_character_scheduled_posts (id,character_id,body,media_key,media_keys,media_type,scheduled_at,created_at)
+  VALUES (?,?,?,?,?,?,?,?)`).run('future-photo', character.id, 'Future photo', scheduledKey, JSON.stringify([scheduledKey, secondKey]), 'image', '2026-12-18T00:00:00.000Z', '2026-12-17T00:00:00.000Z');
+const media = (key = scheduledKey) => api.serveMedia(new Request(`https://local.test/media/${key}`), env, { key });
+assert.equal((await media()).status, 404, 'scheduled media is private even if its key is known');
+assert.equal((await media(secondKey)).status, 404);
+await publishDueAiCharacterPosts(env, '2026-12-18T00:00:00.000Z');
+assert.equal((await media()).status, 200, 'published media remains accessible');
+assert.equal((await media(secondKey)).status, 200, 'additional published photos remain accessible');
+await characterCall('PATCH', `admin/ai-characters/${character.id}`, { active: false });
+assert.equal((await media()).status, 404, 'paused character media is hidden');
+await characterCall('PATCH', `admin/ai-characters/${character.id}`, { active: true });
+assert.equal((await media()).status, 200);
+await characterCall('DELETE', 'admin/ai-character-posts/future-photo');
 db.exec("INSERT INTO posts (id,user_id,image_key,media_type,caption,created_at) VALUES ('unrelated-text','target','','text','Unrelated','2026-01-01')");
 await assert.rejects(() => characterCall('PATCH', 'admin/ai-characters/target', { active: false }), { status: 404 });
 assert.equal(db.prepare("SELECT deleted_at FROM posts WHERE id='unrelated-text'").get().deleted_at, null);
