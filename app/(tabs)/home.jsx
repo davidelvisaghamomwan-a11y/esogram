@@ -446,7 +446,7 @@ const Home = () => {
             // Staff accounts arrive verified, so their tick shows at once.
             isVerified: Boolean(user.isVerified),
           });
-          if (Platform.OS === 'android' && !user.usernameNeedsChange) {
+          if ((Platform.OS === 'android' || Platform.OS === 'ios') && !user.usernameNeedsChange) {
             void registerAndroidHomeRefresh().catch(() => {});
             void readAndroidHomePreview().then((photos) => {
               const profile = useProfileStore.getState();

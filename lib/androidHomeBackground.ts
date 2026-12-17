@@ -27,8 +27,12 @@ function isPreviewPhoto(photo: PreviewPhoto) {
   }
 }
 
+function isNativePlatform() {
+  return Platform.OS === 'android' || Platform.OS === 'ios';
+}
+
 export async function getAndroidHomeRefreshEnabled() {
-  return Platform.OS === 'android' && await AsyncStorage.getItem(ENABLED_KEY) !== 'off';
+  return isNativePlatform() && await AsyncStorage.getItem(ENABLED_KEY) !== 'off';
 }
 
 async function sessionOwner() {
@@ -97,7 +101,7 @@ function enqueue(work: () => Promise<void>) {
 }
 
 export function registerAndroidHomeRefresh() {
-  if (Platform.OS !== 'android') return Promise.resolve();
+  if (!isNativePlatform()) return Promise.resolve();
   return enqueue(async () => {
     if (!await getAndroidHomeRefreshEnabled() || !await sessionOwner()) return;
     if (await BackgroundTask.getStatusAsync() !== BackgroundTask.BackgroundTaskStatus.Available) return;
@@ -111,12 +115,12 @@ async function clearAndUnregister() {
 }
 
 export function clearAndroidHomeRefreshOnSignOut() {
-  if (Platform.OS !== 'android') return Promise.resolve();
+  if (!isNativePlatform()) return Promise.resolve();
   return enqueue(clearAndUnregister);
 }
 
 export async function setAndroidHomeRefreshEnabled(enabled: boolean) {
-  if (Platform.OS !== 'android') return;
+  if (!isNativePlatform()) return;
   await AsyncStorage.setItem(ENABLED_KEY, enabled ? 'on' : 'off');
   if (enabled) await registerAndroidHomeRefresh();
   else await enqueue(clearAndUnregister);

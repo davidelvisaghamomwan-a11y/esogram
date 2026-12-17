@@ -86,8 +86,8 @@ test('only three approved public photo thumbnails are cached; no originals, stor
   assert.equal(bg.downloads.length, 3, 'opening Home never downloads for the cache');
 });
 
-test('disabled, signed-out, unknown-session and non-Android devices do not fetch', async () => {
-  for (const options of [{ signedIn: false }, { session: 'someone-else:token' }, { platform: 'web' }, { platform: 'ios' }]) {
+test('disabled, signed-out, unknown-session and web devices do not fetch', async () => {
+  for (const options of [{ signedIn: false }, { session: 'someone-else:token' }, { platform: 'web' }]) {
     const bg = setup(options);
     await bg.syncAndroidHomePreview();
     await bg.registerAndroidHomeRefresh();
@@ -97,6 +97,11 @@ test('disabled, signed-out, unknown-session and non-Android devices do not fetch
   const bg = setup({ rows: [photo('one')] });
   await bg.registerAndroidHomeRefresh();
   assert.deepEqual(bg.registrations, [[bg.HOME_REFRESH_TASK, { minimumInterval: 30 }]]);
+  const ios = setup({ platform: 'ios', rows: [photo('one')] });
+  await ios.registerAndroidHomeRefresh();
+  assert.deepEqual(ios.registrations, [[ios.HOME_REFRESH_TASK, { minimumInterval: 30 }]]);
+  await ios.syncAndroidHomePreview();
+  assert.deepEqual((await ios.readAndroidHomePreview()).map(item => item.id), ['one']);
   await bg.syncAndroidHomePreview();
   await bg.setAndroidHomeRefreshEnabled(false);
   assert.deepEqual(bg.removals, [[bg.HOME_REFRESH_TASK]]);

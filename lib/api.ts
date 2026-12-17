@@ -567,7 +567,7 @@ export async function signOut(): Promise<void> {
   }
   await deleteAuthSessionToken();
   await firebaseSignOut(auth).catch(() => {});
-  if (Platform.OS === 'android') {
+  if (Platform.OS === 'android' || Platform.OS === 'ios') {
     void import('./androidHomeBackground').then(({ clearAndroidHomeRefreshOnSignOut }) => clearAndroidHomeRefreshOnSignOut()).catch(() => {});
   }
   setMediaAuthToken(null);

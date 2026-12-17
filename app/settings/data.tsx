@@ -171,7 +171,7 @@ export default function DataScreen() {
           value={dataSaver}
           onChange={setDataSaver}
         />
-        {Platform.OS === 'android' ? (
+        {Platform.OS === 'android' || Platform.OS === 'ios' ? (
           <SettingsToggleRow
             title="Background refresh"
             subtitle="Load a few photo previews while the app is closed."
