@@ -4,18 +4,28 @@ const ts = require('typescript');
 
 const source = fs.readFileSync('worker/src/index.js', 'utf8');
 const start = source.indexOf("const AUDIUS_API_BASE =");
-const end = source.indexOf('/** Stream bytes', start);
+const end = source.indexOf('const EMAIL_PATTERN', start);
 assert.ok(start >= 0 && end > start);
 const calls = [];
+let rejectCatalogue = false;
+let streamTarget = 'https://cdn.example.test/audio-1';
+let expiredTarget = null;
 const upstream = [{ id: 'track-1', title: 'Song', user: { name: 'Artist' }, duration: 123 }];
-const worker = new Function('fetch', 'HttpError', 'json', `${source.slice(start, end)}
-  return { musicTrending, musicTrackSearch };`)(
+const worker = new Function('fetch', 'HttpError', 'json', 'CORS', `${source.slice(start, end)}
+  return { musicTrending, musicTrackSearch, musicTrackStream };`)(
   async (url, init) => {
     calls.push({ url: new URL(url), init });
+    if (url === expiredTarget) return new Response(null, { status: 403 });
+    if (url.startsWith('https://cdn.example.test/')) {
+      return new Response('ab', { status: 206, headers: { 'content-range': 'bytes 0-1/20' } });
+    }
+    if (url.includes('/tracks/id/stream')) return new Response(null, { status: 302, headers: { location: streamTarget } });
+    if (rejectCatalogue) return new Response(null, { status: 503 });
     return { status: 200, ok: true, json: async () => ({ data: upstream }) };
   },
   class HttpError extends Error {},
-  (data) => data
+  (data) => data,
+  {}
 );
 
 const clientSource = fs.readFileSync('lib/audius.ts', 'utf8');
@@ -48,16 +58,49 @@ new Function('module', 'exports', 'require', js)(moduleObject, moduleObject.expo
   assert.equal(calls.length, 3);
 
   await worker.musicTrending(new Request('https://example.test/api/music/trending?offset=-1'), env);
-  assert.equal(calls[3].url.searchParams.get('offset'), '0');
+  assert.equal(calls.length, 3, 'clamped zero should reuse the canonical trending page');
   await worker.musicTrackSearch(new Request('https://example.test/api/music/tracks/search?q=Jazz&offset=999999'), env);
-  assert.equal(calls[4].url.searchParams.get('offset'), '10000');
+  assert.equal(calls[3].url.searchParams.get('offset'), '10000');
+
+  const query = new Request('https://example.test/api/music/tracks/search?q=ambient');
+  await Promise.all([worker.musicTrackSearch(query, env), worker.musicTrackSearch(query, env)]);
+  assert.equal(calls.length, 5, 'simultaneous cache misses should share the upstream request');
+
+  rejectCatalogue = true;
+  const retry = new Request('https://example.test/api/music/tracks/search?q=blues');
+  await assert.rejects(worker.musicTrackSearch(retry, env));
+  rejectCatalogue = false;
+  const afterFailure = calls.length;
+  assert.equal((await worker.musicTrackSearch(retry, env)).tracks.length, 1);
+  assert.equal(calls.length, afterFailure + 1, 'provider failures must not poison the cache');
+
+  const stream = new Request('https://example.test/api/music/tracks/id/stream', { headers: { Range: 'bytes=0-1' } });
+  const first = await worker.musicTrackStream(stream, env, { id: 'id' });
+  assert.equal(first.status, 206);
+  assert.equal(first.headers.get('content-range'), 'bytes 0-1/20');
+  assert.equal(await first.text(), 'ab');
+  assert.equal(calls.at(-2).init.headers['x-api-key'], 'synthetic');
+  assert.deepEqual(calls.at(-1).init.headers, { Range: 'bytes=0-1' });
+  const beforeReplay = calls.length;
+  await worker.musicTrackStream(stream, env, { id: 'id' });
+  assert.equal(calls.length, beforeReplay + 1, 'a replay should only call the audio CDN');
+
+  expiredTarget = streamTarget;
+  streamTarget = 'https://cdn.example.test/audio-2';
+  const beforeRefresh = calls.length;
+  await worker.musicTrackStream(stream, env, { id: 'id' });
+  assert.equal(calls.length, beforeRefresh + 3, 'resolve a new location when the old one expires');
+  assert.equal(calls.at(-1).url.href, streamTarget);
+  assert.deepEqual(calls.at(-1).init.headers, { Range: 'bytes=0-1' });
 
   const client = moduleObject.exports;
+  await Promise.all([client.getTrendingAudiusTracks('R&B/Soul', 25), client.getTrendingAudiusTracks('R&B/Soul', 25)]);
   await client.getTrendingAudiusTracks('R&B/Soul', 25);
   await client.searchAudiusTracks('  K-pop  ', 50);
   assert.equal(requests[0], '/api/music/trending?limit=25&offset=25&genre=R%26B%2FSoul');
   assert.equal(requests[1], '/api/music/tracks/search?q=K-pop&limit=25&offset=50');
   assert.deepEqual(await client.searchAudiusTracks('  '), []);
+  assert.equal(requests.length, 2);
   assert.equal(client.getAudiusStreamUrl('id/1'), 'https://example.test/api/music/tracks/id%2F1/stream');
   console.log('Music catalogue proxy and client checks passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

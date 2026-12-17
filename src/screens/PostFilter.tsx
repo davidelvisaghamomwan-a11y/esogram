@@ -5,10 +5,10 @@
  *   │ <       New post          Next   │  black top bar
  *   ├──────────────────────────────────┤
  *   │   ┌──────────────────────────┐   │
- *   │   │  GRAY placeholder box    │   │  selected photo only,
+ *   │   │  Photo preview           │   │  selected photo only,
  *   │   └──────────────────────────┘   │  colour changes live
  *   │      FILTER        EDIT          │  active tab has white underline
- *   │  ( ) ( ) ( ) ( ) ( ) ( )         │  6 gray circles, Normal selected
+ *   │  ( ) ( ) ( ) ( ) ( ) ( )         │  6 photo previews, Normal selected
  *   │  Strength  ──────●────  100      │  0-100 filter strength
  *   │  [        Done (blue)        ]   │
  *   └──────────────────────────────────┘
@@ -17,9 +17,7 @@
  * EDIT tab: Adjust, Brightness, Contrast, Structure, Warmth, Saturation,
  * Color, Fade with a -100..+100 slider (Adjust is 0..100).
  *
- * No <Image /> tag: the preview is one gray #1A1A1A placeholder box, and the
- * filter circles are gray #1A1A1A views too. The numbers from the selected
- * preset and edits change the box colour live.
+ * The preview shows the selected photo with the current preset and edits.
  *
  * Back returns to Crop and keeps the filter. Next / Done saves the filter and
  * edits and opens the Caption page with selectedPhoto + cropData + filterId +
@@ -28,6 +26,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  Image,
   PanResponder,
   Pressable,
   ScrollView,
@@ -194,8 +193,11 @@ export default function PostFilter() {
       {
         uri: photo.uri,
         type: 'image',
-        width: 1080,
-        height: Math.round(1080 / aspect),
+        width: photo.width || 1080,
+        height: photo.height || Math.round(1080 / aspect),
+        fileName: photo.filename,
+        mimeType: photo.mimeType,
+        fileSize: photo.fileSize,
         cropRatio,
       },
     ]);
@@ -244,7 +246,7 @@ export default function PostFilter() {
         </TouchableOpacity>
       </View>
 
-      {/* Middle: gray preview placeholder (the selected photo area) */}
+      {/* Selected photo with live filter and adjustment overlays */}
       <View style={styles.previewWrap}>
         <View
           style={[
@@ -252,6 +254,7 @@ export default function PostFilter() {
             { width: previewSize, height: previewSize, backgroundColor: PREVIEW_FILL },
             lookFilterStyle(look),
           ]}>
+          {photo?.uri ? <Image source={{ uri: photo.uri }} style={styles.photoFill} resizeMode="cover" accessibilityLabel="Post filter preview" /> : null}
           {overlays.map((layer, index) => (
             <View
               key={`${layer.color}-${index}`}
@@ -304,7 +307,9 @@ export default function PostFilter() {
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={`${item.name} filter`}>
                     <View style={[styles.filterRing, active ? styles.filterRingActive : null]}>
-                      <View style={styles.filterCircle} />
+                      <View style={[styles.filterCircle, lookFilterStyle(computeLook(item.id, 100, DEFAULT_EDITS))]}>
+                        {photo?.uri ? <Image source={{ uri: photo.uri }} style={styles.photoFill} resizeMode="cover" /> : null}
+                      </View>
                     </View>
                     <Text
                       style={[styles.filterName, active ? styles.filterNameActive : null]}
@@ -389,6 +394,7 @@ export default function PostFilter() {
 }
 
 const styles = StyleSheet.create({
+  photoFill: { width: '100%', height: '100%' },
   root: {
     flex: 1,
     backgroundColor: colors.background,
@@ -491,6 +497,7 @@ const styles = StyleSheet.create({
     borderColor: colors.text,
   },
   filterCircle: {
+    overflow: 'hidden',
     width: 56,
     height: 56,
     borderRadius: 28,

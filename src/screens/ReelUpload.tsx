@@ -27,7 +27,7 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
-import * as ImagePicker from 'expo-image-picker';
+import { pickMedia } from '@/lib/uploads';
 import * as MediaLibrary from 'expo-media-library';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -183,18 +183,9 @@ export default function ReelUpload() {
   /* ---------------- Gallery picker ---------------- */
   const pickVideo = async () => {
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        flash('Allow photo access to pick a video.');
-        return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['videos'],
-        quality: 1,
-      });
-      if (result.canceled || !result.assets[0]) return;
-      const asset = result.assets[0];
-      applyVideo(asset.uri, Math.max(1, Math.round((asset.duration ?? CLIP_SECONDS * 1000) / 1000)));
+      const asset = await pickMedia('video');
+      if (!asset) return;
+      applyVideo(asset.uri, Math.max(1, Math.round((asset.durationMs ?? CLIP_SECONDS * 1000) / 1000)));
       setProgress(0);
     } catch {
       flash('Could not open the gallery.');

@@ -6,6 +6,7 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import PostCrop from '@/src/screens/PostCrop';
+import { peekPostDraft } from '@/src/navigation/PostFlow';
 
 export default function CreateFlowCropRoute() {
   const search = useLocalSearchParams<{ uri?: string; createdAt?: string }>();
@@ -18,5 +19,7 @@ export default function CreateFlowCropRoute() {
     else router.replace('/create/post/picker' as never);
   };
 
-  return <PostCrop selectedPhoto={{ uri, createdAt }} onBack={onBack} />;
+  const draftPhoto = peekPostDraft().selectedPhoto;
+  const photo = draftPhoto?.uri === uri ? draftPhoto : uri ? { uri, createdAt } : null;
+  return <PostCrop selectedPhoto={photo} onBack={onBack} />;
 }

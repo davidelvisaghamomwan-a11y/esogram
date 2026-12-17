@@ -16,35 +16,60 @@ export type AudiusArtist = {
   artworkUrl: string | null;
 };
 
-type TrackListResponse = { tracks: AudiusTrack[] };
-type ArtistListResponse = { artists: AudiusArtist[] };
+// The catalogue is public. Reuse a recently opened page across the music pickers,
+// and let simultaneous requests share one network call.
+const CATALOGUE_TTL_MS = 60_000;
+const CATALOGUE_CACHE_LIMIT = 32;
+const catalogue = new Map<string, { rows: (AudiusTrack | AudiusArtist)[]; expires: number }>();
+const inFlight = new Map<string, Promise<(AudiusTrack | AudiusArtist)[]>>();
+
+function fetchCatalogue<T extends AudiusTrack | AudiusArtist>(path: string, field: 'tracks' | 'artists'): Promise<T[]> {
+  const hit = catalogue.get(path);
+  if (hit && hit.expires > Date.now()) return Promise.resolve(hit.rows as T[]);
+  const pending = inFlight.get(path);
+  if (pending) return pending as Promise<T[]>;
+  const request = apiRequest<Partial<Record<typeof field, T[]>>>(path).then((result) => {
+    const rows = result[field] ?? [];
+    catalogue.delete(path);
+    if (catalogue.size >= CATALOGUE_CACHE_LIMIT) {
+      const oldest = catalogue.keys().next().value;
+      if (oldest !== undefined) catalogue.delete(oldest);
+    }
+    catalogue.set(path, { rows, expires: Date.now() + CATALOGUE_TTL_MS });
+    return rows;
+  }).finally(() => inFlight.delete(path));
+  inFlight.set(path, request);
+  return request;
+}
+
+/** Warm the first music page while the editor is open. */
+export function prefetchTrendingAudiusTracks(): void {
+  if (API_BASE_URL) void getTrendingAudiusTracks().catch(() => {});
+}
 
 /** Search public Audius tracks through Esogram's Worker proxy. */
 export async function searchAudiusTracks(query: string, offset = 0): Promise<AudiusTrack[]> {
   const value = query.trim();
   if (!value) return [];
-  const result = await apiRequest<TrackListResponse>(
-    `/api/music/tracks/search?q=${encodeURIComponent(value)}&limit=25&offset=${offset}`
+  return fetchCatalogue<AudiusTrack>(
+    `/api/music/tracks/search?q=${encodeURIComponent(value)}&limit=25&offset=${offset}`, 'tracks'
   );
-  return result.tracks ?? [];
 }
 
 /** Trending tracks from the public Audius catalogue. */
 export async function getTrendingAudiusTracks(genre = '', offset = 0): Promise<AudiusTrack[]> {
-  const result = await apiRequest<TrackListResponse>(
-    `/api/music/trending?limit=25&offset=${offset}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}`
+  return fetchCatalogue<AudiusTrack>(
+    `/api/music/trending?limit=25&offset=${offset}${genre ? `&genre=${encodeURIComponent(genre)}` : ''}`, 'tracks'
   );
-  return result.tracks ?? [];
 }
 
 /** Search Audius artist profiles. */
 export async function searchAudiusArtists(query: string): Promise<AudiusArtist[]> {
   const value = query.trim();
   if (!value) return [];
-  const result = await apiRequest<ArtistListResponse>(
-    `/api/music/artists/search?q=${encodeURIComponent(value)}&limit=20`
+  return fetchCatalogue<AudiusArtist>(
+    `/api/music/artists/search?q=${encodeURIComponent(value)}&limit=20`, 'artists'
   );
-  return result.artists ?? [];
 }
 
 /**

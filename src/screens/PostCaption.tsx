@@ -4,7 +4,7 @@
  *   ┌──────────────────────────────────┐
  *   │ <       New post        [Share]  │  white top bar
  *   ├──────────────────────────────────┤
- *   │ [gray]  Write a caption…         │  thumbnail + caption input
+ *   │ [photo]  Write a caption…         │  thumbnail + caption input
  *   ├──────────────────────────────────┤
  *   │ Tag people                    >  │
  *   │ Add location                  >  │
@@ -17,9 +17,7 @@
  *   │ Advanced settings             >  │
  *   └──────────────────────────────────┘
  *
- * Only the ONE selected photo from the Filters page is shown, as a gray
- * placeholder thumbnail (#E5E5E5 box, no <Image />). The gallery is never
- * loaded here.
+ * Only the selected photo is shown as the caption thumbnail.
  *
  * Back returns to Filters and keeps the caption (createStore). Share uploads
  * the photo with crop + filter + caption, then opens Home and shows the toast
@@ -32,6 +30,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -68,6 +67,7 @@ export default function PostCaption() {
   const pageMax = tablet ? Math.min(winW, landscape ? 900 : 760) : contentMax;
   const keyboardPad = useKeyboardPadding();
 
+  const photoUri = useCreateStore((state) => state.media[0]?.uri);
   const caption = useCreateStore((state) => state.caption);
   const setCaption = useCreateStore((state) => state.setCaption);
   const tags = useCreateStore((state) => state.tags);
@@ -188,10 +188,10 @@ export default function PostCaption() {
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           showsVerticalScrollIndicator={false}>
-          {/* Top row: gray thumbnail + caption input */}
+          {/* Selected photo and caption input */}
           <View style={[styles.captionRow, { paddingHorizontal: gutter }]}>
             <View style={styles.thumb}>
-              <Ionicons name="image-outline" size={28} color="#9A9A9A" />
+              {photoUri ? <Image source={{ uri: photoUri }} style={styles.thumbPhoto} resizeMode="cover" accessibilityLabel="Post photo thumbnail" /> : <Ionicons name="image-outline" size={28} color="#9A9A9A" />}
             </View>
             <TextInput
               style={styles.captionInput}
@@ -320,6 +320,7 @@ function Row({
 }
 
 const styles = StyleSheet.create({
+  thumbPhoto: { width: '100%', height: '100%', borderRadius: 8 },
   root: {
     flex: 1,
     backgroundColor: WHITE,

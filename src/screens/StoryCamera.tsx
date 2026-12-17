@@ -31,6 +31,7 @@ import { router } from 'expo-router';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
+import { toPickedMedia } from '@/lib/uploads';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -237,7 +238,7 @@ export default function StoryCamera() {
       if (result.canceled || !result.assets[0]) return;
       const asset = result.assets[0];
       const isVideo = asset.type === 'video' || (asset.duration ?? 0) > 0;
-      const duration = Math.max(1000, asset.duration ?? VIDEO_FALLBACK_MS);
+      const duration = isVideo ? Math.max(1000, toPickedMedia(asset, 'video').durationMs ?? VIDEO_FALLBACK_MS) : PHOTO_DURATION_MS;
       openEditor({ uri: asset.uri, type: isVideo ? 'video' : 'photo', duration });
     } catch {
       setNotice('Could not open the library.');

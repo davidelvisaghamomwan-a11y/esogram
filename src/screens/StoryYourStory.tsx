@@ -17,8 +17,7 @@
  *   │      Everyone can view and reply │  gray #9CA3AF
  *   └──────────────────────────────────┘
  *
- * No photo is hardcoded. The box is empty unless the user's own chosen media
- * URI is passed from the Editor; then that photo shows in the box.
+ * Shows the photo or video passed from the Story Editor.
  * Share publishes story = { audience: 'everyone', expiresIn: '24h',
  * viewers: [], photo: userSelectedPhoto } through the story store.
  * With no photo picked the Share button is disabled and shows
@@ -26,9 +25,11 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StoryMedia } from '@/components/story/StoryMedia';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useStoryStore, type NewStoryInput } from '@/store/storyStore';
@@ -53,10 +54,12 @@ function flash(message: string) {
 
 export default function StoryYourStory() {
   const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
   const params = useLocalSearchParams<{ photoUri?: string }>();
   const userSelectedPhoto =
     typeof params.photoUri === 'string' && params.photoUri ? params.photoUri : null;
   const draft = peekStoryYourStoryDraft();
+  const photoUri = userSelectedPhoto ?? draft?.photo ?? draft?.image;
 
   const [busy, setBusy] = useState(false);
 
@@ -151,11 +154,13 @@ export default function StoryYourStory() {
         </Text>
       </View>
 
-      {/* Middle: empty user photo placeholder (or the user's own chosen photo) */}
+      {/* Story media preview */}
       <View style={styles.photoArea}>
         <View style={styles.photoBox}>
-          {userSelectedPhoto ? (
-            <Image source={{ uri: userSelectedPhoto }} style={styles.userPhoto} resizeMode="cover" />
+          {draft?.video && (draft.kind === 'video' || draft.kind === 'boomerang') ? (
+            <StoryMedia story={draft} paused={!focused} loop surfaceType="textureView" />
+          ) : typeof photoUri === 'string' ? (
+            <Image source={{ uri: photoUri }} style={styles.userPhoto} resizeMode="cover" />
           ) : (
             <View style={styles.emptyPhoto} pointerEvents="none">
               <Ionicons name="camera-outline" size={62} color={GRAY} />

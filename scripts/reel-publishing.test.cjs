@@ -37,7 +37,7 @@ const base = { media: { uri: 'local-video', type: 'video', width: 720, height: 1
   assert.equal(calls[2][1], 'mixed-video', 'the soundtrack-mixed file is uploaded, not the silent original');
   const payload = calls.at(-1)[1];
   assert.equal(payload.mediaType, 'video');
-  assert.equal(payload.imageKey, 'post/user/video.mp4');
+  assert.equal(payload.imageKey, 'post/user/esogram-reel-mixed.mp4');
   assert.equal(payload.posterKey, 'post/user/reel-cover.jpg');
   assert.equal(payload.locationId, 'place-123');
   assert.deepEqual(payload.tags, ['world']);

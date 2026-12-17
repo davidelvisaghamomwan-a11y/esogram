@@ -6,8 +6,8 @@
  *   ├──────────────────────────────────┤
  *   │   ┌──────────────────────────┐   │
  *   │   │ ┌┐ ┌┐ ┌┐                 │   │
- *   │   │ │+│ │+│ │+│   (layers)   │   │  BIG GRAY STORY PREVIEW BOX ONLY
- *   │   │        Your Story Here   │   │  (no real photos shown)
+ *   │   │ │+│ │+│ │+│   (layers)   │   │  STORY PREVIEW
+ *   │   │        Your Story Here   │   │  (placeholder when empty)
  *   │   │        Here              │   │
  *   │   └──────────────────────────┘   │
  *   │  Text  Sticker  Music  Filter Draw│ bottom tools row
@@ -30,8 +30,10 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import * as MediaLibrary from 'expo-media-library';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { prefetchTrendingAudiusTracks } from '@/lib/audius';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   PanResponder,
   Platform,
@@ -46,6 +48,7 @@ import {
 import { captureRef } from 'react-native-view-shot';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StoryMusicPicker } from '@/components/story/StoryMusic';
+import { StoryMedia, StoryThumbnail } from '@/components/story/StoryMedia';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import type { StoryDrawing, StorySticker, StoryTextLayer } from '@/lib/storyData';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -298,6 +301,8 @@ function LayerBox({
 /* ------------------------------------------------------------------ */
 export default function StoryEditor() {
   const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
+  useEffect(() => { if (focused) prefetchTrendingAudiusTracks(); }, [focused]);
   const params = useLocalSearchParams<{
     uri?: string;
     kind?: string;
@@ -308,6 +313,7 @@ export default function StoryEditor() {
   const mediaUri = typeof params.uri === 'string' ? params.uri : null;
   const kind: 'photo' | 'video' | 'boomerang' =
     params.kind === 'video' || params.kind === 'boomerang' ? params.kind : 'photo';
+  const photoUri = kind === 'photo' ? mediaUri : null;
   const durationMs = Math.max(
     1000,
     Math.min(
@@ -823,7 +829,7 @@ export default function StoryEditor() {
         </View>
       </View>
 
-      {/* Big gray story preview box ONLY (tap controls + layers inside) */}
+      {/* Media and edits share the canvas used for download. */}
       <View style={styles.previewArea}>
         <View
           ref={canvasRef}
@@ -834,8 +840,12 @@ export default function StoryEditor() {
             setCanvasSize({ w: width, h: height });
           }}
 >
-          {/* Dashed top placeholders like the sketch */}
-          {stickers.length === 0 ? (
+          {photoUri ? <StoryThumbnail uri={photoUri} style={styles.photoPreview} /> : mediaUri ? (
+            <StoryMedia story={{ kind, video: mediaUri }} paused={!focused} loop surfaceType="textureView" />
+          ) : null}
+
+          {/* Dashed top placeholders for an empty preview */}
+          {!mediaUri && stickers.length === 0 ? (
             <View style={styles.placeholderRow} pointerEvents="none">
               <View style={[styles.placeholderSquare, styles.placeholderBig]}>
                 <Text style={styles.placeholderPlus}>+</Text>
@@ -850,7 +860,7 @@ export default function StoryEditor() {
           ) : null}
 
           {/* Center placeholder text */}
-          {texts.length === 0 && stickers.length === 0 && strokes.length === 0 ? (
+          {!mediaUri && texts.length === 0 && stickers.length === 0 && strokes.length === 0 ? (
             <View style={styles.centerPlaceholder} pointerEvents="none">
               <Ionicons name="image-outline" size={46} color={GRAY_DASH} />
               <Text style={styles.centerText}>Your Story</Text>
@@ -858,7 +868,7 @@ export default function StoryEditor() {
             </View>
           ) : null}
 
-          {/* Filter tint over the gray preview */}
+          {/* Filter tint over the preview */}
           {filter.tint !== 'transparent' && filterIntensity > 0 ? (
             <View
               style={[
@@ -1890,6 +1900,7 @@ const styles = StyleSheet.create({
     borderColor: '#9A9A9A',
     overflow: 'hidden',
   },
+  photoPreview: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
   placeholderRow: {
     position: 'absolute',
     top: 14,

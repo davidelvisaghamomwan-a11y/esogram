@@ -1372,6 +1372,43 @@ const AUDIUS_FALLBACK_BASES = [
   'https://api.audius.co/v1',
 ];
 
+// Isolate-local, bounded caches. Never cache errors or audio bytes here.
+const audiusCatalogue = new Map();
+const audiusCataloguePending = new Map();
+const audiusStreamTargets = new Map();
+
+function freshAudiusEntry(cache, key) {
+  const entry = cache.get(key);
+  if (!entry) return undefined;
+  if (entry.expires > Date.now()) return entry.value;
+  cache.delete(key);
+  return undefined;
+}
+
+function rememberAudiusEntry(cache, key, value, ttl) {
+  cache.delete(key);
+  if (cache.size >= 128) cache.delete(cache.keys().next().value);
+  cache.set(key, { value, expires: Date.now() + ttl });
+}
+
+async function cachedAudiusCatalogue(env, pathname, params) {
+  // Preserve the production configuration check even when the data is cached.
+  if (!env.AUDIUS_API_KEY) return audiusRequest(env, pathname, params);
+  const key = audiusUrl(AUDIUS_API_BASE, pathname, params);
+  const cached = freshAudiusEntry(audiusCatalogue, key);
+  if (cached !== undefined) return cached;
+  const pending = audiusCataloguePending.get(key);
+  if (pending) return pending;
+  const load = audiusRequest(env, pathname, params).then((data) => {
+    if (Array.isArray(data)) {
+      rememberAudiusEntry(audiusCatalogue, key, data, pathname === '/tracks/trending' ? 120_000 : 30_000);
+    }
+    return data;
+  }).finally(() => audiusCataloguePending.delete(key));
+  audiusCataloguePending.set(key, load);
+  return load;
+}
+
 function audiusUrl(base, pathname, params, appName = false) {
   const url = new URL(`${base}${pathname}`);
   if (appName) url.searchParams.set('app_name', 'esogram');
@@ -1433,7 +1470,7 @@ async function musicTrending(request, env) {
   const genre = String(url.searchParams.get('genre') ?? '').trim().slice(0, 80);
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
-  const data = await audiusRequest(env, '/tracks/trending', { limit, genre, offset });
+  const data = await cachedAudiusCatalogue(env, '/tracks/trending', { limit, genre, offset });
   return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
 }
 
@@ -1444,7 +1481,7 @@ async function musicTrackSearch(request, env) {
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 25), 30));
   const rawOffset = Number(url.searchParams.get('offset') ?? 0);
   const offset = Number.isSafeInteger(rawOffset) ? Math.min(Math.max(rawOffset, 0), 10000) : 0;
-  const data = await audiusRequest(env, '/tracks/search', { query, limit, offset });
+  const data = await cachedAudiusCatalogue(env, '/tracks/search', { query, limit, offset });
   return json({ tracks: (Array.isArray(data) ? data : []).map(mapAudiusTrack) });
 }
 
@@ -1453,7 +1490,7 @@ async function musicArtistSearch(request, env) {
   const query = String(url.searchParams.get('q') ?? '').trim().slice(0, 120);
   if (!query) return json({ artists: [] });
   const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit') ?? 20), 30));
-  const data = await audiusRequest(env, '/users/search', { query, limit });
+  const data = await cachedAudiusCatalogue(env, '/users/search', { query, limit });
   return json({
     artists: (Array.isArray(data) ? data : []).map((artist) => ({
       id: String(artist.id),
@@ -1576,7 +1613,21 @@ async function musicTrackStream(request, env, params) {
   ];
   let upstream = null;
   let lastStatus = 0;
+  const streamHeaders = range ? { Range: range } : {};
+  const cachedTarget = freshAudiusEntry(audiusStreamTargets, trackId);
+  if (cachedTarget) {
+    try {
+      const result = await fetch(cachedTarget, { headers: streamHeaders, redirect: 'follow' });
+      if (result.ok) upstream = result;
+      else await result.body?.cancel().catch(() => {});
+    } catch {
+      // A CDN URL can expire early. Resolve a fresh one through the gateways.
+    }
+    // An overlapping request may have already cached a replacement.
+    if (!upstream && freshAudiusEntry(audiusStreamTargets, trackId) === cachedTarget) audiusStreamTargets.delete(trackId);
+  }
   for (const gatewayRequest of gateways) {
+    if (upstream) break;
     const headers = { ...(gatewayRequest.key ? { 'x-api-key': gatewayRequest.key } : {}), ...(range ? { Range: range } : {}) };
     try {
       // Do not forward the private x-api-key header to Audius' redirected CDN host.
@@ -1587,11 +1638,10 @@ async function musicTrackStream(request, env, params) {
         if (!location) throw new Error('Audius stream redirect omitted its location');
         const target = new URL(location, gatewayRequest.url);
         if (target.protocol !== 'https:') throw new Error('Audius returned a non-HTTPS stream');
-        const streamHeaders = {};
-        if (range) streamHeaders.Range = range;
         const result = await fetch(target.toString(), { headers: streamHeaders, redirect: 'follow' });
         if (result.ok) {
           upstream = result;
+          rememberAudiusEntry(audiusStreamTargets, trackId, target.toString(), 60_000);
           break;
         }
         lastStatus = result.status;

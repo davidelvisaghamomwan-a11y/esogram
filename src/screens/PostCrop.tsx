@@ -15,14 +15,13 @@
  * This screen gets ONLY one selectedPhoto { uri, createdAt } from the picker.
  * It never loads the gallery and never sorts photos.
  *
- * The preview is a gray placeholder box only (#1A1A1A). It never renders an
- * <Image /> tag or a real photo. Pinch and drag move the gray "photo" layer
- * inside the crop box; Next hands the result to the Filters / Edit page.
+ * Pinch and drag move the selected photo inside the crop box.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
+  Image,
   PanResponder,
   StyleSheet,
   Text,
@@ -39,6 +38,11 @@ import { fonts2026 } from '../theme/fonts2026';
 export type CropPhoto = {
   uri: string;
   createdAt: number;
+  width?: number;
+  height?: number;
+  filename?: string;
+  mimeType?: string;
+  fileSize?: number | null;
 };
 
 export type CropShape = 'original' | '1:1' | '4:5' | '9:16';
@@ -280,7 +284,7 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
   }, [onBack]);
 
   const handleNext = useCallback(() => {
-    if (!selectedPhoto) return;
+    if (!selectedPhoto?.uri) return;
     const result: CropResult = {
       photo: selectedPhoto,
       shape,
@@ -316,30 +320,31 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
           <Text style={styles.title}>New post</Text>
         </View>
         <TouchableOpacity
-          style={[styles.nextBtn, selectedPhoto ? null : styles.nextDisabled]}
+          style={[styles.nextBtn, selectedPhoto?.uri ? null : styles.nextDisabled]}
           onPress={handleNext}
-          disabled={!selectedPhoto}
+          disabled={!selectedPhoto?.uri}
           accessibilityRole="button"
           accessibilityLabel="Next to filters and edit">
           <Text style={styles.nextText}>Next</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Middle: gray preview placeholder = the selected photo area */}
+      {/* Selected photo inside the crop frame */}
       <View style={styles.previewWrap} onLayout={onAreaLayout}>
         {boxWidth > 0 && boxHeight > 0 ? (
           <View
             style={[styles.cropBox, { width: boxWidth, height: boxHeight }]}
             onLayout={onBoxLayout}
             {...panResponder.panHandlers}>
-            <View
-              pointerEvents="none"
+            {selectedPhoto?.uri ? <Image
+              source={{ uri: selectedPhoto.uri }}
+              resizeMode="cover"
+              accessibilityLabel="Photo crop preview"
               style={[
-                styles.photoPlaceholder,
                 { width: boxWidth, height: boxHeight },
                 { transform: [{ translateX: transform.x }, { translateY: transform.y }, { scale: transform.scale }] },
               ]}
-            />
+            /> : null}
             <CropCorners />
           </View>
         ) : null}
@@ -384,9 +389,9 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
           <Text style={styles.backButtonText}>Back</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.nextButton, selectedPhoto ? null : styles.nextDisabled]}
+          style={[styles.nextButton, selectedPhoto?.uri ? null : styles.nextDisabled]}
           onPress={handleNext}
-          disabled={!selectedPhoto}
+          disabled={!selectedPhoto?.uri}
           accessibilityRole="button"
           accessibilityLabel="Next">
           <Text style={styles.nextButtonText}>Next</Text>
@@ -451,14 +456,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  photoPlaceholder: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-    backgroundColor: PREVIEW_FILL,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   cropIcon: {
     width: 60,

@@ -24,14 +24,14 @@
  * TODAY -> YESTERDAY -> THIS WEEK -> THIS MONTH (month name) ->
  * OLDER months (newest first) -> 4 YEARS AGO -> 5+ YEARS AGO.
  *
- * Design placeholders only: tiles and the preview are gray boxes, never an
- * <Image />. Real gallery metadata is read only for the dates and ids.
+ * Gallery tiles and the selected preview use the actual photo URI.
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as MediaLibrary from 'expo-media-library';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Image,
   Modal,
   Platform,
   Pressable,
@@ -43,6 +43,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { pickMedia, validateMedia } from '@/lib/uploads';
 import { goToPostCrop } from '../navigation/PostFlow';
 import { colors } from '../theme';
 import { fonts2026 } from '../theme/fonts2026';
@@ -56,7 +57,6 @@ const GROUPS_PER_PAGE = 2;
 
 /** Light gray photo placeholder and dark preview box, as in the reference. */
 const PREVIEW_FILL = '#1A1A1A';
-const TILE_FILL = '#C7C7CC';
 
 const MONTHS = [
   'JANUARY',
@@ -86,8 +86,9 @@ export type PickerPhoto = {
   /** Milliseconds since epoch: the photo's creation date. */
   createdAt: number;
   filename?: string;
-  /** True for the gray design placeholders. */
-  placeholder?: boolean;
+  mimeType?: string;
+  fileSize?: number | null;
+
 };
 
 export type PhotoGroup = {
@@ -96,13 +97,13 @@ export type PhotoGroup = {
   photos: PickerPhoto[];
 };
 
-type AlbumKey = 'recents' | 'favorites' | 'screenshots' | 'videos';
+type AlbumKey = 'recents' | 'favorites' | 'screenshots';
 
-const ALBUM_OPTIONS: { key: AlbumKey; label: string }[] = [
+const ALBUM_OPTIONS: { key: AlbumKey | 'videos'; label: string }[] = [
   { key: 'recents', label: 'Recents' },
   { key: 'favorites', label: 'Favorites' },
   { key: 'screenshots', label: 'Screenshots' },
-  { key: 'videos', label: 'Videos' },
+  { key: 'videos', label: 'Videos (Reels)' },
 ];
 
 /* -------------------------------------------------------------------------- */
@@ -124,7 +125,7 @@ function toPickerPhoto(asset: MediaLibrary.Asset): PickerPhoto {
     height: asset.height || 1,
     createdAt: asset.creationTime ?? 0,
     filename: asset.filename,
-    placeholder: false,
+
   };
 }
 
@@ -193,10 +194,6 @@ async function getPhotosForAlbum(album: AlbumKey): Promise<PickerPhoto[]> {
   try {
     if (!(await ensurePhotoPermission())) return [];
     if (album === 'recents') return await getSortedPhotos();
-    if (album === 'videos') {
-      const assets = await loadGalleryAssets('video');
-      return sortPhotosNewestFirst(assets.map(toPickerPhoto));
-    }
     const albumId = await findAlbumId(album === 'favorites' ? /favorit/i : /screenshot/i);
     if (!albumId) return [];
     const assets = await loadGalleryAssets('photo', albumId);
@@ -293,72 +290,6 @@ export function groupPhotosByDate(photos: PickerPhoto[], now: Date = new Date())
   return groups;
 }
 
-/* -------------------------------------------------------------------------- */
-/* Design placeholders                                                        */
-/* -------------------------------------------------------------------------- */
-
-function placeholder(id: string, createdAt: number): PickerPhoto {
-  return { id, uri: '', width: 1080, height: 1080, createdAt, placeholder: true };
-}
-
-function makeMonthPhotos(
-  prefix: string,
-  year: number,
-  month: number,
-  days: number[]
-): PickerPhoto[] {
-  return days.map((day, index) =>
-    placeholder(`${prefix}-${day}`, new Date(year, month, day, 12 - index, 0, 0, 0).getTime())
-  );
-}
-
-/**
- * Gray placeholder photos that produce the reference groups without any real
- * image. Initial view shows TODAY, YESTERDAY, THIS WEEK and the current month
- * (like the reference); scrolling reveals older months, 4 YEARS AGO and
- * 5 YEARS AGO at the bottom.
- */
-function makeDesignPlaceholders(now: Date = new Date()): PickerPhoto[] {
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const todayStart = new Date(year, month, now.getDate()).getTime();
-  const photos: PickerPhoto[] = [];
-
-  // TODAY: three photos from earlier today.
-  for (let index = 0; index < 3; index += 1) {
-    photos.push(placeholder(`ph-today-${index}`, Math.max(todayStart, now.getTime() - (index + 1) * 3_600_000)));
-  }
-  // YESTERDAY: three photos.
-  photos.push(
-    placeholder('ph-yesterday-0', todayStart - 4 * 3_600_000),
-    placeholder('ph-yesterday-1', todayStart - 6 * 3_600_000),
-    placeholder('ph-yesterday-2', todayStart - 10 * 3_600_000)
-  );
-  // THIS WEEK: three photos from 3, 4 and 5 days ago.
-  photos.push(
-    placeholder('ph-week-0', todayStart - 3 * DAY_MS + 3 * 3_600_000),
-    placeholder('ph-week-1', todayStart - 4 * DAY_MS + 3 * 3_600_000),
-    placeholder('ph-week-2', todayStart - 5 * DAY_MS + 3 * 3_600_000)
-  );
-  // THIS MONTH: early days of the current month, older than a week.
-  for (const day of [1, 2, 3]) {
-    const time = new Date(year, month, day, 12, 0, 0, 0).getTime();
-    if (daysAgo(now, new Date(time)) > 6) photos.push(placeholder(`ph-month-${day}`, time));
-  }
-  // OLDER months, newest first (the previous three months).
-  for (let back = 1; back <= 3; back += 1) {
-    const date = new Date(year, month - back, 1);
-    photos.push(
-      ...makeMonthPhotos(`ph-old-${date.getFullYear()}-${date.getMonth()}`, date.getFullYear(), date.getMonth(), [20, 15, 10])
-    );
-  }
-  // 4 YEARS AGO, then 5 YEARS AGO at the very bottom.
-  photos.push(...makeMonthPhotos(`ph-4y-${year - 4}`, year - 4, month, [14, 12, 10]));
-  photos.push(...makeMonthPhotos(`ph-5y-${year - 5}`, year - 5, month, [14, 12, 10]));
-
-  return sortPhotosNewestFirst(photos);
-}
-
 function chunkRows(photos: PickerPhoto[], columns: number): PickerPhoto[][] {
   const rows: PickerPhoto[][] = [];
   for (let index = 0; index < photos.length; index += columns) {
@@ -379,15 +310,16 @@ export default function PostPicker() {
   const [album, setAlbum] = useState<AlbumKey>('recents');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [galleryPhotos, setGalleryPhotos] = useState<PickerPhoto[]>([]);
+  const [fileError, setFileError] = useState('');
   const [columns, setColumns] = useState(3);
   const [selectedId, setSelectedId] = useState<string | null>(postPickerMemory.selectedId);
   const [visibleGroups, setVisibleGroups] = useState(INITIAL_GROUPS);
   const [mode, setMode] = useState<'post' | 'story' | 'reel' | 'live'>('post');
 
-  const placeholderPhotos = useMemo(() => makeDesignPlaceholders(), []);
-  const photos = galleryPhotos.length > 0 ? galleryPhotos : placeholderPhotos;
+  const photos = galleryPhotos;
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     let alive = true;
     void getPhotosForAlbum(album).then((list) => {
       if (!alive) return;
@@ -424,10 +356,29 @@ export default function PostPicker() {
     });
   }, []);
 
+  const choosePhoto = async () => {
+    try {
+      const media = await pickMedia('image');
+      if (!media) return;
+      if (validateMedia(media)) {
+        setFileError('Choose a supported photo under 8 MB.');
+        return;
+      }
+      const photo = { id: media.uri, uri: media.uri, width: media.width, height: media.height,
+        filename: media.fileName, mimeType: media.mimeType, fileSize: media.fileSize, createdAt: Date.now() };
+      setGalleryPhotos((current) => [photo, ...current.filter((item) => item.id !== photo.id)]);
+      setSelectedId(photo.id);
+      postPickerMemory.selectedId = photo.id;
+      setFileError('');
+    } catch {
+      setFileError('Could not open your photos. Try again.');
+    }
+  };
+
   const onNext = useCallback(() => {
     if (!selectedPhoto) return;
-    // Pass only the selected photo { uri, createdAt } to the Crop page.
-    goToPostCrop({ uri: selectedPhoto.uri, createdAt: selectedPhoto.createdAt });
+    // Carry the selected file and its metadata through to publication.
+    goToPostCrop(selectedPhoto);
   }, [selectedPhoto]);
 
   const onClose = useCallback(() => {
@@ -483,6 +434,7 @@ export default function PostPicker() {
       <View style={[styles.preview, { height: previewHeight }]}>
         {selectedPhoto ? (
           <View style={styles.previewSelected}>
+            <Image source={{ uri: selectedPhoto.uri }} style={styles.photoFill} resizeMode="contain" accessibilityLabel="Selected post photo" />
             <View style={styles.previewCheck}>
               <Ionicons name="checkmark" size={16} color={colors.text} />
             </View>
@@ -494,10 +446,10 @@ export default function PostPicker() {
       <View style={styles.middleBar}>
         <Pressable
           style={styles.albumBtn}
-          onPress={() => setDropdownOpen(true)}
+          onPress={() => Platform.OS === 'web' ? void choosePhoto() : setDropdownOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={`${selectedLabel}. Change album`}>
-          <Text style={styles.albumText}>{selectedLabel}</Text>
+          accessibilityLabel={Platform.OS === 'web' ? 'Choose post photo' : `${selectedLabel}. Change album`}>
+          <Text style={styles.albumText}>{Platform.OS === 'web' ? 'Choose photo' : selectedLabel}</Text>
           <Ionicons name="chevron-down" size={18} color={colors.text} />
         </Pressable>
         <View style={styles.iconRow}>
@@ -518,10 +470,13 @@ export default function PostPicker() {
         </View>
       </View>
 
+      {fileError ? <Text accessibilityRole="alert" style={styles.sectionTitle}>{fileError}</Text> : null}
+
       {/* Date groups with sticky headers */}
       <SectionList
         style={styles.list}
         sections={sections}
+        ListEmptyComponent={<Text style={styles.sectionTitle}>{Platform.OS === 'web' ? 'Choose a photo to get started.' : 'No photos available in this album.'}</Text>}
         keyExtractor={(row, index) => row.map((photo) => photo.id).join('|') || `row-${index}`}
         stickySectionHeadersEnabled
         showsVerticalScrollIndicator={false}
@@ -547,8 +502,8 @@ export default function PostPicker() {
                   onPress={() => onSelectPhoto(photo)}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
-                  accessibilityLabel={selected ? 'Selected photo' : 'Photo placeholder'}>
-                  <View style={styles.tileFill} />
+                  accessibilityLabel={selected ? 'Selected photo' : 'Select photo'}>
+                  <Image source={{ uri: photo.uri }} style={styles.photoFill} resizeMode="cover" />
                   {selected ? (
                     <>
                       <View pointerEvents="none" style={styles.tileBorder} />
@@ -588,7 +543,8 @@ export default function PostPicker() {
                 style={styles.dropdownRow}
                 onPress={() => {
                   setDropdownOpen(false);
-                  setAlbum(option.key);
+                  if (option.key === 'videos') router.push('/create/reel/picker');
+                  else setAlbum(option.key);
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}>
@@ -700,7 +656,6 @@ const styles = StyleSheet.create({
   },
   previewSelected: {
     flex: 1,
-    backgroundColor: TILE_FILL,
     borderWidth: 3,
     borderColor: colors.primary,
     borderRadius: 12,
@@ -781,11 +736,7 @@ const styles = StyleSheet.create({
   tileSpacer: {
     flex: 1,
   },
-  tileFill: {
-    flex: 1,
-    backgroundColor: TILE_FILL,
-    borderRadius: 10,
-  },
+  photoFill: { width: '100%', height: '100%' },
   tileBorder: {
     ...StyleSheet.absoluteFillObject,
     borderWidth: 3,

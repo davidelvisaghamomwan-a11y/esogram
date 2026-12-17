@@ -27,7 +27,8 @@
  */
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
-import * as ImagePicker from 'expo-image-picker';
+import { prefetchTrendingAudiusTracks } from '@/lib/audius';
+import { pickMedia } from '@/lib/uploads';
 import { router, useFocusEffect } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import {
@@ -320,6 +321,7 @@ export default function ReelEditor() {
   /* ---------------- Load the draft when the page gains focus ---------------- */
   useFocusEffect(
     useCallback(() => {
+      prefetchTrendingAudiusTracks();
       const next = peekReelDraft();
       const fallback = useCreateStore.getState().media[0];
       const source = next.video ?? fallback?.uri ?? null;
@@ -562,15 +564,9 @@ export default function ReelEditor() {
   const confirmReplaceVideo = async () => {
     setReplaceOpen(false);
     try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        flash('Allow photo access to pick a video.');
-        return;
-      }
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 1 });
-      if (result.canceled || !result.assets[0]) return;
-      const asset = result.assets[0];
-      const nextDuration = Math.max(1, Math.round((asset.duration ?? 15_000) / 1000));
+      const asset = await pickMedia('video');
+      if (!asset) return;
+      const nextDuration = Math.max(1, Math.round((asset.durationMs ?? 15_000) / 1000));
       const nextTrim = { start: 0, end: nextDuration };
       const nextClips: ReelClip[] = [{ id: 'clip-1', start: 0, end: nextDuration }];
       setVideo(asset.uri);
