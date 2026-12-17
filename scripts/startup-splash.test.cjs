@@ -135,8 +135,8 @@ test('Home waits for profile verification and restricted sessions do not enter',
   const response = deferred();
   const routes = [], checks = [], twoFactor = [];
   const mod = { exports: null };
-  new Function('module', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-    mod, true, true, true, () => response.promise, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
+    mod, { OS: 'android' }, false, false, verify => verify(), true, true, true, () => response.promise, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
   );
   const pending = mod.exports();
   await tick();
@@ -145,8 +145,8 @@ test('Home waits for profile verification and restricted sessions do not enter',
   await pending;
   assert.deepEqual(routes, ['/home']);
   const blocked = { exports: null };
-  new Function('module', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-    blocked, true, true, true, async () => { throw new ApiError('two_factor_required'); }, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
+    blocked, { OS: 'android' }, false, false, verify => verify(), true, true, true, async () => { throw new ApiError('two_factor_required'); }, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
   );
   await blocked.exports();
   assert.deepEqual(routes, ['/home']);
@@ -159,8 +159,8 @@ test('Home waits for profile verification and restricted sessions do not enter',
   ]) {
     const target = { exports: null };
     const recorded = [], checking = [];
-    new Function('module', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
-      target, true, true, true,
+    new Function('module', 'Platform', 'reactivateMode', 'cancelDeletionMode', 'restoreAndroidHome', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
+      target, { OS: 'android' }, false, false, verify => verify(), true, true, true,
       async () => { if (outcome instanceof Error) throw outcome; return outcome; },
       { replace: path => recorded.push(path) },
       error => { if (error.code === 'account_disabled') recorded.push('/account/suspended'); },
@@ -170,4 +170,50 @@ test('Home waits for profile verification and restricted sessions do not enter',
     assert.deepEqual(recorded, expectedRoutes);
     assert.deepEqual(checking, [false]);
   }
+});
+
+// Exercise the native hide effect as the root changes from login to Home.
+const hideEffect = rootNode.body.statements
+  .map(node => ts.isExpressionStatement(node) ? node.expression : null)
+  .find(node => node && ts.isCallExpression(node) && node.expression.getText(rootFile) === 'useEffect'
+    && node.getText(rootFile).includes('NativeSplash.hideAsync'));
+assert.ok(hideEffect);
+const hideJs = ts.transpileModule(`module.exports = ${hideEffect.arguments[0].getText(rootFile)};`, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+
+test('quick Android restore holds one launch screen until Home; slow restore has a deadline', () => {
+  let hidden = 0;
+  const nativeSplashHidden = { current: false };
+  const timers = new Map();
+  const frames = [];
+  function run(pathname) {
+    const mod = { exports: null };
+    new Function('module', 'Platform', 'splashReady', 'startupSession', 'pathname',
+      'nativeSplashHidden', 'NativeSplash', 'setTimeout', 'clearTimeout', 'requestAnimationFrame',
+      'cancelAnimationFrame', hideJs)(
+      mod, { OS: 'android' }, true, 'signed-in', pathname, nativeSplashHidden,
+      { hideAsync: async () => { hidden += 1; } },
+      (callback, delay) => { timers.set(1, { callback, delay }); return 1; },
+      id => timers.delete(id),
+      callback => { frames.push(callback); return frames.length; },
+      () => {}
+    );
+    return mod.exports();
+  }
+  const cancel = run('/');
+  assert.equal(hidden, 0);
+  assert.ok(timers.get(1).delay <= 1500);
+  cancel();
+  assert.equal(timers.size, 0);
+  run('/home');
+  frames[0]();
+  assert.equal(hidden, 1);
+
+  nativeSplashHidden.current = false;
+  run('/');
+  timers.get(1).callback();
+  assert.equal(hidden, 2);
+  run('/home');
+  assert.equal(frames.length, 1, 'the native splash is only hidden once');
 });
