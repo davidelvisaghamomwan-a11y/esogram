@@ -33,6 +33,34 @@ function save(view: FeedView, favorites: string[]) {
   });
 }
 
+// Startup and Home can read the same device preference without duplicating storage I/O.
+let pendingView: Promise<{ view: FeedView; favorites: string[] }> | null = null;
+
+export function readLocalFeedView() {
+  if (!pendingView) {
+    pendingView = (async () => {
+      let view: FeedView = 'forYou';
+      let favorites: string[] = [];
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) as { view?: string; favorites?: unknown };
+          // 'all' was the old name for the mixed feed.
+          if (saved.view === 'all') view = 'forYou';
+          else if (VIEWS.includes(saved.view as FeedView)) view = saved.view as FeedView;
+          if (Array.isArray(saved.favorites)) {
+            favorites = saved.favorites.filter((item): item is string => typeof item === 'string');
+          }
+        }
+      } catch {
+        // A bad record starts from the mixed feed and no favorites.
+      }
+      return { view, favorites };
+    })().finally(() => { pendingView = null; });
+  }
+  return pendingView;
+}
+
 export const useFeedViewStore = create<FeedViewState>((set, get) => ({
   view: 'forYou',
   favorites: [],
@@ -40,22 +68,8 @@ export const useFeedViewStore = create<FeedViewState>((set, get) => ({
 
   hydrate: async () => {
     if (get().ready) return;
-    let view: FeedView = 'forYou';
-    let favorites: string[] = [];
-    try {
-      const raw = await AsyncStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const saved = JSON.parse(raw) as { view?: string; favorites?: unknown };
-        // 'all' was the old name for the mixed feed.
-        if (saved.view === 'all') view = 'forYou';
-        else if (VIEWS.includes(saved.view as FeedView)) view = saved.view as FeedView;
-        if (Array.isArray(saved.favorites)) {
-          favorites = saved.favorites.filter((item): item is string => typeof item === 'string');
-        }
-      }
-    } catch {
-      // A bad record starts from the mixed feed and no favorites.
-    }
+    const { view, favorites } = await readLocalFeedView();
+    if (get().ready) return;
     set({ view, favorites, ready: true });
     // The account's favourites come from the Worker, so they follow a new phone.
     const remote = await fetchFavoriteAccounts().catch(() => []);

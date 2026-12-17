@@ -59,7 +59,8 @@ import {
 } from '@/lib/api';
 import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
-import { registerHomeBackgroundSync } from '@/lib/backgroundSync';
+import { takeAndroidHomePage, takeAndroidHomeProfile } from '@/lib/androidHomeLaunch';
+import { readAndroidHomePreview, registerAndroidHomeRefresh } from '@/lib/androidHomeBackground';
 import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
@@ -89,6 +90,7 @@ const Home = () => {
   const router = useRouter();
 
   const [posts, setPosts] = useState([]);
+  const [startupPreview, setStartupPreview] = useState(null);
   const [stories, setStories] = useState([]);
   // A post deleted on another screen (its own page, the profile grid) adds its
   // id to this list, and the feed drops it without a reload.
@@ -140,6 +142,7 @@ const Home = () => {
   const favoriteAccounts = useFeedViewStore((state) => state.favorites);
   const setFeedView = useFeedViewStore((state) => state.setView);
   const hydrateFeedView = useFeedViewStore((state) => state.hydrate);
+  const feedViewReady = useFeedViewStore((state) => Platform.OS !== 'android' || state.ready);
   const [feedMenuOpen, setFeedMenuOpen] = useState(false);
   useEffect(() => {
     void hydrateFeedView();
@@ -269,6 +272,7 @@ const Home = () => {
     if (feedOwner.current.username === me && feedOwner.current.id === suggestionOwnerId) return;
     feedOwner.current = { username: me, id: suggestionOwnerId };
     setPosts([]);
+    setStartupPreview(null);
     setStories([]);
     setLiveSessions([]);
     setSponsoredAds([]);
@@ -346,7 +350,7 @@ const Home = () => {
       }).catch(() => {});
     }
     try {
-      const pageRequest = loadHomeFeed(null, PAGE_SIZE, feedView);
+      const pageRequest = takeAndroidHomePage(feedView, PAGE_SIZE) ?? loadHomeFeed(null, PAGE_SIZE, feedView);
       const storySync = useStoryStore.getState().syncFromServer().catch(() => {});
       void fetchLiveSessions().catch(() => []).then((liveNow) => {
         if (isCurrent()) setLiveSessions(liveNow);
@@ -386,25 +390,21 @@ const Home = () => {
   // whenever Home regains focus so newly published D1 posts appear immediately.
   useFocusEffect(
     useCallback(() => {
+      if (!feedViewReady) return;
       void loadFirstPage();
       return () => { feedGeneration.current += 1; };
-    }, [loadFirstPage])
+    }, [feedViewReady, loadFirstPage])
   );
 
-  // Background sync: when the app leaves the screen, fetch the newest page and
-  // save it, so the next open shows fresh posts at once.
+  // Android uses the scheduled refresh and its Data and storage toggle.
+  // Preserve the existing cache refresh on other platforms.
   useEffect(() => {
+    if (Platform.OS === 'android') return;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background' && me) void syncHomeCache(me, feedView).catch(() => {});
     });
     return () => subscription.remove();
   }, [me, feedView]);
-
-  // Native background sync: lets the OS refresh the saved Home page while the
-  // app is closed. Registered once the account is known.
-  useEffect(() => {
-    if (me) void registerHomeBackgroundSync();
-  }, [me]);
 
   useEffect(() => {
     const ad=sponsoredAds[0];
@@ -422,7 +422,7 @@ const Home = () => {
         if (!alive) return null;
         const state = useProfileStore.getState();
         const before = state.users[state.me];
-        return fetchSessionUser().then((user) => ({ user, before, username: state.me }));
+        return (takeAndroidHomeProfile() ?? fetchSessionUser()).then((user) => ({ user, before, username: state.me }));
       })
       .then((result) => {
         if (!alive || !result) return;
@@ -446,6 +446,15 @@ const Home = () => {
             // Staff accounts arrive verified, so their tick shows at once.
             isVerified: Boolean(user.isVerified),
           });
+          if (Platform.OS === 'android' && !user.usernameNeedsChange) {
+            void registerAndroidHomeRefresh().catch(() => {});
+            void readAndroidHomePreview().then((photos) => {
+              const profile = useProfileStore.getState();
+              if (alive && profile.users[profile.me]?.id === user.id) {
+                setStartupPreview({ owner: user.id, photos });
+              }
+            }).catch(() => {});
+          }
           // An account made before the username rule changed must choose a new
           // handle before it can use the app. Staff never get this flag.
           if (user.usernameNeedsChange) router.replace('/username/fix');
@@ -738,6 +747,11 @@ const Home = () => {
     });
     return mergeHomeCharacterPosts(feedPosts, eligible, aiAuthors, new Set(posts.map((post) => post.id)));
   }, [feedPosts, posts, aiPosts, aiAuthors, hiddenPostIds, pendingDeleteIds, blockedUsers, mutedPosts, goneAccounts, publicStatuses, feedView, me, followingList, followerList, favoriteAccounts]);
+  const cachedPhotos = feedView === 'forYou' && startupPreview?.owner === suggestionOwnerId
+    ? (startupPreview?.photos ?? []).filter(({ id, username }) =>
+        !hiddenPostIds.includes(id) && !pendingDeleteIds.includes(id) && !blockedUsers.includes(username) &&
+        !mutedPosts.has(username) && !goneAccounts[username] && publicStatuses[username]?.status !== 'suspended')
+    : [];
   const preparedVideoId = Platform.OS === 'android' && videoPrefsReady
     ? nextFeedVideoToPrepare(feedItems, visibleId, startedVideoId, videoDataSaver, videoAutoplay)
     : null;
@@ -937,11 +951,24 @@ const Home = () => {
         ListFooterComponent={footer}
         ListEmptyComponent={
           loading ? (
-            <View>
-              <PostSkeleton />
-              <PostSkeleton />
-              <PostSkeleton />
-            </View>
+            cachedPhotos.length ? (
+              <View>
+                <Text style={{ color: theme.textMuted, paddingHorizontal: gutter, paddingVertical: 8 }}>From last refresh</Text>
+                {cachedPhotos.map(({ id, username, localUri }) => (
+                  <View key={id}>
+                    <Text style={{ color: theme.text, paddingHorizontal: gutter, paddingVertical: 8 }}>@{username}</Text>
+                    <ExpoImage source={{ uri: localUri }} style={{ width: '100%', aspectRatio: 4 / 5 }}
+                      contentFit="cover" accessibilityLabel={`Cached photo by ${username}`} />
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View>
+                <PostSkeleton />
+                <PostSkeleton />
+                <PostSkeleton />
+              </View>
+            )
           ) : (
             <>
             <View style={styles.emptyWrap}>

@@ -567,6 +567,9 @@ export async function signOut(): Promise<void> {
   }
   await deleteAuthSessionToken();
   await firebaseSignOut(auth).catch(() => {});
+  if (Platform.OS === 'android') {
+    void import('./androidHomeBackground').then(({ clearAndroidHomeRefreshOnSignOut }) => clearAndroidHomeRefreshOnSignOut()).catch(() => {});
+  }
   setMediaAuthToken(null);
   // The next account must ask the Worker for its own staff rights.
   useStaffStore.getState().reset();

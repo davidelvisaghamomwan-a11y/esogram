@@ -55,9 +55,6 @@ import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { auth } from "@/lib/firebase";
 import { observeStartupSession, startupSplashPolicy, type StartupSession } from "@/lib/startupSplash";
-// Defines the Home background-sync task as soon as the app starts, so the OS
-// can run it even when no screen is mounted.
-import "@/lib/backgroundSync";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -524,6 +521,7 @@ function RootNavigator() {
   const [fontDeadline, setFontDeadline] = useState(false);
   const [startupSession, setStartupSession] = useState<StartupSession>(Platform.OS === 'web' ? 'unknown' : 'pending');
   const opacity = useRef(new Animated.Value(1)).current;
+  const nativeSplashHidden = useRef(false);
   const brandFontReady = useBrandFont();
   // The icon font is loaded from a project asset. The copy inside the
   // @expo/vector-icons package is not served by the dev asset handler on web.
@@ -704,8 +702,23 @@ function RootNavigator() {
   }, []);
 
   useEffect(() => {
+    if (Platform.OS === 'web' || !splashReady || nativeSplashHidden.current) return;
+    const hide = () => {
+      nativeSplashHidden.current = true;
+      NativeSplash.hideAsync().catch(() => {});
+    };
+    if (Platform.OS === 'android' && startupSession === 'signed-in' && pathname === '/') {
+      // A quick restore can go straight from the system launch window to Home.
+      // On a slow connection, reveal the existing session check after a short wait.
+      const timeout = setTimeout(hide, 1200);
+      return () => clearTimeout(timeout);
+    }
+    const frame = requestAnimationFrame(hide);
+    return () => cancelAnimationFrame(frame);
+  }, [pathname, splashReady, startupSession]);
+
+  useEffect(() => {
     if (Platform.OS === 'web' || !splashReady) return;
-    NativeSplash.hideAsync().catch(() => {});
     if (skipBrandedSplash) {
       setSplashVisible(false);
       return;

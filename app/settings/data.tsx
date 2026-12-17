@@ -7,8 +7,9 @@
  * Download your data (POST /api/settings/data-download), a storage breakdown
  * with Clear cache, and the Data saver / auto-play switches.
  */
-import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, StyleSheet, Text, View } from 'react-native';
+import { getAndroidHomeRefreshEnabled, setAndroidHomeRefreshEnabled } from '@/lib/androidHomeBackground';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import { formatBytes, STORAGE_CATEGORIES } from '@/lib/settingsData';
 import { requestDataDownload } from '@/lib/settingsApi';
@@ -39,6 +40,31 @@ export default function DataScreen() {
   const clearCache = useSettingsStore((state) => state.clearCache);
   const { notice, show } = useNotice();
   const [requesting, setRequesting] = useState(false);
+
+  const [backgroundRefresh, setBackgroundRefresh] = useState(false);
+  const [updatingRefresh, setUpdatingRefresh] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void getAndroidHomeRefreshEnabled().then((enabled) => {
+      if (active) setBackgroundRefresh(enabled);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const changeBackgroundRefresh = async (enabled: boolean) => {
+    if (updatingRefresh) return;
+    setUpdatingRefresh(true);
+    try {
+      await setAndroidHomeRefreshEnabled(enabled);
+      setBackgroundRefresh(enabled);
+    } catch {
+      void getAndroidHomeRefreshEnabled().then(setBackgroundRefresh).catch(() => {});
+      show('Could not update background refresh. Try again.');
+    } finally {
+      setUpdatingRefresh(false);
+    }
+  };
 
   const categories = STORAGE_CATEGORIES.map((item) =>
     item.key === 'cache' ? { ...item, bytes: cacheBytes } : item
@@ -145,6 +171,15 @@ export default function DataScreen() {
           value={dataSaver}
           onChange={setDataSaver}
         />
+        {Platform.OS === 'android' ? (
+          <SettingsToggleRow
+            title="Background refresh"
+            subtitle="Load a few photo previews while the app is closed."
+            icon="refresh-outline"
+            value={backgroundRefresh}
+            onChange={(enabled) => void changeBackgroundRefresh(enabled)}
+          />
+        ) : null}
         <SettingsToggleRow
           title="Auto-play videos"
           subtitle="Play videos in the feed without a tap."
