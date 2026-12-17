@@ -74,7 +74,6 @@
     "expo-video": "~3.0.16",
     "expo-video-thumbnails": "~10.0.8",
     "expo-web-browser": "~15.0.11",
-    "ffmpeg-kit-react-native": "^6.0.2",
     "firebase": "^12.19.0",
     "html-to-image": "1.11.13",
     "qrcode": "^1.5.4",
