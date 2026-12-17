@@ -77,6 +77,10 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
 
   /** One tap shows tags; a second tap within 300ms likes the post. */
   const handleTap = () => {
+    if (post.author.isAi) {
+      onDoubleTapLike();
+      return;
+    }
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;
@@ -147,6 +151,7 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
           onDoubleTapLike={onDoubleTapLike}
           postId={post.id}
           taggedUsers={post.taggedUsers}
+          openReelOnTap={post.author.isAi}
         />
       ) : (
         <Pressable
@@ -156,7 +161,9 @@ export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = f
           style={{ width: mediaWidth, height }}
           accessibilityRole="button"
           accessibilityLabel={
-            post.taggedUsers?.length
+            post.author.isAi
+              ? 'Photo. Tap to like, long press for alt text'
+              : post.taggedUsers?.length
               ? 'Photo. Tap to show tagged people, double tap to like, long press for alt text'
               : 'Photo. Double tap to like, long press for alt text'
           }>

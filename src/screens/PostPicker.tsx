@@ -53,9 +53,7 @@ const MAX_ALBUM_PAGES = 4;
 
 const WHITE = '#FFFFFF';
 const TEXT = '#111111';
-const MUTED = '#B0B0B0';
 const BLUE = '#0095F6';
-const PLACEHOLDER_BG = '#F3F3F3';
 const PLACEHOLDER_BORDER = '#CFCFCF';
 const PREVIEW_BG = '#F4F4F4';
 
@@ -172,7 +170,7 @@ async function ensurePhotoPermission(): Promise<boolean> {
   }
 }
 
-async function loadGalleryAssets(albumId?: string): Promise<MediaLibrary.Asset[]> {
+async function loadGalleryAssets(albumId?: string, onFirstPage?: (assets: MediaLibrary.Asset[]) => void): Promise<MediaLibrary.Asset[]> {
   const collected: MediaLibrary.Asset[] = [];
   let after: string | undefined;
   for (let pageIndex = 0; pageIndex < MAX_ALBUM_PAGES; pageIndex += 1) {
@@ -184,6 +182,7 @@ async function loadGalleryAssets(albumId?: string): Promise<MediaLibrary.Asset[]
       ...(after ? { after } : {}),
     });
     collected.push(...page.assets);
+    if (pageIndex === 0) onFirstPage?.(page.assets);
     if (!page.hasNextPage || !page.endCursor) break;
     after = page.endCursor;
   }
@@ -211,16 +210,12 @@ export async function getSortedPhotos(): Promise<PickerPhoto[]> {
   }
 }
 
-async function getPhotosForAlbum(album: AlbumKey): Promise<PickerPhoto[]> {
+async function getPhotosForAlbum(album: AlbumKey, showFirstPage: (photos: PickerPhoto[]) => void): Promise<PickerPhoto[]> {
   try {
     if (!(await ensurePhotoPermission())) return [];
-    if (album === 'recents') {
-      const assets = await loadGalleryAssets();
-      return sortPhotosNewestFirst(assets.map(toPickerPhoto));
-    }
-    const albumId = await findAlbumId(ALBUM_PATTERNS[album]);
-    if (!albumId) return [];
-    const assets = await loadGalleryAssets(albumId);
+    const albumId = album === 'recents' ? undefined : await findAlbumId(ALBUM_PATTERNS[album]);
+    if (albumId === null) return [];
+    const assets = await loadGalleryAssets(albumId, (page) => showFirstPage(sortPhotosNewestFirst(page.map(toPickerPhoto))));
     return sortPhotosNewestFirst(assets.map(toPickerPhoto));
   } catch {
     return [];
@@ -254,10 +249,6 @@ function chunkRows(photos: PickerPhoto[]): PickerPhoto[][] {
     rows.push(photos.slice(index, index + COLUMNS));
   }
   return rows;
-}
-
-function monthTitle(year: number, month: number, now: Date): string {
-  return year === now.getFullYear() ? MONTHS[month] : `${MONTHS[month]} ${year}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -296,23 +287,13 @@ export default function PostPicker() {
     return { width: portraitW, height: portraitH };
   }, [height, sizeMode, width]);
 
-  const placeholderMonths = useMemo(() => {
-    const now = new Date();
-    const current = new Date(now.getFullYear(), now.getMonth(), 1);
-    const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    return [
-      { id: 'ph-current', title: monthTitle(current.getFullYear(), current.getMonth(), now), count: 9 },
-      { id: 'ph-previous', title: monthTitle(previous.getFullYear(), previous.getMonth(), now), count: 3 },
-    ];
-  }, []);
-
   useEffect(() => {
     if (Platform.OS === 'web') return;
     let alive = true;
-    void getPhotosForAlbum(album).then((list) => {
-      if (!alive) return;
-      setGalleryPhotos(list);
-    });
+    const showPhotos = (list: PickerPhoto[]) => {
+      if (alive) setGalleryPhotos(list);
+    };
+    void getPhotosForAlbum(album, showPhotos).then(showPhotos);
     return () => {
       alive = false;
     };
@@ -326,13 +307,8 @@ export default function PostPicker() {
   );
 
   const groups = useMemo(() => groupPhotosByMonth(galleryPhotos), [galleryPhotos]);
-  const activePhoto = useMemo(
-    () =>
-      selection.activeId
-        ? galleryPhotos.find((photo) => photo.id === selection.activeId) ?? null
-        : null,
-    [galleryPhotos, selection.activeId]
-  );
+  const activePhoto = (galleryPhotos.find((photo) => photo.id === selection.activeId)
+    ?? (!multiSelect ? galleryPhotos[0] : undefined)) ?? null;
   const selectedLabel = ALBUM_OPTIONS.find((item) => item.key === album)?.label ?? 'Recents';
 
   const onClose = useCallback(() => {
@@ -392,8 +368,8 @@ export default function PostPicker() {
           postPickerMemory.selectedIds = ids;
           return { ids, activeId };
         }
-        const activeId = current.activeId === photo.id ? null : photo.id;
-        const ids = activeId ? [activeId] : [];
+        const activeId = photo.id;
+        const ids = [activeId];
         postPickerMemory.selectedId = activeId;
         postPickerMemory.selectedIds = ids;
         return { ids, activeId };
@@ -523,19 +499,7 @@ export default function PostPicker() {
               cachePolicy="memory-disk"
               accessibilityLabel="Selected photo preview"
             />
-          ) : (
-            <View pointerEvents="none" style={styles.emptyTextWrap}>
-              <Text style={[styles.emptyBig, { fontSize: Math.max(22, preview.width * 0.098) }]}>
-                EMPTY BIG
-              </Text>
-              <Text style={[styles.emptyBig, { fontSize: Math.max(22, preview.width * 0.098) }]}>
-                PHOTO
-              </Text>
-              <Text style={[styles.emptySmall, { fontSize: Math.max(15, preview.width * 0.068) }]}>
-                GOES HERE
-              </Text>
-            </View>
-          )}
+          ) : null}
 
           <TouchableOpacity
             style={styles.expandBtn}
@@ -594,7 +558,7 @@ export default function PostPicker() {
                   {chunkRows(group.photos).map((row, rowIndex) => (
                     <View key={`${group.id}-${rowIndex}`} style={styles.gridRow}>
                       {row.map((photo) => {
-                        const selected = selection.ids.includes(photo.id);
+                        const selected = multiSelect ? selection.ids.includes(photo.id) : photo.id === activePhoto?.id;
                         return (
                           <Pressable
                             key={photo.id}
@@ -628,29 +592,7 @@ export default function PostPicker() {
                   ))}
                 </View>
               ))
-            : placeholderMonths.map((month) => (
-                <View key={month.id}>
-                  <Text style={styles.monthLabel}>{month.title}</Text>
-                  {chunkRows(
-                    Array.from({ length: month.count }, (_, index) => ({
-                      id: `${month.id}-${index}`,
-                      uri: '',
-                      width: 1,
-                      height: 1,
-                      createdAt: 0,
-                    }))
-                  ).map((row, rowIndex) => (
-                    <View key={`${month.id}-${rowIndex}`} style={styles.gridRow}>
-                      {row.map((tile) => (
-                        <View key={tile.id} style={[styles.tile, styles.tilePlaceholder]} />
-                      ))}
-                      {Array.from({ length: Math.max(0, COLUMNS - row.length) }).map((_, index) => (
-                        <View key={`spacer-${index}`} style={styles.tileSpacer} />
-                      ))}
-                    </View>
-                  ))}
-                </View>
-              ))}
+            : null}
         </ScrollView>
 
         {/* Floating horizontal pill: POST | VIDEO | REEL | STORY | LIVE */}
@@ -806,27 +748,6 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: '#000000',
   },
-  emptyTextWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  emptyBig: {
-    color: MUTED,
-    fontFamily: fonts2026.sansMedium,
-    textAlign: 'center',
-    letterSpacing: 0.4,
-    lineHeight: 38,
-    includeFontPadding: false,
-  },
-  emptySmall: {
-    marginTop: 2,
-    color: MUTED,
-    fontFamily: fonts2026.sansMedium,
-    textAlign: 'center',
-    letterSpacing: 0.4,
-    includeFontPadding: false,
-  },
   expandBtn: {
     position: 'absolute',
     left: 12,
@@ -906,12 +827,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
     backgroundColor: '#ECECEC',
-  },
-  tilePlaceholder: {
-    backgroundColor: PLACEHOLDER_BG,
-    borderWidth: 1.25,
-    borderColor: PLACEHOLDER_BORDER,
-    borderStyle: 'dashed',
   },
   tileSelected: {
     borderWidth: 2,

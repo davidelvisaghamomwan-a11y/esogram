@@ -191,7 +191,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
     const page = await MediaLibrary.getAssetsAsync({
       first: 100,
       mediaType: ['photo', 'video'],
-      sortBy: 'creationTime',
+      sortBy: [[MediaLibrary.SortBy.creationTime, false]],
       ...(cursor ? { after: cursor } : {}),
       ...(targetAlbumId !== 'recents' ? { album: targetAlbumId } : {}),
     });
@@ -221,6 +221,9 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
   }, [allAssets]);
 
   const activeAsset = activeId ? selectedAssets.current.get(activeId) ?? assetMap.get(activeId) ?? null : null;
+
+  // The first gallery photo is a preview. Reel import still requires a clip.
+  const previewAsset = activeAsset ?? allAssets.find((asset) => asset.type === 'photo' && asset.uri);
 
   /* ------------------------------- Library -------------------------------- */
 
@@ -527,11 +530,11 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
 
       {/* Large preview of the selected photo or video */}
       <View style={[styles.stage, { height: previewHeight }]}>
-        {activeAsset ? (
-          activeAsset.type === 'video' ? (
+        {previewAsset ? (
+          previewAsset.type === 'video' ? (
             <>
               <Video
-                source={{ uri: activeAsset.uri }}
+                source={{ uri: previewAsset.uri }}
                 style={StyleSheet.absoluteFill}
                 resizeMode={previewCrop ? ResizeMode.COVER : ResizeMode.CONTAIN}
                 shouldPlay={previewPlaying}
@@ -547,12 +550,12 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
                 <Ionicons name={previewPlaying ? 'pause' : 'play'} size={22} color={colors.text} />
               </TouchableOpacity>
               <View style={styles.durationBadge}>
-                <Text style={styles.durationText}>{formatDuration(activeAsset.duration)}</Text>
+                <Text style={styles.durationText}>{formatDuration(previewAsset.duration)}</Text>
               </View>
             </>
           ) : (
             <Image
-              source={{ uri: activeAsset.uri }}
+              source={{ uri: previewAsset.uri }}
               style={StyleSheet.absoluteFill}
               contentFit={previewCrop ? 'cover' : 'contain'}
               cachePolicy="memory-disk"
@@ -560,7 +563,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
           )
         ) : null}
 
-        {activeAsset ? (
+        {previewAsset ? (
           <TouchableOpacity
             style={styles.cropBtn}
             onPress={() => setPreviewCrop((value) => !value)}

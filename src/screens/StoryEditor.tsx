@@ -7,7 +7,7 @@
  *   │   ┌──────────────────────────┐   │
  *   │   │ ┌┐ ┌┐ ┌┐                 │   │
  *   │   │ │+│ │+│ │+│   (layers)   │   │  USER'S PHOTO OR VIDEO PREVIEW
- *   │   │        Your Story Here   │   │  (empty placeholder only with no media)
+ *   │   │        Selected media    │   │
  *   │   │        Here              │   │
  *   │   └──────────────────────────┘   │
  *   │  Text  Sticker  Music  Filter Draw│ bottom tools row
@@ -29,6 +29,7 @@
  *           audience: 'everyone' | 'close_friends' }
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image as GalleryImage } from 'expo-image';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import * as MediaLibrary from 'expo-media-library';
@@ -82,7 +83,6 @@ const MUTED = '#8E8E8E';
 const BLUE = '#3B6EF6';
 const GREEN = '#2ECC71';
 const GRAY_BOX = '#5A5A5A';
-const GRAY_DASH = '#8A8A8A';
 
 const MAX_SECONDS = 60;
 const HOLDS_MS = 5000;
@@ -866,10 +866,10 @@ export default function StoryEditor() {
 >
           {/* The user's selected photo or video fills the story preview */}
           {hasMedia && kind === 'photo' && mediaUri ? (
-            <Image
+            <GalleryImage
               source={{ uri: mediaUri }}
-              style={styles.storyMedia}
-              resizeMode="cover"
+              style={[styles.storyMedia, { width: '100%', height: '100%' }]}
+              contentFit="cover"
               accessibilityLabel="Story photo preview"
             />
           ) : null}
@@ -882,30 +882,6 @@ export default function StoryEditor() {
               contentFit="cover"
               pointerEvents="none"
             />
-          ) : null}
-
-          {/* Dashed top placeholders like the sketch (empty design only) */}
-          {!hasMedia && stickers.length === 0 ? (
-            <View style={styles.placeholderRow} pointerEvents="none">
-              <View style={[styles.placeholderSquare, styles.placeholderBig]}>
-                <Text style={styles.placeholderPlus}>+</Text>
-              </View>
-              <View style={styles.placeholderSquare}>
-                <Text style={styles.placeholderPlus}>+</Text>
-              </View>
-              <View style={styles.placeholderSquare}>
-                <Text style={styles.placeholderPlus}>+</Text>
-              </View>
-            </View>
-          ) : null}
-
-          {/* Center placeholder text (empty design only) */}
-          {!hasMedia && texts.length === 0 && stickers.length === 0 && strokes.length === 0 ? (
-            <View style={styles.centerPlaceholder} pointerEvents="none">
-              <Ionicons name="image-outline" size={46} color={GRAY_DASH} />
-              <Text style={styles.centerText}>Your Story</Text>
-              <Text style={styles.centerText}>Here</Text>
-            </View>
           ) : null}
 
           {/* Filter tint over the gray preview */}
@@ -1946,33 +1922,6 @@ const styles = StyleSheet.create({
   storyMedia: {
     ...StyleSheet.absoluteFillObject,
   },
-  placeholderRow: {
-    position: 'absolute',
-    top: 14,
-    left: 14,
-    flexDirection: 'row',
-    gap: 8,
-    zIndex: 1,
-  },
-  placeholderSquare: {
-    width: 48,
-    height: 48,
-    borderRadius: 10,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: GRAY_DASH,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeholderBig: { width: 68, height: 68, borderRadius: 14 },
-  placeholderPlus: { color: GRAY_DASH, fontSize: 20, fontFamily: fonts2026.sans },
-  centerPlaceholder: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  centerText: { color: GRAY_DASH, fontSize: 26, textAlign: 'center', fontFamily: fonts2026.sans },
   layerBox: {
     position: 'absolute',
     paddingHorizontal: 6,

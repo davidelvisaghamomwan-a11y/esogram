@@ -184,7 +184,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
       // A tap on the username opens the author's profile; videos open their Reels tab.
   const openProfile = () =>
     router.push(
-      `/profile/${post.author.username}${headerOverVideo ? '?tab=reels' : ''}` as never
+      `/profile/${post.author.username}${headerOverVideo && !post.author.isAi ? '?tab=reels' : ''}` as never
     );
   const openComments = () => router.push(`/post/${post.id}/comments` as never);
   const openLikes = () => router.push(`/post/${post.id}/likes` as never);

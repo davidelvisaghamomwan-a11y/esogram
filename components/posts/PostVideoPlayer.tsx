@@ -69,6 +69,7 @@ type Props = {
   onDoubleTapLike: () => void;
   /** Post id, used by Watch more (/reel/:postId). */
   postId?: string;
+  openReelOnTap?: boolean;
   /** People tagged in the post; shown as chips on a single tap. */
   taggedUsers?: string[];
 };
@@ -85,6 +86,7 @@ export function PostVideoPlayer({
   labels,
   onDoubleTapLike,
   postId,
+  openReelOnTap = false,
   taggedUsers = [],
 }: Props) {
   const theme = useTheme();
@@ -328,6 +330,10 @@ export function PostVideoPlayer({
    * still counts as a like. With Auto-play off, the first tap starts the clip.
    */
   const handlePress = () => {
+    if (openReelOnTap && postId) {
+      router.push(`/reel/${encodeURIComponent(postId)}` as never);
+      return;
+    }
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;

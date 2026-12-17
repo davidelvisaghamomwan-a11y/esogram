@@ -28,7 +28,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -182,19 +183,8 @@ export default function StoryYourStory() {
               pointerEvents="none"
             />
           ) : previewPhoto ? (
-            <Image source={{ uri: previewPhoto }} style={styles.userPhoto} resizeMode="cover" />
-          ) : (
-            <View style={styles.emptyPhoto} pointerEvents="none">
-              <Ionicons name="camera-outline" size={62} color={GRAY} />
-              <Text
-                style={styles.emptyPhotoText}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.7}>
-                USER PHOTO WILL GO HERE - EMPTY
-              </Text>
-            </View>
-          )}
+            <Image source={{ uri: previewPhoto }} style={styles.userPhoto} contentFit="cover" />
+          ) : null}
         </View>
       </View>
 
@@ -276,20 +266,6 @@ const styles = StyleSheet.create({
   userPhoto: {
     width: '100%',
     height: '100%',
-  },
-  emptyPhoto: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    gap: 14,
-  },
-  emptyPhotoText: {
-    color: GRAY,
-    fontSize: 12,
-    letterSpacing: 0.8,
-    fontFamily: fonts2026.sansMedium,
-    textAlign: 'center',
   },
   info: {
     marginTop: 8,

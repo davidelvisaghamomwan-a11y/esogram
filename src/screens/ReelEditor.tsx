@@ -693,7 +693,6 @@ export default function ReelEditor() {
           ) : (
             <View style={styles.emptyVideo} pointerEvents="none">
               <Ionicons name="videocam-outline" size={66} color={BOX_BORDER} />
-              <Text style={styles.emptyText}>{'USER VIDEO WILL GO HERE -\nEMPTY'}</Text>
             </View>
           )}
           <EffectOverlay effect={effect} rounded={20} />
@@ -1056,14 +1055,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 12,
     paddingHorizontal: 18,
-  },
-  emptyText: {
-    color: GRAY,
-    fontSize: 16,
-    lineHeight: 23,
-    letterSpacing: 0.5,
-    textAlign: 'center',
-    fontFamily: fonts2026.sansMedium,
   },
   overlayWrap: {
     position: 'absolute',

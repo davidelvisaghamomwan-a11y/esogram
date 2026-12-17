@@ -66,6 +66,10 @@ export function PostCarousel({
   };
 
   const tapPhoto = () => {
+    if (post.author.isAi) {
+      onTapMedia();
+      return;
+    }
     const now = Date.now();
     if (now - lastTap.current < 300) {
       lastTap.current = 0;
@@ -108,6 +112,7 @@ export function PostCarousel({
                   onDoubleTapLike={onDoubleTapLike}
                   postId={postId}
                   taggedUsers={post.taggedUsers}
+                  openReelOnTap={post.author.isAi}
                 />
               ) : (
                 <Pressable
@@ -116,7 +121,7 @@ export function PostCarousel({
                   delayLongPress={350}
                   style={{ width, height }}
                   accessibilityRole="button"
-                  accessibilityLabel="Photo in a carousel. Tap for tags, double tap to like">
+                  accessibilityLabel={post.author.isAi ? "Photo in a carousel. Tap to like" : "Photo in a carousel. Tap for tags, double tap to like"}>
                   <FeedPhoto source={item.url} altText={item.altText} />
                 </Pressable>
               )}
