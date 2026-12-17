@@ -34,6 +34,7 @@ type Labels = { play: string; pause: string; mute: string; unmute: string };
 type Props = {
   post: FeedPost;
   active: boolean;
+  mediaWidth?: number;
   prepare?: boolean;
   onPlaybackStarted?: (postId: string) => void;
   labels: Labels;
@@ -41,8 +42,9 @@ type Props = {
   onDoubleTapLike: () => void;
 };
 
-export function PostMedia({ post, active, prepare = false, onPlaybackStarted, labels, burst, onDoubleTapLike }: Props) {
-  const { mediaWidth } = useLayout();
+export function PostMedia({ post, active, mediaWidth: widthOverride, prepare = false, onPlaybackStarted, labels, burst, onDoubleTapLike }: Props) {
+  const { mediaWidth: defaultMediaWidth } = useLayout();
+  const mediaWidth = widthOverride ?? defaultMediaWidth;
   const theme = useTheme();
   // The AI scan can mark a post sensitive. It stays in the feed, but a cover
   // hides the photo or video until this viewer taps it.
