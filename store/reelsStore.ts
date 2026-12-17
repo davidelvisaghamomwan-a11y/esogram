@@ -66,6 +66,11 @@ export type ReelsState = {
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   addPublished: (reel: Reel) => void;
+  updateReelCaption: (reelId: string, caption: string) => void;
+  updateReelEdits: (
+    reelId: string,
+    patch: Partial<Pick<Reel, 'caption' | 'tagPins' | 'tagged' | 'location' | 'locationId'>>
+  ) => void;
   addProfileReels: (viewer: string, reels: Reel[]) => void;
   setCurrentIndex: (index: number) => void;
   toggleLike: (reelId: string) => void;
@@ -239,6 +244,14 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     currentIndex: 0,
     status: 'ready',
     lastError: null,
+  })),
+
+  updateReelCaption: (reelId, caption) => set((state) => ({
+    reels: state.reels.map((reel) => (reel.id === reelId ? { ...reel, caption } : reel)),
+  })),
+
+  updateReelEdits: (reelId, patch) => set((state) => ({
+    reels: state.reels.map((reel) => (reel.id === reelId ? { ...reel, ...patch } : reel)),
   })),
 
   addProfileReels: (viewer, reels) => set((state) => {

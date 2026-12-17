@@ -40,8 +40,18 @@ export type Layout = {
   /** Kept for older screens: same as `small`. */
   compact: boolean;
   tablet: boolean;
-  /** 4 on a tablet or an open fold, 3 on a phone. */
+  /** True when the window is wider than it is tall. */
+  landscape: boolean;
+  /** 3 on a phone, 4-5 on a portrait tablet, 6 on a landscape tablet. */
   gridColumns: number;
+  /** Smallest comfortable tap target: 44 on phones, 48 on tablets. */
+  touchTarget: number;
+  /** Smallest readable body text: 14 on phones, 16 on tablets. */
+  minFont: number;
+  /** Type scale: smaller on small phones, larger on tablets. */
+  fontScale: number;
+  /** Widest grid: phones use the window, tablets use the full width. */
+  gridMaxWidth: number;
   /** Horizontal padding from the screen edge. */
   gutter: number;
   /** Widest a column of content should get. */
@@ -62,10 +72,16 @@ export function useLayout(): Layout {
   const normal = width >= 380 && width <= 430;
   const big = width > 430;
   const compact = small;
+  const landscape = width > height;
   const tablet = width >= 600;
   const gutter = small ? 12 : tablet ? 24 : big ? 20 : 16;
-  const contentMax = big ? 600 : width;
-  const gridColumns = width > 900 ? 5 : tablet ? 4 : 3;
+  // Tablets get two-column layouts, so their content can be wider than a feed.
+  const contentMax = tablet ? Math.min(width, landscape ? 1100 : 760) : big ? 600 : width;
+  const gridColumns = tablet ? (landscape ? 6 : width > 900 ? 5 : 4) : 3;
+  const touchTarget = tablet ? 48 : 44;
+  const minFont = tablet ? 16 : 14;
+  const fontScale = small ? 0.92 : tablet ? 1.08 : 1;
+  const gridMaxWidth = tablet ? width : Math.min(width, 600);
 
   return {
     width,
@@ -75,7 +91,12 @@ export function useLayout(): Layout {
     big,
     compact,
     tablet,
+    landscape,
     gridColumns,
+    touchTarget,
+    minFont,
+    fontScale,
+    gridMaxWidth,
     gutter,
     contentMax,
     mediaWidth: Math.min(width, contentMax),

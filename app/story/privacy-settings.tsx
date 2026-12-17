@@ -17,30 +17,18 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Avatar } from '@/components/Avatar';
 import { STORY } from '@/lib/storyTheme';
 import { isApiConfigured } from '@/lib/config';
 import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
-import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
-import { useSettingsStore } from '@/store/settingsStore';
-import { useCloseFriendsStore } from '@/store/closeFriendsStore';
 import { Notice, useNotice } from '@/components/profile/ui';
 import { go, goBack } from '@/utils/navigation';
 
 export default function StorySettingsScreen() {
   const insets = useSafeAreaInsets();
-  const me = useProfileStore((state) => state.me);
-  const users = useProfileStore((state) => state.users);
-  const followingList = useProfileStore((state) => state.following[state.me]);
-  const following = followingList ?? [];
   const settings = useStoryStore((state) => state.settings);
   const updateSettings = useStoryStore((state) => state.updateSettings);
-  const closeFriends = useSettingsStore((state) => state.closeFriends);
-  const hiddenAccounts = useSettingsStore((state) => state.hideStoryFrom);
-  const setAudienceMember = useSettingsStore((state) => state.setStoryAudienceMember);
   const { notice, show } = useNotice();
-  const [openList, setOpenList] = useState<'hide' | 'close' | null>(null);
   const [sharingReady, setSharingReady] = useState(!isApiConfigured);
   useEffect(() => {
     let active = true;
@@ -49,10 +37,6 @@ export default function StorySettingsScreen() {
     }).finally(() => { if (active) setSharingReady(true); });
     return () => { active = false; };
   }, [updateSettings]);
-
-  const people = following.length
-    ? following
-    : Object.keys(users).filter((username) => username !== me);
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
@@ -128,90 +112,16 @@ export default function StorySettingsScreen() {
 
         <Section title="Audience">
           <Pressable
-            onPress={() => setOpenList(openList === 'hide' ? null : 'hide')}
+            onPress={() => go('/story/audience')}
             style={styles.row}
             accessibilityRole="button"
-            accessibilityLabel="Hide story from"
+            accessibilityLabel="Who can see your story"
           >
             <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Hide story from</Text>
-              <Text style={styles.rowHint}>
-                {hiddenAccounts.length ? `${hiddenAccounts.length} account(s)` : 'Nobody yet'}
-              </Text>
+              <Text style={styles.rowTitle}>Who can see your story</Text>
+              <Text style={styles.rowHint}>Everyone, Close Friends, and hidden people</Text>
             </View>
-            <Ionicons name={openList === 'hide' ? 'chevron-up' : 'chevron-down'} size={19} color={STORY.muted} />
-          </Pressable>
-          {openList === 'hide'
-            ? people.map((username) => {
-                const hidden = hiddenAccounts.includes(username);
-                return (
-                  <Pressable
-                    key={username}
-                    onPress={() => void setAudienceMember('hideStoryFrom', username, !hidden).then((ok) => {
-                      if (!ok) show('Could not update story privacy. Try again.');
-                    })}
-                    style={styles.personRow}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${hidden ? 'Unhide' : 'Hide'} from ${username}`}
-                  >
-                    <Avatar source={users[username]?.avatar} name={username} size={34} />
-                    <Text style={styles.personName}>{username}</Text>
-                    <Ionicons
-                      name={hidden ? 'eye-off' : 'eye-outline'}
-                      size={18}
-                      color={hidden ? STORY.heart : STORY.muted}
-                    />
-                  </Pressable>
-                );
-              })
-            : null}
-
-          <Pressable
-            onPress={() => setOpenList(openList === 'close' ? null : 'close')}
-            style={styles.row}
-            accessibilityRole="button"
-            accessibilityLabel="Close friends list"
-          >
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Close friends</Text>
-              <Text style={styles.rowHint}>{closeFriends.length} people</Text>
-            </View>
-            <Ionicons name={openList === 'close' ? 'chevron-up' : 'chevron-down'} size={19} color={STORY.muted} />
-          </Pressable>
-          {openList === 'close'
-            ? people.map((username) => {
-                const included = closeFriends.includes(username);
-                return (
-                  <Pressable
-                    key={username}
-                    onPress={() => void (async () => {
-                      const friends = useCloseFriendsStore.getState();
-                      const result = included ? await friends.removeCloseFriend(username) : await friends.addCloseFriend(username);
-                      if (result === false || result === 'failed') show('Could not update Close Friends. Try again.');
-                      else if (result === 'not_following') show('Follow this account first.');
-                    })()}
-                    style={styles.personRow}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${included ? 'Remove' : 'Add'} ${username} ${included ? 'from' : 'to'} close friends`}
-                  >
-                    <Avatar source={users[username]?.avatar} name={username} size={34} />
-                    <Text style={styles.personName}>{username}</Text>
-                    <Ionicons
-                      name={included ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={20}
-                      color={included ? STORY.green : STORY.muted}
-                    />
-                  </Pressable>
-                );
-              })
-            : null}
-          <Pressable onPress={() => go('/settings/close-friends')} style={styles.linkRow}>
-            <Text style={styles.linkText}>Manage close friends in Settings</Text>
-            <Ionicons name="chevron-forward" size={16} color={STORY.muted} />
-          </Pressable>
-          <Pressable onPress={() => go('/settings/hide-story')} style={styles.linkRow}>
-            <Text style={styles.linkText}>Manage hidden accounts in Settings</Text>
-            <Ionicons name="chevron-forward" size={16} color={STORY.muted} />
+            <Ionicons name="chevron-forward" size={19} color={STORY.muted} />
           </Pressable>
         </Section>
 

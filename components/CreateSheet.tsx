@@ -44,7 +44,7 @@ const OPTIONS: Option[] = [
     title: 'Post',
     subtitle: 'A photo or a video on your grid',
     icon: 'image-outline',
-    path: '/create-flow/gallery?mode=post',
+    path: '/create/post/picker',
   },
   {
     key: 'story',

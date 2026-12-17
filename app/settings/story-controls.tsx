@@ -62,18 +62,10 @@ export default function StoryControlSettingsScreen() {
       <SectionHeader title="Audience" />
       <SettingsGroup>
         <SettingsRow
-          title="Close friends"
-          subtitle="Share a story with this list only."
-          icon="star-outline"
-          value={`${settings.closeFriends.length}`}
-          onPress={() => go('/settings/close-friends')}
-        />
-        <SettingsRow
-          title="Hide story from"
-          subtitle="These people never see your stories."
-          icon="eye-off-outline"
-          value={`${settings.hideStoryFrom.length}`}
-          onPress={() => go('/settings/hide-story')}
+          title="Who can see your story"
+          subtitle="Everyone, Close Friends, and hidden people."
+          icon="people-outline"
+          onPress={() => go('/story/audience')}
         />
         <SettingsRow
           title="Account privacy"

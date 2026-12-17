@@ -39,6 +39,8 @@ export type StoryTextLayer = {
 /** One finger stroke from the editor's brush. */
 export type StoryDrawing = {
   id: string;
+  /** Marker is a solid line; neon is a glowing line. Missing means marker. */
+  pen?: 'marker' | 'neon';
   color: string;
   width: number;
   points: { x: number; y: number }[];
@@ -86,6 +88,15 @@ export type StorySticker =
   | (StickerBase & { type: 'hashtag'; tag: string; scale?: number })
   | (StickerBase & { type: 'link'; url: string; label: string; linkId?: string; scale?: number })
   | (StickerBase & {
+      type: 'weather';
+      city: string;
+      /** Celsius at the time the poster added the sticker. Static. */
+      temp: number;
+      condition: 'sunny' | 'cloudy' | 'rainy';
+      style?: 'sunny' | 'cloudy' | 'rainy';
+      scale?: number;
+    })
+  | (StickerBase & {
       type: 'music';
       audioId: string;
       title: string;
@@ -100,6 +111,17 @@ export type StorySticker =
       scale?: number;
     })
   | (StickerBase & { type: 'countdown'; title: string; endsAt: string; color?: string; scale?: number })
+  | (StickerBase & {
+      type: 'time';
+      /** 24-hour time, e.g. "20:00". Static text the poster picked. */
+      time: string;
+      /** 12-hour display, e.g. "8:00 PM". */
+      display: string;
+      /** Full date label, e.g. "Wednesday Dec 16". */
+      date: string;
+      style?: 'digital_navy' | 'analog_white' | 'minimal_black';
+      scale?: number;
+    })
   | (StickerBase & {
       type: 'gif';
       emoji: string;
@@ -132,6 +154,10 @@ export type Story = {
   durationMs: number;
   createdAt: string;
   audience: 'everyone' | 'close_friends';
+  /** Story lifetime set on the Your Story page. Stories expire after 24 hours. */
+  expiresIn?: '24h';
+  /** The user's photo, when the story has one. */
+  photo?: string;
   allowReshare?: boolean;
   canReshare?: boolean;
   originalUsername?: string;

@@ -38,6 +38,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ListRow, Notice, Sheet, useNotice } from '@/components/profile/ui';
 import { useExplorePalette } from '@/lib/exploreTheme';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import {
   buildAudio,
   buildPeople,
@@ -116,6 +117,7 @@ export function DiscoverSearchScreen({
   initialTab?: DiscoverTab;
 }) {
   const palette = useExplorePalette();
+  const keyboardPad = useKeyboardPadding();
   const params = useLocalSearchParams<{ tab?: string; q?: string }>();
   const inputRef = useRef<TextInput>(null);
   const { notice, show } = useNotice();
@@ -404,8 +406,9 @@ export function DiscoverSearchScreen({
       {!typing ? (
         <ScrollView
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scroll}>
+          contentContainerStyle={[styles.scroll, { paddingBottom: 24 + keyboardPad }]}>
           {recentSearches.length ? (
             <>
               <RecentHeader onClear={() => void clearAll()} />
@@ -459,7 +462,11 @@ export function DiscoverSearchScreen({
           </Pressable>
         </ScrollView>
       ) : empty ? (
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: 24 + keyboardPad }}>
           <EmptyResults
             query={debounced || query.trim()}
             onReset={() => {
@@ -473,6 +480,7 @@ export function DiscoverSearchScreen({
       ) : (
         <ScrollView
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           showsVerticalScrollIndicator={false}
           onScroll={onScroll}
           scrollEventThrottle={80}
@@ -483,7 +491,7 @@ export function DiscoverSearchScreen({
               tintColor={palette.secondary}
             />
           }
-          contentContainerStyle={styles.scroll}>
+          contentContainerStyle={[styles.scroll, { paddingBottom: 24 + keyboardPad }]}>
           <SearchResultsList
             query={debounced || query.trim()}
             tab={tab}

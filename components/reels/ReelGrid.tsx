@@ -75,7 +75,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 3,
   },
-  badgeText: { color: '#FFFFFF', fontFamily: fonts2026.monoMedium, fontSize: 11 },
+  badgeText: { color: '#FFFFFF', fontFamily: fonts2026.sansSemiBold, fontSize: 11 },
   empty: { alignItems: 'center', paddingVertical: 56, gap: 10 },
   emptyText: { color: REEL_COLORS.muted, fontSize: 14, textAlign: 'center', paddingHorizontal: 32 },
 });

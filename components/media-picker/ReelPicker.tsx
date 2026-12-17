@@ -1,5 +1,5 @@
 /**
- * PostPicker — the black "New post" gallery.
+ * ReelPicker — the black "New reel" gallery (Reel flow only).
  *
  *   ┌──────────────────────────────────┐
  *   │ [X]       New post      Select □ │
@@ -39,8 +39,7 @@ function clock(seconds: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-export function PostPicker({
-  mode = 'post',
+export function ReelPicker({
   assets,
   selected,
   multiSelect,
@@ -62,8 +61,6 @@ export function PostPicker({
   onOpenReel,
   onDismissReel,
 }: {
-  /** Post and Reel both show photos and videos; the pick decides the editor. */
-  mode?: 'post' | 'reel';
   assets: PickerAsset[];
   selected: PickerAsset[];
   multiSelect: boolean;
@@ -89,7 +86,7 @@ export function PostPicker({
 }) {
   const insets = useSafeAreaInsets();
   const { mediaWidth } = useLayout();
-  const isReel = mode === 'reel';
+  const isReel = true;
   const size = Math.floor((mediaWidth - 16 - 8) / 3);
   const cellHeight = isReel ? Math.round(size * 1.25) : size;
   const pickedIds = useMemo(() => selected.map((item) => item.id), [selected]);

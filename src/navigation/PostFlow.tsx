@@ -1,0 +1,164 @@
+/**
+ * New Post flow navigation and handoff.
+ *
+ *   Picker (/create/post/picker) -> Crop (/create-flow/crop)
+ *     -> Filters/Edit (/create-flow/filter) -> Caption (/create-flow/caption)
+ *
+ * This is the MAIN Post flow. Only the one selected photo travels forward:
+ * selectedPhoto + cropData + filterId + edits. The full gallery is never
+ * loaded or sorted outside the picker.
+ */
+import { router, type Href } from 'expo-router';
+import type { CropPhoto, CropShape } from '../screens/PostCrop';
+import { DEFAULT_EDITS, type EditValues, type FilterPresetId } from '../utils/filters';
+
+export type ScheduledAt = {
+  date: string;
+  time: string;
+  status: 'scheduled';
+};
+
+export type AdvancedData = {
+  hideLikesThisPost: boolean;
+  commentsOff: boolean;
+  hideLikesAll: boolean;
+  showAILabel: boolean;
+  scheduledAt: ScheduledAt | null;
+};
+
+export type AudienceChoice = 'everyone' | 'close_friends' | 'only_me';
+
+export type CropData = {
+  shape: CropShape;
+  zoom: number;
+  offsetX: number;
+  offsetY: number;
+};
+
+export type RemindBefore = '1day' | '1hour' | '30min';
+
+export type ReminderData = {
+  eventName: string;
+  /** YYYY-MM-DD */
+  eventDate: string;
+  /** HH:mm (24h) */
+  eventTime: string;
+  remindBefore: RemindBefore;
+};
+
+export type AiLabelData = {
+  isAI: boolean;
+  label: 'AI Info' | null;
+};
+
+export type PostDraft = {
+  selectedPhoto: CropPhoto | null;
+  cropData: CropData | null;
+  filterId: FilterPresetId;
+  strength: number;
+  edits: EditValues;
+  reminder: ReminderData | null;
+  aiLabel: AiLabelData | null;
+  audience: AudienceChoice;
+  advanced: AdvancedData;
+  scheduledDate: string | null;
+  scheduledTime: string | null;
+};
+
+let draft: PostDraft = {
+  selectedPhoto: null,
+  cropData: null,
+  filterId: 'normal',
+  strength: 100,
+  edits: { ...DEFAULT_EDITS },
+  reminder: null,
+  aiLabel: null,
+  audience: 'everyone',
+  advanced: { hideLikesThisPost: false, commentsOff: false, hideLikesAll: false, showAILabel: false, scheduledAt: null },
+  scheduledDate: null,
+  scheduledTime: null,
+};
+
+/** Reads the pending Post data without clearing it (safe for a render). */
+export function peekPostDraft(): PostDraft {
+  return draft;
+}
+
+/** Merges one step's data into the Post draft. */
+export function setPostDraft(patch: Partial<PostDraft>): void {
+  draft = { ...draft, ...patch };
+}
+
+/** Clears the draft when the flow ends or starts over. */
+export function clearPostDraft(): void {
+  draft = {
+    selectedPhoto: null,
+    cropData: null,
+    filterId: 'normal',
+    strength: 100,
+    edits: { ...DEFAULT_EDITS },
+    reminder: null,
+    aiLabel: null,
+    audience: 'everyone',
+    advanced: { hideLikesThisPost: false, commentsOff: false, hideLikesAll: false, showAILabel: false, scheduledAt: null },
+    scheduledDate: null,
+    scheduledTime: null,
+  };
+}
+
+export const POST_FLOW_ROUTES = {
+  picker: '/create/post/picker',
+  crop: '/create-flow/crop',
+  filter: '/create-flow/filter',
+  caption: '/create-flow/caption',
+} as const;
+
+/** Home / profile "+ -> Post": opens the new Post picker. */
+export function openPostFlow(): void {
+  router.push(POST_FLOW_ROUTES.picker as Href);
+}
+
+/** Picker Next: starts a fresh draft for the one selected photo. */
+export function goToPostCrop(photo: CropPhoto): void {
+  draft = {
+    selectedPhoto: photo,
+    cropData: null,
+    filterId: 'normal',
+    strength: 100,
+    edits: { ...DEFAULT_EDITS },
+    reminder: null,
+    aiLabel: null,
+    audience: 'everyone',
+    advanced: { hideLikesThisPost: false, commentsOff: false, hideLikesAll: false, showAILabel: false, scheduledAt: null },
+    scheduledDate: null,
+    scheduledTime: null,
+  };
+  router.push({
+    pathname: POST_FLOW_ROUTES.crop,
+    params: { uri: photo.uri, createdAt: String(photo.createdAt) },
+  } as never);
+}
+
+/** Crop Next: carries selectedPhoto + cropData to Filters / Edit. */
+export function goToPostFilter(selectedPhoto: CropPhoto, cropData: CropData): void {
+  draft = { ...draft, selectedPhoto, cropData };
+  router.push(POST_FLOW_ROUTES.filter as Href);
+}
+
+/** Filter Done: saves filter + edits and opens the Caption page. */
+export function goToPostCaption(patch: Pick<PostDraft, 'filterId' | 'strength' | 'edits'>): void {
+  draft = { ...draft, ...patch };
+  router.push(POST_FLOW_ROUTES.caption as Href);
+}
+
+/** Filter Back: returns to Crop with the filter still in the draft. */
+export function backToPostCrop(): void {
+  if (router.canGoBack()) router.back();
+  else router.replace(POST_FLOW_ROUTES.crop as Href);
+}
+
+/** Caption Back: returns to Filters / Edit. */
+export function backToPostFilter(): void {
+  if (router.canGoBack()) router.back();
+  else router.replace(POST_FLOW_ROUTES.filter as Href);
+}

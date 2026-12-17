@@ -1,1 +1,1 @@
-export { default } from '@/lib/media/ReelEditor';
+export { default } from '@/src/screens/ReelEditor';

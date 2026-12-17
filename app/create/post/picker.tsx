@@ -3,11 +3,13 @@
  * Deep links: esogram://create/post/picker
  *             https://esogram.app/create/post/picker
  *
- * White UI, 1:1 preview with 4:5 / original toggle, 3-column grid, carousel
- * counter. Next opens /create/edit with the selection in createStore.
+ * Opens the NEW Post design: black Instagram-style photo picker with TODAY /
+ * YESTERDAY / ... date groups (newest first), gray placeholders and the
+ * Recents / Favorites / Screenshots / Videos menu. Next passes only the one
+ * selected photo to the Crop page. This replaces the old white picker.
  */
-import { MediaPickerScreen } from '@/components/media-picker/MediaPickerScreen';
+import PostPicker from '@/src/screens/PostPicker';
 
 export default function PostPickerRoute() {
-  return <MediaPickerScreen kind="post" />;
+  return <PostPicker />;
 }

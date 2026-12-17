@@ -1,0 +1,58 @@
+/**
+ * Reel effects catalogue and preview types.
+ *
+ * The backend in this repo has no /effects/trending or /effects/search route
+ * (worker/src has no such endpoint), so the catalogue lives here and the
+ * screen filters it live as the user types. The list includes the five
+ * required effects (Normal, Sparkle, Glow, Vintage, Blur) plus more rows that
+ * appear when the circle row scrolls.
+ */
+export type ReelEffectKind =
+  | 'normal'
+  | 'sparkle'
+  | 'glow'
+  | 'vintage'
+  | 'blur'
+  | 'neon'
+  | 'dreamy'
+  | 'film';
+
+export type ReelEffectItem = {
+  id: string;
+  name: string;
+  kind: ReelEffectKind;
+};
+
+export type ReelEffect = {
+  id: string;
+  name: string;
+};
+
+export const REEL_EFFECTS: ReelEffectItem[] = [
+  { id: 'normal', name: 'Normal', kind: 'normal' },
+  { id: 'sparkle', name: 'Sparkle', kind: 'sparkle' },
+  { id: 'glow', name: 'Glow', kind: 'glow' },
+  { id: 'vintage', name: 'Vintage', kind: 'vintage' },
+  { id: 'blur', name: 'Blur', kind: 'blur' },
+  { id: 'neon', name: 'Neon', kind: 'neon' },
+  { id: 'dreamy', name: 'Dreamy', kind: 'dreamy' },
+  { id: 'film', name: 'Film', kind: 'film' },
+];
+
+/** Effect lookup for the preview overlay. */
+export function findReelEffect(id: string | null | undefined): ReelEffectItem | null {
+  if (!id) return null;
+  return REEL_EFFECTS.find((item) => item.id === id) ?? null;
+}
+
+/**
+ * Trending effects (Normal first), or the matching effects when a query is
+ * given. Search is live and never throws.
+ */
+export async function fetchReelEffects(query = ''): Promise<ReelEffectItem[]> {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return REEL_EFFECTS;
+  return REEL_EFFECTS.filter(
+    (item) => item.id !== 'normal' && (item.name.toLowerCase().includes(needle) || item.kind.includes(needle)),
+  );
+}

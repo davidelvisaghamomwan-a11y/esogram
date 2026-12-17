@@ -1044,7 +1044,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   feedTitle: {
-    fontFamily: fonts2026.sansHeadline,
+    fontFamily: fonts2026.brand,
     fontSize: 27,
     fontWeight: '800',
     fontStyle: 'italic',

@@ -49,7 +49,7 @@ import { MediaGrid } from '@/components/MediaGrid';
 import { MediaPreview } from '@/components/MediaPreview';
 import { TrimSlider } from '@/components/TrimSlider';
 import { PickerCamera } from '@/components/media-picker/PickerCamera';
-import { PostPicker } from '@/components/media-picker/PostPicker';
+import { ReelPicker } from '@/components/media-picker/ReelPicker';
 import { PrimaryButton, Sheet } from '@/components/profile/ui';
 import {
   PICKER_CONFIG,
@@ -813,7 +813,7 @@ export function MediaPickerScreen({ kind }: Props) {
           <Ionicons name="musical-notes-outline" size={20} color={tokens.text} />
           <Text style={[styles.bottomActionText, { color: tokens.text }]}>Add Audio</Text>
         </Pressable>
-        <Pressable onPress={() => go('/create/caption?kind=reel&tab=text')} style={styles.bottomAction} accessibilityRole="button">
+        <Pressable onPress={() => go('/create/reel/caption?kind=reel&tab=text')} style={styles.bottomAction} accessibilityRole="button">
           <Ionicons name="text-outline" size={20} color={tokens.text} />
           <Text style={[styles.bottomActionText, { color: tokens.text }]}>Add Text</Text>
         </Pressable>
@@ -871,59 +871,13 @@ export function MediaPickerScreen({ kind }: Props) {
     );
   }
 
-  /* ------------------------------- Post grid ------------------------------ */
-  // Post has its own black gallery: X, "New post", Recents + Select, a Camera
-  // tile and a 3-column grid. Story and Reel keep the preview-and-tabs layout.
-  if (isPost && tab !== 'camera') {
-    return (
-      <>
-        <PostPicker
-          assets={assets}
-          selected={selected}
-          multiSelect={multiSelect}
-          album={currentAlbum}
-          error={error ?? selectionError ?? null}
-          loading={loading}
-          loadingMore={loadingMore}
-          reelVideo={reelVideo ? { duration: reelVideo.duration } : null}
-          onOpenReel={() => {
-            if (reelVideo) sendVideoToReel(reelVideo, true);
-          }}
-          onDismissReel={() => setReelVideo(null)}
-          onClose={() => goBack('/home')}
-          onSettings={() => go('/create/advanced-settings')}
-          onAlbum={() => (Platform.OS === 'web' ? void choosePostFiles() : setAlbumSheet(true))}
-          onSelect={pickPost}
-          onCamera={() => setTab('camera')}
-          onFiles={() => void choosePostFiles()}
-          onToggleSelect={() => setMultiSelect(!multiSelect)}
-          onNext={() => next()}
-          onDismissError={() => {
-            setError(null);
-            useMediaPickerStore.getState().setError(null);
-          }}
-          onEndReached={() => void loadMore()}
-        />
-        <AlbumSheet
-          visible={albumSheet}
-          onClose={() => setAlbumSheet(false)}
-          albums={albums}
-          selectedAlbumId={selectedAlbumId}
-          tokens={tokens}
-          onSelect={pickAlbum}
-        />
-      </>
-    );
-  }
-
   /* ------------------------------- Reel grid ------------------------------ */
   // Reel shares the black gallery with Post, but lists vertical videos with a
   // duration badge, and Select sits in the header.
   if (kind === 'reel' && tab !== 'camera') {
     return (
       <>
-        <PostPicker
-          mode="reel"
+        <ReelPicker
           assets={assets}
           selected={selected}
           multiSelect={multiSelect}

@@ -15,12 +15,20 @@ export async function publishVideoReel(input: {
   musicVolume?: number;
   audioId?: string;
   audioName?: string;
-  taggedUsers?: { username: string; x: number; y: number }[];
+  taggedUsers?: {
+    username: string;
+    x: number;
+    y: number;
+    time?: number;
+    track?: { t: number; x: number; y: number }[];
+  }[];
   locationId?: string;
   /** Who can see the reel: everyone, followers only, or close friends. */
   audience?: PostAudience;
   /** true keeps the reel off the home feed; it stays on Reels. */
   hideFromFeed?: boolean;
+  /** false hides the Download button on the posted reel. */
+  allowDownloads?: boolean;
   signal: AbortSignal;
   onProgress: (progress: number, label: string) => void;
   onPublish: () => void;
@@ -105,6 +113,7 @@ export async function publishVideoReel(input: {
     taggedUsers: input.taggedUsers,
     audience: input.audience,
     hideFromFeed: input.hideFromFeed,
+    allowDownloads: input.allowDownloads,
     videoVolume: input.videoVolume ?? 1,
     musicVolume: input.musicVolume ?? 1,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),

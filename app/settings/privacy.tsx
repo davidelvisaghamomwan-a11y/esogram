@@ -116,13 +116,13 @@ export default function PrivacySettingsScreen() {
           subtitle="A smaller list for stories"
           icon="star-outline"
           value={`${settings.closeFriends.length}`}
-          onPress={() => go('/settings/close-friends')}
+          onPress={() => go('/story/audience-close-friends?from=settings')}
         />
         <SettingsRow
           title="Hide story from"
           icon="eye-off-outline"
           value={`${settings.hideStoryFrom.length}`}
-          onPress={() => go('/settings/hide-story')}
+          onPress={() => go('/story/hide-from?from=settings')}
         />
         <SettingsRow
           title="Blocked"

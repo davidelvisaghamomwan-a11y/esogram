@@ -230,7 +230,7 @@ const styles = StyleSheet.create({
   followPillOffline: { backgroundColor: '#777777', borderColor: '#777777' },
   caption: { color: '#FFFFFF', fontSize: 14, lineHeight: 19, paddingLeft: 2 },
   more: { color: '#D3D3D3', fontWeight: '600' },
-  views: { color: 'rgba(255,255,255,0.75)', fontFamily: fonts2026.mono, fontSize: 12, paddingLeft: 2 },
+  views: { color: 'rgba(255,255,255,0.75)', fontSize: 12, paddingLeft: 2 },
   followedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2 },
   followedText: { color: '#FFFFFF', fontSize: 12, flexShrink: 1 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 2, flexWrap: 'wrap' },

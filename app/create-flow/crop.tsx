@@ -1,0 +1,22 @@
+/**
+ * Crop step of the Post flow — /create-flow/crop?uri=…&createdAt=…
+ *
+ * Receives ONLY the selected photo { uri, createdAt } from the picker.
+ * Back returns to the gallery picker; Next opens Filters / Edit.
+ */
+import { router, useLocalSearchParams } from 'expo-router';
+import PostCrop from '@/src/screens/PostCrop';
+
+export default function CreateFlowCropRoute() {
+  const search = useLocalSearchParams<{ uri?: string; createdAt?: string }>();
+  const uri = typeof search.uri === 'string' ? search.uri : '';
+  const createdRaw = typeof search.createdAt === 'string' ? Number(search.createdAt) : 0;
+  const createdAt = Number.isFinite(createdRaw) ? createdRaw : 0;
+
+  const onBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/create/post/picker' as never);
+  };
+
+  return <PostCrop selectedPhoto={{ uri, createdAt }} onBack={onBack} />;
+}

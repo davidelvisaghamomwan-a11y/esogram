@@ -20,12 +20,12 @@ The APK tree exposes these TTF files:
 These are Facebook display/wordmark fonts, not an Instagram UI font family. The reference also contains Instagram typeface-outline image resources, which are artwork rather than scalable text fonts. They are not adopted as app-wide fonts.
 
 Esogram uses:
-- Native system body/UI type: Roboto on Android and San Francisco on iOS.
-- DM Sans for branded headings and display labels.
+- Roboto for all app text (Medium, SemiBold, Bold and ExtraBold), matching the Instagram Android reference feed, with the native system face for body copy (Roboto on Android, San Francisco on iOS).
+- DM Sans ExtraBold only for the Esogram brand wordmark.
 - Caveat only for handwritten story treatments.
-- DM Mono for limited numeric/technical treatments.
+- DM Mono only for the user-chosen "mono" story text effect; no UI text uses a monospace face.
 
-Legacy `Poppins-*` and `Inter-*` font-family names are now registered as compatibility aliases to the corresponding DM Sans weights, preventing missing-font fallbacks while screens are migrated to shared typography tokens.
+Legacy `Poppins-*` and `Inter-*` font-family names are registered as compatibility aliases to the corresponding Roboto weights, preventing missing-font fallbacks while screens are migrated to shared typography tokens.
 
 ## Shared layout and typography baseline
 

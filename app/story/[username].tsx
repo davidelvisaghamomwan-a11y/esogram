@@ -563,6 +563,15 @@ export default function StoryViewerScreen() {
               height: stroke.width,
               borderRadius: stroke.width / 2,
               backgroundColor: stroke.color,
+              ...(stroke.pen === 'neon'
+                ? {
+                    shadowColor: stroke.color,
+                    shadowOpacity: 1,
+                    shadowRadius: 8,
+                    shadowOffset: { width: 0, height: 0 },
+                    elevation: 6,
+                  }
+                : null),
             }}
           />
         ))

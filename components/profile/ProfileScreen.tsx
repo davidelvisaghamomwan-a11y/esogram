@@ -1175,7 +1175,7 @@ export function ProfileScreen() {
 
       {/* Create menu */}
       <Sheet visible={createSheet} onClose={() => setCreateSheet(false)} title="Create">
-        <ListRow title="Post" icon="image-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/gallery?mode=post'); }} />
+        <ListRow title="Post" icon="image-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/post/picker'); }} />
         <ListRow title="Reel" icon="videocam-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/gallery?mode=reel'); }} />
         <ListRow title="Story" icon="aperture-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/camera?mode=story'); }} />
         <ListRow title="Live" icon="radio-outline" onPress={() => { if (!guardRestrictedAction('live')) return; setCreateSheet(false); go('/create/live'); }} />

@@ -5,9 +5,11 @@
  * style from `type` instead of writing `fontSize` and `fontWeight` by hand, so
  * headings, labels and captions stay the same across the app.
  *
- * Branded headings use DM Sans. Ordinary UI and reading text use the native
- * platform face (San Francisco on iOS, Roboto on Android), matching the
- * restrained native typography used throughout Instagram's mobile UI.
+ * All app text uses Roboto (the Instagram Android reference family): Roboto
+ * Medium, SemiBold, Bold and ExtraBold for headings, names, counts and
+ * buttons, with the native platform face (Roboto on Android, San Francisco
+ * on iOS) for ordinary reading text. DM Sans ExtraBold stays only on the
+ * Esogram brand wordmark.
  */
 import type { TextStyle } from 'react-native';
 import { fonts2026 } from '@/src/theme/fonts2026';

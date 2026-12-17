@@ -173,7 +173,7 @@ const styles = StyleSheet.create({
   commentBody: { flex: 1 },
   commentText: { fontSize: 13, lineHeight: 18 },
   username: { fontWeight: '700' },
-  meta: { fontFamily: fonts2026.mono, fontSize: 11, marginTop: 3 },
+  meta: { fontSize: 12, marginTop: 3 },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',

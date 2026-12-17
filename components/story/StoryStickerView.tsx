@@ -364,6 +364,55 @@ export function StoryStickerView({ storyId, sticker, isOwner = false, endsAt, on
     );
   }
 
+  if (sticker.type === 'weather') {
+    const wStyle = sticker.style ?? sticker.condition ?? 'sunny';
+    const sunny = wStyle === 'sunny';
+    const fg = sunny ? '#FFFFFF' : '#111111';
+    const label = wStyle === 'rainy' ? 'Rainy' : wStyle === 'cloudy' ? 'Cloudy' : 'Sunny';
+    return (
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
+        <View
+          style={[
+            styles.timeCard,
+            { backgroundColor: sunny ? '#38BDF8' : '#FFFFFF' },
+            sunny ? null : styles.timeMinimal,
+          ]}>
+          <Ionicons
+            name={wStyle === 'rainy' ? 'rainy' : wStyle === 'cloudy' ? 'cloud' : 'sunny'}
+            size={30}
+            color={sunny ? '#FFFFFF' : wStyle === 'cloudy' ? '#9CA3AF' : '#2196F3'}
+          />
+          <View>
+            <Text style={[styles.timeMain, { color: fg }]}>{sticker.temp}°C</Text>
+            <Text style={[styles.timeDate, { color: sunny ? '#FFFFFF' : '#6B7280' }]}>
+              {label} {sticker.city}
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  if (sticker.type === 'time') {
+    const navy = sticker.style !== 'analog_white' && sticker.style !== 'minimal_black';
+    return (
+      <View style={[styles.anchor, base, { transform: [{ scale: sticker.scale ?? 1 }] }]}>
+        <View
+          style={[
+            styles.timeCard,
+            { backgroundColor: navy ? '#0F172A' : '#FFFFFF' },
+            sticker.style === 'minimal_black' ? styles.timeMinimal : null,
+          ]}>
+          <Ionicons name="time-outline" size={30} color={navy ? '#FFFFFF' : '#111111'} />
+          <View>
+            <Text style={[styles.timeMain, { color: navy ? '#FFFFFF' : '#111111' }]}>{sticker.display}</Text>
+            <Text style={[styles.timeDate, { color: navy ? '#E5E7EB' : '#6B7280' }]}>{sticker.date}</Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   // gif: a real GIPHY loop, or the old emoji tile.
   if (sticker.url) {
     const scale = sticker.scale ?? 1;
@@ -417,6 +466,17 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   gifCreditText: { color: '#FFFFFF', fontSize: 8, fontWeight: '800', letterSpacing: 0.3 },
+  timeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  timeMinimal: { borderWidth: 1, borderColor: '#9CA3AF' },
+  timeMain: { fontSize: 17, fontWeight: '800' },
+  timeDate: { fontSize: 10 },
   card: {
     minWidth: 190,
     maxWidth: 270,

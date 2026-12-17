@@ -40,6 +40,14 @@ export type ReelAudio = {
   musicVolume?: number;
 };
 
+export type ReelTagPin = {
+  username: string;
+  x: number;
+  y: number;
+  time?: number;
+  track?: { t: number; x: number; y: number }[];
+};
+
 export type Reel = {
   id: string;
   username: string;
@@ -54,6 +62,7 @@ export type Reel = {
   mentions: string[];
   tagged: string[];
   location?: string;
+  locationId?: string;
   effects: string[];
   audio: ReelAudio;
   createdAt: string;
@@ -66,6 +75,10 @@ export type Reel = {
   duration: number;
   likedByMe: boolean;
   savedByMe: boolean;
+  /** False hides the Download action for viewers. */
+  allowDownloads: boolean;
+  /** Tagged accounts with their position, show time and movement keyframes. */
+  tagPins: ReelTagPin[];
 };
 
 export type ReelComment = {
@@ -216,6 +229,7 @@ export function mapProfileReel(
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),
     tagged: reel.tagged ?? [],
     location: reel.location,
+    locationId: undefined,
     effects: reel.effects ?? [],
     audio: {
       id: reel.audioId,
@@ -232,6 +246,14 @@ export function mapProfileReel(
     duration: DEFAULT_REEL_DURATION,
     likedByMe: context.liked,
     savedByMe: context.saved,
+    allowDownloads: reel.allowDownloads !== false,
+    tagPins: reel.tagPins ?? (reel.tagged ?? []).map((username, index) => ({
+      username,
+      x: 0.35 + ((index % 3) * 0.15),
+      y: 0.35 + ((index % 4) * 0.1),
+      time: 0,
+      track: [],
+    })),
   };
 }
 
@@ -258,6 +280,8 @@ type ReelRow = {
   audio_id?: string | null;
   audio_name?: string | null;
   audio_artist?: string | null;
+  location_id?: string | null;
+  location_name?: string | null;
   audio_video_volume?: number | null;
   audio_music_volume?: number | null;
   likes?: number;
@@ -270,6 +294,8 @@ type ReelRow = {
   liked_by_me?: number;
   saved_by_me?: number;
   sensitive?: boolean;
+  allow_downloads?: number | null;
+  tagged_users?: ReelTagPin[];
 };
 
 function mapRow(row: ReelRow): Reel {
@@ -290,6 +316,8 @@ function mapRow(row: ReelRow): Reel {
     tags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
     mentions: (caption.match(/@[\w.]+/g) ?? []).map((mention) => mention.slice(1)),
     tagged: [],
+    location: row.location_name ?? undefined,
+    locationId: row.location_id ?? undefined,
     effects: effects.length ? effects : ['glitter'],
     audio: {
       id: row.audio_id ?? `audio-original-${row.username}`,
@@ -308,6 +336,8 @@ function mapRow(row: ReelRow): Reel {
     duration: DEFAULT_REEL_DURATION,
     likedByMe: Boolean(row.liked_by_me),
     savedByMe: Boolean(row.saved_by_me),
+    allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
+    tagPins: Array.isArray(row.tagged_users) ? row.tagged_users : [],
   };
 }
 
@@ -324,6 +354,8 @@ export function reelFromPostRow(row: PostRow): Reel {
     audio_id: row.audio?.id,
     audio_name: row.audio?.name,
     audio_artist: row.audio?.artist,
+    location_id: row.location_id,
+    location_name: row.location_name,
     audio_video_volume: row.audio?.video_volume,
     audio_music_volume: row.audio?.music_volume,
     created_at: row.created_at,
@@ -332,6 +364,8 @@ export function reelFromPostRow(row: PostRow): Reel {
     liked_by_me: row.liked_by_me,
     saved_by_me: row.saved_by_me,
     sensitive: row.sensitive,
+    allow_downloads: row.allow_downloads === undefined || row.allow_downloads === null ? 1 : Number(row.allow_downloads),
+    tagged_users: row.tagged_users ?? [],
   });
 }
 
@@ -347,10 +381,13 @@ export function reelFromFeedPost(post: FeedPost): Reel | null {
     id: post.id, username: post.author.username, avatar_url: uri(post.author.avatar),
     is_verified: post.author.isVerified, video_url: video, poster_url: uri(media.thumbnail),
     caption: post.caption, audio_id: post.audio?.id, audio_name: post.audio?.name,
-    audio_artist: post.audio?.artist, audio_video_volume: post.audio?.videoVolume,
+    audio_artist: post.audio?.artist, location_id: post.locationId ?? null, location_name: post.location ?? null,
+    audio_video_volume: post.audio?.videoVolume,
     audio_music_volume: post.audio?.musicVolume, created_at: post.createdAt, likes: post.likes,
     comments: post.comments.length, liked_by_me: Number(post.likedByMe),
     saved_by_me: Number(post.savedByMe), sensitive: post.sensitive,
+    allow_downloads: post.allowDownloads === false ? 0 : 1,
+    tagged_users: [],
   });
 }
 

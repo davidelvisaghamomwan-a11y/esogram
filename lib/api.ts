@@ -994,7 +994,13 @@ export type NewPostInput = {
   }>;
   caption: string;
   tags: string[];
-  taggedUsers?: { username: string; x: number; y: number }[];
+  taggedUsers?: {
+    username: string;
+    x: number;
+    y: number;
+    time?: number;
+    track?: { t: number; x: number; y: number }[];
+  }[];
   locationId?: string;
   /** 0 to 1: how loud the clip's own sound is under the added music. */
   videoVolume?: number;
@@ -1005,6 +1011,8 @@ export type NewPostInput = {
   audience?: PostAudience;
   /** A reel with `hideFromFeed` stays on Reels and off the home feed. */
   hideFromFeed?: boolean;
+  /** A reel with `allowDownloads` false hides the Download button for viewers. */
+  allowDownloads?: boolean;
 };
 
 /** The three audiences a post or reel can have. */
@@ -1080,6 +1088,7 @@ export async function createPost(
       audio: input.audio ?? null,
       audience: input.audience ?? 'EVERYONE',
       hide_from_feed: input.hideFromFeed ?? false,
+      allow_downloads: input.allowDownloads ?? true,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({
         image_key: slide.imageKey,
@@ -1135,12 +1144,30 @@ export async function deletePost(postId: string): Promise<void> {
   }
 }
 
-/** PATCH /api/posts/:id — the caption of your own post. */
-export async function updatePostCaption(postId: string, caption: string): Promise<void> {
+/** PATCH /api/posts/:id — edit caption, tagged people or location of your own post. */
+export async function updatePostCaption(
+  postId: string,
+  caption: string,
+  edits?: {
+    locationId?: string | null;
+    taggedUsers?: {
+      username: string;
+      x: number;
+      y: number;
+      time?: number;
+      track?: { t: number; x: number; y: number }[];
+    }[];
+  }
+): Promise<void> {
   if (!isApiConfigured) return;
+  const body: Record<string, unknown> = { caption };
+  if (edits && Object.prototype.hasOwnProperty.call(edits, 'locationId')) {
+    body.location_id = edits.locationId ?? null;
+  }
+  if (edits?.taggedUsers) body.tagged_users = edits.taggedUsers;
   await apiRequest(`/api/posts/${encodeURIComponent(postId)}`, {
     method: 'PATCH',
-    body: JSON.stringify({ caption }),
+    body: JSON.stringify(body),
   });
 }
 
