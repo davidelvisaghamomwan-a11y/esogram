@@ -360,7 +360,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         />
       ) : null}
 
-      <View style={styles.mediaWrap}>
+      {post.media.length > 0 ? <View style={styles.mediaWrap}>
         <PostMedia
           post={post}
           active={isVisible}
@@ -391,7 +391,7 @@ export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, on
         {post.audio && !isVideo ? (
           <PostAudioRow audio={post.audio} active={isVisible} playable overlay />
         ) : null}
-      </View>
+      </View> : null}
 
       <PostActionBar
         liked={liked}

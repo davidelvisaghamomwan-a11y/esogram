@@ -907,6 +907,12 @@ CREATE TABLE IF NOT EXISTS ai_character_posts (
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
   );
 CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
+    scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+  );
+CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id);
 CREATE TABLE IF NOT EXISTS ai_character_replies (
     id TEXT PRIMARY KEY, post_id TEXT NOT NULL REFERENCES ai_character_posts(id) ON DELETE CASCADE,
     character_id TEXT NOT NULL REFERENCES ai_characters(id), body TEXT NOT NULL, created_at TEXT NOT NULL

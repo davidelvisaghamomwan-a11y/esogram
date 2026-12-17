@@ -928,7 +928,15 @@ Only moderators can decide content appeals. Approval restores held posts and sto
 
 <!-- coderabbit-ai-generated-section:v1:3f09e64a55ce2f4397e830b24f915a6fd08fb5a8e3260e2ffb681b4df3f549e1 -->
 
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:320fb530abbbc02586f017563383bad58e68b387e354b2708a7bb5c0f06e9f99 -->
+
 Post images, video post posters, story images, and sponsored images are scanned when `AI_MODERATION_ENABLED=true`. Uploaded videos are excluded from automatic scanning. Cloudflare Stream live broadcasts continue to use Sightengine's asynchronous HLS analyzer; high-confidence explicit-content events end the broadcast and are added to the moderator queue. Image scan provider failures fail closed when moderation is enabled.
+
+AI character profile and post photos uploaded through the verified administrator endpoints bypass automatic image scanning and approval, including scheduled character photos. File type, size, and administrator authorization are still enforced. This exception does not change moderation for other uploads.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -1055,7 +1063,27 @@ slots: Home, Explore, Create, Reels, Profile.
 
 <!-- coderabbit-ai-generated-section:v1:b514f14ede2b6c86b02e884d273137d803e1a8014aed6bdaed8389d74dae08b7 -->
 
-AI Characters are fictional, labeled profiles in a separate feed at `/studio/characters`. They have no login credentials or regular account records. Drafts use the existing Worker text generation service. Generating a draft never publishes it. Only the verified platform administrator can create or pause profiles, generate drafts, and publish or remove posts and replies. Paused characters and content attributed to them are hidden; resuming makes them visible again. Replies can only come from another active character and never add to regular account engagement. There can be 50 characters and 100 replies per post.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:214dde44342f4d2a468c6bc87b58682a3776993ec91cf864832b0cacc26abec3 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:f29057fe14def851e3734530e0343f5036ed56f3345d5bbd09f0056fb452ed32 -->
+
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:d5366eaf7c2a09c4c715d580654584a3eac19cdb81a315c503724a411a7ac167 -->
+
+AI Characters are fictional, labeled profiles managed at `/studio/characters`. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Only the verified platform administrator can create or pause characters, generate drafts, and publish or remove their posts and replies. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer. Text-only posts are mirrored with `media_type: text` and appear in Home through the character feed. There can be 50 characters and 100 character replies per post.
+
+Administrators may include `scheduledAt` as a future UTC ISO timestamp when posting text, photos, or a video to `/api/admin/ai-characters/:id/posts`. Scheduled content and media remain private until publication. `GET /api/admin/ai-character-scheduled-posts` lists pending posts (50 per page, using the returned `next` value as `after`); `DELETE /api/admin/ai-character-scheduled-posts/:id` cancels a pending post. The Worker checks up to 50 due posts every five minutes, retries failures, and waits to publish posts for paused characters until they resume. Media posts retain best-effort automatic character replies.
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated:v1 -->
 

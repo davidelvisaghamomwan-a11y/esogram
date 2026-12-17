@@ -1,4 +1,4 @@
-import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns } from './ai-characters.js';
+import { AI_CHARACTER_SCHEMA, aiCharacterRoutes, ensureAiCharacterPhotoColumns, publishDueAiCharacterPosts } from './ai-characters.js';
 import { createCoinCheckout, createAdvertiserCheckout, createSubscriptionCheckout, createSubscriptionPortal, getSubscriptionStatus, handleStripeWebhook, checkoutReturn, checkoutCancel, subscriptionReturn } from './stripe.js';
 import { createCreatorPayoutOnboarding, creatorPayoutStatus, creatorPayoutReturn } from './creator-payouts.js';
 import { scanMediaWithSightengine, classifySightengineResult } from './ai-moderation.js';
@@ -4505,10 +4505,18 @@ async function serveMedia(request, env, params) {
   const parts = key.split('/');
   const kind = parts[0];
   const ownerId = parts[1];
-  if (!['avatar', 'post', 'story', 'message', 'ai', 'ai-character'].includes(kind) || !ownerId) {
+  if (!['avatar', 'post', 'story', 'message', 'ai', 'ai-character', 'ai-scheduled'].includes(kind) || !ownerId) {
     return new Response('Not found', { status: 404, headers: CORS });
   }
-  if (kind === 'ai' || kind === 'ai-character') {
+  if (kind === 'ai-scheduled') {
+    // Scheduled uploads are private until their active character publishes
+    // them. Check all carousel slides as well as the first photo.
+    const visible = await one(env, `SELECT 1 AS ok WHERE EXISTS (
+      SELECT 1 FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
+      WHERE p.media_key=? OR EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.media_keys) THEN p.media_keys ELSE '[]' END) item WHERE item.value=?)
+    )`, key, key);
+    if (!visible) return new Response('Not found', { status: 404, headers: CORS });
+  } else if (kind === 'ai' || kind === 'ai-character') {
     // A random key, like an avatar. The app draws the image with a plain <Image>,
     // which sends no Authorization header.
   } else if (kind === 'post') {
@@ -10613,7 +10621,7 @@ async function requireAiCharacterAdmin(request, env) {
 }
 
 const ROUTES = [
-  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, all, one, run, json, HttpError, now, generateText: openaiText, inspectMedia: inspectR2Media }),
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],
@@ -10994,7 +11002,9 @@ const ROUTES = [
 export default {
   async scheduled(_event, env) {
     await ensureSchema(env);
-    await archiveExpiredStories(env);
+    const results = await Promise.allSettled([archiveExpiredStories(env), publishDueAiCharacterPosts(env, undefined, openaiText)]);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
   },
   async fetch(request, env, ctx) {
     // Push delivery uses this to finish after the response is sent.

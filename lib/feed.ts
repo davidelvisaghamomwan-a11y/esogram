@@ -43,6 +43,7 @@ export type FeedUser = {
   username: string;
   avatar: MediaSource;
   isVerified?: boolean;
+  isAi?: boolean;
 };
 
 export type FeedComment = {
@@ -190,6 +191,7 @@ export type PostRow = {
   username: string;
   avatar_key: string | null;
   is_verified?: number | boolean | null;
+  is_ai?: number | boolean | null;
   image_key: string;
   image_url?: string | null;
   poster_key?: string | null;
@@ -313,9 +315,10 @@ export function feedPostFromRow(row: PostRow): FeedPost {
       username: row.username,
       avatar: mediaUrl(row.avatar_key),
       isVerified: Boolean(row.is_verified),
+      isAi: Boolean(row.is_ai),
     },
-    // One photo is a single post; the stored slides make it a carousel.
-    media: [
+    // Text-only character posts have no media; stored slides form a carousel.
+    media: row.media_type === 'text' ? [] : [
       { id: `${row.id}-media-0`, type, url, thumbnail, width, height },
       ...(Array.isArray(row.carousel) ? row.carousel : []).filter((slide) => slide && typeof slide === 'object').map((slide, index) => {
         const slideType: PostMediaKind = slide.media_type === 'video' ? 'video' : 'image';
