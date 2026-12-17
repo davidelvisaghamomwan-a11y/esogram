@@ -6,8 +6,8 @@
  *   ├──────────────────────────────────┤
  *   │   ┌──────────────────────────┐   │
  *   │   │ ┌┐ ┌┐ ┌┐                 │   │
- *   │   │ │+│ │+│ │+│   (layers)   │   │  BIG GRAY STORY PREVIEW BOX ONLY
- *   │   │        Your Story Here   │   │  (no real photos shown)
+ *   │   │ │+│ │+│ │+│   (layers)   │   │  USER'S PHOTO OR VIDEO PREVIEW
+ *   │   │        Your Story Here   │   │  (empty placeholder only with no media)
  *   │   │        Here              │   │
  *   │   └──────────────────────────┘   │
  *   │  Text  Sticker  Music  Filter Draw│ bottom tools row
@@ -30,6 +30,7 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import * as MediaLibrary from 'expo-media-library';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -335,6 +336,33 @@ export default function StoryEditor() {
 
   const [musicModal, setMusicModal] = useState(false);
   const filter = FILTERS[filterIndex];
+
+  const hasMedia = Boolean(
+    mediaUri && (kind === 'photo' || kind === 'video' || kind === 'boomerang'),
+  );
+  const isVideo = hasMedia && kind !== 'photo';
+  const videoPlayer = useVideoPlayer(isVideo && mediaUri ? { uri: mediaUri } : null, (instance) => {
+    instance.loop = true;
+    instance.muted = false;
+  });
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!isVideo) return;
+      try {
+        videoPlayer.play();
+      } catch {
+        // The player may still be loading; expo-video starts it when ready.
+      }
+      return () => {
+        try {
+          videoPlayer.pause();
+        } catch {
+          // The player can already be released while the screen closes.
+        }
+      };
+    }, [isVideo, videoPlayer]),
+  );
 
   /* ---------------- Text ---------------- */
   const openTextTool = () => {
@@ -828,14 +856,33 @@ export default function StoryEditor() {
         <View
           ref={canvasRef}
           collapsable={false}
-          style={styles.previewBox}
+          style={[styles.previewBox, hasMedia ? styles.previewBoxMedia : null]}
           onLayout={(event) => {
             const { width, height } = event.nativeEvent.layout;
             setCanvasSize({ w: width, h: height });
           }}
 >
-          {/* Dashed top placeholders like the sketch */}
-          {stickers.length === 0 ? (
+          {/* The user's selected photo or video fills the story preview */}
+          {hasMedia && kind === 'photo' && mediaUri ? (
+            <Image
+              source={{ uri: mediaUri }}
+              style={styles.storyMedia}
+              resizeMode="cover"
+              accessibilityLabel="Story photo preview"
+            />
+          ) : null}
+          {isVideo && mediaUri ? (
+            <VideoView
+              player={videoPlayer}
+              style={styles.storyMedia}
+              nativeControls={false}
+              contentFit="cover"
+              pointerEvents="none"
+            />
+          ) : null}
+
+          {/* Dashed top placeholders like the sketch (empty design only) */}
+          {!hasMedia && stickers.length === 0 ? (
             <View style={styles.placeholderRow} pointerEvents="none">
               <View style={[styles.placeholderSquare, styles.placeholderBig]}>
                 <Text style={styles.placeholderPlus}>+</Text>
@@ -849,8 +896,8 @@ export default function StoryEditor() {
             </View>
           ) : null}
 
-          {/* Center placeholder text */}
-          {texts.length === 0 && stickers.length === 0 && strokes.length === 0 ? (
+          {/* Center placeholder text (empty design only) */}
+          {!hasMedia && texts.length === 0 && stickers.length === 0 && strokes.length === 0 ? (
             <View style={styles.centerPlaceholder} pointerEvents="none">
               <Ionicons name="image-outline" size={46} color={GRAY_DASH} />
               <Text style={styles.centerText}>Your Story</Text>
@@ -1889,6 +1936,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#9A9A9A',
     overflow: 'hidden',
+  },
+  previewBoxMedia: {
+    backgroundColor: BLACK,
+  },
+  storyMedia: {
+    ...StyleSheet.absoluteFillObject,
   },
   placeholderRow: {
     position: 'absolute',
