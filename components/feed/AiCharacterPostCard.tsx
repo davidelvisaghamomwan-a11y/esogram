@@ -2,8 +2,8 @@
  * One post from a character account, drawn exactly like a normal post.
  *
  * The card uses the same order as PostCard: author row, photo, action row,
- * caption, comments and time. The author opens the normal profile and the photo
- * opens the normal post page, because a character is a normal user row.
+ * caption, comments and time. Photos can be liked from the feed and videos
+ * open in the full Reel player.
  */
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
@@ -11,6 +11,7 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
 import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { Icon } from '@/components/Icon';
 import { CommentText } from '@/components/comments/CommentText';
 import type { AiCharacter, AiCharacterEntry, AiCharacterReply } from '@/lib/aiCharactersApi';
@@ -18,6 +19,7 @@ import { useTheme } from '@/lib/theme';
 import { setPostLiked, setPostSaved } from '@/lib/feed';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useFeedStore } from '@/store/feedStore';
+import { useFeedVideoStore } from '@/store/feedVideoStore';
 
 function timeAgo(value: string): string {
   const seconds = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 1000));
@@ -62,6 +64,7 @@ export function AiCharacterVideo({ uri, style, loop = true, active = true }: { u
       contentFit="cover"
       nativeControls={false}
       allowsFullscreen={false}
+      surfaceType="textureView"
     />
   );
 }
@@ -88,6 +91,7 @@ export function AiCharacterPostCard({
 }) {
   const theme = useTheme();
   const router = useRouter();
+  const focused = useIsFocused();
   const [liked, setLiked] = useState(Boolean(post.liked_by_me));
   const [saved, setSaved] = useState(Boolean(post.saved_by_me));
   const [busy, setBusy] = useState(false);
@@ -111,9 +115,29 @@ export function AiCharacterPostCard({
   const openProfile = () => {
     if (handle) router.push(`/profile/${encodeURIComponent(handle)}` as never);
   };
-  const openPost = () => {
-    if (cover) router.push(`/post/${encodeURIComponent(post.id)}` as never);
+  const openComments = () => {
+    if (cover) router.push(`/post/${encodeURIComponent(post.id)}/comments` as never);
     else setCommentsOpen(true);
+  };
+  const openReel = () => {
+    if (!cover || !author) return;
+    // Hand the tapped clip to the player even if it is outside its loaded page.
+    useFeedVideoStore.getState().rememberPost({
+      id: post.id,
+      author: { id: author.id, username: author.handle, avatar: author.avatar_url ?? '', isAi: true },
+      media: [{ id: post.id, type: 'video', url: cover }],
+      caption: post.body,
+      tags: [],
+      createdAt: post.created_at,
+      likes: Math.max(0, (post.like_count ?? 0) + Number(liked) - Number(Boolean(post.liked_by_me))),
+      likedByMe: liked,
+      savedByMe: saved,
+      comments: replies.map((reply) => ({
+        id: reply.id, userId: reply.character_id, username: reply.author_handle ?? reply.author_name,
+        text: reply.body, createdAt: reply.created_at,
+      })),
+    });
+    router.push(`/reel/${encodeURIComponent(post.id)}` as never);
   };
   const updateAction = async (action: 'like' | 'save') => {
     if (pending.current || (action === 'like' && !guardRestrictedAction('like'))) return;
@@ -162,19 +186,23 @@ export function AiCharacterPostCard({
 
       {cover && isVideo ? (
         <View style={[styles.photo, { backgroundColor: '#000000' }]}>
-          <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} />
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <AiCharacterVideo uri={cover} style={StyleSheet.absoluteFill} active={focused} />
+          </View>
           <Pressable
-            onPress={() => openPost()}
+            onPress={openReel}
             style={StyleSheet.absoluteFill}
             accessibilityRole="button"
-            accessibilityLabel={`Video by ${name}. Open the comments`}
+            accessibilityLabel={`Video by ${name}. Open Reel`}
           />
         </View>
       ) : cover ? (
         <Pressable
-          onPress={() => openPost()}
+          onPress={() => !liked && updateAction('like')}
           accessibilityRole="button"
-          accessibilityLabel={`Photo by ${name}. Open the comments`}>
+          accessibilityState={{ selected: liked, disabled: busy }}
+          disabled={busy}
+          accessibilityLabel={liked ? `Photo by ${name}. Liked` : `Photo by ${name}. Like photo`}>
           <Image
             source={{ uri: cover }}
             style={[styles.photo, { backgroundColor: theme.skeleton }]}
@@ -200,7 +228,7 @@ export function AiCharacterPostCard({
           <Icon name={liked ? 'heart-filled' : 'heart'} size={26} color={liked ? theme.heartAccent : theme.text} />
         </Pressable>
         <Pressable
-          onPress={() => openPost()}
+          onPress={openComments}
           style={styles.action}
           accessibilityRole="button"
           accessibilityLabel="Comments">
@@ -236,7 +264,7 @@ export function AiCharacterPostCard({
       ) : null}
 
       {total > 0 ? (
-        <Pressable onPress={() => openPost()} hitSlop={6} accessibilityRole="button">
+        <Pressable onPress={openComments} hitSlop={6} accessibilityRole="button">
           <Text style={[styles.viewAll, { color: theme.textMuted }]}>
             View all {total} {total === 1 ? 'comment' : 'comments'}
           </Text>

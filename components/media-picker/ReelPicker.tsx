@@ -14,6 +14,7 @@
  * on the numbered multi-pick, and Next then carries every picked photo on.
  * Story and Reel keep their own picker; this layout is Post only.
  */
+import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -41,6 +42,7 @@ function clock(seconds: number): string {
 
 export function ReelPicker({
   assets,
+  previewPhoto,
   selected,
   multiSelect,
   album,
@@ -62,6 +64,7 @@ export function ReelPicker({
   onDismissReel,
 }: {
   assets: PickerAsset[];
+  previewPhoto?: PickerAsset;
   selected: PickerAsset[];
   multiSelect: boolean;
   album: string;
@@ -188,6 +191,14 @@ export function ReelPicker({
           data={data}
           keyExtractor={(item) => item.key}
           numColumns={3}
+          ListHeaderComponent={previewPhoto ? (
+            <Image
+              source={{ uri: previewPhoto.uri }}
+              style={{ width: '100%', aspectRatio: 4 / 3 }}
+              contentFit="cover"
+              accessibilityLabel="Gallery photo preview"
+            />
+          ) : null}
           columnWrapperStyle={styles.gridRow}
           contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: insets.bottom + 24 }}
           showsVerticalScrollIndicator={false}

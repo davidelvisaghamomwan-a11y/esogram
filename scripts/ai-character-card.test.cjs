@@ -18,6 +18,8 @@ const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'react' || id === 'react/jsx-runtime') return require(id);
   if (id === 'react-native') return native;
+  if (id === '@react-navigation/native') return { useIsFocused: () => true };
+  if (id === '@/store/feedVideoStore') return { useFeedVideoStore: { getState: () => ({ rememberPost: post => cached.push(post) }) } };
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
@@ -43,6 +45,8 @@ assert.equal(empty, '');
 // Exercise the real comment button handler for a text-only post.
 const updates = [];
 const requests = [];
+const routes = [];
+const cached = [];
 let failLike = false;
 const simulated = { exports: {} };
 const fakeJsx = (type, props) => ({ type, props: props ?? {} });
@@ -50,10 +54,12 @@ new Function('require', 'module', 'exports', js)((id) => {
   if (id === 'react') return { ...React, useState: initial => [initial, value => updates.push(value)], useRef: initial => ({ current: initial }), useEffect() {} };
   if (id === 'react/jsx-runtime') return { jsx: fakeJsx, jsxs: fakeJsx };
   if (id === 'react-native') return native;
+  if (id === '@react-navigation/native') return { useIsFocused: () => true };
+  if (id === '@/store/feedVideoStore') return { useFeedVideoStore: { getState: () => ({ rememberPost: post => cached.push(post) }) } };
   if (id === '@expo/vector-icons') return { Ionicons: host('i') };
   if (id === 'expo-image') return { Image: host('div') };
   if (id === 'expo-video') return { useVideoPlayer: () => ({}), VideoView: host('div') };
-  if (id === 'expo-router') return { useRouter: () => ({ push() { throw Error('Text-only posts use the character reply sheet'); } }) };
+  if (id === 'expo-router') return { useRouter: () => ({ push(route) { routes.push(route); } }) };
   if (id === '@/components/Icon') return { Icon: host('i') };
   if (id === '@/components/comments/CommentText') return { CommentText: host('span') };
   if (id === '@/lib/theme') return { useTheme: () => ({}) };
@@ -74,6 +80,7 @@ function find(node, label) {
 const tree = simulated.exports.AiCharacterPostCard({ post, author: character });
 find(tree, 'Comments').props.onPress();
 assert.deepEqual(updates, [true], 'existing character replies open in their sheet');
+assert.deepEqual(routes, []);
 (async () => {
   find(tree, 'Like').props.onPress();
   await new Promise(resolve => setImmediate(resolve));
@@ -86,5 +93,23 @@ assert.deepEqual(updates, [true], 'existing character replies open in their shee
   await new Promise(resolve => setImmediate(resolve));
   assert.ok(updates.includes(false), 'a failed like restores its original state');
   assert.ok(updates.some(value => typeof value === 'string' && value.includes('Try again')), 'a failed action tells the user');
-  console.log('Text-only character card uses persistent like and save actions');
+  failLike = false;
+  requests.length = 0;
+  const photoPost = { ...post, id: 'photo', media_url: 'https://example.test/photo.jpg' };
+  const photo = simulated.exports.AiCharacterPostCard({ post: photoPost, author: character });
+  await find(photo, 'Photo by Nova. Like photo').props.onPress();
+  assert.deepEqual(requests, [['like', 'photo', true]]);
+  assert.deepEqual(routes, [], 'liking a photo stays on the feed');
+  const likedPhoto = simulated.exports.AiCharacterPostCard({ post: { ...photoPost, liked_by_me: true }, author: character });
+  await find(likedPhoto, 'Photo by Nova. Liked').props.onPress();
+  assert.equal(requests.length, 1, 'another photo tap does not unlike it');
+  find(photo, 'Comments').props.onPress();
+  find(photo, 'Open nova').props.onPress();
+  const video = simulated.exports.AiCharacterPostCard({ post: { ...post, id: 'clip', media_type: 'video', media_url: 'https://example.test/video.mp4' }, author: character });
+  find(video, 'Video by Nova. Open Reel').props.onPress();
+  assert.deepEqual(routes, ['/post/photo/comments', '/profile/nova', '/reel/clip']);
+  assert.equal(cached[0].id, 'clip');
+  assert.equal(cached[0].media[0].type, 'video');
+  assert.equal(cached[0].media[0].url, 'https://example.test/video.mp4');
+  console.log('Character cards passed persistent actions and photo, profile, comment and Reel tap checks');
 })().catch(error => { console.error(error); process.exitCode = 1; });

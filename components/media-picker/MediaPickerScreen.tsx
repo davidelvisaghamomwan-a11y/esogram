@@ -63,7 +63,7 @@ import {
   type PickerSelection,
 } from '@/lib/mediaPickerData';
 import { PICKER_BLUE, PICKER_LAYOUT, PICKER_TOKENS } from '@/lib/mediaPickerTheme';
-import { mockAssetsForAlbum, MOCK_ALBUMS } from '@/lib/mockMedia';
+import { Image as GalleryImage } from 'expo-image';
 import { useTheme } from '@/lib/theme';
 import { toPickedMedia, validateMedia } from '@/lib/uploads';
 import { useLayout } from '@/lib/layout';
@@ -172,7 +172,7 @@ export function MediaPickerScreen({ kind }: Props) {
   const loadAlbums = useCallback(
     async (cover?: string) => {
       if (Platform.OS === 'web') {
-        setAlbums(MOCK_ALBUMS);
+        setAlbums([{ id: 'recents', title: 'Selected files', count: 0 }]);
         return;
       }
       try {
@@ -191,16 +191,8 @@ export function MediaPickerScreen({ kind }: Props) {
 
   const loadLibrary = useCallback(async () => {
     if (Platform.OS === 'web') {
-      // The browser has no photo library: the demo photos stand in, so the new
-      // Post grid has something to pick.
-      if (kind === 'story' || kind === 'reel') {
-        setRawAssets([]);
-        setAlbums([{ id: 'recents', title: 'Selected files', count: 0 }]);
-        return;
-      }
-      const list = mockAssetsForAlbum(selectedAlbumId);
-      setRawAssets(list);
-      void loadAlbums(list[0]?.thumbnail);
+      // Browser media is available only after the user opens the file chooser.
+      void loadAlbums();
       return;
     }
 
@@ -211,7 +203,7 @@ export function MediaPickerScreen({ kind }: Props) {
       const page = await MediaLibrary.getAssetsAsync({
         first: PAGE_SIZE,
         mediaType: ['photo', 'video'],
-        sortBy: ['creationTime'],
+        sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
       });
       const list = page.assets.map(toAsset);
@@ -232,7 +224,7 @@ export function MediaPickerScreen({ kind }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [selectedAlbumId, loadAlbums, kind, setAlbums]);
+  }, [selectedAlbumId, loadAlbums, setAlbums]);
 
   /** The next page of the same album; a scroll near the end calls this. */
   const loadMore = useCallback(async () => {
@@ -243,7 +235,7 @@ export function MediaPickerScreen({ kind }: Props) {
         first: PAGE_SIZE,
         after: endCursor,
         mediaType: ['photo', 'video'],
-        sortBy: ['creationTime'],
+        sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         ...(selectedAlbumId && selectedAlbumId !== 'recents' ? { album: selectedAlbumId } : {}),
       });
       setRawAssets((previous) => {
@@ -310,6 +302,8 @@ export function MediaPickerScreen({ kind }: Props) {
   }, [rawAssets, tab]);
 
   const preview = selected[previewIndex] ?? null;
+  const firstPhoto = assets.find((asset) => asset.type === 'image' && asset.uri);
+  const galleryPhoto = preview ? (preview.type === 'image' ? preview : undefined) : firstPhoto;
   const trimTarget = selected.find((item) => item.id === trimId) ?? null;
   const cropTarget = selected.find((item) => item.id === cropId) ?? null;
   const limit = kind === 'reel' ? length : config.maxSeconds;
@@ -887,6 +881,7 @@ export function MediaPickerScreen({ kind }: Props) {
       <>
         <ReelPicker
           assets={assets}
+          previewPhoto={galleryPhoto}
           selected={selected}
           multiSelect={multiSelect}
           album={currentAlbum}
@@ -999,7 +994,11 @@ export function MediaPickerScreen({ kind }: Props) {
             onMute={() => preview && updateEdit(preview.id, { muted: !preview.edit.muted })}
             onBrowse={(direction) => setPreviewIndex(previewIndex + direction)}
             onOpenPreview={() => preview && go(`/create/preview/${encodeURIComponent(preview.id)}`)}
-          /> : null}
+          /> : galleryPhoto ? (
+            <Pressable onPress={() => preview ? next() : onSelect(galleryPhoto)} accessibilityRole="button" accessibilityLabel="Use preview photo for Story">
+              <GalleryImage source={{ uri: galleryPhoto.uri }} style={{ width: contentWidth, height: previewHeight }} contentFit="cover" />
+            </Pressable>
+          ) : null}
 
           {isPost || kind === 'story' ? null : tabs}
 
