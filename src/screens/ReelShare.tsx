@@ -36,6 +36,7 @@
  * publishVideoReel, then opens /home (Feed + Profile > Reels).
  */
 import { Ionicons } from '@expo/vector-icons';
+import { getVideoInfo } from '@dahab-tech/react-native-media-editor';
 import { ResizeMode, Video } from 'expo-av';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -59,8 +60,11 @@ import { useLayout } from '@/lib/layout';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { fetchSearchSuggestions, searchAll, type PostAudience } from '@/lib/api';
 import { gifPreview, gifUrl, type GiphyGif } from '@/lib/giphy';
-import { burnStickersIntoReel } from '@/lib/media/burnReelStickers';
-import { burnTextsIntoReel } from '@/lib/media/burnReelText';
+import ReelOverlayCapture, {
+  type CapturedReelOverlay,
+  type ReelOverlayCaptureHandle,
+} from '../components/reel/ReelOverlayCapture';
+import { exportReelVideo, getReelExportSegments, needsReelExport } from '@/lib/media/reelExport';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { feedPostFromRow, type FeedPost } from '@/lib/feed';
 import { reelFromPostRow } from '@/lib/reels';
@@ -148,6 +152,8 @@ export default function ReelShare() {
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const inputRef = useRef<TextInput>(null);
+  const overlayCaptureRef = useRef<ReelOverlayCaptureHandle>(null);
+  const [overlaySize, setOverlaySize] = useState({ width: 360, height: 640 });
 
   const draft = peekReelDraft();
   const video = draft.video;
@@ -262,12 +268,60 @@ export default function ReelShare() {
     setPublishing(true);
     setError(null);
     try {
+      let finalMedia = media;
+      const overlayCount = current.texts.length + current.stickers.length;
+      const segments = getReelExportSegments(current);
+      const shouldExport = Platform.OS !== 'web' && needsReelExport(segments, overlayCount, current.duration || duration);
+      if (shouldExport) {
+        let videoInfo: { width: number; height: number } | null = null;
+        try {
+          const info = await getVideoInfo(sourceVideo);
+          videoInfo = { width: info.width, height: info.height };
+        } catch {
+          videoInfo = null;
+        }
+        let captured: CapturedReelOverlay[] = [];
+        if (overlayCount > 0) {
+          if (!overlayCaptureRef.current) {
+            throw new Error('Could not render the text and sticker edits. Try again.');
+          }
+          const aspect = videoInfo?.width && videoInfo?.height
+            ? videoInfo.width / videoInfo.height
+            : fallback?.width && fallback?.height
+              ? fallback.width / fallback.height
+              : 9 / 16;
+          const renderWidth = 360;
+          const renderHeight = Math.max(160, Math.round(renderWidth / aspect));
+          setOverlaySize({ width: renderWidth, height: renderHeight });
+          await Promise.all(
+            current.stickers
+              .filter((item) => item.type === 'gif' && item.data.giphyUrl)
+              .map((item) => Image.prefetch(item.data.giphyUrl as string)),
+          ).catch(() => {});
+          await new Promise<void>((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+          });
+          captured = await overlayCaptureRef.current.captureAll();
+          if (captured.length !== overlayCount) {
+            throw new Error('Could not render all text and sticker edits. Try again.');
+          }
+        }
+        const exported = await exportReelVideo(sourceVideo, segments, captured);
+        finalMedia = {
+          ...finalMedia,
+          uri: exported.uri,
+          duration: exported.durationSec,
+          width: videoInfo?.width || finalMedia.width,
+          height: videoInfo?.height || finalMedia.height,
+          editedExport: true,
+        };
+      }
       // Without a server, save the reel on this device so it still appears in
       // Profile > Reels and opens in the Reels player.
       if (!isUploadApiConfigured) {
         const profile = useProfileStore.getState();
-        const reelId = profile.addReel(current.cover ?? media.uri, store.caption, {
-          video: media.uri,
+        const reelId = profile.addReel(current.cover ?? finalMedia.uri, store.caption, {
+          video: finalMedia.uri,
           audioId: current.audio?.id,
           audioName: current.audio ? `${current.audio.title}${current.audio.artist ? ` · ${current.audio.artist}` : ''}` : undefined,
           videoVolume,
@@ -293,8 +347,8 @@ export default function ReelShare() {
               avatar: profile.users[profile.me]?.avatar ?? '',
               isVerified: profile.users[profile.me]?.isVerified,
             },
-            media: [{ id: `${reelId}-video`, type: 'video', url: media.uri, thumbnail: current.cover ?? media.uri }],
-            image: current.cover ?? media.uri,
+            media: [{ id: `${reelId}-video`, type: 'video', url: finalMedia.uri, thumbnail: current.cover ?? finalMedia.uri }],
+            image: current.cover ?? finalMedia.uri,
             caption: store.caption,
             tags: (store.caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
             taggedUsers: store.tags.map((tag) => tag.username),
@@ -326,17 +380,6 @@ export default function ReelShare() {
         // Go to the Reels tab: the new reel is first and plays at once.
         router.replace('/reels' as never);
         return;
-      }
-      // Burn the text overlays into the video file so the posted reel keeps them.
-      let finalMedia = media;
-      if (current.texts.length > 0) {
-        const burnedUri = await burnTextsIntoReel(media.uri, current.texts);
-        finalMedia = { ...finalMedia, uri: burnedUri, editedExport: true };
-      }
-      // Burn the stickers too, so they stay visible on the posted reel.
-      if (current.stickers.length > 0) {
-        const stickeredUri = await burnStickersIntoReel(finalMedia.uri, current.stickers);
-        finalMedia = { ...finalMedia, uri: stickeredUri, editedExport: true };
       }
       const abort = new AbortController();
       const result = await publishVideoReel({
@@ -404,6 +447,13 @@ export default function ReelShare() {
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
+      <ReelOverlayCapture
+        ref={overlayCaptureRef}
+        texts={draft.texts}
+        stickers={draft.stickers}
+        width={overlaySize.width}
+        height={overlaySize.height}
+      />
       {/* Top bar: Back, Share Reel, Share pill */}
       <View style={[styles.topBar, { paddingHorizontal: gutter }]}>
         <Pressable

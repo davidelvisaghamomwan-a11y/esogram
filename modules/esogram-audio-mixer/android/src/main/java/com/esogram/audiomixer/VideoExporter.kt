@@ -1,0 +1,204 @@
+package com.esogram.audiomixer
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.Size
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.TextureOverlay
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.Transformer
+import expo.modules.kotlin.Promise
+import java.io.File
+import java.io.InputStream
+import kotlin.math.max
+
+/**
+ * Exports one video from kept source segments and timed PNG overlays.
+ *
+ * Media3 concatenates the kept segments, so deleted gaps never appear in the
+ * output. Each overlay PNG is drawn only inside its start/end window.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+object VideoExporter {
+  fun export(
+    context: Context,
+    videoUri: String,
+    options: VideoExportOptions,
+    promise: Promise,
+  ) {
+    if (videoUri.isBlank()) {
+      promise.reject("ERR_VIDEO_EXPORT", "Choose a video first.", null)
+      return
+    }
+
+    val segments = options.segments.orEmpty()
+      .map { it.startMs to it.endMs }
+      .filter { (start, end) -> start >= 0.0 && end - start > 10.0 }
+    if (segments.isEmpty()) {
+      promise.reject("ERR_VIDEO_EXPORT", "Nothing to export. Keep at least one clip.", null)
+      return
+    }
+
+    val overlays = mutableListOf<TextureOverlay>()
+    val bitmapCache = HashMap<String, Bitmap>()
+    try {
+      options.overlays.orEmpty().forEach { overlay ->
+        if (overlay.imageUri.isBlank()) return@forEach
+        val startMs = max(0.0, overlay.startMs)
+        val endMs = overlay.endMs
+        if (endMs <= startMs) return@forEach
+        val bitmap = bitmapCache.getOrPut(overlay.imageUri) {
+          decodeBitmap(context, overlay.imageUri)
+            ?: throw IllegalStateException("Could not read an overlay image.")
+        }
+        overlays.add(
+          TimedBitmapOverlay(
+            bitmap = bitmap,
+            startUs = (startMs * 1000.0).toLong(),
+            endUs = (endMs * 1000.0).toLong(),
+            opacity = overlay.opacity.coerceIn(0.0, 1.0).toFloat(),
+          )
+        )
+      }
+    } catch (error: Throwable) {
+      promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not read an overlay image.", error)
+      return
+    }
+
+    val editedItems = segments.map { (startMs, endMs) ->
+      val mediaItem = MediaItem.Builder()
+        .setUri(Uri.parse(videoUri))
+        .setClippingConfiguration(
+          MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(startMs.toLong())
+            .setEndPositionMs(endMs.toLong())
+            .build()
+        )
+        .build()
+      EditedMediaItem.Builder(mediaItem).build()
+    }
+
+    val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+    val compositionBuilder = Composition.Builder(listOf(sequence))
+    if (overlays.isNotEmpty()) {
+      val videoEffects: List<Effect> = listOf(OverlayEffect(overlays))
+      compositionBuilder.setEffects(Effects(emptyList<AudioProcessor>(), videoEffects))
+    }
+    val composition = compositionBuilder.build()
+    val expectedDurationMs = segments.sumOf { (start, end) -> max(1.0, end - start).toLong() }
+    val outputFile = File(context.cacheDir, "esogram-video-export-${System.currentTimeMillis()}.mp4")
+
+    // Media3 Transformer must be created and started on the main looper.
+    Handler(Looper.getMainLooper()).post {
+      val transformer = Transformer.Builder(context)
+        .addListener(object : Transformer.Listener {
+          override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+            if (!outputFile.exists() || outputFile.length() <= 0L) {
+              promise.reject("ERR_VIDEO_EXPORT", "The exported video is empty.", null)
+              return
+            }
+            val actualDurationMs = readDurationMs(context, outputFile) ?: expectedDurationMs
+            promise.resolve(
+              mapOf(
+                "uri" to Uri.fromFile(outputFile).toString(),
+                "durationMs" to actualDurationMs,
+              )
+            )
+          }
+
+          override fun onError(
+            composition: Composition,
+            exportResult: ExportResult,
+            exportException: ExportException,
+          ) {
+            outputFile.delete()
+            val message = exportException.message ?: "Video export failed"
+            promise.reject("ERR_VIDEO_EXPORT", "$message (${exportException.errorCodeName})", exportException)
+          }
+        })
+        .build()
+
+      try {
+        transformer.start(composition, outputFile.absolutePath)
+      } catch (error: Throwable) {
+        outputFile.delete()
+        promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not start video export.", error)
+      }
+    }
+  }
+
+  private class TimedBitmapOverlay(
+    private val bitmap: Bitmap,
+    private val startUs: Long,
+    private val endUs: Long,
+    private val opacity: Float,
+  ) : BitmapOverlay() {
+    private var scaleX = 1f
+    private var scaleY = 1f
+
+    override fun configure(videoSize: Size) {
+      if (videoSize.width > 0 && videoSize.height > 0 && bitmap.width > 0 && bitmap.height > 0) {
+        scaleX = videoSize.width.toFloat() / bitmap.width.toFloat()
+        scaleY = videoSize.height.toFloat() / bitmap.height.toFloat()
+      }
+    }
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+      val visible = presentationTimeUs >= startUs && presentationTimeUs < endUs
+      return StaticOverlaySettings.Builder()
+        .setAlphaScale(if (visible) opacity else 0f)
+        .setScale(scaleX, scaleY)
+        .build()
+    }
+  }
+
+  private fun decodeBitmap(context: Context, uri: String): Bitmap? {
+    val parsed = try {
+      Uri.parse(uri)
+    } catch (_: Throwable) {
+      null
+    }
+    if (parsed != null && parsed.scheme == "file") {
+      val path = parsed.path ?: return null
+      return BitmapFactory.decodeFile(path)
+    }
+    if (parsed != null && parsed.scheme != null) {
+      return runCatching {
+        val stream: InputStream? = context.contentResolver.openInputStream(parsed)
+        stream?.use { BitmapFactory.decodeStream(it) }
+      }.getOrNull()
+    }
+    return BitmapFactory.decodeFile(uri)
+  }
+
+  private fun readDurationMs(context: Context, file: File): Long? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+      retriever.setDataSource(context, Uri.fromFile(file))
+      retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+    } catch (_: Throwable) {
+      null
+    } finally {
+      runCatching { retriever.release() }
+    }
+  }
+}

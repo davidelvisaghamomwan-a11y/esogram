@@ -15,5 +15,9 @@ class AudioMixerModule : Module() {
     AsyncFunction("mix") { videoUri: String, musicUri: String, options: AudioMixOptions, promise: Promise ->
       AudioMixer.mix(context, videoUri, musicUri, options, promise)
     }
+
+    AsyncFunction("exportVideo") { videoUri: String, options: VideoExportOptions, promise: Promise ->
+      VideoExporter.export(context, videoUri, options, promise)
+    }
   }
 }
