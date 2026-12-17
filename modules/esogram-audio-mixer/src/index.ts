@@ -18,14 +18,33 @@ export type AudioMixResult = {
   durationMs: number;
 };
 
+export type VideoExportSegment = {
+  startMs: number;
+  endMs: number;
+};
+
+export type VideoExportOverlay = {
+  imageUri: string;
+  startMs: number;
+  endMs: number;
+  opacity?: number;
+};
+
+export type VideoExportOptions = {
+  segments: VideoExportSegment[];
+  overlays?: VideoExportOverlay[];
+};
+
 type NativeAudioMixer = {
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
+  exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
 };
 
 /**
  * Optional on purpose: an app build that does not include this native module
  * (Expo Go, web, or an older installed build) must still open. Only mixing a
- * soundtrack needs the native module, and that throws a clear error below.
+ * soundtrack or exporting an edited video needs the native module, and that
+ * throws a clear error below.
  */
 const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
 
@@ -45,5 +64,16 @@ export default {
       );
     }
     return NativeMixer.mix(videoUri, musicUri, options);
+  },
+  async exportVideo(
+    videoUri: string,
+    options: VideoExportOptions,
+  ): Promise<AudioMixResult> {
+    if (!NativeMixer || typeof NativeMixer.exportVideo !== 'function') {
+      throw new Error(
+        'Video export needs the latest Esogram app build. Update the app and try again.',
+      );
+    }
+    return NativeMixer.exportVideo(videoUri, options);
   },
 } satisfies NativeAudioMixer;
