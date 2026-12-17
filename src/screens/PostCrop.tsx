@@ -39,6 +39,11 @@ import { fonts2026 } from '../theme/fonts2026';
 export type CropPhoto = {
   uri: string;
   createdAt: number;
+  width?: number;
+  height?: number;
+  filename?: string;
+  mimeType?: string;
+  fileSize?: number | null;
 };
 
 export type CropShape = 'original' | '1:1' | '4:5' | '9:16';
@@ -280,7 +285,7 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
   }, [onBack]);
 
   const handleNext = useCallback(() => {
-    if (!selectedPhoto) return;
+    if (!selectedPhoto?.uri) return;
     const result: CropResult = {
       photo: selectedPhoto,
       shape,
@@ -316,9 +321,9 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
           <Text style={styles.title}>New post</Text>
         </View>
         <TouchableOpacity
-          style={[styles.nextBtn, selectedPhoto ? null : styles.nextDisabled]}
+          style={[styles.nextBtn, selectedPhoto?.uri ? null : styles.nextDisabled]}
           onPress={handleNext}
-          disabled={!selectedPhoto}
+          disabled={!selectedPhoto?.uri}
           accessibilityRole="button"
           accessibilityLabel="Next to filters and edit">
           <Text style={styles.nextText}>Next</Text>
@@ -399,9 +404,9 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
           <Text style={styles.backButtonText}>Back</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.nextButton, selectedPhoto ? null : styles.nextDisabled]}
+          style={[styles.nextButton, selectedPhoto?.uri ? null : styles.nextDisabled]}
           onPress={handleNext}
-          disabled={!selectedPhoto}
+          disabled={!selectedPhoto?.uri}
           accessibilityRole="button"
           accessibilityLabel="Next">
           <Text style={styles.nextButtonText}>Next</Text>

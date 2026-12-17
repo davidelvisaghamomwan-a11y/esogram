@@ -25,10 +25,10 @@
  * "Pick a photo first." X cancels back to the Editor and keeps the draft.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import { useNotificationStore } from '@/store/notificationStore';
@@ -70,9 +70,13 @@ export default function StoryYourStory() {
   const [busy, setBusy] = useState(false);
   const videoPlayer = useVideoPlayer(draftVideo ? { uri: draftVideo } : null, (instance) => {
     instance.loop = true;
-    instance.muted = false;
-    instance.play();
+    instance.muted = Platform.OS === 'web';
   });
+  useFocusEffect(useCallback(() => {
+    if (!draftVideo) return;
+    try { videoPlayer.play(); } catch { /* Player may still be loading. */ }
+    return () => { try { videoPlayer.pause(); } catch { /* Player was released. */ } };
+  }, [draftVideo, videoPlayer]));
 
   // The user's own photo or video is the only media shown here.
   const hasPhoto = Boolean(
@@ -173,6 +177,7 @@ export default function StoryYourStory() {
               player={videoPlayer}
               style={styles.userPhoto}
               nativeControls={false}
+              surfaceType="textureView"
               contentFit="cover"
               pointerEvents="none"
             />

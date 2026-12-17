@@ -40,6 +40,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { pickMedia, validateMedia } from '@/lib/uploads';
 import { goToPostCrop } from '../navigation/PostFlow';
 import { fonts2026 } from '../theme/fonts2026';
 
@@ -81,6 +82,8 @@ export type PickerPhoto = {
   /** Milliseconds since the epoch. */
   createdAt: number;
   filename?: string;
+  mimeType?: string;
+  fileSize?: number | null;
 };
 
 export type PhotoGroup = {
@@ -268,6 +271,7 @@ export default function PostPicker() {
   const [album, setAlbum] = useState<AlbumKey>('recents');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [galleryPhotos, setGalleryPhotos] = useState<PickerPhoto[]>([]);
+  const [fileError, setFileError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [sizeMode, setSizeMode] = useState<SizeMode>('square');
   const [multiSelect, setMultiSelect] = useState(false);
@@ -303,6 +307,7 @@ export default function PostPicker() {
   }, []);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     let alive = true;
     void getPhotosForAlbum(album).then((list) => {
       if (!alive) return;
@@ -340,12 +345,35 @@ export default function PostPicker() {
   }, []);
 
   const onAlbumPress = useCallback(async () => {
-    if (Platform.OS !== 'web' && galleryPhotos.length === 0) {
+    if (Platform.OS === 'web') {
+      try {
+        const media = await pickMedia('image');
+        if (!media) return;
+        if (validateMedia(media)) {
+          setFileError('Choose a supported photo under 8 MB.');
+          return;
+        }
+        const photo: PickerPhoto = { id: media.uri, uri: media.uri, width: media.width, height: media.height,
+          filename: media.fileName, mimeType: media.mimeType, fileSize: media.fileSize, createdAt: Date.now() };
+        setGalleryPhotos((current) => [photo, ...current.filter((item) => item.id !== photo.id)]);
+        setSelection((current) => {
+          const ids = multiSelect ? [...current.ids.filter((id) => id !== photo.id), photo.id] : [photo.id];
+          postPickerMemory.selectedId = photo.id;
+          postPickerMemory.selectedIds = ids;
+          return { ids, activeId: photo.id };
+        });
+        setFileError('');
+      } catch {
+        setFileError('Could not open your photos. Try again.');
+      }
+      return;
+    }
+    if (galleryPhotos.length === 0) {
       const granted = await ensurePhotoPermission();
       if (granted) setReloadKey((value) => value + 1);
     }
     setDropdownOpen(true);
-  }, [galleryPhotos.length]);
+  }, [galleryPhotos.length, multiSelect]);
 
   const onSelectPhoto = useCallback(
     (photo: PickerPhoto) => {
@@ -399,10 +427,7 @@ export default function PostPicker() {
         .map((id) => galleryPhotos.find((photo) => photo.id === id))
         .filter((photo): photo is PickerPhoto => Boolean(photo)),
     ];
-    goToPostCrop(
-      { uri: activePhoto.uri, createdAt: activePhoto.createdAt },
-      ordered.map((photo) => ({ uri: photo.uri, createdAt: photo.createdAt }))
-    );
+    goToPostCrop(activePhoto, ordered);
   }, [activePhoto, galleryPhotos, selection.ids]);
 
   const onCycleSize = useCallback(() => {
@@ -528,8 +553,8 @@ export default function PostPicker() {
           style={styles.albumBtn}
           onPress={() => void onAlbumPress()}
           accessibilityRole="button"
-          accessibilityLabel={`${selectedLabel}. Change folder`}>
-          <Text style={styles.albumText}>{selectedLabel}</Text>
+          accessibilityLabel={Platform.OS === 'web' ? 'Choose post photo' : `${selectedLabel}. Change folder`}>
+          <Text style={styles.albumText}>{Platform.OS === 'web' ? 'Choose photo' : selectedLabel}</Text>
           <Ionicons name="chevron-down" size={18} color={TEXT} style={styles.albumChevron} />
         </Pressable>
         <View style={styles.toolbarIcons}>
@@ -557,6 +582,7 @@ export default function PostPicker() {
 
       {/* Gallery + floating mode pill */}
       <View style={styles.galleryWrap} onLayout={onGalleryLayout}>
+        {fileError ? <Text accessibilityRole="alert">{fileError}</Text> : null}
         <ScrollView
           style={styles.gallery}
           showsVerticalScrollIndicator={false}

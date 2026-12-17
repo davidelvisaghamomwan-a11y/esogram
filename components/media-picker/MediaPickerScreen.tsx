@@ -71,6 +71,7 @@ import { useCreateStore } from '@/store/createStore';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useStoryStore } from '@/store/storyStore';
 import { go, goBack } from '@/utils/navigation';
+import { clearReelDraft, updateReelDraft } from '@/src/navigation/reelDraft';
 import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
 
 type Props = { kind: PickerKind };
@@ -192,7 +193,7 @@ export function MediaPickerScreen({ kind }: Props) {
     if (Platform.OS === 'web') {
       // The browser has no photo library: the demo photos stand in, so the new
       // Post grid has something to pick.
-      if (kind === 'story') {
+      if (kind === 'story' || kind === 'reel') {
         setRawAssets([]);
         setAlbums([{ id: 'recents', title: 'Selected files', count: 0 }]);
         return;
@@ -340,13 +341,14 @@ export function MediaPickerScreen({ kind }: Props) {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 1 });
       if (result.canceled || !result.assets[0]) return;
       const picked = result.assets[0];
+      const media = toPickedMedia(picked, picked.type === 'video' ? 'video' : 'image');
       const asset: PickerAsset = {
         id: `web-story-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         uri: picked.uri,
         type: picked.type === 'video' ? 'video' : 'image',
         width: picked.width,
         height: picked.height,
-        duration: picked.duration ? picked.duration / 1000 : 0,
+        duration: (media.durationMs ?? 0) / 1000,
       };
       setRawAssets((previous) => [asset, ...previous]);
       onSelect(asset);
@@ -377,6 +379,8 @@ export function MediaPickerScreen({ kind }: Props) {
       },
     ]);
     create.setKind('reel');
+    clearReelDraft();
+    updateReelDraft({ video: asset.uri, duration: seconds });
     if (!keepSelection) clear();
     setReelVideo(null);
     setError(null);
@@ -529,6 +533,10 @@ export function MediaPickerScreen({ kind }: Props) {
       return;
     }
 
+    if (targetKind === 'reel') {
+      clearReelDraft();
+      updateReelDraft({ video: nextMedia[0].uri, duration: nextMedia[0].duration ?? 15 });
+    }
     go(editorHrefFor(targetKind, primary.id, targetKind === 'reel' ? { seconds: Math.round(totalSeconds), templateId: templateId ?? '' } : {}));
   };
 

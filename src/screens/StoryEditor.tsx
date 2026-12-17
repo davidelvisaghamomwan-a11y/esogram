@@ -46,6 +46,7 @@ import {
 } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { prefetchTrendingAudiusTracks } from '@/lib/audius';
 import { StoryMusicPicker } from '@/components/story/StoryMusic';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import type { StoryDrawing, StorySticker, StoryTextLayer } from '@/lib/storyData';
@@ -299,6 +300,7 @@ function LayerBox({
 /* ------------------------------------------------------------------ */
 export default function StoryEditor() {
   const insets = useSafeAreaInsets();
+  useFocusEffect(useCallback(() => { prefetchTrendingAudiusTracks(); }, []));
   const params = useLocalSearchParams<{
     uri?: string;
     kind?: string;
@@ -343,7 +345,7 @@ export default function StoryEditor() {
   const isVideo = hasMedia && kind !== 'photo';
   const videoPlayer = useVideoPlayer(isVideo && mediaUri ? { uri: mediaUri } : null, (instance) => {
     instance.loop = true;
-    instance.muted = false;
+    instance.muted = Platform.OS === 'web';
   });
 
   useFocusEffect(
@@ -876,6 +878,7 @@ export default function StoryEditor() {
               player={videoPlayer}
               style={styles.storyMedia}
               nativeControls={false}
+              surfaceType="textureView"
               contentFit="cover"
               pointerEvents="none"
             />

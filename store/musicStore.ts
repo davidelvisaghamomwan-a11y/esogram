@@ -53,7 +53,10 @@ export const useMusicStore = create<MusicState>((set, get) => ({
   hydrate: async () => {
     if (get().status !== 'idle') return;
     set({ status: 'loading' });
-    const trendingPromise = fetchGlobalTracks().catch(() => [] as AudioTrack[]);
+    // Catalogue rows don't depend on the account's synced bookmarks.
+    const trendingPromise = fetchGlobalTracks().then((tracks) => {
+      set((state) => ({ tracks: mergeTracks(state.tracks, tracks) }));
+    }).catch(() => {});
     await auth?.authStateReady().catch(() => {});
     const uid = auth?.currentUser?.uid ?? null;
     let savedIds: string[] = [];
@@ -76,8 +79,9 @@ export const useMusicStore = create<MusicState>((set, get) => ({
       recentIds = hasRemote ? remoteLibrary!.recentIds as string[] : Array.isArray(local.recentIds) ? local.recentIds : [];
       if (!hasRemote) void saveSetting('musicLibrary', { savedIds, recentIds }).catch(() => {});
     }
-    const tracks = mergeTracks(get().tracks, await trendingPromise);
-    set({ tracks, savedIds, recentIds, status: 'ready' });
+    await trendingPromise;
+    if ((auth?.currentUser?.uid ?? null) !== uid) return;
+    set({ savedIds, recentIds, status: 'ready' });
   },
 
   byId: (id) => get().tracks.find((track) => track.id === id),

@@ -10,7 +10,9 @@ import { API_BASE_URL } from '@/lib/config';
 import { loadSession } from '@/lib/session';
 
 type Props = {
-  story: Story;
+  story: Pick<Story, 'kind' | 'image' | 'video' | 'background' | 'photoX' | 'photoY' | 'photoScale'>;
+  /** Texture-backed video lets Android composite editor layers over the clip. */
+  surfaceType?: 'surfaceView' | 'textureView';
   paused: boolean;
   muted?: boolean;
   /** 0 to 1: how loud the video's own sound is. */
@@ -23,11 +25,11 @@ type Props = {
  * Photo, video, boomerang or a coloured text card, full-bleed under the UI.
  * The viewer owns the timer and sound setting; the player follows `paused`.
  */
-export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false }: Props) {
+export function StoryMedia({ story, paused, muted = true, volume = 1, loop = false, surfaceType }: Props) {
   const source = useStorySource(story.kind === 'video' || story.kind === 'boomerang' ? story.video : story.image);
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   if (story.kind === 'video' || story.kind === 'boomerang') {
-    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} source={source} />;
+    return <StoryVideo story={story} paused={paused} muted={muted} volume={volume} loop={loop} surfaceType={surfaceType} source={source} />;
   }
 
   if (story.kind === 'text') {
@@ -45,7 +47,7 @@ export function StoryMedia({ story, paused, muted = true, volume = 1, loop = fal
   );
 }
 
-function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, source }: Props & { source: VideoSource }) {
+function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, surfaceType, source }: Props & { source: VideoSource }) {
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = story.kind === 'boomerang' || loop;
     instance.muted = muted;
@@ -113,6 +115,7 @@ function StoryVideo({ story, paused, muted = true, volume = 1, loop = false, sou
           player={player}
           style={styles.fill}
           nativeControls={false}
+          surfaceType={surfaceType}
           contentFit="cover"
           pointerEvents="none"
         />

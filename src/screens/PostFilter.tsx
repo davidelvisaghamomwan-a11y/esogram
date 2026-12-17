@@ -196,8 +196,11 @@ export default function PostFilter() {
       photos.map((item) => ({
         uri: item.uri,
         type: 'image',
-        width: 1080,
-        height: Math.round(1080 / aspect),
+        width: item.width || 1080,
+        height: item.height || Math.round(1080 / aspect),
+        fileName: item.filename,
+        mimeType: item.mimeType,
+        fileSize: item.fileSize,
         cropRatio,
       }))
     );
@@ -318,7 +321,9 @@ export default function PostFilter() {
                     accessibilityState={{ selected: active }}
                     accessibilityLabel={`${item.name} filter`}>
                     <View style={[styles.filterRing, active ? styles.filterRingActive : null]}>
-                      <View style={styles.filterCircle} />
+                      <View style={[styles.filterCircle, lookFilterStyle(computeLook(item.id, 100, DEFAULT_EDITS))]}>
+                        {photo?.uri ? <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+                      </View>
                     </View>
                     <Text
                       style={[styles.filterName, active ? styles.filterNameActive : null]}
@@ -505,6 +510,7 @@ const styles = StyleSheet.create({
     borderColor: colors.text,
   },
   filterCircle: {
+    overflow: 'hidden',
     width: 56,
     height: 56,
     borderRadius: 28,

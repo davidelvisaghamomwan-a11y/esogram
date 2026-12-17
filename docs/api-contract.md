@@ -599,8 +599,16 @@ public profiles and search never include it. `PATCH /api/me` refuses `email` wit
 
 The Expo client never receives the Audius API key. The Cloudflare Worker reads
 `AUDIUS_API_KEY` as a secret and sends it to Audius in the `x-api-key` header.
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:8a24f4f40d4909b48b6c58a32204c77a594e000776c87bc565c428545f06791f -->
+
 Public catalogue reads do not require an OAuth Bearer token; an Audius user token is
 not needed for search, trending, artist lookup or public track streaming.
+
+The Worker can reuse identical catalogue results in the same isolate for up to two minutes for trending and 30 seconds for search. The app reuses recent results for up to one minute. Successful stream locations can be reused for up to one minute; errors trigger a fresh lookup. Audio still streams through the Worker with the requested HTTP Range, and CDN requests do not receive the Audius key.
+
+<!-- /coderabbit-ai-generated:v1 -->
 
 | Method | Path | Notes |
 | --- | --- | --- |

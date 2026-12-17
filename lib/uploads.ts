@@ -95,7 +95,11 @@ export function toPickedMedia(asset: ImagePicker.ImagePickerAsset, kind: MediaKi
     width: asset.width ?? 0,
     height: asset.height ?? 0,
     fileSize: typeof asset.fileSize === 'number' ? asset.fileSize : null,
-    durationMs: typeof asset.duration === 'number' ? asset.duration : null,
+    // Expo's browser implementation reads HTMLVideoElement.duration (seconds).
+    // Native image picker assets report milliseconds.
+    durationMs: kind === 'video' && typeof asset.duration === 'number' && Number.isFinite(asset.duration) && asset.duration > 0
+      ? Math.round(asset.duration * (Platform.OS === 'web' ? 1000 : 1))
+      : null,
   };
 }
 
