@@ -2,7 +2,7 @@ import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Animated, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import * as NativeSplash from "expo-splash-screen";
@@ -571,9 +571,17 @@ function RootNavigator() {
    * app.json says "default", because iOS ignores a runtime unlock when the app
    * only supports portrait.
    */
+  const { width: windowWidth } = useWindowDimensions();
+  const allowLandscape = windowWidth >= 600;
   useEffect(() => {
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
-  }, []);
+    if (allowLandscape) {
+      // Tablets and an unfolded Fold work in portrait and landscape.
+      ScreenOrientation.unlockAsync().catch(() => {});
+    } else {
+      // Phones stay portrait: Reels, Feed, Share and Cover never break.
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+    }
+  }, [allowLandscape]);
 
   // One Socket.io connection for the whole app. Without
   // EXPO_PUBLIC_DM_SOCKET_URL this is a no-op; the DM store still works.

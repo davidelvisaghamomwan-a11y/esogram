@@ -335,6 +335,11 @@ async function initializeSchema(env) {
   // also stay out of the home feed while it lives on the Reels tab.
   await addColumn("ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'");
   await addColumn('ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0');
+  // Reels default to downloadable; the author can turn the Download button off.
+  await addColumn('ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1');
+  // Reel tags can show at a set time and move with the person in the video.
+  await addColumn('ALTER TABLE post_tags ADD COLUMN tag_time REAL NOT NULL DEFAULT 0');
+  await addColumn('ALTER TABLE post_tags ADD COLUMN tag_track TEXT');
   await addColumn("ALTER TABLE messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'");
   await addColumn('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
   await addColumn('ALTER TABLE messages ADD COLUMN story_id TEXT');
@@ -803,7 +808,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.created_at,
+         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -983,6 +988,29 @@ async function mapPosts(request, env, rows, viewerId) {
         ...ids
       )
     : [];
+  const tagRows = ids.length
+    ? await all(
+        env,
+        `SELECT t.post_id, t.x, t.y, t.tag_time, t.tag_track, u.username
+           FROM post_tags t JOIN users u ON u.id = t.user_id
+          WHERE t.post_id IN (${ids.map(() => '?').join(',')})`,
+        ...ids
+      )
+    : [];
+  const tagsByPost = new Map();
+  for (const tag of tagRows) {
+    let track = [];
+    try { track = JSON.parse(tag.tag_track || '[]'); } catch { track = []; }
+    const list = tagsByPost.get(tag.post_id) ?? [];
+    list.push({
+      username: tag.username,
+      x: Number(tag.x ?? 0.5),
+      y: Number(tag.y ?? 0.5),
+      time: Number(tag.tag_time ?? 0),
+      track: Array.isArray(track) ? track : [],
+    });
+    tagsByPost.set(tag.post_id, list);
+  }
   const slidesByPost = new Map();
   for (const slide of slideRows) {
     const list = slidesByPost.get(slide.post_id) ?? [];
@@ -1048,12 +1076,15 @@ async function mapPosts(request, env, rows, viewerId) {
     created_at: row.created_at,
     // The app covers this post until the viewer taps it.
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
+    allow_downloads: row.allow_downloads === null || row.allow_downloads === undefined ? 1 : Number(row.allow_downloads),
     like_count: Number(row.like_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
     saved_by_me: Boolean(row.saved_by_me),
     comments: comments.get(row.id) ?? [],
     // Empty for a single photo; one row per extra slide for a carousel.
     carousel: slidesByPost.get(row.id) ?? [],
+    // Position, show time and movement keyframes for each tagged account.
+    tagged_users: tagsByPost.get(row.id) ?? [],
   }));
 }
 
@@ -2793,6 +2824,7 @@ async function createPost(request, env) {
   const audience = String(body.audience ?? 'EVERYONE').toUpperCase();
   if (!POST_AUDIENCES.has(audience)) throw new HttpError(400, 'invalid_audience', 'Choose a valid audience');
   const hideFromFeed = body.hide_from_feed === true || body.hide_from_feed === 1 || body.hide_from_feed === 'true' ? 1 : 0;
+  const allowDownloads = body.allow_downloads === false || body.allow_downloads === 0 || body.allow_downloads === 'false' ? 0 : 1;
   const timestamp = now();
   const cover = env.DB.prepare(
     `INSERT INTO posts (id, user_id, image_key, poster_key, thumb_key, preview_key, original_key, media_type,
@@ -2800,8 +2832,8 @@ async function createPost(request, env) {
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         video_volume, music_volume,
-                        created_at, moderation_status, location_id, audience, hide_from_feed)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                        created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -2835,7 +2867,8 @@ async function createPost(request, env) {
     moderationStatus,
     locationId || null,
     audience,
-    hideFromFeed
+    hideFromFeed,
+    allowDownloads
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
@@ -2862,11 +2895,19 @@ async function createPost(request, env) {
     seenTags.add(target.id);
     const x = Number(requested?.x), y = Number(requested?.y);
     const clamp = (n) => Number.isFinite(n) ? Math.max(0.08, Math.min(0.92, n)) : 0.5;
-    tagRows.push({ id: crypto.randomUUID(), target, status, x:clamp(x), y:clamp(y) });
+    const tagTime = Number(requested?.time);
+    const time = Number.isFinite(tagTime) ? Math.max(0, tagTime) : 0;
+    const track = Array.isArray(requested?.track)
+      ? requested.track
+          .filter((point) => point && Number.isFinite(Number(point.t)))
+          .slice(0, 40)
+          .map((point) => ({ t: Math.max(0, Number(point.t)), x: clamp(Number(point.x)), y: clamp(Number(point.y)) }))
+      : [];
+    tagRows.push({ id: crypto.randomUUID(), target, status, x: clamp(x), y: clamp(y), time, track });
   }
   const tagStatements = tagRows.flatMap((tag) => {
-    const insert = env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at) VALUES (?,?,?,?,?,?,?,?)')
-      .bind(tag.id,id,tag.target.id,user.id,tag.x,tag.y,tag.status,timestamp);
+    const insert = env.DB.prepare('INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at,tag_time,tag_track) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .bind(tag.id,id,tag.target.id,user.id,tag.x,tag.y,tag.status,timestamp,tag.time,JSON.stringify(tag.track));
     if (tag.target.id === user.id) return [insert];
     return [insert, env.DB.prepare('INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)')
       .bind(crypto.randomUUID(),tag.target.id,user.id,'tag',id,timestamp)];
@@ -2994,6 +3035,52 @@ async function updatePost(request, env, params) {
   // The hashtag list follows the words, as it does on POST /api/posts.
   const tags = postHashtags(caption, body.tags).join(',');
   await run(env, 'UPDATE posts SET caption = ?, tags = ? WHERE id = ?', caption, tags, post.id);
+  // Location and tagged people can change after sharing; media, music, cover,
+  // audience and advanced settings stay locked.
+  if (Object.prototype.hasOwnProperty.call(body, 'location_id')) {
+    const locationId = String(body.location_id ?? '').trim();
+    if (locationId) {
+      const place = await one(env, 'SELECT id FROM locations WHERE id = ?', locationId);
+      if (!place) throw new HttpError(404, 'not_found', 'No such place');
+    }
+    await run(env, 'UPDATE posts SET location_id = ? WHERE id = ?', locationId || null, post.id);
+  }
+  if (Array.isArray(body.tagged_users)) {
+    const requestedTags = body.tagged_users;
+    if (requestedTags.length > 50) throw new HttpError(400, 'too_many_tags', 'A post can tag at most 50 people');
+    const timestamp = now();
+    await run(env, 'DELETE FROM post_tags WHERE post_id = ?', post.id);
+    const seenTags = new Set();
+    for (const requested of requestedTags) {
+      const { target, status } = await tagPermission(env, user.id, requested?.username);
+      if (seenTags.has(target.id)) continue;
+      seenTags.add(target.id);
+      const x = Number(requested?.x), y = Number(requested?.y);
+      const clamp = (n) => Number.isFinite(n) ? Math.max(0.08, Math.min(0.92, n)) : 0.5;
+      const tagTime = Number(requested?.time);
+      const time = Number.isFinite(tagTime) ? Math.max(0, tagTime) : 0;
+      const track = Array.isArray(requested?.track)
+        ? requested.track
+            .filter((point) => point && Number.isFinite(Number(point.t)))
+            .slice(0, 40)
+            .map((point) => ({ t: Math.max(0, Number(point.t)), x: clamp(Number(point.x)), y: clamp(Number(point.y)) }))
+        : [];
+      const tagId = crypto.randomUUID();
+      await run(
+        env,
+        'INSERT INTO post_tags (id,post_id,user_id,tagged_by,x,y,status,created_at,tag_time,tag_track) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        tagId, post.id, target.id, user.id, clamp(x), clamp(y), status, timestamp, time, JSON.stringify(track)
+      );
+      if (target.id !== user.id) {
+        await run(
+          env,
+          'INSERT INTO notifications (id,user_id,actor_id,type,post_id,created_at) VALUES (?,?,?,?,?,?)',
+          crypto.randomUUID(), target.id, user.id, 'tag', post.id, timestamp
+        ).catch(() => {});
+        inBackground(request, sendPush(env, target.id, user.id, 'tag', post.id));
+      }
+    }
+  }
   return json(await postPayload(request, env, post.id, user.id));
 }
 

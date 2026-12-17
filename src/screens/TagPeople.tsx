@@ -25,11 +25,13 @@
  * "Tagged N people".
  */
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
+  KeyboardAvoidingView,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -39,6 +41,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { fetchSearchSuggestions, searchAll } from '@/lib/api';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateTag } from '@/store/createStore';
 import { colors } from '../theme';
 import { fonts2026 } from '../theme/fonts2026';
@@ -55,8 +59,21 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
 }
 
+/** Seconds on a reel tag, shown as m:ss. */
+function formatTagTime(value: number): string {
+  const seconds = Math.max(0, Math.round(value));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+const REEL_TAG_TIMES = [0, 3, 6, 9, 12, 15];
+
 export default function TagPeople() {
   const insets = useSafeAreaInsets();
+  const keyboardPad = useKeyboardPadding();
+  const { gutter, contentMax } = useLayout();
+  const params = useLocalSearchParams<{ reel?: string }>();
+  const reelMode = params.reel === '1';
+  const [tagTime, setTagTime] = useState(0);
   const tags = useCreateStore((state) => state.tags);
   const addTag = useCreateStore((state) => state.addTag);
   const moveTag = useCreateStore((state) => state.moveTag);
@@ -130,13 +147,16 @@ export default function TagPeople() {
         username: person.username,
         x: pendingPoint.x,
         y: pendingPoint.y,
+        ...(reelMode
+          ? { time: tagTime, track: [{ t: tagTime, x: pendingPoint.x, y: pendingPoint.y }] }
+          : {}),
       };
       addTag(tag);
       setPendingPoint(null);
       setSearch('');
       Keyboard.dismiss();
     },
-    [addTag, pendingPoint]
+    [addTag, pendingPoint, reelMode, tagTime]
   );
 
   const onDone = useCallback(() => {
@@ -149,7 +169,9 @@ export default function TagPeople() {
   const showSkeleton = search.trim().length === 0;
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.root, { paddingTop: insets.top }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {/* Top bar: Back, Tag people, Done */}
       <View style={styles.topBar}>
         <Pressable
@@ -173,8 +195,10 @@ export default function TagPeople() {
 
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 + keyboardPad, paddingHorizontal: gutter, maxWidth: contentMax, width: '100%', alignSelf: 'center' }]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}>
         {/* Gray photo placeholder: the one selected photo from Caption */}
         <View style={styles.photoWrap}>
@@ -182,10 +206,36 @@ export default function TagPeople() {
             tags={tags}
             pendingPoint={pendingPoint}
             onTapPhoto={onTapPhoto}
-            onMoveTag={moveTag}
+            onMoveTag={(id, x, y) => moveTag(id, x, y, reelMode ? tagTime : undefined)}
             onRemoveTag={removeTag}
+            showTime={reelMode}
           />
         </View>
+
+        {/* Reel tag time: drag the tag at each time so it follows the person */}
+        {reelMode ? (
+          <View style={styles.timeBlock}>
+            <Text style={styles.timeLabel}>Tag time</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.timeRow}>
+              {REEL_TAG_TIMES.map((seconds) => {
+                const active = tagTime === seconds;
+                return (
+                  <Pressable
+                    key={seconds}
+                    onPress={() => setTagTime(seconds)}
+                    style={[styles.timeChip, active ? styles.timeChipOn : null]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Tag at ${formatTagTime(seconds)}`}
+                    accessibilityState={{ selected: active }}>
+                    <Text style={[styles.timeChipText, active ? styles.timeChipTextOn : null]}>
+                      {formatTagTime(seconds)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
 
         {/* Search bar */}
         <View style={styles.searchBar}>
@@ -254,9 +304,11 @@ export default function TagPeople() {
       </ScrollView>
 
       <Text style={[styles.bottomHint, { paddingBottom: insets.bottom + 14 }]}>
-        Tap the photo where you want to tag someone.
+        {reelMode
+          ? 'Pick a time, then tap the video where the person is. Drag the tag at each time to follow them.'
+          : 'Tap the photo where you want to tag someone.'}
       </Text>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -270,9 +322,11 @@ function PhotoBox({
   onTapPhoto,
   onMoveTag,
   onRemoveTag,
+  showTime,
 }: {
   tags: CreateTag[];
   pendingPoint: { x: number; y: number } | null;
+  showTime?: boolean;
   onTapPhoto: (
     event: { nativeEvent: { locationX: number; locationY: number } },
     width: number,
@@ -324,6 +378,7 @@ function PhotoBox({
           height={size.height}
           onMove={(x, y) => onMoveTag(tag.id, x, y)}
           onRemove={() => onRemoveTag(tag.id)}
+          showTime={showTime}
         />
       ))}
     </View>
@@ -336,12 +391,14 @@ function TagPin({
   height,
   onMove,
   onRemove,
+  showTime,
 }: {
   tag: CreateTag;
   width: number;
   height: number;
   onMove: (x: number, y: number) => void;
   onRemove: () => void;
+  showTime?: boolean;
 }) {
   const moved = useRef(false);
   const latest = useRef({ tag, width, height, onMove });
@@ -387,7 +444,7 @@ function TagPin({
           <Ionicons name="person" size={10} color={colors.text} />
         </View>
         <Text style={styles.tagName} numberOfLines={1}>
-          {tag.username}
+          {tag.username}{showTime && tag.time !== undefined ? ` · ${formatTagTime(tag.time)}` : ''}
         </Text>
       </View>
       <Pressable
@@ -453,6 +510,7 @@ const styles = StyleSheet.create({
   },
   photoBox: {
     width: '78%',
+    maxWidth: 480,
     aspectRatio: 1,
     borderRadius: 12,
     backgroundColor: PHOTO_FILL,
@@ -521,6 +579,38 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.78)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  timeBlock: {
+    marginTop: 14,
+  },
+  timeLabel: {
+    color: '#8E8E8E',
+    fontSize: 13,
+    marginBottom: 8,
+    fontFamily: fonts2026.sansMedium,
+  },
+  timeRow: {
+    gap: 8,
+    paddingRight: 8,
+  },
+  timeChip: {
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 17,
+    backgroundColor: SEARCH_FILL,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeChipOn: {
+    backgroundColor: colors.primary,
+  },
+  timeChipText: {
+    color: '#BDBDBD',
+    fontSize: 13,
+    fontFamily: fonts2026.sansSemiBold,
+  },
+  timeChipTextOn: {
+    color: colors.text,
   },
   searchBar: {
     flexDirection: 'row',

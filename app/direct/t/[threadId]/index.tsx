@@ -1081,9 +1081,11 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
 
       {/* Edit a message */}
       <Modal visible={Boolean(editFor)} transparent animationType="slide" onRequestClose={() => setEditFor(null)}>
-        <View style={styles.sheetRoot}>
+        <KeyboardAvoidingView
+          style={styles.sheetRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Pressable style={styles.backdrop} onPress={() => setEditFor(null)} />
-          <View style={[styles.sheet, { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: safeBottom + 16 }]}>
+          <View style={[styles.sheet, { backgroundColor: theme.background, borderColor: theme.border, paddingBottom: safeBottom + 16 + (Platform.OS === 'ios' ? 0 : keyboardHeight) }]}>
             <View style={[styles.handle, { backgroundColor: theme.border }]} />
             <Text style={[styles.sheetTitle, { color: theme.text }]}>Edit message</Text>
             <TextInput
@@ -1103,7 +1105,7 @@ export default function ChatScreen({ archivedOverride = false }: { archivedOverr
               <Text style={[styles.primaryText, { color: theme.onAccent }]}>Save</Text>
             </Pressable>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Search in conversation */}

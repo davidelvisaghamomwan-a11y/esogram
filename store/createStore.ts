@@ -32,7 +32,17 @@ export type CreateMedia = {
   editedExport?: boolean;
 };
 
-export type CreateTag = { id: string; username: string; x: number; y: number };
+export type CreateTagTrackPoint = { t: number; x: number; y: number };
+export type CreateTag = {
+  id: string;
+  username: string;
+  x: number;
+  y: number;
+  /** Reel tag: second in the video when the tag appears. */
+  time?: number;
+  /** Reel tag: position keyframes so the tag follows the person. */
+  track?: CreateTagTrackPoint[];
+};
 export type CreateLocation = {
   id: string;
   name: string;
@@ -166,7 +176,7 @@ type CreateState = {
   applyEditsToAll: () => void;
   setCaption: (caption: string) => void;
   addTag: (tag: CreateTag) => void;
-  moveTag: (id: string, x: number, y: number) => void;
+  moveTag: (id: string, x: number, y: number, time?: number) => void;
   removeTag: (id: string) => void;
   setLocation: (location: CreateLocation | null) => void;
   setMusic: (music: CreateMusic | null) => void;
@@ -303,9 +313,15 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
       tags: [...state.tags.filter((item) => item.username !== tag.username), tag],
     })),
 
-  moveTag: (id, x, y) =>
+  moveTag: (id, x, y, time) =>
     set((state) => ({
-      tags: state.tags.map((tag) => (tag.id === id ? { ...tag, x, y } : tag)),
+      tags: state.tags.map((tag) => {
+        if (tag.id !== id) return tag;
+        if (time === undefined) return { ...tag, x, y };
+        const track = [...(tag.track ?? []).filter((point) => Math.abs(point.t - time) > 0.05), { t: time, x, y }]
+          .sort((a, b) => a.t - b.t);
+        return { ...tag, x, y, track };
+      }),
     })),
 
   removeTag: (id) => set((state) => ({ tags: state.tags.filter((tag) => tag.id !== id) })),

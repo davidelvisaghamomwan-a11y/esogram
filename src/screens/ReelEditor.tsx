@@ -894,7 +894,7 @@ export default function ReelEditor() {
           </Pressable>
           <Pressable
             style={styles.toolBtn}
-            onPress={() => router.push('/reel/audio' as never)}
+            onPress={() => router.push('/reel/audio?from=editor' as never)}
             accessibilityRole="button"
             accessibilityLabel="Audio">
             <MaterialCommunityIcons name="music-note" size={32} color={RED} />

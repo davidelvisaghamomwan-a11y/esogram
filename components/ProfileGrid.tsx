@@ -27,6 +27,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useTheme } from '@/lib/theme';
+import { useLayout } from '@/lib/layout';
 
 export type GridItem = {
   key: string;
@@ -89,12 +90,12 @@ export function ProfileGrid({
 }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  // Instagram-style profile grids stay three columns on every device.
-  const columns = 3;
-  // Two 1px gutters between three columns; the same on every device.
-  const gridWidth = Math.min(width, MAX_WIDTH);
-  // Reels, posts and tagged tiles always stay three columns.
-  const tileWidth = Math.floor((gridWidth - 4) / columns);
+  const { gridColumns, gridMaxWidth } = useLayout();
+  // Phone: 3 columns. Tablet portrait: 4-5. Tablet landscape: 6.
+  const columns = gridColumns;
+  const gap = 2;
+  const gridWidth = Math.min(width, gridMaxWidth);
+  const tileWidth = Math.floor((gridWidth - gap * (columns - 1)) / columns);
 
   if (items.length === 0) {
     return (

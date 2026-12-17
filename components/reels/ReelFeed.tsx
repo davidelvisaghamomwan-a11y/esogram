@@ -22,6 +22,7 @@ import {
   BackHandler,
   FlatList,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -116,6 +117,42 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const hideReel = useReelsStore((state) => state.hideReel);
   const removeReel = useReelsStore((state) => state.removeReel);
   const showToast = useReelsStore((state) => state.showToast);
+
+  const downloadReel = useCallback(async (reel: Reel) => {
+    setSheet(null);
+    const source = typeof reel.video === 'string' ? reel.video : '';
+    if (!source) {
+      showToast('This reel has no video to download');
+      return;
+    }
+    try {
+      if (Platform.OS === 'web') {
+        const link = document.createElement('a');
+        link.href = source;
+        link.download = `esogram-reel-${reel.id}.mp4`;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        showToast('Download started');
+        return;
+      }
+      const FileSystem = await import('expo-file-system/legacy');
+      const MediaLibrary = await import('expo-media-library');
+      const permission = await MediaLibrary.requestPermissionsAsync(true);
+      if (!permission.granted) {
+        showToast('Allow photo access to download');
+        return;
+      }
+      const target = `${FileSystem.cacheDirectory ?? ''}reel-${reel.id}.mp4`;
+      const downloaded = await FileSystem.downloadAsync(source, target);
+      await MediaLibrary.saveToLibraryAsync(downloaded.uri);
+      showToast('Reel saved to your phone');
+    } catch {
+      showToast('Could not download this reel');
+    }
+  }, [showToast]);
 
   // False while another screen sits on top of the player, so the video stops.
   const focused = useIsFocused();
@@ -500,6 +537,14 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onAutoplayBlocked={autoplayBlocked}
               />
 
+              {active && item.tagPins.length > 0 ? (
+                <ReelTagOverlay
+                  pins={item.tagPins}
+                  elapsed={(progress || 0) * (item.duration || 15)}
+                  onPress={(username) => router.push(`/profile/${username}` as never)}
+                />
+              ) : null}
+
               <ReelScrim edge="top" height={insets.top + 110} maxOpacity={0.6} />
               <ReelScrim edge="bottom" height={Math.round(height * 0.5)} maxOpacity={0.8} />
 
@@ -670,10 +715,15 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
             onReport={() => report(currentReel)}
             onCopyLink={() => void copyLink(currentReel)}
             onShare={share}
+            onDownload={() => void downloadReel(currentReel)}
             onAudio={() => openAudio(currentReel)}
             onEffect={() => openEffect(currentReel)}
             effectId={currentReel.effects[0]}
             onProfile={() => openProfile(currentReel)}
+            onEdit={() => {
+              setSheet(null);
+              router.push(`/reel/edit-caption?reelId=${encodeURIComponent(currentReel.id)}` as never);
+            }}
             onFollow={() => {
               followAuthor(currentReel);
               setSheet(null);
@@ -726,6 +776,62 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   );
 }
 
+/** Timed Reel tag pins: appear at tag.time and follow track keyframes. */
+function ReelTagOverlay({ pins, elapsed, onPress }: {
+  pins: Reel['tagPins'];
+  elapsed: number;
+  onPress: (username: string) => void;
+}) {
+  const visible = pins
+    .map((pin) => {
+      const start = pin.time ?? 0;
+      const track = [...(pin.track ?? [])]
+        .filter((point) => Number.isFinite(point.t) && Number.isFinite(point.x) && Number.isFinite(point.y))
+        .sort((a, b) => a.t - b.t);
+      const end = track.length > 1 ? Math.max(start, track[track.length - 1].t) + 2 : start + 3;
+      if (elapsed < start || elapsed > end) return null;
+      let x = pin.x;
+      let y = pin.y;
+      if (track.length === 1) {
+        x = track[0].x;
+        y = track[0].y;
+      } else if (track.length > 1) {
+        if (elapsed <= track[0].t) {
+          x = track[0].x;
+          y = track[0].y;
+        } else if (elapsed >= track[track.length - 1].t) {
+          x = track[track.length - 1].x;
+          y = track[track.length - 1].y;
+        } else {
+          const nextIndex = track.findIndex((point) => point.t >= elapsed);
+          const from = track[nextIndex - 1];
+          const to = track[nextIndex];
+          const span = Math.max(0.001, to.t - from.t);
+          const ratio = (elapsed - from.t) / span;
+          x = from.x + (to.x - from.x) * ratio;
+          y = from.y + (to.y - from.y) * ratio;
+        }
+      }
+      return { pin, x, y };
+    })
+    .filter((item): item is { pin: Reel['tagPins'][number]; x: number; y: number } => Boolean(item));
+  if (!visible.length) return null;
+  return (
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      {visible.map(({ pin, x, y }) => (
+        <Pressable
+          key={pin.username}
+          onPress={() => onPress(pin.username)}
+          style={[styles.tagPin, { left: `${Math.max(4, Math.min(86, x * 100))}%`, top: `${Math.max(8, Math.min(82, y * 100))}%` }]}
+          accessibilityRole="button"
+          accessibilityLabel={`Open ${pin.username} profile`}>
+          <Text style={styles.tagPinText}>@{pin.username}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 /** First load only: a spinner instead of an empty flash. */
 function loadingFirstPage(status: string, count: number): boolean {
   return (status === 'idle' || status === 'loading') && count === 0;
@@ -740,6 +846,20 @@ function slugify(value: string): string {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000000' },
+  tagPin: {
+    position: 'absolute',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.35)',
+  },
+  tagPinText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   loader: { flex: 1 },
   topBar: {
     position: 'absolute',

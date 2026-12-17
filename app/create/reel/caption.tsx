@@ -53,6 +53,7 @@ import { feedPostFromRow, type PostRow } from '@/lib/feed';
 import { useLocationStore } from '@/store/locationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
+import { useExploreStore } from '@/store/exploreStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { CreateMediaView } from '@/components/create/CreateMediaView';
 import { MentionSuggestions } from '@/components/MentionSuggestions';
@@ -312,7 +313,9 @@ export default function CreateCaptionScreen() {
     // `from=create` tells the player to go to the profile on Back, because the
     // editor behind it has nothing left to show.
     if (!publishing && publishedReelId) {
-      goReplace(`/reel/${encodeURIComponent(publishedReelId)}?from=create`);
+      // After Share, open the Reels tab on the new reel (it is first).
+      useReelsStore.getState().setCurrentIndex(0);
+      goReplace('/reels');
     }
   }, [publishedReelId, publishing]);
 
@@ -387,8 +390,12 @@ export default function CreateCaptionScreen() {
     const text = caption.trim();
     try {
       await updatePostCaption(editPostId, text);
-      // Keep the device copy in step, so the feed shows the new words.
+      // Keep every page that shows this post or reel in step with the new words.
       useFeedStore.getState().updateCaption(editPostId, text);
+      useReelsStore.getState().updateReelCaption(editPostId, text);
+      useProfileStore.getState().updatePostCaption(editPostId, text);
+      useProfileStore.getState().updateReelCaption(editPostId, text);
+      void useExploreStore.getState().refresh();
       show('Your caption was saved');
       goReplace(`/post/${editPostId}`);
     } catch {
@@ -442,6 +449,7 @@ export default function CreateCaptionScreen() {
           // The same rule the Worker applies: a reel without "Also share to
           // Feed" does not sit in the feed on this device either.
           if (!settings.hideFromFeed) useFeedStore.getState().prependPost(feedPostFromRow(row));
+          void useExploreStore.getState().refresh();
           useMediaPickerStore.getState().clear();
           clearCreate();
           setPublishedReelId(row.id);
@@ -460,12 +468,15 @@ export default function CreateCaptionScreen() {
           audioName: localAudioName,
           videoVolume,
           musicVolume,
+          tagged: tags.map((tag) => tag.username),
+          location: location?.name,
         });
         setProgress(100);
         clearCreate();
-        show('Your reel was saved on this device');
         // The Reels player reads its own store: load it with the new reel.
         await useReelsStore.getState().load();
+        useReelsStore.getState().setCurrentIndex(0);
+        void useExploreStore.getState().refresh();
         // Open the reel page on the new video, so it plays at once.
         if (reelId) setPublishedReelId(reelId);
         return;

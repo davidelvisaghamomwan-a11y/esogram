@@ -15,6 +15,7 @@ import { loadRemoteSettings, saveSetting } from '@/lib/settingsApi';
 import { useFeedStore } from '@/store/feedStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
+import type { ProfileReel } from '@/lib/profileData';
 import {
   EXPLORE_CATEGORIES,
   buildExploreTiles,
@@ -118,7 +119,7 @@ function interests(): string[] {
   if (!likedIds.length && !reelsLiked.length) return [];
   const base = buildExploreTiles({
     posts: profile.posts,
-    reels: profile.reels,
+    reels: [...serverReelsForExplore(), ...profile.reels],
     feedPosts: useFeedStore.getState().posts,
     users: profile.users,
   });
@@ -145,6 +146,41 @@ function withSponsored(pool: ExploreTile[], me: string): ExploreTile[] {
   return [...pool.slice(0, insertAt), card, ...pool.slice(insertAt)];
 }
 
+function serverReelsForExplore(): ProfileReel[] {
+  const users = useProfileStore.getState().users;
+  const uri = (source: unknown): string => {
+    if (typeof source === 'string') return source;
+    if (source && typeof source === 'object' && typeof (source as { uri?: unknown }).uri === 'string') {
+      return (source as { uri: string }).uri;
+    }
+    return '';
+  };
+  return useReelsStore
+    .getState()
+    .reels.filter((reel) => Boolean(reel.video))
+    .map((reel) => ({
+      id: reel.id,
+      username: reel.username,
+      image: uri(reel.poster) || uri(users[reel.username]?.avatar),
+      caption: reel.caption,
+      isVerified: reel.isVerified,
+      audioId: reel.audio.id,
+      audioName: `${reel.audio.name}${reel.audio.artist ? ` · ${reel.audio.artist}` : ''}`,
+      videoVolume: reel.audio.videoVolume,
+      musicVolume: reel.audio.musicVolume,
+      likes: reel.likes,
+      comments: reel.comments,
+      views: reel.views,
+      gifts: reel.gifts,
+      video: reel.video,
+      createdAt: reel.createdAt,
+      tagged: reel.tagPins.map((tag) => tag.username),
+      location: reel.location,
+      shares: reel.shares,
+      allowDownloads: reel.allowDownloads,
+    }));
+}
+
 function buildPool(state: ExploreState): { pool: ExploreTile[]; interests: string[] } {
   const profile = useProfileStore.getState();
   const feed = useFeedStore.getState();
@@ -152,7 +188,7 @@ function buildPool(state: ExploreState): { pool: ExploreTile[]; interests: strin
   const blocked = profile.blocked;
   const all = buildExploreTiles({
     posts: profile.posts,
-    reels: profile.reels,
+    reels: [...serverReelsForExplore(), ...profile.reels],
     feedPosts: feed.posts,
     users: profile.users,
   });

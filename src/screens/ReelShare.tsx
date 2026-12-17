@@ -53,17 +53,21 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardHeight } from '@/lib/hooks/useKeyboardHeight';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { useLayout } from '@/lib/layout';
 import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
 import { fetchSearchSuggestions, searchAll, type PostAudience } from '@/lib/api';
 import { gifPreview, gifUrl, type GiphyGif } from '@/lib/giphy';
 import { burnStickersIntoReel } from '@/lib/media/burnReelStickers';
 import { burnTextsIntoReel } from '@/lib/media/burnReelText';
 import { publishVideoReel } from '@/lib/media/publishReel';
-import { feedPostFromRow } from '@/lib/feed';
+import { feedPostFromRow, type FeedPost } from '@/lib/feed';
 import { reelFromPostRow } from '@/lib/reels';
 import { isUploadApiConfigured } from '@/lib/uploads';
 import { useCreateStore, type CreateMedia, type CreateMusic } from '@/store/createStore';
 import { useFeedStore } from '@/store/feedStore';
+import { useExploreStore } from '@/store/exploreStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useReelsStore } from '@/store/reelsStore';
@@ -106,6 +110,15 @@ const AUDIENCE_VALUE: Record<AudienceChoice, PostAudience> = {
 
 export default function ReelShare() {
   const insets = useSafeAreaInsets();
+  const keyboardPad = useKeyboardPadding();
+  const keyboardHeight = useKeyboardHeight();
+  const keyboardOpen = keyboardHeight > 0;
+  const { width: winW, height: winH, gutter, contentMax, tablet, landscape, touchTarget } = useLayout();
+  const twoColumn = tablet && landscape;
+  const videoHeight = tablet
+    ? Math.min(460, Math.max(260, winH * 0.48))
+    : Math.min(280, Math.max(170, winH * 0.3));
+  const pageMax = tablet ? Math.min(winW, contentMax) : contentMax;
 
   // Same caption as the former Post Caption page.
   const caption = useCreateStore((state) => state.caption);
@@ -222,6 +235,9 @@ export default function ReelShare() {
       setError('Pick a video first.');
       return;
     }
+    const mix = current.mix ?? { originalVolume: 20, musicVolume: 90 };
+    const videoVolume = Math.max(0, Math.min(1, mix.originalVolume / 100));
+    const musicVolume = Math.max(0, Math.min(1, mix.musicVolume / 100));
     const trimLength = current.trim.end > current.trim.start ? current.trim.end - current.trim.start : 0;
     const duration = trimLength > 0 ? trimLength : current.duration || 15;
     const media: CreateMedia = {
@@ -249,18 +265,66 @@ export default function ReelShare() {
       // Without a server, save the reel on this device so it still appears in
       // Profile > Reels and opens in the Reels player.
       if (!isUploadApiConfigured) {
-        const reelId = useProfileStore.getState().addReel(current.cover ?? media.uri, store.caption, {
+        const profile = useProfileStore.getState();
+        const reelId = profile.addReel(current.cover ?? media.uri, store.caption, {
           video: media.uri,
           audioId: current.audio?.id,
           audioName: current.audio ? `${current.audio.title}${current.audio.artist ? ` · ${current.audio.artist}` : ''}` : undefined,
-          videoVolume: 1,
-          musicVolume: 1,
+          videoVolume,
+          musicVolume,
+          tagged: store.tags.map((tag) => tag.username),
+          tagPins: store.tags.map((tag) => ({
+            username: tag.username,
+            x: tag.x,
+            y: tag.y,
+            time: tag.time ?? 0,
+            track: tag.track ?? [],
+          })),
+          location: store.location?.name,
+          allowDownloads: reelAdvanced.allowDownloads,
         });
+        // Add the same video to the Feed so every surface shows the new reel.
+        if (reelId && !store.settings.hideFromFeed) {
+          const localPost: FeedPost = {
+            id: reelId,
+            author: {
+              id: profile.me,
+              username: profile.me,
+              avatar: profile.users[profile.me]?.avatar ?? '',
+              isVerified: profile.users[profile.me]?.isVerified,
+            },
+            media: [{ id: `${reelId}-video`, type: 'video', url: media.uri, thumbnail: current.cover ?? media.uri }],
+            image: current.cover ?? media.uri,
+            caption: store.caption,
+            tags: (store.caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)),
+            taggedUsers: store.tags.map((tag) => tag.username),
+            location: store.location?.name,
+            locationId: store.location?.id,
+            createdAt: new Date().toISOString(),
+            likes: 0,
+            likedByMe: false,
+            savedByMe: false,
+            comments: [],
+            audio: current.audio
+              ? {
+                  id: current.audio.id,
+                  name: current.audio.title,
+                  artist: current.audio.artist,
+                  videoVolume,
+                  musicVolume,
+                }
+              : undefined,
+            allowDownloads: reelAdvanced.allowDownloads,
+          };
+          useFeedStore.getState().prependPost(localPost);
+        }
         await useReelsStore.getState().load();
+        useReelsStore.getState().setCurrentIndex(0);
+        void useExploreStore.getState().refresh();
         store.clearCreate();
         clearReelDraft();
-        flash(reelId ? 'Your reel was saved on this device' : 'Your reel was shared');
-        router.replace('/home' as never);
+        // Go to the Reels tab: the new reel is first and plays at once.
+        router.replace('/reels' as never);
         return;
       }
       // Burn the text overlays into the video file so the posted reel keeps them.
@@ -280,14 +344,21 @@ export default function ReelShare() {
         cover: current.cover,
         caption: store.caption,
         music,
-        videoVolume: 1,
-        musicVolume: 1,
+        videoVolume,
+        musicVolume,
         audioId: current.audio?.id,
         audioName: current.audio?.title,
-        taggedUsers: store.tags.map((tag) => ({ username: tag.username, x: tag.x, y: tag.y })),
+        taggedUsers: store.tags.map((tag) => ({
+          username: tag.username,
+          x: tag.x,
+          y: tag.y,
+          time: tag.time ?? 0,
+          track: tag.track ?? [],
+        })),
         locationId: store.location?.id,
         audience: AUDIENCE_VALUE[audience],
         hideFromFeed: store.settings.hideFromFeed,
+        allowDownloads: reelAdvanced.allowDownloads,
         signal: abort.signal,
         onProgress: () => {},
         onPublish: () => {},
@@ -308,10 +379,11 @@ export default function ReelShare() {
         sensitive: result.moderation?.status === 'sensitive' || row.sensitive,
       }));
       if (!store.settings.hideFromFeed) useFeedStore.getState().prependPost(feedPostFromRow(row));
+      void useExploreStore.getState().refresh();
       store.clearCreate();
       clearReelDraft();
-      flash('Your reel was shared');
-      router.replace('/home' as never);
+      // Go to the Reels tab: the new reel is first and plays at once.
+      router.replace('/reels' as never);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not share the reel. Try again.');
     } finally {
@@ -333,7 +405,7 @@ export default function ReelShare() {
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Top bar: Back, Share Reel, Share pill */}
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, { paddingHorizontal: gutter }]}>
         <Pressable
           style={styles.backBtn}
           onPress={goEditor}
@@ -356,36 +428,40 @@ export default function ReelShare() {
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 24 + keyboardPad }}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           showsVerticalScrollIndicator={false}>
-          {/* Video box: empty placeholder for the user's own video, or their video */}
-          <Pressable
-            style={styles.videoBox}
-            onPress={goEditor}
-            accessibilityRole="button"
-            accessibilityLabel="Open Reel Editor full screen">
-            {video ? (
-              <Video
-                key={video}
-                source={{ uri: video }}
-                style={styles.userVideo}
-                resizeMode={ResizeMode.COVER}
-                isMuted
-                isLooping
-                shouldPlay
-                useNativeControls={false}
-              />
-            ) : (
-              <View style={styles.emptyVideo} pointerEvents="none">
-                <Ionicons name="camera-outline" size={56} color={BOX_BORDER} />
-                <Text style={styles.emptyText}>{'USER VIDEO WILL GO HERE\n- EMPTY'}</Text>
-              </View>
-            )}
-          </Pressable>
+          <View style={[styles.shareBody, { maxWidth: pageMax, paddingHorizontal: gutter }, twoColumn ? styles.shareBodyRow : null]}>
+            {/* Video box: empty placeholder for the user's own video, or their video */}
+            <Pressable
+              style={[styles.videoBox, { height: videoHeight }, twoColumn ? styles.videoBoxWide : null]}
+              onPress={goEditor}
+              accessibilityRole="button"
+              accessibilityLabel="Open Reel Editor full screen">
+              {video ? (
+                <Video
+                  key={video}
+                  source={{ uri: video }}
+                  style={styles.userVideo}
+                  resizeMode={ResizeMode.CONTAIN}
+                  isMuted
+                  isLooping
+                  shouldPlay
+                  useNativeControls={false}
+                />
+              ) : (
+                <View style={styles.emptyVideo} pointerEvents="none">
+                  <Ionicons name="camera-outline" size={tablet ? 68 : 56} color={BOX_BORDER} />
+                  <Text style={[styles.emptyText, { fontSize: tablet ? 18 : 16 }]}>{'USER VIDEO WILL GO HERE\n- EMPTY'}</Text>
+                </View>
+              )}
+            </Pressable>
 
+            <View style={[styles.fieldsCol, twoColumn ? styles.fieldsColWide : null]}>
           {/* Caption: EMPTY by default; user types their own */}
-          <View style={styles.captionSection}>
+          <View style={[styles.captionSection, { paddingHorizontal: twoColumn ? 0 : 16 }]}>
             <TextInput
               ref={inputRef}
               style={styles.captionInput}
@@ -443,7 +519,7 @@ export default function ReelShare() {
               iconColor={ICON_TAG}
               label="Tag people"
               value={tagValue}
-              onPress={() => open('/create/tag-people')}
+              onPress={() => open('/create/tag-people?reel=1')}
             />
             <Row
               ionicon="location-outline"
@@ -457,7 +533,7 @@ export default function ReelShare() {
               iconColor={ICON_MUSIC}
               label="Add music"
               value={audioTitle || undefined}
-              onPress={() => open('/reel/audio')}
+              onPress={() => open('/reel/audio?from=share')}
             />
             <Row
               ionicon="people-outline"
@@ -484,13 +560,16 @@ export default function ReelShare() {
           </View>
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
+            </View>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Bottom Share */}
-      <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
+      {/* Bottom Share: hidden while typing so the caption sits on the keyboard */}
+      {!keyboardOpen ? (
+      <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12, paddingHorizontal: gutter }]}>
         <Pressable
-          style={[styles.shareBtn, publishing ? styles.disabled : null]}
+          style={[styles.shareBtn, { minHeight: touchTarget === 48 ? 52 : 50, maxWidth: pageMax, alignSelf: 'center', width: '100%' }, publishing ? styles.disabled : null]}
           onPress={() => void onShare()}
           disabled={publishing}
           accessibilityRole="button"
@@ -503,6 +582,7 @@ export default function ReelShare() {
           )}
         </Pressable>
       </View>
+      ) : null}
 
       {/* GIF picker (former GIPHY sheet) */}
       <GiphyPickerSheet
@@ -515,9 +595,11 @@ export default function ReelShare() {
 
       {/* Mention picker sheet */}
       <Modal visible={mentionOpen} transparent animationType="slide" onRequestClose={() => setMentionOpen(false)}>
-        <View style={styles.sheetRoot}>
+        <KeyboardAvoidingView
+          style={[styles.sheetRoot, { paddingBottom: keyboardPad }]}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Pressable style={styles.sheetBackdrop} onPress={() => setMentionOpen(false)} accessibilityLabel="Close mention picker" />
-          <View style={styles.sheetPanel}>
+          <View style={[styles.sheetPanel, { paddingBottom: insets.bottom + keyboardPad + 12 }]}>
             <View style={styles.sheetHandle} />
             <Text style={styles.sheetTitle}>Mention someone</Text>
             <View style={styles.mentionSearch}>
@@ -556,7 +638,7 @@ export default function ReelShare() {
               )}
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -614,8 +696,8 @@ const styles = StyleSheet.create({
   backBtn: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' },
   topTitle: { flex: 1, textAlign: 'center', color: TEXT, fontSize: 21, fontFamily: fonts2026.sansBold },
   topShare: {
-    minWidth: 78,
-    height: 40,
+    minWidth: 82,
+    height: 44,
     borderRadius: 20,
     backgroundColor: BLUE,
     alignItems: 'center',
@@ -625,10 +707,22 @@ const styles = StyleSheet.create({
   },
   topShareText: { color: WHITE, fontSize: 16, fontFamily: fonts2026.sansSemiBold },
   disabled: { opacity: 0.6 },
+  shareBody: {
+    width: '100%',
+    alignSelf: 'center',
+  },
+  shareBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 24,
+    paddingTop: 8,
+  },
+  videoBoxWide: { flex: 1.05, marginTop: 6 },
+  fieldsCol: { width: '100%' },
+  fieldsColWide: { flex: 1.1, minWidth: 300 },
   videoBox: {
     marginTop: 14,
-    marginHorizontal: 18,
-    height: 250,
+    marginHorizontal: 0,
     borderRadius: 16,
     backgroundColor: BOX_BG,
     borderWidth: 1.5,

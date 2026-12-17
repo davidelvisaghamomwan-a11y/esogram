@@ -23,6 +23,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,6 +33,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { useLayout } from '@/lib/layout';
 import type { Location as Place } from '@/lib/mockLocations';
 import { useCreateStore, type CreateLocation } from '@/store/createStore';
 import { useLocationStore } from '@/store/locationStore';
@@ -76,6 +80,8 @@ function matches(place: Place, query: string): boolean {
 
 export default function AddLocation() {
   const insets = useSafeAreaInsets();
+  const keyboardPad = useKeyboardPadding();
+  const { gutter, contentMax } = useLayout();
   const savedLocation = useCreateStore((state) => state.location);
   const setLocation = useCreateStore((state) => state.setLocation);
   const setSelectedLocation = useLocationStore((state) => state.setSelectedLocation);
@@ -160,7 +166,9 @@ export default function AddLocation() {
   }, [rememberRecent, selected, setLocation, setSelectedLocation]);
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.root, { paddingTop: insets.top }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {/* Top bar: Back, Add location, Done */}
       <View style={styles.topBar}>
         <Pressable
@@ -210,8 +218,10 @@ export default function AddLocation() {
       {/* Location rows */}
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 12 + keyboardPad, paddingHorizontal: gutter, maxWidth: contentMax, width: '100%', alignSelf: 'center' }]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}>
         {baseList.length === 0 ? (
           <Text style={styles.emptyText}>No locations found for “{query.trim()}”.</Text>
@@ -252,7 +262,7 @@ export default function AddLocation() {
       <Text style={[styles.bottomHint, { paddingBottom: insets.bottom + 14 }]}>
         Choose a location to add to your post.
       </Text>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 

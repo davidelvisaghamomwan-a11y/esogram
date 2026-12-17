@@ -64,6 +64,11 @@ export const DEFAULT_REEL_ADVANCED: ReelAdvanced = {
   scheduledAt: null,
 };
 
+export type ReelMix = { originalVolume: number; musicVolume: number };
+
+/** Original video audio starts low (20%), music starts high (90%). */
+export const DEFAULT_REEL_MIX: ReelMix = { originalVolume: 20, musicVolume: 90 };
+
 export type ReelTrim = { start: number; end: number };
 export type ReelClip = { id: string; start: number; end: number };
 
@@ -96,6 +101,8 @@ export type ReelDraftState = {
   cover: string | null;
   /** Reel Advanced Settings (same as Post + allow downloads + schedule). */
   advanced: ReelAdvanced;
+  /** Audio Mix: original video volume and music volume, 0-100. */
+  mix: ReelMix;
 };
 
 let state: ReelDraftState = {
@@ -111,6 +118,7 @@ let state: ReelDraftState = {
   speed: 1,
   cover: null,
   advanced: { ...DEFAULT_REEL_ADVANCED },
+  mix: { ...DEFAULT_REEL_MIX },
 };
 
 export function peekReelDraft(): ReelDraftState {
@@ -135,6 +143,10 @@ export function setReelTimer(timer: ReelTimerConfig | null): void {
 
 export function setReelSpeed(speed: ReelSpeed): void {
   state = { ...state, speed };
+}
+
+export function setReelMix(mix: Partial<ReelMix>): void {
+  state = { ...state, mix: { ...state.mix, ...mix } };
 }
 
 /** Discard editor edits (trim, clips, texts, stickers) but keep audio/effect/speed. */
@@ -163,5 +175,6 @@ export function clearReelDraft(): void {
     speed: 1,
     cover: null,
     advanced: { ...DEFAULT_REEL_ADVANCED },
+    mix: { ...DEFAULT_REEL_MIX },
   };
 }

@@ -78,6 +78,11 @@ export type FeedState = {
   toggleCommentLike: (commentId: string) => void;
   /** Write a new caption into the device copy of a post. */
   updateCaption: (postId: string, caption: string) => void;
+  /** Keep caption, tags and location in step after an edit. */
+  updatePostEdits: (
+    postId: string,
+    patch: Partial<Pick<FeedPost, 'caption' | 'location' | 'locationId' | 'taggedUsers'>>
+  ) => void;
   hidePost: (postId: string) => void;
   /** Clear the mark that kept a post out of the feed, after a restore. */
   unhide: (postId: string) => void;
@@ -413,6 +418,14 @@ export const useFeedStore = create<FeedState>()((set, get) => ({
       captions: { ...state.captions, [postId]: caption },
       posts: state.posts.map((post) =>
         post.id === postId ? { ...post, caption } : post
+      ),
+    })),
+
+  updatePostEdits: (postId, patch) =>
+    set((state) => ({
+      captions: patch.caption !== undefined ? { ...state.captions, [postId]: patch.caption } : state.captions,
+      posts: state.posts.map((post) =>
+        post.id === postId ? { ...post, ...patch } : post
       ),
     })),
 

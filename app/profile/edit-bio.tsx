@@ -6,8 +6,17 @@
  * screens show the same text afterwards.
  */
 import { useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { AppHeader } from '@/components/ui/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { SPACE } from '@/lib/design';
@@ -20,6 +29,7 @@ const LIMIT = 150;
 
 export default function EditBioScreen() {
   const theme = useTheme();
+  const keyboardPad = useKeyboardPadding();
   const me = useProfileStore((state) => state.me);
   const account = useProfileStore((state) => state.users[state.me]);
   const updateUser = useProfileStore((state) => state.updateUser);
@@ -38,7 +48,15 @@ export default function EditBioScreen() {
         title="Bio"
         textAction={{ label: 'Save', onPress: save, disabled: bio.trim().length === 0 }}
       />
-      <View style={styles.content}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={[styles.content, { paddingBottom: SPACE.lg + keyboardPad }]}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
         <View style={[styles.field, { borderColor: theme.border, backgroundColor: theme.input }]}>
           <TextInput
             value={bio}
@@ -64,13 +82,15 @@ export default function EditBioScreen() {
         </Text>
         {saved ? <Text style={[type.caption, { color: theme.success }]}>Bio saved</Text> : null}
         <Button label="Save" onPress={save} disabled={bio.trim().length === 0} fullWidth />
-      </View>
+      </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
+  flex: { flex: 1 },
   content: { padding: SPACE.lg, gap: SPACE.md },
   field: {
     borderWidth: StyleSheet.hairlineWidth,

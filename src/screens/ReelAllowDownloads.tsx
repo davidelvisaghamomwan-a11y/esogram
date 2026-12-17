@@ -26,6 +26,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayout } from '@/lib/layout';
 import { useNotificationStore } from '@/store/notificationStore';
 import { DEFAULT_REEL_ADVANCED, peekReelDraft, updateReelDraft } from '../navigation/reelDraft';
 import { fonts2026 } from '../theme/fonts2026';
@@ -47,6 +48,7 @@ function flash(message: string) {
 
 export default function ReelAllowDownloads() {
   const insets = useSafeAreaInsets();
+  const { gutter, contentMax, tablet, touchTarget } = useLayout();
   const draft = peekReelDraft();
   const video = draft.video;
 
@@ -77,17 +79,19 @@ export default function ReelAllowDownloads() {
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Top bar: Back, Allow Downloads, Done */}
-      <View style={styles.topBar}>
-        <Pressable style={styles.topIcon} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to Advanced Settings">
+      <View style={[styles.topBar, { paddingHorizontal: gutter }]}>
+        <Pressable style={[styles.topIcon, { minHeight: touchTarget }]} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to Advanced Settings">
           <Ionicons name="chevron-back" size={30} color={TEXT} />
         </Pressable>
         <Text style={styles.topTitle}>Allow Downloads</Text>
-        <Pressable style={styles.topDone} onPress={onDone} accessibilityRole="button" accessibilityLabel="Done, save download choice">
+        <Pressable style={[styles.topDone, { minHeight: touchTarget }]} onPress={onDone} accessibilityRole="button" accessibilityLabel="Done, save download choice">
           <Text style={styles.topDoneText}>Done</Text>
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingHorizontal: gutter, paddingBottom: insets.bottom + 28, maxWidth: contentMax, width: '100%', alignSelf: 'center' }]}
+        showsVerticalScrollIndicator={false}>
         {/* Video box: EMPTY placeholder or the user's own preview, with download badge */}
         <View style={styles.boxWrap}>
           <Pressable
@@ -100,7 +104,7 @@ export default function ReelAllowDownloads() {
                 key={video}
                 source={{ uri: video }}
                 style={styles.userVideo}
-                resizeMode={ResizeMode.COVER}
+                resizeMode={ResizeMode.CONTAIN}
                 isMuted
                 isLooping
                 shouldPlay={playing}
@@ -191,6 +195,7 @@ const styles = StyleSheet.create({
   boxWrap: { alignItems: 'center', marginTop: 12 },
   videoBox: {
     width: '72%',
+    maxWidth: 340,
     aspectRatio: 0.92,
     borderRadius: 16,
     backgroundColor: BOX_BG,

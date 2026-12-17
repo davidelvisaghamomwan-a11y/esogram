@@ -30,11 +30,13 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Audio, ResizeMode, Video } from 'expo-av';
 import * as ImagePicker from 'expo-image-picker';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -43,6 +45,8 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayout } from '@/lib/layout';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import { getAudiusStreamUrl, getTrendingAudiusTracks, searchAudiusTracks } from '@/lib/audius';
 import { formatTrackTime, toAppTrack } from '@/lib/globalMusic';
 import { useMusicStore } from '@/store/musicStore';
@@ -75,7 +79,10 @@ function flash(message: string) {
 }
 
 export default function ReelAudio() {
+  const { from } = useLocalSearchParams<{ from?: string }>();
   const insets = useSafeAreaInsets();
+  const { gutter, contentMax } = useLayout();
+  const keyboardPad = useKeyboardPadding();
   const draft = peekReelDraft();
 
   const [selectedVideo, setSelectedVideo] = useState<string | null>(draft.video);
@@ -415,7 +422,9 @@ export default function ReelAudio() {
   };
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top }]}>
+    <KeyboardAvoidingView
+      style={[styles.root, { paddingTop: insets.top }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {/* Top bar: back <, Audio, X */}
       <View style={styles.topBar}>
         <Pressable style={styles.topIcon} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back, keep audio">
@@ -428,8 +437,11 @@ export default function ReelAudio() {
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        style={styles.flex}
+        contentContainerStyle={{ ...styles.content, paddingHorizontal: gutter, paddingBottom: insets.bottom + 18 + keyboardPad, maxWidth: contentMax, width: '100%', alignSelf: 'center' }}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+        automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
         showsVerticalScrollIndicator={false}>
         {/* Empty user video box; tap opens the phone gallery */}
         <Pressable
@@ -441,7 +453,7 @@ export default function ReelAudio() {
             <Video
               source={{ uri: selectedVideo }}
               style={styles.userVideo}
-              resizeMode={ResizeMode.COVER}
+              resizeMode={ResizeMode.CONTAIN}
               isMuted
               shouldPlay
               isLooping
@@ -454,6 +466,24 @@ export default function ReelAudio() {
               <Text style={styles.emptySub}>Select a video to preview its audio</Text>
             </View>
           )}
+        </Pressable>
+
+        {/* Audio Mix: opens the mixer for original video + music volume */}
+        <Pressable
+          style={styles.mixRow}
+          onPress={() => router.push(`/reel/audio-mix${from ? `?from=${from}` : ''}` as never)}
+          accessibilityRole="button"
+          accessibilityLabel="Audio Mix">
+          <View style={styles.mixIcon}>
+            <Ionicons name="options" size={22} color={BLACK} />
+          </View>
+          <View style={styles.mixInfo}>
+            <Text style={styles.mixTitle}>Audio Mix</Text>
+            <Text style={styles.mixSub}>
+              Original {Math.round(draft.mix.originalVolume)}% · Music {Math.round(draft.mix.musicVolume)}%
+            </Text>
+          </View>
+          <Ionicons name="chevron-forward" size={22} color={GRAY} />
         </Pressable>
 
         {/* Search bar: live filter; X clears back to Trending */}
@@ -517,7 +547,7 @@ export default function ReelAudio() {
       </ScrollView>
 
       {/* Bottom player: white, top border gray, RED icon, BLACK circle, Use Audio */}
-      <View style={[styles.player, { paddingBottom: insets.bottom + 8 }]}>
+      <View style={[styles.player, { paddingBottom: insets.bottom + 8 + keyboardPad }]}>
         <View style={styles.songIcon}>
           <MaterialCommunityIcons name="music-note" size={24} color={RED} />
         </View>
@@ -580,7 +610,7 @@ export default function ReelAudio() {
           </View>
         </View>
       </Modal>
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -588,6 +618,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: WHITE,
+  },
+  flex: {
+    flex: 1,
   },
   topBar: {
     height: 56,
@@ -609,7 +642,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts2026.sansBold,
   },
   content: {
-    paddingHorizontal: 16,
     paddingBottom: 18,
   },
   videoBox: {
@@ -647,6 +679,27 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontFamily: fonts2026.sans,
   },
+  mixRow: {
+    marginTop: 14,
+    minHeight: 64,
+    borderRadius: 14,
+    backgroundColor: INPUT_BG,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+  },
+  mixIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: WHITE,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mixInfo: { flex: 1 },
+  mixTitle: { color: BLACK, fontSize: 17, fontFamily: fonts2026.sansSemiBold },
+  mixSub: { color: GRAY, fontSize: 14, marginTop: 2, fontFamily: fonts2026.sans },
   searchBar: {
     marginTop: 14,
     height: 48,

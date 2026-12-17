@@ -45,10 +45,13 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
+import { useLayout } from '@/lib/layout';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useCreateStore } from '@/store/createStore';
 import { useFeedStore } from '@/store/feedStore';
+import { useExploreStore } from '@/store/exploreStore';
 import { fonts2026 } from '../theme/fonts2026';
 import { backToPostFilter, peekPostDraft, type AudienceChoice } from '../navigation/PostFlow';
 
@@ -61,6 +64,9 @@ const THUMB = '#E5E5E5';
 
 export default function PostCaption() {
   const insets = useSafeAreaInsets();
+  const { width: winW, height: winH, gutter, contentMax, tablet, landscape, touchTarget } = useLayout();
+  const pageMax = tablet ? Math.min(winW, landscape ? 900 : 760) : contentMax;
+  const keyboardPad = useKeyboardPadding();
 
   const caption = useCreateStore((state) => state.caption);
   const setCaption = useCreateStore((state) => state.setCaption);
@@ -125,6 +131,7 @@ export default function PostCaption() {
         onProgress: (_value, label) => setPostingLabel(label || 'Posting...'),
       });
       clearCreate();
+      void useExploreStore.getState().refresh();
       useFeedStore.getState().showToast('Your post was shared');
       router.replace('/home' as never);
     } catch (error) {
@@ -147,7 +154,7 @@ export default function PostCaption() {
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Top bar: Back, New post, Share */}
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, { paddingHorizontal: gutter }]}>
         <TouchableOpacity
           style={styles.backBtn}
           onPress={onBack}
@@ -160,7 +167,7 @@ export default function PostCaption() {
           <Text style={styles.title}>New post</Text>
         </View>
         <TouchableOpacity
-          style={[styles.shareBtn, publishing ? styles.disabled : null]}
+          style={[styles.shareBtn, { minHeight: touchTarget }, publishing ? styles.disabled : null]}
           onPress={() => void onShare()}
           disabled={publishing}
           accessibilityRole="button"
@@ -176,11 +183,13 @@ export default function PostCaption() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView
           style={styles.flex}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 24 + keyboardPad, maxWidth: pageMax, width: '100%', alignSelf: 'center' }}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           showsVerticalScrollIndicator={false}>
           {/* Top row: gray thumbnail + caption input */}
-          <View style={styles.captionRow}>
+          <View style={[styles.captionRow, { paddingHorizontal: gutter }]}>
             <View style={styles.thumb}>
               <Ionicons name="image-outline" size={28} color="#9A9A9A" />
             </View>
@@ -343,8 +352,8 @@ const styles = StyleSheet.create({
     fontFamily: fonts2026.sansBold,
   },
   shareBtn: {
-    minWidth: 72,
-    height: 36,
+    minWidth: 76,
+    height: 44,
     borderRadius: 10,
     backgroundColor: BLUE,
     alignItems: 'center',

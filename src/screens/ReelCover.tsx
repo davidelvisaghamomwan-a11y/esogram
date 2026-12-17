@@ -37,6 +37,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayout } from '@/lib/layout';
 import { useNotificationStore } from '@/store/notificationStore';
 import { peekReelDraft, updateReelDraft } from '../navigation/reelDraft';
 import { fonts2026 } from '../theme/fonts2026';
@@ -64,6 +65,9 @@ function frameLabel(seconds: number): string {
 
 export default function ReelCover() {
   const insets = useSafeAreaInsets();
+  const { width: winW, height: winH, gutter, tablet, touchTarget } = useLayout();
+  const boxHeight = tablet ? Math.min(460, Math.max(300, winH * 0.45)) : Math.min(340, Math.max(220, winH * 0.4));
+  const pageMax = tablet ? Math.min(winW, 760) : winW;
   const draft = peekReelDraft();
   const video = draft.video;
   const duration = draft.duration || 15;
@@ -243,19 +247,21 @@ export default function ReelCover() {
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Top bar: Back, Add Cover, Done */}
       <View style={styles.topBar}>
-        <Pressable style={styles.topIcon} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to Share Reel">
+        <Pressable style={[styles.topIcon, { minHeight: touchTarget }]} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to Share Reel">
           <Ionicons name="chevron-back" size={30} color={BLACK} />
         </Pressable>
         <Text style={styles.topTitle}>Add Cover</Text>
-        <Pressable style={styles.topDone} onPress={onDone} accessibilityRole="button" accessibilityLabel="Done, save cover">
+        <Pressable style={[styles.topDone, { minHeight: touchTarget }]} onPress={onDone} accessibilityRole="button" accessibilityLabel="Done, save cover">
           <Text style={styles.topDoneText}>Done</Text>
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingHorizontal: gutter, paddingBottom: insets.bottom + 28, maxWidth: pageMax, width: '100%', alignSelf: 'center' }]}
+        showsVerticalScrollIndicator={false}>
         {/* Big cover box: empty placeholder, or the picked cover with drag + pinch */}
         <View style={styles.outerBox}>
-          <View style={styles.innerBox} {...panResponder.panHandlers}>
+          <View style={[styles.innerBox, { height: boxHeight }]} {...panResponder.panHandlers}>
             {cover ? (
               <Image
                 source={{ uri: cover }}
@@ -263,7 +269,7 @@ export default function ReelCover() {
                   styles.coverImage,
                   { transform: [{ translateX: offset.x }, { translateY: offset.y }, { scale }] },
                 ]}
-                resizeMode="cover"
+                resizeMode="contain"
               />
             ) : (
               <View style={styles.emptyBox} pointerEvents="none">
@@ -367,7 +373,6 @@ const styles = StyleSheet.create({
     padding: 14,
   },
   innerBox: {
-    height: 360,
     borderRadius: 18,
     backgroundColor: BOX_BG,
     overflow: 'hidden',

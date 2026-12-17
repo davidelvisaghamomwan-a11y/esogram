@@ -28,6 +28,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayout } from '@/lib/layout';
 import { useCreateStore } from '@/store/createStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { peekPostDraft, type ScheduledAt } from '../navigation/PostFlow';
@@ -114,6 +115,7 @@ function flash(message: string) {
 
 export default function ReelAdvancedSettings() {
   const insets = useSafeAreaInsets();
+  const { height: winH, gutter, contentMax, tablet, touchTarget } = useLayout();
   const draft = peekReelDraft();
   const video = draft.video;
 
@@ -181,20 +183,22 @@ export default function ReelAdvancedSettings() {
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Top bar: Back, Advanced Settings, Done */}
-      <View style={styles.topBar}>
-        <Pressable style={styles.topIcon} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to Share Reel">
+      <View style={[styles.topBar, { paddingHorizontal: gutter }]}>
+        <Pressable style={[styles.topIcon, { minHeight: touchTarget }]} onPress={onBack} accessibilityRole="button" accessibilityLabel="Back to Share Reel">
           <Ionicons name="chevron-back" size={30} color={TEXT} />
         </Pressable>
         <Text style={styles.topTitle}>Advanced Settings</Text>
-        <Pressable style={styles.topDone} onPress={onDone} accessibilityRole="button" accessibilityLabel="Done, save settings">
+        <Pressable style={[styles.topDone, { minHeight: touchTarget }]} onPress={onDone} accessibilityRole="button" accessibilityLabel="Done, save settings">
           <Text style={styles.topDoneText}>Done</Text>
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingHorizontal: gutter, paddingBottom: insets.bottom + 28, maxWidth: contentMax, width: '100%', alignSelf: 'center' }]}
+        showsVerticalScrollIndicator={false}>
         {/* Video box: empty placeholder for the user's own video, or their preview */}
         <Pressable
-          style={styles.videoBox}
+          style={[styles.videoBox, { height: tablet ? Math.min(380, Math.max(230, winH * 0.36)) : Math.min(240, Math.max(150, winH * 0.24)) }]}
           onPress={() => video && setPlaying((value) => !value)}
           accessibilityRole="button"
           accessibilityLabel={video ? 'Toggle video preview' : 'User video preview placeholder'}>
@@ -203,7 +207,7 @@ export default function ReelAdvancedSettings() {
               key={video}
               source={{ uri: video }}
               style={styles.userVideo}
-              resizeMode={ResizeMode.COVER}
+              resizeMode={ResizeMode.CONTAIN}
               isMuted
               isLooping
               shouldPlay={playing}
@@ -354,7 +358,7 @@ const styles = StyleSheet.create({
   rowTouch: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
   rowText: { flex: 1 },
   rowTitle: { color: TEXT, fontSize: 16.5, fontFamily: fonts2026.sansMedium },
-  rowSubtitle: { color: MUTED, fontSize: 12.5, marginTop: 2, fontFamily: fonts2026.sans },
+  rowSubtitle: { color: MUTED, fontSize: 14, marginTop: 2, fontFamily: fonts2026.sans },
   track: {
     width: 52,
     height: 32,

@@ -21,10 +21,11 @@ type Props = {
 export function ExploreGrid({ posts, onPress, refreshing = false, onRefresh, header, empty, footer, largeTiles = false }: Props) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
-  const { contentMax, safeBottom } = useLayout();
-  const wallWidth = Math.min(width, contentMax);
-  const unit = (wallWidth - 4) / 3;
-  const large = unit * 2 + 2;
+  const { contentMax, safeBottom, gridColumns, gridMaxWidth } = useLayout();
+  const wallWidth = Math.min(width, gridMaxWidth);
+  const gap = 2;
+  const unit = (wallWidth - gap * (gridColumns - 1)) / gridColumns;
+  const large = unit * 2 + gap;
   const tile = (post: ExplorePost, size: number) => (
     <TouchableOpacity
       key={post.id}
@@ -44,14 +45,14 @@ export function ExploreGrid({ posts, onPress, refreshing = false, onRefresh, hea
     refreshControl: onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined,
     keyboardShouldPersistTaps: 'handled' as const,
     showsVerticalScrollIndicator: false,
-    contentContainerStyle: { width: '100%' as const, maxWidth: contentMax, alignSelf: 'center' as const, paddingBottom: safeBottom + 24 },
+    contentContainerStyle: { width: '100%' as const, maxWidth: gridMaxWidth, alignSelf: 'center' as const, paddingBottom: safeBottom + 24 },
   };
-  if (!largeTiles) {
+  if (!largeTiles || gridColumns !== 3) {
     return (
       <FlatList
         {...common}
-        key="uniform"
-        numColumns={3}
+        key={`uniform-${gridColumns}`}
+        numColumns={gridColumns}
         columnWrapperStyle={styles.row}
         data={posts}
         keyExtractor={(post) => post.id}

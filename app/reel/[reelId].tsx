@@ -12,6 +12,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { ReelFeed } from '@/components/reels/ReelFeed';
 
 export default function ReelScreen() {
@@ -28,12 +29,15 @@ export default function ReelScreen() {
 
   // Only the video player can rotate. The feed and profile lock portrait in
   // app/_layout, and this screen unlocks, then locks back when it closes.
+  const { width } = useWindowDimensions();
+  const allowLandscape = width >= 600;
   useEffect(() => {
-    ScreenOrientation.unlockAsync().catch(() => {});
+    if (allowLandscape) ScreenOrientation.unlockAsync().catch(() => {});
     return () => {
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+      if (allowLandscape) ScreenOrientation.unlockAsync().catch(() => {});
+      else ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
     };
-  }, []);
+  }, [allowLandscape]);
 
   return (
     <>

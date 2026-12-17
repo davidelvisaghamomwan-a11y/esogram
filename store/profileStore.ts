@@ -106,8 +106,17 @@ export type ProfileState = {
       musicVolume?: number;
       tagged?: string[];
       location?: string;
+      allowDownloads?: boolean;
+      tagPins?: ProfileReel['tagPins'];
     }
   ) => string;
+  /** Keeps the device copy in step after a caption edit. */
+  updatePostCaption: (postId: string, caption: string) => void;
+  updateReelCaption: (reelId: string, caption: string) => void;
+  updateReelEdits: (
+    reelId: string,
+    patch: Partial<Pick<ProfileReel, 'caption' | 'tagPins' | 'tagged' | 'location'>>
+  ) => void;
   addLink: (title: string, url: string) => void;
   updateLink: (id: string, patch: Partial<ProfileLink>) => void;
   deleteLink: (id: string) => void;
@@ -467,6 +476,8 @@ export const useProfileStore = create<ProfileState>()(
               effects: meta?.effectId ? [meta.effectId] : [],
               tagged: meta?.tagged ?? [],
               location: meta?.location ?? '',
+              allowDownloads: meta?.allowDownloads ?? true,
+              tagPins: meta?.tagPins,
               createdAt: new Date().toISOString(),
               likes: 0,
               comments: 0,
@@ -478,6 +489,25 @@ export const useProfileStore = create<ProfileState>()(
         }));
         return id;
       },
+
+      updatePostCaption: (postId, caption) =>
+        set((state) => ({
+          posts: state.posts.map((post) =>
+            post.id === postId
+              ? { ...post, caption, hashtags: (caption.match(/#[\w]+/g) ?? []).map((tag) => tag.slice(1)) }
+              : post
+          ),
+        })),
+
+      updateReelCaption: (reelId, caption) =>
+        set((state) => ({
+          reels: state.reels.map((reel) => (reel.id === reelId ? { ...reel, caption } : reel)),
+        })),
+
+      updateReelEdits: (reelId, patch) =>
+        set((state) => ({
+          reels: state.reels.map((reel) => (reel.id === reelId ? { ...reel, ...patch } : reel)),
+        })),
 
       /** POST /users/me/links */
       addLink: (title, url) =>

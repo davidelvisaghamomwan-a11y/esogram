@@ -53,7 +53,7 @@ const SLOTS: (TabKey | 'create')[] = ['home', 'explore', 'create', 'reels', 'pro
 
 export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   const theme = useTheme();
-  const { safeBottom } = useLayout();
+  const { safeBottom, tablet } = useLayout();
 
   const activeRoute = (state.routes[state.index]?.name ?? 'home') as TabKey;
   const activeTab = useTabStore((store) => store.activeTab);
@@ -130,6 +130,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
         style={[
           styles.bar,
           {
+            minHeight: tablet ? 72 : 60,
             backgroundColor: theme.background,
             borderTopColor: theme.border,
             paddingBottom: Math.max(safeBottom, 6),
@@ -159,12 +160,12 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
                 accessibilityState={{ selected: active }}
                 accessibilityLabel="Profile"
                 accessibilityHint="Long press for accounts and settings"
-                style={styles.slot}>
+                style={[styles.slot, tablet ? { minHeight: 60 } : null]}>
                 {/* 28 px: the photo, or the person icon when there is none. */}
                 <EsogramAvatar
                   imageUrl={myAvatar}
                   username={me}
-                  size={28}
+                  size={tablet ? 32 : 28}
                   fallbackIcon="person"
                   ringColor={ring ? theme.accent : undefined}
                   ringWidth={1}
@@ -198,7 +199,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
                         ? 'reels-filled'
                         : 'reels'
                 }
-                size={26}
+                size={tablet ? 30 : 26}
                 color={color}
               />
               {dot ? (

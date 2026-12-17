@@ -24,5 +24,5 @@ export function openPostEditor(post: Pick<FeedPost, 'id' | 'caption' | 'media'>)
     `caption=${encodeURIComponent(post.caption ?? '')}`,
     `thumb=${encodeURIComponent(firstPicture(post))}`,
   ].join('&');
-  go(`/create/caption?${query}`);
+  go(`/create/reel/caption?${query}`);
 }

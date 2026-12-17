@@ -91,6 +91,10 @@ export type ProfileReel = {
   tagged?: string[];
   location?: string;
   shares?: number;
+  /** False hides the Download action on this reel. */
+  allowDownloads?: boolean;
+  /** Reel tag positions, show times and movement keyframes. */
+  tagPins?: { username: string; x: number; y: number; time?: number; track?: { t: number; x: number; y: number }[] }[];
 };
 
 export type StorySlide = {

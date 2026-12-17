@@ -37,6 +37,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useKeyboardPadding } from '@/lib/hooks/useKeyboardPadding';
 import {
   clearStoryTextDraft,
   DEFAULT_STORY_TEXT,
@@ -98,6 +99,7 @@ function labelFor(value: string): string {
 
 export default function StoryText() {
   const insets = useSafeAreaInsets();
+  const keyboardPad = useKeyboardPadding();
   const saved = peekStoryTextDraft() ?? DEFAULT_STORY_TEXT;
 
   const [text, setText] = useState(saved.text);
@@ -288,7 +290,7 @@ export default function StoryText() {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.root, { paddingTop: insets.top }]}
+      style={[styles.root, { paddingTop: insets.top, paddingBottom: Platform.OS === 'ios' ? 0 : keyboardPad }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       {/* Top bar: Back, Done */}
       <View style={styles.topBar}>
@@ -455,7 +457,9 @@ export default function StoryText() {
 
       {/* Custom colour modal */}
       <Modal visible={customOpen} transparent animationType="fade" onRequestClose={() => setCustomOpen(false)}>
-        <View style={styles.modalRoot}>
+        <KeyboardAvoidingView
+          style={[styles.modalRoot, { paddingBottom: Platform.OS === 'ios' ? 0 : keyboardPad }]}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setCustomOpen(false)} />
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Custom color</Text>
@@ -505,7 +509,7 @@ export default function StoryText() {
               </Pressable>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </KeyboardAvoidingView>
   );

@@ -22,12 +22,15 @@ type Props = {
   onReport: () => void;
   onCopyLink: () => void;
   onShare: () => void;
+  /** Saves the reel video to the phone; shown only when the author allows it. */
+  onDownload?: () => void;
   onAudio: () => void;
   onEffect: () => void;
   /** Hides the effect row on a reel that used no camera effect. */
   effectId?: string;
   onProfile: () => void;
   onFollow: () => void;
+  onEdit: () => void;
   onArchive: () => void;
   onDelete: () => void;
   /** The sound state, so the mute tap that left the top bar still exists. */
@@ -47,11 +50,13 @@ export function ReelOptionsSheet({
   onReport,
   onCopyLink,
   onShare,
+  onDownload,
   onAudio,
   onEffect,
   effectId,
   onProfile,
   onFollow,
+  onEdit,
   onArchive,
   onDelete,
   muted,
@@ -68,6 +73,11 @@ export function ReelOptionsSheet({
 
       {isOwn ? (
         <>
+          <ReelSheetRow
+            icon={<Ionicons name="create-outline" size={21} color="#FFFFFF" />}
+            label="Edit"
+            onPress={onEdit}
+          />
           <ReelSheetRow
             icon={<Ionicons name="archive-outline" size={21} color="#FFFFFF" />}
             label="Archive"
@@ -94,6 +104,13 @@ export function ReelOptionsSheet({
             label="Share to…"
             onPress={onShare}
           />
+          {reel.allowDownloads && onDownload ? (
+            <ReelSheetRow
+              icon={<Ionicons name="download-outline" size={21} color="#FFFFFF" />}
+              label="Download"
+              onPress={onDownload}
+            />
+          ) : null}
         </>
       ) : (
         <>
@@ -128,6 +145,13 @@ export function ReelOptionsSheet({
             label="Share to…"
             onPress={onShare}
           />
+          {reel.allowDownloads && onDownload ? (
+            <ReelSheetRow
+              icon={<Ionicons name="download-outline" size={21} color="#FFFFFF" />}
+              label="Download"
+              onPress={onDownload}
+            />
+          ) : null}
           <ReelSheetRow
             icon={<Ionicons name="musical-notes-outline" size={21} color="#FFFFFF" />}
             label="Audio page"

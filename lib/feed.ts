@@ -116,6 +116,8 @@ export type FeedPost = {
   sensitive?: boolean;
   /** Gifts already sent on this post, shown under the gift icon. */
   gifts?: number;
+  /** False hides the Download action on a reel. */
+  allowDownloads?: boolean;
 };
 
 /** The editor's notes behind a story: what it shows and where it came from. */
@@ -223,6 +225,10 @@ export type PostRow = {
   comments?: CommentRow[];
   /** Present on newer Worker answers: the AI scan marked this post sensitive. */
   sensitive?: boolean;
+  /** 0 hides the Download action on a reel; missing means allowed. */
+  allow_downloads?: number | boolean | null;
+  /** Reel tag positions, show time and movement keyframes from the Worker. */
+  tagged_users?: { username: string; x: number; y: number; time?: number; track?: { t: number; x: number; y: number }[] }[];
 };
 
 type CommentRow = {
@@ -328,8 +334,10 @@ export function feedPostFromRow(row: PostRow): FeedPost {
     ],
     image: url,
     sensitive: Boolean(row.sensitive),
+    allowDownloads: row.allow_downloads === undefined || row.allow_downloads === null ? true : Boolean(row.allow_downloads),
     caption: row.caption ?? '',
     tags: splitTags(row.tags),
+    taggedUsers: Array.isArray(row.tagged_users) ? row.tagged_users.map((tag) => tag.username) : undefined,
     createdAt: row.created_at,
     likes: Number(row.like_count ?? 0),
     likedByMe: Boolean(row.liked_by_me),
