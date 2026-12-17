@@ -10,8 +10,8 @@
  */
 import * as Device from 'expo-device';
 import { useEffect, useMemo } from 'react';
-import { useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLayoutDimensions } from '@/lib/layoutViewport';
 import { foldableOf, useResponsiveStore, type TextSize } from '@/store/responsiveStore';
 import { getColumns, getMaxWidth, RFValue } from '@/utils/responsive';
 
@@ -56,7 +56,7 @@ export type Responsive = {
 const TEXT_SCALE: Record<TextSize, number> = { small: 0.93, normal: 1, large: 1.07 };
 
 export function useResponsive(): Responsive {
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useLayoutDimensions();
   const insets = useSafeAreaInsets();
 
   const setDeviceInfo = useResponsiveStore((state) => state.setDeviceInfo);

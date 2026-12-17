@@ -32,12 +32,13 @@
  * stack, so Back returns to the tab root, not to another tab.
  */
 import { Tabs } from 'expo-router';
-import { Platform, useWindowDimensions } from 'react-native';
+import { Platform } from 'react-native';
 import { BottomTabBar } from '@/components/BottomTabBar';
 import { WEB_NAV_BREAKPOINT } from '@/lib/layout';
+import { useLayoutDimensions } from '@/lib/layoutViewport';
 
 export default function TabsLayout() {
-  const { width } = useWindowDimensions();
+  const { width } = useLayoutDimensions();
   const desktopWeb = Platform.OS === 'web' && width >= WEB_NAV_BREAKPOINT;
   return (
     <Tabs

@@ -71,6 +71,8 @@ type Props = {
   post: FeedPost;
   /** The card is on screen; only visible videos play. */
   isVisible: boolean;
+  /** Optional feed-column width for wide browser layouts. */
+  mediaWidth?: number;
   prepareVideo?: boolean;
   onPlaybackStarted?: (postId: string) => void;
   labels?: Partial<PostLabels>;
@@ -88,7 +90,7 @@ type Props = {
  * The card owns every link inside it, so a caption hashtag, a place tag, a
  * commenter name and the three-dot menu all land on their own deep-link route.
  */
-export function PostCard({ post, isVisible, prepareVideo = false, onPlaybackStarted, labels: overrides, canDelete, onDelete, isTaggedView = false }: Props) {
+export function PostCard({ post, isVisible, mediaWidth, prepareVideo = false, onPlaybackStarted, labels: overrides, canDelete, onDelete, isTaggedView = false }: Props) {
   const theme = useTheme();
   const router = useRouter();
   const labels = { ...DEFAULT_LABELS, ...overrides };
@@ -362,6 +364,7 @@ export function PostCard({ post, isVisible, prepareVideo = false, onPlaybackStar
         <PostMedia
           post={post}
           active={isVisible}
+          mediaWidth={mediaWidth}
           prepare={prepareVideo}
           onPlaybackStarted={onPlaybackStarted}
           labels={labels}

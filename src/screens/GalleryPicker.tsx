@@ -12,6 +12,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
+import * as ImagePicker from 'expo-image-picker';
 import { Audio, ResizeMode, Video } from 'expo-av';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -20,6 +21,7 @@ import {
   AppState,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -165,6 +167,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
   onOpenStory?: (asset: MediaAsset) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const isWeb = Platform.OS === 'web';
   const { height: winH, width: winW } = useWindowDimensions();
   const [mode, setMode] = useState<CreateMode>(route.params?.mode ?? 'reel');
   const modeScroll = useRef<ScrollView>(null);
@@ -206,6 +209,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
   const [trimAsset, setTrimAsset] = useState<MediaAsset | null>(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
+  const [browserError, setBrowserError] = useState('');
 
   const previewHeight = Math.min(winH * 0.46, 430);
   const activeAlbum = albums.find((album) => album.id === albumId) ?? albums[0];
@@ -253,6 +257,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
   );
 
   useEffect(() => {
+    if (isWeb) return;
     if (!permission?.granted) {
       pager.cancel();
       return;
@@ -262,11 +267,12 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
     setActiveId(null);
     setMultiSelect(false);
     void loadAssets(albumId);
-  }, [permission?.granted, albumId, loadAssets, pager]);
+  }, [isWeb, permission?.granted, albumId, loadAssets, pager]);
 
   useEffect(() => () => { albumRequest.current += 1; pager.cancel(); }, [pager]);
 
   useEffect(() => {
+    if (isWeb) return;
     let alive = true;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'active' || !returningFromSettings.current) return;
@@ -281,13 +287,14 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       }).catch(() => {});
     });
     return () => { alive = false; subscription.remove(); };
-  }, [albumId, getPermission, loadAssets]);
+  }, [albumId, getPermission, isWeb, loadAssets]);
 
   const onRefresh = useCallback(async () => {
+    if (isWeb) return;
     setRefreshing(true);
     await loadAssets(albumId);
     setRefreshing(false);
-  }, [albumId, loadAssets]);
+  }, [albumId, isWeb, loadAssets]);
 
   /* ------------------------------ Selection ------------------------------- */
 
@@ -358,6 +365,47 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       }
     } else {
       setActiveId(asset.id);
+    }
+  };
+
+  const chooseBrowserFile = async () => {
+    if (multiSelect && selectedIds.length >= MAX_SELECT) {
+      setBrowserError('Choose up to 10 items. Remove one to add another.');
+      return;
+    }
+    try {
+      // Calling the picker directly from the button keeps the browser's user
+      // gesture, which mobile browsers require before opening the file chooser.
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        allowsMultipleSelection: false,
+        quality: 1,
+      });
+      if (result.canceled || !result.assets[0]) return;
+      const picked = result.assets[0];
+      const isVideo = picked.type === 'video';
+      // Expo's web picker gets video.duration directly from HTMLVideoElement,
+      // which reports seconds (native ImagePicker assets use milliseconds).
+      const duration = isVideo && Number.isFinite(picked.duration) ? Number(picked.duration) : 0;
+      if (isVideo && duration <= 0) {
+        setBrowserError('Could not read this video. Try a different file.');
+        return;
+      }
+      const asset: MediaAsset = {
+        id: picked.uri,
+        uri: picked.uri,
+        type: isVideo ? 'video' : 'photo',
+        width: picked.width,
+        height: picked.height,
+        duration,
+        filename: picked.fileName ?? undefined,
+      };
+      setBrowserError('');
+      pager.updateAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+      if (isVideo && duration < MIN_IMPORT_SECONDS) addAsset(asset);
+      else handlePress(asset);
+    } catch {
+      setBrowserError('Could not open your files. Please try again.');
     }
   };
 
@@ -439,7 +487,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
     </View>
   );
 
-  if (!permission) {
+  if (!isWeb && !permission) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
         {header}
@@ -450,7 +498,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
     );
   }
 
-  if (!permission.granted) {
+  if (!isWeb && !permission?.granted) {
     return (
       <SafeAreaView style={styles.root} edges={['top']}>
         {header}
@@ -463,7 +511,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
           <TouchableOpacity style={styles.permBtn} onPress={() => void askForPermission()}>
             <Text style={styles.permBtnText}>Allow access to photos</Text>
           </TouchableOpacity>
-          {!permission.canAskAgain ? (
+          {!permission?.canAskAgain ? (
             <TouchableOpacity onPress={() => void Linking.openSettings()} style={styles.settingsLink}>
               <Text style={styles.settingsLinkText}>Open Settings</Text>
             </TouchableOpacity>
@@ -527,13 +575,13 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       <View style={styles.toolbar}>
         <Pressable
           style={styles.albumBtn}
-          onPress={() => setDropdownOpen(true)}
+          onPress={isWeb ? () => void chooseBrowserFile() : () => setDropdownOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={`Album ${activeAlbum?.title ?? 'Recents'}. Change album`}>
+          accessibilityLabel={isWeb ? 'Choose photos and videos' : `Album ${activeAlbum?.title ?? 'Recents'}. Change album`}>
           <Text style={styles.albumBtnText} numberOfLines={1}>
-            {activeAlbum?.title ?? 'Recents'}
+            {isWeb ? 'Choose files' : activeAlbum?.title ?? 'Recents'}
           </Text>
-          <Ionicons name="chevron-down" size={16} color={colors.text} />
+          <Ionicons name={isWeb ? 'add' : 'chevron-down'} size={16} color={colors.text} />
         </Pressable>
         <View style={styles.toolbarRight}>
           <TouchableOpacity
@@ -554,7 +602,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
         </View>
       </View>
 
-      {permission.accessPrivileges === 'limited' ? (
+      {!isWeb && permission?.accessPrivileges === 'limited' ? (
         <Pressable
           style={styles.limitedAccess}
           accessibilityRole="button"
@@ -566,6 +614,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
           <Text style={styles.limitedAccessText}>Only selected photos and videos are available. Manage access</Text>
         </Pressable>
       ) : null}
+      {browserError ? <Text accessibilityRole="alert" style={styles.limitedAccessText}>{browserError}</Text> : null}
 
       {/* Grid */}
       <View style={styles.gridWrap} onLayout={(event) => setGridHeight(event.nativeEvent.layout.height)}>
@@ -590,7 +639,8 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
             empty={
               <View style={styles.empty}>
                 <Ionicons name={library.error ? 'cloud-offline-outline' : 'images-outline'} size={34} color={colors.secondary} />
-                <Text style={styles.emptyText}>{library.error ? 'Could not read your photos and videos.' : 'No photos or videos found.'}</Text>
+                <Text style={styles.emptyText}>{isWeb ? 'Choose photos or videos from your device.' : library.error ? 'Could not read your photos and videos.' : 'No photos or videos found.'}</Text>
+                {isWeb ? <TouchableOpacity style={styles.retryButton} onPress={() => void chooseBrowserFile()} accessibilityRole="button" accessibilityLabel="Choose photos and videos"><Text style={styles.retryText}>Choose files</Text></TouchableOpacity> : null}
                 {library.error ? <TouchableOpacity style={styles.retryButton} onPress={() => void loadAssets(albumId)} accessibilityRole="button" accessibilityLabel="Retry loading media"><Text style={styles.retryText}>Try again</Text></TouchableOpacity> : null}
               </View>
             }

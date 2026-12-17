@@ -56,7 +56,7 @@ import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
-NativeSplash.preventAutoHideAsync().catch(() => {});
+if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
 
 /*
  * Deep link routing
@@ -676,15 +676,16 @@ function RootNavigator() {
 
   // The branded splash waits for the wordmark font, so "esogram" never shows in
   // the system font first. A deadline keeps startup moving if the font fails.
-  const splashReady = (brandFontReady && iconsReady && instagramFontsLoaded) || fontDeadline;
+  const splashReady = Platform.OS === 'web' || (brandFontReady && iconsReady && instagramFontsLoaded) || fontDeadline;
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const timer = setTimeout(() => setFontDeadline(true), 3000);
     return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    if (!splashReady) return;
+    if (Platform.OS === 'web' || !splashReady) return;
     // The native splash stays up until the branded one can draw itself.
     NativeSplash.hideAsync().catch(() => {});
     const animation = Animated.timing(opacity, {
@@ -747,7 +748,7 @@ function RootNavigator() {
           <ActivityIndicator size="large" color="#0095F6" />
         </View>
       ) : null}
-      {splashVisible && splashReady && (
+      {Platform.OS !== 'web' && splashVisible && splashReady && (
         <Animated.View
           style={[StyleSheet.absoluteFill, { opacity }]}
           pointerEvents="none">
