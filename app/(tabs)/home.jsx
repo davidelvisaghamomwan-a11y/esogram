@@ -3,6 +3,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   FlatList,
   Image,
   Modal,
@@ -56,7 +57,8 @@ import {
   fetchDeliveredAds,
   recordAdEvent,
 } from '@/lib/api';
-import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
 import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
@@ -182,17 +184,32 @@ const Home = () => {
   const loadAiFirstPage = useCallback(async () => {
     aiGeneration.current += 1;
     const generation = aiGeneration.current;
+    let networkDone = false;
+    // Show the saved character posts at once, then replace them with fresh ones.
+    if (me) {
+      void readCachedAi(me).then((cached) => {
+        if (!cached || networkDone || generation !== aiGeneration.current) return;
+        setAiCharacterList((current) => current.length ? current : cached.characters);
+        setAiPosts((current) => current.length ? current : cached.posts);
+        if (cached.next) aiCursor.current = cached.next;
+      }).catch(() => {});
+    }
     try {
       const [directory, page] = await Promise.all([aiCharactersApi.list(), aiCharactersApi.posts()]);
+      networkDone = true;
       // A newer reload won the race; drop this older answer.
       if (generation !== aiGeneration.current) return;
-      setAiCharacterList(Array.isArray(directory.characters) ? directory.characters : []);
-      setAiPosts((Array.isArray(page.posts) ? page.posts : []).filter(hasAiContent));
+      const characters = Array.isArray(directory.characters) ? directory.characters : [];
+      const characterPosts = (Array.isArray(page.posts) ? page.posts : []).filter(hasAiContent);
+      setAiCharacterList(characters);
+      setAiPosts(characterPosts);
       aiCursor.current = page.next ?? null;
+      if (me) writeCachedAi(me, { characters, posts: characterPosts, next: page.next ?? null });
     } catch {
+      networkDone = true;
       // Keep what Home already shows.
     }
-  }, []);
+  }, [me]);
   useFocusEffect(useCallback(() => {
     void loadAiFirstPage();
     return () => { aiGeneration.current += 1; };
@@ -312,10 +329,21 @@ const Home = () => {
 
   const loadFirstPage = useCallback(async () => {
     const generation = ++feedGeneration.current;
+    let networkDone = false;
     const isCurrent = () => {
       const profile = useProfileStore.getState();
       return generation === feedGeneration.current && profile.me === me && profile.users[me]?.id === suggestionOwnerId;
     };
+    // Show the saved page at once, then replace it with fresh posts.
+    if (isFeedApiConfigured && me) {
+      void readCachedHome(me, feedView).then((cached) => {
+        if (!cached || networkDone || !isCurrent()) return;
+        setPosts((current) => current.length ? current : cached.posts.filter((post) => !hiddenPostIds.includes(post.id)));
+        setStories((current) => current.length ? current : cached.stories);
+        if (cached.cursor) setCursor(cached.cursor);
+        setLoading(false);
+      }).catch(() => {});
+    }
     try {
       const pageRequest = loadHomeFeed(null, PAGE_SIZE, feedView);
       const storySync = useStoryStore.getState().syncFromServer().catch(() => {});
@@ -326,21 +354,27 @@ const Home = () => {
         if (isCurrent()) setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
       });
       const page = await pageRequest;
+      networkDone = true;
       if (!isCurrent()) return;
       const safePosts = Array.isArray(page?.posts) ? page.posts.filter((post) => post && typeof post.id === 'string' && post.author && typeof post.author.username === 'string' && Array.isArray(post.media)) : [];
       const hashtagIds = safePosts.filter((post) => post.source === 'followedHashtag').map((post) => post.id);
       if (feedView === 'forYou' && !page.error && seenHashtagPosts.current) setNewHashtagPosts(hashtagIds.filter((id) => !seenHashtagPosts.current.has(id)).length);
       if (feedView === 'forYou' && !page.error) seenHashtagPosts.current = new Set(hashtagIds);
+      const safeStories = Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
       setPosts(safePosts.filter((post) => !hiddenPostIds.includes(post.id)));
       // A failed request shows its reason, not a bare "No posts yet".
       setFeedError(page.error ?? null);
       // Keep the story tray in sync before adding the feed's story rows, but
       // do not hold the posts while that separate request is pending.
       void storySync.then(() => {
-        if (isCurrent()) setStories(Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : []);
+        if (isCurrent()) setStories(safeStories);
       });
       setCursor(page.cursor);
+      if (me && page.source === 'd1' && !page.error) {
+        writeCachedHome(me, feedView, { posts: safePosts, stories: safeStories, cursor: page.cursor });
+      }
     } catch {
+      networkDone = true;
       if (isCurrent()) showNote('Could not refresh the feed. Pull down to try again.');
     } finally {
       if (isCurrent()) setLoading(false);
@@ -355,6 +389,15 @@ const Home = () => {
       return () => { feedGeneration.current += 1; };
     }, [loadFirstPage])
   );
+
+  // Background sync: when the app leaves the screen, fetch the newest page and
+  // save it, so the next open shows fresh posts at once.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && me) void syncHomeCache(me, feedView).catch(() => {});
+    });
+    return () => subscription.remove();
+  }, [me, feedView]);
 
   useEffect(() => {
     const ad=sponsoredAds[0];
