@@ -98,8 +98,14 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
-  // A tablet shows a 9:16 frame with black bars, not a stretched video.
-  const frameWidth = Math.min(width, Math.round((height * 9) / 16));
+  // Measured height of this player. Each page and the scroll snap use the
+  // exact same number, so one swipe always lands on one full video.
+  const [pageHeight, setPageHeight] = useState(0);
+  // A tablet shows a 9:16 frame centred in the screen, never stretched or cut.
+  const frameWidth = Math.min(
+    width,
+    Math.round(((pageHeight > 0 ? pageHeight : height) * 9) / 16),
+  );
 
   const status = useReelsStore((state) => state.status);
   const lastError = useReelsStore((state) => state.lastError);
@@ -198,8 +204,12 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // Playback speed for every reel in this session. 1 is normal.
   const [speed, setSpeed] = useState(1);
   const [speedOpen, setSpeedOpen] = useState(false);
+  const [scrolling, setScrolling] = useState(false);
   const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
   const opened = useRef(false);
+  const scrollOffsetRef = useRef(0);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPageHeightRef = useRef(0);
 
   // "Following" keeps only the accounts I follow (and my own reels).
   const visibleReels = useMemo(() => {
@@ -297,19 +307,64 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // Every 5 swipes Reels takes one break. The ad sits between two reels, so a
   // playing video is never covered: the modal opens after the swipe settles.
   const swipes = useRef(0);
-  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    // An ad video measures its place in the window on every scroll.
-    notifyScroll();
-    if (!scrollSettled.current) return;
-    const index = Math.round(event.nativeEvent.contentOffset.y / height);
-    if (index >= 0 && index < list.length && index !== currentIndex) {
+  const clearSettleTimer = () => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  };
+  const settleToOffset = (offset: number) => {
+    if (!scrollSettled.current || pageHeight <= 0) return;
+    const raw = Math.round(offset / pageHeight);
+    const index = Math.max(0, Math.min(list.length - 1, raw));
+    if (index !== currentIndex) {
       setCurrentIndex(index);
       swipes.current += 1;
       if (swipes.current % 5 === 0) {
         useAdStore.getState().showInterstitial('reels_break');
       }
     }
+    setScrolling(false);
   };
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // An ad video measures its place in the window on every scroll.
+    notifyScroll();
+    scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+  };
+  const onScrollBeginDrag = () => {
+    clearSettleTimer();
+    setScrolling(true);
+  };
+  const onScrollEndDrag = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+    clearSettleTimer();
+    // Fallback for a drag that does not start momentum on some devices.
+    settleTimerRef.current = setTimeout(() => {
+      if (scrollSettled.current) settleToOffset(scrollOffsetRef.current);
+    }, 400);
+  };
+  const onMomentumScrollBegin = () => {
+    clearSettleTimer();
+  };
+  const onMomentumScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    clearSettleTimer();
+    scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+    settleToOffset(event.nativeEvent.contentOffset.y);
+  };
+
+  useEffect(() => () => clearSettleTimer(), []);
+
+  // Keep the same reel centred when the screen size or orientation changes.
+  useEffect(() => {
+    if (pageHeight <= 0) return;
+    const previous = lastPageHeightRef.current;
+    lastPageHeightRef.current = pageHeight;
+    if (previous > 0 && previous !== pageHeight) {
+      const offset = pageHeight * currentIndex;
+      scrollOffsetRef.current = offset;
+      listRef.current?.scrollToOffset({ offset, animated: false });
+    }
+  }, [pageHeight, currentIndex]);
 
   const currentReel = list[currentIndex];
   const missing = status === 'ready' && reels.length === 0;
@@ -483,17 +538,25 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   }
 
   return (
-    <View style={styles.root}>
+    <View
+      style={styles.root}
+      onLayout={(event) => {
+        const next = Math.max(1, Math.round(event.nativeEvent.layout.height));
+        if (next !== pageHeight) setPageHeight(next);
+      }}>
+      {pageHeight > 0 ? (
       <FlatList
         ref={listRef}
         data={list}
         keyExtractor={(item) => item.id}
         initialScrollIndex={startIndex}
+        // Native paging snaps to one full viewport per swipe (also on fast
+        // swipes) and snaps back when a small drag is released.
         pagingEnabled
         showsVerticalScrollIndicator={false}
         decelerationRate="fast"
-        getItemLayout={(_, index) => ({ length: height, offset: height * index, index })}
-        style={{ height, width: frameWidth, alignSelf: 'center' }}
+        getItemLayout={(_, index) => ({ length: pageHeight, offset: pageHeight * index, index })}
+        style={{ height: pageHeight, width: frameWidth, alignSelf: 'center' }}
         // The next reel mounts at once and starts buffering, so a swipe plays
         // at once instead of opening a new player and waiting.
         windowSize={3}
@@ -503,16 +566,22 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         removeClippedSubviews
         onScroll={onScroll}
         scrollEventThrottle={16}
+        onScrollBeginDrag={onScrollBeginDrag}
+        onScrollEndDrag={onScrollEndDrag}
+        onMomentumScrollBegin={onMomentumScrollBegin}
+        onMomentumScrollEnd={onMomentumScrollEnd}
         onEndReached={() => void useReelsStore.getState().loadMore()}
         onEndReachedThreshold={0.5}
         renderItem={({ item, index }) => {
           // The requested reel can play on its first render, before the store
-          // synchronizes its index in the opening effect.
-          const active = index === (opened.current ? currentIndex : startIndex);
+          // synchronizes its index in the opening effect. No video plays while
+          // the list is moving; only the snapped, centred reel plays.
+          const isCurrentReel = index === (opened.current ? currentIndex : startIndex);
+          const active = isCurrentReel && !scrolling;
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
           const saved = Boolean(savedIds.includes(item.id) || item.savedByMe);
           return (
-            <View style={{ height, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
+            <View style={{ height: pageHeight, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
               <ReelVideo
                 reel={item}
                 active={active && sheet === null && focused}
@@ -546,7 +615,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               ) : null}
 
               <ReelScrim edge="top" height={insets.top + 110} maxOpacity={0.6} />
-              <ReelScrim edge="bottom" height={Math.round(height * 0.5)} maxOpacity={0.8} />
+              <ReelScrim edge="bottom" height={Math.round(pageHeight * 0.5)} maxOpacity={0.8} />
 
               <ReelInfo
                 reel={item}
@@ -609,6 +678,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
           );
         }}
       />
+      ) : null}
 
       {/* Top row: the feed name on the left, the camera on the right, as on
           Instagram. A deep link keeps a back arrow; the tab does not need one. */}
@@ -667,7 +737,10 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               onPress={() => {
                 setMode(option.key);
                 setFeedMenu(false);
+                setScrolling(false);
+                clearSettleTimer();
                 setCurrentIndex(0);
+                scrollOffsetRef.current = 0;
                 listRef.current?.scrollToOffset({ offset: 0, animated: false });
               }}
               style={styles.menuRow}
