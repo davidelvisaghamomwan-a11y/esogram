@@ -57,6 +57,7 @@ import {
   recordAdEvent,
 } from '@/lib/api';
 import { loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
+import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
 import { archivePostEverywhere, deletePostOptimistically } from '@/lib/postRemoval';
 import { useFeedStore } from '@/store/feedStore';
@@ -67,15 +68,13 @@ import { Image as ExpoImage } from 'expo-image';
 
 // Same page size as the Android feed: 10 posts, then more on scroll.
 const PAGE_SIZE = 10;
-// One AI character post after every third real post.
+// Fetch additional character pages as the rest of the feed grows.
 const AI_POST_EVERY = 3;
-// The AI mix starts with this many posts and grows with the real feed.
 const AI_POST_FIRST = 6;
-// An AI post shows only when it has a photo, like the feed rows before it.
-const hasAiPhoto = (post) => Boolean(post.media_url) || Boolean(post.media_urls?.length);
+const hasAiContent = (post) => Boolean(post.media_url) || Boolean(post.media_urls?.length) || Boolean(post.body?.trim());
 
 const Home = () => {
-  const [fontsLoaded, fontError] = useFonts(fonts2026Assets);
+  const [fontsLoaded] = useFonts(fonts2026Assets);
   const { t } = useLanguage();
   const theme = useTheme();
   const { gutter, contentMax, safeBottom, width } = useLayout();
@@ -176,7 +175,7 @@ const Home = () => {
   }, []);
 
   // The Studio publishes AI character posts. Their photos are part of the feed,
-  // not hidden in the Studio, so they show between the real posts. The first AI
+  // not hidden in the Studio. The first AI
   // page also loads on pull-to-refresh, so a new Studio post shows at once and
   // paging starts again from the newest post. A failed request leaves the AI
   // posts already on screen.
@@ -188,15 +187,16 @@ const Home = () => {
       // A newer reload won the race; drop this older answer.
       if (generation !== aiGeneration.current) return;
       setAiCharacterList(Array.isArray(directory.characters) ? directory.characters : []);
-      setAiPosts((Array.isArray(page.posts) ? page.posts : []).filter(hasAiPhoto));
+      setAiPosts((Array.isArray(page.posts) ? page.posts : []).filter(hasAiContent));
       aiCursor.current = page.next ?? null;
     } catch {
       // Keep what Home already shows.
     }
   }, []);
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     void loadAiFirstPage();
-  }, [loadAiFirstPage]);
+    return () => { aiGeneration.current += 1; };
+  }, [loadAiFirstPage]));
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [note, setNote] = useState('');
@@ -644,9 +644,7 @@ const Home = () => {
     () => Object.fromEntries(aiCharacterList.map((character) => [character.id, character])),
     [aiCharacterList]
   );
-  // A longer feed takes more AI posts: one for every third real post, and at
-  // least the first six. Newly fetched AI posts join the end of the mix, so the
-  // rows already on screen keep their place.
+  // Fetch older character pages as the rest of the feed grows.
   const aiWanted = Math.max(AI_POST_FIRST, Math.ceil(feedPosts.length / AI_POST_EVERY));
   // Fetch the next AI page when the loaded AI posts cannot fill the mix yet.
   // A failed request keeps the AI posts already on screen.
@@ -662,7 +660,7 @@ const Home = () => {
         // A refresh started after this page; its first page is the truth now.
         if (generation !== aiGeneration.current) return;
         const known = new Set(pool.map((post) => post.id));
-        pool = [...pool, ...(page.posts ?? []).filter((post) => hasAiPhoto(post) && !known.has(post.id))];
+        pool = [...pool, ...(page.posts ?? []).filter((post) => hasAiContent(post) && !known.has(post.id))];
         cursor = page.next ?? null;
         setAiPosts(pool);
       }
@@ -676,26 +674,20 @@ const Home = () => {
   useEffect(() => {
     if (aiPosts.length < aiWanted) void loadMoreAi(aiWanted);
   }, [aiPosts.length, aiWanted, loadMoreAi]);
-  // The feed is one list: real posts with an AI character post mixed in
-  // between them, so the AI photos sit in the flow and not in a block on top.
+  // Keep normal posts in the server's order and insert character posts by date.
+  // The same post may already have been returned by the normal feed.
   const feedItems = useMemo(() => {
-    const items = feedPosts.map((post) => ({ id: post.id, type: 'post', post }));
-    const extra = aiPosts.slice(0, aiWanted).map((post) => ({
-      id: `ai-${post.id}`,
-      type: 'ai',
-      post,
-      author: aiAuthors[post.character_id],
-    }));
-    if (!extra.length) return items;
-    const mixed = [];
-    let next = 0;
-    items.forEach((item, index) => {
-      mixed.push(item);
-      if (next < extra.length && (index + 1) % AI_POST_EVERY === 0) mixed.push(extra[next++]);
+    const eligible = aiPosts.filter((post) => {
+      const author = aiAuthors[post.character_id]?.handle;
+      if (!author || hiddenPostIds.includes(post.id) || pendingDeleteIds.includes(post.id)) return false;
+      if (blockedUsers.includes(author) || mutedPosts.has(author) || goneAccounts[author] || publicStatuses[author]?.status === 'suspended') return false;
+      if (feedView === 'following') return author === me || followingList.includes(author);
+      if (feedView === 'followers') return author === me || followerList.includes(author);
+      if (feedView === 'favorites') return favoriteAccounts.includes(author);
+      return true;
     });
-    // Any AI post left over goes to the end of the loaded feed.
-    return next < extra.length ? [...mixed, ...extra.slice(next)] : mixed;
-  }, [feedPosts, aiPosts, aiAuthors, aiWanted]);
+    return mergeHomeCharacterPosts(feedPosts, eligible, aiAuthors, new Set(posts.map((post) => post.id)));
+  }, [feedPosts, posts, aiPosts, aiAuthors, hiddenPostIds, pendingDeleteIds, blockedUsers, mutedPosts, goneAccounts, publicStatuses, feedView, me, followingList, followerList, favoriteAccounts]);
   const preparedVideoId = Platform.OS === 'android' && videoPrefsReady
     ? nextFeedVideoToPrepare(feedItems, visibleId, startedVideoId, videoDataSaver, videoAutoplay)
     : null;
@@ -719,10 +711,6 @@ const Home = () => {
             : 'No favorite accounts yet. Open a post, tap the three dots and choose Add to favorites.'
           : t.home.noPosts;
 
-  if (Platform.OS !== 'web' && !fontsLoaded && !fontError) {
-    return null;
-  }
-
   return (
     <SafeAreaView
       style={[styles.screen, { backgroundColor: theme.background }]}
@@ -738,7 +726,7 @@ const Home = () => {
           accessibilityRole="button"
           accessibilityLabel={`Choose the feed. Now: ${viewName}`}>
           {/* Original Esogram wordmark, styled with the app's registered headline face. */}
-          <Text style={[styles.feedTitle, { color: theme.text }]} numberOfLines={1}>
+          <Text style={[styles.feedTitle, { color: theme.text, fontFamily: fontsLoaded ? fonts2026.brand : undefined }]} numberOfLines={1}>
             Esogram
           </Text>
           <Image
@@ -971,7 +959,7 @@ const Home = () => {
             ) : null}
           </View>
         )}
-        onEndReached={handleLoadMore}
+        onEndReached={() => { void handleLoadMore(); void loadMoreAi(aiPosts.length + 1); }}
         onEndReachedThreshold={0.6}
       />
       {showWebAside ? <WebHomeAside /> : null}
@@ -1052,7 +1040,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   feedTitle: {
-    fontFamily: fonts2026.brand,
     fontSize: 27,
     fontWeight: '800',
     fontStyle: 'italic',

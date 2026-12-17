@@ -8,12 +8,99 @@ export const AI_CHARACTER_SCHEMA = [
     body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image', created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_posts_newest ON ai_character_posts(created_at DESC, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS ai_character_scheduled_posts (
+    id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
+    body TEXT NOT NULL, media_key TEXT, media_keys TEXT, media_type TEXT NOT NULL DEFAULT 'image',
+    scheduled_at TEXT NOT NULL, created_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending'
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_ai_character_scheduled_due ON ai_character_scheduled_posts(status, scheduled_at, id)`,
   `CREATE TABLE IF NOT EXISTS ai_character_replies (
     id TEXT PRIMARY KEY, post_id TEXT NOT NULL REFERENCES ai_character_posts(id) ON DELETE CASCADE,
     character_id TEXT NOT NULL REFERENCES ai_characters(id), body TEXT NOT NULL, created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_ai_character_replies_post ON ai_character_replies(post_id, created_at, id)`,
 ];
+
+function storedKeys(post) {
+  try {
+    const keys = JSON.parse(post.media_keys || '[]');
+    if (Array.isArray(keys) && keys.length && keys.every(key => typeof key === 'string')) return keys;
+  } catch { /* Earlier single-photo entries use media_key. */ }
+  return post.media_key ? [post.media_key] : [];
+}
+
+// Character replies are optional: a provider failure never undoes a post.
+async function addAutomaticReplies(env, post, generateText, timestamp) {
+  if (!post.media_key || typeof generateText !== 'function') return;
+  try {
+    const result = await env.DB.prepare('SELECT id, name, bio FROM ai_characters WHERE active=1 AND id!=? ORDER BY RANDOM() LIMIT 2').bind(post.character_id).all();
+    const kind = post.media_type === 'video' ? 'video' : 'photo';
+    const system = `Write one short, natural comment on a ${kind} post. Plain text only: no links, no image or GIF tags. Stay in character and keep it under 120 characters.`;
+    for (const commenter of result.results ?? []) {
+      const prompt = JSON.stringify({ task: `Comment on this ${kind} post.`, name: commenter.name, bio: commenter.bio, post: post.body || `(${kind} post with no caption)` });
+      const draft = String(await generateText(env, system, prompt, 120) ?? '')
+        .replace(/\[(?:image|gif):[^\]]*\]/gi, ' ').replace(/https?:\/\/\S+/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!draft) continue;
+      const replyId = crypto.randomUUID();
+      await env.DB.batch([
+        env.DB.prepare(`INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
+          SELECT ?, p.id, actor.id, ?, ? FROM ai_character_posts p
+          JOIN ai_characters author ON author.id=p.character_id AND author.active=1
+          JOIN ai_characters actor ON actor.id=? AND actor.active=1 AND actor.id!=author.id WHERE p.id=?`)
+          .bind(replyId, draft, timestamp, commenter.id, post.id),
+        env.DB.prepare(`INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at)
+          SELECT id, post_id, character_id, body, created_at FROM ai_character_replies WHERE id=?`).bind(replyId),
+      ]);
+    }
+  } catch { /* The post is already published. */ }
+}
+
+/** Publish each due item in a single D1 transaction; repeated cron runs are safe. */
+export async function publishDueAiCharacterPosts(env, timestamp = new Date().toISOString(), generateText) {
+  const due = await env.DB.prepare(`SELECT s.id, s.character_id, s.body, s.media_key, s.media_type FROM ai_character_scheduled_posts s
+    JOIN ai_characters c ON c.id=s.character_id AND c.active=1
+    WHERE s.status='pending' AND s.scheduled_at<=? ORDER BY s.scheduled_at, s.id LIMIT 50`).bind(timestamp).all();
+  let failed = false;
+  const publishedPosts = [];
+  for (const post of due.results ?? []) {
+    const { id } = post;
+    try {
+      const [published] = await env.DB.batch([
+        env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
+          SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, ?
+          FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id AND c.active=1
+          WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(timestamp, id, timestamp),
+        env.DB.prepare(`INSERT INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+          SELECT p.id, p.character_id, COALESCE(p.media_key, ''), NULL,
+            CASE WHEN COALESCE(p.media_key, '')='' THEN 'text' ELSE p.media_type END,
+            NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '')='' THEN 1 ELSE 0 END
+          FROM ai_character_posts p JOIN ai_character_scheduled_posts s ON s.id=p.id
+          JOIN ai_characters c ON c.id=s.character_id AND c.active=1
+          WHERE s.id=? AND s.status='pending' AND s.scheduled_at<=?`).bind(id, timestamp),
+        env.DB.prepare(`DELETE FROM ai_character_scheduled_posts WHERE id=? AND status='pending' AND scheduled_at<=?
+          AND EXISTS (SELECT 1 FROM ai_characters c WHERE c.id=ai_character_scheduled_posts.character_id AND c.active=1)
+          AND EXISTS (SELECT 1 FROM ai_character_posts p WHERE p.id=ai_character_scheduled_posts.id)`).bind(id, timestamp),
+      ]);
+      if (Number(published?.meta?.changes ?? 0) > 0) publishedPosts.push(post);
+    } catch (error) {
+      failed = true;
+      console.error('Scheduled character post publication failed', String(error?.message ?? error));
+    }
+  }
+  const cancelled = await env.DB.prepare("SELECT id, media_key, media_keys FROM ai_character_scheduled_posts WHERE status='cancelled' ORDER BY created_at, id LIMIT 50").all();
+  for (const post of cancelled.results ?? []) {
+    try {
+      for (const key of storedKeys(post)) await env.FILES.delete(key);
+      await env.DB.prepare("DELETE FROM ai_character_scheduled_posts WHERE id=? AND status='cancelled'").bind(post.id).run();
+    } catch (error) {
+      failed = true;
+      console.error('Cancelled character post cleanup failed', String(error?.message ?? error));
+    }
+  }
+  // Publish every due item before making optional provider calls for replies.
+  for (const post of publishedPosts) await addAutomaticReplies(env, post, generateText, timestamp);
+  if (failed) throw new Error('Some scheduled character posts need retry');
+}
 
 /** Upgrade databases created before photo support without hiding migration errors. */
 export async function ensureAiCharacterPhotoColumns(env) {
@@ -33,7 +120,7 @@ export async function ensureAiCharacterPhotoColumns(env) {
   }
 }
 
-export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError, now, generateText, inspectMedia }) {
+export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null, all, one, run, json, HttpError, now, generateText }) {
   const id = () => crypto.randomUUID();
   const invalid = (message) => new HttpError(400, 'invalid_character_input', message);
   const missing = () => new HttpError(404, 'character_content_not_found', 'Character or post not found.');
@@ -66,7 +153,7 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     if (videos.some((file) => file.size > 80 * 1024 * 1024)) throw new HttpError(413, 'video_too_large', 'Videos must be 80 MB or less.');
     return { body: Object.fromEntries([...form.entries()].filter(([, value]) => typeof value === 'string')), files, videos };
   };
-  const savePhoto = async (env, file) => {
+  const savePhoto = async (env, file, namespace = 'ai-character') => {
     if (!file) return null;
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (!allowed.includes(file.type)) throw new HttpError(415, 'unsupported_type', 'Choose a JPEG, PNG, WebP or GIF photo.');
@@ -78,26 +165,19 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       : file.type === 'image/gif' ? matches(0, [71, 73, 70, 56]) && (bytes[4] === 55 || bytes[4] === 57) && bytes[5] === 97
       : matches(0, [82, 73, 70, 70]) && matches(8, [87, 69, 66, 80]);
     if (!valid) throw new HttpError(415, 'invalid_photo', 'This file does not match its image format.');
-    const key = `ai-character/${id()}/${id()}`;
+    const key = `${namespace}/${id()}/${id()}`;
     await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
-    try {
-      const result = await inspectMedia(env, key, file.type);
-      if (result.enabled && result.decision !== 'approved') {
-        throw new HttpError(422, 'photo_not_approved', 'The photo could not be approved for publication.');
-      }
-      return key;
-    } catch (error) {
-      await env.FILES.delete(key).catch(() => {});
-      throw error;
-    }
+    // Character uploads are restricted to administrators and do not use the
+    // automatic approval gate. Keep file validation and storage checks above.
+    return key;
   };
-  const saveVideo = async (env, file) => {
+  const saveVideo = async (env, file, namespace = 'ai-character') => {
     if (!file) return null;
     const allowed = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp'];
     if (!allowed.includes(file.type)) throw new HttpError(415, 'unsupported_type', 'Choose an MP4, MOV or WebM video.');
     if (!file.size || file.size > 80 * 1024 * 1024) throw new HttpError(413, 'invalid_video_size', 'Videos must be between 1 byte and 80 MB.');
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const key = `ai-character/${id()}/${id()}.mp4`;
+    const key = `${namespace}/${id()}/${id()}.mp4`;
     await env.FILES.put(key, bytes, { httpMetadata: { contentType: file.type } });
     return key;
   };
@@ -107,13 +187,13 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
   const characterUrl = (request, character) => ({ ...character, avatar_url: character.avatar_key
     ? `${new URL(request.url).origin}/api/ai/character-media/avatar/${character.id}` : null, avatar_key: undefined });
   const keysForPost = (post) => {
-    if (post.media_keys) {
-      try {
-        const keys = JSON.parse(post.media_keys);
-        if (Array.isArray(keys) && keys.length && keys.every((key) => typeof key === 'string')) return keys;
-      } catch { /* Old single-photo posts use media_key. */ }
-    }
-    return post.media_key ? [post.media_key] : [];
+    return storedKeys(post);
+  };
+  const scheduledTime = (value) => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) throw invalid('Choose a valid date and time.');
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime()) || date.toISOString() !== value || date.getTime() <= Date.parse(now())) throw invalid('Choose a future date and time.');
+    return date.toISOString();
   };
   const postUrl = (request, post) => {
     const keys = keysForPost(post);
@@ -134,10 +214,12 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     character.handle, character.name, character.bio, character.avatar_key ?? null, character.id);
   };
   const mirrorPost = async (env, post, keys, body, isVideo) => {
-    if (!keys.length) return;
-    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at)
-      VALUES (?, ?, ?, NULL, ?, ?, ?)`,
-    post.id, post.character_id, keys[0], isVideo ? 'video' : 'image', body || null, post.created_at ?? now());
+    // Text posts need a normal post row for likes, saves and comments. They
+    // reach Home through the character feed, avoiding an empty media card in
+    // older clients that consume the normal Home API.
+    await run(env, `INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+      SELECT ?, ?, ?, NULL, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=1)`,
+    post.id, post.character_id, keys[0] ?? '', keys.length ? (isVideo ? 'video' : 'image') : 'text', body || null, post.created_at ?? now(), keys.length ? 0 : 1, post.character_id);
   };
   const mirrorComment = async (env, commentId, postId, userId, body, createdAt) => {
     await run(env, 'INSERT OR IGNORE INTO comments (id, post_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)',
@@ -173,17 +255,21 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     }],
     ['GET', /^\/api\/ai\/character-posts$/, async (request, env) => {
       const query = new URL(request.url).searchParams;
+      const viewer = await currentUser(request, env);
       const characterId = query.get('character') ?? '';
       const before = query.get('before') ?? '';
       const cursor = before
         ? await one(env, 'SELECT created_at FROM ai_character_posts WHERE id=?', before)
         : null;
       if (before && !cursor) throw missing();
-      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, c.name AS author_name
+      const posts = await all(env, `SELECT p.id, p.character_id, p.body, p.media_key, p.media_keys, p.media_type, p.created_at, c.name AS author_name,
+          (SELECT COUNT(*) FROM likes l WHERE l.post_id=p.id) AS like_count,
+          EXISTS(SELECT 1 FROM likes l WHERE l.post_id=p.id AND l.user_id=?) AS liked_by_me,
+          EXISTS(SELECT 1 FROM saves s WHERE s.post_id=p.id AND s.user_id=?) AS saved_by_me
         FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1
         WHERE (?='' OR p.character_id=?)
         ${cursor ? 'AND (p.created_at < ? OR (p.created_at = ? AND p.id < ?))' : ''}
-        ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, characterId, characterId,
+        ORDER BY p.created_at DESC, p.id DESC LIMIT 31`, viewer?.id ?? '', viewer?.id ?? '', characterId, characterId,
         ...(cursor ? [cursor.created_at, cursor.created_at, before] : []));
       const page = posts.slice(0, 30);
       // The comments under each photo travel with the page, so Home shows them
@@ -295,6 +381,32 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       const characters = await all(env, 'SELECT id, handle, name, bio, active, avatar_key FROM ai_characters ORDER BY name, id');
       return json({ characters: characters.map((character) => characterUrl(request, character)) });
     })],
+    ['GET', /^\/api\/admin\/ai-character-scheduled-posts$/, asAdmin(async (request, env) => {
+      const before = new URL(request.url).searchParams.get('after') ?? '';
+      const cursor = before ? await one(env, "SELECT id, scheduled_at FROM ai_character_scheduled_posts WHERE id=? AND status='pending'", before) : null;
+      if (before && !cursor) throw invalid('Refresh the scheduled list and try again.');
+      const rows = await all(env, `SELECT s.id, s.character_id, s.body, s.media_key, s.media_keys, s.media_type, s.scheduled_at, s.created_at,
+          c.name AS author_name, c.active AS character_active
+        FROM ai_character_scheduled_posts s JOIN ai_characters c ON c.id=s.character_id
+        WHERE s.status='pending' ${cursor ? 'AND (s.scheduled_at>? OR (s.scheduled_at=? AND s.id>?))' : ''}
+        ORDER BY s.scheduled_at, s.id LIMIT 51`, ...(cursor ? [cursor.scheduled_at, cursor.scheduled_at, cursor.id] : []));
+      const page = rows.slice(0, 50);
+      return json({ posts: page.map(({ media_key, media_keys, ...post }) => ({ ...post, media_count: storedKeys({ media_key, media_keys }).length })),
+        next: rows.length > 50 ? page[page.length - 1].id : null });
+    })],
+    ['DELETE', /^\/api\/admin\/ai-character-scheduled-posts\/(?<id>[\w-]+)$/, asAdmin(async (_request, env, params) => {
+      const post = await one(env, "SELECT id, media_key, media_keys FROM ai_character_scheduled_posts WHERE id=? AND status='pending'", params.id);
+      if (!post) throw conflict('This post has already published or was cancelled.');
+      const result = await run(env, "UPDATE ai_character_scheduled_posts SET status='cancelled' WHERE id=? AND status='pending'", params.id);
+      if (!changed(result)) throw conflict('This post has already published or was cancelled.');
+      try {
+        for (const key of storedKeys(post)) await env.FILES.delete(key);
+        await run(env, "DELETE FROM ai_character_scheduled_posts WHERE id=? AND status='cancelled'", params.id);
+      } catch {
+        // The cron retries removal; the cancelled post cannot be published.
+      }
+      return json({ ok: true });
+    })],
     ['POST', /^\/api\/admin\/ai-characters\/draft$/, asAdmin(async (request, env) => {
       const body = await bodyOf(request);
       const brief = text(body.brief, 600, 'Prompt');
@@ -338,7 +450,18 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
     ['PATCH', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)$/, asAdmin(async (request, env, params) => {
       const body = await bodyOf(request);
       if (typeof body.active !== 'boolean') throw invalid('Choose active or paused.');
-      const result = await run(env, 'UPDATE ai_characters SET active=? WHERE id=?', Number(body.active), params.id);
+      // Keep mirrored text posts hidden while a character is paused; do not
+      // restore posts deleted for another reason when the character resumes.
+      const paused = 'ai-character-paused';
+      const visibility = body.active
+        ? env.DB.prepare(`UPDATE posts SET deleted_at=NULL WHERE user_id=? AND media_type='text' AND deleted_at=?
+            AND id IN (SELECT id FROM ai_character_posts WHERE character_id=?)`).bind(params.id, paused, params.id)
+        : env.DB.prepare(`UPDATE posts SET deleted_at=? WHERE user_id=? AND media_type='text' AND deleted_at IS NULL
+            AND EXISTS (SELECT 1 FROM ai_characters WHERE id=? AND active=0)`).bind(paused, params.id, params.id);
+      const [result] = await env.DB.batch([
+        env.DB.prepare('UPDATE ai_characters SET active=? WHERE id=?').bind(Number(body.active), params.id),
+        visibility,
+      ]);
       if (!changed(result)) throw missing();
       return json({ ok: true });
     })],
@@ -347,43 +470,40 @@ export function aiCharacterRoutes({ requireAdmin, all, one, run, json, HttpError
       const isVideo = videos.length === 1;
       const hasMedia = files.length > 0 || isVideo;
       const body = hasMedia && typeof input.body === 'string' && !input.body.trim() ? '' : text(input.body, 500, 'Post');
+      const scheduledAt = Object.prototype.hasOwnProperty.call(input, 'scheduledAt') ? scheduledTime(input.scheduledAt) : null;
       await findCharacter(env, params.id);
       const postId = id();
       const keys = [];
       try {
-        if (isVideo) keys.push(await saveVideo(env, videos[0]));
-        else for (const file of files) keys.push(await savePhoto(env, file));
-        const result = await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
-          SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
-        postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id);
+        const namespace = scheduledAt ? 'ai-scheduled' : 'ai-character';
+        if (isVideo) keys.push(await saveVideo(env, videos[0], namespace));
+        else for (const file of files) keys.push(await savePhoto(env, file, namespace));
+        if (scheduledAt) {
+          scheduledTime(scheduledAt); // Uploads can finish after the selected time.
+          const result = await run(env, `INSERT INTO ai_character_scheduled_posts
+            (id, character_id, body, media_key, media_keys, media_type, scheduled_at, created_at)
+            SELECT ?, id, ?, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`,
+          postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null,
+          isVideo ? 'video' : 'image', scheduledAt, now(), params.id);
+          if (!changed(result)) throw missing();
+          return json({ id: postId, scheduled_at: scheduledAt }, 201);
+        }
+        const [result] = await env.DB.batch([
+          env.DB.prepare(`INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at)
+            SELECT ?, id, ?, ?, ?, ?, ? FROM ai_characters WHERE id=? AND active=1`).bind(
+            postId, body, keys[0] ?? null, keys.length ? JSON.stringify(keys) : null, isVideo ? 'video' : 'image', now(), params.id),
+          env.DB.prepare(`INSERT OR IGNORE INTO posts (id, user_id, image_key, poster_key, media_type, caption, created_at, hide_from_feed)
+            SELECT p.id, p.character_id, COALESCE(p.media_key, ''), NULL,
+              CASE WHEN COALESCE(p.media_key, '') = '' THEN 'text' ELSE p.media_type END,
+              NULLIF(p.body, ''), p.created_at, CASE WHEN COALESCE(p.media_key, '') = '' THEN 1 ELSE 0 END
+            FROM ai_character_posts p JOIN ai_characters c ON c.id=p.character_id AND c.active=1 WHERE p.id=?`).bind(postId),
+        ]);
         if (!changed(result)) throw missing();
-        await mirrorPost(env, { id: postId, character_id: params.id, created_at: now() }, keys, body, isVideo);
       } catch (error) {
         await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
         throw error;
       }
-      // The other characters comment on the new photo or video post. A provider
-      // that is not set up, or a failed draft, leaves the post without comments.
-      if (keys.length && typeof generateText === 'function') {
-        try {
-          const commenters = await all(env,
-            'SELECT id, name, bio FROM ai_characters WHERE active=1 AND id!=? ORDER BY RANDOM() LIMIT 2',
-            params.id);
-          const kind = isVideo ? 'video' : 'photo';
-          const system = `Write one short, natural comment on a ${kind} post. Plain text only: no links, no image or GIF tags. Stay in character and keep it under 120 characters.`;
-          for (const commenter of commenters) {
-            const prompt = JSON.stringify({ task: `Comment on this ${kind} post.`, name: commenter.name, bio: commenter.bio, post: body || `(${kind} post with no caption)` });
-            const draft = cleanText(await generateText(env, system, prompt, 120)).slice(0, 200);
-            if (!draft) continue;
-            const replyId = id();
-            await run(env, `INSERT INTO ai_character_replies (id, post_id, character_id, body, created_at)
-              VALUES (?, ?, ?, ?, ?)`, replyId, postId, commenter.id, draft, now());
-            await mirrorComment(env, replyId, postId, commenter.id, draft, now());
-          }
-        } catch {
-          // Comments are extra: the post is already published.
-        }
-      }
+      await addAutomaticReplies(env, { id: postId, character_id: params.id, body, media_key: keys[0], media_type: isVideo ? 'video' : 'image' }, generateText, now());
       return json({ id: postId }, 201);
     })],
     ['POST', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)\/replies$/, asAdmin(async (request, env, params) => {

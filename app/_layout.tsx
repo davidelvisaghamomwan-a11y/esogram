@@ -53,6 +53,8 @@ import { DailyCheckInPrompt } from "@/components/earn/DailyCheckInPrompt";
 import { initializeMobileAds } from "@/lib/ads/mobileAds";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
+import { auth } from "@/lib/firebase";
+import { observeStartupSession, startupSplashPolicy, type StartupSession } from "@/lib/startupSplash";
 
 // Keep the native splash up until the branded one is mounted, so there is no
 // white flash between them.
@@ -512,16 +514,22 @@ function isAccountFlowRoute(pathname: string): boolean {
 }
 
 function RootNavigator() {
-  // Load the 2026 Instagram families before the splash screen hides.
+  // Load fonts while Firebase and the app start up.
   const [instagramFontsLoaded] = useFonts(fonts2026Assets);
   const theme = useTheme();
   const [splashVisible, setSplashVisible] = useState(true);
   const [fontDeadline, setFontDeadline] = useState(false);
+  const [startupSession, setStartupSession] = useState<StartupSession>(Platform.OS === 'web' ? 'unknown' : 'pending');
   const opacity = useRef(new Animated.Value(1)).current;
   const brandFontReady = useBrandFont();
   // The icon font is loaded from a project asset. The copy inside the
   // @expo/vector-icons package is not served by the dev asset handler on web.
   const iconsReady = useIconFont();
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    return observeStartupSession(auth, setStartupSession);
+  }, []);
 
   useDeepLinks();
 
@@ -682,9 +690,9 @@ function RootNavigator() {
     };
   }, []);
 
-  // The branded splash waits for the wordmark font, so "esogram" never shows in
-  // the system font first. A deadline keeps startup moving if the font fails.
-  const splashReady = Platform.OS === 'web' || (brandFontReady && iconsReady && instagramFontsLoaded) || fontDeadline;
+  const { waitingForSession, skipBrandedSplash, ready: splashReady } = startupSplashPolicy(
+    Platform.OS, startupSession, (brandFontReady && iconsReady && instagramFontsLoaded) || fontDeadline
+  );
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -694,8 +702,11 @@ function RootNavigator() {
 
   useEffect(() => {
     if (Platform.OS === 'web' || !splashReady) return;
-    // The native splash stays up until the branded one can draw itself.
     NativeSplash.hideAsync().catch(() => {});
+    if (skipBrandedSplash) {
+      setSplashVisible(false);
+      return;
+    }
     const animation = Animated.timing(opacity, {
       toValue: 0,
       duration: 160,
@@ -709,11 +720,14 @@ function RootNavigator() {
       animation.stop();
       clearTimeout(fallback);
     };
-  }, [splashReady, opacity]);
+  }, [splashReady, skipBrandedSplash, opacity]);
 
-  // Icons read `Font.isLoaded` when they mount, so the navigator waits for the
-  // icon font. Otherwise the first header icons stay blank while the rest of
-  // the screen renders.
+  // Keep the OS launch screen while Firebase restores its local session.
+  // Login still verifies the account with the Worker before showing Home.
+  if (waitingForSession) {
+    return <View style={[styles.root, { backgroundColor: theme.background }]} />;
+  }
+
   if (!splashReady) {
     return (
       <View style={[styles.root, { backgroundColor: theme.background }]}>
@@ -756,7 +770,7 @@ function RootNavigator() {
           <ActivityIndicator size="large" color="#0095F6" />
         </View>
       ) : null}
-      {Platform.OS !== 'web' && splashVisible && splashReady && (
+      {Platform.OS !== 'web' && !skipBrandedSplash && splashVisible && splashReady && (
         <Animated.View
           style={[StyleSheet.absoluteFill, { opacity }]}
           pointerEvents="none">

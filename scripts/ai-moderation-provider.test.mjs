@@ -85,11 +85,12 @@ try {
     batch: async () => { batches++; },
   };
   const publish = new Function('requireUser', 'postHashtags', 'inspectR2Media', 'HttpError',
-    'combineModerationResults', 'now', 'captionMentionTargets', 'saveAiModerationItem', 'postPayload', 'json',
+    'combineModerationResults', 'now', 'captionMentionTargets', 'saveAiModerationItem', 'postPayload', 'json', 'POST_AUDIENCES',
     source.slice(createStart, createEnd) + '\nreturn createPost;')(
     async () => ({ id: 'synthetic-user' }), () => [], inspect, HttpError, combine,
     () => '2026-01-01T00:00:00.000Z', async () => [], async () => null,
-    async (_request, _env, id) => ({ id }), (payload, status) => ({ payload, status })
+    async (_request, _env, id) => ({ id }), (payload, status) => ({ payload, status }),
+    new Set(['EVERYONE', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS'])
   );
   response = { status: 'success', nudity: { sexual_activity: 0.01 } };
   calls = providerCalls;

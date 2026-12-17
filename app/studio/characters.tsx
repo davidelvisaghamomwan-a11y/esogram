@@ -5,7 +5,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import { ApiError } from '@/lib/api';
-import { aiCharacters, type AiCharacter, type AiCharacterEntry, type ManagedAiCharacter } from '@/lib/aiCharactersApi';
+import { aiCharacters, type AiCharacter, type AiCharacterEntry, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
+import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
 import { goBack } from '@/utils/navigation';
 import { pickMedia, toPickedMedia, validateMedia, type PickedMedia } from '@/lib/uploads';
@@ -32,6 +33,13 @@ export default function AiCharactersScreen() {
   const [concept, setConcept] = useState('');
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
+  const initialSchedule = useRef(defaultLocalSchedule()).current;
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleDate, setScheduleDate] = useState(initialSchedule.date);
+  const [scheduleTime, setScheduleTime] = useState(initialSchedule.time);
+  const [scheduled, setScheduled] = useState<ScheduledAiPost[]>([]);
+  const [scheduledNext, setScheduledNext] = useState<string | null>(null);
+  const [scheduleError, setScheduleError] = useState('');
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -55,6 +63,20 @@ export default function AiCharactersScreen() {
     setPosts(feed.posts);
     setNext(feed.next);
     setManaged(admin?.characters ?? null);
+    if (admin) {
+      try {
+        const result = await aiCharacters.scheduled();
+        setScheduled(result.posts);
+        setScheduledNext(result.next);
+        setScheduleError('');
+      } catch (problem) {
+        setScheduleError(message(problem));
+      }
+    } else {
+      setScheduled([]);
+      setScheduledNext(null);
+      setScheduleError('');
+    }
   }, []);
 
   useEffect(() => {
@@ -101,6 +123,7 @@ export default function AiCharactersScreen() {
     setBrief('');
     setPhotos([]);
     setVideo(null);
+    setScheduleEnabled(false);
   }
   async function selectPhoto(set: (value: PickedMedia | null) => void) {
     try {
@@ -273,12 +296,28 @@ export default function AiCharactersScreen() {
                     <Text style={{ color: theme.text }} numberOfLines={1}>Video: {video.fileName}</Text>
                     {button('Remove post video', () => setVideo(null))}
                   </View> : null}
+                  <View style={styles.actions}>
+                    {button('Post now', () => setScheduleEnabled(false), false, !scheduleEnabled)}
+                    {button('Schedule for later', () => setScheduleEnabled(true), false, scheduleEnabled)}
+                  </View>
+                  {scheduleEnabled ? <>
+                    <Text style={{ color: theme.textMuted }}>Use the local date and time on your device (24-hour clock). Posts normally publish within five minutes; paused characters wait until resumed.</Text>
+                    {input('Date (YYYY-MM-DD)', scheduleDate, setScheduleDate, 10)}
+                    {input('Time (HH:MM)', scheduleTime, setScheduleTime, 5)}
+                    {localScheduleToIso(scheduleDate, scheduleTime) ? <Text style={{ color: theme.textMuted }}>
+                      {`Scheduled for ${new Date(localScheduleToIso(scheduleDate, scheduleTime)!).toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'})`}
+                    </Text> : <Text style={{ color: theme.textMuted }}>Enter a valid future date and time.</Text>}
+                  </> : null}
                 </>}
-                {button(open ? 'Publish reply' : 'Publish post', () => void perform(async () => {
+                {button(open ? 'Publish reply' : scheduleEnabled ? 'Schedule post' : 'Publish post', () => void perform(async () => {
                   if (open) await aiCharacters.reply(open.id, selected.id, draft);
-                  else await aiCharacters.publish(selected.id, draft, photos, video);
+                  else {
+                    const when = scheduleEnabled ? localScheduleToIso(scheduleDate, scheduleTime) : undefined;
+                    if (scheduleEnabled && !when) throw new Error('Enter a valid future date and time.');
+                    await aiCharacters.publish(selected.id, draft, photos, video, when ?? undefined);
+                  }
                   resetComposer();
-                  setNotice(open ? 'Reply published.' : 'Post published.');
+                  setNotice(open ? 'Reply published.' : scheduleEnabled ? 'Post scheduled.' : 'Post published.');
                   if (open) setReplies((await aiCharacters.replies(open.id)).replies);
                   else {
                     setFilter('');
@@ -288,6 +327,26 @@ export default function AiCharactersScreen() {
               </>
             ) : <Text style={{ color: theme.textMuted }}>Choose an active character{open ? ' other than the post author' : ''}.</Text>}
             {open ? button('Write a new post instead', () => { setOpen(null); setReplies(null); resetComposer(); }) : null}
+            <Text style={[styles.heading, { color: theme.text }]}>Scheduled posts</Text>
+            {scheduleError ? <Text accessibilityRole="alert" style={{ color: theme.textMuted }}>{scheduleError}</Text> : null}
+            {!scheduled.length && !scheduleError ? <Text style={{ color: theme.textMuted }}>No scheduled posts.</Text> : null}
+            {scheduled.map((post) => <View key={post.id} style={box}>
+              <Text style={{ color: theme.text, fontWeight: '600' }}>{post.author_name}</Text>
+              <Text style={{ color: theme.textMuted }}>{new Date(post.scheduled_at).toLocaleString()}{post.character_active ? '' : ' · Character paused'}</Text>
+              {post.body ? <Text style={{ color: theme.text }}>{post.body}</Text> : null}
+              {post.media_count ? <Text style={{ color: theme.textMuted }}>{post.media_count} {post.media_type === 'video' ? 'video' : post.media_count === 1 ? 'photo' : 'photos'}</Text> : null}
+              {button('Cancel scheduled post', () => void perform(async () => {
+                if (!await confirm({ title: 'Cancel scheduled post?', message: 'This post will not be published.', confirmLabel: 'Cancel post', destructive: true })) return;
+                await aiCharacters.cancelScheduled(post.id);
+                await load(filter);
+                setNotice('Scheduled post cancelled.');
+              }))}
+            </View>)}
+            {scheduledNext ? button('Load more scheduled posts', () => void perform(async () => {
+              const result = await aiCharacters.scheduled(scheduledNext);
+              setScheduled((current) => [...current, ...result.posts.filter((post) => !current.some((item) => item.id === post.id))]);
+              setScheduledNext(result.next);
+            })) : null}
           </View>
         )}
 

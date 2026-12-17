@@ -1,0 +1,173 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const ts = require('typescript');
+
+const source = fs.readFileSync('lib/startupSplash.ts', 'utf8');
+const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+const moduleUnderTest = { exports: {} };
+new Function('module', 'exports', js)(moduleUnderTest, moduleUnderTest.exports);
+const { observeStartupSession, startupSplashPolicy } = moduleUnderTest.exports;
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+test('returning users bypass the branded splash and font wait', async () => {
+  const restored = deferred();
+  const auth = { currentUser: null, authStateReady: () => restored.promise };
+  const seen = [];
+  const stop = observeStartupSession(auth, value => seen.push(value), 500);
+  assert.deepEqual(startupSplashPolicy('android', 'pending', true), { waitingForSession: true, skipBrandedSplash: false, ready: false });
+  await tick();
+  assert.deepEqual(seen, []);
+  auth.currentUser = { uid: 'synthetic' };
+  restored.resolve();
+  await tick();
+  assert.deepEqual(seen, ['signed-in']);
+  assert.deepEqual(startupSplashPolicy('android', seen[0], false), { waitingForSession: false, skipBrandedSplash: true, ready: true });
+  assert.equal(startupSplashPolicy('ios', seen[0], false).ready, true);
+  stop();
+});
+
+test('signed-out native startup keeps the branded splash and font deadline', async () => {
+  const seen = [];
+  observeStartupSession({ currentUser: null, authStateReady: async () => {} }, value => seen.push(value));
+  await tick();
+  assert.deepEqual(seen, ['signed-out']);
+  assert.deepEqual(startupSplashPolicy('android', seen[0], false), { waitingForSession: false, skipBrandedSplash: false, ready: false });
+  assert.equal(startupSplashPolicy('android', seen[0], true).ready, true);
+  const noAuth = [];
+  observeStartupSession(null, value => noAuth.push(value));
+  assert.deepEqual(noAuth, ['signed-out']);
+  assert.deepEqual(startupSplashPolicy('web', 'pending', false), { waitingForSession: false, skipBrandedSplash: true, ready: true });
+});
+
+test('timeouts, failures and unmount do not block startup or reintroduce the splash', async () => {
+  const late = deferred();
+  const seen = [];
+  const stop = observeStartupSession({ currentUser: null, authStateReady: () => late.promise }, value => seen.push(value), 5);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(seen, ['unknown']);
+  assert.equal(startupSplashPolicy('android', seen[0], false).ready, true);
+  late.resolve();
+  await tick();
+  assert.deepEqual(seen, ['unknown']);
+  stop();
+  const failed = [];
+  observeStartupSession({ currentUser: null, authStateReady: async () => { throw Error('unavailable'); } }, value => failed.push(value));
+  await tick();
+  assert.deepEqual(failed, ['unknown']);
+  const unfinished = deferred();
+  const cancelled = [];
+  const cancel = observeStartupSession({ currentUser: null, authStateReady: () => unfinished.promise }, value => cancelled.push(value), 10);
+  cancel();
+  unfinished.resolve();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(cancelled, []);
+});
+
+// Render the real root decision with synthetic hooks and fonts held back.
+const rootFile = ts.createSourceFile('_layout.tsx', fs.readFileSync('app/_layout.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const rootNode = rootFile.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'RootNavigator');
+assert.ok(rootNode);
+const rootJs = ts.transpileModule(`${rootNode.getText(rootFile)}\nmodule.exports = RootNavigator;`, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+function rootTree(platform, session, fontsReady) {
+  let stateIndex = 0;
+  const mod = { exports: {} };
+  const make = (type, props) => ({ type, props: props ?? {} });
+  const vars = {
+    require: name => { if (name === 'react/jsx-runtime') return { jsx: make, jsxs: make }; throw Error(name); },
+    useFonts: () => [fontsReady], fonts2026Assets: {}, useTheme: () => ({ background: 'white' }),
+    useState: initial => [++stateIndex === 3 ? session : initial, () => {}],
+    useRef: value => ({ current: value }), Animated: { Value: class {}, View: 'AnimatedView' },
+    useBrandFont: () => fontsReady, useIconFont: () => fontsReady, useEffect: () => {},
+    Platform: { OS: platform }, useDeepLinks: () => {}, usePathname: () => '/',
+    useSuspendedStore: selector => selector({ status: 'active', suspendedInfo: null, preview: false }),
+    useAccountDeleteStore: selector => selector({ info: null }),
+    isAccountDeletionBlocking: () => false, isAccountFlowRoute: () => false,
+    useWindowDimensions: () => ({ width: 400 }), startupSplashPolicy,
+    styles: { root: {} }, View: 'View', StatusBar: 'StatusBar', SplashScreen: 'SplashScreen', Stack: 'Stack',
+    VerifiedInfoSheet: 'VerifiedInfoSheet', RestrictedToast: 'RestrictedToast',
+  };
+  new Function('module', 'exports', ...Object.keys(vars), rootJs)(mod, mod.exports, ...Object.values(vars));
+  return mod.exports();
+}
+function hasType(node, type) {
+  if (!node || typeof node !== 'object') return false;
+  if (node.type === type) return true;
+  const children = node.props?.children;
+  return (Array.isArray(children) ? children : [children]).some(child => hasType(child, type));
+}
+test('root mounts the navigator for restored sessions without rendering the branded splash', () => {
+  const returning = rootTree('android', 'signed-in', false);
+  assert.equal(hasType(returning, 'Stack'), true);
+  assert.equal(hasType(returning, 'SplashScreen'), false);
+  const pending = rootTree('android', 'pending', true);
+  assert.equal(hasType(pending, 'Stack'), false);
+  assert.equal(hasType(pending, 'SplashScreen'), false);
+  const guest = rootTree('android', 'signed-out', false);
+  assert.equal(hasType(guest, 'SplashScreen'), true);
+  assert.equal(hasType(guest, 'Stack'), false);
+  const web = rootTree('web', 'unknown', false);
+  assert.equal(hasType(web, 'Stack'), true);
+  assert.equal(hasType(web, 'SplashScreen'), false);
+});
+
+// Exercise the login screen's real restore callback: local Firebase state is
+// never sufficient to route to Home without the Worker profile response.
+const loginFile = ts.createSourceFile('index.tsx', fs.readFileSync('app/index.tsx', 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+let restore;
+function find(node) {
+  if (ts.isVariableDeclaration(node) && node.name.getText(loginFile) === 'restoreSession') restore = node.initializer.getText(loginFile);
+  ts.forEachChild(node, find);
+}
+find(loginFile);
+assert.ok(restore);
+const restoreJs = ts.transpileModule(`module.exports = ${restore};`, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+test('Home waits for profile verification and restricted sessions do not enter', async () => {
+  class ApiError extends Error { constructor(code) { super(code); this.code = code; } }
+  const response = deferred();
+  const routes = [], checks = [], twoFactor = [];
+  const mod = { exports: null };
+  new Function('module', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
+    mod, true, true, true, () => response.promise, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  );
+  const pending = mod.exports();
+  await tick();
+  assert.deepEqual(routes, []);
+  response.resolve({ id: 'synthetic' });
+  await pending;
+  assert.deepEqual(routes, ['/home']);
+  const blocked = { exports: null };
+  new Function('module', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
+    blocked, true, true, true, async () => { throw new ApiError('two_factor_required'); }, { replace: path => routes.push(path) }, error => checks.push(error.code), ApiError, () => {}, value => twoFactor.push(value)
+  );
+  await blocked.exports();
+  assert.deepEqual(routes, ['/home']);
+  assert.deepEqual(twoFactor, [true]);
+  assert.deepEqual(checks, ['two_factor_required']);
+  for (const [outcome, expectedRoutes] of [
+    [null, []],
+    [new Error('network unavailable'), []],
+    [new ApiError('account_disabled'), ['/account/suspended']],
+  ]) {
+    const target = { exports: null };
+    const recorded = [], checking = [];
+    new Function('module', 'active', 'isApiConfigured', 'isFirebaseConfigured', 'fetchSessionUser', 'router', 'openDisabledPage', 'ApiError', 'setCheckingSession', 'setTwoFactorPrompt', restoreJs)(
+      target, true, true, true,
+      async () => { if (outcome instanceof Error) throw outcome; return outcome; },
+      { replace: path => recorded.push(path) },
+      error => { if (error.code === 'account_disabled') recorded.push('/account/suspended'); },
+      ApiError, value => checking.push(value), () => {}
+    );
+    await target.exports();
+    assert.deepEqual(recorded, expectedRoutes);
+    assert.deepEqual(checking, [false]);
+  }
+});
