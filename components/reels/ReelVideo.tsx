@@ -1,3 +1,5 @@
+import { isWorkerVideo } from '@/lib/media/feedPlayback';
+import { loadSession } from '@/lib/session';
 /**
  * One reel's video.
  *
@@ -279,22 +281,19 @@ export function ReelVideo({
     }).start();
   }, [paused, active, pauseFade]);
 
-  /**
-   * A reel that fails to load keeps the frame and offers Retry. `replace` reads
-   * the same source again, which recovers from a dropped connection or a
-   * timeout without leaving the player.
-   */
-  const retry = () => {
-    if (!source) return;
-    if (Platform.OS === 'web') {
-      // Web players keep the old element: reload the page state of this reel.
-      setPaused(false);
-    }
+  const retry = async () => {
+    if (reel.video == null) return;
+    setPaused(false);
     try {
-      player.replace(source);
-      player.play();
+      let next = (toImageSource(reel.video) ?? null) as VideoSource;
+      if (Platform.OS !== 'web' && typeof reel.video === 'string' && isWorkerVideo(reel.video, API_BASE_URL)) {
+        const token = await loadSession(true);
+        next = { uri: reel.video, headers: token ? { Authorization: `Bearer ${token}` } : getMediaAuthHeaders() };
+      }
+      await player.replaceAsync(next);
+      if (playingActive) player.play();
     } catch {
-      // A source that cannot be replaced stays as it is; the button remains.
+      // Retain the error state so the viewer can retry again.
     }
   };
 

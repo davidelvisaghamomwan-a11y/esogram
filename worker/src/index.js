@@ -4575,16 +4575,23 @@ async function serveMedia(request, env, params) {
     // token check and the extra queries and the first frame arrives sooner.
     const post = await one(
       env,
-      "SELECT p.user_id, p.moderation_status, COALESCE(u.is_private, 0) AS author_private FROM posts p JOIN users u ON u.id = p.user_id WHERE (p.image_key = ? OR p.poster_key = ? OR p.thumb_key = ? OR p.preview_key = ?) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')",
+      "SELECT p.id, p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience, COALESCE(u.is_private, 0) AS author_private FROM posts p JOIN users u ON u.id = p.user_id WHERE (p.image_key = ? OR p.poster_key = ? OR p.thumb_key = ? OR p.preview_key = ?) AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')",
       key,
       key,
       key,
       key
+    ) ?? await one(
+      env,
+      `SELECT p.id, p.user_id, COALESCE(p.audience, 'EVERYONE') AS audience, COALESCE(u.is_private, 0) AS author_private
+       FROM post_media m JOIN posts p ON p.id = m.post_id JOIN users u ON u.id = p.user_id
+       WHERE p.user_id = ? AND (m.image_key = ? OR m.poster_key = ? OR m.thumb_key = ? OR m.preview_key = ?)
+       AND p.deleted_at IS NULL AND COALESCE(p.moderation_status, 'approved') IN ('approved', 'sensitive')`,
+      ownerId, key, key, key, key
     );
     if (!post || post.user_id !== ownerId) return new Response('Not found', { status: 404, headers: CORS });
-    if (Number(post.author_private) === 1) {
+    if (Number(post.author_private) === 1 || post.audience !== 'EVERYONE') {
       const viewer = await currentUser(request, env);
-      if (!(await canViewPrivateAccount(env, ownerId, viewer?.id ?? null))) {
+      if (!viewer || !(await one(env, `SELECT p.id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewer.id), post.id))) {
         return new Response('Not found', { status: 404, headers: CORS });
       }
     }

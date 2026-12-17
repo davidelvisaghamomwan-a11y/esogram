@@ -11,6 +11,7 @@
  */
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { router, type Href } from 'expo-router';
+import { goToPostCrop } from './PostFlow';
 import type { RootStackParamList } from './types';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
 
@@ -60,9 +61,18 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
     return;
   }
   if (name === 'Editor') {
+    const assets = Array.isArray(record.assets) ? (record.assets as MediaAsset[]) : [];
+    const videos = assets.filter((asset) => asset.type === 'video');
+    if (assets.length && !videos.length) {
+      const photos = assets.map(({ uri, width, height, filename, creationTime }) => ({
+        uri, width, height, filename, createdAt: creationTime ?? Date.now(),
+      }));
+      goToPostCrop(photos[0], photos, replace);
+      return;
+    }
     editorHandoff = {
-      assets: Array.isArray(record.assets) ? (record.assets as MediaAsset[]) : undefined,
-      type: record.type === 'post' || record.type === 'reel' ? record.type : undefined,
+      assets: videos.length ? videos : undefined,
+      type: 'reel',
       speed: typeof record.speed === 'number' ? record.speed : undefined,
     };
     if (replace) router.replace('/create-flow/editor' as Href);

@@ -245,15 +245,20 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.9 });
       if (photo?.uri && mountedRef.current) {
-        setCaptured({
-          uri: photo.uri,
-          type: 'photo',
-          duration: 0,
-          width: photo.width ?? 1080,
-          height: photo.height ?? 1920,
-          isLog: false,
+        const now = Date.now();
+        navigation.replace('Editor', {
+          type: 'post',
+          assets: [{
+            id: `camera-${now}`,
+            uri: photo.uri,
+            type: 'photo',
+            duration: 0,
+            width: photo.width || 1080,
+            height: photo.height || 1920,
+            creationTime: now,
+            filename: 'camera.jpg',
+          }],
         });
-        setPreviewPlaying(true);
       }
     } catch {
       if (mountedRef.current) Alert.alert('Camera', 'Could not take the photo. Try again.');

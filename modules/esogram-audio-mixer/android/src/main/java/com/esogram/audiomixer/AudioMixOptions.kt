@@ -6,6 +6,7 @@ import expo.modules.kotlin.records.Record
 class AudioMixOptions : Record {
   @Field var musicStartMs: Double = 0.0
   @Field var musicDurationMs: Double = 0.0
+  @Field var sourceIsPhoto: Boolean = false
   @Field var videoDurationMs: Double = 0.0
   @Field var videoVolume: Double = 1.0
   @Field var musicVolume: Double = 1.0

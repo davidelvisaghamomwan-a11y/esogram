@@ -48,7 +48,9 @@ object AudioMixer {
       return
     }
 
-    val videoItem = MediaItem.Builder().setUri(Uri.parse(videoUri)).build()
+    val videoItemBuilder = MediaItem.Builder().setUri(Uri.parse(videoUri))
+    if (options.sourceIsPhoto) videoItemBuilder.setImageDurationMs(videoDurationMs)
+    val videoItem = videoItemBuilder.build()
     val musicItem = MediaItem.Builder()
       .setUri(Uri.parse(musicUri))
       .setClippingConfiguration(
@@ -64,19 +66,25 @@ object AudioMixer {
 
     // The video sequence supplies the picture and original camera audio. The
     // separate audio-only sequence overlaps it, so Media3 mixes both tracks.
-    val videoEdited = EditedMediaItem.Builder(videoItem)
-      .setEffects(Effects(videoAudioEffects, emptyList()))
-      .build()
+    val videoEditedBuilder = EditedMediaItem.Builder(videoItem)
+    if (options.sourceIsPhoto) {
+      videoEditedBuilder.setFrameRate(30)
+    } else {
+      videoEditedBuilder.setEffects(Effects(videoAudioEffects, emptyList()))
+    }
+    val videoEdited = videoEditedBuilder.build()
     val musicEdited = EditedMediaItem.Builder(musicItem)
       .setRemoveVideo(true)
       .setEffects(Effects(musicAudioEffects, emptyList()))
       .build()
 
+    val visualSequence = if (options.sourceIsPhoto) {
+      EditedMediaItemSequence.withVideoFrom(listOf(videoEdited))
+    } else {
+      EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoEdited))
+    }
     val composition = Composition.Builder(
-      listOf(
-        EditedMediaItemSequence.withAudioAndVideoFrom(listOf(videoEdited)),
-        EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)),
-      )
+      listOf(visualSequence, EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)))
     ).build()
 
     val outputFile = File(context.cacheDir, "esogram-audio-mix-${System.currentTimeMillis()}.mp4")
