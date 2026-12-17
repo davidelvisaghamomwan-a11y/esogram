@@ -1,62 +1,63 @@
 /**
- * Esogram Post — Photo Picker Screen (Instagram 2026 style).
+ * Esogram Post — New Post picker (/create/post/picker).
  *
+ * White Instagram-style page:
+ *   [X]             New post             [Next]
  *   ┌──────────────────────────────────┐
- *   │ [X]       New post        [Next] │  56
- *   ├──────────────────────────────────┤
- *   │         SQUARE PREVIEW           │  = screen width
- *   ├──────────────────────────────────┤
- *   │ Recents ⌄            [lay] [cam] │  48
- *   ├──────────────────────────────────┤
- *   │ TODAY                            │  sticky headers
- *   │ [ ][ ][ ]                        │  3 columns, gray placeholders
- *   │ YESTERDAY                        │
- *   │ …                                │  scroll loads more date groups
- *   ├──────────────────────────────────┤
- *   │ POST   STORY   REEL   LIVE       │  48
+ *   │        big square preview        │  1:1 -> FULL -> 4:5
+ *   │  [expand]                        │  expand button bottom-left
  *   └──────────────────────────────────┘
- *   ┌──────────────────────────────────┐
- *   │  Home Reels DMs Search Profile   │  floating pill
- *   └──────────────────────────────────┘
+ *   Recents ⌄                    [multi] [camera]
+ *   DECEMBER
+ *   [ ] [ ] [ ]   real device photos, or empty dashed boxes
+ *   [ ] [ ] [ ]
+ *                          ( POST | VIDEO | REEL | STORY | LIVE )
  *
- * Ordering rule: every photo is sorted by createdAt DESCENDING before it is
- * grouped, and the groups always come out in this fixed order:
- * TODAY -> YESTERDAY -> THIS WEEK -> THIS MONTH (month name) ->
- * OLDER months (newest first) -> 4 YEARS AGO -> 5+ YEARS AGO.
- *
- * Gallery tiles and the selected preview use the actual photo URI.
+ * Real gallery photos fill the big box as soon as they are tapped. When the
+ * device has no photos yet (or on the web build), the tiles stay empty dashed
+ * boxes so the design is visible without demo images.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { BlurView } from 'expo-blur';
+import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Image,
+  Alert,
   Modal,
   Platform,
   Pressable,
-  SectionList,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pickMedia, validateMedia } from '@/lib/uploads';
 import { goToPostCrop } from '../navigation/PostFlow';
-import { colors } from '../theme';
 import { fonts2026 } from '../theme/fonts2026';
 
-const TOP_BAR = 56;
-const MIDDLE_BAR = 48;
-const MODE_BAR = 48;
-const GRID_GAP = 8;
-const INITIAL_GROUPS = 4;
-const GROUPS_PER_PAGE = 2;
+const TOP_BAR = 52;
+const TOOLBAR_H = 50;
+const GRID_PAD = 16;
+const GRID_GAP = 10;
+const COLUMNS = 3;
+const MAX_ALBUM_PAGES = 4;
 
-/** Light gray photo placeholder and dark preview box, as in the reference. */
-const PREVIEW_FILL = '#1A1A1A';
+const WHITE = '#FFFFFF';
+const TEXT = '#111111';
+const MUTED = '#B0B0B0';
+const BLUE = '#0095F6';
+const PLACEHOLDER_BG = '#F3F3F3';
+const PLACEHOLDER_BORDER = '#CFCFCF';
+const PREVIEW_BG = '#F4F4F4';
 
 const MONTHS = [
   'JANUARY',
@@ -73,22 +74,16 @@ const MONTHS = [
   'DECEMBER',
 ] as const;
 
-const DAY_MS = 86_400_000;
-
-/** Keeps the selected tile when the user returns from the crop page. */
-export const postPickerMemory: { selectedId: string | null } = { selectedId: null };
-
 export type PickerPhoto = {
   id: string;
   uri: string;
   width: number;
   height: number;
-  /** Milliseconds since epoch: the photo's creation date. */
+  /** Milliseconds since the epoch. */
   createdAt: number;
   filename?: string;
   mimeType?: string;
   fileSize?: number | null;
-
 };
 
 export type PhotoGroup = {
@@ -97,24 +92,60 @@ export type PhotoGroup = {
   photos: PickerPhoto[];
 };
 
-type AlbumKey = 'recents' | 'favorites' | 'screenshots';
+type AlbumKey = 'recents' | 'downloads' | 'camera' | 'screenshots' | 'favorites';
+type SizeMode = 'square' | 'full' | 'feed45';
+type PillMode = 'post' | 'video' | 'reel' | 'story' | 'live';
 
-const ALBUM_OPTIONS: { key: AlbumKey | 'videos'; label: string }[] = [
+const ALBUM_OPTIONS: { key: AlbumKey; label: string }[] = [
   { key: 'recents', label: 'Recents' },
-  { key: 'favorites', label: 'Favorites' },
+  { key: 'downloads', label: 'Downloads' },
+  { key: 'camera', label: 'Camera' },
   { key: 'screenshots', label: 'Screenshots' },
-  { key: 'videos', label: 'Videos (Reels)' },
+  { key: 'favorites', label: 'Favorites' },
 ];
 
+const ALBUM_PATTERNS: Record<Exclude<AlbumKey, 'recents'>, RegExp> = {
+  downloads: /download/i,
+  camera: /camera|dcim/i,
+  screenshots: /screenshot/i,
+  favorites: /favorit/i,
+};
+
+const SIZE_CYCLE: Record<SizeMode, SizeMode> = {
+  square: 'full',
+  full: 'feed45',
+  feed45: 'square',
+};
+
+const PILL_MODES: { key: PillMode; label: string }[] = [
+  { key: 'post', label: 'POST' },
+  { key: 'video', label: 'VIDEO' },
+  { key: 'reel', label: 'REEL' },
+  { key: 'story', label: 'STORY' },
+  { key: 'live', label: 'LIVE' },
+];
+
+const PILL_ITEM_W = 64;
+
+const PILL_ROUTES: Record<Exclude<PillMode, 'post'>, string> = {
+  video: '/create-flow/gallery?mode=post',
+  reel: '/create/reel/picker',
+  story: '/create/story/picker',
+  live: '/create/live',
+};
+
+/** Keeps the picked photo highlighted when the user returns from crop. */
+export const postPickerMemory: { selectedId: string | null; selectedIds: string[] } = {
+  selectedId: null,
+  selectedIds: [],
+};
+
 /* -------------------------------------------------------------------------- */
-/* Sorting and grouping                                                       */
+/* Device gallery                                                             */
 /* -------------------------------------------------------------------------- */
 
-/** Sorts a list newest first. Never shuffles, never keeps gallery order. */
 export function sortPhotosNewestFirst(photos: PickerPhoto[]): PickerPhoto[] {
-  const sorted = [...photos];
-  sorted.sort((a, b) => b.createdAt - a.createdAt);
-  return sorted;
+  return [...photos].sort((a, b) => b.createdAt - a.createdAt);
 }
 
 function toPickerPhoto(asset: MediaLibrary.Asset): PickerPhoto {
@@ -123,9 +154,8 @@ function toPickerPhoto(asset: MediaLibrary.Asset): PickerPhoto {
     uri: asset.uri,
     width: asset.width || 1,
     height: asset.height || 1,
-    createdAt: asset.creationTime ?? 0,
+    createdAt: asset.creationTime ?? Date.now(),
     filename: asset.filename,
-
   };
 }
 
@@ -142,16 +172,13 @@ async function ensurePhotoPermission(): Promise<boolean> {
   }
 }
 
-async function loadGalleryAssets(
-  mediaType: 'photo' | 'video',
-  albumId?: string
-): Promise<MediaLibrary.Asset[]> {
+async function loadGalleryAssets(albumId?: string): Promise<MediaLibrary.Asset[]> {
   const collected: MediaLibrary.Asset[] = [];
   let after: string | undefined;
-  for (let pageIndex = 0; pageIndex < 4; pageIndex += 1) {
+  for (let pageIndex = 0; pageIndex < MAX_ALBUM_PAGES; pageIndex += 1) {
     const page = await MediaLibrary.getAssetsAsync({
       first: 500,
-      mediaType: [mediaType],
+      mediaType: ['photo'],
       sortBy: [MediaLibrary.SortBy.creationTime],
       ...(albumId ? { album: albumId } : {}),
       ...(after ? { after } : {}),
@@ -173,129 +200,64 @@ async function findAlbumId(pattern: RegExp): Promise<string | null> {
   }
 }
 
-/**
- * Reads every photo from the phone gallery with its createdAt date and returns
- * the list sorted DESCENDING (newest first, oldest last).
- */
+/** Reads every photo from the device, newest first. */
 export async function getSortedPhotos(): Promise<PickerPhoto[]> {
   try {
     if (!(await ensurePhotoPermission())) return [];
-    const assets = await loadGalleryAssets('photo');
-    const photos = assets.map(toPickerPhoto);
-    photos.sort((a, b) => b.createdAt - a.createdAt);
-    return photos;
-  } catch {
-    return [];
-  }
-}
-
-/** Same as getSortedPhotos, narrowed to the album picked in the menu. */
-async function getPhotosForAlbum(album: AlbumKey): Promise<PickerPhoto[]> {
-  try {
-    if (!(await ensurePhotoPermission())) return [];
-    if (album === 'recents') return await getSortedPhotos();
-    const albumId = await findAlbumId(album === 'favorites' ? /favorit/i : /screenshot/i);
-    if (!albumId) return [];
-    const assets = await loadGalleryAssets('photo', albumId);
+    const assets = await loadGalleryAssets();
     return sortPhotosNewestFirst(assets.map(toPickerPhoto));
   } catch {
     return [];
   }
 }
 
-function daysAgo(now: Date, date: Date): number {
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const photoStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  return Math.round((todayStart - photoStart) / DAY_MS);
+async function getPhotosForAlbum(album: AlbumKey): Promise<PickerPhoto[]> {
+  try {
+    if (!(await ensurePhotoPermission())) return [];
+    if (album === 'recents') {
+      const assets = await loadGalleryAssets();
+      return sortPhotosNewestFirst(assets.map(toPickerPhoto));
+    }
+    const albumId = await findAlbumId(ALBUM_PATTERNS[album]);
+    if (!albumId) return [];
+    const assets = await loadGalleryAssets(albumId);
+    return sortPhotosNewestFirst(assets.map(toPickerPhoto));
+  } catch {
+    return [];
+  }
 }
 
-/**
- * Groups already-sorted photos into the fixed order:
- * TODAY, YESTERDAY, THIS WEEK, THIS MONTH, OLDER months (newest first),
- * 4 YEARS AGO, 5+ YEARS AGO. It sorts first, so an unsorted list can never mix.
- */
-export function groupPhotosByDate(photos: PickerPhoto[], now: Date = new Date()): PhotoGroup[] {
-  const sorted = sortPhotosNewestFirst(photos);
-  const today: PickerPhoto[] = [];
-  const yesterday: PickerPhoto[] = [];
-  const thisWeek: PickerPhoto[] = [];
-  const thisMonth: PickerPhoto[] = [];
-  const olderMonths = new Map<string, { year: number; month: number; photos: PickerPhoto[] }>();
-  const fourYearsAgo: PickerPhoto[] = [];
-  const fiveYearsAgo: PickerPhoto[] = [];
-
-  for (const photo of sorted) {
+/** Groups sorted photos by calendar month, newest month first. */
+export function groupPhotosByMonth(photos: PickerPhoto[], now: Date = new Date()): PhotoGroup[] {
+  const buckets = new Map<string, { year: number; month: number; photos: PickerPhoto[] }>();
+  for (const photo of sortPhotosNewestFirst(photos)) {
     const date = new Date(photo.createdAt);
-    const diff = daysAgo(now, date);
-    if (diff <= 0) {
-      today.push(photo);
-      continue;
-    }
-    if (diff === 1) {
-      yesterday.push(photo);
-      continue;
-    }
-    if (diff <= 6) {
-      thisWeek.push(photo);
-      continue;
-    }
     const year = date.getFullYear();
     const month = date.getMonth();
-    if (year === now.getFullYear() && month === now.getMonth()) {
-      thisMonth.push(photo);
-      continue;
-    }
-    const yearDiff = now.getFullYear() - year;
-    if (yearDiff === 4) {
-      fourYearsAgo.push(photo);
-      continue;
-    }
-    if (yearDiff >= 5) {
-      fiveYearsAgo.push(photo);
-      continue;
-    }
     const key = `${year}-${String(month).padStart(2, '0')}`;
-    const bucket = olderMonths.get(key);
+    const bucket = buckets.get(key);
     if (bucket) bucket.photos.push(photo);
-    else olderMonths.set(key, { year, month, photos: [photo] });
+    else buckets.set(key, { year, month, photos: [photo] });
   }
-
-  const groups: PhotoGroup[] = [];
-  if (today.length) groups.push({ id: 'today', title: 'TODAY', photos: today });
-  if (yesterday.length) groups.push({ id: 'yesterday', title: 'YESTERDAY', photos: yesterday });
-  if (thisWeek.length) groups.push({ id: 'this-week', title: 'THIS WEEK', photos: thisWeek });
-  if (thisMonth.length) {
-    groups.push({
-      id: 'this-month',
-      title: MONTHS[now.getMonth()],
-      photos: thisMonth,
-    });
-  }
-  const olderOrdered = [...olderMonths.entries()].sort(([, a], [, b]) =>
-    b.year !== a.year ? b.year - a.year : b.month - a.month
-  );
-  for (const [key, bucket] of olderOrdered) {
-    groups.push({
-      id: `month-${key}`,
-      title: `${MONTHS[bucket.month]} ${bucket.year}`,
+  return [...buckets.entries()]
+    .sort(([, a], [, b]) => (b.year !== a.year ? b.year - a.year : b.month - a.month))
+    .map(([key, bucket]) => ({
+      id: key,
+      title: bucket.year === now.getFullYear() ? MONTHS[bucket.month] : `${MONTHS[bucket.month]} ${bucket.year}`,
       photos: bucket.photos,
-    });
-  }
-  if (fourYearsAgo.length) {
-    groups.push({ id: 'years-4', title: '4 YEARS AGO', photos: fourYearsAgo });
-  }
-  if (fiveYearsAgo.length) {
-    groups.push({ id: 'years-5', title: '5 YEARS AGO', photos: fiveYearsAgo });
-  }
-  return groups;
+    }));
 }
 
-function chunkRows(photos: PickerPhoto[], columns: number): PickerPhoto[][] {
+function chunkRows(photos: PickerPhoto[]): PickerPhoto[][] {
   const rows: PickerPhoto[][] = [];
-  for (let index = 0; index < photos.length; index += columns) {
-    rows.push(photos.slice(index, index + columns));
+  for (let index = 0; index < photos.length; index += COLUMNS) {
+    rows.push(photos.slice(index, index + COLUMNS));
   }
   return rows;
+}
+
+function monthTitle(year: number, month: number, now: Date): string {
+  return year === now.getFullYear() ? MONTHS[month] : `${MONTHS[month]} ${year}`;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -305,18 +267,44 @@ function chunkRows(photos: PickerPhoto[], columns: number): PickerPhoto[][] {
 export default function PostPicker() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const previewHeight = width;
 
   const [album, setAlbum] = useState<AlbumKey>('recents');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [galleryPhotos, setGalleryPhotos] = useState<PickerPhoto[]>([]);
   const [fileError, setFileError] = useState('');
-  const [columns, setColumns] = useState(3);
-  const [selectedId, setSelectedId] = useState<string | null>(postPickerMemory.selectedId);
-  const [visibleGroups, setVisibleGroups] = useState(INITIAL_GROUPS);
-  const [mode, setMode] = useState<'post' | 'story' | 'reel' | 'live'>('post');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [sizeMode, setSizeMode] = useState<SizeMode>('square');
+  const [multiSelect, setMultiSelect] = useState(false);
+  const [selection, setSelection] = useState<{ ids: string[]; activeId: string | null }>(() => ({
+    ids: postPickerMemory.selectedIds.slice(),
+    activeId: postPickerMemory.selectedId,
+  }));
+  const [pillMode, setPillMode] = useState<PillMode>('post');
+  const [galleryHeight, setGalleryHeight] = useState(0);
 
-  const photos = galleryPhotos;
+  const pillScrollRef = useRef<ScrollView>(null);
+  const pillModeRef = useRef<PillMode>('post');
+  const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const preview = useMemo(() => {
+    const maxWidth = Math.min(width - 32, width >= 600 ? 520 : width - 32);
+    const maxHeight = Math.max(220, height * 0.52);
+    const square = Math.min(maxWidth, maxHeight);
+    const portraitW = Math.min(maxWidth, Math.max(170, maxHeight * 0.8));
+    const portraitH = portraitW / 0.8;
+    if (sizeMode === 'square') return { width: square, height: square };
+    return { width: portraitW, height: portraitH };
+  }, [height, sizeMode, width]);
+
+  const placeholderMonths = useMemo(() => {
+    const now = new Date();
+    const current = new Date(now.getFullYear(), now.getMonth(), 1);
+    const previous = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    return [
+      { id: 'ph-current', title: monthTitle(current.getFullYear(), current.getMonth(), now), count: 9 },
+      { id: 'ph-previous', title: monthTitle(previous.getFullYear(), previous.getMonth(), now), count: 3 },
+    ];
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -324,62 +312,28 @@ export default function PostPicker() {
     void getPhotosForAlbum(album).then((list) => {
       if (!alive) return;
       setGalleryPhotos(list);
-      setVisibleGroups(INITIAL_GROUPS);
     });
     return () => {
       alive = false;
     };
-  }, [album]);
+  }, [album, reloadKey]);
 
-  const groups = useMemo(() => groupPhotosByDate(photos), [photos]);
-  const shownGroups = groups.slice(0, visibleGroups);
-  const sections = useMemo(
-    () =>
-      shownGroups.map((group) => ({
-        ...group,
-        data: chunkRows(group.photos, columns),
-      })),
-    [shownGroups, columns]
+  useEffect(
+    () => () => {
+      if (navTimerRef.current) clearTimeout(navTimerRef.current);
+    },
+    []
   );
 
-  const selectedPhoto = useMemo(
-    () => (selectedId ? photos.find((photo) => photo.id === selectedId) ?? null : null),
-    [photos, selectedId]
+  const groups = useMemo(() => groupPhotosByMonth(galleryPhotos), [galleryPhotos]);
+  const activePhoto = useMemo(
+    () =>
+      selection.activeId
+        ? galleryPhotos.find((photo) => photo.id === selection.activeId) ?? null
+        : null,
+    [galleryPhotos, selection.activeId]
   );
   const selectedLabel = ALBUM_OPTIONS.find((item) => item.key === album)?.label ?? 'Recents';
-
-  const onSelectPhoto = useCallback((photo: PickerPhoto) => {
-    setSelectedId((current) => {
-      const next = current === photo.id ? null : photo.id;
-      postPickerMemory.selectedId = next;
-      return next;
-    });
-  }, []);
-
-  const choosePhoto = async () => {
-    try {
-      const media = await pickMedia('image');
-      if (!media) return;
-      if (validateMedia(media)) {
-        setFileError('Choose a supported photo under 8 MB.');
-        return;
-      }
-      const photo = { id: media.uri, uri: media.uri, width: media.width, height: media.height,
-        filename: media.fileName, mimeType: media.mimeType, fileSize: media.fileSize, createdAt: Date.now() };
-      setGalleryPhotos((current) => [photo, ...current.filter((item) => item.id !== photo.id)]);
-      setSelectedId(photo.id);
-      postPickerMemory.selectedId = photo.id;
-      setFileError('');
-    } catch {
-      setFileError('Could not open your photos. Try again.');
-    }
-  };
-
-  const onNext = useCallback(() => {
-    if (!selectedPhoto) return;
-    // Carry the selected file and its metadata through to publication.
-    goToPostCrop(selectedPhoto);
-  }, [selectedPhoto]);
 
   const onClose = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -390,139 +344,362 @@ export default function PostPicker() {
     router.push('/create-flow/camera?mode=post' as never);
   }, []);
 
-  const onEndReached = useCallback(() => {
-    setVisibleGroups((current) => {
-      if (current >= groups.length) return current;
-      return Math.min(groups.length, current + GROUPS_PER_PAGE);
-    });
-  }, [groups.length]);
+  const onAlbumPress = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      try {
+        const media = await pickMedia('image');
+        if (!media) return;
+        if (validateMedia(media)) {
+          setFileError('Choose a supported photo under 8 MB.');
+          return;
+        }
+        const photo: PickerPhoto = { id: media.uri, uri: media.uri, width: media.width, height: media.height,
+          filename: media.fileName, mimeType: media.mimeType, fileSize: media.fileSize, createdAt: Date.now() };
+        setGalleryPhotos((current) => [photo, ...current.filter((item) => item.id !== photo.id)]);
+        setSelection((current) => {
+          const ids = multiSelect ? [...current.ids.filter((id) => id !== photo.id), photo.id] : [photo.id];
+          postPickerMemory.selectedId = photo.id;
+          postPickerMemory.selectedIds = ids;
+          return { ids, activeId: photo.id };
+        });
+        setFileError('');
+      } catch {
+        setFileError('Could not open your photos. Try again.');
+      }
+      return;
+    }
+    if (galleryPhotos.length === 0) {
+      const granted = await ensurePhotoPermission();
+      if (granted) setReloadKey((value) => value + 1);
+    }
+    setDropdownOpen(true);
+  }, [galleryPhotos.length, multiSelect]);
 
-  const onPickMode = useCallback((next: 'post' | 'story' | 'reel' | 'live') => {
-    setMode(next);
-    if (next === 'story') router.push('/create/story/picker' as never);
-    else if (next === 'reel') router.push('/create/reel/picker' as never);
-    else if (next === 'live') router.push('/create/live' as never);
+  const onSelectPhoto = useCallback(
+    (photo: PickerPhoto) => {
+      setSelection((current) => {
+        if (multiSelect) {
+          const exists = current.ids.includes(photo.id);
+          const ids = exists
+            ? current.ids.filter((id) => id !== photo.id)
+            : [...current.ids, photo.id];
+          const activeId = exists
+            ? current.activeId === photo.id
+              ? ids[ids.length - 1] ?? null
+              : current.activeId
+            : photo.id;
+          postPickerMemory.selectedId = activeId;
+          postPickerMemory.selectedIds = ids;
+          return { ids, activeId };
+        }
+        const activeId = current.activeId === photo.id ? null : photo.id;
+        const ids = activeId ? [activeId] : [];
+        postPickerMemory.selectedId = activeId;
+        postPickerMemory.selectedIds = ids;
+        return { ids, activeId };
+      });
+    },
+    [multiSelect]
+  );
+
+  const onToggleMulti = useCallback(() => {
+    if (multiSelect) {
+      setSelection((current) => {
+        const activeId = current.activeId ?? current.ids[0] ?? null;
+        const ids = activeId ? [activeId] : [];
+        postPickerMemory.selectedId = activeId;
+        postPickerMemory.selectedIds = ids;
+        return { ids, activeId };
+      });
+    }
+    setMultiSelect((value) => !value);
+  }, [multiSelect]);
+
+  const onNext = useCallback(() => {
+    if (!activePhoto) {
+      Alert.alert('Pick a photo', 'Tap a photo in the gallery to continue.');
+      return;
+    }
+    const ordered = [
+      activePhoto,
+      ...selection.ids
+        .filter((id) => id !== activePhoto.id)
+        .map((id) => galleryPhotos.find((photo) => photo.id === id))
+        .filter((photo): photo is PickerPhoto => Boolean(photo)),
+    ];
+    goToPostCrop(activePhoto, ordered);
+  }, [activePhoto, galleryPhotos, selection.ids]);
+
+  const onCycleSize = useCallback(() => {
+    setSizeMode((current) => SIZE_CYCLE[current]);
   }, []);
 
-  const dropdownTop = insets.top + TOP_BAR + previewHeight + MIDDLE_BAR;
+  const onGalleryLayout = useCallback((event: LayoutChangeEvent) => {
+    setGalleryHeight(event.nativeEvent.layout.height);
+  }, []);
+
+  const goToPillMode = useCallback((mode: PillMode) => {
+    if (mode === 'post') return;
+    router.push(PILL_ROUTES[mode] as never);
+  }, []);
+
+  const selectPillMode = useCallback(
+    (mode: PillMode, index: number) => {
+      if (navTimerRef.current) clearTimeout(navTimerRef.current);
+      setPillMode(mode);
+      pillModeRef.current = mode;
+      pillScrollRef.current?.scrollTo({ x: index * PILL_ITEM_W, animated: true });
+      if (mode === 'post') return;
+      navTimerRef.current = setTimeout(() => goToPillMode(mode), 140);
+    },
+    [goToPillMode]
+  );
+
+  const onPillMomentumEnd = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const index = Math.max(
+        0,
+        Math.min(PILL_MODES.length - 1, Math.round(event.nativeEvent.contentOffset.x / PILL_ITEM_W))
+      );
+      const mode = PILL_MODES[index].key;
+      if (mode === pillModeRef.current) return;
+      setPillMode(mode);
+      pillModeRef.current = mode;
+      goToPillMode(mode);
+    },
+    [goToPillMode]
+  );
+
+  const pillWidth = Math.min(width * 0.55, 280);
+  const pillPadding = Math.max(0, (pillWidth - PILL_ITEM_W) / 2);
+  const dropdownTop = insets.top + TOP_BAR + preview.height + TOOLBAR_H + 2;
+  const expandIcon = sizeMode === 'full' ? 'contract-outline' : 'expand-outline';
+  const expandLabel =
+    sizeMode === 'full'
+      ? 'Shrink photo to feed size'
+      : sizeMode === 'square'
+        ? 'Show full portrait photo'
+        : 'Crop photo to square';
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      {/* Top bar: X, New post, Next */}
+      <StatusBar style="dark" backgroundColor={WHITE} />
+
+      {/* Top bar: X / New post / Next */}
       <View style={styles.topBar}>
         <TouchableOpacity
-          style={styles.closeBtn}
+          style={styles.topSide}
           onPress={onClose}
           accessibilityRole="button"
-          accessibilityLabel="Close">
-          <Ionicons name="close" size={28} color={colors.text} />
+          accessibilityLabel="Close and cancel post">
+          <Ionicons name="close" size={30} color={TEXT} />
         </TouchableOpacity>
-        <View style={styles.titleWrap}>
+        <View style={styles.titleWrap} pointerEvents="none">
           <Text style={styles.title}>New post</Text>
         </View>
         <TouchableOpacity
-          style={[styles.nextBtn, selectedPhoto ? null : styles.nextBtnDisabled]}
+          style={[styles.topSide, styles.topRight]}
           onPress={onNext}
-          disabled={!selectedPhoto}
           accessibilityRole="button"
-          accessibilityLabel="Next">
+          accessibilityLabel="Next, filter and caption">
           <Text style={styles.nextText}>Next</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Square preview: dark placeholder until a photo is picked */}
-      <View style={[styles.preview, { height: previewHeight }]}>
-        {selectedPhoto ? (
-          <View style={styles.previewSelected}>
-            <Image source={{ uri: selectedPhoto.uri }} style={styles.photoFill} resizeMode="contain" accessibilityLabel="Selected post photo" />
-            <View style={styles.previewCheck}>
-              <Ionicons name="checkmark" size={16} color={colors.text} />
+      {/* Big photo box */}
+      <View style={styles.previewWrap}>
+        <View
+          style={[
+            styles.previewBox,
+            { width: preview.width, height: preview.height },
+            sizeMode === 'full' ? styles.previewFull : null,
+            activePhoto ? null : styles.previewEmpty,
+          ]}>
+          {activePhoto ? (
+            <Image
+              source={{ uri: activePhoto.uri }}
+              style={styles.previewImage}
+              contentFit={sizeMode === 'full' ? 'contain' : 'cover'}
+              cachePolicy="memory-disk"
+              accessibilityLabel="Selected photo preview"
+            />
+          ) : (
+            <View pointerEvents="none" style={styles.emptyTextWrap}>
+              <Text style={[styles.emptyBig, { fontSize: Math.max(22, preview.width * 0.098) }]}>
+                EMPTY BIG
+              </Text>
+              <Text style={[styles.emptyBig, { fontSize: Math.max(22, preview.width * 0.098) }]}>
+                PHOTO
+              </Text>
+              <Text style={[styles.emptySmall, { fontSize: Math.max(15, preview.width * 0.068) }]}>
+                GOES HERE
+              </Text>
             </View>
-          </View>
-        ) : null}
-      </View>
+          )}
 
-      {/* Middle bar: Recents dropdown, layout and camera circles */}
-      <View style={styles.middleBar}>
-        <Pressable
-          style={styles.albumBtn}
-          onPress={() => Platform.OS === 'web' ? void choosePhoto() : setDropdownOpen(true)}
-          accessibilityRole="button"
-          accessibilityLabel={Platform.OS === 'web' ? 'Choose post photo' : `${selectedLabel}. Change album`}>
-          <Text style={styles.albumText}>{Platform.OS === 'web' ? 'Choose photo' : selectedLabel}</Text>
-          <Ionicons name="chevron-down" size={18} color={colors.text} />
-        </Pressable>
-        <View style={styles.iconRow}>
           <TouchableOpacity
-            style={styles.circleBtn}
-            onPress={() => setColumns((current) => (current === 3 ? 4 : 3))}
+            style={styles.expandBtn}
+            onPress={onCycleSize}
             accessibilityRole="button"
-            accessibilityLabel={columns === 3 ? 'Switch to 4 column grid' : 'Switch to 3 column grid'}>
-            <Ionicons name="grid-outline" size={19} color={colors.text} />
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.circleBtn}
-            onPress={onOpenCamera}
-            accessibilityRole="button"
-            accessibilityLabel="Open camera">
-            <Ionicons name="camera-outline" size={20} color={colors.text} />
+            accessibilityLabel={expandLabel}>
+            <Ionicons name={expandIcon} size={20} color={TEXT} />
           </TouchableOpacity>
         </View>
       </View>
 
-      {fileError ? <Text accessibilityRole="alert" style={styles.sectionTitle}>{fileError}</Text> : null}
+      {/* Recents row: album dropdown, multi-select, camera */}
+      <View style={styles.toolbar}>
+        <Pressable
+          style={styles.albumBtn}
+          onPress={() => void onAlbumPress()}
+          accessibilityRole="button"
+          accessibilityLabel={Platform.OS === 'web' ? 'Choose post photo' : `${selectedLabel}. Change folder`}>
+          <Text style={styles.albumText}>{Platform.OS === 'web' ? 'Choose photo' : selectedLabel}</Text>
+          <Ionicons name="chevron-down" size={18} color={TEXT} style={styles.albumChevron} />
+        </Pressable>
+        <View style={styles.toolbarIcons}>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={onToggleMulti}
+            accessibilityRole="button"
+            accessibilityState={{ selected: multiSelect }}
+            accessibilityLabel="Select multiple photos">
+            <Ionicons
+              name={multiSelect ? 'copy' : 'copy-outline'}
+              size={24}
+              color={multiSelect ? BLUE : TEXT}
+            />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={onOpenCamera}
+            accessibilityRole="button"
+            accessibilityLabel="Open camera">
+            <Ionicons name="camera-outline" size={29} color={TEXT} />
+          </TouchableOpacity>
+        </View>
+      </View>
 
-      {/* Date groups with sticky headers */}
-      <SectionList
-        style={styles.list}
-        sections={sections}
-        ListEmptyComponent={<Text style={styles.sectionTitle}>{Platform.OS === 'web' ? 'Choose a photo to get started.' : 'No photos available in this album.'}</Text>}
-        keyExtractor={(row, index) => row.map((photo) => photo.id).join('|') || `row-${index}`}
-        stickySectionHeadersEnabled
-        showsVerticalScrollIndicator={false}
-        onEndReached={onEndReached}
-        onEndReachedThreshold={0.4}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: insets.bottom + MODE_BAR + 58 + 36 },
-        ]}
-        renderSectionHeader={({ section }) => (
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>{section.title}</Text>
-          </View>
-        )}
-        renderItem={({ item: row }) => (
-          <View style={styles.gridRow}>
-            {row.map((photo) => {
-              const selected = photo.id === selectedId;
+      {/* Gallery + floating mode pill */}
+      <View style={styles.galleryWrap} onLayout={onGalleryLayout}>
+        {fileError ? <Text accessibilityRole="alert">{fileError}</Text> : null}
+        <ScrollView
+          style={styles.gallery}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingBottom: Math.max(100, insets.bottom + 72) }}>
+          {galleryPhotos.length > 0
+            ? groups.map((group) => (
+                <View key={group.id}>
+                  <Text style={styles.monthLabel}>{group.title}</Text>
+                  {chunkRows(group.photos).map((row, rowIndex) => (
+                    <View key={`${group.id}-${rowIndex}`} style={styles.gridRow}>
+                      {row.map((photo) => {
+                        const selected = selection.ids.includes(photo.id);
+                        return (
+                          <Pressable
+                            key={photo.id}
+                            style={[styles.tile, selected ? styles.tileSelected : null]}
+                            onPress={() => onSelectPhoto(photo)}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected }}
+                            accessibilityLabel={selected ? 'Selected photo' : 'Photo'}>
+                            <Image
+                              source={{ uri: photo.uri }}
+                              style={StyleSheet.absoluteFill}
+                              contentFit="cover"
+                              cachePolicy="memory-disk"
+                              recyclingKey={photo.id}
+                            />
+                            {selected ? (
+                              <>
+                                <View pointerEvents="none" style={styles.tileBorder} />
+                                <View style={styles.tileCheck}>
+                                  <Ionicons name="checkmark" size={14} color={WHITE} />
+                                </View>
+                              </>
+                            ) : null}
+                          </Pressable>
+                        );
+                      })}
+                      {Array.from({ length: Math.max(0, COLUMNS - row.length) }).map((_, index) => (
+                        <View key={`spacer-${index}`} style={styles.tileSpacer} />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              ))
+            : placeholderMonths.map((month) => (
+                <View key={month.id}>
+                  <Text style={styles.monthLabel}>{month.title}</Text>
+                  {chunkRows(
+                    Array.from({ length: month.count }, (_, index) => ({
+                      id: `${month.id}-${index}`,
+                      uri: '',
+                      width: 1,
+                      height: 1,
+                      createdAt: 0,
+                    }))
+                  ).map((row, rowIndex) => (
+                    <View key={`${month.id}-${rowIndex}`} style={styles.gridRow}>
+                      {row.map((tile) => (
+                        <View key={tile.id} style={[styles.tile, styles.tilePlaceholder]} />
+                      ))}
+                      {Array.from({ length: Math.max(0, COLUMNS - row.length) }).map((_, index) => (
+                        <View key={`spacer-${index}`} style={styles.tileSpacer} />
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              ))}
+        </ScrollView>
+
+        {/* Floating horizontal pill: POST | VIDEO | REEL | STORY | LIVE */}
+        <View
+          style={[
+            styles.pill,
+            {
+              width: pillWidth,
+              right: 12,
+              bottom: Math.max(insets.bottom + 28, Math.min(96, galleryHeight * 0.24)),
+            },
+          ]}>
+          <BlurView
+            intensity={38}
+            tint="dark"
+            experimentalBlurMethod="dimezisBlurView"
+            style={StyleSheet.absoluteFill}
+          />
+          <View pointerEvents="none" style={styles.pillTint} />
+          <ScrollView
+            ref={pillScrollRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            bounces={false}
+            snapToInterval={PILL_ITEM_W}
+            decelerationRate="fast"
+            onMomentumScrollEnd={onPillMomentumEnd}
+            contentContainerStyle={{ paddingHorizontal: pillPadding, alignItems: 'center' }}>
+            {PILL_MODES.map((item, index) => {
+              const active = pillMode === item.key;
               return (
                 <Pressable
-                  key={photo.id}
-                  style={styles.tile}
-                  onPress={() => onSelectPhoto(photo)}
+                  key={item.key}
+                  style={styles.pillItem}
+                  onPress={() => selectPillMode(item.key, index)}
                   accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={selected ? 'Selected photo' : 'Select photo'}>
-                  <Image source={{ uri: photo.uri }} style={styles.photoFill} resizeMode="cover" />
-                  {selected ? (
-                    <>
-                      <View pointerEvents="none" style={styles.tileBorder} />
-                      <View style={styles.tileCheck}>
-                        <Ionicons name="checkmark" size={14} color={colors.text} />
-                      </View>
-                    </>
-                  ) : null}
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={item.label}>
+                  <Text style={[styles.pillText, active ? styles.pillTextActive : null]}>
+                    {item.label}
+                  </Text>
                 </Pressable>
               );
             })}
-            {Array.from({ length: Math.max(0, columns - row.length) }).map((_, index) => (
-              <View key={`spacer-${index}`} style={styles.tileSpacer} />
-            ))}
-          </View>
-        )}
-      />
+          </ScrollView>
+        </View>
+      </View>
 
-      {/* Album menu: Recents, Favorites, Screenshots, Videos */}
+      {/* Folder dropdown: Recents / Downloads / Camera / Screenshots / Favorites */}
       <Modal
         visible={dropdownOpen}
         transparent
@@ -532,9 +709,13 @@ export default function PostPicker() {
         <Pressable
           style={styles.dropdownBackdrop}
           onPress={() => setDropdownOpen(false)}
-          accessibilityLabel="Close album menu"
+          accessibilityLabel="Close folder menu"
         />
-        <View style={[styles.dropdownPanel, { top: dropdownTop, maxHeight: height - dropdownTop - 120 }]}>
+        <View
+          style={[
+            styles.dropdownPanel,
+            { top: dropdownTop, maxHeight: Math.max(160, height - dropdownTop - 48) },
+          ]}>
           {ALBUM_OPTIONS.map((option) => {
             const active = option.key === album;
             return (
@@ -543,65 +724,19 @@ export default function PostPicker() {
                 style={styles.dropdownRow}
                 onPress={() => {
                   setDropdownOpen(false);
-                  if (option.key === 'videos') router.push('/create/reel/picker');
-                  else setAlbum(option.key);
+                  setAlbum(option.key);
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}>
                 <Text style={[styles.dropdownText, active ? styles.dropdownTextActive : null]}>
                   {option.label}
                 </Text>
-                {active ? <Ionicons name="checkmark" size={18} color={colors.primary} /> : null}
+                {active ? <Ionicons name="checkmark" size={19} color={BLUE} /> : null}
               </Pressable>
             );
           })}
         </View>
       </Modal>
-
-      {/* Mode bar: POST / STORY / REEL / LIVE */}
-      <View style={[styles.modeBar, { height: MODE_BAR + insets.bottom, paddingBottom: insets.bottom }]}>
-        {(['post', 'story', 'reel', 'live'] as const).map((item) => {
-          const active = mode === item;
-          const label = item.toUpperCase();
-          return (
-            <TouchableOpacity
-              key={item}
-              style={styles.modeItem}
-              onPress={() => onPickMode(item)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={label}>
-              <Text style={[styles.modeText, active ? styles.modeTextActive : null]}>{label}</Text>
-              {active ? <View style={styles.modeUnderline} /> : null}
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* Floating pill nav: Home, Reels, DMs, Search, Profile */}
-      <View pointerEvents="box-none" style={[styles.navWrap, { bottom: insets.bottom + MODE_BAR + 12 }]}>
-        <View style={styles.navPill}>
-          {(
-            [
-              { key: 'home', label: 'Home', icon: 'home', path: '/home' },
-              { key: 'reels', label: 'Reels', icon: 'play-circle', path: '/reels' },
-              { key: 'dms', label: 'DMs', icon: 'paper-plane', path: '/direct/inbox' },
-              { key: 'search', label: 'Search', icon: 'search', path: '/explore' },
-              { key: 'profile', label: 'Profile', icon: 'person-circle', path: '/profile' },
-            ] as const
-          ).map((tab) => (
-            <Pressable
-              key={tab.key}
-              style={styles.navTab}
-              onPress={() => router.replace(tab.path as never)}
-              accessibilityRole="button"
-              accessibilityLabel={tab.label}>
-              <Ionicons name={tab.icon} size={20} color={colors.text} />
-              <Text style={styles.navLabel}>{tab.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
     </SafeAreaView>
   );
 }
@@ -609,19 +744,24 @@ export default function PostPicker() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: WHITE,
   },
   topBar: {
     height: TOP_BAR,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 8,
+    backgroundColor: WHITE,
   },
-  closeBtn: {
-    width: 48,
+  topSide: {
+    width: 64,
     height: 48,
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  topRight: {
+    alignItems: 'flex-end',
   },
   titleWrap: {
     flex: 1,
@@ -629,119 +769,162 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: {
-    color: colors.text,
-    fontSize: 17,
-    fontFamily: fonts2026.sansBold,
-  },
-  nextBtn: {
-    minWidth: 64,
-    height: 48,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    paddingHorizontal: 8,
-  },
-  nextBtnDisabled: {
-    opacity: 0.4,
+    color: TEXT,
+    fontSize: 18,
+    fontFamily: fonts2026.sansSemiBold,
+    includeFontPadding: false,
   },
   nextText: {
-    color: colors.primary,
-    fontSize: 17,
+    color: BLUE,
+    fontSize: 18,
     fontFamily: fonts2026.sansBold,
+    includeFontPadding: false,
   },
-  preview: {
-    width: '100%',
-    backgroundColor: PREVIEW_FILL,
-    borderRadius: 12,
+  previewWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  previewBox: {
+    borderRadius: 16,
     overflow: 'hidden',
-  },
-  previewSelected: {
-    flex: 1,
-    borderWidth: 3,
-    borderColor: colors.primary,
-    borderRadius: 12,
-  },
-  previewCheck: {
-    position: 'absolute',
-    top: 10,
-    right: 10,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: colors.primary,
+    backgroundColor: PREVIEW_BG,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  middleBar: {
-    height: MIDDLE_BAR,
+  previewFull: {
+    backgroundColor: '#000000',
+  },
+  previewEmpty: {
+    borderWidth: 1.5,
+    borderColor: PLACEHOLDER_BORDER,
+    borderStyle: 'dashed',
+    backgroundColor: PREVIEW_BG,
+  },
+  previewImage: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#000000',
+  },
+  emptyTextWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  emptyBig: {
+    color: MUTED,
+    fontFamily: fonts2026.sansMedium,
+    textAlign: 'center',
+    letterSpacing: 0.4,
+    lineHeight: 38,
+    includeFontPadding: false,
+  },
+  emptySmall: {
+    marginTop: 2,
+    color: MUTED,
+    fontFamily: fonts2026.sansMedium,
+    textAlign: 'center',
+    letterSpacing: 0.4,
+    includeFontPadding: false,
+  },
+  expandBtn: {
+    position: 'absolute',
+    left: 12,
+    bottom: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: WHITE,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.22,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 4,
+  },
+  toolbar: {
+    height: TOOLBAR_H,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
   },
   albumBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    minHeight: 48,
+    minHeight: 44,
     flexShrink: 1,
   },
   albumText: {
-    color: colors.text,
-    fontSize: 17,
-    fontFamily: fonts2026.sansBold,
+    color: TEXT,
+    fontSize: 18,
+    fontFamily: fonts2026.sansMedium,
+    includeFontPadding: false,
   },
-  iconRow: {
+  albumChevron: {
+    marginLeft: 5,
+    marginTop: 2,
+  },
+  toolbarIcons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 20,
   },
-  circleBtn: {
+  iconBtn: {
     width: 40,
     height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.card,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  list: {
+  galleryWrap: {
+    flex: 1,
+    position: 'relative',
+  },
+  gallery: {
     flex: 1,
   },
-  listContent: {
-    paddingBottom: 24,
-  },
-  sectionHeader: {
-    backgroundColor: colors.background,
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 10,
-  },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: 14,
+  monthLabel: {
+    color: TEXT,
+    fontSize: 15,
     fontFamily: fonts2026.sansBold,
-    letterSpacing: 0.6,
+    letterSpacing: 0.2,
+    paddingHorizontal: GRID_PAD,
+    paddingTop: 14,
+    paddingBottom: 10,
+    backgroundColor: WHITE,
   },
   gridRow: {
     flexDirection: 'row',
     gap: GRID_GAP,
-    paddingHorizontal: 10,
+    paddingHorizontal: GRID_PAD,
     marginBottom: GRID_GAP,
   },
   tile: {
     flex: 1,
     aspectRatio: 1,
-    borderRadius: 10,
+    borderRadius: 12,
     overflow: 'hidden',
+    backgroundColor: '#ECECEC',
+  },
+  tilePlaceholder: {
+    backgroundColor: PLACEHOLDER_BG,
+    borderWidth: 1.25,
+    borderColor: PLACEHOLDER_BORDER,
+    borderStyle: 'dashed',
+  },
+  tileSelected: {
+    borderWidth: 2,
+    borderColor: BLUE,
   },
   tileSpacer: {
     flex: 1,
   },
-  photoFill: { width: '100%', height: '100%' },
   tileBorder: {
     ...StyleSheet.absoluteFillObject,
-    borderWidth: 3,
-    borderColor: colors.primary,
-    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: BLUE,
+    borderRadius: 12,
   },
   tileCheck: {
     position: 'absolute',
@@ -750,24 +933,62 @@ const styles = StyleSheet.create({
     width: 22,
     height: 22,
     borderRadius: 11,
-    backgroundColor: colors.primary,
+    backgroundColor: BLUE,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pill: {
+    position: 'absolute',
+    height: 40,
+    borderRadius: 20,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    shadowColor: '#000000',
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 7,
+  },
+  pillTint: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+  },
+  pillItem: {
+    width: PILL_ITEM_W,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillText: {
+    color: 'rgba(255, 255, 255, 0.66)',
+    fontSize: 14,
+    lineHeight: 18,
+    fontFamily: fonts2026.sansMedium,
+    includeFontPadding: false,
+  },
+  pillTextActive: {
+    color: WHITE,
+    fontFamily: fonts2026.sansBold,
+  },
   dropdownBackdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.25)',
+    backgroundColor: 'rgba(0, 0, 0, 0.18)',
   },
   dropdownPanel: {
     position: 'absolute',
-    left: 14,
-    width: 224,
-    backgroundColor: colors.card,
+    left: 16,
+    width: 232,
+    backgroundColor: WHITE,
     borderRadius: 14,
     paddingVertical: 6,
     paddingHorizontal: 6,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderColor: '#DBDBDB',
+    shadowColor: '#000000',
+    shadowOpacity: 0.18,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 10,
   },
   dropdownRow: {
     height: 48,
@@ -778,73 +999,12 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   dropdownText: {
-    color: colors.text,
-    fontSize: 15,
+    color: TEXT,
+    fontSize: 16,
     fontFamily: fonts2026.sansMedium,
+    includeFontPadding: false,
   },
   dropdownTextActive: {
-    color: colors.primary,
-  },
-  modeBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.background,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
-  modeItem: {
-    flex: 1,
-    height: MODE_BAR,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modeText: {
-    color: colors.secondary,
-    fontSize: 13,
-    fontFamily: fonts2026.sansBold,
-    letterSpacing: 0.6,
-  },
-  modeTextActive: {
-    color: colors.text,
-  },
-  modeUnderline: {
-    position: 'absolute',
-    bottom: 0,
-    width: '62%',
-    height: 2,
-    backgroundColor: colors.text,
-  },
-  navWrap: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    alignItems: 'center',
-  },
-  navPill: {
-    flexDirection: 'row',
-    width: '100%',
-    maxWidth: 420,
-    height: 58,
-    borderRadius: 29,
-    paddingHorizontal: 6,
-    backgroundColor: 'rgba(12, 12, 12, 0.94)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.16)',
-    shadowColor: '#000000',
-    shadowOpacity: 0.45,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 12,
-  },
-  navTab: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
-  },
-  navLabel: {
-    color: colors.secondary,
-    fontSize: 10,
-    fontFamily: fonts2026.sansMedium,
+    fontFamily: fonts2026.sansSemiBold,
   },
 });

@@ -15,13 +15,14 @@
  * This screen gets ONLY one selectedPhoto { uri, createdAt } from the picker.
  * It never loads the gallery and never sorts photos.
  *
- * Pinch and drag move the selected photo inside the crop box.
+ * The preview shows the picked photo inside the crop box. Pinch and drag move
+ * the photo inside the box; Next hands the result to the Filters / Edit page.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import {
-  Image,
   PanResponder,
   StyleSheet,
   Text,
@@ -329,22 +330,36 @@ export default function PostCrop({ selectedPhoto, onBack, onNext }: Props) {
         </TouchableOpacity>
       </View>
 
-      {/* Selected photo inside the crop frame */}
+      {/* Middle: gray preview placeholder = the selected photo area */}
       <View style={styles.previewWrap} onLayout={onAreaLayout}>
         {boxWidth > 0 && boxHeight > 0 ? (
           <View
             style={[styles.cropBox, { width: boxWidth, height: boxHeight }]}
             onLayout={onBoxLayout}
             {...panResponder.panHandlers}>
-            {selectedPhoto?.uri ? <Image
-              source={{ uri: selectedPhoto.uri }}
-              resizeMode="cover"
-              accessibilityLabel="Photo crop preview"
-              style={[
-                { width: boxWidth, height: boxHeight },
-                { transform: [{ translateX: transform.x }, { translateY: transform.y }, { scale: transform.scale }] },
-              ]}
-            /> : null}
+            {selectedPhoto?.uri ? (
+              <Image
+                pointerEvents="none"
+                source={{ uri: selectedPhoto.uri }}
+                style={[
+                  styles.photoPlaceholder,
+                  { width: boxWidth, height: boxHeight },
+                  { transform: [{ translateX: transform.x }, { translateY: transform.y }, { scale: transform.scale }] },
+                ]}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                accessibilityLabel="Photo to crop"
+              />
+            ) : (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.photoPlaceholder,
+                  { width: boxWidth, height: boxHeight },
+                  { transform: [{ translateX: transform.x }, { translateY: transform.y }, { scale: transform.scale }] },
+                ]}
+              />
+            )}
             <CropCorners />
           </View>
         ) : null}
@@ -456,6 +471,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  photoPlaceholder: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    backgroundColor: PREVIEW_FILL,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   cropIcon: {
     width: 60,

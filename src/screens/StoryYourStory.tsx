@@ -17,19 +17,19 @@
  *   │      Everyone can view and reply │  gray #9CA3AF
  *   └──────────────────────────────────┘
  *
- * Shows the photo or video passed from the Story Editor.
+ * No photo is hardcoded. The box is empty unless the user's own chosen media
+ * URI is passed from the Editor; then that photo or video shows in the box.
  * Share publishes story = { audience: 'everyone', expiresIn: '24h',
  * viewers: [], photo: userSelectedPhoto } through the story store.
  * With no photo picked the Share button is disabled and shows
  * "Pick a photo first." X cancels back to the Editor and keeps the draft.
  */
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useIsFocused } from '@react-navigation/native';
-import { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useCallback, useState } from 'react';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { StoryMedia } from '@/components/story/StoryMedia';
 import { STORY_DURATION } from '@/lib/storyTheme';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useStoryStore, type NewStoryInput } from '@/store/storyStore';
@@ -54,18 +54,33 @@ function flash(message: string) {
 
 export default function StoryYourStory() {
   const insets = useSafeAreaInsets();
-  const focused = useIsFocused();
   const params = useLocalSearchParams<{ photoUri?: string }>();
   const userSelectedPhoto =
     typeof params.photoUri === 'string' && params.photoUri ? params.photoUri : null;
   const draft = peekStoryYourStoryDraft();
-  const photoUri = userSelectedPhoto ?? draft?.photo ?? draft?.image;
+  const draftVideo = typeof draft?.video === 'string' && draft.video ? draft.video : null;
+  const draftPhoto =
+    draft?.kind === 'photo'
+      ? draft.photo ?? (typeof draft.image === 'string' ? draft.image : undefined)
+      : draft?.kind === 'text'
+        ? draft.image
+        : undefined;
+  const previewPhoto = userSelectedPhoto ?? draftPhoto;
 
   const [busy, setBusy] = useState(false);
+  const videoPlayer = useVideoPlayer(draftVideo ? { uri: draftVideo } : null, (instance) => {
+    instance.loop = true;
+    instance.muted = Platform.OS === 'web';
+  });
+  useFocusEffect(useCallback(() => {
+    if (!draftVideo) return;
+    try { videoPlayer.play(); } catch { /* Player may still be loading. */ }
+    return () => { try { videoPlayer.pause(); } catch { /* Player was released. */ } };
+  }, [draftVideo, videoPlayer]));
 
-  // The user's own photo (when passed) is the only photo shown here.
+  // The user's own photo or video is the only media shown here.
   const hasPhoto = Boolean(
-    userSelectedPhoto || draft?.photo || draft?.image || draft?.video || draft?.kind === 'text',
+    previewPhoto || draftVideo || draft?.kind === 'text',
   );
 
   const onCancel = () => {
@@ -154,13 +169,20 @@ export default function StoryYourStory() {
         </Text>
       </View>
 
-      {/* Story media preview */}
+      {/* Middle: empty placeholder, or the user's own chosen photo / video */}
       <View style={styles.photoArea}>
-        <View style={styles.photoBox}>
-          {draft?.video && (draft.kind === 'video' || draft.kind === 'boomerang') ? (
-            <StoryMedia story={draft} paused={!focused} loop surfaceType="textureView" />
-          ) : typeof photoUri === 'string' ? (
-            <Image source={{ uri: photoUri }} style={styles.userPhoto} resizeMode="cover" />
+        <View style={[styles.photoBox, previewPhoto || draftVideo ? styles.photoBoxFilled : null]}>
+          {draftVideo ? (
+            <VideoView
+              player={videoPlayer}
+              style={styles.userPhoto}
+              nativeControls={false}
+              surfaceType="textureView"
+              contentFit="cover"
+              pointerEvents="none"
+            />
+          ) : previewPhoto ? (
+            <Image source={{ uri: previewPhoto }} style={styles.userPhoto} resizeMode="cover" />
           ) : (
             <View style={styles.emptyPhoto} pointerEvents="none">
               <Ionicons name="camera-outline" size={62} color={GRAY} />
@@ -245,6 +267,11 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     borderColor: BOX_BORDER,
     overflow: 'hidden',
+  },
+  photoBoxFilled: {
+    backgroundColor: BLACK,
+    borderStyle: 'solid',
+    borderColor: '#333333',
   },
   userPhoto: {
     width: '100%',

@@ -155,7 +155,6 @@ export type ExportSettings = {
   resolution: ExportResolution;
   frameRate: ExportFrameRate;
   quality: 'High';
-  watermark: boolean;
 };
 
 /** A saved edit project, shown in the Drafts sheet. */

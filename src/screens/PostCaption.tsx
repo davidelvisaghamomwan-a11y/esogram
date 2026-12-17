@@ -4,7 +4,7 @@
  *   ┌──────────────────────────────────┐
  *   │ <       New post        [Share]  │  white top bar
  *   ├──────────────────────────────────┤
- *   │ [photo]  Write a caption…         │  thumbnail + caption input
+ *   │ [gray]  Write a caption…         │  thumbnail + caption input
  *   ├──────────────────────────────────┤
  *   │ Tag people                    >  │
  *   │ Add location                  >  │
@@ -17,20 +17,21 @@
  *   │ Advanced settings             >  │
  *   └──────────────────────────────────┘
  *
- * Only the selected photo is shown as the caption thumbnail.
+ * Only the ONE selected photo from the Filters page is shown, as a real
+ * thumbnail. The gallery is never loaded here.
  *
  * Back returns to Filters and keeps the caption (createStore). Share uploads
  * the photo with crop + filter + caption, then opens Home and shows the toast
  * "Your post was shared".
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Image,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -67,8 +68,8 @@ export default function PostCaption() {
   const pageMax = tablet ? Math.min(winW, landscape ? 900 : 760) : contentMax;
   const keyboardPad = useKeyboardPadding();
 
-  const photoUri = useCreateStore((state) => state.media[0]?.uri);
   const caption = useCreateStore((state) => state.caption);
+  const media = useCreateStore((state) => state.media[0]);
   const setCaption = useCreateStore((state) => state.setCaption);
   const tags = useCreateStore((state) => state.tags);
   const location = useCreateStore((state) => state.location);
@@ -112,8 +113,8 @@ export default function PostCaption() {
     if (publishing) return;
     if (!guardRestrictedAction('post')) return;
     const state = useCreateStore.getState();
-    const media = state.media[0];
-    if (!media) {
+    const mediaItems = state.media;
+    if (mediaItems.length === 0) {
       Alert.alert('Add a photo first', 'Go back and pick a photo for this post.');
       return;
     }
@@ -121,7 +122,7 @@ export default function PostCaption() {
     setPostingLabel('Posting...');
     try {
       await publishSinglePhotoPost({
-        media,
+        media: mediaItems,
         caption: state.caption,
         tags: state.tags,
         location: state.location,
@@ -188,10 +189,20 @@ export default function PostCaption() {
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
           showsVerticalScrollIndicator={false}>
-          {/* Selected photo and caption input */}
+          {/* Top row: selected photo thumbnail + caption input */}
           <View style={[styles.captionRow, { paddingHorizontal: gutter }]}>
             <View style={styles.thumb}>
-              {photoUri ? <Image source={{ uri: photoUri }} style={styles.thumbPhoto} resizeMode="cover" accessibilityLabel="Post photo thumbnail" /> : <Ionicons name="image-outline" size={28} color="#9A9A9A" />}
+              {media?.uri ? (
+                <Image
+                  source={{ uri: media.uri }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                  accessibilityLabel="Selected photo thumbnail"
+                />
+              ) : (
+                <Ionicons name="image-outline" size={28} color="#9A9A9A" />
+              )}
             </View>
             <TextInput
               style={styles.captionInput}
@@ -320,7 +331,6 @@ function Row({
 }
 
 const styles = StyleSheet.create({
-  thumbPhoto: { width: '100%', height: '100%', borderRadius: 8 },
   root: {
     flex: 1,
     backgroundColor: WHITE,

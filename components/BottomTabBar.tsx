@@ -60,6 +60,10 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   const compactWeb = width < WEB_WIDE_NAV_BREAKPOINT;
 
   const activeRoute = (state.routes[state.index]?.name ?? 'home') as TabKey;
+  // Reels fills the whole screen, so its fixed bottom bar sits over the video.
+  const reelsOverlay = activeRoute === 'reels' && !desktopWeb;
+  const barText = reelsOverlay ? '#FFFFFF' : theme.text;
+  const barMuted = reelsOverlay ? 'rgba(255,255,255,0.65)' : theme.textMuted;
   const activeTab = useTabStore((store) => store.activeTab);
   const setActiveTab = useTabStore((store) => store.setActiveTab);
   const bumpScroll = useTabStore((store) => store.bumpScroll);
@@ -129,7 +133,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   };
 
   return (
-    <View style={desktopWeb ? { width: compactWeb ? WEB_COMPACT_NAV_WIDTH : WEB_NAV_WIDTH, alignSelf: 'stretch', backgroundColor: theme.background, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: theme.border } : undefined}>
+    <View style={desktopWeb ? { width: compactWeb ? WEB_COMPACT_NAV_WIDTH : WEB_NAV_WIDTH, alignSelf: 'stretch', backgroundColor: theme.background, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: theme.border } : reelsOverlay ? styles.reelsOverlay : undefined}>
       {desktopWeb ? (
         <View style={styles.desktopBar}>
           <Pressable onPress={() => press('home')} accessibilityRole="button" accessibilityLabel="Esogram home" style={styles.desktopLogo}>
@@ -172,8 +176,8 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
           styles.bar,
           {
             minHeight: tablet ? 72 : 60,
-            backgroundColor: theme.background,
-            borderTopColor: theme.border,
+            backgroundColor: reelsOverlay ? 'rgba(0,0,0,0.55)' : theme.background,
+            borderTopColor: reelsOverlay ? 'rgba(255,255,255,0.14)' : theme.border,
             paddingBottom: Math.max(safeBottom, 6),
           },
         ]}>
@@ -181,14 +185,14 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
           if (slot === 'create') {
             return (
               <View key="create" style={styles.slot}>
-                {renderCreate(openCreateSheet, theme.text)}
+                {renderCreate(openCreateSheet, reelsOverlay ? '#FFFFFF' : theme.text)}
               </View>
             );
           }
 
           const tab = TAB_ROUTES.find((item) => item.name === slot) ?? TAB_ROUTES[0];
           const active = activeRoute === tab.name;
-          const color = active ? theme.text : theme.textMuted;
+          const color = active ? barText : barMuted;
 
           if (tab.name === 'profile') {
             return (
@@ -244,7 +248,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
                 color={color}
               />
               {dot ? (
-                <View style={[styles.dot, { backgroundColor: theme.accent, borderColor: theme.background }]} />
+                <View style={[styles.dot, { backgroundColor: theme.accent, borderColor: reelsOverlay ? '#000000' : theme.background }]} />
               ) : null}
             </Pressable>
           );
@@ -355,6 +359,14 @@ function renderCreate(onPress: () => void, color: string) {
 }
 
 const styles = StyleSheet.create({
+  reelsOverlay: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
+    elevation: 20,
+  },
   desktopBar: { flex: 1, paddingHorizontal: 12, paddingVertical: 16 },
   desktopLogo: { minHeight: 76, justifyContent: 'center', paddingHorizontal: 10, marginBottom: 12 },
   desktopItem: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 16, paddingHorizontal: 12, borderRadius: 8, marginBottom: 4 },

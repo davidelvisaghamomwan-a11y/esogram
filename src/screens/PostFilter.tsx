@@ -5,10 +5,10 @@
  *   │ <       New post          Next   │  black top bar
  *   ├──────────────────────────────────┤
  *   │   ┌──────────────────────────┐   │
- *   │   │  Photo preview           │   │  selected photo only,
+ *   │   │  GRAY placeholder box    │   │  selected photo only,
  *   │   └──────────────────────────┘   │  colour changes live
  *   │      FILTER        EDIT          │  active tab has white underline
- *   │  ( ) ( ) ( ) ( ) ( ) ( )         │  6 photo previews, Normal selected
+ *   │  ( ) ( ) ( ) ( ) ( ) ( )         │  6 gray circles, Normal selected
  *   │  Strength  ──────●────  100      │  0-100 filter strength
  *   │  [        Done (blue)        ]   │
  *   └──────────────────────────────────┘
@@ -17,16 +17,17 @@
  * EDIT tab: Adjust, Brightness, Contrast, Structure, Warmth, Saturation,
  * Color, Fade with a -100..+100 slider (Adjust is 0..100).
  *
- * The preview shows the selected photo with the current preset and edits.
+ * The preview shows the picked photo with the live filter tints over it. The
+ * numbers from the selected preset and edits change the look immediately.
  *
  * Back returns to Crop and keeps the filter. Next / Done saves the filter and
  * edits and opens the Caption page with selectedPhoto + cropData + filterId +
  * edits.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  Image,
   PanResponder,
   Pressable,
   ScrollView,
@@ -185,22 +186,24 @@ export default function PostFilter() {
 
     const aspect = cropData ? SHAPE_ASPECT[cropData.shape] ?? 1 : 1;
     const cropRatio = cropData && cropData.shape !== 'original' ? aspect : undefined;
+    const draftPhotos = peekPostDraft().selectedPhotos;
+    const photos = draftPhotos.length > 0 ? draftPhotos : [photo];
 
-    // Save the one photo + filter + edits for the Caption step.
+    // Save the selected photo(s) + filter + edits for the Caption step.
     const create = useCreateStore.getState();
     create.setKind('post');
-    create.setMedia([
-      {
-        uri: photo.uri,
+    create.setMedia(
+      photos.map((item) => ({
+        uri: item.uri,
         type: 'image',
-        width: photo.width || 1080,
-        height: photo.height || Math.round(1080 / aspect),
-        fileName: photo.filename,
-        mimeType: photo.mimeType,
-        fileSize: photo.fileSize,
+        width: item.width || 1080,
+        height: item.height || Math.round(1080 / aspect),
+        fileName: item.filename,
+        mimeType: item.mimeType,
+        fileSize: item.fileSize,
         cropRatio,
-      },
-    ]);
+      }))
+    );
     useCreateStore.setState((state) => {
       const adjustments = {
         ...state.adjustments,
@@ -210,10 +213,13 @@ export default function PostFilter() {
         saturation: edits.saturation,
         warmth: edits.warmth,
       };
+      const mediaEdits = Object.fromEntries(
+        photos.map((item) => [item.uri, { filter: preset.name, adjustments }])
+      );
       return {
         filter: preset.name,
         adjustments,
-        mediaEdits: { [photo.uri]: { filter: preset.name, adjustments } },
+        mediaEdits,
       };
     });
 
@@ -246,7 +252,7 @@ export default function PostFilter() {
         </TouchableOpacity>
       </View>
 
-      {/* Selected photo with live filter and adjustment overlays */}
+      {/* Middle: gray preview placeholder (the selected photo area) */}
       <View style={styles.previewWrap}>
         <View
           style={[
@@ -254,7 +260,15 @@ export default function PostFilter() {
             { width: previewSize, height: previewSize, backgroundColor: PREVIEW_FILL },
             lookFilterStyle(look),
           ]}>
-          {photo?.uri ? <Image source={{ uri: photo.uri }} style={styles.photoFill} resizeMode="cover" accessibilityLabel="Post filter preview" /> : null}
+          {photo?.uri ? (
+            <Image
+              source={{ uri: photo.uri }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              accessibilityLabel="Filtered photo preview"
+            />
+          ) : null}
           {overlays.map((layer, index) => (
             <View
               key={`${layer.color}-${index}`}
@@ -308,7 +322,7 @@ export default function PostFilter() {
                     accessibilityLabel={`${item.name} filter`}>
                     <View style={[styles.filterRing, active ? styles.filterRingActive : null]}>
                       <View style={[styles.filterCircle, lookFilterStyle(computeLook(item.id, 100, DEFAULT_EDITS))]}>
-                        {photo?.uri ? <Image source={{ uri: photo.uri }} style={styles.photoFill} resizeMode="cover" /> : null}
+                        {photo?.uri ? <Image source={{ uri: photo.uri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
                       </View>
                     </View>
                     <Text
@@ -394,7 +408,6 @@ export default function PostFilter() {
 }
 
 const styles = StyleSheet.create({
-  photoFill: { width: '100%', height: '100%' },
   root: {
     flex: 1,
     backgroundColor: colors.background,

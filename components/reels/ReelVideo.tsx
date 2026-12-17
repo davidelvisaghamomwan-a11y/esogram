@@ -1,7 +1,7 @@
 /**
  * One reel's video.
  *
- * - 9:16, `contentFit="cover"`, so the frame fills the phone with no bars.
+ * - Fills the full-screen frame with no bars (`cover`), like Reels/TikTok.
  * - Only the reel on screen plays; every other mounted reel pauses and buffers
  *   its source, which is the preload for the next swipe.
  * - A tap pauses or plays. The pause icon fades in and out, never a hard cut.
