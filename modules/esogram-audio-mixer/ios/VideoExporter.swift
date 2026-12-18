@@ -296,6 +296,20 @@ enum VideoExporter {
       }
     }
 
-    return ["uri": outputURL.absoluteString, "durationMs": Int((cursor.seconds * 1000).rounded())]
+    // Do not report success until the produced MP4 is present, non-empty and readable.
+    let attributes = try FileManager.default.attributesOfItem(atPath: outputURL.path)
+    let fileSize = (attributes[.size] as? NSNumber)?.intValue ?? 0
+    guard fileSize > 0 else {
+      try? FileManager.default.removeItem(at: outputURL)
+      throw VideoExporterError.exportFailed("The exported MP4 file is empty.")
+    }
+    let exportedAsset = AVURLAsset(url: outputURL)
+    let exportedVideoTracks = try await exportedAsset.loadTracks(withMediaType: .video)
+    let exportedDuration = try await exportedAsset.load(.duration)
+    guard !exportedVideoTracks.isEmpty, exportedDuration.seconds.isFinite, exportedDuration.seconds > 0 else {
+      try? FileManager.default.removeItem(at: outputURL)
+      throw VideoExporterError.exportFailed("The exported MP4 could not be decoded or has no video frames.")
+    }
+    return ["uri": outputURL.absoluteString, "durationMs": Int((exportedDuration.seconds * 1000).rounded())]
   }
 }
