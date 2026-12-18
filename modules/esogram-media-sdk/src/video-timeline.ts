@@ -295,12 +295,17 @@ export function mapOutputTimeToSourceTime(
 ): number {
   if (!Number.isFinite(outputTimeMs)) throw new Error('Output playhead time must be finite.');
   let outputCursor = 0;
-  for (const segment of segments) {
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index];
     const duration = Math.max(0, segment.endMs - segment.startMs) / Math.max(0.25, segment.speed);
-    if (outputTimeMs <= outputCursor + duration) {
-      return segment.startMs + Math.max(0, outputTimeMs - outputCursor) * segment.speed;
+    const segmentOutputEnd = outputCursor + duration;
+    // At a cut boundary, seek to the next retained clip rather than the
+    // previous clip's final frame. The final timeline boundary remains inclusive.
+    if (outputTimeMs < segmentOutputEnd || (index === segments.length - 1 && outputTimeMs <= segmentOutputEnd)) {
+      const elapsedMs = Math.max(0, Math.min(duration, outputTimeMs - outputCursor));
+      return segment.startMs + elapsedMs * segment.speed;
     }
-    outputCursor += duration;
+    outputCursor = segmentOutputEnd;
   }
   return segments[segments.length - 1]?.endMs ?? 0;
 }
