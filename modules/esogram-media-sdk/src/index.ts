@@ -12,3 +12,32 @@ export {
 
 export { exportPhoto, type PhotoExportResult } from './photo-export';
 export { renderPhoto, createPhotoColorMatrix, type PhotoRenderResult } from './photo-renderer';
+
+export {
+  addPhotoLayer,
+  createDefaultTransform,
+  createPhotoCanvasRecipe,
+  moveLayerBy,
+  normalizeDegrees,
+  removePhotoLayer,
+  reorderPhotoLayer,
+  rotateLayerBy,
+  scaleLayerBy,
+  updatePhotoLayer,
+  type DrawingLayer,
+  type DrawingPoint,
+  type DrawingStroke,
+  type NormalizedTransform,
+  type PhotoCanvasRecipe,
+  type PhotoLayer,
+  type PhotoLayerType,
+  type StickerLayer,
+  type TextLayer,
+} from './layers';
+
+export {
+  normalizeGiphyResponse,
+  type GiphySearch,
+  type GiphySearchPage,
+  type GiphySticker,
+} from './giphy';
