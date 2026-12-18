@@ -62,12 +62,14 @@ const repeatedSplit = splitVideoSegment(timeline, 'segment-1-a', 2500);
 ok(new Set(repeatedSplit.segments.map(item => item.id)).size === repeatedSplit.segments.length, 'repeated splits keep segment IDs unique');
 const videoAsset = { uri: 'file:///camera.mp4', kind: 'video' as const, durationMs: 12000 };
 const recipe = { ...createDefaultRecipe(videoAsset, 'reel'), trimStartMs: 1000, trimEndMs: 9000, speed: 2, muted: true,
+  musicStartMs: 3000, musicEndMs: 11000, musicVolume: 0.65,
   musicTrack: { id: 'licensed-track-1', title: 'Track', artist: 'Artist', uri: 'file:///music.m4a', durationMs: 30000 } };
 const recipeTimeline = createVideoTimelineFromRecipe(videoAsset, recipe);
 const recipePlan = buildVideoTimelinePlan(recipeTimeline);
 equal(recipePlan.outputDurationMs, 4000, 'recipe trim and speed produce the expected output duration');
 equal(recipePlan.muted, true, 'recipe preserves original audio mute setting');
 equal(recipePlan.audioTracks[0].uri, 'file:///music.m4a', 'selected soundtrack becomes a timeline audio track');
+equal([recipePlan.audioTracks[0].sourceStartMs, recipePlan.audioTracks[0].sourceEndMs, recipePlan.audioTracks[0].volume], [3000, 11000, 0.65], 'music trim and volume are retained in the timeline plan');
 const withVoice = addVideoAudioTrack(recipeTimeline, { id: 'voice', uri: 'file:///voice.m4a', startAtMs: 500, sourceStartMs: 0, volume: 0.8, loop: false });
 equal(withVoice.audioTracks.length, 2, 'timeline supports multiple separately mixed audio tracks');
 equal(removeVideoAudioTrack(withVoice, 'voice').audioTracks.length, 1, 'timeline can remove a selected audio track');
