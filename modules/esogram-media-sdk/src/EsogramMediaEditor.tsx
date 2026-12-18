@@ -159,7 +159,7 @@ export function EsogramMediaEditor({
   const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
   // Drawing coordinates are normalized to the actual contained photo, not
   // the larger preview viewport (which can include letterboxed margins).
-  const toPhotoPoint = (x: number, y: number): DrawingPoint => {
+  const toPhotoPoint = useCallback((x: number, y: number): DrawingPoint => {
     const imageLeft = (previewSize.width - cropPreview.imageWidth) / 2;
     const imageTop = (previewSize.height - cropPreview.imageHeight) / 2;
     return {
@@ -168,7 +168,7 @@ export function EsogramMediaEditor({
       y: cropPreview.imageHeight > 0
         ? Math.max(0, Math.min(1, (y - imageTop) / cropPreview.imageHeight)) : 0,
     };
-  };
+  }, [previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight]);
   const drawingResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => activeTool === 'draw',
     onMoveShouldSetPanResponder: () => activeTool === 'draw',
@@ -192,7 +192,7 @@ export function EsogramMediaEditor({
       setSelectedLayerId(result.layerId);
       drawingPoints.current = [];
     },
-  }), [activeTool, previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight, drawingColor, brushWidth, recipe.layers]);
+  }), [activeTool, previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight, toPhotoPoint, drawingColor, brushWidth, recipe.layers]);
 
 
   return (
