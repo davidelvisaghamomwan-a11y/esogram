@@ -48,3 +48,23 @@ if (secondDrawing.layers[0].type === 'drawing') {
 equal(secondDrawing.layerId, firstDrawing.layerId, 'appending a stroke keeps the shared layer identity');
 ok(true, 'creative layer helpers loaded');
 console.log(`Esogram Media SDK layer checks passed: ${checks}`);
+
+import { buildVideoTimelinePlan, createVideoTimeline, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
+
+let timeline = createVideoTimeline('file:///clip.mp4', 12000);
+timeline = splitVideoSegment(timeline, 'segment-1', 5000);
+equal(timeline.segments.map(segment => [segment.sourceStartMs, segment.sourceEndMs]), [[0, 5000], [5000, 12000]], 'split keeps adjacent source ranges without gaps');
+timeline = { ...timeline, segments: timeline.segments.map((segment, index) => ({ ...segment, speed: index === 0 ? 2 : 1 })) };
+const plan = buildVideoTimelinePlan(timeline);
+equal(plan.outputDurationMs, 9500, 'timeline output duration accounts for per-segment speed');
+equal(plan.sourceUri, 'file:///clip.mp4', 'render plan retains the original source URI');
+let rejectedInvalidTrim = false;
+try {
+  buildVideoTimelinePlan({ ...timeline, segments: [{ id: 'bad', sourceStartMs: -1, sourceEndMs: 2000, speed: 1 }] });
+} catch { rejectedInvalidTrim = true; }
+ok(rejectedInvalidTrim, 'invalid source trim boundaries are rejected');
+let rejectedInvalidSpeed = false;
+try {
+  buildVideoTimelinePlan({ ...timeline, segments: [{ id: 'bad-speed', sourceStartMs: 0, sourceEndMs: 1000, speed: 8 }] });
+} catch { rejectedInvalidSpeed = true; }
+ok(rejectedInvalidSpeed, 'unsupported playback speeds are rejected');
