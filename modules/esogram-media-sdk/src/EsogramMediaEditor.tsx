@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { Canvas, ColorMatrix, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
+import { BlendMode, Canvas, ColorMatrix, Image as SkiaImage, Path as SkiaPath, Skia, useImage } from '@shopify/react-native-skia';
 import { exportPhoto } from './photo-export';
 import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
@@ -72,6 +72,7 @@ export function EsogramMediaEditor({
   const [brushWidth, setBrushWidth] = useState(8);
   const [drawingTool, setDrawingTool] = useState<DrawingStroke['tool']>('pen');
   const drawingPoints = useRef<DrawingPoint[]>([]);
+  const [liveDrawingPoints, setLiveDrawingPoints] = useState<DrawingPoint[]>([]);
   const [stickers, setStickers] = useState<MediaStickerResult[]>([]);
   const [stickerLoading, setStickerLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -169,19 +170,67 @@ export function EsogramMediaEditor({
         ? Math.max(0, Math.min(1, (y - imageTop) / cropPreview.imageHeight)) : 0,
     };
   }, [previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight]);
+  const drawingPreview = useMemo(() => {
+    if (!cropPreview.imageWidth || !cropPreview.imageHeight) return [];
+    const makePath = (points: DrawingPoint[], layerX: number, layerY: number, scale: number, rotation: number) => {
+      const path = Skia.Path.Make();
+      const radians = rotation * Math.PI / 180;
+      const cos = Math.cos(radians);
+      const sin = Math.sin(radians);
+      points.forEach((point, index) => {
+        const dx = (point.x - 0.5) * cropPreview.imageWidth * scale;
+        const dy = (point.y - 0.5) * cropPreview.imageHeight * scale;
+        const x = layerX * cropPreview.imageWidth + dx * cos - dy * sin
+          + (previewSize.width - cropPreview.imageWidth) / 2;
+        const y = layerY * cropPreview.imageHeight + dx * sin + dy * cos
+          + (previewSize.height - cropPreview.imageHeight) / 2;
+        if (index === 0) path.moveTo(x, y); else path.lineTo(x, y);
+      });
+      return path;
+    };
+    const entries: Array<{ key: string; path: ReturnType<typeof Skia.Path.Make>; color: string; width: number; opacity: number; tool: DrawingStroke['tool'] }> = [];
+    recipe.layers.forEach(layer => {
+      if (layer.type !== 'drawing') return;
+      layer.strokes.forEach(stroke => {
+        if (stroke.points.length < 2) return;
+        entries.push({
+          key: stroke.id,
+          path: makePath(stroke.points, layer.x, layer.y, layer.scale, layer.rotation),
+          color: stroke.color,
+          width: Math.max(1, stroke.width * Math.max(cropPreview.imageWidth, cropPreview.imageHeight) / 1080),
+          opacity: stroke.opacity * layer.opacity,
+          tool: stroke.tool,
+        });
+      });
+    });
+    if (liveDrawingPoints.length > 1) {
+      entries.push({
+        key: 'live-drawing-stroke',
+        path: makePath(liveDrawingPoints, 0.5, 0.5, 1, 0),
+        color: drawingColor,
+        width: Math.max(1, brushWidth * Math.max(cropPreview.imageWidth, cropPreview.imageHeight) / 1080),
+        opacity: drawingTool === 'marker' ? 0.48 : 1,
+        tool: drawingTool,
+      });
+    }
+    return entries;
+  }, [recipe.layers, liveDrawingPoints, cropPreview.imageWidth, cropPreview.imageHeight, previewSize.width, previewSize.height, drawingColor, brushWidth, drawingTool]);
+
   const drawingResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => activeTool === 'draw',
     onMoveShouldSetPanResponder: () => activeTool === 'draw',
     onPanResponderGrant: event => {
       if (!previewSize.width || !previewSize.height || !cropPreview.imageWidth || !cropPreview.imageHeight) return;
       drawingPoints.current = [toPhotoPoint(event.nativeEvent.locationX, event.nativeEvent.locationY)];
+      setLiveDrawingPoints([...drawingPoints.current]);
     },
     onPanResponderMove: event => {
       if (!previewSize.width || !previewSize.height || !cropPreview.imageWidth || !cropPreview.imageHeight) return;
       drawingPoints.current.push(toPhotoPoint(event.nativeEvent.locationX, event.nativeEvent.locationY));
+      setLiveDrawingPoints([...drawingPoints.current]);
     },
     onPanResponderRelease: () => {
-      if (drawingPoints.current.length < 2) { drawingPoints.current = []; return; }
+      if (drawingPoints.current.length < 2) { drawingPoints.current = []; setLiveDrawingPoints([]); return; }
       const stroke: DrawingStroke = {
         id: 'stroke-' + Date.now(), points: drawingPoints.current,
         color: drawingColor, width: brushWidth, opacity: 1, tool: drawingTool,
@@ -191,6 +240,7 @@ export function EsogramMediaEditor({
       changeLayers(result.layers);
       setSelectedLayerId(result.layerId);
       drawingPoints.current = [];
+      setLiveDrawingPoints([]);
     },
   }), [activeTool, previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight, toPhotoPoint, drawingColor, brushWidth, recipe.layers]);
 
@@ -215,6 +265,28 @@ export function EsogramMediaEditor({
             ) : null}
           </Canvas>
         ) : <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />}
+        {asset.kind === 'photo' && drawingPreview.length > 0 ? (
+          <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {drawingPreview.map(stroke => stroke.tool === 'neon' ? (
+              <React.Fragment key={stroke.key}>
+                <SkiaPath path={stroke.path} color={stroke.color} style="stroke" strokeWidth={stroke.width * 3.2} strokeCap="round" strokeJoin="round" opacity={stroke.opacity * 0.22} />
+                <SkiaPath path={stroke.path} color="#FFFFFF" style="stroke" strokeWidth={Math.max(1, stroke.width * 0.52)} strokeCap="round" strokeJoin="round" opacity={stroke.opacity * 0.92} />
+              </React.Fragment>
+            ) : (
+              <SkiaPath
+                key={stroke.key}
+                path={stroke.path}
+                color={stroke.color}
+                style="stroke"
+                strokeWidth={stroke.tool === 'eraser' ? stroke.width * 2.5 : stroke.tool === 'marker' ? stroke.width * 2.1 : stroke.width}
+                strokeCap="round"
+                strokeJoin="round"
+                opacity={stroke.opacity}
+                blendMode={stroke.tool === 'eraser' ? BlendMode.Clear : undefined}
+              />
+            ))}
+          </Canvas>
+        ) : null}
         {asset.kind === 'photo' && recipe.cropPreset !== 'original' ? <>
           <View pointerEvents="none" style={[styles.cropMask, { left: 0, right: 0, top: 0, height: cropPreview.top }]} />
           <View pointerEvents="none" style={[styles.cropMask, { left: 0, right: 0, top: cropPreview.top + cropPreview.height, bottom: 0 }]} />
