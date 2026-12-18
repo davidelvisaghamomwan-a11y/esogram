@@ -129,6 +129,25 @@ enum VideoExporter {
     instruction.timeRange = CMTimeRange(start: .zero, duration: cursor)
     let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: outputVideo)
     layerInstruction.setTransform(normalizedTransform, at: .zero)
+    for transition in options.transitions {
+      guard transition.style == "fade-black", transition.atMs.isFinite,
+            transition.durationMs.isFinite, transition.durationMs >= 100,
+            transition.durationMs <= 2000 else {
+        throw VideoExporterError.exportFailed("A video transition has invalid timing or style.")
+      }
+      let halfDuration = CMTime(seconds: transition.durationMs / 2000, preferredTimescale: 600)
+      let center = CMTime(seconds: transition.atMs / 1000, preferredTimescale: 600)
+      let fadeOutStart = CMTimeMaximum(.zero, CMTimeSubtract(center, halfDuration))
+      let fadeInEnd = CMTimeMinimum(cursor, CMTimeAdd(center, halfDuration))
+      if CMTimeCompare(center, fadeOutStart) > 0 {
+        layerInstruction.setOpacityRamp(fromStartOpacity: 1, toEndOpacity: 0,
+          timeRange: CMTimeRange(start: fadeOutStart, end: center))
+      }
+      if CMTimeCompare(fadeInEnd, center) > 0 {
+        layerInstruction.setOpacityRamp(fromStartOpacity: 0, toEndOpacity: 1,
+          timeRange: CMTimeRange(start: center, end: fadeInEnd))
+      }
+    }
     instruction.layerInstructions = [layerInstruction]
     videoComposition.instructions = [instruction]
 
