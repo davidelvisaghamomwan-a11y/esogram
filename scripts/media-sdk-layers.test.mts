@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { buildVideoTimelinePlan, createVideoTimeline, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
 import {
   addPhotoLayer, appendDrawingStroke, createDefaultTransform, moveLayerBy, normalizeDegrees,
   removePhotoLayer, reorderPhotoLayer, rotateLayerBy, scaleLayerBy, updatePhotoLayer,
@@ -47,9 +48,7 @@ if (secondDrawing.layers[0].type === 'drawing') {
 }
 equal(secondDrawing.layerId, firstDrawing.layerId, 'appending a stroke keeps the shared layer identity');
 ok(true, 'creative layer helpers loaded');
-console.log(`Esogram Media SDK layer checks passed: ${checks}`);
 
-import { buildVideoTimelinePlan, createVideoTimeline, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
 
 let timeline = createVideoTimeline('file:///clip.mp4', 12000);
 timeline = splitVideoSegment(timeline, 'segment-1', 5000);
@@ -68,3 +67,5 @@ try {
   buildVideoTimelinePlan({ ...timeline, segments: [{ id: 'bad-speed', sourceStartMs: 0, sourceEndMs: 1000, speed: 8 }] });
 } catch { rejectedInvalidSpeed = true; }
 ok(rejectedInvalidSpeed, 'unsupported playback speeds are rejected');
+
+console.log(`Esogram Media SDK checks passed: ${checks}`);
