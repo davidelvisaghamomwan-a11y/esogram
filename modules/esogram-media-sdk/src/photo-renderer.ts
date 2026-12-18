@@ -370,5 +370,5 @@ export async function renderVideoOverlayLayer(
     crop: { originX, originY, width: cropWidth, height: cropHeight },
   }], { compress: 1, format: ImageManipulator.SaveFormat.PNG });
   try { new File(fullUri).delete(); } catch { /* cache cleanup is best effort */ }
-  return { uri: cropped.uri, x: centerX / renderWidth, y: centerY / renderHeight, width: cropWidth, height: cropHeight };
+  return { uri: cropped.uri, x: (originX + cropWidth / 2) / renderWidth, y: (originY + cropHeight / 2) / renderHeight, width: cropWidth, height: cropHeight };
 }
