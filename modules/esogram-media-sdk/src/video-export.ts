@@ -3,6 +3,7 @@ import { File } from 'expo-file-system';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
 import { buildVideoTimelinePlan, createVideoTimelineFromRecipe } from './video-timeline';
 import { renderVideoOverlay, renderVideoOverlayLayer } from './photo-renderer';
+import { normalizeLayerKeyframes } from './keyframes';
 
 export type VideoExportResult = {
   uri: string;
@@ -28,12 +29,14 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
   const staticOverlay = await renderVideoOverlay(staticLayers, width, height);
   if (staticOverlay) overlays.push({ imageUri: staticOverlay, startMs: 0, endMs: plan.outputDurationMs, opacity: 1 });
   for (const layer of animated) {
+    // Drafts can outlive app versions; validate and canonicalize persisted keyframes before native export.
+    const keyframes = normalizeLayerKeyframes(layer.keyframes ?? []);
     const renderedLayer = await renderVideoOverlayLayer(layer, width, height);
     if (!renderedLayer) continue;
     overlays.push({
       imageUri: renderedLayer.uri, startMs: 0, endMs: plan.outputDurationMs,
       opacity: layer.opacity, x: renderedLayer.x, y: renderedLayer.y, width: renderedLayer.width, height: renderedLayer.height, scale: layer.scale, rotation: layer.rotation,
-      keyframes: (layer.keyframes ?? []).map(frame => ({
+      keyframes: keyframes.map(frame => ({
         timeMs: frame.timeMs,
         x: frame.x === undefined ? undefined : renderedLayer.x + (frame.x - layer.x),
         y: frame.y === undefined ? undefined : renderedLayer.y + (frame.y - layer.y),
