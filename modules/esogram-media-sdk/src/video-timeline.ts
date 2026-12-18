@@ -69,16 +69,28 @@ export function createVideoTimelineFromRecipe(asset: EsogramMediaAsset, recipe: 
   const speed = finite(recipe.speed, 'Playback speed');
   if (start < 0 || end > duration || end <= start) throw new Error('The selected video trim range is invalid.');
   if (speed < 0.25 || speed > 4) throw new Error('Playback speed must be between 0.25× and 4×.');
-  const audioTracks: VideoAudioTrack[] = recipe.musicTrack ? [{
-    id: recipe.musicTrack.id,
-    uri: recipe.musicTrack.uri,
-    startAtMs: 0,
-    sourceStartMs: recipe.musicStartMs,
-    sourceEndMs: (recipe.musicEndMs > recipe.musicStartMs ? recipe.musicEndMs : recipe.musicTrack.durationMs) > recipe.musicStartMs
-      ? (recipe.musicEndMs > recipe.musicStartMs ? recipe.musicEndMs : recipe.musicTrack.durationMs) : undefined,
-    volume: recipe.musicVolume,
-    loop: false,
-  }] : [];
+  const audioTracks: VideoAudioTrack[] = [];
+  if (recipe.musicTrack) {
+    const musicDuration = finite(recipe.musicTrack.durationMs, 'Music duration');
+    const musicStart = finite(recipe.musicStartMs, 'Music trim start');
+    const musicEnd = finite(recipe.musicEndMs, 'Music trim end');
+    const musicVolume = finite(recipe.musicVolume, 'Music volume');
+    const resolvedMusicEnd = musicEnd > musicStart ? musicEnd : musicDuration;
+    if (!recipe.musicTrack.id.trim() || !recipe.musicTrack.uri.trim() || musicDuration <= 0 ||
+      musicStart < 0 || resolvedMusicEnd > musicDuration || resolvedMusicEnd <= musicStart) {
+      throw new Error('The selected soundtrack has an invalid source or trim range.');
+    }
+    if (musicVolume < 0 || musicVolume > 1) throw new Error('Music volume must be between 0 and 1.');
+    audioTracks.push({
+      id: recipe.musicTrack.id,
+      uri: recipe.musicTrack.uri,
+      startAtMs: 0,
+      sourceStartMs: musicStart,
+      sourceEndMs: resolvedMusicEnd,
+      volume: musicVolume,
+      loop: false,
+    });
+  }
   const editedSegments = recipe.videoSegments?.length
     ? recipe.videoSegments
     : [{ id: 'segment-1', startMs: start, endMs: end, speed }];
