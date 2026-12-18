@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { buildVideoTimelinePlan, createVideoTimeline, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
+import { addVideoAudioTrack, buildVideoTimelinePlan, createVideoTimeline, createVideoTimelineFromRecipe, removeVideoAudioTrack, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
+import { createDefaultRecipe } from '../modules/esogram-media-sdk/src/types.ts';
 import {
   addPhotoLayer, appendDrawingStroke, createDefaultTransform, moveLayerBy, normalizeDegrees,
   removePhotoLayer, reorderPhotoLayer, rotateLayerBy, scaleLayerBy, updatePhotoLayer,
@@ -57,6 +58,19 @@ timeline = { ...timeline, segments: timeline.segments.map((segment, index) => ({
 const plan = buildVideoTimelinePlan(timeline);
 equal(plan.outputDurationMs, 9500, 'timeline output duration accounts for per-segment speed');
 equal(plan.sourceUri, 'file:///clip.mp4', 'render plan retains the original source URI');
+const repeatedSplit = splitVideoSegment(timeline, 'segment-1-a', 2500);
+ok(new Set(repeatedSplit.segments.map(item => item.id)).size === repeatedSplit.segments.length, 'repeated splits keep segment IDs unique');
+const videoAsset = { uri: 'file:///camera.mp4', kind: 'video' as const, durationMs: 12000 };
+const recipe = { ...createDefaultRecipe(videoAsset, 'reel'), trimStartMs: 1000, trimEndMs: 9000, speed: 2, muted: true,
+  musicTrack: { id: 'licensed-track-1', title: 'Track', artist: 'Artist', uri: 'file:///music.m4a', durationMs: 30000 } };
+const recipeTimeline = createVideoTimelineFromRecipe(videoAsset, recipe);
+const recipePlan = buildVideoTimelinePlan(recipeTimeline);
+equal(recipePlan.outputDurationMs, 4000, 'recipe trim and speed produce the expected output duration');
+equal(recipePlan.muted, true, 'recipe preserves original audio mute setting');
+equal(recipePlan.audioTracks[0].uri, 'file:///music.m4a', 'selected soundtrack becomes a timeline audio track');
+const withVoice = addVideoAudioTrack(recipeTimeline, { id: 'voice', uri: 'file:///voice.m4a', startAtMs: 500, sourceStartMs: 0, volume: 0.8, loop: false });
+equal(withVoice.audioTracks.length, 2, 'timeline supports multiple separately mixed audio tracks');
+equal(removeVideoAudioTrack(withVoice, 'voice').audioTracks.length, 1, 'timeline can remove a selected audio track');
 let rejectedInvalidTrim = false;
 try {
   buildVideoTimelinePlan({ ...timeline, segments: [{ id: 'bad', sourceStartMs: -1, sourceEndMs: 2000, speed: 1 }] });
