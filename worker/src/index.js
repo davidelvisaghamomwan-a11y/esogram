@@ -1596,7 +1596,7 @@ async function instagramProfile(request, env) {
     url: post.shortcode ? `https://www.instagram.com/p/${post.shortcode}/` : null,
     mediaType: post.is_video ? 'video' : 'image',
     image: picture(post),
-    caption: String(post.accessibility_caption ?? '').trim() || null,
+    caption: String(typeof post.caption === 'string' ? post.caption : post.caption?.text ?? post.accessibility_caption ?? '').trim() || null,
     productType: post.product_type ?? null,
   }));
 
