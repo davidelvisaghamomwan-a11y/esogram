@@ -62,6 +62,8 @@ import {
   type AudiusTrack,
 } from '@/lib/audius';
 import { isApiConfigured } from '@/lib/config';
+import type { AudioTrack as LibraryTrack } from '@/lib/globalMusic';
+import { useMusicStore } from '@/store/musicStore';
 import {
   CAPTION_LANGUAGES,
   CAPTION_STYLES,
@@ -123,6 +125,31 @@ function toEditorTrack(track: AudiusTrack): AudioTrack {
     artist: track.artist,
     duration: Math.max(1, Math.round(track.duration || 0)),
     previewUrl: getAudiusStreamUrl(track.id),
+    artworkUrl: track.artworkUrl ?? null,
+  };
+}
+
+/** Saved music store track in the editor's audio shape. */
+function fromLibraryTrack(track: LibraryTrack): AudioTrack {
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    duration: track.durationSec,
+    previewUrl: track.previewUrl,
+    artworkUrl: track.artworkUrl,
+  };
+}
+
+/** Editor track in the saved music store shape. */
+function toLibraryTrack(track: AudioTrack): LibraryTrack {
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    durationSec: track.duration,
+    mood: 'Trending',
+    previewUrl: track.previewUrl,
     artworkUrl: track.artworkUrl ?? null,
   };
 }
@@ -429,7 +456,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const beatSync = useEditorStore((state) => state.beatSync);
   const cameraVolume = useEditorStore((state) => state.cameraVolume);
   const musicVolume = useEditorStore((state) => state.musicVolume);
-  const savedTrackIds = useEditorStore((state) => state.savedTrackIds);
+  const savedTrackIds = useMusicStore((state) => state.savedIds);
+  const libraryTracks = useMusicStore((state) => state.tracks);
   const filter = useEditorStore((state) => state.filter);
   const filterIntensity = useEditorStore((state) => state.filterIntensity);
   const restylePreset = useEditorStore((state) => state.restylePreset);
@@ -468,7 +496,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const setAudio = useEditorStore((state) => state.setAudio);
   const setMusicVolume = useEditorStore((state) => state.setMusicVolume);
   const setCameraVolume = useEditorStore((state) => state.setCameraVolume);
-  const toggleSavedTrack = useEditorStore((state) => state.toggleSavedTrack);
+  const toggleSavedTrack = useMusicStore((state) => state.toggleSave);
   const setVoiceoverUri = useEditorStore((state) => state.setVoiceoverUri);
   const setVoiceoverVolume = useEditorStore((state) => state.setVoiceoverVolume);
   const setSoundEffect = useEditorStore((state) => state.setSoundEffect);
@@ -781,9 +809,10 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     }
   }, [voiceoverVolume]);
 
-  // Audio sheet: load global Audius tracks (trending, or search results).
+  // Audio sheet: restore saved bookmarks and load global Audius tracks.
   useEffect(() => {
     if (sheetKind !== 'audio') return;
+    void useMusicStore.getState().hydrate();
     let active = true;
     const needle = audioQuery.trim();
     setAudioLoading(true);
@@ -1589,16 +1618,19 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   const trendingTracks = useMemo(() => {
     const needle = audioQuery.trim().toLowerCase();
-    const source =
-      audioTab === 'saved'
-        ? Object.values(seenTracks).filter((track) => savedTrackIds.includes(track.id))
-        : audioResults;
+    let source: AudioTrack[] = audioResults;
+    if (audioTab === 'saved') {
+      const savedSource: Record<string, AudioTrack> = {};
+      for (const track of libraryTracks) savedSource[track.id] = fromLibraryTrack(track);
+      for (const track of Object.values(seenTracks)) savedSource[track.id] = track;
+      source = Object.values(savedSource).filter((track) => savedTrackIds.includes(track.id));
+    }
     if (!needle) return source;
     return source.filter(
       (track) =>
         track.title.toLowerCase().includes(needle) || track.artist.toLowerCase().includes(needle)
     );
-  }, [audioQuery, audioTab, audioResults, savedTrackIds, seenTracks]);
+  }, [audioQuery, audioTab, audioResults, libraryTracks, savedTrackIds, seenTracks]);
 
   const stickerItems = useMemo(() => {
     const needle = stickerQuery.trim().toLowerCase();
@@ -2225,7 +2257,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.trackSave}
-                onPress={() => toggleSavedTrack(track.id)}
+                onPress={() => toggleSavedTrack(track.id, toLibraryTrack(track))}
                 accessibilityRole="button"
                 accessibilityLabel={saved ? `Remove ${track.title} from saved` : `Save ${track.title}`}>
                 <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={19} color="#FFFFFF" />

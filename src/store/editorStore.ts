@@ -122,7 +122,6 @@ export type EditorState = {
   cameraVolume: number;
   /** 0 to 100. */
   musicVolume: number;
-  savedTrackIds: string[];
   filter: FilterName;
   filterIntensity: number;
   restylePreset: RestylePreset | null;
@@ -179,7 +178,6 @@ export type EditorState = {
   setAudio: (track: AudioTrack | null) => void;
   setCameraVolume: (value: number) => void;
   setMusicVolume: (value: number) => void;
-  toggleSavedTrack: (id: string) => void;
   setVoiceoverUri: (uri: string | null) => void;
   setVoiceoverVolume: (value: number) => void;
   setSoundEffect: (name: string | null) => void;
@@ -224,7 +222,6 @@ const INITIAL = {
   beatSync: false,
   cameraVolume: 100,
   musicVolume: 80,
-  savedTrackIds: [] as string[],
   filter: 'Normal' as FilterName,
   filterIntensity: 100,
   restylePreset: null as RestylePreset | null,
@@ -617,12 +614,6 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
 
   setCameraVolume: (value) => set({ cameraVolume: clamp(value, 0, 100) }),
   setMusicVolume: (value) => set({ musicVolume: clamp(value, 0, 100) }),
-  toggleSavedTrack: (id) =>
-    set((state) => ({
-      savedTrackIds: state.savedTrackIds.includes(id)
-        ? state.savedTrackIds.filter((item) => item !== id)
-        : [...state.savedTrackIds, id],
-    })),
 
   setVoiceoverUri: (voiceoverUri) => set({ voiceoverUri }),
   setVoiceoverVolume: (value) => set({ voiceoverVolume: clamp(value, 0, 100) }),

@@ -61,7 +61,7 @@ export default function SavedMusicScreen() {
                   }
                   playPreview({ id: track.id, title: track.title, artist: track.artist, url: track.previewUrl });
                 }}
-                onSave={() => toggleSave(track.id)}
+                onSave={() => toggleSave(track.id, track)}
               />
             );
           })
