@@ -8,6 +8,7 @@ import { EsogramMediaEditor, type MediaStickerResult } from '@/modules/esogram-m
 import type { EsogramMediaAsset } from '@/modules/esogram-media-sdk/src/types';
 import { exportVideo } from '@/modules/esogram-media-sdk/src/video-export';
 import { searchGifs, gifPreview, gifUrl } from '@/lib/giphy';
+import { searchAudiusTracks, getAudiusStreamUrl } from '@/lib/audius';
 import { useCreateStore } from '@/store/createStore';
 
 type TargetMode = 'post' | 'reel' | 'story';
@@ -58,6 +59,17 @@ export default function MediaStudioRoute() {
       isAnimated: Boolean(gif.images.fixed_width.mp4 || gif.images.original.mp4),
       width: Number(gif.images.fixed_width.width) || 240,
       height: Number(gif.images.fixed_width.height) || 240,
+    }));
+  };
+
+  const findMusic = async (query: string) => {
+    const tracks = await searchAudiusTracks(query);
+    return tracks.map(track => ({
+      id: track.id,
+      title: track.name,
+      artist: track.artist,
+      uri: getAudiusStreamUrl(track.id),
+      durationMs: track.duration * 1000,
     }));
   };
 
