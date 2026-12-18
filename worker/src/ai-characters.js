@@ -425,7 +425,7 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
     })],
     ['POST', /^\/api\/admin\/ai-characters\/draft$/, asAdmin(async (request, env) => {
       const body = await bodyOf(request);
-      const brief = text(body.brief, 600, 'Prompt');
+      const brief = text(body.brief, 3000, 'Prompt');
       const system = 'Write as the given character in Esogram. Use original content, do not impersonate real people, and return only the requested plain text without markup.';
       let prompt;
       let max = 500;
