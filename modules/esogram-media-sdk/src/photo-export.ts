@@ -1,5 +1,6 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
+import { assertPhotoRecipeCanBeExported } from './photo-renderer';
 
 export type PhotoExportResult = {
   uri: string;
@@ -18,6 +19,7 @@ export async function exportPhoto(
   quality = 0.96,
 ): Promise<PhotoExportResult> {
   if (asset.kind !== 'photo') throw new Error('Photo export only accepts photo assets.');
+  assertPhotoRecipeCanBeExported(recipe);
   if (!asset.uri) throw new Error('The selected photo has no readable local URI.');
 
   const width = Math.max(1, Math.round(asset.width ?? 1));
