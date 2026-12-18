@@ -400,6 +400,39 @@ export function EsogramMediaEditor({
           </ScrollView>
           <View style={styles.timelineTracks}>
             <Text style={styles.infoText}>VIDEO</Text>
+            <View style={styles.timelineActions}>
+              <Pressable accessibilityRole="button" onPress={() => {
+                const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
+                const selectedIndex = Math.max(0, segments.findIndex(item => item.id === selectedSegmentId));
+                const selected = segments[selectedIndex];
+                if (!selected || segments.length <= 1) {
+                  setExportError('Keep at least one clip in your timeline.');
+                  return;
+                }
+                const next = segments.filter(item => item.id !== selected.id);
+                update({ videoSegments: next });
+                setSelectedSegmentId(next[Math.max(0, selectedIndex - 1)].id);
+                setExportError(null);
+              }} style={styles.timelineAction}><Text style={styles.timelineActionText}>Delete clip</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => {
+                const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
+                const selected = segments.find(item => item.id === selectedSegmentId) ?? segments[0];
+                if (!selected) return;
+                const duplicate = { ...selected, id: `clip-${Date.now()}` };
+                const index = segments.findIndex(item => item.id === selected.id);
+                const next = [...segments];
+                next.splice(index + 1, 0, duplicate);
+                update({ videoSegments: next });
+                setSelectedSegmentId(duplicate.id);
+                setExportError(null);
+              }} style={styles.timelineAction}><Text style={styles.timelineActionText}>Duplicate</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => {
+                const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
+                const selected = segments.find(item => item.id === selectedSegmentId) ?? segments[0];
+                if (selected) update({ videoSegments: segments.map(item => item.id === selected.id ? { ...item, speed: selected.speed >= 4 ? 0.25 : selected.speed * 2 } : item) });
+                setExportError(null);
+              }} style={styles.timelineAction}><Text style={styles.timelineActionText}>2× Speed</Text></Pressable>
+            </View>
             <Pressable accessibilityRole="button" onPress={() => {
               const duration = Math.max(0, asset.durationMs ?? 0);
               const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || duration, speed: recipe.speed }];
@@ -594,6 +627,9 @@ const styles = StyleSheet.create({
   frame: { flex: 1, margin: 2, borderRadius: 4, backgroundColor: '#55445F' }, frameActive: { borderWidth: 2, borderColor: theme.colors.violet, backgroundColor: '#8D5E9F' },
   timelineTracks: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6, gap: 8 },
   splitButton: { backgroundColor: theme.colors.violet, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 7 },
+  timelineActions: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  timelineAction: { backgroundColor: theme.colors.surfaceRaised, borderRadius: 7, paddingHorizontal: 8, paddingVertical: 7 },
+  timelineActionText: { color: theme.colors.text, fontSize: 10, fontWeight: '600' },
   audioTrack: { marginTop: 6, height: 25, borderRadius: 6, backgroundColor: '#39205B', justifyContent: 'center', paddingHorizontal: 10 },
   audioTrackText: { color: '#D9B9FF', fontSize: 10, fontWeight: '600' },
   toolPanel: { backgroundColor: theme.colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 10, paddingBottom: 8 },
