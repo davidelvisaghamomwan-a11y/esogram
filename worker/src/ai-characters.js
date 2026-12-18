@@ -136,7 +136,7 @@ export async function ensureAiCharacterPhotoColumns(env) {
   }
 }
 
-export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null, all, one, run, json, HttpError, now, generateText }) {
+export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null, all, one, run, json, HttpError, now, generateText, generateImage }) {
   const id = () => crypto.randomUUID();
   const invalid = (message) => new HttpError(400, 'invalid_character_input', message);
   const missing = () => new HttpError(404, 'character_content_not_found', 'Character or post not found.');
@@ -422,6 +422,33 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
         // The cron retries removal; the cancelled post cannot be published.
       }
       return json({ ok: true });
+    })],
+    ['POST', /^\\/api\\/admin\\/ai-characters\\/(?<id>[\\w-]+)\\/generate-and-schedule$/, asAdmin(async (request, env, params) => {
+      if (typeof generateImage !== 'function') throw new HttpError(503, 'image_generation_unavailable', 'AI image generation is not available right now.');
+      const input = await bodyOf(request);
+      const caption = text(input.body, 500, 'Caption');
+      const prompt = text(input.prompt, 1800, 'Image prompt');
+      const scheduledAt = scheduledTime(input.scheduledAt);
+      const character = await findCharacter(env, params.id);
+      if (!character.active) throw conflict('Resume this character before scheduling posts.');
+      const bytes = await generateImage(env, prompt);
+      if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 12 * 1024 * 1024) {
+        throw new HttpError(502, 'ai_image_invalid', 'The image provider returned an invalid image.');
+      }
+      const postId = id();
+      const key = `ai-scheduled/${postId}/${id()}.jpg`;
+      try {
+        await env.FILES.put(key, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
+        const result = await run(env, `INSERT INTO ai_character_scheduled_posts
+          (id, character_id, body, media_key, media_keys, media_type, scheduled_at, created_at)
+          SELECT ?, id, ?, ?, ?, 'image', ?, ? FROM ai_characters WHERE id=? AND active=1`,
+        postId, caption, key, JSON.stringify([key]), scheduledAt, now(), params.id);
+        if (!changed(result)) throw conflict('This character is no longer active.');
+      } catch (error) {
+        await cleanupPhoto(env, key);
+        throw error;
+      }
+      return json({ id: postId, scheduled_at: scheduledAt, media_type: 'image' }, 201);
     })],
     ['POST', /^\/api\/admin\/ai-characters\/draft$/, asAdmin(async (request, env) => {
       const body = await bodyOf(request);
