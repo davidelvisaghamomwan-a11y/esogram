@@ -14,6 +14,16 @@ export type PhotoRenderResult = {
 
 type Matrix = number[];
 
+/** Decode both local media-picker URIs and remote GIPHY URLs into Skia data. */
+async function loadSkiaData(uri: string) {
+  if (/^https?:\\/\\//i.test(uri)) {
+    const response = await fetch(uri);
+    if (!response.ok) throw new Error(`Could not download media layer (${response.status}).`);
+    return Skia.Data.fromBytes(new Uint8Array(await response.arrayBuffer()));
+  }
+  return Skia.Data.fromURI(uri);
+}
+
 /** Build a Skia 4x5 color matrix from the active look and manual adjustments. */
 export function createPhotoColorMatrix(recipe: MediaEditRecipe): Matrix {
   const identity: Matrix = [1,0,0,0,0, 0,1,0,0,0, 0,0,1,0,0, 0,0,0,1,0];
@@ -91,7 +101,7 @@ async function drawStickerLayer(
   width: number,
   height: number,
 ) {
-  const data = await Skia.Data.fromURI(layer.uri);
+  const data = await loadSkiaData(layer.uri);
   const image = Skia.Image.MakeImageFromEncoded(data);
   if (!image) return;
   const targetWidth = layer.width * layer.scale * width / 1080;
@@ -179,7 +189,7 @@ export async function renderPhoto(
   if (asset.kind !== 'photo') throw new Error('Photo renderer only accepts photo assets.');
   if (!asset.uri) throw new Error('The selected photo has no readable local URI.');
 
-  const sourceData = await Skia.Data.fromURI(asset.uri);
+  const sourceData = await loadSkiaData(asset.uri);
   const sourceImage = Skia.Image.MakeImageFromEncoded(sourceData);
   if (!sourceImage) throw new Error('Skia could not decode the selected photo.');
   const width = Math.max(1, Math.round(asset.width ?? sourceImage.width()));
@@ -205,7 +215,7 @@ export async function renderPhoto(
   const geometry = await ImageManipulator.manipulateAsync(asset.uri, actions, {
     compress: 1, format: ImageManipulator.SaveFormat.PNG,
   });
-  const data = await Skia.Data.fromURI(geometry.uri);
+  const data = await loadSkiaData(geometry.uri);
   const image = Skia.Image.MakeImageFromEncoded(data);
   if (!image) throw new Error('Skia could not decode the selected photo.');
 
