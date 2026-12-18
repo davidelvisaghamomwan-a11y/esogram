@@ -8,6 +8,8 @@ import { BlendMode, Canvas, ColorMatrix, Image as SkiaImage, Path as SkiaPath, S
 import { exportPhoto } from './photo-export';
 import { applyVideoSpeedRamp, reconcileClipTransitions, splitVideoSegment } from './video-timeline';
 import { createPhotoColorMatrix } from './photo-renderer';
+import { evaluateAnimatedLayers, normalizeLayerKeyframes } from './keyframes';
+import type { LayerKeyframe } from './layers';
 import { esogramMediaTheme as theme } from './theme';
 import {
   addPhotoLayer, appendDrawingStroke, createDefaultTransform, removePhotoLayer, updatePhotoLayer,
@@ -69,9 +71,20 @@ export function EsogramMediaEditor({
     videoPlayer.muted = recipe.muted;
     videoPlayer.playbackRate = recipe.speed;
   }, [asset.kind, recipe.muted, recipe.speed, videoPlayer]);
+  useEffect(() => {
+    if (asset.kind !== 'video') return;
+    const timer = setInterval(() => {
+      const current = Math.max(0, videoPlayer.currentTime * 1000);
+      setPlayheadMs(Math.min(current, recipe.trimEndMs || (asset.durationMs ?? current)));
+    }, 80);
+    return () => clearInterval(timer);
+  }, [asset.kind, videoPlayer, recipe.trimEndMs, asset.durationMs]);
   const [activeTool, setActiveTool] = useState<MediaTool>(asset.kind === 'photo' ? 'filters' : 'trim');
   const [selectedFilter, setSelectedFilter] = useState<MediaFilter>('original');
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [playheadMs, setPlayheadMs] = useState(0);
+  const [keyframeTrackWidth, setKeyframeTrackWidth] = useState(280);
+  const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
   const [textValue, setTextValue] = useState('');
   const [textColor, setTextColor] = useState('#FFFFFF');
   const [fontFamily, setFontFamily] = useState('System');
@@ -258,6 +271,40 @@ export function EsogramMediaEditor({
   };
   const chooseFilter = (filter: MediaFilter) => { setSelectedFilter(filter); update({ filter }); };
   const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
+  const animatedLayers = useMemo(() => evaluateAnimatedLayers(recipe.layers, playheadMs), [recipe.layers, playheadMs]);
+  const selectedKeyframe = selectedLayer?.keyframes?.find(frame => frame.id === selectedKeyframeId) ?? null;
+  const animationDurationMs = Math.max(1000, recipe.trimEndMs - recipe.trimStartMs || asset.durationMs || 1000);
+  const addLayerKeyframe = () => {
+    if (!selectedLayer) { setExportError('Select a text or sticker layer before adding a keyframe.'); return; }
+    const timeMs = Math.max(0, Math.min(animationDurationMs, playheadMs));
+    const frame: LayerKeyframe = { id: `kf-${Date.now()}`, timeMs, x: selectedLayer.x, y: selectedLayer.y,
+      scale: selectedLayer.scale, rotation: selectedLayer.rotation, opacity: selectedLayer.opacity, easing: 'ease-in-out' };
+    const frames = normalizeLayerKeyframes([...(selectedLayer.keyframes ?? []), frame]);
+    patchSelected({ keyframes: frames } as Partial<PhotoLayer>);
+    setSelectedKeyframeId(frame.id);
+    setExportError(null);
+  };
+  const patchSelectedKeyframe = (patch: Partial<LayerKeyframe>) => {
+    if (!selectedLayer || !selectedKeyframeId) return;
+    const frames = (selectedLayer.keyframes ?? []).map(frame => frame.id === selectedKeyframeId ? { ...frame, ...patch } : frame);
+    patchSelected({ keyframes: normalizeLayerKeyframes(frames) } as Partial<PhotoLayer>);
+  };
+  const moveKeyframeTime = (frameId: string, deltaX: number) => {
+    if (!selectedLayer) return;
+    const frames = (selectedLayer.keyframes ?? []).map(frame => frame.id === frameId ? {
+      ...frame, timeMs: Math.max(0, Math.min(animationDurationMs, frame.timeMs + deltaX / Math.max(1, keyframeTrackWidth) * animationDurationMs)),
+    } : frame);
+    patchSelected({ keyframes: normalizeLayerKeyframes(frames) } as Partial<PhotoLayer>);
+  };
+  const keyframeDragResponders = useMemo(() => {
+    const frames = selectedLayer?.keyframes ?? [];
+    return Object.fromEntries(frames.map(frame => [frame.id, PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderGrant: () => setSelectedKeyframeId(frame.id),
+      onPanResponderRelease: (_, gesture) => moveKeyframeTime(frame.id, gesture.dx),
+    })]).map(([id, responder]) => [id, responder]));
+  }, [selectedLayer?.keyframes, keyframeTrackWidth, animationDurationMs]);
   // Drawing coordinates are normalized to the actual contained photo, not
   // the larger preview viewport (which can include letterboxed margins).
   const toPhotoPoint = useCallback((x: number, y: number): DrawingPoint => {
@@ -398,7 +445,7 @@ export function EsogramMediaEditor({
           <View pointerEvents="none" style={[styles.cropGuide, { left: cropPreview.left, top: cropPreview.top, width: cropPreview.width, height: cropPreview.height }]} />
         </> : null}
         {asset.kind === 'photo' && activeTool === 'draw' ? <View {...drawingResponder.panHandlers} style={styles.drawingSurface} /> : null}
-        {asset.kind === 'photo' && recipe.layers.map(layer => {
+        {(asset.kind === 'photo' || asset.kind === 'video') && animatedLayers.filter(layer => layer.type !== 'drawing').map(layer => {
           let startX = layer.x;
           let startY = layer.y;
           const pan = PanResponder.create({
@@ -440,6 +487,56 @@ export function EsogramMediaEditor({
               </Pressable>
             ))}
           </ScrollView>
+          <View style={styles.keyframePanel}>
+            <View style={styles.keyframeHeader}>
+              <Text style={styles.sectionLabel}>ANIMATION · {selectedLayer ? selectedLayer.type.toUpperCase() : 'SELECT A LAYER'}</Text>
+              <Pressable accessibilityRole="button" onPress={addLayerKeyframe} style={styles.keyframeAddButton}>
+                <Text style={styles.keyframeAddText}>＋ Add Keyframe</Text>
+              </Pressable>
+            </View>
+            <View style={styles.keyframeRuler} onLayout={event => setKeyframeTrackWidth(event.nativeEvent.layout.width)}>
+              <View style={[styles.playheadLine, { left: Math.max(0, Math.min(keyframeTrackWidth, playheadMs / animationDurationMs * keyframeTrackWidth)) }]} />
+              {(selectedLayer?.keyframes ?? []).map(frame => {
+                const responder = keyframeDragResponders[frame.id];
+                return <View key={frame.id} {...(responder?.panHandlers ?? {})}
+                  style={[styles.keyframeDiamond, { left: Math.max(0, Math.min(keyframeTrackWidth - 12, frame.timeMs / animationDurationMs * keyframeTrackWidth - 6)) },
+                    selectedKeyframeId === frame.id && styles.keyframeDiamondActive]}>
+                  <Pressable onPress={() => { setSelectedKeyframeId(frame.id); setPlayheadMs(frame.timeMs); if (asset.kind === 'video') videoPlayer.currentTime = frame.timeMs / 1000; }}>
+                    <Text style={styles.keyframeDiamondGlyph}>◆</Text>
+                  </Pressable>
+                </View>;
+              })}
+            </View>
+            <View style={styles.keyframeTimeRow}>
+              <Text style={styles.infoText}>0:00</Text>
+              <Text style={styles.infoText}>Playhead {(playheadMs / 1000).toFixed(2)}s</Text>
+              <Text style={styles.infoText}>{(animationDurationMs / 1000).toFixed(1)}s</Text>
+            </View>
+            {selectedLayer ? <View style={styles.keyframeProperties}>
+              <View style={styles.keyframePropertyRow}>
+                <Text style={styles.keyframePropertyLabel}>Position X</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ x: Math.max(0, (selectedKeyframe?.x ?? selectedLayer.x) - 0.02) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Text style={styles.keyframeValue}>{((selectedKeyframe?.x ?? selectedLayer.x) * 100).toFixed(0)}%</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ x: Math.min(1, (selectedKeyframe?.x ?? selectedLayer.x) + 0.02) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+                <Text style={styles.keyframePropertyLabel}>Y</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ y: Math.max(0, (selectedKeyframe?.y ?? selectedLayer.y) - 0.02) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Pressable onPress={() => patchSelectedKeyframe({ y: Math.min(1, (selectedKeyframe?.y ?? selectedLayer.y) + 0.02) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+              </View>
+              <View style={styles.keyframePropertyRow}>
+                <Text style={styles.keyframePropertyLabel}>Scale</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ scale: Math.max(0.08, (selectedKeyframe?.scale ?? selectedLayer.scale) - 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Text style={styles.keyframeValue}>{(selectedKeyframe?.scale ?? selectedLayer.scale).toFixed(1)}×</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ scale: Math.min(12, (selectedKeyframe?.scale ?? selectedLayer.scale) + 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+                <Text style={styles.keyframePropertyLabel}>Opacity</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ opacity: Math.max(0, (selectedKeyframe?.opacity ?? selectedLayer.opacity) - 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Text style={styles.keyframeValue}>{Math.round((selectedKeyframe?.opacity ?? selectedLayer.opacity) * 100)}%</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ opacity: Math.min(1, (selectedKeyframe?.opacity ?? selectedLayer.opacity) + 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+              </View>
+              <View style={styles.cropRow}>
+                {(['linear', 'ease-in', 'ease-out', 'ease-in-out'] as const).map(easing => <Pressable key={easing} onPress={() => patchSelectedKeyframe({ easing })} style={[styles.cropButton, (selectedKeyframe?.easing ?? 'linear') === easing && styles.cropButtonActive]}><Text style={styles.cropButtonText}>{easing}</Text></Pressable>)}
+              </View>
+            </View> : <Text style={styles.infoText}>Select a text or sticker on the preview, then add keyframes to animate it.</Text>}
+          </View>
           <View style={styles.timelineTracks}>
             <Text style={styles.infoText}>VIDEO</Text>
             <View style={styles.timelineActions}>
@@ -798,7 +895,21 @@ const styles = StyleSheet.create({
   previewWrap: { flex: 1, minHeight: 220, marginHorizontal: 12, marginTop: 6, marginBottom: 10, borderRadius: 18, overflow: 'hidden', backgroundColor: '#100D17', alignItems: 'center', justifyContent: 'center' },
   preview: { width: '100%', height: '100%' }, cropGuide: { position: 'absolute', borderWidth: 1.5, borderColor: '#FFFFFFCC', borderRadius: 2, zIndex: 3 }, cropMask: { position: 'absolute', backgroundColor: '#00000088', zIndex: 2 }, drawingSurface: { ...StyleSheet.absoluteFillObject, zIndex: 5 }, layerOverlay: { position: 'absolute', minWidth: 90, minHeight: 48, padding: 5, borderWidth: 1, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
   duration: { color: theme.colors.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
-  timeline: { paddingHorizontal: 16, paddingBottom: 10 }, timelineTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  timeline: { paddingHorizontal: 16, paddingBottom: 10 },
+  keyframePanel: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: theme.colors.surface, gap: 7 },
+  keyframeHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  keyframeAddButton: { backgroundColor: theme.colors.violet, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
+  keyframeAddText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
+  keyframeRuler: { height: 30, backgroundColor: theme.colors.surfaceRaised, borderRadius: 7, justifyContent: 'center', overflow: 'visible' },
+  playheadLine: { position: 'absolute', top: 0, bottom: 0, width: 2, backgroundColor: '#FFFFFF', zIndex: 2 },
+  keyframeDiamond: { position: 'absolute', top: 5, width: 18, height: 18, alignItems: 'center', justifyContent: 'center', zIndex: 3 },
+  keyframeDiamondActive: { backgroundColor: '#6B4BAA', borderRadius: 4 },
+  keyframeDiamondGlyph: { color: '#FFD166', fontSize: 14 },
+  keyframeTimeRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  keyframeProperties: { gap: 7 }, keyframePropertyRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  keyframePropertyLabel: { color: theme.colors.muted, fontSize: 10, fontWeight: '700' },
+  keyframeValue: { color: theme.colors.text, fontSize: 10, minWidth: 28, textAlign: 'center' },
+  timelineTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   sectionLabel: { color: theme.colors.muted, fontSize: 10, fontWeight: '700', letterSpacing: 1.4 },
   filmstrip: { flexDirection: 'row', minHeight: 48, borderRadius: 8, overflow: 'hidden', backgroundColor: theme.colors.surfaceRaised, paddingHorizontal: 2 },
   frame: { flex: 1, margin: 2, borderRadius: 4, backgroundColor: '#55445F' }, frameActive: { borderWidth: 2, borderColor: theme.colors.violet, backgroundColor: '#8D5E9F' },
