@@ -9,7 +9,7 @@ import { exportPhoto } from './photo-export';
 import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
 import {
-  addPhotoLayer, createDefaultTransform, removePhotoLayer, updatePhotoLayer,
+  addPhotoLayer, appendDrawingStroke, createDefaultTransform, removePhotoLayer, updatePhotoLayer,
   type PhotoLayer, type TextLayer, type StickerLayer, type DrawingLayer, type DrawingPoint, type DrawingStroke,
 } from './layers';
 import {
@@ -177,22 +177,10 @@ export function EsogramMediaEditor({
         id: 'stroke-' + Date.now(), points: drawingPoints.current,
         color: drawingColor, width: brushWidth, opacity: 1, tool: drawingTool,
       };
-      // Keep a single ordered drawing layer so eraser strokes can clear
-      // earlier marks while preserving all later marks in the same canvas.
-      const existingDrawing = recipe.layers.find((item): item is DrawingLayer => item.type === 'drawing');
-      if (existingDrawing) {
-        changeLayers(updatePhotoLayer(recipe.layers, existingDrawing.id, {
-          strokes: [...existingDrawing.strokes, stroke],
-        }));
-        setSelectedLayerId(existingDrawing.id);
-      } else {
-        const layer: DrawingLayer = {
-          ...createDefaultTransform(), id: 'drawing-' + Date.now(), type: 'drawing',
-          strokes: [stroke],
-        };
-        changeLayers(addPhotoLayer(recipe.layers, layer));
-        setSelectedLayerId(layer.id);
-      }
+      // Keep a single ordered drawing layer so eraser strokes clear earlier marks.
+      const result = appendDrawingStroke(recipe.layers, stroke);
+      changeLayers(result.layers);
+      setSelectedLayerId(result.layerId);
       drawingPoints.current = [];
     },
   }), [activeTool, previewSize.width, previewSize.height, drawingColor, brushWidth, recipe.layers]);
