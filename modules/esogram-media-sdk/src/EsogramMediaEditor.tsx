@@ -48,9 +48,8 @@ const photoTools: { id: MediaTool; label: string; glyph: string }[] = [
   { id: 'stickers', label: 'Stickers', glyph: '☺' }, { id: 'draw', label: 'Draw', glyph: '✎' },
 ];
 const videoTools: { id: MediaTool; label: string; glyph: string }[] = [
-  { id: 'trim', label: 'Trim', glyph: '✂' }, { id: 'split', label: 'Split', glyph: 'Ⅱ' },
+  { id: 'trim', label: 'Trim', glyph: '✂' },
   { id: 'speed', label: 'Speed', glyph: '◷' }, { id: 'music', label: 'Music', glyph: '♫' },
-  { id: 'effects', label: 'Effects', glyph: '✧' },
 ];
 const colors = ['#FFFFFF', '#111111', '#FF4D6D', '#FFB703', '#80ED99', '#55C1FF', '#C69AFF'];
 const fonts = ['System', 'serif', 'monospace'];
