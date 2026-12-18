@@ -1,5 +1,6 @@
 name: Android APK
 
+# Temporary feature-branch APK builds are uploaded as artifacts for device testing.
 on:
   workflow_dispatch:
   pull_request:
