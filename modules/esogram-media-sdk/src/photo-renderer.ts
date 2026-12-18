@@ -2,7 +2,7 @@ import { BlendMode, FontStyle, ImageFormat, PaintStyle, Skia, StrokeCap, StrokeJ
 import { File, Paths } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
-import type { DrawingLayer, StickerLayer, TextLayer } from './layers';
+import type { DrawingLayer, PhotoLayer, StickerLayer, TextLayer } from './layers';
 
 export type PhotoRenderResult = {
   uri: string;
@@ -13,6 +13,7 @@ export type PhotoRenderResult = {
 };
 
 type Matrix = number[];
+type SkiaData = Awaited<ReturnType<typeof Skia.Data.fromURI>>;
 
 /** Decode both local media-picker URIs and remote GIPHY URLs into Skia data. */
 async function loadSkiaDataUncached(uri: string) {
@@ -24,7 +25,7 @@ async function loadSkiaDataUncached(uri: string) {
   return Skia.Data.fromURI(uri);
 }
 
-const skiaDataCache = new Map<string, Promise<ReturnType<typeof Skia.Data.fromURI>>>();
+const skiaDataCache = new Map<string, Promise<SkiaData>>();
 async function loadSkiaData(uri: string) {
   let pending = skiaDataCache.get(uri);
   if (!pending) {
