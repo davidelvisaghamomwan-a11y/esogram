@@ -303,6 +303,21 @@ export function EsogramMediaEditor({
   const selectedKeyframe = selectedLayer?.keyframes?.find(frame => frame.id === selectedKeyframeId) ?? null;
   const playbackSegments = recipe.videoSegments?.length ? recipe.videoSegments : [{ startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
   const animationDurationMs = Math.max(1000, playbackSegments.reduce((sum, segment) => sum + (segment.endMs - segment.startMs) / segment.speed, 0) || asset.durationMs || 1000);
+  const transitionPreviewOpacity = useMemo(() => {
+    let outputCursor = 0;
+    for (let index = 0; index < playbackSegments.length - 1; index += 1) {
+      const segment = playbackSegments[index];
+      const duration = (segment.endMs - segment.startMs) / segment.speed;
+      const transition = (recipe.clipTransitions ?? []).find(item => item.afterSegmentId === (recipe.videoSegments?.[index]?.id ?? 'segment-1'));
+      if (transition) {
+        const half = transition.durationMs / 2;
+        const progress = (playheadMs - (outputCursor + duration - half)) / Math.max(1, transition.durationMs);
+        if (progress >= 0 && progress <= 1) return progress <= 0.5 ? progress * 2 : (1 - progress) * 2;
+      }
+      outputCursor += duration;
+    }
+    return 0;
+  }, [playbackSegments, recipe.clipTransitions, recipe.videoSegments, playheadMs]);
   const seekToOutputTime = (timeMs: number) => { videoPlayer.currentTime = mapOutputTimeToSourceTime(playbackSegments, timeMs) / 1000; };
   const addLayerKeyframe = () => {
     if (!selectedLayer) { setExportError('Select a text or sticker layer before adding a keyframe.'); return; }
@@ -498,6 +513,7 @@ export function EsogramMediaEditor({
             ) : null}
           </Canvas>
         ) : <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />}
+        {asset.kind === 'video' && transitionPreviewOpacity > 0 ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000', opacity: transitionPreviewOpacity }]} /> : null}
         {asset.kind === 'photo' && drawingPreview.length > 0 ? (
           <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
             {drawingPreview.map(stroke => stroke.tool === 'neon' ? (
