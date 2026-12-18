@@ -31,7 +31,7 @@ export default function AiCharactersScreen() {
   const [photos, setPhotos] = useState<PickedMedia[]>([]);
   const [video, setVideo] = useState<PickedMedia | null>(null);
   const [concept, setConcept] = useState('');
-  const [instagramUrl, setInstagramUrl] = useState('https://www.instagram.com/emmaliatofficial/');
+  const [instagramUrl, setInstagramUrl] = useState('');
   const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [brief, setBrief] = useState('');
@@ -134,7 +134,7 @@ export default function AiCharactersScreen() {
     setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
     const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
     const profileBrief = [
-      'Create an original AI character inspired by the authorized owner’s public creator profile. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts.',
+      'Create an original AI character inspired by publicly accessible profile information. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts.',
       `Instagram profile: @${profile.username}`,
       `Display name: ${profile.fullName || profile.username}`,
       `Bio: ${profile.bio || 'No public bio'}`,
