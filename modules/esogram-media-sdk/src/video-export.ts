@@ -27,6 +27,7 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
     return {
       id: track.id,
       uri: track.uri,
+      startAtMs: track.startAtMs,
       sourceStartMs: track.sourceStartMs,
       sourceEndMs,
       volume: track.volume,
