@@ -18,6 +18,7 @@ import { Image } from 'expo-image';
 import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
+import { buildEditorData } from './editorData';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { makeTimelineExportPlan, renderEditorTimeline, type TimelineOverlay } from '@/lib/media/editorTimeline';
 import type { PostAudience } from '@/lib/api';
@@ -361,6 +362,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
+          editorData: buildEditorData(state),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -442,6 +444,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         caption,
         music: null,
         audience,
+        editorData: buildEditorData(state),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),

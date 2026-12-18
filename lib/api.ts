@@ -1044,6 +1044,11 @@ export type NewPostInput = {
   hideFromFeed?: boolean;
   /** A reel with `allowDownloads` false hides the Download button for viewers. */
   allowDownloads?: boolean;
+  /**
+   * Editor settings the post was made with (filter, strokes, cover text, overlays).
+   * Stored as JSON on the post and returned with it. See docs/api-contract.md.
+   */
+  editorData?: Record<string, unknown> | null;
 };
 
 /** The three audiences a post or reel can have. */
@@ -1120,6 +1125,7 @@ export async function createPost(
       audience: input.audience ?? 'EVERYONE',
       hide_from_feed: input.hideFromFeed ?? false,
       allow_downloads: input.allowDownloads ?? true,
+      editor_data: input.editorData ?? null,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({
         image_key: slide.imageKey,
