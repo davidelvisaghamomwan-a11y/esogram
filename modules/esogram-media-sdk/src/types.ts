@@ -3,6 +3,7 @@ export type EsogramMediaMode = 'post' | 'story' | 'reel';
 export type MediaFilter = 'original' | 'vivid' | 'warm' | 'cool' | 'mono' | 'cinema';
 export type MediaTool = 'filters' | 'adjust' | 'crop' | 'text' | 'stickers' | 'trim' | 'split' | 'speed' | 'music' | 'effects';
 export type CropPreset = 'original' | 'square' | 'portrait' | 'story';
+import type { PhotoLayer } from './layers';
 
 export type MediaEditRecipe = {
   version: 1;
@@ -19,6 +20,8 @@ export type MediaEditRecipe = {
   trimEndMs: number;
   speed: number;
   muted: boolean;
+  /** Editable overlays are stored in the draft recipe, not as transient UI state. */
+  layers: PhotoLayer[];
 };
 
 export type EsogramMediaAsset = {
@@ -35,5 +38,5 @@ export const createDefaultRecipe = (asset: EsogramMediaAsset, mode: EsogramMedia
   version: 1, kind: asset.kind, mode, filter: 'original', filterIntensity: 100,
   brightness: 0, contrast: 0, saturation: 0, rotation: 0, cropPreset: 'original',
   trimStartMs: 0, trimEndMs: asset.kind === 'video' ? Math.max(0, asset.durationMs ?? 0) : 0,
-  speed: 1, muted: false,
+  speed: 1, muted: false, layers: [],
 });
