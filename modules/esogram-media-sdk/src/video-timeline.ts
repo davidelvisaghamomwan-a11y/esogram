@@ -1,4 +1,4 @@
-import type { EsogramMediaAsset, MediaEditRecipe, MediaClipTransition } from './types';
+import type { EsogramMediaAsset, MediaEditRecipe, MediaClipTransition, MediaVideoSegment } from './types';
 /**
  * Platform-neutral video timeline model.
  *
@@ -31,6 +31,20 @@ export type VideoTimeline = {
   muted: boolean;
   transitions: MediaClipTransition[];
 };
+
+/** Keep transition anchors valid after timeline edits; optionally remap replaced clip IDs. */
+export function reconcileClipTransitions(
+  transitions: MediaClipTransition[] | undefined,
+  segments: MediaVideoSegment[],
+  replacements: Record<string, string> = {},
+): MediaClipTransition[] {
+  if (!transitions?.length || segments.length < 2) return [];
+  const validIds = new Set(segments.slice(0, -1).map(segment => segment.id));
+  return transitions.flatMap(transition => {
+    const afterSegmentId = replacements[transition.afterSegmentId] ?? transition.afterSegmentId;
+    return validIds.has(afterSegmentId) ? [{ ...transition, afterSegmentId }] : [];
+  });
+}
 
 export type VideoTimelinePlan = {
   sourceUri: string;
