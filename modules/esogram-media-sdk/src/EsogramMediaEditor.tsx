@@ -192,10 +192,23 @@ export function EsogramMediaEditor({
         )}
         {activeTool === 'adjust' && (
           <View style={styles.infoPanel}>
-            <Text style={styles.infoText}>Adjustments are represented in the edit recipe. Native rendering is the next engine milestone.</Text>
-            <View style={styles.adjustRow}><Text style={styles.infoText}>Brightness</Text><Text style={styles.infoText}>{recipe.brightness}</Text></View>
-            <View style={styles.adjustRow}><Text style={styles.infoText}>Contrast</Text><Text style={styles.infoText}>{recipe.contrast}</Text></View>
-            <View style={styles.adjustRow}><Text style={styles.infoText}>Saturation</Text><Text style={styles.infoText}>{recipe.saturation}</Text></View>
+            <Text style={styles.infoText}>Adjustments are rendered into the exported JPEG by Skia.</Text>
+            {([
+              ['Brightness', 'brightness'],
+              ['Contrast', 'contrast'],
+              ['Saturation', 'saturation'],
+            ] as const).map(([label, key]) => (
+              <View key={key} style={styles.adjustControl}>
+                <Text style={styles.adjustLabel}>{label}</Text>
+                <Pressable accessibilityRole="button" onPress={() => update({ [key]: Math.max(-100, recipe[key] - 5) })} style={styles.adjustButton}>
+                  <Text style={styles.adjustButtonText}>−</Text>
+                </Pressable>
+                <Text style={styles.adjustValue}>{recipe[key]}</Text>
+                <Pressable accessibilityRole="button" onPress={() => update({ [key]: Math.min(100, recipe[key] + 5) })} style={styles.adjustButton}>
+                  <Text style={styles.adjustButtonText}>+</Text>
+                </Pressable>
+              </View>
+            ))}
           </View>
         )}
         {activeTool !== 'filters' && activeTool !== 'adjust' && activeTool !== 'crop' && (
@@ -272,7 +285,11 @@ const styles = StyleSheet.create({
   cropButtonText: { color: theme.colors.muted, fontSize: 11, fontWeight: '600' },
   exportError: { color: '#FF8A8A', paddingHorizontal: 18, fontSize: 11 },
   infoText: { color: theme.colors.muted, fontSize: 11 },
-  adjustRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  adjustControl: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 34 },
+  adjustLabel: { color: theme.colors.text, fontSize: 11, flex: 1 },
+  adjustButton: { width: 30, height: 28, borderRadius: 8, backgroundColor: theme.colors.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
+  adjustButtonText: { color: theme.colors.text, fontSize: 18, fontWeight: '700' },
+  adjustValue: { color: '#C69AFF', fontSize: 11, width: 34, textAlign: 'center', fontVariant: ['tabular-nums'] },
   footer: { paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between' },
   footerHint: { color: theme.colors.muted, fontSize: 9, letterSpacing: 0.3 },
 });
