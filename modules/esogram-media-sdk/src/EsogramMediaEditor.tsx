@@ -6,7 +6,7 @@ import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { BlendMode, Canvas, ColorMatrix, Image as SkiaImage, Path as SkiaPath, Skia, useImage } from '@shopify/react-native-skia';
 import { exportPhoto } from './photo-export';
-import { splitVideoSegment } from './video-timeline';
+import { applyVideoSpeedRamp, splitVideoSegment } from './video-timeline';
 import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
 import {
@@ -568,6 +568,31 @@ export function EsogramMediaEditor({
             </Pressable>;
           })}</View>
           {recipe.videoSegments?.length ? <Text style={styles.infoText}>Choose a clip in the timeline to change its speed. Each clip speed is included in video export.</Text> : null}
+          {recipe.videoSegments?.length ? <View style={styles.cropRow}>
+            <Pressable onPress={() => {
+              const segments = recipe.videoSegments ?? [];
+              try {
+                const next = applyVideoSpeedRamp(segments, selectedSegmentId, 'in');
+                update({ videoSegments: next });
+                setSelectedSegmentId(`${selectedSegmentId}-ramp-1`);
+                setExportError(null);
+              } catch (error) {
+                setExportError(error instanceof Error ? error.message : 'Could not create speed ramp.');
+              }
+            }} style={styles.cropButton}><Text style={styles.cropButtonText}>Ramp in ↗</Text></Pressable>
+            <Pressable onPress={() => {
+              const segments = recipe.videoSegments ?? [];
+              try {
+                const next = applyVideoSpeedRamp(segments, selectedSegmentId, 'out');
+                update({ videoSegments: next });
+                setSelectedSegmentId(`${selectedSegmentId}-ramp-1`);
+                setExportError(null);
+              } catch (error) {
+                setExportError(error instanceof Error ? error.message : 'Could not create speed ramp.');
+              }
+            }} style={styles.cropButton}><Text style={styles.cropButtonText}>Ramp out ↘</Text></Pressable>
+          </View> : null}
+          <Text style={styles.infoText}>Speed ramps split the selected clip into three exportable stages.</Text>
           <Pressable onPress={() => update({ muted: !recipe.muted })} style={styles.cropButton}><Text style={styles.cropButtonText}>{recipe.muted ? 'Unmute original audio' : 'Mute original audio'}</Text></Pressable>
         </View>}
         {activeTool === 'music' && <View style={styles.infoPanel}>
