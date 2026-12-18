@@ -267,11 +267,17 @@ export default function AiCharactersScreen() {
         `This is day ${day + 1}; make its angle distinct from the other days.`,
       ].join('\\n');
       const generated = await aiCharacters.draft({ kind: 'post', characterId: selected.id, brief: dayBrief });
-      const result = await aiCharacters.publish(selected.id, generated.draft, [], null, publishAt.toISOString());
+      const visualPrompt = [
+        `Create an original, polished social-media photograph for the fictional AI character ${selected.name}.`,
+        `Character bio and creative direction: ${selected.bio}. ${concept.trim()}`,
+        `Today's post theme: ${generated.draft}`,
+        'Create a fresh scene that visually supports the caption. Do not depict or imitate a real person, do not recreate an Instagram post, do not include logos, watermarks or written text. Natural editorial photography, coherent lighting, strong composition, square 1:1 image.',
+      ].join(' ').slice(0, 1800);
+      const result = await aiCharacters.generateAndSchedule(selected.id, generated.draft, visualPrompt, publishAt.toISOString());
       created.push(result.id);
     }
     await load(filter);
-    setNotice(`Created and scheduled all 7 original text posts for ${selected.name} on Esogram. You can cancel any of them below.`);
+    setNotice(`Generated and scheduled all 7 original AI image posts with captions for ${selected.name} on Esogram. You can cancel any of them below.`);
   }
 
   return (
@@ -354,7 +360,7 @@ export default function AiCharactersScreen() {
                   setDraft(result.draft);
                 }), !brief.trim())}
                 {!open ? button('Generate and schedule 7 days', () => void perform(generateAndScheduleWeek), false) : null}
-                {!open ? <Text style={{ color: theme.textMuted }}>Creates seven original text-only posts, one per day, starting at the date and time below. They are scheduled on Esogram, not Instagram.</Text> : null}
+                {!open ? <Text style={{ color: theme.textMuted }}>Generates seven original AI images and captions, one per day, starting at the date and time below. Image generation may take several minutes. They are scheduled on Esogram, not Instagram.</Text> : null}
                 {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
                 {!open && <>
                   {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
