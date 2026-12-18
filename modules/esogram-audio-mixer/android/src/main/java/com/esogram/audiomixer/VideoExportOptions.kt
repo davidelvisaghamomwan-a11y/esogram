@@ -18,4 +18,5 @@ class VideoOverlayOption : Record {
 class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
+  @Field var muted: Boolean = false
 }
