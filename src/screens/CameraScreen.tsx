@@ -11,6 +11,7 @@
  * progress ring, a timer and the safe zone overlay.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { Video, ResizeMode } from 'expo-av';
 import {
   CameraView,
@@ -31,7 +32,6 @@ import {
   Text,
   TouchableOpacity,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { RootStackScreenProps } from '../navigation/types';
@@ -107,7 +107,6 @@ function RecordingRing({ progress }: { progress: number }) {
 
 export default function CameraScreen({ navigation, route }: RootStackScreenProps<'Camera'>) {
   const insets = useSafeAreaInsets();
-  const { width: winW, height: winH } = useWindowDimensions();
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicrophonePermission] = useMicrophonePermissions();
 
@@ -354,12 +353,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
 
   /* ------------------------------- Canvas --------------------------------- */
 
-  const clearCanvas = () => {
-    setCanvasMedia(null);
-    setHint(null);
-  };
-
-  /** Picks any photo or video and shows it in the centre canvas frame. */
+  /** Picks any photo or video and shows it full screen. */
   const openGallery = async () => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -407,6 +401,29 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     });
   };
 
+  /** Your Story: open the editor with the canvas media as a story. */
+  const goStory = () => {
+    if (!canvasMedia) return;
+    const asset: MediaAsset = {
+      id: `camera-${Date.now()}`,
+      uri: canvasMedia.uri,
+      type: canvasMedia.type === 'video' ? 'video' : 'photo',
+      width: canvasMedia.width,
+      height: canvasMedia.height,
+      duration: canvasMedia.duration,
+      creationTime: Date.now(),
+      isLog: canvasMedia.isLog,
+    };
+    router.replace({
+      pathname: '/story/editor',
+      params: {
+        uri: asset.uri,
+        kind: canvasMedia.type === 'video' ? 'video' : 'photo',
+        duration: canvasMedia.type === 'video' ? String(Math.round(canvasMedia.duration * 1000)) : '5000',
+      },
+    });
+  };
+
   /* ------------------------------- Render --------------------------------- */
 
   if (!cameraPermission) {
@@ -445,47 +462,61 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     );
   }
 
-  // Centre canvas frame: 4:5 for photos, 9:16 for videos. The selected
-  // media type wins after a capture or gallery pick.
-  const canvasAspect =
-    (canvasMedia ? canvasMedia.type : cameraMode === 'Post' ? 'photo' : 'video') === 'video'
-      ? 9 / 16
-      : 4 / 5;
-  const availableHeight = Math.max(160, winH - insets.top - insets.bottom - 300);
-  const frameWidth = Math.min(winW * 0.64, 340, availableHeight * canvasAspect);
-  const frameHeight = frameWidth / canvasAspect;
   const progress = maxSeconds > 0 ? recordSeconds / maxSeconds : 0;
 
   return (
     <View style={styles.root}>
-      <CameraView
-        ref={cameraRef}
-        style={StyleSheet.absoluteFill}
-        facing={facing}
-        flash={isVideo ? (flash === 'on' ? 'on' : 'off') : flash}
-        mode={isVideo ? 'video' : 'picture'}
-        mirror={facing === 'front'}
-      />
+      {canvasMedia ? (
+        canvasMedia.type === 'video' ? (
+          <Video
+            source={{ uri: canvasMedia.uri }}
+            style={StyleSheet.absoluteFill}
+            resizeMode={ResizeMode.COVER}
+            shouldPlay
+            isLooping
+            useNativeControls={false}
+          />
+        ) : (
+          <Image
+            source={{ uri: canvasMedia.uri }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            cachePolicy="memory-disk"
+            accessibilityLabel="Selected photo"
+          />
+        )
+      ) : (
+        <>
+          <CameraView
+            ref={cameraRef}
+            style={StyleSheet.absoluteFill}
+            facing={facing}
+            flash={isVideo ? (flash === 'on' ? 'on' : 'off') : flash}
+            mode={isVideo ? 'video' : 'picture'}
+            mirror={facing === 'front'}
+          />
 
-      {/* Look overlays */}
-      {filterLook.opacity > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: filterLook.color, opacity: filterLook.opacity }]}
-        />
-      ) : null}
-      {lutLook.opacity > 0 ? (
-        <View
-          pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: lutLook.color, opacity: lutLook.opacity }]}
-        />
-      ) : null}
-      {greenScreen ? (
-        <View pointerEvents="none" style={styles.greenScreenFrame}>
-          <Text style={styles.greenScreenLabel}>Green Screen ON</Text>
-        </View>
-      ) : null}
-      {recording ? <SafeZoneOverlay /> : null}
+          {/* Look overlays */}
+          {filterLook.opacity > 0 ? (
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: filterLook.color, opacity: filterLook.opacity }]}
+            />
+          ) : null}
+          {lutLook.opacity > 0 ? (
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: lutLook.color, opacity: lutLook.opacity }]}
+            />
+          ) : null}
+          {greenScreen ? (
+            <View pointerEvents="none" style={styles.greenScreenFrame}>
+              <Text style={styles.greenScreenLabel}>Green Screen ON</Text>
+            </View>
+          ) : null}
+          {recording ? <SafeZoneOverlay /> : null}
+        </>
+      )}
 
       {/* Top bar */}
       <View style={[styles.topBar, { paddingTop: insets.top + 6 }]}>
@@ -571,6 +602,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       ) : null}
 
       {/* Side tools: Filters, LUT, Green Screen */}
+      {!canvasMedia ? (
       <View style={[styles.sideTools, { top: insets.top + 110 }]}>
         <TouchableOpacity
           style={styles.sideBtn}
@@ -608,32 +640,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <Text style={styles.sideLabel}>Green</Text>
         </TouchableOpacity>
       </View>
-
-      {/* Centre canvas frame: what is inside is what gets posted */}
-      <View pointerEvents="none" style={styles.guideWrap}>
-        <View style={[styles.canvasFrame, { width: frameWidth, height: frameHeight }]}>
-          {canvasMedia ? (
-            canvasMedia.type === 'video' ? (
-              <Video
-                source={{ uri: canvasMedia.uri }}
-                style={StyleSheet.absoluteFill}
-                resizeMode={ResizeMode.COVER}
-                shouldPlay
-                isLooping
-                useNativeControls={false}
-              />
-            ) : (
-              <Image
-                source={{ uri: canvasMedia.uri }}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                accessibilityLabel="Canvas photo"
-              />
-            )
-          ) : null}
-        </View>
-      </View>
+      ) : null}
 
       {/* Bottom controls */}
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 12 }]}>
@@ -681,10 +688,10 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             <View style={styles.canvasButtons}>
               <TouchableOpacity
                 style={styles.removeBtn}
-                onPress={clearCanvas}
+                onPress={goStory}
                 accessibilityRole="button"
-                accessibilityLabel="Remove media from the canvas">
-                <Text style={styles.removeText}>Remove</Text>
+                accessibilityLabel="Your Story">
+                <Text style={styles.removeText}>Your Story</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.nextBtn}
