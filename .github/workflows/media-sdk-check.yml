@@ -6,6 +6,16 @@ on:
       - feature/esogram-media-sdk
     paths:
       - 'modules/esogram-media-sdk/**'
+      - 'modules/esogram-audio-mixer/**'
+      - 'app/media-studio.tsx'
+      - 'lib/audius.ts'
+      - 'lib/giphy.ts'
+      - 'store/createStore.ts'
+      - 'modules/esogram-audio-mixer/**'
+      - 'app/media-studio.tsx'
+      - 'lib/audius.ts'
+      - 'lib/giphy.ts'
+      - 'store/createStore.ts'
       - 'scripts/media-sdk-layers.test.mts'
       - 'package.json'
       - 'package-lock.json'
