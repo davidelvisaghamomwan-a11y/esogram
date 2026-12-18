@@ -9,6 +9,7 @@ const native = {
   View: host('div'), Text: host('span'), Pressable: host('button'), ScrollView: host('div'),
   Modal: ({ visible, children }) => visible ? React.createElement('div', null, children) : null,
   Platform: { OS: 'web' }, Share: { share: async () => {} },
+  useWindowDimensions: () => ({ width: 360, height: 800 }),
   StyleSheet: { create: value => value, hairlineWidth: 1, absoluteFill: {} },
 };
 const js = ts.transpileModule(fs.readFileSync('components/feed/AiCharacterPostCard.tsx', 'utf8'), {
@@ -103,6 +104,16 @@ assert.deepEqual(routes, []);
   const likedPhoto = simulated.exports.AiCharacterPostCard({ post: { ...photoPost, liked_by_me: true }, author: character });
   await find(likedPhoto, 'Photo by Nova. Liked').props.onPress();
   assert.equal(requests.length, 1, 'another photo tap does not unlike it');
+  const photos = Array.from({ length: 5 }, (_, i) => `https://example.test/photo-${i}.jpg`);
+  const album = simulated.exports.AiCharacterPostCard({ post: { ...photoPost, media_urls: photos }, author: character });
+  for (let i = 0; i < photos.length; i += 1) {
+    const slide = find(album, `Photo ${i + 1} of 5 by Nova. Like photo`);
+    assert.ok(slide, `photo ${i + 1} is rendered`);
+    assert.equal(slide.props.children.props.source.uri, photos[i]);
+  }
+  assert.ok(find(album, 'Next photo'), 'multi-photo posts expose next control');
+  await find(album, 'Photo 3 of 5 by Nova. Like photo').props.onPress();
+  assert.deepEqual(requests.at(-1), ['like', 'photo', true], 'tapping a carousel photo still likes the post');
   find(photo, 'Comments').props.onPress();
   find(photo, 'Open nova').props.onPress();
   const video = simulated.exports.AiCharacterPostCard({ post: { ...post, id: 'clip', media_type: 'video', media_url: 'https://example.test/video.mp4' }, author: character });

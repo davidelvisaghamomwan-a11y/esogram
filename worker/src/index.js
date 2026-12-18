@@ -1027,6 +1027,30 @@ async function mapPosts(request, env, rows, viewerId) {
     });
     slidesByPost.set(slide.post_id, list);
   }
+  // Character posts mirrored into the regular profile table keep their extra
+  // photos in ai_character_posts, not post_media. Preserve their ordered
+  // character-media URLs in every regular post response as well.
+  const characterIds = rows.filter((row) => Number(row.is_ai) === 1 && !slidesByPost.has(row.id)).map((row) => row.id);
+  if (characterIds.length) {
+    const characterPosts = await all(env,
+      `SELECT id, media_keys FROM ai_character_posts WHERE id IN (${characterIds.map(() => '?').join(',')})`,
+      ...characterIds);
+    for (const post of characterPosts) {
+      let keys = [];
+      try {
+        const parsed = JSON.parse(post.media_keys || '[]');
+        if (Array.isArray(parsed) && parsed.length && parsed.every((key) => typeof key === 'string')) keys = parsed;
+      } catch { /* Legacy single-photo posts have no carousel. */ }
+      if (keys.length > 1) {
+        slidesByPost.set(post.id, keys.slice(1).map((_, index) => ({
+          image_key: null,
+          image_url: `${originOf(request)}/api/ai/character-media/post/${encodeURIComponent(post.id)}/${index + 1}`,
+          media_type: 'image', poster_key: null, poster_url: null,
+          thumb_key: null, thumb_url: null, preview_key: null, preview_url: null,
+        })));
+      }
+    }
+  }
   return rows.map((row) => ({
     id: row.id,
     user_id: row.user_id,

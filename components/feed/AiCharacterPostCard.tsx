@@ -9,7 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { Icon } from '@/components/Icon';
@@ -97,6 +97,10 @@ export function AiCharacterPostCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const { width: windowWidth } = useWindowDimensions();
+  const [photoWidth, setPhotoWidth] = useState(0);
+  const [photoPage, setPhotoPage] = useState(0);
+  const photoPager = useRef<ScrollView>(null);
   const pending = useRef(false);
   useEffect(() => {
     if (!pending.current) {
@@ -105,6 +109,11 @@ export function AiCharacterPostCard({
     }
   }, [post.id, post.liked_by_me, post.saved_by_me]);
   const images = photosOf(post);
+  const slideWidth = photoWidth || windowWidth;
+  useEffect(() => {
+    setPhotoPage(0);
+    photoPager.current?.scrollTo({ x: 0, animated: false });
+  }, [post.id]);
   const cover = images[0];
   const isVideo = post.media_type === 'video';
   if (!cover && !post.body?.trim()) return null;
@@ -196,6 +205,52 @@ export function AiCharacterPostCard({
             accessibilityLabel={`Video by ${name}. Open Reel`}
           />
         </View>
+      ) : cover && images.length > 1 ? (
+        <View
+          style={styles.photo}
+          onLayout={(event) => {
+            const width = event.nativeEvent.layout.width;
+            if (width > 0 && width !== photoWidth) {
+              setPhotoWidth(width);
+              photoPager.current?.scrollTo({ x: photoPage * width, animated: false });
+            }
+          }}>
+          <ScrollView
+            ref={photoPager}
+            horizontal
+            pagingEnabled
+            nestedScrollEnabled
+            directionalLockEnabled
+            showsHorizontalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={(event) => {
+              if (slideWidth > 0) setPhotoPage(Math.max(0, Math.min(images.length - 1, Math.round(event.nativeEvent.contentOffset.x / slideWidth))));
+            }}>
+            {images.map((uri, index) => (
+              <Pressable
+                key={`${index}-${uri}`}
+                style={{ width: slideWidth, height: '100%' }}
+                onPress={() => !liked && updateAction('like')}
+                accessibilityRole="button"
+                accessibilityLabel={`Photo ${index + 1} of ${images.length} by ${name}. ${liked ? 'Liked' : 'Like photo'}`}>
+                <Image source={{ uri }} style={[StyleSheet.absoluteFill, { backgroundColor: theme.skeleton }]} contentFit="cover" transition={160} />
+              </Pressable>
+            ))}
+          </ScrollView>
+          {photoPage > 0 ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Previous photo" style={[styles.photoArrow, styles.photoArrowLeft]}
+              onPress={() => photoPager.current?.scrollTo({ x: (photoPage - 1) * slideWidth, animated: true })}>
+              <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+          {photoPage < images.length - 1 ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="Next photo" style={[styles.photoArrow, styles.photoArrowRight]}
+              onPress={() => photoPager.current?.scrollTo({ x: (photoPage + 1) * slideWidth, animated: true })}>
+              <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+            </Pressable>
+          ) : null}
+          <View style={styles.photoCounter} pointerEvents="none"><Text style={styles.multiText}>{photoPage + 1}/{images.length}</Text></View>
+        </View>
       ) : cover ? (
         <Pressable
           onPress={() => !liked && updateAction('like')}
@@ -211,7 +266,7 @@ export function AiCharacterPostCard({
           />
         </Pressable>
       ) : null}
-      {images.length > 1 ? (
+      {isVideo && images.length > 1 ? (
         <View style={styles.multiBadge} pointerEvents="none">
           <Ionicons name="copy-outline" size={13} color="#FFFFFF" />
           <Text style={styles.multiText}>{images.length}</Text>
@@ -366,6 +421,10 @@ const styles = StyleSheet.create({
   meta: { fontSize: 11, marginTop: 1 },
   letter: { backgroundColor: '#E1306C', alignItems: 'center', justifyContent: 'center' },
   photo: { width: '100%', aspectRatio: 4 / 5 },
+  photoArrow: { position: 'absolute', top: '45%', width: 44, height: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 22 },
+  photoArrowLeft: { left: 8 },
+  photoArrowRight: { right: 8 },
+  photoCounter: { position: 'absolute', right: 10, top: 10, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 4, backgroundColor: 'rgba(0,0,0,0.55)' },
   multiBadge: {
     position: 'absolute',
     right: 10,
