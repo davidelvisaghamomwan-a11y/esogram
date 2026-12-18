@@ -15,6 +15,7 @@ export { renderPhoto, createPhotoColorMatrix, type PhotoRenderResult } from './p
 
 export {
   addPhotoLayer,
+  appendDrawingStroke,
   createDefaultTransform,
   createPhotoCanvasRecipe,
   moveLayerBy,
