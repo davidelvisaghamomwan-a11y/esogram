@@ -74,6 +74,8 @@ jobs:
         run: npm ci
       - name: Test domain deployment verification
         run: node --test scripts/check-domain-deployment.test.mjs
+      - name: Test Firebase auth proxy
+        run: node --test auth-proxy/auth-proxy.test.mjs
       - name: Build website
         run: npx expo export --platform web --output-dir dist --max-workers 2
       - name: Verify deployment credentials
