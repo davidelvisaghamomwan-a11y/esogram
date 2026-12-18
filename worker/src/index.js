@@ -10763,10 +10763,18 @@ async function deleteVoiceMessage(request, env, params) {
 
 async function requireAiCharacterAdmin(request, env) {
   const claims = await requestClaims(request, env);
-  if (claims?.email_verified !== true || normalizedEmail(claims.email) !== ADMIN_EMAIL) {
-    throw new HttpError(claims ? 403 : 401, 'admin_required', 'Sign in as the verified Esogram administrator.');
+  if (!claims) throw new HttpError(401, 'unauthorized', 'Sign in first.');
+  if (claims.email_verified !== true) {
+    throw new HttpError(403, 'staff_verification_required', 'Verify your email before using AI Character Studio.');
   }
-  return requireAdmin(request, env);
+  const email = normalizedEmail(claims.email);
+  const isAdmin = email === ADMIN_EMAIL;
+  const isModerator = !isAdmin && Boolean(await one(env,
+    'SELECT id FROM platform_moderators WHERE lower(email) = ? LIMIT 1', email));
+  if (!isAdmin && !isModerator) {
+    throw new HttpError(403, 'staff_required', 'AI Character Studio is available only to Esogram administrators and moderators.');
+  }
+  return requireUser(request, env);
 }
 
 const ROUTES = [
