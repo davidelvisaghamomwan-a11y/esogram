@@ -91,6 +91,24 @@ export function createVideoTimelineFromRecipe(asset: EsogramMediaAsset, recipe: 
       loop: false,
     });
   }
+  for (const track of recipe.audioTracks ?? []) {
+    const sourceEndMs = track.sourceEndMs ?? track.sourceStartMs + duration;
+    if (!track.id.trim() || !track.uri.trim() || !Number.isFinite(track.startAtMs) ||
+      !Number.isFinite(track.sourceStartMs) || !Number.isFinite(sourceEndMs) ||
+      track.startAtMs < 0 || track.sourceStartMs < 0 || sourceEndMs <= track.sourceStartMs ||
+      !Number.isFinite(track.volume) || track.volume < 0 || track.volume > 1) {
+      throw new Error('An additional audio track has an invalid source, placement, trim, or volume.');
+    }
+    audioTracks.push({
+      id: track.id,
+      uri: track.uri,
+      startAtMs: track.startAtMs,
+      sourceStartMs: track.sourceStartMs,
+      sourceEndMs,
+      volume: track.volume,
+      loop: track.loop,
+    });
+  }
   const editedSegments = recipe.videoSegments?.length
     ? recipe.videoSegments
     : [{ id: 'segment-1', startMs: start, endMs: end, speed }];
