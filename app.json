@@ -16,7 +16,8 @@
       "supportsTablet": true,
       "associatedDomains": [
         "applinks:esogram.app"
-      ]
+      ],
+      "bundleIdentifier": "com.esogram.app"
     },
     "android": {
       "package": "com.esogram.app",
