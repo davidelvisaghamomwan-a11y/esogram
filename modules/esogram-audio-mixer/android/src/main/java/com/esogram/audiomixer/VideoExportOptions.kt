@@ -26,6 +26,8 @@ class VideoOverlayOption : Record {
   @Field var opacity: Double = 1.0
   @Field var x: Double = 0.5
   @Field var y: Double = 0.5
+  @Field var width: Double = 0.0
+  @Field var height: Double = 0.0
   @Field var scale: Double = 1.0
   @Field var rotation: Double = 0.0
   @Field var keyframes: List<VideoOverlayKeyframeOption>? = null
