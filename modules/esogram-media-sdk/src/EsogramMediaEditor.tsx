@@ -568,9 +568,9 @@ export function EsogramMediaEditor({
             </Pressable>;
           })}</View>
           {recipe.videoSegments?.length ? <Text style={styles.infoText}>Choose a clip in the timeline to change its speed. Each clip speed is included in video export.</Text> : null}
-          {recipe.videoSegments?.length ? <View style={styles.cropRow}>
+          {<View style={styles.cropRow}>
             <Pressable onPress={() => {
-              const segments = recipe.videoSegments ?? [];
+              const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
               try {
                 const next = applyVideoSpeedRamp(segments, selectedSegmentId, 'in');
                 update({ videoSegments: next });
@@ -581,7 +581,7 @@ export function EsogramMediaEditor({
               }
             }} style={styles.cropButton}><Text style={styles.cropButtonText}>Ramp in ↗</Text></Pressable>
             <Pressable onPress={() => {
-              const segments = recipe.videoSegments ?? [];
+              const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
               try {
                 const next = applyVideoSpeedRamp(segments, selectedSegmentId, 'out');
                 update({ videoSegments: next });
@@ -591,7 +591,7 @@ export function EsogramMediaEditor({
                 setExportError(error instanceof Error ? error.message : 'Could not create speed ramp.');
               }
             }} style={styles.cropButton}><Text style={styles.cropButtonText}>Ramp out ↘</Text></Pressable>
-          </View> : null}
+          </View>}
           <Text style={styles.infoText}>Speed ramps split the selected clip into three exportable stages.</Text>
           <Pressable onPress={() => update({ muted: !recipe.muted })} style={styles.cropButton}><Text style={styles.cropButtonText}>{recipe.muted ? 'Unmute original audio' : 'Mute original audio'}</Text></Pressable>
         </View>}
