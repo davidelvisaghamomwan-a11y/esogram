@@ -9,6 +9,7 @@ import { exportPhoto } from './photo-export';
 import { applyVideoSpeedRamp, reconcileClipTransitions, splitVideoSegment } from './video-timeline';
 import { createPhotoColorMatrix } from './photo-renderer';
 import { evaluateAnimatedLayers, normalizeLayerKeyframes } from './keyframes';
+import { mapOutputTimeToSourceTime, mapSourceTimeToOutputTime } from './video-timeline';
 import type { LayerKeyframe } from './layers';
 import { esogramMediaTheme as theme } from './theme';
 import {
@@ -75,7 +76,8 @@ export function EsogramMediaEditor({
     if (asset.kind !== 'video') return;
     const timer = setInterval(() => {
       const current = Math.max(0, videoPlayer.currentTime * 1000 - recipe.trimStartMs);
-      setPlayheadMs(Math.min(current, recipe.trimEndMs - recipe.trimStartMs || (asset.durationMs ?? current)));
+      const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
+      setPlayheadMs(mapSourceTimeToOutputTime(segments, videoPlayer.currentTime * 1000));
     }, 80);
     return () => clearInterval(timer);
   }, [asset.kind, videoPlayer, recipe.trimEndMs, asset.durationMs]);
@@ -273,7 +275,9 @@ export function EsogramMediaEditor({
   const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
   const animatedLayers = useMemo(() => evaluateAnimatedLayers(recipe.layers, playheadMs), [recipe.layers, playheadMs]);
   const selectedKeyframe = selectedLayer?.keyframes?.find(frame => frame.id === selectedKeyframeId) ?? null;
-  const animationDurationMs = Math.max(1000, recipe.trimEndMs - recipe.trimStartMs || asset.durationMs || 1000);
+  const playbackSegments = recipe.videoSegments?.length ? recipe.videoSegments : [{ startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
+  const animationDurationMs = Math.max(1000, playbackSegments.reduce((sum, segment) => sum + (segment.endMs - segment.startMs) / segment.speed, 0) || asset.durationMs || 1000);
+  const seekToOutputTime = (timeMs: number) => { videoPlayer.currentTime = mapOutputTimeToSourceTime(playbackSegments, timeMs) / 1000; };
   const addLayerKeyframe = () => {
     if (!selectedLayer) { setExportError('Select a text or sticker layer before adding a keyframe.'); return; }
     const timeMs = Math.max(0, Math.min(animationDurationMs, playheadMs));
@@ -491,14 +495,14 @@ export function EsogramMediaEditor({
                 <Text style={styles.keyframeAddText}>＋ Add Keyframe</Text>
               </Pressable>
             </View>
-            <View style={styles.keyframeRuler} onLayout={event => setKeyframeTrackWidth(event.nativeEvent.layout.width)} onTouchStart={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); videoPlayer.currentTime = (time + recipe.trimStartMs) / 1000; }} onTouchMove={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); videoPlayer.currentTime = (time + recipe.trimStartMs) / 1000; }}>
+            <View style={styles.keyframeRuler} onLayout={event => setKeyframeTrackWidth(event.nativeEvent.layout.width)} onTouchStart={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); seekToOutputTime(time); }} onTouchMove={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); videoPlayer.currentTime = (time + recipe.trimStartMs) / 1000; }}>
               <View style={[styles.playheadLine, { left: Math.max(0, Math.min(keyframeTrackWidth, playheadMs / animationDurationMs * keyframeTrackWidth)) }]} />
               {(selectedLayer?.keyframes ?? []).map(frame => {
                 const responder = createKeyframeDragResponder(frame);
                 return <View key={frame.id} {...responder.panHandlers}
                   style={[styles.keyframeDiamond, { left: Math.max(0, Math.min(keyframeTrackWidth - 12, frame.timeMs / animationDurationMs * keyframeTrackWidth - 6)) },
                     selectedKeyframeId === frame.id && styles.keyframeDiamondActive]}>
-                  <Pressable onPress={() => { setSelectedKeyframeId(frame.id); setPlayheadMs(frame.timeMs); if (asset.kind === 'video') videoPlayer.currentTime = (frame.timeMs + recipe.trimStartMs) / 1000; }}>
+                  <Pressable onPress={() => { setSelectedKeyframeId(frame.id); setPlayheadMs(frame.timeMs); if (asset.kind === 'video') seekToOutputTime(frame.timeMs); }}>
                     <Text style={styles.keyframeDiamondGlyph}>◆</Text>
                   </Pressable>
                 </View>;
