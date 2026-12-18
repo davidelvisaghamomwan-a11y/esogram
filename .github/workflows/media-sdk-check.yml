@@ -18,6 +18,7 @@ on:
       - 'package-lock.json'
       - 'tsconfig.json'
       - '.github/workflows/media-sdk-check.yml'
+  workflow_dispatch:
   pull_request:
     paths:
       - 'modules/esogram-media-sdk/**'
