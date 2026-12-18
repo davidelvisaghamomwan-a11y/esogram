@@ -24,14 +24,19 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
     throw new Error('The selected soundtrack has no valid audio file or duration.');
   }
 
+  const musicStartMs = recipe.musicStartMs ?? 0;
+  const musicEndMs = recipe.musicEndMs > musicStartMs ? recipe.musicEndMs : musicTrack?.durationMs ?? 0;
+  const musicDurationMs = musicTrack ? musicEndMs - musicStartMs : 0;
+  if (musicTrack && musicDurationMs <= 0) throw new Error('Choose a valid soundtrack trim range before exporting.');
+
   const result = await AudioMixer.exportVideo(plan.sourceUri, {
     segments: plan.segments.map(segment => ({ startMs: segment.sourceStartMs, endMs: segment.sourceEndMs, speed: segment.speed })),
     overlays,
     muted: plan.muted,
     musicUri: musicTrack?.uri,
-    musicStartMs: 0,
-    musicDurationMs: musicTrack?.durationMs ?? 0,
-    musicVolume: 1,
+    musicStartMs,
+    musicDurationMs,
+    musicVolume: recipe.musicVolume ?? 1,
   });
   if (!result.uri || !result.uri.startsWith('file://')) throw new Error('The native video renderer did not return a local MP4 file.');
   return { uri: result.uri, durationMs: result.durationMs, mimeType: 'video/mp4', renderer: 'native' };
