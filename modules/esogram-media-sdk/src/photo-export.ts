@@ -9,10 +9,8 @@ export type PhotoExportResult = {
 };
 
 /**
- * Produces a new JPEG file for a photo draft. The source asset is never modified.
- * Crop and rotation are baked into the returned file. Tone filters/adjustments
- * will be added to the GPU renderer milestone; they are not falsely reported as
- * exported by this CPU-safe first implementation.
+ * Creates a new local JPEG. Rotation and centered aspect-ratio crop are baked
+ * into the output; the original camera/gallery file is never overwritten.
  */
 export async function exportPhoto(
   asset: EsogramMediaAsset,
@@ -22,30 +20,33 @@ export async function exportPhoto(
   if (asset.kind !== 'photo') throw new Error('Photo export only accepts photo assets.');
   if (!asset.uri) throw new Error('The selected photo has no readable local URI.');
 
-  const width = Math.max(1, asset.width ?? 1);
-  const height = Math.max(1, asset.height ?? 1);
+  const width = Math.max(1, Math.round(asset.width ?? 1));
+  const height = Math.max(1, Math.round(asset.height ?? 1));
   const rotated = recipe.rotation === 90 || recipe.rotation === 270;
-  const sourceWidth = rotated ? height : width;
-  const sourceHeight = rotated ? width : height;
+  const outputWidth = rotated ? height : width;
+  const outputHeight = rotated ? width : height;
   const ratio = recipe.cropPreset === 'square' ? 1
     : recipe.cropPreset === 'portrait' ? 4 / 5
     : recipe.cropPreset === 'story' ? 9 / 16
-    : sourceWidth / sourceHeight;
+    : outputWidth / outputHeight;
 
-  let cropWidth = sourceWidth;
-  let cropHeight = sourceHeight;
-  if (sourceWidth / sourceHeight > ratio) cropWidth = Math.round(sourceHeight * ratio);
-  else cropHeight = Math.round(sourceWidth / ratio);
+  let cropWidth = outputWidth;
+  let cropHeight = outputHeight;
+  if (outputWidth / outputHeight > ratio) cropWidth = Math.max(1, Math.round(outputHeight * ratio));
+  else cropHeight = Math.max(1, Math.round(outputWidth / ratio));
 
-  const actions: ImageManipulator.Action[] = [];
+  const actions: Array<
+    { rotate: number } |
+    { crop: { originX: number; originY: number; width: number; height: number } }
+  > = [];
   if (recipe.rotation !== 0) actions.push({ rotate: recipe.rotation });
   if (recipe.cropPreset !== 'original') {
     actions.push({
       crop: {
-        originX: Math.max(0, Math.floor((width - cropWidth) / 2)),
-        originY: Math.max(0, Math.floor((height - cropHeight) / 2)),
-        width: Math.min(width, cropWidth),
-        height: Math.min(height, cropHeight),
+        originX: Math.max(0, Math.floor((outputWidth - cropWidth) / 2)),
+        originY: Math.max(0, Math.floor((outputHeight - cropHeight) / 2)),
+        width: cropWidth,
+        height: cropHeight,
       },
     });
   }
