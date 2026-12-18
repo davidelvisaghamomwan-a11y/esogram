@@ -52,7 +52,11 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
       throw new Error(`Audio track "${track.id}" has an invalid source trim range.`);
     }
     return { ...track, sourceEndMs };
-  }), plan.outputDurationMs).map(({ loop: _loop, ...track }) => track);
+  }), plan.outputDurationMs).map(({ loop: _loop, ...track }) => ({
+    ...track,
+    // The native bridge requires a concrete source end even though the timeline model allows omission.
+    sourceEndMs: track.sourceEndMs ?? track.sourceStartMs + plan.outputDurationMs,
+  }));
 
   try {
     const result = await AudioMixer.exportVideo(plan.sourceUri, {
