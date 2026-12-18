@@ -21,7 +21,7 @@ test('returning users bypass the branded splash and font wait', async () => {
   const auth = { currentUser: null, authStateReady: () => restored.promise };
   const seen = [];
   const stop = observeStartupSession(auth, value => seen.push(value), 500);
-  assert.deepEqual(startupSplashPolicy('android', 'pending', true), { waitingForSession: true, skipBrandedSplash: false, ready: false });
+  assert.deepEqual(startupSplashPolicy('android', 'pending', true), { waitingForSession: false, skipBrandedSplash: true, ready: true });
   await tick();
   assert.deepEqual(seen, []);
   auth.currentUser = { uid: 'synthetic' };
@@ -109,7 +109,7 @@ test('root mounts the navigator for restored sessions without rendering the bran
   assert.equal(hasType(returning, 'Stack'), true);
   assert.equal(hasType(returning, 'SplashScreen'), false);
   const pending = rootTree('android', 'pending', true);
-  assert.equal(hasType(pending, 'Stack'), false);
+  assert.equal(hasType(pending, 'Stack'), true);
   assert.equal(hasType(pending, 'SplashScreen'), false);
   const guest = rootTree('android', 'signed-out', false);
   assert.equal(hasType(guest, 'SplashScreen'), true);
@@ -182,17 +182,17 @@ const hideJs = ts.transpileModule(`module.exports = ${hideEffect.arguments[0].ge
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 
-test('Android native splash hides on the first Home frame and only once', () => {
+test('Android native splash hides on the first app frame and only once', () => {
   let hidden = 0;
   const nativeSplashHidden = { current: false };
   const frames = new Map();
   let nextFrame = 0;
-  function run(pathname) {
+  function run() {
     const mod = { exports: null };
     new Function('module', 'Platform', 'splashReady', 'startupSession', 'pathname',
       'nativeSplashHidden', 'NativeSplash', 'setTimeout', 'clearTimeout', 'requestAnimationFrame',
       'cancelAnimationFrame', hideJs)(
-      mod, { OS: 'android' }, true, 'signed-in', pathname, nativeSplashHidden,
+      mod, { OS: 'android' }, true, 'pending', '/', nativeSplashHidden,
       { hideAsync: async () => { hidden += 1; } },
       () => 0,
       () => {},
@@ -202,21 +202,16 @@ test('Android native splash hides on the first Home frame and only once', () => 
     return mod.exports();
   }
 
-  const cancelLoginFrame = run('/');
+  run();
   assert.equal(hidden, 0);
   assert.equal(frames.size, 1);
-  cancelLoginFrame();
-  assert.equal(frames.size, 0, 'leaving login cancels its pending frame');
-
-  run('/home');
-  assert.equal(frames.size, 1);
-  const [homeFrameId, homeFrame] = [...frames.entries()][0];
-  frames.delete(homeFrameId);
-  homeFrame();
+  const [frameId, firstFrame] = [...frames.entries()][0];
+  frames.delete(frameId);
+  firstFrame();
   assert.equal(hidden, 1);
   assert.equal(nativeSplashHidden.current, true);
 
-  run('/home');
+  run();
   assert.equal(frames.size, 0, 'the native splash is not hidden a second time');
   assert.equal(hidden, 1);
 });

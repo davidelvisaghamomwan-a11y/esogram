@@ -9,7 +9,7 @@
  * value in a screen: the two palettes below are the only colour source.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { setNativeThemeMode } from '@esogram/theme';
+import { getNativeThemeMode, setNativeThemeMode } from '@esogram/theme';
 import * as SystemUI from 'expo-system-ui';
 import {
   createContext,
@@ -356,8 +356,9 @@ function wait(ms: number) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<ThemeMode>('light');
-  const [modeLoaded, setModeLoaded] = useState(false);
+  // The native store already holds the saved look. Use it on the first frame
+  // so the app can draw at once without waiting for the account request.
+  const [mode, setModeState] = useState<ThemeMode>(() => getNativeThemeMode());
   // A choice made in this session wins over a late restore for the same account.
   const pickedRef = useRef(false);
   const pickedModeRef = useRef<ThemeMode | null>(null);
@@ -421,7 +422,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       } else {
         applySavedTheme();
       }
-      setModeLoaded(true);
     };
     void load();
     return () => {
@@ -444,10 +444,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const colors = mode === 'dark' ? DARK : LIGHT;
 
   useEffect(() => {
-    if (!modeLoaded) return;
     // Keep the native launch screen and root background in step with the saved theme.
     setNativeThemeMode(mode);
-  }, [mode, modeLoaded]);
+  }, [mode]);
 
   useEffect(() => {
     // Keep the native root background in step with the saved theme.
@@ -459,10 +458,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     [colors, mode, setMode]
   );
 
-  // Wait for the saved look before drawing any screen. The native splash stays
-  // up during this time, so the phone theme is never shown first.
-  if (!modeLoaded) return null;
-
+  // Draw immediately with the saved look. The account copy updates the theme
+  // later without holding the first screen behind a launch curtain.
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 

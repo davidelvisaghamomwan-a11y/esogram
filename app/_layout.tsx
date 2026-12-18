@@ -707,7 +707,7 @@ function RootNavigator() {
     };
   }, []);
 
-  const { waitingForSession, skipBrandedSplash, ready: splashReady } = startupSplashPolicy(
+  const { skipBrandedSplash, ready: splashReady } = startupSplashPolicy(
     Platform.OS, startupSession, (brandFontReady && iconsReady && instagramFontsLoaded) || fontDeadline
   );
 
@@ -718,17 +718,17 @@ function RootNavigator() {
   }, []);
 
   useEffect(() => {
-    if (Platform.OS === 'web' || !splashReady || nativeSplashHidden.current) return;
+    if (Platform.OS === 'web' || nativeSplashHidden.current) return;
     const hide = () => {
+      if (nativeSplashHidden.current) return;
       nativeSplashHidden.current = true;
       NativeSplash.hideAsync().catch(() => {});
     };
-    // Authenticated users skip the branded splash entirely. Hide the native
-    // launch window on the first frame; feed, fonts and background services
-    // must not add an artificial startup delay.
+    // Remove the native launch window on the first app frame. Never hold it
+    // for the session, theme or fonts, so a signed-in launch has no splash.
     const frame = requestAnimationFrame(hide);
     return () => cancelAnimationFrame(frame);
-  }, [pathname, splashReady, startupSession]);
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === 'web' || !splashReady) return;
@@ -750,12 +750,6 @@ function RootNavigator() {
       clearTimeout(fallback);
     };
   }, [splashReady, skipBrandedSplash, opacity]);
-
-  // Keep the OS launch screen while Firebase restores its local session.
-  // Login still verifies the account with the Worker before showing Home.
-  if (waitingForSession) {
-    return <View style={[styles.root, { backgroundColor: theme.background }]} />;
-  }
 
   if (!splashReady) {
     return (
