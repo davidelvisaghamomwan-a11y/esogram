@@ -11,3 +11,9 @@ export {
 } from './types';
 
 export { exportPhoto, type PhotoExportResult } from './photo-export';
+
+export {
+  getUnsupportedPhotoEdits,
+  assertPhotoRecipeCanBeExported,
+  type PhotoRenderCapability,
+} from './photo-renderer';
