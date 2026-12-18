@@ -132,17 +132,25 @@ export default function AiCharactersScreen() {
     setInstagramProfile(profile);
     setName(profile.fullName?.trim() || profile.username);
     setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
-    setBio((profile.bio || '').slice(0, 240));
     const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
-    setConcept([
-      'Create an original AI character representing the authorized owner of this Instagram profile.',
-      `Profile: @${profile.username}`,
+    const profileBrief = [
+      'Create an original AI character inspired by the authorized owner’s public creator profile. Do not claim to be the real account owner, copy existing captions, or reproduce individual posts.',
+      `Instagram profile: @${profile.username}`,
+      `Display name: ${profile.fullName || profile.username}`,
       `Bio: ${profile.bio || 'No public bio'}`,
-      `Follower count: ${profile.followers ?? 'unknown'}`,
-      'Learn the broad subject matter, tone, and recurring themes from these publicly visible captions. Do not copy captions or impersonate the owner without their authorization.',
-      ...captions.map((caption, index) => `Example ${index + 1}: ${caption}`),
-    ].join('\n').slice(0, 600));
-    setNotice(`Imported public profile @${profile.username}. Review the character details before creating it.`);
+      `Followers: ${profile.followers ?? 'unknown'}`,
+      'Infer broad content themes, tone, audience interests and recurring formats from these public examples. Create fresh, original material.',
+      ...captions.map((caption, index) => `Public example ${index + 1}: ${caption}`),
+    ].join('\n').slice(0, 3000);
+    setConcept(profileBrief);
+    try {
+      const generated = await aiCharacters.draft({ kind: 'bio', name: profile.fullName?.trim() || profile.username, brief: profileBrief });
+      setBio(generated.draft);
+      setNotice(`Imported @${profile.username} and generated an original AI character bio. Review the details before creating the character.`);
+    } catch {
+      setBio((profile.bio || '').slice(0, 240));
+      setNotice(`Imported @${profile.username}. The public profile details are ready; AI bio generation was unavailable, so the original bio was retained.`);
+    }
   }
 
   function resetComposer() {
@@ -273,7 +281,7 @@ export default function AiCharactersScreen() {
             <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
             {input('Character name', name, setName, 60)}
             {input('Character handle', handle, setHandle, 30)}
-            {input('Describe the character', concept, setConcept, 600, true)}
+            {input('Describe the character', concept, setConcept, 3000, true)}
             {button('Generate bio', () => void perform(async () => {
               setBio((await aiCharacters.draft({ kind: 'bio', name, brief: concept })).draft);
             }), !name.trim() || !concept.trim())}
