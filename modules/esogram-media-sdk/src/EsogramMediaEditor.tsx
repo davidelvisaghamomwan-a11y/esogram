@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Image, Pressable, ScrollView, StyleSheet, Text, View,
+  ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { exportPhoto } from './photo-export';
 import { esogramMediaTheme as theme } from './theme';
 import {
   createDefaultRecipe,
@@ -10,6 +12,7 @@ import {
   type MediaEditRecipe,
   type MediaFilter,
   type MediaTool,
+  type CropPreset,
 } from './types';
 
 type Props = {
@@ -17,7 +20,7 @@ type Props = {
   mode: EsogramMediaMode;
   onClose?: () => void;
   onRecipeChange?: (recipe: MediaEditRecipe) => void;
-  onRequestExport?: (asset: EsogramMediaAsset, recipe: MediaEditRecipe) => void;
+  onRequestExport?: (asset: EsogramMediaAsset, recipe: MediaEditRecipe, exportedUri?: string) => void | Promise<void>;
 };
 
 const filters: { id: MediaFilter; label: string }[] = [
@@ -57,6 +60,8 @@ export function EsogramMediaEditor({
     asset.kind === 'photo' ? 'filters' : 'trim',
   );
   const [selectedFilter, setSelectedFilter] = useState<MediaFilter>('original');
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const tools = asset.kind === 'photo' ? photoTools : videoTools;
   const durationLabel = useMemo(() => {
     const seconds = Math.max(0, Math.round((asset.durationMs ?? 0) / 1000));
@@ -70,6 +75,26 @@ export function EsogramMediaEditor({
       return next;
     });
   };
+
+  const runExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      if (asset.kind === 'photo') {
+        const output = await exportPhoto(asset, recipe);
+        await onRequestExport?.(asset, recipe, output.uri);
+      } else {
+        await onRequestExport?.(asset, recipe);
+      }
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Export failed. Please try again.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const chooseCrop = (cropPreset: CropPreset) => update({ cropPreset });
 
   const chooseFilter = (filter: MediaFilter) => {
     setSelectedFilter(filter);
@@ -89,9 +114,10 @@ export function EsogramMediaEditor({
         <Pressable
           accessibilityRole="button"
           style={styles.exportButton}
-          onPress={() => onRequestExport?.(asset, recipe)}
+          onPress={runExport}
+          disabled={exporting}
         >
-          <Text style={styles.exportText}>Export</Text>
+          {exporting ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.exportText}>Export</Text>}
         </Pressable>
       </View>
 
@@ -148,6 +174,22 @@ export function EsogramMediaEditor({
             ))}
           </ScrollView>
         )}
+        {activeTool === 'crop' && (
+          <View style={styles.infoPanel}>
+            <Text style={styles.infoText}>Crop ratio</Text>
+            <View style={styles.cropRow}>
+              {([['original', 'Original'], ['square', '1:1'], ['portrait', '4:5'], ['story', '9:16']] as [CropPreset, string][]).map(([id, label]) => (
+                <Pressable key={id} onPress={() => chooseCrop(id)} style={[styles.cropButton, recipe.cropPreset === id && styles.cropButtonActive]}>
+                  <Text style={[styles.cropButtonText, recipe.cropPreset === id && styles.toolTextActive]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.cropRow}>
+              <Pressable onPress={() => update({ rotation: ((recipe.rotation + 270) % 360) as 0 | 90 | 180 | 270 })} style={styles.cropButton}><Text style={styles.cropButtonText}>↶ Rotate left</Text></Pressable>
+              <Pressable onPress={() => update({ rotation: ((recipe.rotation + 90) % 360) as 0 | 90 | 180 | 270 })} style={styles.cropButton}><Text style={styles.cropButtonText}>↻ Rotate right</Text></Pressable>
+            </View>
+          </View>
+        )}
         {activeTool === 'adjust' && (
           <View style={styles.infoPanel}>
             <Text style={styles.infoText}>Adjustments are represented in the edit recipe. Native rendering is the next engine milestone.</Text>
@@ -156,12 +198,13 @@ export function EsogramMediaEditor({
             <View style={styles.adjustRow}><Text style={styles.infoText}>Saturation</Text><Text style={styles.infoText}>{recipe.saturation}</Text></View>
           </View>
         )}
-        {activeTool !== 'filters' && activeTool !== 'adjust' && (
+        {activeTool !== 'filters' && activeTool !== 'adjust' && activeTool !== 'crop' && (
           <View style={styles.infoPanel}>
             <Text style={styles.infoText}>{toolDescription(activeTool)}</Text>
           </View>
         )}
       </View>
+      {exportError ? <Text style={styles.exportError}>{exportError}</Text> : null}
       <View style={styles.footer}>
         <Text style={styles.footerHint}>{mode.toUpperCase()} · {asset.kind.toUpperCase()}</Text>
         <Text style={styles.footerHint}>Edits stay in your draft until exported</Text>
@@ -223,6 +266,11 @@ const styles = StyleSheet.create({
   filterInner: { flex: 1, borderRadius: 8, backgroundColor: '#725B82' },
   filterLabel: { color: theme.colors.muted, fontSize: 10 },
   infoPanel: { minHeight: 88, paddingHorizontal: 18, paddingTop: 12, gap: 8 },
+  cropRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
+  cropButton: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  cropButtonActive: { borderColor: theme.colors.violet, backgroundColor: theme.colors.surfaceRaised },
+  cropButtonText: { color: theme.colors.muted, fontSize: 11, fontWeight: '600' },
+  exportError: { color: '#FF8A8A', paddingHorizontal: 18, fontSize: 11 },
   infoText: { color: theme.colors.muted, fontSize: 11 },
   adjustRow: { flexDirection: 'row', justifyContent: 'space-between' },
   footer: { paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between' },
