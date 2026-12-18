@@ -62,11 +62,11 @@ const OPTIONS: Option[] = [
     action: 'live',
   },
   {
-    key: 'edits-pro',
-    title: 'Edits Pro',
-    subtitle: 'Edits v457.0: First Draft, LUT, captions, layered timeline',
+    key: 'media-studio',
+    title: 'Media Studio',
+    subtitle: 'Edit photos and videos with layers, music and keyframes',
     icon: 'cut-outline',
-    path: '/create-flow/gallery?mode=edits-pro',
+    path: '/create/studio',
   },
 ];
 
