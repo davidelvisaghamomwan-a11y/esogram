@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useCallback, useRef, useEffect } from 'react';
 import {
-  ActivityIndicator, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -168,6 +168,20 @@ export function EsogramMediaEditor({
       setExportError(error instanceof Error ? error.message : 'Export failed. Please try again.');
     } finally { setExporting(false); }
   };
+  const resetEdits = () => {
+    Alert.alert('Reset all edits?', 'This will remove your current filters, trims, soundtrack and creative layers.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Reset edits', style: 'destructive', onPress: () => {
+        const fresh = createDefaultRecipe(asset, mode);
+        setRecipe(fresh);
+        onRecipeChange?.(fresh);
+        setSelectedFilter('original');
+        setSelectedLayerId(null);
+        setTextValue('');
+        setExportError(null);
+      } },
+    ]);
+  };
   const chooseCrop = (cropPreset: CropPreset) => update({ cropPreset });
   const searchMusicTracks = async (query: string) => {
     if (!searchMusic) {
@@ -308,7 +322,10 @@ export function EsogramMediaEditor({
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}><Text style={styles.headerAction}>Close</Text></Pressable>
+        <View style={styles.headerLeft}>
+          <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}><Text style={styles.headerAction}>Close</Text></Pressable>
+          <Pressable accessibilityRole="button" onPress={resetEdits} hitSlop={10}><Text style={styles.headerAction}>Reset</Text></Pressable>
+        </View>
         <View style={styles.brand}><Text style={styles.brandName}>esogram</Text><Text style={styles.brandSub}>MEDIA STUDIO</Text></View>
         <Pressable accessibilityRole="button" style={styles.exportButton} onPress={runExport} disabled={exporting}>
           {exporting ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.exportText}>Export</Text>}
@@ -618,6 +635,7 @@ function toolDescription(tool: MediaTool) {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.colors.background, paddingTop: 8 },
   header: { height: 58, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   headerAction: { color: theme.colors.text, fontSize: 14 }, brand: { alignItems: 'center' },
   brandName: { color: theme.colors.text, fontSize: 18, fontWeight: '800', letterSpacing: -0.5 },
   brandSub: { color: theme.colors.muted, fontSize: 8, letterSpacing: 2, marginTop: 1 },
