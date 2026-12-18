@@ -2,7 +2,6 @@ import AudioMixer from '@esogram/audio-mixer';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
 import { buildVideoTimelinePlan, createVideoTimelineFromRecipe } from './video-timeline';
 import { renderVideoOverlay, renderVideoOverlayLayer } from './photo-renderer';
-import { evaluateAnimatedLayers } from './keyframes';
 
 export type VideoExportResult = {
   uri: string;
@@ -11,7 +10,7 @@ export type VideoExportResult = {
   renderer: 'native';
 };
 
-/** Render static layers once and animated layers as timed native overlay frames. */
+/** Render static layers once and animate cropped visual layers natively during MP4 export. */
 export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRecipe): Promise<VideoExportResult> {
   if (asset.kind !== 'video' || recipe.kind !== 'video') throw new Error('Video export requires a video asset and video edit recipe.');
   if (!asset.uri) throw new Error('The selected video has no readable URI.');
