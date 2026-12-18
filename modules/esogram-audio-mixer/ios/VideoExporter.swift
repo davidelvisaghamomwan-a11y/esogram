@@ -216,13 +216,9 @@ enum VideoExporter {
             let rightIndex = frames.firstIndex(where: { $0.timeMs >= time }) ?? (frames.count - 1)
             let left = frames[max(0, rightIndex - 1)]
             let right = frames[rightIndex]
-            var progress = min(1, max(0, (time - left.timeMs) / max(1, right.timeMs - left.timeMs)))
-            switch left.easing {
-            case "ease-in": progress *= progress
-            case "ease-out": progress = 1 - (1 - progress) * (1 - progress)
-            case "ease-in-out": progress = progress < 0.5 ? 2 * progress * progress : 1 - pow(-2 * progress + 2, 2) / 2
-            default: break
-            }
+            // The CAKeyframeAnimation timing function below applies the segment easing.
+            // Keep sampled values linear here to avoid applying easing twice on iOS.
+            let progress = min(1, max(0, (time - left.timeMs) / max(1, right.timeMs - left.timeMs)))
             return value(left) + (value(right) - value(left)) * progress
           }
           let position = CAKeyframeAnimation(keyPath: "position")
@@ -239,13 +235,7 @@ enum VideoExporter {
             let rightIndex = frames.firstIndex(where: { $0.timeMs >= time }) ?? (frames.count - 1)
             let left = frames[max(0, rightIndex - 1)]
             let right = frames[rightIndex]
-            var progress = min(1, max(0, (time - left.timeMs) / max(1, right.timeMs - left.timeMs)))
-            switch left.easing {
-            case "ease-in": progress *= progress
-            case "ease-out": progress = 1 - (1 - progress) * (1 - progress)
-            case "ease-in-out": progress = progress < 0.5 ? 2 * progress * progress : 1 - pow(-2 * progress + 2, 2) / 2
-            default: break
-            }
+            let progress = min(1, max(0, (time - left.timeMs) / max(1, right.timeMs - left.timeMs)))
             let from = left.rotation ?? overlay.rotation
             let to = right.rotation ?? overlay.rotation
             let delta = (to - from + 540).truncatingRemainder(dividingBy: 360) - 180
