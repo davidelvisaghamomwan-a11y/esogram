@@ -50,6 +50,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { confirm } from '@/utils/confirm';
 import { goReplace } from '@/utils/navigation';
 import { restoreAndroidHome } from '@/lib/androidHomeLaunch';
+import { auth } from '@/lib/firebase';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -142,6 +143,16 @@ export default function App() {
         return;
       }
       try {
+        // Returning Firebase sessions go straight to Home. Home independently
+        // verifies the Worker session and hydrates cached feed content; a
+        // network round-trip must not hold the user on the login screen.
+        if (!reactivateMode && !cancelDeletionMode && auth) {
+          await auth.authStateReady().catch(() => {});
+          if (active && auth.currentUser) {
+            router.replace('/home');
+            return;
+          }
+        }
         const profile = await (Platform.OS === 'android' && !reactivateMode && !cancelDeletionMode
           ? restoreAndroidHome(fetchSessionUser, () => active)
           : fetchSessionUser());
