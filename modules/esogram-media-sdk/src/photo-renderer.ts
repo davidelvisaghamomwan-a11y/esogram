@@ -96,7 +96,7 @@ export async function renderPhoto(
   if (!image) throw new Error('Skia could not decode the selected photo.');
 
   const renderWidth = image.width(), renderHeight = image.height();
-  const surface = Skia.Surface.Make(renderWidth, renderHeight);
+  const surface = Skia.Surface.MakeOffscreen(renderWidth, renderHeight);
   if (!surface) throw new Error('Skia could not allocate a photo rendering surface.');
 
   const paint = Skia.Paint();
