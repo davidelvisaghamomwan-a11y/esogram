@@ -58,6 +58,44 @@ export function createVideoTimeline(sourceUri: string, durationMs: number): Vide
   };
 }
 
+/** Build an editable timeline from the SDK's shared video recipe. */
+export function createVideoTimelineFromRecipe(asset: EsogramMediaAsset, recipe: MediaEditRecipe): VideoTimeline {
+  if (asset.kind !== 'video' || recipe.kind !== 'video') throw new Error('A video asset and video recipe are required.');
+  const duration = finite(asset.durationMs ?? 0, 'Video duration');
+  if (duration <= 0) throw new Error('Video duration must be greater than zero.');
+  const start = finite(recipe.trimStartMs, 'Trim start');
+  const end = finite(recipe.trimEndMs, 'Trim end');
+  const speed = finite(recipe.speed, 'Playback speed');
+  if (start < 0 || end > duration || end <= start) throw new Error('The selected video trim range is invalid.');
+  if (speed < 0.25 || speed > 4) throw new Error('Playback speed must be between 0.25× and 4×.');
+  const audioTracks: VideoAudioTrack[] = recipe.musicTrack ? [{
+    id: recipe.musicTrack.id,
+    uri: recipe.musicTrack.uri,
+    startAtMs: 0,
+    sourceStartMs: 0,
+    sourceEndMs: recipe.musicTrack.durationMs > 0 ? recipe.musicTrack.durationMs : undefined,
+    volume: 1,
+    loop: false,
+  }] : [];
+  return {
+    version: 1,
+    sourceUri: asset.uri,
+    sourceDurationMs: duration,
+    segments: [{ id: 'segment-1', sourceStartMs: start, sourceEndMs: end, speed }],
+    audioTracks,
+    muted: recipe.muted,
+  };
+}
+
+export function addVideoAudioTrack(timeline: VideoTimeline, track: VideoAudioTrack): VideoTimeline {
+  if (timeline.audioTracks.some(item => item.id === track.id)) throw new Error(`Audio track "${track.id}" already exists.`);
+  return { ...timeline, audioTracks: [...timeline.audioTracks, { ...track }] };
+}
+
+export function removeVideoAudioTrack(timeline: VideoTimeline, trackId: string): VideoTimeline {
+  return { ...timeline, audioTracks: timeline.audioTracks.filter(track => track.id !== trackId) };
+}
+
 export function splitVideoSegment(
   timeline: VideoTimeline,
   segmentId: string,
@@ -70,8 +108,16 @@ export function splitVideoSegment(
   if (splitAtSourceMs <= segment.sourceStartMs || splitAtSourceMs >= segment.sourceEndMs) {
     throw new Error('Split position must be inside the selected segment.');
   }
-  const left: VideoSegment = { ...segment, id: `${segment.id}-a`, sourceEndMs: splitAtSourceMs };
-  const right: VideoSegment = { ...segment, id: `${segment.id}-b`, sourceStartMs: splitAtSourceMs };
+  const existingIds = new Set(timeline.segments.map(item => item.id));
+  const uniqueId = (base: string) => {
+    let candidate = base;
+    let suffix = 2;
+    while (existingIds.has(candidate)) candidate = `${base}-${suffix++}`;
+    existingIds.add(candidate);
+    return candidate;
+  };
+  const left: VideoSegment = { ...segment, id: uniqueId(`${segment.id}-a`), sourceEndMs: splitAtSourceMs };
+  const right: VideoSegment = { ...segment, id: uniqueId(`${segment.id}-b`), sourceStartMs: splitAtSourceMs };
   const segments = [...timeline.segments];
   segments.splice(index, 1, left, right);
   return { ...timeline, segments };
