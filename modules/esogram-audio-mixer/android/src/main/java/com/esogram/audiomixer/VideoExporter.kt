@@ -10,7 +10,8 @@ import android.os.Looper
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
-import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.DefaultGainProvider
+import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.C
 import androidx.media3.common.util.Size
@@ -30,13 +31,9 @@ import expo.modules.kotlin.Promise
 import java.io.File
 import java.io.InputStream
 import kotlin.math.max
+import kotlin.math.min
 
-/**
- * Exports one video from kept source segments and timed PNG overlays.
- *
- * Media3 concatenates the kept segments, so deleted gaps never appear in the
- * output. Each overlay PNG is drawn only inside its start/end window.
- */
+/** Exports kept source segments, timed PNG overlays and an optional soundtrack. */
 @androidx.annotation.OptIn(UnstableApi::class)
 object VideoExporter {
   fun export(
@@ -84,14 +81,12 @@ object VideoExporter {
     }
 
     val editedItems = segments.map { segment ->
-      val startMs = segment.startMs
-      val endMs = segment.endMs
       val mediaItem = MediaItem.Builder()
         .setUri(Uri.parse(videoUri))
         .setClippingConfiguration(
           MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(startMs.toLong())
-            .setEndPositionMs(endMs.toLong())
+            .setStartPositionMs(segment.startMs.toLong())
+            .setEndPositionMs(segment.endMs.toLong())
             .build()
         )
         .build()
@@ -105,17 +100,47 @@ object VideoExporter {
         .build()
     }
 
-    val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
-    val compositionBuilder = Composition.Builder(listOf(sequence))
+    val visualSequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+    val compositionBuilder = Composition.Builder(listOf(visualSequence))
+    val expectedDurationMs = segments.sumOf { max(1.0, (it.endMs - it.startMs) / it.speed).toLong() }
+
+    // Add a separate audio-only sequence so the soundtrack overlaps the
+    // concatenated video instead of replacing its visual sequence.
+    if (options.musicUri.isNotBlank() && options.musicDurationMs > 0.0) {
+      val sourceStartMs = max(0L, options.musicStartMs.toLong())
+      val requestedDurationMs = options.musicDurationMs.toLong()
+      val availableMs = readDurationMs(context, options.musicUri)?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
+      val clipDurationMs = min(requestedDurationMs, min(availableMs, expectedDurationMs))
+      if (clipDurationMs <= 0L) {
+        promise.reject("ERR_VIDEO_EXPORT", "The selected soundtrack trim is outside the audio file.", null)
+        return
+      }
+      val musicItem = MediaItem.Builder()
+        .setUri(Uri.parse(options.musicUri))
+        .setClippingConfiguration(
+          MediaItem.ClippingConfiguration.Builder()
+            .setStartPositionMs(sourceStartMs)
+            .setEndPositionMs(sourceStartMs + clipDurationMs)
+            .build()
+        )
+        .build()
+      val gain = GainProcessor(
+        DefaultGainProvider.Builder(options.musicVolume.coerceIn(0.0, 1.0).toFloat()).build()
+      )
+      val musicEdited = EditedMediaItem.Builder(musicItem)
+        .setRemoveVideo(true)
+        .setEffects(Effects(listOf(gain), emptyList()))
+        .build()
+      compositionBuilder.addSequence(EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)))
+    }
+
     if (overlays.isNotEmpty()) {
       val videoEffects: List<Effect> = listOf(OverlayEffect(overlays))
-      compositionBuilder.setEffects(Effects(emptyList<AudioProcessor>(), videoEffects))
+      compositionBuilder.setEffects(Effects(emptyList(), videoEffects))
     }
     val composition = compositionBuilder.build()
-    val expectedDurationMs = segments.sumOf { max(1.0, (it.endMs - it.startMs) / it.speed).toLong() }
     val outputFile = File(context.cacheDir, "esogram-video-export-${System.currentTimeMillis()}.mp4")
 
-    // Media3 Transformer must be created and started on the main looper.
     Handler(Looper.getMainLooper()).post {
       val transformer = Transformer.Builder(context)
         .addListener(object : Transformer.Listener {
@@ -124,20 +149,11 @@ object VideoExporter {
               promise.reject("ERR_VIDEO_EXPORT", "The exported video is empty.", null)
               return
             }
-            val actualDurationMs = readDurationMs(context, outputFile) ?: expectedDurationMs
-            promise.resolve(
-              mapOf(
-                "uri" to Uri.fromFile(outputFile).toString(),
-                "durationMs" to actualDurationMs,
-              )
-            )
+            val actualDurationMs = readDurationMs(context, Uri.fromFile(outputFile).toString()) ?: expectedDurationMs
+            promise.resolve(mapOf("uri" to Uri.fromFile(outputFile).toString(), "durationMs" to actualDurationMs))
           }
 
-          override fun onError(
-            composition: Composition,
-            exportResult: ExportResult,
-            exportException: ExportException,
-          ) {
+          override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
             outputFile.delete()
             val message = exportException.message ?: "Video export failed"
             promise.reject("ERR_VIDEO_EXPORT", "$message (${exportException.errorCodeName})", exportException)
@@ -174,41 +190,28 @@ object VideoExporter {
 
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
       val visible = presentationTimeUs >= startUs && presentationTimeUs < endUs
-      return StaticOverlaySettings.Builder()
-        .setAlphaScale(if (visible) opacity else 0f)
-        .setScale(scaleX, scaleY)
-        .build()
+      return StaticOverlaySettings.Builder().setAlphaScale(if (visible) opacity else 0f)
+        .setScale(scaleX, scaleY).build()
     }
   }
 
   private fun decodeBitmap(context: Context, uri: String): Bitmap? {
-    val parsed = try {
-      Uri.parse(uri)
-    } catch (_: Throwable) {
-      null
-    }
-    if (parsed != null && parsed.scheme == "file") {
-      val path = parsed.path ?: return null
-      return BitmapFactory.decodeFile(path)
-    }
+    val parsed = try { Uri.parse(uri) } catch (_: Throwable) { null }
+    if (parsed != null && parsed.scheme == "file") return BitmapFactory.decodeFile(parsed.path ?: return null)
     if (parsed != null && parsed.scheme != null) {
-      return runCatching {
-        val stream: InputStream? = context.contentResolver.openInputStream(parsed)
-        stream?.use { BitmapFactory.decodeStream(it) }
-      }.getOrNull()
+      return runCatching { context.contentResolver.openInputStream(parsed)?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
     }
     return BitmapFactory.decodeFile(uri)
   }
 
-  private fun readDurationMs(context: Context, file: File): Long? {
+  private fun readDurationMs(context: Context, uri: String): Long? {
     val retriever = MediaMetadataRetriever()
     return try {
-      retriever.setDataSource(context, Uri.fromFile(file))
+      val parsed = Uri.parse(uri)
+      if (parsed.scheme == "http" || parsed.scheme == "https") retriever.setDataSource(uri, emptyMap())
+      else retriever.setDataSource(context, parsed)
       retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-    } catch (_: Throwable) {
-      null
-    } finally {
-      runCatching { retriever.release() }
-    }
+    } catch (_: Throwable) { null }
+    finally { runCatching { retriever.release() } }
   }
 }
