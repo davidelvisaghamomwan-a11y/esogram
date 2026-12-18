@@ -252,7 +252,7 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
     return handler(request, env, params);
   };
   const findCharacter = async (env, characterId) => {
-    const character = await one(env, 'SELECT id, handle, name, bio FROM ai_characters WHERE id = ? AND active = 1', characterId);
+    const character = await one(env, 'SELECT id, handle, name, bio, active FROM ai_characters WHERE id = ? AND active = 1', characterId);
     if (!character) throw missing();
     return character;
   };
@@ -423,7 +423,7 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
       }
       return json({ ok: true });
     })],
-    ['POST', /^\\/api\\/admin\\/ai-characters\\/(?<id>[\\w-]+)\\/generate-and-schedule$/, asAdmin(async (request, env, params) => {
+    ['POST', /^\/api\/admin\/ai-characters\/(?<id>[\w-]+)\/generate-and-schedule$/, asAdmin(async (request, env, params) => {
       if (typeof generateImage !== 'function') throw new HttpError(503, 'image_generation_unavailable', 'AI image generation is not available right now.');
       const input = await bodyOf(request);
       const caption = text(input.body, 500, 'Caption');
