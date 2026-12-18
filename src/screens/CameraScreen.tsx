@@ -34,6 +34,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useStoryStore } from '@/store/storyStore';
 import type { RootStackScreenProps } from '../navigation/types';
 import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
 import type { CreateMode, MediaAsset } from '../types/create';
@@ -401,27 +402,30 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     });
   };
 
-  /** Your Story: open the editor with the canvas media as a story. */
-  const goStory = () => {
-    if (!canvasMedia) return;
-    const asset: MediaAsset = {
-      id: `camera-${Date.now()}`,
-      uri: canvasMedia.uri,
-      type: canvasMedia.type === 'video' ? 'video' : 'photo',
-      width: canvasMedia.width,
-      height: canvasMedia.height,
-      duration: canvasMedia.duration,
-      creationTime: Date.now(),
-      isLog: canvasMedia.isLog,
-    };
-    router.replace({
-      pathname: '/story/editor',
-      params: {
-        uri: asset.uri,
-        kind: canvasMedia.type === 'video' ? 'video' : 'photo',
-        duration: canvasMedia.type === 'video' ? String(Math.round(canvasMedia.duration * 1000)) : '5000',
-      },
-    });
+  /** Your Story: publish the canvas media to the story ring right away. */
+  const goStory = async () => {
+    if (!canvasMedia || busyRef.current) return;
+    busyRef.current = true;
+    const isVideo = canvasMedia.type === 'video';
+    try {
+      const result = await useStoryStore.getState().addStory({
+        kind: isVideo ? 'video' : 'photo',
+        image: canvasMedia.uri,
+        video: isVideo ? canvasMedia.uri : undefined,
+        durationMs: Math.round((isVideo ? canvasMedia.duration || 15 : 5) * 1000),
+        audience: 'everyone',
+        filter: 'normal',
+      });
+      if (result.status === 'failed') {
+        setHint(result.message || 'Could not share your story. Try again.');
+        return;
+      }
+      router.replace('/home');
+    } catch (problem) {
+      setHint(problem instanceof Error ? problem.message : 'Could not share your story. Try again.');
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   /* ------------------------------- Render --------------------------------- */
@@ -471,7 +475,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <Video
             source={{ uri: canvasMedia.uri }}
             style={StyleSheet.absoluteFill}
-            resizeMode={ResizeMode.COVER}
+            resizeMode={ResizeMode.CONTAIN}
             shouldPlay
             isLooping
             useNativeControls={false}
@@ -480,7 +484,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           <Image
             source={{ uri: canvasMedia.uri }}
             style={StyleSheet.absoluteFill}
-            contentFit="cover"
+            contentFit="contain"
             cachePolicy="memory-disk"
             accessibilityLabel="Selected photo"
           />
@@ -688,9 +692,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             <View style={styles.canvasButtons}>
               <TouchableOpacity
                 style={styles.removeBtn}
-                onPress={goStory}
+                onPress={() => void goStory()}
                 accessibilityRole="button"
-                accessibilityLabel="Your Story">
+                accessibilityLabel="Your Story, publish now">
                 <Text style={styles.removeText}>Your Story</Text>
               </TouchableOpacity>
               <TouchableOpacity
