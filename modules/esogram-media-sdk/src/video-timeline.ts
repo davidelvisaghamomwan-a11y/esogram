@@ -269,3 +269,38 @@ export function buildVideoTimelinePlan(timeline: VideoTimeline): VideoTimelinePl
     transitions,
   };
 }
+
+/** Convert source-media time to the edited output timeline, respecting clip order and speed. */
+export function mapSourceTimeToOutputTime(
+  segments: Array<{ startMs: number; endMs: number; speed: number }>,
+  sourceTimeMs: number,
+): number {
+  if (!Number.isFinite(sourceTimeMs)) throw new Error('Source playhead time must be finite.');
+  let outputCursor = 0;
+  for (const segment of segments) {
+    const duration = Math.max(0, segment.endMs - segment.startMs) / Math.max(0.25, segment.speed);
+    if (sourceTimeMs <= segment.endMs) {
+      if (sourceTimeMs >= segment.startMs) return outputCursor + (sourceTimeMs - segment.startMs) / segment.speed;
+      return outputCursor;
+    }
+    outputCursor += duration;
+  }
+  return outputCursor;
+}
+
+/** Convert edited output time back to source-media time for seeking the preview player. */
+export function mapOutputTimeToSourceTime(
+  segments: Array<{ startMs: number; endMs: number; speed: number }>,
+  outputTimeMs: number,
+): number {
+  if (!Number.isFinite(outputTimeMs)) throw new Error('Output playhead time must be finite.');
+  let outputCursor = 0;
+  for (const segment of segments) {
+    const duration = Math.max(0, segment.endMs - segment.startMs) / Math.max(0.25, segment.speed);
+    if (outputTimeMs <= outputCursor + duration) {
+      return segment.startMs + Math.max(0, outputTimeMs - outputCursor) * segment.speed;
+    }
+    outputCursor += duration;
+  }
+  return segments[segments.length - 1]?.endMs ?? 0;
+}
