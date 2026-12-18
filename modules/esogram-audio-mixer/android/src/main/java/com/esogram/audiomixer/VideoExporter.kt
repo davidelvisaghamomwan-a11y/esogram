@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.C
 import androidx.media3.common.util.Size
@@ -129,7 +130,7 @@ object VideoExporter {
       )
       val musicEdited = EditedMediaItem.Builder(musicItem)
         .setRemoveVideo(true)
-        .setEffects(Effects(listOf(gain), emptyList()))
+        .setEffects(Effects(listOf(ToInt16PcmAudioProcessor(), gain), emptyList()))
         .build()
       sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)))
     }
