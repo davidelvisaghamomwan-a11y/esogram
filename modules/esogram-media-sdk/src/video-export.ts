@@ -10,7 +10,7 @@ export type VideoExportResult = {
   renderer: 'native';
 };
 
-/** Render trims and creative overlays natively; Esogram's Reel publisher mixes the selected soundtrack once. */
+/** Render the edited picture, timed overlays and selected soundtrack in one native export. */
 export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRecipe): Promise<VideoExportResult> {
   if (asset.kind !== 'video' || recipe.kind !== 'video') throw new Error('Video export requires a video asset and video edit recipe.');
   if (!asset.uri) throw new Error('The selected video has no readable URI.');
@@ -19,10 +19,19 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
   const overlayUri = await renderVideoOverlay(recipe.layers, asset.width ?? 1080, asset.height ?? 1920);
   if (overlayUri) overlays.push({ imageUri: overlayUri, startMs: 0, endMs: plan.outputDurationMs, opacity: 1 });
 
+  const musicTrack = recipe.musicTrack;
+  if (musicTrack && (!musicTrack.uri.trim() || !Number.isFinite(musicTrack.durationMs) || musicTrack.durationMs <= 0)) {
+    throw new Error('The selected soundtrack has no valid audio file or duration.');
+  }
+
   const result = await AudioMixer.exportVideo(plan.sourceUri, {
     segments: plan.segments.map(segment => ({ startMs: segment.sourceStartMs, endMs: segment.sourceEndMs, speed: segment.speed })),
     overlays,
     muted: plan.muted,
+    musicUri: musicTrack?.uri,
+    musicStartMs: 0,
+    musicDurationMs: musicTrack?.durationMs ?? 0,
+    musicVolume: 1,
   });
   if (!result.uri || !result.uri.startsWith('file://')) throw new Error('The native video renderer did not return a local MP4 file.');
   return { uri: result.uri, durationMs: result.durationMs, mimeType: 'video/mp4', renderer: 'native' };
