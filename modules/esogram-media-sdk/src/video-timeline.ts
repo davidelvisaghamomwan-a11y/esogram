@@ -166,8 +166,11 @@ export function buildVideoTimelinePlan(timeline: VideoTimeline): VideoTimelinePl
     outputDurationMs += (end - start) / speed;
     return { ...segment };
   });
+  const audioIds = new Set<string>();
   const audioTracks = timeline.audioTracks.map(track => {
     if (!track.id || !track.uri.trim()) throw new Error('Every audio track needs an ID and a source URI.');
+    if (audioIds.has(track.id)) throw new Error('Audio track IDs must be unique.');
+    audioIds.add(track.id);
     const startAtMs = finite(track.startAtMs, 'Audio start');
     const sourceStartMs = finite(track.sourceStartMs, 'Audio source start');
     const sourceEndMs = track.sourceEndMs === undefined ? undefined : finite(track.sourceEndMs, 'Audio source end');
