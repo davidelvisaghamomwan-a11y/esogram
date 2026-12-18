@@ -1,0 +1,556 @@
+import React, { useMemo, useState, useCallback, useRef } from 'react';
+import {
+  ActivityIndicator, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+} from 'react-native';
+import { Image } from 'expo-image';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { BlendMode, Canvas, ColorMatrix, Image as SkiaImage, Path as SkiaPath, Skia, useImage } from '@shopify/react-native-skia';
+import { exportPhoto } from './photo-export';
+import { createPhotoColorMatrix } from './photo-renderer';
+import { esogramMediaTheme as theme } from './theme';
+import {
+  addPhotoLayer, appendDrawingStroke, createDefaultTransform, removePhotoLayer, updatePhotoLayer,
+  type PhotoLayer, type TextLayer, type StickerLayer, type DrawingPoint, type DrawingStroke,
+} from './layers';
+import {
+  createDefaultRecipe, type EsogramMediaAsset, type EsogramMediaMode,
+  type MediaEditRecipe, type MediaFilter, type MediaTool, type CropPreset, type MediaMusicTrack,
+} from './types';
+
+export type MediaStickerResult = {
+  id: string; title: string; previewUri: string; uri: string;
+  width?: number; height?: number; isAnimated?: boolean;
+};
+type Props = {
+  asset: EsogramMediaAsset;
+  mode: EsogramMediaMode;
+  onClose?: () => void;
+  onRecipeChange?: (recipe: MediaEditRecipe) => void;
+  onRequestExport?: (asset: EsogramMediaAsset, recipe: MediaEditRecipe, exportedUri?: string) => void | Promise<void>;
+  /** Connect this to Esogram's existing Worker-backed searchGifs(query, true). */
+  searchStickers?: (query: string) => Promise<MediaStickerResult[]>;
+  onStickerUsed?: (id: string) => void;
+  /** Host adapter opens Esogram's real music picker and returns a selected track. */
+  onRequestMusic?: () => Promise<MediaMusicTrack | null>;
+  /** Search the host app's real licensed/catalogue-backed music service. */
+  searchMusic?: (query: string) => Promise<MediaMusicTrack[]>;
+};
+
+const filters: { id: MediaFilter; label: string }[] = [
+  { id: 'original', label: 'Original' }, { id: 'vivid', label: 'Vivid' },
+  { id: 'warm', label: 'Warm' }, { id: 'cool', label: 'Cool' },
+  { id: 'cinema', label: 'Cinema' }, { id: 'mono', label: 'B&W' },
+];
+const photoTools: { id: MediaTool; label: string; glyph: string }[] = [
+  { id: 'filters', label: 'Filters', glyph: '◉' }, { id: 'adjust', label: 'Adjust', glyph: '☷' },
+  { id: 'crop', label: 'Crop', glyph: '⌗' }, { id: 'text', label: 'Text', glyph: 'T' },
+  { id: 'stickers', label: 'Stickers', glyph: '☺' }, { id: 'draw', label: 'Draw', glyph: '✎' },
+];
+const videoTools: { id: MediaTool; label: string; glyph: string }[] = [
+  { id: 'trim', label: 'Trim', glyph: '✂' }, { id: 'split', label: 'Split', glyph: 'Ⅱ' },
+  { id: 'speed', label: 'Speed', glyph: '◷' }, { id: 'music', label: 'Music', glyph: '♫' },
+  { id: 'effects', label: 'Effects', glyph: '✧' },
+];
+const colors = ['#FFFFFF', '#111111', '#FF4D6D', '#FFB703', '#80ED99', '#55C1FF', '#C69AFF'];
+const fonts = ['System', 'serif', 'monospace'];
+
+export function EsogramMediaEditor({
+  asset, mode, onClose, onRecipeChange, onRequestExport, searchStickers, onStickerUsed, onRequestMusic, searchMusic,
+}: Props) {
+  const [recipe, setRecipe] = useState(() => createDefaultRecipe(asset, mode));
+  const previewImage = useImage(asset.kind === 'photo' ? asset.uri : null);
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
+  const previewMatrix = useMemo(() => createPhotoColorMatrix(recipe), [recipe]);
+  const videoPlayer = useVideoPlayer(asset.kind === 'video' ? asset.uri : null, player => {
+    player.loop = true; player.muted = true; player.play();
+  });
+  const [activeTool, setActiveTool] = useState<MediaTool>(asset.kind === 'photo' ? 'filters' : 'trim');
+  const [selectedFilter, setSelectedFilter] = useState<MediaFilter>('original');
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const [textValue, setTextValue] = useState('');
+  const [textColor, setTextColor] = useState('#FFFFFF');
+  const [fontFamily, setFontFamily] = useState('System');
+  const [fontSize, setFontSize] = useState(34);
+  const [stickerQuery, setStickerQuery] = useState('');
+  const [drawingColor, setDrawingColor] = useState('#FFFFFF');
+  const [brushWidth, setBrushWidth] = useState(8);
+  const [drawingTool, setDrawingTool] = useState<DrawingStroke['tool']>('pen');
+  const drawingPoints = useRef<DrawingPoint[]>([]);
+  const [liveDrawingPoints, setLiveDrawingPoints] = useState<DrawingPoint[]>([]);
+  const [stickers, setStickers] = useState<MediaStickerResult[]>([]);
+  const [musicQuery, setMusicQuery] = useState('');
+  const [musicResults, setMusicResults] = useState<MediaMusicTrack[]>([]);
+  const [musicLoading, setMusicLoading] = useState(false);
+  const [stickerLoading, setStickerLoading] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const tools = asset.kind === 'photo' ? photoTools : videoTools;
+  const cropPreview = useMemo(() => {
+    if (!previewSize.width || !previewSize.height) {
+      return { imageWidth: 0, imageHeight: 0, width: 0, height: 0, left: 0, top: 0 };
+    }
+    const rawRatio = (asset.width ?? 1) / (asset.height ?? 1);
+    const imageRatio = recipe.rotation === 90 || recipe.rotation === 270 ? 1 / rawRatio : rawRatio;
+    const availableRatio = previewSize.width / previewSize.height;
+    const imageWidth = availableRatio > imageRatio ? previewSize.height * imageRatio : previewSize.width;
+    const imageHeight = availableRatio > imageRatio ? previewSize.height : previewSize.width / imageRatio;
+    const cropRatio = recipe.cropPreset === 'square' ? 1
+      : recipe.cropPreset === 'portrait' ? 4 / 5
+      : recipe.cropPreset === 'story' ? 9 / 16 : imageRatio;
+    const imageFrameRatio = imageWidth / imageHeight;
+    const width = imageFrameRatio > cropRatio ? imageHeight * cropRatio : imageWidth;
+    const height = imageFrameRatio > cropRatio ? imageHeight : imageWidth / cropRatio;
+    return {
+      imageWidth, imageHeight, width, height,
+      left: (previewSize.width - width) / 2,
+      top: (previewSize.height - height) / 2,
+    };
+  }, [previewSize, asset.width, asset.height, recipe.cropPreset, recipe.rotation]);
+  const durationLabel = useMemo(() => {
+    const seconds = Math.max(0, Math.round((asset.durationMs ?? 0) / 1000));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  }, [asset.durationMs]);
+
+  const update = (patch: Partial<MediaEditRecipe>) => {
+    setRecipe(current => {
+      const next = { ...current, ...patch };
+      onRecipeChange?.(next);
+      return next;
+    });
+  };
+  const changeLayers = (layers: PhotoLayer[]) => update({ layers });
+  const addText = () => {
+    const value = textValue.trim();
+    if (!value) return;
+    const id = `text-${Date.now()}`;
+    const layer: TextLayer = {
+      ...createDefaultTransform(), id, type: 'text', text: value, fontFamily,
+      fontSize, color: textColor, alignment: 'center',
+    };
+    changeLayers(addPhotoLayer(recipe.layers, layer));
+    setSelectedLayerId(id); setTextValue('');
+  };
+  const search = useCallback(async (query: string) => {
+    if (!searchStickers) return;
+    setStickerLoading(true);
+    try { setStickers(await searchStickers(query)); }
+    catch { setExportError('Could not load stickers. Check the connection and try again.'); }
+    finally { setStickerLoading(false); }
+  }, [searchStickers]);
+  const addSticker = (item: MediaStickerResult) => {
+    const layer: StickerLayer = {
+      ...createDefaultTransform(), id: `sticker-${item.id}-${Date.now()}`, type: 'sticker',
+      source: 'giphy', uri: item.uri, previewUri: item.previewUri, title: item.title,
+      isAnimated: Boolean(item.isAnimated), width: item.width ?? 240, height: item.height ?? 240,
+    };
+    changeLayers(addPhotoLayer(recipe.layers, layer));
+    setSelectedLayerId(layer.id); onStickerUsed?.(item.id);
+  };
+  const patchSelected = (patch: Partial<PhotoLayer>) => {
+    if (!selectedLayerId) return;
+    changeLayers(updatePhotoLayer(recipe.layers, selectedLayerId, patch));
+  };
+  const runExport = async () => {
+    if (exporting) return;
+    setExporting(true); setExportError(null);
+    try {
+      if (asset.kind === 'photo') {
+        const output = await exportPhoto(asset, recipe);
+        await onRequestExport?.(asset, recipe, output.uri);
+      } else await onRequestExport?.(asset, recipe);
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Export failed. Please try again.');
+    } finally { setExporting(false); }
+  };
+  const chooseCrop = (cropPreset: CropPreset) => update({ cropPreset });
+  const searchMusicTracks = async (query: string) => {
+    if (!searchMusic) {
+      setExportError("Connect Esogram's music catalogue to search for tracks.");
+      return;
+    }
+    setMusicLoading(true);
+    try {
+      setMusicResults(await searchMusic(query));
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not search Esogram music.');
+    } finally {
+      setMusicLoading(false);
+    }
+  };
+  const chooseMusic = async () => {
+    if (!onRequestMusic) {
+      setExportError("Connect Esogram's music picker to add a licensed soundtrack.");
+      return;
+    }
+    try {
+      const track = await onRequestMusic();
+      if (track) update({ musicTrack: track });
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not open Esogram music.');
+    }
+  };
+  const adjustTrim = (edge: 'start' | 'end', deltaMs: number) => {
+    const duration = Math.max(0, asset.durationMs ?? 0);
+    if (edge === 'start') update({ trimStartMs: Math.max(0, Math.min(recipe.trimEndMs - 500, recipe.trimStartMs + deltaMs)) });
+    else update({ trimEndMs: Math.max(recipe.trimStartMs + 500, Math.min(duration, recipe.trimEndMs + deltaMs)) });
+  };
+  const chooseFilter = (filter: MediaFilter) => { setSelectedFilter(filter); update({ filter }); };
+  const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
+  // Drawing coordinates are normalized to the actual contained photo, not
+  // the larger preview viewport (which can include letterboxed margins).
+  const toPhotoPoint = useCallback((x: number, y: number): DrawingPoint => {
+    const imageLeft = (previewSize.width - cropPreview.imageWidth) / 2;
+    const imageTop = (previewSize.height - cropPreview.imageHeight) / 2;
+    return {
+      x: cropPreview.imageWidth > 0
+        ? Math.max(0, Math.min(1, (x - imageLeft) / cropPreview.imageWidth)) : 0,
+      y: cropPreview.imageHeight > 0
+        ? Math.max(0, Math.min(1, (y - imageTop) / cropPreview.imageHeight)) : 0,
+    };
+  }, [previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight]);
+  const drawingPreview = useMemo(() => {
+    if (!cropPreview.imageWidth || !cropPreview.imageHeight) return [];
+    const makePath = (points: DrawingPoint[], layerX: number, layerY: number, scale: number, rotation: number) => {
+      const path = Skia.Path.Make();
+      const radians = rotation * Math.PI / 180;
+      const cos = Math.cos(radians);
+      const sin = Math.sin(radians);
+      points.forEach((point, index) => {
+        const dx = (point.x - 0.5) * cropPreview.imageWidth * scale;
+        const dy = (point.y - 0.5) * cropPreview.imageHeight * scale;
+        const x = layerX * cropPreview.imageWidth + dx * cos - dy * sin
+          + (previewSize.width - cropPreview.imageWidth) / 2;
+        const y = layerY * cropPreview.imageHeight + dx * sin + dy * cos
+          + (previewSize.height - cropPreview.imageHeight) / 2;
+        if (index === 0) path.moveTo(x, y); else path.lineTo(x, y);
+      });
+      return path;
+    };
+    const entries: Array<{ key: string; path: ReturnType<typeof Skia.Path.Make>; color: string; width: number; opacity: number; tool: DrawingStroke['tool'] }> = [];
+    recipe.layers.forEach(layer => {
+      if (layer.type !== 'drawing') return;
+      layer.strokes.forEach(stroke => {
+        if (stroke.points.length < 2) return;
+        entries.push({
+          key: stroke.id,
+          path: makePath(stroke.points, layer.x, layer.y, layer.scale, layer.rotation),
+          color: stroke.color,
+          width: Math.max(1, stroke.width * Math.max(cropPreview.imageWidth, cropPreview.imageHeight) / 1080),
+          opacity: stroke.opacity * layer.opacity,
+          tool: stroke.tool,
+        });
+      });
+    });
+    if (liveDrawingPoints.length > 1) {
+      entries.push({
+        key: 'live-drawing-stroke',
+        path: makePath(liveDrawingPoints, 0.5, 0.5, 1, 0),
+        color: drawingColor,
+        width: Math.max(1, brushWidth * Math.max(cropPreview.imageWidth, cropPreview.imageHeight) / 1080),
+        opacity: drawingTool === 'marker' ? 0.48 : 1,
+        tool: drawingTool,
+      });
+    }
+    return entries;
+  }, [recipe.layers, liveDrawingPoints, cropPreview.imageWidth, cropPreview.imageHeight, previewSize.width, previewSize.height, drawingColor, brushWidth, drawingTool]);
+
+  const drawingResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => activeTool === 'draw',
+    onMoveShouldSetPanResponder: () => activeTool === 'draw',
+    onPanResponderGrant: event => {
+      if (!previewSize.width || !previewSize.height || !cropPreview.imageWidth || !cropPreview.imageHeight) return;
+      drawingPoints.current = [toPhotoPoint(event.nativeEvent.locationX, event.nativeEvent.locationY)];
+      setLiveDrawingPoints([...drawingPoints.current]);
+    },
+    onPanResponderMove: event => {
+      if (!previewSize.width || !previewSize.height || !cropPreview.imageWidth || !cropPreview.imageHeight) return;
+      drawingPoints.current.push(toPhotoPoint(event.nativeEvent.locationX, event.nativeEvent.locationY));
+      setLiveDrawingPoints([...drawingPoints.current]);
+    },
+    onPanResponderRelease: () => {
+      if (drawingPoints.current.length < 2) { drawingPoints.current = []; setLiveDrawingPoints([]); return; }
+      const stroke: DrawingStroke = {
+        id: 'stroke-' + Date.now(), points: drawingPoints.current,
+        color: drawingColor, width: brushWidth, opacity: 1, tool: drawingTool,
+      };
+      // Keep a single ordered drawing layer so eraser strokes clear earlier marks.
+      const result = appendDrawingStroke(recipe.layers, stroke);
+      changeLayers(result.layers);
+      setSelectedLayerId(result.layerId);
+      drawingPoints.current = [];
+      setLiveDrawingPoints([]);
+    },
+  }), [activeTool, previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight, toPhotoPoint, drawingColor, brushWidth, recipe.layers]);
+
+
+  return (
+    <View style={styles.root}>
+      <View style={styles.header}>
+        <Pressable accessibilityRole="button" onPress={onClose} hitSlop={12}><Text style={styles.headerAction}>Close</Text></Pressable>
+        <View style={styles.brand}><Text style={styles.brandName}>esogram</Text><Text style={styles.brandSub}>MEDIA STUDIO</Text></View>
+        <Pressable accessibilityRole="button" style={styles.exportButton} onPress={runExport} disabled={exporting}>
+          {exporting ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.exportText}>Export</Text>}
+        </Pressable>
+      </View>
+
+      <View style={styles.previewWrap} onLayout={({ nativeEvent }) => setPreviewSize({ width: nativeEvent.layout.width, height: nativeEvent.layout.height })}>
+        {asset.kind === 'photo' ? (
+          <Canvas style={styles.preview}>
+            {previewImage && previewSize.width > 0 && previewSize.height > 0 ? (
+              <SkiaImage x={0} y={0} width={previewSize.width} height={previewSize.height} image={previewImage} fit="contain">
+                <ColorMatrix matrix={previewMatrix} />
+              </SkiaImage>
+            ) : null}
+          </Canvas>
+        ) : <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />}
+        {asset.kind === 'photo' && drawingPreview.length > 0 ? (
+          <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {drawingPreview.map(stroke => stroke.tool === 'neon' ? (
+              <React.Fragment key={stroke.key}>
+                <SkiaPath path={stroke.path} color={stroke.color} style="stroke" strokeWidth={stroke.width * 3.2} strokeCap="round" strokeJoin="round" opacity={stroke.opacity * 0.22} />
+                <SkiaPath path={stroke.path} color="#FFFFFF" style="stroke" strokeWidth={Math.max(1, stroke.width * 0.52)} strokeCap="round" strokeJoin="round" opacity={stroke.opacity * 0.92} />
+              </React.Fragment>
+            ) : (
+              <SkiaPath
+                key={stroke.key}
+                path={stroke.path}
+                color={stroke.color}
+                style="stroke"
+                strokeWidth={stroke.tool === 'eraser' ? stroke.width * 2.5 : stroke.tool === 'marker' ? stroke.width * 2.1 : stroke.width}
+                strokeCap="round"
+                strokeJoin="round"
+                opacity={stroke.opacity}
+                blendMode={stroke.tool === 'eraser' ? 'clear' : undefined}
+              />
+            ))}
+          </Canvas>
+        ) : null}
+        {asset.kind === 'photo' && recipe.cropPreset !== 'original' ? <>
+          <View pointerEvents="none" style={[styles.cropMask, { left: 0, right: 0, top: 0, height: cropPreview.top }]} />
+          <View pointerEvents="none" style={[styles.cropMask, { left: 0, right: 0, top: cropPreview.top + cropPreview.height, bottom: 0 }]} />
+          <View pointerEvents="none" style={[styles.cropMask, { left: 0, top: cropPreview.top, width: cropPreview.left, height: cropPreview.height }]} />
+          <View pointerEvents="none" style={[styles.cropMask, { left: cropPreview.left + cropPreview.width, right: 0, top: cropPreview.top, height: cropPreview.height }]} />
+          <View pointerEvents="none" style={[styles.cropGuide, { left: cropPreview.left, top: cropPreview.top, width: cropPreview.width, height: cropPreview.height }]} />
+        </> : null}
+        {asset.kind === 'photo' && activeTool === 'draw' ? <View {...drawingResponder.panHandlers} style={styles.drawingSurface} /> : null}
+        {asset.kind === 'photo' && recipe.layers.map(layer => {
+          let startX = layer.x;
+          let startY = layer.y;
+          const pan = PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onPanResponderGrant: () => { startX = layer.x; startY = layer.y; setSelectedLayerId(layer.id); },
+            onPanResponderMove: (_, gesture) => {
+              if (previewSize.width <= 0 || previewSize.height <= 0) return;
+              changeLayers(updatePhotoLayer(recipe.layers, layer.id, {
+                x: Math.max(0, Math.min(1, startX + gesture.dx / previewSize.width)),
+                y: Math.max(0, Math.min(1, startY + gesture.dy / previewSize.height)),
+              }));
+            },
+          });
+          return (
+          <View key={layer.id} {...pan.panHandlers} style={[styles.layerOverlay, {
+              left: `${layer.x * 100}%`, top: `${layer.y * 100}%`,
+              transform: [{ translateX: -45 }, { translateY: -24 }, { scale: layer.scale }, { rotate: `${layer.rotation}deg` }],
+              opacity: layer.opacity,
+              borderColor: selectedLayerId === layer.id ? theme.colors.violet : 'transparent',
+            }]}>
+            {layer.type === 'text' ? (
+              <Text style={{ color: layer.color, fontFamily: layer.fontFamily === 'System' ? undefined : layer.fontFamily, fontSize: Math.max(12, layer.fontSize), textAlign: layer.alignment, textShadowColor: '#00000088', textShadowRadius: 4 }}>{layer.text}</Text>
+            ) : layer.type === 'sticker' ? (
+              <Image source={{ uri: layer.previewUri || layer.uri }} style={{ width: 88, height: 88 }} contentFit="contain" />
+            ) : null}
+          </View>
+        );})}
+      </View>
+
+      {asset.kind === 'video' && (
+        <View style={styles.timeline}>
+          <View style={styles.timelineTop}><Text style={styles.sectionLabel}>TIMELINE</Text><Text style={styles.duration}>{durationLabel}</Text></View>
+          <View style={styles.filmstrip}>{Array.from({ length: 8 }, (_, index) => <View key={index} style={[styles.frame, index === 3 && styles.frameActive]} />)}</View>
+          <Pressable accessibilityRole="button" onPress={chooseMusic} style={styles.audioTrack}><Text style={styles.audioTrackText}>♫  {recipe.musicTrack ? recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : 'Add music from Esogram'}</Text></Pressable>
+        </View>
+      )}
+
+      <View style={styles.toolPanel}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.toolRow}>
+          {tools.map(tool => (
+            <Pressable key={tool.id} accessibilityRole="button" accessibilityState={{ selected: activeTool === tool.id }}
+              onPress={() => setActiveTool(tool.id)} style={[styles.tool, activeTool === tool.id && styles.toolActive]}>
+              <Text style={[styles.toolGlyph, activeTool === tool.id && styles.toolTextActive]}>{tool.glyph}</Text>
+              <Text style={[styles.toolLabel, activeTool === tool.id && styles.toolTextActive]}>{tool.label}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {activeTool === 'trim' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Trim points · edits are saved in the project recipe.</Text>
+          <View style={styles.adjustControl}><Text style={styles.adjustLabel}>Start · {(recipe.trimStartMs / 1000).toFixed(1)}s</Text>
+            <Pressable onPress={() => adjustTrim('start', -500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+            <Pressable onPress={() => adjustTrim('start', 500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+          </View>
+          <View style={styles.adjustControl}><Text style={styles.adjustLabel}>End · {(recipe.trimEndMs / 1000).toFixed(1)}s</Text>
+            <Pressable onPress={() => adjustTrim('end', -500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+            <Pressable onPress={() => adjustTrim('end', 500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+          </View>
+          <Text style={styles.infoText}>Selected duration: {Math.max(0, recipe.trimEndMs - recipe.trimStartMs) / 1000}s</Text>
+        </View>}
+        {activeTool === 'speed' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Playback speed</Text>
+          <View style={styles.cropRow}>{[0.25, 0.5, 1, 1.5, 2, 3, 4].map(speed => <Pressable key={speed} onPress={() => update({ speed })} style={[styles.cropButton, recipe.speed === speed && styles.cropButtonActive]}><Text style={[styles.cropButtonText, recipe.speed === speed && styles.toolTextActive]}>{speed}×</Text></Pressable>)}</View>
+          <Pressable onPress={() => update({ muted: !recipe.muted })} style={styles.cropButton}><Text style={styles.cropButtonText}>{recipe.muted ? 'Unmute original audio' : 'Mute original audio'}</Text></Pressable>
+        </View>}
+        {activeTool === 'music' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>{recipe.musicTrack ? 'Selected: ' + recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : "Search Esogram's real music catalogue."}</Text>
+          <View style={styles.searchRow}>
+            <TextInput value={musicQuery} onChangeText={setMusicQuery} placeholder="Search songs or artists" placeholderTextColor={theme.colors.muted} style={[styles.textInput, { flex: 1 }]} returnKeyType="search" onSubmitEditing={() => searchMusicTracks(musicQuery)} />
+            <Pressable onPress={() => searchMusicTracks(musicQuery)} style={styles.searchButton}><Text style={styles.primaryActionText}>Search</Text></Pressable>
+          </View>
+          {musicLoading ? <ActivityIndicator color={theme.colors.violet} /> : <ScrollView style={{ maxHeight: 112 }} keyboardShouldPersistTaps="handled">
+            {musicResults.map(track => <Pressable key={track.id} onPress={() => update({ musicTrack: track })} style={[styles.cropRow, { justifyContent: 'space-between', paddingVertical: 6 }]}>
+              <View style={{ flex: 1 }}><Text style={styles.cropButtonText}>{track.title}</Text><Text style={styles.infoText}>{track.artist}</Text></View>
+              <Text style={styles.infoText}>{recipe.musicTrack?.id === track.id ? 'Selected ✓' : 'Use track'}</Text>
+            </Pressable>)}
+          </ScrollView>}
+          {recipe.musicTrack ? <Pressable onPress={() => update({ musicTrack: null })}><Text style={styles.infoText}>Remove soundtrack</Text></Pressable> : null}
+          {!searchMusic && onRequestMusic ? <Pressable onPress={chooseMusic} style={styles.primaryAction}><Text style={styles.primaryActionText}>Open Esogram music picker</Text></Pressable> : null}
+        </View>}
+        {activeTool === 'filters' && <>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+            {filters.map(filter => <Pressable key={filter.id} onPress={() => chooseFilter(filter.id)} style={styles.filterChoice}>
+              <View style={[styles.filterSwatch, selectedFilter === filter.id && styles.filterSelected]}><View style={styles.filterInner} /></View>
+              <Text style={[styles.filterLabel, selectedFilter === filter.id && styles.toolTextActive]}>{filter.label}</Text>
+            </Pressable>)}
+          </ScrollView>
+          <View style={styles.filterIntensity}><Text style={styles.infoText}>Filter intensity</Text>
+            <Pressable onPress={() => update({ filterIntensity: Math.max(0, recipe.filterIntensity - 5) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+            <Text style={styles.adjustValue}>{recipe.filterIntensity}%</Text>
+            <Pressable onPress={() => update({ filterIntensity: Math.min(100, recipe.filterIntensity + 5) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>+</Text></Pressable>
+          </View>
+        </>}
+        {activeTool === 'crop' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Crop ratio</Text><View style={styles.cropRow}>
+            {([['original', 'Original'], ['square', '1:1'], ['portrait', '4:5'], ['story', '9:16']] as [CropPreset, string][]).map(([id, label]) =>
+              <Pressable key={id} onPress={() => chooseCrop(id)} style={[styles.cropButton, recipe.cropPreset === id && styles.cropButtonActive]}><Text style={[styles.cropButtonText, recipe.cropPreset === id && styles.toolTextActive]}>{label}</Text></Pressable>)}
+          </View><View style={styles.cropRow}>
+            <Pressable onPress={() => update({ rotation: ((recipe.rotation + 270) % 360) as 0 | 90 | 180 | 270 })} style={styles.cropButton}><Text style={styles.cropButtonText}>↶ Rotate left</Text></Pressable>
+            <Pressable onPress={() => update({ rotation: ((recipe.rotation + 90) % 360) as 0 | 90 | 180 | 270 })} style={styles.cropButton}><Text style={styles.cropButtonText}>↻ Rotate right</Text></Pressable>
+          </View></View>}
+        {activeTool === 'adjust' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Adjustments are rendered into the exported JPEG by Skia.</Text>
+          {([['Brightness', 'brightness'], ['Contrast', 'contrast'], ['Saturation', 'saturation']] as const).map(([label, key]) =>
+            <View key={key} style={styles.adjustControl}><Text style={styles.adjustLabel}>{label}</Text>
+              <Pressable onPress={() => update({ [key]: Math.max(-100, recipe[key] - 5) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+              <Text style={styles.adjustValue}>{recipe[key]}</Text>
+              <Pressable onPress={() => update({ [key]: Math.min(100, recipe[key] + 5) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>+</Text></Pressable>
+            </View>)}
+        </View>}
+        {activeTool === 'text' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Write a caption layer, then style it on the canvas.</Text>
+          <TextInput value={textValue} onChangeText={setTextValue} placeholder="Type something…" placeholderTextColor={theme.colors.muted} style={styles.textInput} multiline />
+          <View style={styles.cropRow}>
+            {fonts.map(font => <Pressable key={font} onPress={() => setFontFamily(font)} style={[styles.cropButton, fontFamily === font && styles.cropButtonActive]}><Text style={styles.cropButtonText}>{font}</Text></Pressable>)}
+            <Pressable onPress={() => setFontSize(value => Math.min(72, value + 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>A+</Text></Pressable>
+            <Pressable onPress={() => setFontSize(value => Math.max(12, value - 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>A−</Text></Pressable>
+          </View>
+          <View style={styles.colorRow}>{colors.map(color => <Pressable key={color} onPress={() => setTextColor(color)} style={[styles.colorDot, { backgroundColor: color }, textColor === color && styles.colorSelected]} />)}</View>
+          <Pressable onPress={addText} style={styles.primaryAction}><Text style={styles.primaryActionText}>Add text to photo</Text></Pressable>
+        </View>}
+        {activeTool === 'draw' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Draw directly on the image. Strokes remain editable and are included in export.</Text>
+          <View style={styles.cropRow}>
+            {(['pen', 'marker', 'neon', 'eraser'] as DrawingStroke['tool'][]).map(tool => (
+              <Pressable key={tool} onPress={() => setDrawingTool(tool)} style={[styles.cropButton, drawingTool === tool && styles.cropButtonActive]}>
+                <Text style={[styles.cropButtonText, drawingTool === tool && styles.toolTextActive]}>{tool[0].toUpperCase() + tool.slice(1)}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <View style={styles.colorRow}>{colors.map(color => <Pressable key={color} onPress={() => setDrawingColor(color)} style={[styles.colorDot, { backgroundColor: color }, drawingColor === color && styles.colorSelected]} />)}</View>
+          <View style={styles.cropRow}><Pressable onPress={() => setBrushWidth(value => Math.max(2, value - 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable><Text style={styles.adjustValue}>Brush {brushWidth}</Text><Pressable onPress={() => setBrushWidth(value => Math.min(40, value + 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable></View>
+        </View>}
+        {activeTool === 'stickers' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Search Esogram's connected GIPHY sticker library.</Text>
+          <View style={styles.searchRow}><TextInput value={stickerQuery} onChangeText={setStickerQuery} placeholder="Search stickers" placeholderTextColor={theme.colors.muted} style={[styles.textInput, { flex: 1 }]} returnKeyType="search" onSubmitEditing={() => search(stickerQuery)} />
+            <Pressable onPress={() => search(stickerQuery)} style={styles.searchButton}><Text style={styles.primaryActionText}>Search</Text></Pressable>
+          </View>
+          {stickerLoading ? <ActivityIndicator color={theme.colors.violet} /> : <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.stickerRow}>
+            {stickers.map(item => <Pressable key={item.id} onPress={() => addSticker(item)}><Image source={{ uri: item.previewUri || item.uri }} style={styles.stickerThumb} contentFit="contain" /></Pressable>)}
+          </ScrollView>}
+          {!searchStickers && <Text style={styles.infoText}>Connect the existing GIPHY search adapter to enable live results.</Text>}
+        </View>}
+        {selectedLayer && <View style={styles.layerActions}>
+          <Text style={styles.infoText}>Selected {selectedLayer.type}</Text>
+          <Pressable onPress={() => patchSelected({ scale: Math.min(12, selectedLayer.scale + 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+          <Pressable onPress={() => patchSelected({ scale: Math.max(0.08, selectedLayer.scale - 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>－</Text></Pressable>
+          <Pressable onPress={() => patchSelected({ rotation: (selectedLayer.rotation + 15) % 360 })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>↻</Text></Pressable>
+          <Pressable onPress={() => { changeLayers(removePhotoLayer(recipe.layers, selectedLayer.id)); setSelectedLayerId(null); }} style={styles.deleteButton}><Text style={styles.deleteText}>Delete</Text></Pressable>
+        </View>}
+        {activeTool !== 'filters' && activeTool !== 'adjust' && activeTool !== 'crop' && activeTool !== 'text' && activeTool !== 'stickers' && activeTool !== 'trim' && activeTool !== 'speed' && activeTool !== 'music' && <View style={styles.infoPanel}><Text style={styles.infoText}>{toolDescription(activeTool)}</Text></View>}
+      </View>
+      {exportError ? <Text style={styles.exportError}>{exportError}</Text> : null}
+      <View style={styles.footer}><Text style={styles.footerHint}>{mode.toUpperCase()} · {asset.kind.toUpperCase()}</Text><Text style={styles.footerHint}>Edits stay in your draft until exported</Text></View>
+    </View>
+  );
+}
+
+function toolDescription(tool: MediaTool) {
+  const descriptions: Record<MediaTool, string> = {
+    filters: 'Choose a look for your media.', adjust: 'Fine-tune brightness, contrast and saturation.',
+    crop: 'Crop and rotate your photo.', text: 'Add text overlays to your creation.',
+    stickers: 'Add stickers and expressive graphics.', draw: 'Draw directly on your photo.', trim: 'Set the in and out points of your clip.',
+    split: 'Split a clip into separate timeline segments.', speed: 'Adjust playback speed.',
+    music: 'Add a soundtrack and align it to your edit.', effects: 'Add visual effects and transitions.',
+  };
+  return descriptions[tool];
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: theme.colors.background, paddingTop: 8 },
+  header: { height: 58, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  headerAction: { color: theme.colors.text, fontSize: 14 }, brand: { alignItems: 'center' },
+  brandName: { color: theme.colors.text, fontSize: 18, fontWeight: '800', letterSpacing: -0.5 },
+  brandSub: { color: theme.colors.muted, fontSize: 8, letterSpacing: 2, marginTop: 1 },
+  exportButton: { backgroundColor: theme.colors.violet, borderRadius: 18, paddingHorizontal: 17, paddingVertical: 9 },
+  exportText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  previewWrap: { flex: 1, minHeight: 220, marginHorizontal: 12, marginTop: 6, marginBottom: 10, borderRadius: 18, overflow: 'hidden', backgroundColor: '#100D17', alignItems: 'center', justifyContent: 'center' },
+  preview: { width: '100%', height: '100%' }, cropGuide: { position: 'absolute', borderWidth: 1.5, borderColor: '#FFFFFFCC', borderRadius: 2, zIndex: 3 }, cropMask: { position: 'absolute', backgroundColor: '#00000088', zIndex: 2 }, drawingSurface: { ...StyleSheet.absoluteFillObject, zIndex: 5 }, layerOverlay: { position: 'absolute', minWidth: 90, minHeight: 48, padding: 5, borderWidth: 1, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+  duration: { color: theme.colors.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
+  timeline: { paddingHorizontal: 16, paddingBottom: 10 }, timelineTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  sectionLabel: { color: theme.colors.muted, fontSize: 10, fontWeight: '700', letterSpacing: 1.4 },
+  filmstrip: { flexDirection: 'row', height: 42, borderRadius: 8, overflow: 'hidden', backgroundColor: theme.colors.surfaceRaised },
+  frame: { flex: 1, margin: 2, borderRadius: 4, backgroundColor: '#55445F' }, frameActive: { borderWidth: 2, borderColor: theme.colors.violet, backgroundColor: '#8D5E9F' },
+  audioTrack: { marginTop: 6, height: 25, borderRadius: 6, backgroundColor: '#39205B', justifyContent: 'center', paddingHorizontal: 10 },
+  audioTrackText: { color: '#D9B9FF', fontSize: 10, fontWeight: '600' },
+  toolPanel: { backgroundColor: theme.colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 10, paddingBottom: 8 },
+  toolRow: { paddingHorizontal: 10, gap: 8 }, tool: { width: 65, height: 60, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 5 },
+  toolActive: { backgroundColor: theme.colors.surfaceRaised }, toolGlyph: { color: theme.colors.text, fontSize: 20, fontWeight: '600' },
+  toolLabel: { color: theme.colors.muted, fontSize: 10 }, toolTextActive: { color: '#C69AFF' },
+  filterRow: { paddingHorizontal: 14, paddingTop: 12, gap: 14 }, filterChoice: { alignItems: 'center', width: 58, gap: 6 },
+  filterSwatch: { width: 48, height: 48, borderRadius: 12, padding: 3, borderWidth: 1, borderColor: theme.colors.border },
+  filterSelected: { borderWidth: 2, borderColor: theme.colors.violet }, filterInner: { flex: 1, borderRadius: 8, backgroundColor: '#725B82' },
+  filterLabel: { color: theme.colors.muted, fontSize: 10 },
+  filterIntensity: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12, paddingHorizontal: 18, paddingTop: 10 },
+  infoPanel: { minHeight: 88, paddingHorizontal: 18, paddingTop: 12, paddingBottom: 8, gap: 8 },
+  cropRow: { flexDirection: 'row', gap: 8, marginTop: 4, alignItems: 'center', flexWrap: 'wrap' },
+  cropButton: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  cropButtonActive: { borderColor: theme.colors.violet, backgroundColor: theme.colors.surfaceRaised },
+  cropButtonText: { color: theme.colors.muted, fontSize: 11, fontWeight: '600' },
+  exportError: { color: '#FF8A8A', paddingHorizontal: 18, fontSize: 11 },
+  infoText: { color: theme.colors.muted, fontSize: 11 },
+  adjustControl: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 34 },
+  adjustLabel: { color: theme.colors.text, fontSize: 11, flex: 1 },
+  adjustButton: { width: 30, height: 28, borderRadius: 8, backgroundColor: theme.colors.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
+  adjustButtonText: { color: theme.colors.text, fontSize: 15, fontWeight: '700' },
+  adjustValue: { color: '#C69AFF', fontSize: 11, width: 34, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  textInput: { backgroundColor: theme.colors.surfaceRaised, borderRadius: 10, color: theme.colors.text, paddingHorizontal: 12, paddingVertical: 9, minHeight: 40, fontSize: 13 },
+  colorRow: { flexDirection: 'row', gap: 12, alignItems: 'center' }, colorDot: { width: 22, height: 22, borderRadius: 11, borderWidth: 1, borderColor: '#777' },
+  colorSelected: { borderWidth: 3, borderColor: theme.colors.violet },
+  primaryAction: { backgroundColor: theme.colors.violet, borderRadius: 10, paddingVertical: 10, alignItems: 'center' },
+  primaryActionText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
+  searchRow: { flexDirection: 'row', gap: 8, alignItems: 'center' }, searchButton: { backgroundColor: theme.colors.violet, borderRadius: 10, padding: 12 },
+  stickerRow: { gap: 8, paddingVertical: 4 }, stickerThumb: { width: 64, height: 64, borderRadius: 10, backgroundColor: theme.colors.surfaceRaised },
+  layerActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 18, paddingVertical: 8 },
+  deleteButton: { backgroundColor: '#54252D', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8 }, deleteText: { color: '#FFB3B9', fontSize: 11 },
+  footer: { paddingHorizontal: 18, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between' },
+  footerHint: { color: theme.colors.muted, fontSize: 9, letterSpacing: 0.3 },
+});

@@ -14,5 +14,16 @@ public class EsogramAudioMixerModule: Module {
         }
       }
     }
+
+    AsyncFunction("exportVideo") { (videoUri: URL, options: VideoExportOptions, promise: Promise) in
+      Task {
+        do {
+          let result = try await VideoExporter.export(videoURL: videoUri, options: options)
+          promise.resolve(result)
+        } catch {
+          promise.reject("ERR_VIDEO_EXPORT", error.localizedDescription, error)
+        }
+      }
+    }
   }
 }

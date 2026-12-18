@@ -14,12 +14,14 @@
     "test:media": "node scripts/media-plan.test.mts",
     "test:screens": "node scripts/screens.test.mts",
     "reels-format": "node scripts/reels-format-check.mjs",
-    "reels-caption": "node scripts/reels-caption-check.mjs"
+    "reels-caption": "node scripts/reels-caption-check.mjs",
+    "test:media-sdk": "node scripts/media-sdk-layers.test.mts"
   },
   "dependencies": {
     "@config-plugins/react-native-webrtc": "13.0.0",
     "@dahab-tech/react-native-media-editor": "0.3.2",
     "@esogram/audio-mixer": "file:modules/esogram-audio-mixer",
+    "@esogram/media-sdk": "file:modules/esogram-media-sdk",
     "@expo-google-fonts/caveat": "^0.4.2",
     "@expo-google-fonts/dm-mono": "^0.4.2",
     "@expo-google-fonts/dm-sans": "^0.4.2",
