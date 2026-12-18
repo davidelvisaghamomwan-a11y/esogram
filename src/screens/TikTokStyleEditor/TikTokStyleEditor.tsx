@@ -20,6 +20,7 @@ import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
+import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData, type DrawStroke, type MusicChoice } from './editorData';
 import { fetchGlobalTracks, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
@@ -77,6 +78,8 @@ const CAPTURE_HEIGHT = 640;
 const PHOTO_EXPORT_WIDTH = 1080;
 /** Where Save draft keeps the last draft on this device. */
 const DRAFT_KEY = 'esogram.editor-draft';
+/** A voiceover is at most a minute, and never longer than the video. */
+const VOICE_MAX_SECONDS = 60;
 const SOUND_TABS: { id: 'forYou' | 'favorites'; label: string }[] = [
   { id: 'forYou', label: 'For you' },
   { id: 'favorites', label: 'Favorites' },
@@ -231,6 +234,11 @@ function StaticFrame({
   );
 }
 
+function formatVoiceTime(seconds: number) {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
 function delay(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
@@ -307,6 +315,18 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const savedIds = useMusicStore((state) => state.savedIds);
   const savedTracks = useMusicStore((state) => state.savedTracks);
   const libraryTracks = useMusicStore((state) => state.tracks);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceUri, setVoiceUri] = useState<string | null>(null);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceDurationSec, setVoiceDurationSec] = useState(0);
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [voicePlaying, setVoicePlaying] = useState(false);
+  const [voiceVolume, setVoiceVolume] = useState(1);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const voiceRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const voiceStartedAt = useRef(0);
+  const voiceRecordingRef = useRef(false);
+  const voicePlayer = useRef<Audio.Sound | null>(null);
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -444,6 +464,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     return uri;
   }, []);
 
+  const voiceover = useMemo(
+    () => (voiceUri ? { uri: voiceUri, volume: voiceVolume, durationMs: voiceDurationSec * 1000 } : null),
+    [voiceDurationSec, voiceUri, voiceVolume]
+  );
+
   const post = useCallback(async () => {
     if (!picked.length || busy) return;
     const controller = new AbortController();
@@ -501,7 +526,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -597,8 +622,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         music,
         musicVolume,
         videoVolume,
+        voiceover,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -614,7 +640,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -751,6 +777,110 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     );
   }, [favoriteTracks, soundQuery, soundRows, soundTab]);
 
+  const voiceCap = Math.max(1, Math.min(VOICE_MAX_SECONDS, totalSeconds));
+
+  const stopVoicePlayback = useCallback(async () => {
+    const sound = voicePlayer.current;
+    voicePlayer.current = null;
+    setVoicePlaying(false);
+    if (sound) {
+      try {
+        await sound.stopAsync();
+        await sound.unloadAsync();
+      } catch {
+        // The sound was already released.
+      }
+    }
+  }, []);
+
+  const stopVoice = useCallback(async () => {
+    if (!voiceRecordingRef.current) return;
+    voiceRecordingRef.current = false;
+    const seconds = Math.min(VOICE_MAX_SECONDS, (Date.now() - voiceStartedAt.current) / 1000);
+    setVoiceRecording(false);
+    try {
+      await voiceRecorder.stop();
+      const uri = voiceRecorder.uri ?? null;
+      if (uri) {
+        setVoiceUri(uri);
+        setVoiceDurationSec(seconds);
+      } else {
+        setVoiceError('Could not save the recording. Try again.');
+      }
+    } catch {
+      setVoiceError('Could not save the recording. Try again.');
+    }
+  }, [voiceRecorder]);
+
+  // Recording starts over any earlier voiceover, so re-recording replaces it.
+  const startVoice = useCallback(async () => {
+    setVoiceError(null);
+    await stopVoicePlayback();
+    try {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permission.granted) {
+        setVoiceError('Allow microphone access to record a voiceover.');
+        return;
+      }
+      await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
+      await voiceRecorder.prepareToRecordAsync();
+      voiceRecorder.record();
+      voiceStartedAt.current = Date.now();
+      voiceRecordingRef.current = true;
+      setVoiceUri(null);
+      setVoiceSeconds(0);
+      setVoiceRecording(true);
+    } catch {
+      setVoiceError('Could not start the microphone.');
+    }
+  }, [stopVoicePlayback, voiceRecorder]);
+
+  // The timer runs while recording and stops the recording at the cap.
+  useEffect(() => {
+    if (!voiceRecording) return;
+    const timer = setInterval(() => {
+      const elapsed = (Date.now() - voiceStartedAt.current) / 1000;
+      setVoiceSeconds(Math.min(elapsed, voiceCap));
+      if (elapsed >= voiceCap) void stopVoice();
+    }, 200);
+    return () => clearInterval(timer);
+  }, [stopVoice, voiceCap, voiceRecording]);
+
+  useEffect(() => () => void stopVoicePlayback(), [stopVoicePlayback]);
+
+  const togglePlayVoice = useCallback(async () => {
+    if (voicePlaying) {
+      await stopVoicePlayback();
+      return;
+    }
+    if (!voiceUri) return;
+    setVoiceError(null);
+    try {
+      await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
+      const { sound } = await Audio.Sound.createAsync({ uri: voiceUri }, { shouldPlay: true, volume: voiceVolume });
+      voicePlayer.current = sound;
+      setVoicePlaying(true);
+      sound.setOnPlaybackStatusUpdate((status) => {
+        if (status.isLoaded && status.didJustFinish) void stopVoicePlayback();
+      });
+    } catch {
+      setVoiceError('Could not play the recording.');
+    }
+  }, [stopVoicePlayback, voicePlaying, voiceUri, voiceVolume]);
+
+  const deleteVoice = useCallback(() => {
+    void stopVoicePlayback();
+    setVoiceUri(null);
+    setVoiceDurationSec(0);
+    setVoiceSeconds(0);
+  }, [stopVoicePlayback]);
+
+  const closeVoice = useCallback(async () => {
+    await stopVoice();
+    await stopVoicePlayback();
+    setVoiceOpen(false);
+  }, [stopVoice, stopVoicePlayback]);
+
   const startDrawing = useCallback(() => {
     setPanel(null);
     setSelection(null);
@@ -800,14 +930,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
         caption,
         audience,
-        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume }),
+        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover }),
       };
       await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
       setNotice('Draft saved on this device.');
     } catch {
       setError('Could not save the draft.');
     }
-  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume]);
+  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover]);
 
   // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
   const postStory = useCallback(async () => {
@@ -993,6 +1123,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
           <RailButton label="Draw" icon="✎" accessibilityLabel="Draw" selected={drawing} disabled={busy} onPress={startDrawing} />
           <RailButton label="Cover" icon="▣" accessibilityLabel="Cover" selected={coverOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCoverOpen(true); }} />
+          <RailButton label="Voiceover" icon="🎙" accessibilityLabel="Voiceover" selected={voiceOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setVoiceOpen(true); }} />
           {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
           {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
           <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
@@ -1163,6 +1294,45 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <ToolButton label="Your Story" disabled={busy} onPress={postStory} />
           <ToolButton label="Save" disabled={busy} onPress={saveDraft} />
           <ToolButton label="Next" disabled={busy} onPress={goNext} />
+        </View>
+      ) : null}
+
+      {/* Voiceover screen: record, play back, delete or re-record, and the voiceover volume. */}
+      {voiceOpen && step === 'edit' && !drawing ? (
+        <View style={styles.textScreen}>
+          <View style={styles.textScreenTop}>
+            <Text style={styles.sectionLabel}>Voiceover</Text>
+            <ToolButton label="Done" onPress={() => void closeVoice()} />
+          </View>
+          {clips[0]?.type === 'photo' ? <Text style={styles.hint}>Voiceover is added to videos only.</Text> : null}
+          <View style={styles.voiceCenter}>
+            <Text style={styles.voiceTimer}>
+              {formatVoiceTime(voiceRecording ? voiceSeconds : voiceDurationSec)} / {formatVoiceTime(voiceCap)}
+            </Text>
+            <View style={styles.voiceProgressTrack}>
+              <View style={[styles.voiceProgressFill, { width: `${Math.min(100, ((voiceRecording ? voiceSeconds : voiceDurationSec) / voiceCap) * 100)}%` }]} />
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={voiceRecording ? 'Stop recording' : voiceUri ? 'Record again' : 'Start recording'}
+              onPress={() => void (voiceRecording ? stopVoice() : startVoice())}
+              disabled={busy}
+              style={[styles.recordButton, voiceRecording && styles.recordButtonActive]}>
+              <Text style={styles.recordLabel}>{voiceRecording ? '■' : '●'}</Text>
+            </Pressable>
+            <Text style={styles.hint}>{voiceRecording ? 'Tap to stop' : voiceUri ? 'Tap to record again' : 'Tap to record'}</Text>
+          </View>
+          {voiceUri && !voiceRecording ? (
+            <View style={styles.trimRow}>
+              <ToolButton label={voicePlaying ? 'Pause' : 'Play'} onPress={() => void togglePlayVoice()} />
+              <ToolButton label="Delete" onPress={deleteVoice} />
+            </View>
+          ) : null}
+          <View style={styles.sliderRow}>
+            <Text style={styles.sectionLabel}>Voiceover volume {Math.round(voiceVolume * 100)}</Text>
+            <CustomSlider value={voiceVolume * 100} min={0} max={100} onChangeEnd={(value) => setVoiceVolume(Math.round(value) / 100)} />
+          </View>
+          {voiceError ? <Text style={styles.error}>{voiceError}</Text> : null}
         </View>
       ) : null}
 
@@ -1525,6 +1695,13 @@ function makeStyles(colors: ThemeColors) {
     soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },
     soundText: { flex: 1, gap: 2 },
     soundSelected: { gap: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.overlayFill },
+    voiceCenter: { alignItems: 'center', gap: 12 },
+    voiceTimer: { color: colors.text, fontSize: 28, fontWeight: '700' },
+    voiceProgressTrack: { width: '80%', height: 6, borderRadius: 3, backgroundColor: colors.overlayFill, overflow: 'hidden' },
+    voiceProgressFill: { height: '100%', backgroundColor: colors.accent },
+    recordButton: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
+    recordButtonActive: { borderWidth: 4, borderColor: colors.text },
+    recordLabel: { color: colors.text, fontSize: 24 },
     coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
     sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     sheetBackdrop: { flex: 1 },

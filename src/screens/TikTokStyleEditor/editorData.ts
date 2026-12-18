@@ -28,6 +28,8 @@ export type EditorDataSource = {
   musicVolume: number;
   /** 0 to 1: the video's own sound level in the mix. */
   videoVolume: number;
+  /** The recorded voiceover: its level and length. The audio itself is mixed into the video. */
+  voiceover: { volume: number; durationMs: number } | null;
   filter: string;
   filterIntensity: number;
   speed: number;
@@ -50,6 +52,7 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     stickers: state.stickers,
     music: state.music,
     music_volume: state.musicVolume,
+    voiceover: state.voiceover ? { volume: state.voiceover.volume, duration_ms: state.voiceover.durationMs } : null,
     video_volume: state.videoVolume,
     drawings: state.drawings.map((stroke) => ({
       color: stroke.color,
