@@ -75,12 +75,11 @@ export function EsogramMediaEditor({
   useEffect(() => {
     if (asset.kind !== 'video') return;
     const timer = setInterval(() => {
-      const current = Math.max(0, videoPlayer.currentTime * 1000 - recipe.trimStartMs);
       const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
       setPlayheadMs(mapSourceTimeToOutputTime(segments, videoPlayer.currentTime * 1000));
     }, 80);
     return () => clearInterval(timer);
-  }, [asset.kind, videoPlayer, recipe.trimEndMs, asset.durationMs]);
+  }, [asset.kind, videoPlayer, recipe.trimStartMs, recipe.trimEndMs, recipe.speed, recipe.videoSegments, asset.durationMs]);
   const [activeTool, setActiveTool] = useState<MediaTool>(asset.kind === 'photo' ? 'filters' : 'trim');
   const [selectedFilter, setSelectedFilter] = useState<MediaFilter>('original');
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
@@ -495,7 +494,7 @@ export function EsogramMediaEditor({
                 <Text style={styles.keyframeAddText}>＋ Add Keyframe</Text>
               </Pressable>
             </View>
-            <View style={styles.keyframeRuler} onLayout={event => setKeyframeTrackWidth(event.nativeEvent.layout.width)} onTouchStart={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); seekToOutputTime(time); }} onTouchMove={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); videoPlayer.currentTime = (time + recipe.trimStartMs) / 1000; }}>
+            <View style={styles.keyframeRuler} onLayout={event => setKeyframeTrackWidth(event.nativeEvent.layout.width)} onTouchStart={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); seekToOutputTime(time); }} onTouchMove={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); seekToOutputTime(time); }}>
               <View style={[styles.playheadLine, { left: Math.max(0, Math.min(keyframeTrackWidth, playheadMs / animationDurationMs * keyframeTrackWidth)) }]} />
               {(selectedLayer?.keyframes ?? []).map(frame => {
                 const responder = createKeyframeDragResponder(frame);
