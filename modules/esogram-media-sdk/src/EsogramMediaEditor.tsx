@@ -148,7 +148,7 @@ export function EsogramMediaEditor({
       fontSize, color: textColor, alignment: 'center',
     };
     changeLayers(addPhotoLayer(recipe.layers, layer));
-    setSelectedLayerId(id); setTextValue('');
+    setSelectedLayerId(id); setSelectedKeyframeId(null); setTextValue('');
   };
   const search = useCallback(async (query: string) => {
     if (!searchStickers) return;
@@ -164,7 +164,7 @@ export function EsogramMediaEditor({
       isAnimated: Boolean(item.isAnimated), width: item.width ?? 240, height: item.height ?? 240,
     };
     changeLayers(addPhotoLayer(recipe.layers, layer));
-    setSelectedLayerId(layer.id); onStickerUsed?.(item.id);
+    setSelectedLayerId(layer.id); setSelectedKeyframeId(null); onStickerUsed?.(item.id);
   };
   const patchSelected = (patch: Partial<PhotoLayer>) => {
     if (!selectedLayerId) return;
@@ -475,7 +475,7 @@ export function EsogramMediaEditor({
           const pan = PanResponder.create({
             onStartShouldSetPanResponder: () => true,
             onMoveShouldSetPanResponder: () => true,
-            onPanResponderGrant: () => { startX = layer.x; startY = layer.y; setSelectedLayerId(layer.id); },
+            onPanResponderGrant: () => { startX = layer.x; startY = layer.y; setSelectedLayerId(layer.id); setSelectedKeyframeId(null); },
             onPanResponderMove: (_, gesture) => {
               if (previewSize.width <= 0 || previewSize.height <= 0) return;
               changeLayers(updatePhotoLayer(recipe.layers, layer.id, {
