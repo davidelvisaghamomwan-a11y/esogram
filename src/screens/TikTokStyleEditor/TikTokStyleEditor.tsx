@@ -45,6 +45,8 @@ import {
 import type { FilterName, MediaAsset, StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS, FILTER_TABS, type FilterTab } from '@/src/data/editorPresets';
+import EffectOverlay from '@/src/components/reel/EffectOverlay';
+import { REEL_EFFECTS, findReelEffect } from '@/lib/reelEffects';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
@@ -96,7 +98,7 @@ export type TikTokStyleEditorProps = {
 
 type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
-type Panel = 'stickers' | 'filters' | null;
+type Panel = 'stickers' | 'filters' | 'effects' | null;
 type Layer = { color: string; opacity: number } | null;
 /** The cover: a frame of the video, or a picture from the gallery. */
 type CoverChoice = { kind: 'frame' | 'picture'; uri: string } | null;
@@ -252,6 +254,7 @@ function StaticFrame({
   stickers,
   strokes,
   captions,
+  effect,
   width,
   height,
 }: {
@@ -261,6 +264,7 @@ function StaticFrame({
   stickers: StickerOverlay[];
   strokes: DrawStroke[];
   captions: CaptionItem[];
+  effect?: { id: string; name: string } | null;
   width: number;
   height: number;
 }) {
@@ -269,6 +273,7 @@ function StaticFrame({
       <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
       <DrawingLayer strokes={strokes} width={width} height={height} />
+      {effect ? <EffectOverlay effect={effect} rounded={0} /> : null}
       <CaptionLayer captions={captions} width={width} />
       {texts.map((item) => (
         <OverlayPlacement key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
@@ -347,6 +352,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [brushSize, setBrushSize] = useState(8);
   const activeStroke = useRef<DrawStroke | null>(null);
   const [filterTab, setFilterTab] = useState<FilterTab>('Portrait');
+  const [effectId, setEffectId] = useState('normal');
   const [coverOpen, setCoverOpen] = useState(false);
   const [cover, setCover] = useState<CoverChoice>(null);
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
@@ -398,6 +404,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const selectedText = selection?.kind === 'text' ? texts.find((item) => item.id === selection.id) : undefined;
   const slide = clip?.type === 'photo' ? photoSlideSpan(clips, currentClip, speed) : null;
   const layer = filterLayer(filter, filterIntensity);
+  // The chosen reel effect, or null for None. Drawn over the picture or video and baked into the export.
+  const activeEffect = effectId === 'normal' ? null : findReelEffect(effectId);
 
   // A photo slide shows its overlays for the whole slide; a video shows them at the playhead.
   const isVisible = useCallback(
@@ -560,6 +568,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               texts={overlaysIn(state.texts, span).filter((item) => item.text.trim())}
               stickers={overlaysIn(state.stickers, span)}
               captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
+              effect={activeEffect}
               width={screenWidth}
               height={screenHeight}
             />
@@ -580,7 +589,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -598,6 +607,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         textLayers.length > 0 ||
         stickerLayers.length > 0 ||
         captionLayers.length > 0 ||
+        activeEffect !== null ||
         stateLayer !== null ||
         strokes.length > 0 ||
         state.clips.length > 1 ||
@@ -622,6 +632,19 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               </OverlayPlacement>
             ),
           })),
+          ...(activeEffect
+            ? [
+                {
+                  start: 0,
+                  end: total,
+                  node: (
+                    <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
+                      <EffectOverlay effect={activeEffect} rounded={0} />
+                    </View>
+                  ),
+                },
+              ]
+            : []),
           ...captionLayers.map((item) => ({
             start: item.start,
             end: item.end,
@@ -689,7 +712,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         videoVolume,
         voiceover,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -705,7 +728,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -1041,14 +1064,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
         caption,
         audience,
-        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover, captions }),
+        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect }),
       };
       await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
       setNotice('Draft saved on this device.');
     } catch {
       setError('Could not save the draft.');
     }
-  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover, captions]);
+  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover, captions, activeEffect]);
 
   // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
   const postStory = useCallback(async () => {
@@ -1138,6 +1161,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         {layer ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} />
         ) : null}
+        {activeEffect ? <EffectOverlay effect={activeEffect} rounded={0} /> : null}
         <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={screenWidth} height={screenHeight} />
         <CaptionLayer captions={visibleCaptions} width={screenWidth} />
 
@@ -1237,6 +1261,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <RailButton label="Text" icon="Aa" accessibilityLabel="Add text" disabled={busy} onPress={onAddText} />
           <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
+          <RailButton label="Effects" icon="✦" accessibilityLabel="Effects" selected={panel === 'effects'} disabled={busy} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
           <RailButton label="Draw" icon="✎" accessibilityLabel="Draw" selected={drawing} disabled={busy} onPress={startDrawing} />
           <RailButton label="Cover" icon="▣" accessibilityLabel="Cover" selected={coverOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCoverOpen(true); }} />
           <RailButton label="Voiceover" icon="🎙" accessibilityLabel="Voiceover" selected={voiceOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setVoiceOpen(true); }} />
@@ -1595,6 +1620,38 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               />
             ))}
           </View>
+        </View>
+      ) : null}
+
+      {/* Effects sheet: the reel effects; each tile previews live and None removes the effect. */}
+      {panel === 'effects' && step === 'edit' && !drawing ? (
+        <View style={styles.filtersSheet}>
+          <View style={styles.filterHeader}>
+            <Text style={styles.sectionLabel}>Effects</Text>
+            <ToolButton label="Done" onPress={() => setPanel(null)} />
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+            {REEL_EFFECTS.map((item) => {
+              const selected = effectId === item.id;
+              const thumbUri = picked[0]?.type === 'photo' ? picked[0].uri : null;
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Effect ${item.name}`}
+                  accessibilityState={{ selected }}
+                  onPress={() => setEffectId(item.id)}
+                  disabled={busy}
+                  style={styles.filterTile}>
+                  <View style={[styles.filterThumb, selected && styles.filterThumbSelected]}>
+                    {thumbUri ? <Image source={{ uri: thumbUri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+                    <EffectOverlay effect={item} rounded={0} />
+                  </View>
+                  <Text style={[styles.filterName, selected && styles.chipLabelSelected]}>{item.id === 'normal' ? '⊘' : item.name}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </View>
       ) : null}
 
