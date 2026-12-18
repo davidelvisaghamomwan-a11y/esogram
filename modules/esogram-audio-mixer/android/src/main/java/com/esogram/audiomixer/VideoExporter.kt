@@ -7,14 +7,21 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.DefaultGainProvider
+import androidx.media3.common.audio.GainProcessor
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.audio.ToInt16PcmAudioProcessor
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.Presentation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
@@ -27,10 +34,10 @@ import androidx.media3.transformer.Transformer
 import expo.modules.kotlin.Promise
 import java.io.File
 import java.io.InputStream
-import kotlin.math.max
+import java.util.UUID
 
 /**
- * Exports one video from kept source segments and timed PNG overlays.
+ * Exports ordered video segments and timed PNG overlays as one MP4.
  *
  * Media3 concatenates the kept segments, so deleted gaps never appear in the
  * output. Each overlay PNG is drawn only inside its start/end window.
@@ -39,20 +46,17 @@ import kotlin.math.max
 object VideoExporter {
   fun export(
     context: Context,
-    videoUri: String,
+    videoUri: String?,
     options: VideoExportOptions,
     promise: Promise,
   ) {
-    if (videoUri.isBlank()) {
-      promise.reject("ERR_VIDEO_EXPORT", "Choose a video first.", null)
-      return
-    }
-
     val segments = options.segments.orEmpty()
-      .map { it.startMs to it.endMs }
-      .filter { (start, end) -> start >= 0.0 && end - start > 10.0 }
-    if (segments.isEmpty()) {
-      promise.reject("ERR_VIDEO_EXPORT", "Nothing to export. Keep at least one clip.", null)
+    val speed = options.speed
+    if (segments.isEmpty() || !speed.isFinite() || speed !in 0.25..4.0 ||
+      segments.any { it.startMs < 0.0 || !it.startMs.isFinite() || !it.endMs.isFinite() ||
+        it.endMs - it.startMs <= 10.0 || (it.sourceUri ?: videoUri).isNullOrBlank() }
+    ) {
+      promise.reject("ERR_VIDEO_EXPORT", "Choose valid video clips to export.", null)
       return
     }
 
@@ -61,7 +65,7 @@ object VideoExporter {
     try {
       options.overlays.orEmpty().forEach { overlay ->
         if (overlay.imageUri.isBlank()) return@forEach
-        val startMs = max(0.0, overlay.startMs)
+        val startMs = overlay.startMs.coerceAtLeast(0.0)
         val endMs = overlay.endMs
         if (endMs <= startMs) return@forEach
         val bitmap = bitmapCache.getOrPut(overlay.imageUri) {
@@ -82,60 +86,84 @@ object VideoExporter {
       return
     }
 
-    val editedItems = segments.map { (startMs, endMs) ->
-      val mediaItem = MediaItem.Builder()
-        .setUri(Uri.parse(videoUri))
-        .setClippingConfiguration(
-          MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(startMs.toLong())
-            .setEndPositionMs(endMs.toLong())
-            .build()
+    val composition: Composition
+    try {
+      val editedItems = segments.map { segment ->
+        val mediaItem = MediaItem.Builder()
+          .setUri(Uri.parse(segment.sourceUri ?: requireNotNull(videoUri)))
+          .setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder()
+              .setStartPositionMs(segment.startMs.toLong())
+              .setEndPositionMs(segment.endMs.toLong())
+              .build()
+          )
+          .build()
+        val effects = mutableListOf<Effect>()
+        if (options.width > 0 && options.height > 0) {
+          effects.add(Presentation.createForWidthAndHeight(
+            options.width, options.height, Presentation.LAYOUT_SCALE_TO_FIT
+          ))
+        }
+        if (options.maxFrameRate in 1..60) {
+          effects.add(FrameDropEffect.createDefaultFrameDropEffect(options.maxFrameRate.toFloat()))
+        }
+        val audio: List<AudioProcessor> = if (options.cameraVolume >= 1.0) emptyList() else listOf(
+          ToInt16PcmAudioProcessor(),
+          GainProcessor(DefaultGainProvider.Builder(options.cameraVolume.coerceIn(0.0, 1.0).toFloat()).build()),
         )
-        .build()
-      EditedMediaItem.Builder(mediaItem).build()
-    }
+        val builder = EditedMediaItem.Builder(mediaItem).setEffects(Effects(audio, effects))
+        if (speed != 1.0) builder.setSpeed(object : SpeedProvider {
+          override fun getSpeed(timeUs: Long): Float = speed.toFloat()
+          override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+        })
+        builder.build()
+      }
 
-    val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
-    val compositionBuilder = Composition.Builder(listOf(sequence))
-    if (overlays.isNotEmpty()) {
-      val videoEffects: List<Effect> = listOf(OverlayEffect(overlays))
-      compositionBuilder.setEffects(Effects(emptyList<AudioProcessor>(), videoEffects))
+      val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
+      val builder = Composition.Builder(listOf(sequence))
+      if (overlays.isNotEmpty()) {
+        builder.setEffects(Effects(emptyList<AudioProcessor>(), listOf(OverlayEffect(overlays))))
+      }
+      composition = builder.build()
+    } catch (error: Throwable) {
+      promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not prepare the timeline.", error)
+      return
     }
-    val composition = compositionBuilder.build()
-    val expectedDurationMs = segments.sumOf { (start, end) -> max(1.0, end - start).toLong() }
-    val outputFile = File(context.cacheDir, "esogram-video-export-${System.currentTimeMillis()}.mp4")
+    val expectedDurationMs = (segments.sumOf { it.endMs - it.startMs } / speed).toLong()
+    val outputFile = File(context.cacheDir, "esogram-video-export-${UUID.randomUUID()}.mp4")
 
     // Media3 Transformer must be created and started on the main looper.
     Handler(Looper.getMainLooper()).post {
-      val transformer = Transformer.Builder(context)
-        .addListener(object : Transformer.Listener {
-          override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-            if (!outputFile.exists() || outputFile.length() <= 0L) {
-              promise.reject("ERR_VIDEO_EXPORT", "The exported video is empty.", null)
-              return
-            }
-            val actualDurationMs = readDurationMs(context, outputFile) ?: expectedDurationMs
-            promise.resolve(
-              mapOf(
-                "uri" to Uri.fromFile(outputFile).toString(),
-                "durationMs" to actualDurationMs,
-              )
-            )
-          }
-
-          override fun onError(
-            composition: Composition,
-            exportResult: ExportResult,
-            exportException: ExportException,
-          ) {
-            outputFile.delete()
-            val message = exportException.message ?: "Video export failed"
-            promise.reject("ERR_VIDEO_EXPORT", "$message (${exportException.errorCodeName})", exportException)
-          }
-        })
-        .build()
-
       try {
+        val transformer = Transformer.Builder(context)
+          .addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+              if (!outputFile.exists() || outputFile.length() <= 0L) {
+                outputFile.delete()
+                promise.reject("ERR_VIDEO_EXPORT", "The exported video is empty.", null)
+                return
+              }
+              val actualDurationMs = readDurationMs(context, outputFile) ?: expectedDurationMs
+              promise.resolve(
+                mapOf(
+                  "uri" to Uri.fromFile(outputFile).toString(),
+                  "durationMs" to actualDurationMs,
+                )
+              )
+            }
+
+            override fun onError(
+              composition: Composition,
+              exportResult: ExportResult,
+              exportException: ExportException,
+            ) {
+              outputFile.delete()
+              val message = exportException.message ?: "Video export failed"
+              promise.reject("ERR_VIDEO_EXPORT", "$message (${exportException.errorCodeName})", exportException)
+            }
+          })
+          .build()
+
         transformer.start(composition, outputFile.absolutePath)
       } catch (error: Throwable) {
         outputFile.delete()

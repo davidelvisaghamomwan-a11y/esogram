@@ -10,6 +10,7 @@
  * picked source range goes to the Editor.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import * as ImagePicker from 'expo-image-picker';
@@ -42,6 +43,14 @@ import { clamp, formatDuration } from '../utils/format';
 
 const MAX_SELECT = 10;
 const MIN_IMPORT_SECONDS = 1;
+
+// On web, expo-av maps shouldPlay to the HTML autoplay attribute, which does
+// not pause or resume a video that has already started.
+function syncWebVideo(video: Video | null, shouldPlay: boolean) {
+  if (Platform.OS === 'web' && video) {
+    void video.setStatusAsync({ shouldPlay }).catch(() => {});
+  }
+}
 
 function titleForMode(mode: CreateMode): string {
   if (mode === 'post') return 'New post';
@@ -76,6 +85,7 @@ function toAsset(asset: MediaLibrary.Asset): MediaAsset {
 
 type TrimModalProps = {
   asset: MediaAsset | null;
+  shouldPlay: boolean;
   start: number;
   end: number;
   onChangeStart: (value: number) => void;
@@ -86,6 +96,7 @@ type TrimModalProps = {
 
 function TrimImportModal({
   asset,
+  shouldPlay,
   start,
   end,
   onChangeStart,
@@ -93,6 +104,11 @@ function TrimImportModal({
   onCancel,
   onImport,
 }: TrimModalProps) {
+  const videoRef = useRef<Video>(null);
+  useEffect(() => {
+    syncWebVideo(videoRef.current, shouldPlay);
+  }, [asset?.uri, shouldPlay]);
+
   return (
     <Modal visible={asset !== null} transparent animationType="slide" statusBarTranslucent onRequestClose={onCancel}>
       <View style={styles.trimRoot}>
@@ -111,10 +127,12 @@ function TrimImportModal({
 
             <View style={styles.trimPreview}>
               <Video
+                ref={videoRef}
                 source={{ uri: asset.uri }}
                 style={StyleSheet.absoluteFill}
                 resizeMode={ResizeMode.CONTAIN}
-                shouldPlay
+                shouldPlay={shouldPlay}
+                onLoad={() => syncWebVideo(videoRef.current, shouldPlay)}
                 isLooping
                 volume={1}
                 useNativeControls={false}
@@ -167,6 +185,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
   onOpenStory?: (asset: MediaAsset) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const focused = useIsFocused();
   const isWeb = Platform.OS === 'web';
   const { height: winH, width: winW } = useWindowDimensions();
   const [mode, setMode] = useState<CreateMode>(route.params?.mode ?? 'reel');
@@ -206,6 +225,8 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
   const [multiSelect, setMultiSelect] = useState(false);
   const [previewCrop, setPreviewCrop] = useState(true);
   const [previewPlaying, setPreviewPlaying] = useState(true);
+  const previewRef = useRef<Video>(null);
+  const [appActive, setAppActive] = useState(() => AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
   const [trimAsset, setTrimAsset] = useState<MediaAsset | null>(null);
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
@@ -224,6 +245,16 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
 
   // The first gallery photo is a preview. Reel import still requires a clip.
   const previewAsset = activeAsset ?? allAssets.find((asset) => asset.type === 'photo' && asset.uri);
+  const shouldPlayPreview = previewPlaying && focused && appActive && !trimAsset;
+
+  useEffect(() => {
+    syncWebVideo(previewRef.current, shouldPlayPreview);
+  }, [previewAsset?.uri, shouldPlayPreview]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => setAppActive(state === 'active'));
+    return () => subscription.remove();
+  }, []);
 
   /* ------------------------------- Library -------------------------------- */
 
@@ -542,12 +573,14 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
           previewAsset.type === 'video' ? (
             <>
               <Video
+                ref={previewRef}
                 source={{ uri: previewAsset.uri }}
                 style={StyleSheet.absoluteFill}
                 resizeMode={previewCrop ? ResizeMode.COVER : ResizeMode.CONTAIN}
-                shouldPlay={previewPlaying}
+                shouldPlay={shouldPlayPreview}
+                onLoad={() => syncWebVideo(previewRef.current, shouldPlayPreview)}
                 isLooping
-                isMuted
+                isMuted={mode !== 'reel'}
                 useNativeControls={false}
               />
               <TouchableOpacity
@@ -709,6 +742,7 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
 
       <TrimImportModal
         asset={trimAsset}
+        shouldPlay={focused && appActive}
         start={trimStart}
         end={trimEnd}
         onChangeStart={(value) => setTrimStart(clamp(value, 0, Math.max(0, trimEnd - MIN_IMPORT_SECONDS)))}

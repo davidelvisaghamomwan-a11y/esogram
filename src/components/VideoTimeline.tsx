@@ -80,6 +80,7 @@ function loadFrames(uri: string, duration: number): Promise<string[]> {
 
 type Props = {
   onSelectClip: (index: number) => void;
+  onAddClips: () => void;
   onLongPressClip: (clipId: string) => void;
   onSelectText: (id: string) => void;
   onSelectSticker: (id: string) => void;
@@ -127,6 +128,7 @@ function ClipStrip({ clip, frames, width }: { clip: EditorClip; frames: string[]
 
 export function VideoTimeline({
   onSelectClip,
+  onAddClips,
   onLongPressClip,
   onSelectText,
   onSelectSticker,
@@ -357,6 +359,10 @@ export function VideoTimeline({
           <Text style={styles.zoomHint}>Pinch to zoom</Text>
         </View>
         <View style={styles.headerActions}>
+          <TouchableOpacity style={styles.headerBtn} onPress={onAddClips}
+            accessibilityRole="button" accessibilityLabel="Add video clips">
+            <Ionicons name="add" size={18} color={colors.text} />
+          </TouchableOpacity>
           <TouchableOpacity
             style={styles.headerBtn}
             onPress={handleSplit}

@@ -12,6 +12,7 @@ export async function mixVideoAudio(
   videoUri: string,
   audiusTrackId: string,
   options: ReelAudioMixOptions,
+  persist = true,
 ): Promise<{ uri: string; durationMs: number }> {
   if (!audiusTrackId.trim()) throw new Error('Choose a valid Audius track before publishing.');
   const streamUri = getAudiusStreamUrl(audiusTrackId);
@@ -20,6 +21,7 @@ export async function mixVideoAudio(
   }
 
   const result = await AudioMixer.mix(videoUri, streamUri, options);
+  if (!persist) return result;
   const uri = await persistEditorExport(result.uri, `esogram-reel-mix-${Date.now()}.mp4`);
   return { uri, durationMs: result.durationMs };
 }
