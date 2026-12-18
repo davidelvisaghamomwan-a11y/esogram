@@ -122,11 +122,41 @@ function drawDrawingLayer(
       const point = stroke.points[i];
       path.lineTo((point.x - 0.5) * width, (point.y - 0.5) * height);
     }
-    const paint = makePaint(stroke.color, stroke.opacity * layer.opacity);
+    const baseWidth = Math.max(1, stroke.width * Math.max(width, height) / 1080);
+    const opacity = Math.max(0, Math.min(1, stroke.opacity * layer.opacity));
+    const paint = makePaint(stroke.color, opacity);
     paint.setStyle(Skia.PaintStyle.Stroke);
-    paint.setStrokeWidth(Math.max(1, stroke.width * Math.max(width, height) / 1080));
     paint.setStrokeCap(Skia.StrokeCap.Round);
     paint.setStrokeJoin(Skia.StrokeJoin.Round);
+
+    // Keep brush semantics in the saved recipe instead of silently flattening
+    // every stroke into an identical pen line.
+    if (stroke.tool === 'eraser') {
+      paint.setBlendMode(Skia.BlendMode.Clear);
+      paint.setStrokeWidth(baseWidth * 2.5);
+      canvas.drawPath(path, paint);
+      continue;
+    }
+    if (stroke.tool === 'marker') {
+      paint.setAlphaf(opacity * 0.48);
+      paint.setStrokeWidth(baseWidth * 2.1);
+      canvas.drawPath(path, paint);
+      continue;
+    }
+    if (stroke.tool === 'neon') {
+      const glow = makePaint(stroke.color, opacity * 0.22);
+      glow.setStyle(Skia.PaintStyle.Stroke);
+      glow.setStrokeWidth(baseWidth * 3.2);
+      glow.setStrokeCap(Skia.StrokeCap.Round);
+      glow.setStrokeJoin(Skia.StrokeJoin.Round);
+      canvas.drawPath(path, glow);
+      paint.setColor(Skia.Color('#FFFFFF'));
+      paint.setAlphaf(opacity * 0.92);
+      paint.setStrokeWidth(Math.max(1, baseWidth * 0.52));
+      canvas.drawPath(path, paint);
+      continue;
+    }
+    paint.setStrokeWidth(baseWidth);
     canvas.drawPath(path, paint);
   }
   canvas.restore();
