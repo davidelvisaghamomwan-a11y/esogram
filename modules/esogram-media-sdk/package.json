@@ -1,0 +1,12 @@
+{
+  "name": "@esogram/media-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Esogram's own photo and video editing SDK for React Native.",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "peerDependencies": {
+    "react": ">=18",
+    "react-native": ">=0.76"
+  }
+}
