@@ -24,13 +24,15 @@ Esogram's independently maintained photo and video editing SDK.
 - Immutable add, update, remove and reorder operations.
 - Shared drag, pinch-scale and rotation transform helpers.
 - GIPHY response normalizer for sticker search results.
+- Video edit recipe controls for trim in/out points, playback speed, original-audio mute, and a typed soundtrack selection returned by a host-provided Esogram music-picker adapter.
 - No GIPHY key is shipped in the SDK. Connect the host app's existing GIPHY integration through a Worker-backed search adapter.
 
 ## Remaining implementation and verification
 
 - Android and iOS device verification of photo preview/export parity and image quality.
 - Animated GIF sticker rasterization policy for still JPEG export (choose a representative frame; preserve animation in story/video export).
-- Native video rendering/export on Android (Media3 Transformer) and iOS (AVFoundation). The current video timeline model validates trims, splits, playback speed and audio-track placement; it is not yet a transcoder and must not be presented as an exported video.
+- Connect the editor's music-picker callback to Esogram's real licensed/catalogue-backed music picker; no static or fabricated track list is bundled.
+- Native video rendering/export on Android (Media3 Transformer) and iOS (AVFoundation), including composited text/sticker/effect layers and the selected soundtrack. The current video timeline model and editor controls produce an edit recipe only; they are not yet a transcoder and must not be presented as an exported video.
 
 The app must not treat a recipe or preview as a finished exported asset. The SDK remains isolated from Esogram's production editor until integration is explicitly approved.
 
