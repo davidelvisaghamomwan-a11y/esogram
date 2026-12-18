@@ -128,7 +128,7 @@ export default function MediaStudioRoute() {
       <Pressable onPress={pickMedia} disabled={busy} style={styles.pickButton}>
         {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.pickText}>Choose photo or video</Text>}
       </Pressable>
-      <Text style={styles.note}>Edited photos are handed directly to Esogram. Native video rendering and Reel export are still in development.</Text>
+      <Text style={styles.note}>Edited photos continue to Posts or Stories. Edited videos are rendered natively and continue to Reel publishing; device export checks are running.</Text>
     </SafeAreaView>
   );
 }
