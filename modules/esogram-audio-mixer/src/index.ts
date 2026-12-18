@@ -16,6 +16,7 @@ export type VideoExportOverlay = { imageUri: string; startMs: number; endMs: num
 export type VideoExportAudioTrack = {
   id: string;
   uri: string;
+  startAtMs: number;
   sourceStartMs: number;
   sourceEndMs: number;
   volume: number;
