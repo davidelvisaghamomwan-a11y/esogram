@@ -1,0 +1,47 @@
+name: Esogram Media SDK checks
+
+on:
+  push:
+    branches:
+      - feature/esogram-media-sdk
+    paths:
+      - 'modules/esogram-media-sdk/**'
+      - 'scripts/media-sdk-layers.test.mts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/media-sdk-check.yml'
+  pull_request:
+    paths:
+      - 'modules/esogram-media-sdk/**'
+      - 'scripts/media-sdk-layers.test.mts'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: media-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  media-sdk:
+    name: Media SDK tests and TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Test SDK layer operations
+        run: npm run test:media-sdk
+      - name: TypeScript validation
+        run: npx tsc --noEmit
