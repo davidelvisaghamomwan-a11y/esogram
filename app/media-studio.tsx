@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
+import { router } from 'expo-router';
 import { ActivityIndicator, Alert, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { EsogramMediaEditor, type EsogramMediaAsset, type EsogramMediaMode } from '@esogram/media-sdk';
+import { useCreateStore } from '@/store/createStore';
+import { gifPreview, gifUrl, searchGifs } from '@/lib/giphy';
 
 export default function MediaStudioRoute() {
   const [asset, setAsset] = useState<EsogramMediaAsset | null>(null);
-  const [mode, setMode] = useState<EsogramMediaMode>('reel');
+  const [mode, setMode] = useState<EsogramMediaMode>('post');
   const [busy, setBusy] = useState(false);
 
   const pickMedia = async () => {
@@ -42,12 +45,34 @@ export default function MediaStudioRoute() {
         mode={mode}
         onClose={() => setAsset(null)}
         onRecipeChange={() => {}}
-        onRequestExport={(_asset, recipe, exportedUri) => {
-          if (exportedUri) {
-            Alert.alert('Photo exported', `Your cropped and rotated photo is ready on this device.\n\n${exportedUri}`, [{ text: 'OK' }]);
-          } else if (recipe.kind === 'video') {
-            Alert.alert('Video export not ready', 'The video rendering pipeline is the next SDK milestone. Your original video has not been changed.');
+        searchStickers={async (query) => {
+          const results = await searchGifs(query, true, 24);
+          return results.map((gif) => ({
+            id: gif.id, title: gif.title, previewUri: gifPreview(gif),
+            uri: gifUrl(gif) || gifPreview(gif), isAnimated: true,
+          }));
+        }}
+        onRequestExport={async (sourceAsset, recipe, exportedUri) => {
+          if (sourceAsset.kind === 'video') {
+            Alert.alert('Video renderer in development', 'Your original video is safe. Video export with music, text and effects is not enabled until the native Android and iOS renderer is ready.');
+            return;
           }
+          if (!exportedUri) throw new Error('The photo renderer did not return an exported image.');
+          if (mode === 'story') {
+            router.replace({ pathname: '/story/editor', params: { uri: exportedUri, kind: 'photo' } });
+            return;
+          }
+          if (mode !== 'post') {
+            Alert.alert('Choose a video for Reels', 'Reels require a video. Choose Post or Story for this photo.');
+            return;
+          }
+          useCreateStore.getState().setKind('post');
+          useCreateStore.getState().setMedia([{
+            uri: exportedUri, originalUri: sourceAsset.uri, type: 'image',
+            fileName: 'esogram-edited-photo.jpg', mimeType: 'image/jpeg', fileSize: null,
+            width: sourceAsset.width ?? 0, height: sourceAsset.height ?? 0, editedExport: true,
+          }]);
+          router.replace('/create/caption' as never);
         }}
       />
     );
@@ -57,10 +82,10 @@ export default function MediaStudioRoute() {
     <SafeAreaView style={styles.root}>
       <View style={styles.header}>
         <Text style={styles.brand}>esogram</Text>
-        <Text style={styles.subtitle}>MEDIA STUDIO · PREVIEW</Text>
+        <Text style={styles.subtitle}>ESOGRAM MEDIA STUDIO</Text>
       </View>
       <Text style={styles.title}>Create something worth sharing.</Text>
-      <Text style={styles.description}>Choose a photo or video to open the first Esogram Media SDK editor prototype.</Text>
+      <Text style={styles.description}>Edit your photo, then continue straight to Esogram's Post or Story publishing flow.</Text>
       <View style={styles.modeRow}>
         {(['post', 'story', 'reel'] as const).map(item => (
           <Pressable key={item} onPress={() => setMode(item)} style={[styles.mode, mode === item && styles.modeActive]}>
@@ -71,7 +96,7 @@ export default function MediaStudioRoute() {
       <Pressable onPress={pickMedia} disabled={busy} style={styles.pickButton}>
         {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.pickText}>Choose photo or video</Text>}
       </Pressable>
-      <Text style={styles.note}>Prototype only: editing recipes and preview are available. Final rendered export is being built separately.</Text>
+      <Text style={styles.note}>Edited photos are handed directly to Esogram. Native video rendering and Reel export are still in development.</Text>
     </SafeAreaView>
   );
 }
