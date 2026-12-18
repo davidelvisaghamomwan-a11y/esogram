@@ -1,4 +1,5 @@
 import AudioMixer from '@esogram/audio-mixer';
+import { File } from 'expo-file-system';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
 import { buildVideoTimelinePlan, createVideoTimelineFromRecipe } from './video-timeline';
 import { renderVideoOverlay, renderVideoOverlayLayer } from './photo-renderer';
@@ -57,13 +58,20 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
     };
   });
 
-  const result = await AudioMixer.exportVideo(plan.sourceUri, {
-    segments: plan.segments.map(segment => ({ startMs: segment.sourceStartMs, endMs: segment.sourceEndMs, speed: segment.speed })),
-    overlays,
-    muted: plan.muted,
-    audioTracks,
-    transitions: plan.transitions,
-  });
-  if (!result.uri || !result.uri.startsWith('file://')) throw new Error('The native video renderer did not return a local MP4 file.');
-  return { uri: result.uri, durationMs: result.durationMs, mimeType: 'video/mp4', renderer: 'native' };
+  try {
+    const result = await AudioMixer.exportVideo(plan.sourceUri, {
+      segments: plan.segments.map(segment => ({ startMs: segment.sourceStartMs, endMs: segment.sourceEndMs, speed: segment.speed })),
+      overlays,
+      muted: plan.muted,
+      audioTracks,
+      transitions: plan.transitions,
+    });
+    if (!result.uri || !result.uri.startsWith('file://')) throw new Error('The native video renderer did not return a local MP4 file.');
+    return { uri: result.uri, durationMs: result.durationMs, mimeType: 'video/mp4', renderer: 'native' };
+  } finally {
+    // Native export has completed or failed; discard only temporary overlay PNGs.
+    overlays.forEach(overlay => {
+      try { new File(overlay.imageUri).delete(); } catch { /* cache cleanup is best effort */ }
+    });
+  }
 }
