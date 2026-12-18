@@ -15,6 +15,9 @@ export function normalizeLayerKeyframes(keyframes: LayerKeyframe[]): LayerKeyfra
     const timeMs = finite(frame.timeMs, 'time');
     if (timeMs < 0) throw new Error('Keyframe time cannot be negative.');
     const next: LayerKeyframe = { ...frame, timeMs };
+    if (next.easing !== undefined && !['linear', 'ease-in', 'ease-out', 'ease-in-out'].includes(next.easing)) {
+      throw new Error('Keyframe easing must be linear, ease-in, ease-out, or ease-in-out.');
+    }
     for (const key of ['x', 'y', 'scale', 'rotation', 'opacity'] as const) {
       if (next[key] !== undefined) finite(next[key]!, key);
     }
