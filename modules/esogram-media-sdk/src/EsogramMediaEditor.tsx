@@ -74,8 +74,8 @@ export function EsogramMediaEditor({
   useEffect(() => {
     if (asset.kind !== 'video') return;
     const timer = setInterval(() => {
-      const current = Math.max(0, videoPlayer.currentTime * 1000);
-      setPlayheadMs(Math.min(current, recipe.trimEndMs || (asset.durationMs ?? current)));
+      const current = Math.max(0, videoPlayer.currentTime * 1000 - recipe.trimStartMs);
+      setPlayheadMs(Math.min(current, recipe.trimEndMs - recipe.trimStartMs || (asset.durationMs ?? current)));
     }, 80);
     return () => clearInterval(timer);
   }, [asset.kind, videoPlayer, recipe.trimEndMs, asset.durationMs]);
@@ -296,15 +296,12 @@ export function EsogramMediaEditor({
     } : frame);
     patchSelected({ keyframes: normalizeLayerKeyframes(frames) } as Partial<PhotoLayer>);
   };
-  const keyframeDragResponders = useMemo(() => {
-    const frames = selectedLayer?.keyframes ?? [];
-    return Object.fromEntries(frames.map(frame => [frame.id, PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: () => setSelectedKeyframeId(frame.id),
-      onPanResponderRelease: (_, gesture) => moveKeyframeTime(frame.id, gesture.dx),
-    })]).map(([id, responder]) => [id, responder]));
-  }, [selectedLayer?.keyframes, keyframeTrackWidth, animationDurationMs]);
+  const createKeyframeDragResponder = (frame: LayerKeyframe) => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderGrant: () => setSelectedKeyframeId(frame.id),
+    onPanResponderRelease: (_, gesture) => moveKeyframeTime(frame.id, gesture.dx),
+  });
   // Drawing coordinates are normalized to the actual contained photo, not
   // the larger preview viewport (which can include letterboxed margins).
   const toPhotoPoint = useCallback((x: number, y: number): DrawingPoint => {
@@ -494,14 +491,14 @@ export function EsogramMediaEditor({
                 <Text style={styles.keyframeAddText}>＋ Add Keyframe</Text>
               </Pressable>
             </View>
-            <View style={styles.keyframeRuler} onLayout={event => setKeyframeTrackWidth(event.nativeEvent.layout.width)}>
+            <View style={styles.keyframeRuler} onLayout={event => setKeyframeTrackWidth(event.nativeEvent.layout.width)} onTouchStart={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); videoPlayer.currentTime = (time + recipe.trimStartMs) / 1000; }} onTouchMove={event => { const time = Math.max(0, Math.min(1, event.nativeEvent.locationX / Math.max(1, keyframeTrackWidth))) * animationDurationMs; setPlayheadMs(time); videoPlayer.currentTime = (time + recipe.trimStartMs) / 1000; }}>
               <View style={[styles.playheadLine, { left: Math.max(0, Math.min(keyframeTrackWidth, playheadMs / animationDurationMs * keyframeTrackWidth)) }]} />
               {(selectedLayer?.keyframes ?? []).map(frame => {
-                const responder = keyframeDragResponders[frame.id];
-                return <View key={frame.id} {...(responder?.panHandlers ?? {})}
+                const responder = createKeyframeDragResponder(frame);
+                return <View key={frame.id} {...responder.panHandlers}
                   style={[styles.keyframeDiamond, { left: Math.max(0, Math.min(keyframeTrackWidth - 12, frame.timeMs / animationDurationMs * keyframeTrackWidth - 6)) },
                     selectedKeyframeId === frame.id && styles.keyframeDiamondActive]}>
-                  <Pressable onPress={() => { setSelectedKeyframeId(frame.id); setPlayheadMs(frame.timeMs); if (asset.kind === 'video') videoPlayer.currentTime = frame.timeMs / 1000; }}>
+                  <Pressable onPress={() => { setSelectedKeyframeId(frame.id); setPlayheadMs(frame.timeMs); if (asset.kind === 'video') videoPlayer.currentTime = (frame.timeMs + recipe.trimStartMs) / 1000; }}>
                     <Text style={styles.keyframeDiamondGlyph}>◆</Text>
                   </Pressable>
                 </View>;
