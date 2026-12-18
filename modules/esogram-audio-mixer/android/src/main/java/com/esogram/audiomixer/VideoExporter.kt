@@ -11,6 +11,8 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.common.C
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
@@ -49,8 +51,7 @@ object VideoExporter {
     }
 
     val segments = options.segments.orEmpty()
-      .map { it.startMs to it.endMs }
-      .filter { (start, end) -> start >= 0.0 && end - start > 10.0 }
+      .filter { it.startMs >= 0.0 && it.endMs - it.startMs > 10.0 && it.speed >= 0.25 && it.speed <= 4.0 }
     if (segments.isEmpty()) {
       promise.reject("ERR_VIDEO_EXPORT", "Nothing to export. Keep at least one clip.", null)
       return
@@ -82,7 +83,9 @@ object VideoExporter {
       return
     }
 
-    val editedItems = segments.map { (startMs, endMs) ->
+    val editedItems = segments.map { segment ->
+      val startMs = segment.startMs
+      val endMs = segment.endMs
       val mediaItem = MediaItem.Builder()
         .setUri(Uri.parse(videoUri))
         .setClippingConfiguration(
@@ -92,7 +95,14 @@ object VideoExporter {
             .build()
         )
         .build()
-      EditedMediaItem.Builder(mediaItem).build()
+      val speed = segment.speed.toFloat()
+      EditedMediaItem.Builder(mediaItem)
+        .setRemoveAudio(options.muted)
+        .setSpeed(object : SpeedProvider {
+          override fun getSpeed(presentationTimeUs: Long): Float = speed
+          override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+        })
+        .build()
     }
 
     val sequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
@@ -102,7 +112,7 @@ object VideoExporter {
       compositionBuilder.setEffects(Effects(emptyList<AudioProcessor>(), videoEffects))
     }
     val composition = compositionBuilder.build()
-    val expectedDurationMs = segments.sumOf { (start, end) -> max(1.0, end - start).toLong() }
+    val expectedDurationMs = segments.sumOf { max(1.0, (it.endMs - it.startMs) / it.speed).toLong() }
     val outputFile = File(context.cacheDir, "esogram-video-export-${System.currentTimeMillis()}.mp4")
 
     // Media3 Transformer must be created and started on the main looper.
