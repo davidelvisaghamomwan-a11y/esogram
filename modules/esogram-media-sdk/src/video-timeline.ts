@@ -78,11 +78,19 @@ export function createVideoTimelineFromRecipe(asset: EsogramMediaAsset, recipe: 
     volume: 1,
     loop: false,
   }] : [];
+  const editedSegments = recipe.videoSegments?.length
+    ? recipe.videoSegments
+    : [{ id: 'segment-1', startMs: start, endMs: end, speed }];
   return {
     version: 1,
     sourceUri: asset.uri,
     sourceDurationMs: duration,
-    segments: [{ id: 'segment-1', sourceStartMs: start, sourceEndMs: end, speed }],
+    segments: editedSegments.map(segment => ({
+      id: segment.id,
+      sourceStartMs: segment.startMs,
+      sourceEndMs: segment.endMs,
+      speed: segment.speed,
+    })),
     audioTracks,
     muted: recipe.muted,
   };
