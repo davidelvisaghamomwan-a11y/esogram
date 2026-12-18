@@ -24,7 +24,7 @@ Esogram's independently maintained photo and video editing SDK.
 - Immutable add, update, remove and reorder operations.
 - Shared drag, pinch-scale and rotation transform helpers.
 - GIPHY response normalizer for sticker search results.
-- Video edit recipe controls for trim in/out points, playback speed, original-audio mute, and a typed soundtrack selection returned by a host-provided Esogram music-picker adapter.
+- Video edit recipe controls for trim in/out points, playback speed, original-audio mute, and soundtrack selection with independent music in/out points and volume. Track results come from a host-provided Esogram music-picker/search adapter.
 - No GIPHY key is shipped in the SDK. Connect the host app's existing GIPHY integration through a Worker-backed search adapter.
 
 ## Remaining implementation and verification
@@ -32,7 +32,7 @@ Esogram's independently maintained photo and video editing SDK.
 - Android and iOS device verification of photo preview/export parity and image quality.
 - Animated GIF sticker rasterization policy for still JPEG export (choose a representative frame; preserve animation in story/video export).
 - Connect the editor's music-picker callback to Esogram's real licensed/catalogue-backed music picker; no static or fabricated track list is bundled.
-- Recipe-to-timeline conversion now carries trim, speed, original-audio mute and selected soundtrack into a validated render plan; timeline helpers support multiple audio tracks and collision-safe segment splitting.
+- Recipe-to-timeline conversion carries clip trim, speed, original-audio mute, selected soundtrack, soundtrack trim and soundtrack volume into a validated render plan; timeline helpers support multiple audio tracks and collision-safe segment splitting.
 - Native video rendering/export is implemented as an initial pass on Android (Media3 Transformer) and iOS (AVFoundation), including kept source segments, playback speed, composited image overlays, original-audio mute, and an optional selected soundtrack mixed into the final MP4. This still requires native compilation and physical-device verification on both platforms; do not treat it as production-ready until those checks pass. The timeline model is a render plan, not yet a transcoder and must not be presented as an exported video.
 
 The app must not treat a recipe or preview as a finished exported asset. A selected soundtrack is now passed into the native export options instead of being silently omitted. The SDK remains isolated from Esogram's production editor until integration is explicitly approved.
