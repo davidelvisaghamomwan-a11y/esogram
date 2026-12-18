@@ -214,7 +214,7 @@ enum VideoExporter {
           let scale = CAKeyframeAnimation(keyPath: "transform.scale")
           scale.values = sampleTimes.map { interpolate($0, { $0.scale }, overlay.scale) / max(0.001, overlay.scale) }
           let rotation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-          rotation.values = sampleTimes.map { (interpolate($0, { $0.rotation }, overlay.rotation) - overlay.rotation) * .pi / 180 }
+          rotation.values = sampleTimes.map { -(interpolate($0, { $0.rotation }, overlay.rotation) - overlay.rotation) * .pi / 180 }
           let opacity = CAKeyframeAnimation(keyPath: "opacity")
           opacity.values = sampleTimes.map { interpolate($0, { $0.opacity }, overlay.opacity) }
           for animation in [position, scale, rotation, opacity] {
