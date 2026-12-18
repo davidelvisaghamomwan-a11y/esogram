@@ -31,7 +31,7 @@ export default function AiCharactersScreen() {
   const [photos, setPhotos] = useState<PickedMedia[]>([]);
   const [video, setVideo] = useState<PickedMedia | null>(null);
   const [concept, setConcept] = useState('');
-  const [instagramUrl, setInstagramUrl] = useState('');
+  const [instagramUrl, setInstagramUrl] = useState('https://www.instagram.com/emmaliatofficial/');
   const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
   const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [brief, setBrief] = useState('');
