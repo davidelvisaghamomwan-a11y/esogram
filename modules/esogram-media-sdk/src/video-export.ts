@@ -39,6 +39,7 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
     overlays,
     muted: plan.muted,
     audioTracks,
+    transitions: plan.transitions,
   });
   if (!result.uri || !result.uri.startsWith('file://')) throw new Error('The native video renderer did not return a local MP4 file.');
   return { uri: result.uri, durationMs: result.durationMs, mimeType: 'video/mp4', renderer: 'native' };
