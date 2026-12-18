@@ -59,23 +59,25 @@ object VideoExporter {
     }
 
     val overlays = mutableListOf<TextureOverlay>()
-    val bitmapCache = HashMap<String, Bitmap>()
     try {
       options.overlays.orEmpty().forEach { overlay ->
         if (overlay.imageUri.isBlank()) return@forEach
         val startMs = max(0.0, overlay.startMs)
         val endMs = overlay.endMs
         if (endMs <= startMs) return@forEach
-        val bitmap = bitmapCache.getOrPut(overlay.imageUri) {
-          decodeBitmap(context, overlay.imageUri)
-            ?: throw IllegalStateException("Could not read an overlay image.")
-        }
+        val bitmap = decodeBitmap(context, overlay.imageUri)
+          ?: throw IllegalStateException("Could not read an overlay image.")
         overlays.add(
           TimedBitmapOverlay(
             bitmap = bitmap,
             startUs = (startMs * 1000.0).toLong(),
             endUs = (endMs * 1000.0).toLong(),
             opacity = overlay.opacity.coerceIn(0.0, 1.0).toFloat(),
+            baseX = overlay.x.coerceIn(0.0, 1.0).toFloat(),
+            baseY = overlay.y.coerceIn(0.0, 1.0).toFloat(),
+            baseScale = overlay.scale.coerceIn(0.01, 20.0).toFloat(),
+            baseRotation = overlay.rotation.toFloat(),
+            keyframes = overlay.keyframes.orEmpty(),
           )
         )
       }
@@ -241,6 +243,11 @@ object VideoExporter {
     private val startUs: Long,
     private val endUs: Long,
     private val opacity: Float,
+    private val baseX: Float,
+    private val baseY: Float,
+    private val baseScale: Float,
+    private val baseRotation: Float,
+    private val keyframes: List<VideoOverlayKeyframeOption>,
   ) : BitmapOverlay() {
     private var scaleX = 1f
     private var scaleY = 1f
@@ -254,10 +261,54 @@ object VideoExporter {
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
 
+    private data class Transform(val x: Float, val y: Float, val scale: Float, val rotation: Float, val opacity: Float)
+    private fun resolve(timeMs: Double): Transform {
+      val frames = keyframes.sortedBy { it.timeMs }
+      fun value(frame: VideoOverlayKeyframeOption, selector: (VideoOverlayKeyframeOption) -> Double?): Double? = selector(frame)
+      fun read(frame: VideoOverlayKeyframeOption, selector: (VideoOverlayKeyframeOption) -> Double?, fallback: Double) = value(frame, selector) ?: fallback
+      if (frames.isEmpty()) return Transform(baseX, baseY, baseScale, baseRotation, opacity)
+      val first = frames.first()
+      val last = frames.last()
+      if (timeMs <= first.timeMs) return Transform(
+        read(first, { it.x }, baseX.toDouble()).toFloat(), read(first, { it.y }, baseY.toDouble()).toFloat(),
+        read(first, { it.scale }, baseScale.toDouble()).toFloat(), read(first, { it.rotation }, baseRotation.toDouble()).toFloat(),
+        read(first, { it.opacity }, opacity.toDouble()).toFloat())
+      if (timeMs >= last.timeMs) return Transform(
+        read(last, { it.x }, baseX.toDouble()).toFloat(), read(last, { it.y }, baseY.toDouble()).toFloat(),
+        read(last, { it.scale }, baseScale.toDouble()).toFloat(), read(last, { it.rotation }, baseRotation.toDouble()).toFloat(),
+        read(last, { it.opacity }, opacity.toDouble()).toFloat())
+      val rightIndex = frames.indexOfFirst { it.timeMs >= timeMs }.coerceAtLeast(1)
+      val left = frames[rightIndex - 1]
+      val right = frames[rightIndex]
+      var t = ((timeMs - left.timeMs) / (right.timeMs - left.timeMs).coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+      t = when (left.easing) {
+        "ease-in" -> t * t
+        "ease-out" -> 1f - (1f - t) * (1f - t)
+        "ease-in-out" -> if (t < 0.5f) 2f * t * t else 1f - (-2f * t + 2f).let { it * it } / 2f
+        else -> t
+      }
+      fun lerp(a: Double, b: Double) = (a + (b - a) * t).toFloat()
+      val ax = read(left, { it.x }, baseX.toDouble()); val bx = read(right, { it.x }, baseX.toDouble())
+      val ay = read(left, { it.y }, baseY.toDouble()); val by = read(right, { it.y }, baseY.toDouble())
+      val ascale = read(left, { it.scale }, baseScale.toDouble()); val bscale = read(right, { it.scale }, baseScale.toDouble())
+      val ar = read(left, { it.rotation }, baseRotation.toDouble()); val br = read(right, { it.rotation }, baseRotation.toDouble())
+      val delta = ((br - ar + 540.0) % 360.0) - 180.0
+      val ao = read(left, { it.opacity }, opacity.toDouble()); val bo = read(right, { it.opacity }, opacity.toDouble())
+      return Transform(lerp(ax, bx), lerp(ay, by), lerp(ascale, bscale), (ar + delta * t).toFloat(), lerp(ao, bo))
+    }
+
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
       val visible = presentationTimeUs >= startUs && presentationTimeUs < endUs
-      return StaticOverlaySettings.Builder().setAlphaScale(if (visible) opacity else 0f)
-        .setScale(scaleX, scaleY).build()
+      val transform = resolve((presentationTimeUs - startUs).coerceAtLeast(0L) / 1000.0)
+      val relativeScale = (transform.scale / baseScale).coerceIn(0.01f, 20f)
+      val rotationDelta = transform.rotation - baseRotation
+      return StaticOverlaySettings.Builder()
+        .setAlphaScale(if (visible) transform.opacity.coerceIn(0f, 1f) else 0f)
+        .setScale(scaleX * relativeScale, scaleY * relativeScale)
+        .setRotationDegrees(rotationDelta)
+        .setOverlayFrameAnchor(baseX * 2f - 1f, baseY * 2f - 1f)
+        .setBackgroundFrameAnchor(transform.x * 2f - 1f, transform.y * 2f - 1f)
+        .build()
     }
   }
 
