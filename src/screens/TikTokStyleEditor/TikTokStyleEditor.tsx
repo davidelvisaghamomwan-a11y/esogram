@@ -51,6 +51,8 @@ const CAPTURE_HEIGHT = 640;
 
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
+  /** Speed chosen on the camera (0.5, 1 or 2). Used only when the timeline starts. */
+  initialSpeed?: number;
   onClose: () => void;
   onPosted: () => void;
 };
@@ -58,7 +60,7 @@ export type TikTokStyleEditorProps = {
 type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
 
-export default function TikTokStyleEditor({ assets, onClose, onPosted }: TikTokStyleEditorProps) {
+export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, onPosted }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const videos = useMemo(() => assets.filter((asset) => asset.type === 'video'), [assets]);
@@ -95,8 +97,10 @@ export default function TikTokStyleEditor({ assets, onClose, onPosted }: TikTokS
 
   // Start a fresh timeline from the picked videos; the store is shared app-wide.
   useEffect(() => {
-    if (videos.length) useEditorStore.getState().initEditor(videos, 'reel', { speed: 1 });
+    if (videos.length) useEditorStore.getState().initEditor(videos, 'reel', { speed: initialSpeed });
     return () => abortRef.current?.abort();
+    // initialSpeed is only the starting value; changing it later must not reset the timeline.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [videos]);
 
   const clip = clips[currentClip];
