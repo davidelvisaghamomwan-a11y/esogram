@@ -66,6 +66,12 @@ export default function MediaStudioRoute() {
         onRequestExport={async (sourceAsset, recipe, exportedUri) => {
           if (sourceAsset.kind === 'video') {
             const output = await exportVideo(sourceAsset, recipe);
+            if (!output.uri.startsWith('file://') || !Number.isFinite(output.durationMs) || output.durationMs <= 0) {
+              throw new Error('The video export is incomplete. Please export again.');
+            }
+            if (mode === 'story' && output.durationMs > 60_000) {
+              throw new Error('Stories can be up to 60 seconds. Trim the video before exporting.');
+            }
             const store = useCreateStore.getState();
             const editedVideo = {
               uri: output.uri, originalUri: sourceAsset.uri, type: 'video' as const,
@@ -94,7 +100,9 @@ export default function MediaStudioRoute() {
             else router.replace('/create/caption' as never);
             return;
           }
-          if (!exportedUri) throw new Error('The photo renderer did not return an exported image.');
+          if (!exportedUri || !exportedUri.startsWith('file://')) {
+            throw new Error('The photo renderer did not return a local exported JPEG.');
+          }
           if (mode === 'story') {
             router.replace({ pathname: '/story/editor', params: { uri: exportedUri, kind: 'photo' } });
             return;
