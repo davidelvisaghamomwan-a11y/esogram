@@ -512,7 +512,7 @@ export function EsogramMediaEditor({
                 const timeline = {
                   version: 1 as const, sourceUri: asset.uri, sourceDurationMs: duration,
                   segments: segments.map(item => ({ id: item.id, sourceStartMs: item.startMs, sourceEndMs: item.endMs, speed: item.speed })),
-                  audioTracks: [], muted: recipe.muted,
+                  audioTracks: [], muted: recipe.muted, transitions: [],
                 };
                 const result = splitVideoSegment(timeline, selected.id, splitAt);
                 const nextSegments = result.segments.map(item => ({ id: item.id, startMs: item.sourceStartMs, endMs: item.sourceEndMs, speed: item.speed }));
@@ -523,6 +523,24 @@ export function EsogramMediaEditor({
                 setExportError(error instanceof Error ? error.message : 'Could not split this clip.');
               }
             }} style={styles.splitButton}><Text style={styles.primaryActionText}>✂ Split selected clip</Text></Pressable>
+          </View>
+          <View style={styles.transitionRow}>
+            <Text style={styles.infoText}>AFTER SELECTED CLIP</Text>
+            {(() => {
+              const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
+              const index = segments.findIndex(item => item.id === selectedSegmentId);
+              const canTransition = index >= 0 && index < segments.length - 1;
+              const active = (recipe.clipTransitions ?? []).some(item => item.afterSegmentId === selectedSegmentId);
+              return <Pressable accessibilityRole="button" disabled={!canTransition} onPress={() => {
+                const current = recipe.clipTransitions ?? [];
+                update({ clipTransitions: active
+                  ? current.filter(item => item.afterSegmentId !== selectedSegmentId)
+                  : [...current, { afterSegmentId: selectedSegmentId, style: 'fade-black' as const, durationMs: 500 }] });
+                setExportError(null);
+              }} style={[styles.transitionButton, (!canTransition || active) && styles.cropButtonActive]}>
+                <Text style={styles.cropButtonText}>{!canTransition ? 'No next clip' : active ? '✓ Fade · 0.5s (tap to remove)' : '＋ Fade through black · 0.5s'}</Text>
+              </Pressable>;
+            })()}
           </View>
           <Pressable accessibilityRole="button" onPress={chooseMusic} style={styles.audioTrack}><Text style={styles.audioTrackText}>♫  {recipe.musicTrack ? recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : 'Add music from Esogram'}</Text></Pressable>
         </View>
@@ -771,6 +789,7 @@ const styles = StyleSheet.create({
   timelineActions: { flexDirection: 'row', gap: 6, alignItems: 'center' },
   timelineAction: { backgroundColor: theme.colors.surfaceRaised, borderRadius: 7, paddingHorizontal: 8, paddingVertical: 7 },
   timelineActionText: { color: theme.colors.text, fontSize: 10, fontWeight: '600' },
+  transitionRow: { marginTop: 8, gap: 6 }, transitionButton: { alignSelf: 'flex-start', borderWidth: 1, borderColor: theme.colors.border, borderRadius: 9, paddingHorizontal: 12, paddingVertical: 8 },
   audioTrack: { marginTop: 6, height: 25, borderRadius: 6, backgroundColor: '#39205B', justifyContent: 'center', paddingHorizontal: 10 },
   audioTrackText: { color: '#D9B9FF', fontSize: 10, fontWeight: '600' },
   toolPanel: { backgroundColor: theme.colors.surface, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 10, paddingBottom: 8 },
