@@ -173,12 +173,26 @@ export function EsogramMediaEditor({
     },
     onPanResponderRelease: () => {
       if (drawingPoints.current.length < 2) { drawingPoints.current = []; return; }
-      const layer: DrawingLayer = {
-        ...createDefaultTransform(), id: 'drawing-' + Date.now(), type: 'drawing',
-        strokes: [{ id: 'stroke-' + Date.now(), points: drawingPoints.current, color: drawingColor, width: brushWidth, opacity: 1, tool: drawingTool }],
+      const stroke: DrawingStroke = {
+        id: 'stroke-' + Date.now(), points: drawingPoints.current,
+        color: drawingColor, width: brushWidth, opacity: 1, tool: drawingTool,
       };
-      changeLayers(addPhotoLayer(recipe.layers, layer));
-      setSelectedLayerId(layer.id);
+      // Keep a single ordered drawing layer so eraser strokes can clear
+      // earlier marks while preserving all later marks in the same canvas.
+      const existingDrawing = recipe.layers.find((item): item is DrawingLayer => item.type === 'drawing');
+      if (existingDrawing) {
+        changeLayers(updatePhotoLayer(recipe.layers, existingDrawing.id, {
+          strokes: [...existingDrawing.strokes, stroke],
+        }));
+        setSelectedLayerId(existingDrawing.id);
+      } else {
+        const layer: DrawingLayer = {
+          ...createDefaultTransform(), id: 'drawing-' + Date.now(), type: 'drawing',
+          strokes: [stroke],
+        };
+        changeLayers(addPhotoLayer(recipe.layers, layer));
+        setSelectedLayerId(layer.id);
+      }
       drawingPoints.current = [];
     },
   }), [activeTool, previewSize.width, previewSize.height, drawingColor, brushWidth, recipe.layers]);
