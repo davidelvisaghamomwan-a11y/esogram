@@ -10,7 +10,7 @@
  */
 import { usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '@/lib/theme';
 import {
   CHECK_IN_DAYS,
@@ -42,6 +42,12 @@ export function DailyCheckInPrompt() {
   const onCheckInPage = pathname.startsWith('/ads/checkin');
 
   useEffect(() => {
+    // The website keeps rewards available from the rewards page, but must not
+    // interrupt browsing with an automatic daily-check-in modal.
+    if (Platform.OS === 'web') {
+      setOpen(false);
+      return;
+    }
     // Never ask before the saved progress for this account has loaded. Without
     // this, a slow load lets the card open again on every app launch.
     if (!hydrated) return;
