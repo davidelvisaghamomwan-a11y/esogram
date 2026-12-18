@@ -32,4 +32,6 @@ assert.equal(mapSourceTimeToOutputTime(segments, 3000), 1000);
 assert.equal(mapSourceTimeToOutputTime(segments, 9000), 3000);
 assert.equal(mapOutputTimeToSourceTime(segments, 1000), 3000);
 assert.equal(mapOutputTimeToSourceTime(segments, 3000), 9000);
+assert.equal(mapOutputTimeToSourceTime(segments, 2000), 8000, 'an exact cut boundary seeks to the next retained clip');
+assert.equal(mapOutputTimeToSourceTime(segments, 4000), 10000, 'the final output boundary remains inclusive');
 console.log('media SDK animation export tests passed');
