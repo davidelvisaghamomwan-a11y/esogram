@@ -489,9 +489,8 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       Alert.alert('Choose one media type', 'Choose only videos for a Reel or only photos for a photo post.');
       return;
     }
-    // A single photo opens in the TikTok-style editor; several photos keep the carousel path.
-    const singlePhoto = !hasVideo && assets.length === 1;
-    navigation.navigate('Editor', { assets, type: hasVideo ? 'reel' : 'post', direct: singlePhoto });
+    // Photos and carousels open in the TikTok-style editor, the same as videos.
+    navigation.navigate('Editor', { assets, type: hasVideo ? 'reel' : 'post', direct: true });
   };
 
   const close = () => {
