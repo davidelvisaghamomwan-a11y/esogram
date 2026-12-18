@@ -77,17 +77,26 @@ export function EsogramMediaEditor({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const tools = asset.kind === 'photo' ? photoTools : videoTools;
-  const cropGuideSize = useMemo(() => {
-    if (!previewSize.width || !previewSize.height) return { width: 0, height: 0 };
-    const sourceRatio = (asset.width ?? 1) / (asset.height ?? 1);
-    const ratio = recipe.cropPreset === 'square' ? 1
-      : recipe.cropPreset === 'portrait' ? 4 / 5
-      : recipe.cropPreset === 'story' ? 9 / 16
-      : recipe.rotation === 90 || recipe.rotation === 270 ? 1 / sourceRatio : sourceRatio;
+  const cropPreview = useMemo(() => {
+    if (!previewSize.width || !previewSize.height) {
+      return { imageWidth: 0, imageHeight: 0, width: 0, height: 0, left: 0, top: 0 };
+    }
+    const rawRatio = (asset.width ?? 1) / (asset.height ?? 1);
+    const imageRatio = recipe.rotation === 90 || recipe.rotation === 270 ? 1 / rawRatio : rawRatio;
     const availableRatio = previewSize.width / previewSize.height;
-    return availableRatio > ratio
-      ? { width: previewSize.height * ratio, height: previewSize.height }
-      : { width: previewSize.width, height: previewSize.width / ratio };
+    const imageWidth = availableRatio > imageRatio ? previewSize.height * imageRatio : previewSize.width;
+    const imageHeight = availableRatio > imageRatio ? previewSize.height : previewSize.width / imageRatio;
+    const cropRatio = recipe.cropPreset === 'square' ? 1
+      : recipe.cropPreset === 'portrait' ? 4 / 5
+      : recipe.cropPreset === 'story' ? 9 / 16 : imageRatio;
+    const imageFrameRatio = imageWidth / imageHeight;
+    const width = imageFrameRatio > cropRatio ? imageHeight * cropRatio : imageWidth;
+    const height = imageFrameRatio > cropRatio ? imageHeight : imageWidth / cropRatio;
+    return {
+      imageWidth, imageHeight, width, height,
+      left: (previewSize.width - width) / 2,
+      top: (previewSize.height - height) / 2,
+    };
   }, [previewSize, asset.width, asset.height, recipe.cropPreset, recipe.rotation]);
   const durationLabel = useMemo(() => {
     const seconds = Math.max(0, Math.round((asset.durationMs ?? 0) / 1000));
@@ -195,7 +204,13 @@ export function EsogramMediaEditor({
             ) : null}
           </Canvas>
         ) : <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />}
-        {asset.kind === 'photo' && recipe.cropPreset !== 'original' ? <View pointerEvents="none" style={[styles.cropGuide, { width: cropGuideSize.width, height: cropGuideSize.height }]} /> : null}
+        {asset.kind === 'photo' && recipe.cropPreset !== 'original' ? <>
+          <View pointerEvents="none" style={[styles.cropMask, { left: 0, right: 0, top: 0, height: cropPreview.top }]} />
+          <View pointerEvents="none" style={[styles.cropMask, { left: 0, right: 0, top: cropPreview.top + cropPreview.height, bottom: 0 }]} />
+          <View pointerEvents="none" style={[styles.cropMask, { left: 0, top: cropPreview.top, width: cropPreview.left, height: cropPreview.height }]} />
+          <View pointerEvents="none" style={[styles.cropMask, { left: cropPreview.left + cropPreview.width, right: 0, top: cropPreview.top, height: cropPreview.height }]} />
+          <View pointerEvents="none" style={[styles.cropGuide, { left: cropPreview.left, top: cropPreview.top, width: cropPreview.width, height: cropPreview.height }]} />
+        </> : null}
         {asset.kind === 'photo' && activeTool === 'draw' ? <View {...drawingResponder.panHandlers} style={styles.drawingSurface} /> : null}
         {asset.kind === 'photo' && recipe.layers.map(layer => {
           let startX = layer.x;
@@ -345,7 +360,7 @@ const styles = StyleSheet.create({
   exportButton: { backgroundColor: theme.colors.violet, borderRadius: 18, paddingHorizontal: 17, paddingVertical: 9 },
   exportText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   previewWrap: { flex: 1, minHeight: 220, marginHorizontal: 12, marginTop: 6, marginBottom: 10, borderRadius: 18, overflow: 'hidden', backgroundColor: '#100D17', alignItems: 'center', justifyContent: 'center' },
-  preview: { width: '100%', height: '100%' }, cropGuide: { position: 'absolute', borderWidth: 1.5, borderColor: '#FFFFFFCC', borderRadius: 2, zIndex: 2 }, drawingSurface: { ...StyleSheet.absoluteFillObject, zIndex: 5 }, layerOverlay: { position: 'absolute', minWidth: 90, minHeight: 48, padding: 5, borderWidth: 1, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+  preview: { width: '100%', height: '100%' }, cropGuide: { position: 'absolute', borderWidth: 1.5, borderColor: '#FFFFFFCC', borderRadius: 2, zIndex: 3 }, cropMask: { position: 'absolute', backgroundColor: '#00000088', zIndex: 2 }, drawingSurface: { ...StyleSheet.absoluteFillObject, zIndex: 5 }, layerOverlay: { position: 'absolute', minWidth: 90, minHeight: 48, padding: 5, borderWidth: 1, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
   duration: { color: theme.colors.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
   timeline: { paddingHorizontal: 16, paddingBottom: 10 }, timelineTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   sectionLabel: { color: theme.colors.muted, fontSize: 10, fontWeight: '700', letterSpacing: 1.4 },
