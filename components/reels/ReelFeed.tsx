@@ -35,7 +35,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useProfileStore } from '@/store/profileStore';
 import { useFollowStore } from '@/store/followStore';
 import { fetchDeliveredAds, type DeliveredAd } from '@/lib/api';
-import { NativeAdCard } from '@/components/ads/NativeAdCard';
+import { ReelAdPage } from '@/components/ads/ReelAdPage';
 import { PLACEMENTS } from '@/config/ads';
 import { useAdStore } from '@/store/adStore';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
@@ -94,6 +94,11 @@ const LABELS = {
   like: 'Like reel',
 };
 
+/** One full-screen page in the Reels pager: a reel or a sponsored page. */
+type FeedPage =
+  | { kind: 'reel'; key: string; reel: Reel; reelIndex: number }
+  | { kind: 'ad'; key: string; ad: DeliveredAd | null; slot: number };
+
 export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = false, reelOrder, fromCreate = false }: Props) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -113,6 +118,10 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const likedIds = useReelsStore((state) => state.likedIds);
   const savedIds = useReelsStore((state) => state.savedIds);
   const muted = useReelsStore((state) => state.muted);
+  const adsRemoved = useAdStore((state) => state.adsRemoved);
+  const isPremium = useAdStore((state) => state.isPremium);
+  const hiddenAds = useAdStore((state) => state.hiddenAds);
+  const mutedAdvertisers = useAdStore((state) => state.mutedAdvertisers);
   const dataSaver = useFeedVideoStore((state) => state.dataSaver);
   const load = useReelsStore((state) => state.load);
   const setCurrentIndex = useReelsStore((state) => state.setCurrentIndex);
@@ -195,7 +204,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // The "For you" menu at the top left: everyone, or the people I follow.
   const [mode, setMode] = useState<'forYou' | 'following'>('forYou');
   const [feedMenu, setFeedMenu] = useState(false);
-  const listRef = useRef<FlatList<Reel>>(null);
+  const listRef = useRef<FlatList<FeedPage>>(null);
   const [progress, setProgress] = useState(0);
   // Id of the reel that has really started. Prefetch waits for it, so downloads
   // do not compete with the first video the user is waiting to see.
@@ -205,6 +214,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const [speed, setSpeed] = useState(1);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [scrolling, setScrolling] = useState(false);
+  const [pageIndex, setPageIndex] = useState(0);
   const [sponsoredAds,setSponsoredAds]=useState<DeliveredAd[]>([]);
   const opened = useRef(false);
   const scrollOffsetRef = useRef(0);
@@ -228,6 +238,44 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     return ordered.length ? ordered : visibleReels;
   }, [visibleReels, reelOrder]);
 
+  // Ads that the user has not hidden or muted. A page with no paid ad shows the
+  // house fallback, so the pager layout stays stable when ads load late.
+  const availableAds = useMemo(
+    () =>
+      sponsoredAds.filter((ad) => {
+        if (hiddenAds.includes(ad.id)) return false;
+        const label = String(ad.advertiser_label || 'Advertiser');
+        return !mutedAdvertisers.includes(label);
+      }),
+    [hiddenAds, mutedAdvertisers, sponsoredAds]
+  );
+
+  // The pager: reels in order, with one full-screen ad page after every
+  // `reelsEvery` reels. The ad is its own page, never drawn over a video.
+  const showAds = !adsRemoved && !isPremium;
+  const pages = useMemo<FeedPage[]>(() => {
+    const result: FeedPage[] = [];
+    let slot = 0;
+    list.forEach((reel, reelIndex) => {
+      result.push({ kind: 'reel', key: `reel-${reel.id}`, reel, reelIndex });
+      if (showAds && (reelIndex + 1) % PLACEMENTS.reelsEvery === 0) {
+        const ad = availableAds.length ? availableAds[slot % availableAds.length] : null;
+        result.push({ kind: 'ad', key: `ad-${slot}-${ad?.id ?? 'house'}`, ad, slot });
+        slot += 1;
+      }
+    });
+    return result;
+  }, [availableAds, list, showAds]);
+
+  const startPage = useMemo(() => {
+    if (!initialReelId) return 0;
+    const index = pages.findIndex((page) => page.kind === 'reel' && page.reel.id === initialReelId);
+    return index >= 0 ? index : 0;
+  }, [initialReelId, pages]);
+
+  const currentPage = pages[Math.min(pageIndex, Math.max(0, pages.length - 1))];
+  const currentReel = currentPage?.kind === 'reel' ? currentPage.reel : undefined;
+
   const safeBottom = Math.max(insets.bottom, 8);
   const tabBarHeight = showTabBar ? safeBottom + 54 : 0;
   const railBottom = tabBarHeight + 28;
@@ -243,10 +291,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   // Cache the watched reel after most of it has played. Neighbours are
   // buffered by their players rather than downloaded as complete extra files.
   useEffect(() => {
-    const current = list[currentIndex];
-    const url = watchedReelCacheUrl(current, cacheReadyId, dataSaver, focused);
+    const url = watchedReelCacheUrl(currentReel, cacheReadyId, dataSaver, focused);
     if (url) void cacheVideo(url);
-  }, [cacheReadyId, currentIndex, dataSaver, focused, list]);
+  }, [cacheReadyId, currentReel, dataSaver, focused]);
 
   // The still frames of the first reels load before a swipe, so the next reel
   // never shows a black frame while its video starts.
@@ -257,23 +304,26 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     });
   }, [list]);
 
-  // A deep link opens on its reel, once the list has that reel.
+  // A deep link opens on its reel page, once the pager has that reel.
   useEffect(() => {
-    if (opened.current || list.length === 0) return;
+    if (opened.current || pages.length === 0) return;
     opened.current = true;
-    const index = initialReelId ? list.findIndex((reel) => reel.id === initialReelId) : 0;
-    const target = index >= 0 ? index : 0;
-    setCurrentIndex(target);
+    const page = initialReelId
+      ? pages.find((item) => item.kind === 'reel' && item.reel.id === initialReelId)
+      : undefined;
+    const targetPage = page ? pages.indexOf(page) : 0;
+    const reelIndex = page && page.kind === 'reel' ? page.reelIndex : 0;
+    setPageIndex(targetPage);
+    setCurrentIndex(reelIndex);
     if (initialSheet) setSheet(initialSheet);
-  }, [list, initialReelId, initialSheet, setCurrentIndex]);
+  }, [pages, initialReelId, initialSheet, setCurrentIndex]);
 
   useEffect(() => {
     setProgress(0);
-    // A new reel is on screen: the gift sheet belongs to the old one.
+    // A new page is on screen: the gift sheet belongs to the old reel.
     setGiftOpen(false);
-    const reel = list[currentIndex];
-    if (reel) markViewed(reel.id);
-  }, [currentIndex, list, markViewed]);
+    if (currentPage?.kind === 'reel') markViewed(currentPage.reel.id);
+  }, [currentPage, markViewed]);
 
   useEffect(() => {
     if (list.length > 0 && currentIndex >= list.length) {
@@ -304,9 +354,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     return () => clearTimeout(timer);
   }, [initialReelId]);
 
-  // Every 5 swipes Reels takes one break. The ad sits between two reels, so a
-  // playing video is never covered: the modal opens after the swipe settles.
-  const swipes = useRef(0);
   const clearSettleTimer = () => {
     if (settleTimerRef.current) {
       clearTimeout(settleTimerRef.current);
@@ -316,13 +363,11 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
   const settleToOffset = (offset: number) => {
     if (!scrollSettled.current || pageHeight <= 0) return;
     const raw = Math.round(offset / pageHeight);
-    const index = Math.max(0, Math.min(list.length - 1, raw));
-    if (index !== currentIndex) {
-      setCurrentIndex(index);
-      swipes.current += 1;
-      if (swipes.current % 5 === 0) {
-        useAdStore.getState().showInterstitial('reels_break');
-      }
+    const index = Math.max(0, Math.min(pages.length - 1, raw));
+    if (index !== pageIndex) {
+      setPageIndex(index);
+      const page = pages[index];
+      if (page?.kind === 'reel') setCurrentIndex(page.reelIndex);
     }
     setScrolling(false);
   };
@@ -360,13 +405,11 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     const previous = lastPageHeightRef.current;
     lastPageHeightRef.current = pageHeight;
     if (previous > 0 && previous !== pageHeight) {
-      const offset = pageHeight * currentIndex;
+      const offset = pageHeight * pageIndex;
       scrollOffsetRef.current = offset;
       listRef.current?.scrollToOffset({ offset, animated: false });
     }
-  }, [pageHeight, currentIndex]);
-
-  const currentReel = list[currentIndex];
+  }, [pageHeight, pageIndex]);
   const missing = status === 'ready' && reels.length === 0;
   const notFound =
     status === 'ready' &&
@@ -479,15 +522,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
     return () => sub.remove();
   }, [fromCreate, me]);
 
-  // The list mounts with the data already loaded, so `initialScrollIndex` is
-  // reliable: a deep link lands on its reel on the first layout. Scrolling in
-  // an effect raced the first render and sometimes left reel 1 on screen.
-  const startIndex = useMemo(() => {
-    if (!initialReelId) return 0;
-    const index = list.findIndex((reel) => reel.id === initialReelId);
-    return index >= 0 ? index : 0;
-  }, [initialReelId, list]);
-
   // A deep link already has its reel from the feed cache, so the player must
   // not wait for the rest of the Reels feed to arrive.
   if (loadingFirstPage(status, list.length)) {
@@ -547,9 +581,9 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
       {pageHeight > 0 ? (
       <FlatList
         ref={listRef}
-        data={list}
-        keyExtractor={(item) => item.id}
-        initialScrollIndex={startIndex}
+        data={pages}
+        keyExtractor={(item) => item.key}
+        initialScrollIndex={startPage}
         // Native paging snaps to one full viewport per swipe (also on fast
         // swipes) and snaps back when a small drag is released.
         pagingEnabled
@@ -572,12 +606,29 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
         onMomentumScrollEnd={onMomentumScrollEnd}
         onEndReached={() => void useReelsStore.getState().loadMore()}
         onEndReachedThreshold={0.5}
-        renderItem={({ item, index }) => {
-          // The requested reel can play on its first render, before the store
+        renderItem={({ item: page, index }) => {
+          // The requested page can play on its first render, before the store
           // synchronizes its index in the opening effect. No video plays while
-          // the list is moving; only the snapped, centred reel plays.
-          const isCurrentReel = index === (opened.current ? currentIndex : startIndex);
-          const active = isCurrentReel && !scrolling;
+          // the list is moving; only the snapped, centred page plays.
+          const isCurrent = index === (opened.current ? pageIndex : startPage);
+          const active = isCurrent && !scrolling;
+          if (page.kind === 'ad') {
+            return (
+              <View style={{ height: pageHeight, width: frameWidth, alignSelf: 'center', backgroundColor: '#000000' }}>
+                <ReelAdPage
+                  ad={page.ad}
+                  active={active && focused && sheet === null}
+                  muted={muted}
+                  topInset={insets.top}
+                  bottomInset={showTabBar ? tabBarHeight : insets.bottom}
+                  onHidden={(adId) => {
+                    if (adId) setSponsoredAds((items) => items.filter((ad) => ad.id !== adId));
+                  }}
+                />
+              </View>
+            );
+          }
+          const item = page.reel;
           const liked = Boolean(likedIds[item.id] ?? item.likedByMe);
           const saved = Boolean(savedIds.includes(item.id) || item.savedByMe);
           return (
@@ -585,7 +636,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
               <ReelVideo
                 reel={item}
                 active={active && sheet === null && focused}
-                prepare={shouldPrepareReel(active, list[currentIndex]?.id, startedId, dataSaver)}
+                prepare={shouldPrepareReel(active, currentReel?.id, startedId, dataSaver)}
                 muted={muted}
                 ducked={active && giftOpen}
                 rate={speed}
@@ -656,19 +707,6 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 onToggleMute={toggleMuted}
               />
 
-              {active && currentIndex % PLACEMENTS.reelsEvery === PLACEMENTS.reelsEvery - 1 ? (
-                <View style={{ position: 'absolute', left: 14, right: 72, bottom: infoBottom + 118, zIndex: 6 }}>
-                  <NativeAdCard
-                    ad={sponsoredAds[0] ?? null}
-                    placement="reels"
-                    variant="reels"
-                    onHidden={() => {
-                      const ad = sponsoredAds[0];
-                      if (ad) setSponsoredAds((items) => items.filter((item) => item.id !== ad.id));
-                    }}
-                  />
-                </View>
-              ) : null}
               {active && item.video ? (
                 <View style={[styles.progress, { bottom: tabBarHeight }]}>
                   <ReelProgress progress={progress} paused={sheet !== null} />
@@ -739,6 +777,7 @@ export function ReelFeed({ initialReelId, initialSheet = null, showTabBar = fals
                 setFeedMenu(false);
                 setScrolling(false);
                 clearSettleTimer();
+                setPageIndex(0);
                 setCurrentIndex(0);
                 scrollOffsetRef.current = 0;
                 listRef.current?.scrollToOffset({ offset: 0, animated: false });

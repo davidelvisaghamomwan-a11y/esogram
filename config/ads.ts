@@ -53,7 +53,8 @@ export const ADMOB_APP_ID = {
  */
 export const PLACEMENTS = {
   feedEvery: 5,
-  reelsEvery: 7,
+  /** One full-screen ad page after every 5 Reels. */
+  reelsEvery: 5,
   showBannerIn: ['feed', 'profile', 'shop'] as const,
   hideBannerIn: ['live', 'reels', 'stories', 'camera'] as const,
   interstitialMinGapMs: 3 * 60 * 1000,
