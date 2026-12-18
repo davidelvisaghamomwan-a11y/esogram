@@ -537,16 +537,15 @@ export function EsogramMediaEditor({
                   (segments[index].endMs - segments[index].startMs) / segments[index].speed,
                   (segments[index + 1].endMs - segments[index + 1].startMs) / segments[index + 1].speed) / 250) * 250
                 : 0;
-              return <Pressable accessibilityRole="button" disabled={!canTransition} onPress={() => {
+              return <><Pressable accessibilityRole="button" disabled={!canTransition || (!active && maxTransitionMs < 100)} onPress={() => {
                 const current = recipe.clipTransitions ?? [];
                 update({ clipTransitions: active
                   ? current.filter(item => item.afterSegmentId !== selectedSegmentId)
-                  : [...current, { afterSegmentId: selectedSegmentId, style: 'fade-black' as const, durationMs: 500 }] });
+                  : [...current, { afterSegmentId: selectedSegmentId, style: 'fade-black' as const, durationMs: Math.max(100, Math.min(500, maxTransitionMs)) }] });
                 setExportError(null);
               }} style={[styles.transitionButton, (!canTransition || active) && styles.cropButtonActive]}>
                 <Text style={styles.cropButtonText}>{!canTransition ? 'No next clip' : active ? '✓ Fade · 0.5s (tap to remove)' : '＋ Fade through black · 0.5s'}</Text>
-              </Pressable>;
-            })()}
+              </Pressable>
             {active && currentTransition ? <View style={styles.cropRow}>
               <Text style={styles.infoText}>Fade duration · {(currentTransition.durationMs / 1000).toFixed(2)}s</Text>
               <Pressable accessibilityRole="button" disabled={currentTransition.durationMs <= 100}
@@ -558,6 +557,8 @@ export function EsogramMediaEditor({
                   ? { ...item, durationMs: Math.min(maxTransitionMs, item.durationMs + 250) } : item) })}
                 style={styles.cropButton}><Text style={styles.cropButtonText}>＋ 0.25s</Text></Pressable>
             </View> : null}
+            </>;
+            })()}
           </View>
           <Pressable accessibilityRole="button" onPress={chooseMusic} style={styles.audioTrack}><Text style={styles.audioTrackText}>♫  {recipe.musicTrack ? recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : 'Add music from Esogram'}</Text></Pressable>
         </View>
