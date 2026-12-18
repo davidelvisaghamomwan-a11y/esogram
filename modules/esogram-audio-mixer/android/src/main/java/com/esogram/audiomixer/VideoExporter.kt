@@ -101,7 +101,7 @@ object VideoExporter {
     }
 
     val visualSequence = EditedMediaItemSequence.withAudioAndVideoFrom(editedItems)
-    val compositionBuilder = Composition.Builder(listOf(visualSequence))
+    val sequences = mutableListOf(visualSequence)
     val expectedDurationMs = segments.sumOf { max(1.0, (it.endMs - it.startMs) / it.speed).toLong() }
 
     // Add a separate audio-only sequence so the soundtrack overlaps the
@@ -131,9 +131,10 @@ object VideoExporter {
         .setRemoveVideo(true)
         .setEffects(Effects(listOf(gain), emptyList()))
         .build()
-      compositionBuilder.addSequence(EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)))
+      sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)))
     }
 
+    val compositionBuilder = Composition.Builder(sequences)
     if (overlays.isNotEmpty()) {
       val videoEffects: List<Effect> = listOf(OverlayEffect(overlays))
       compositionBuilder.setEffects(Effects(emptyList(), videoEffects))
