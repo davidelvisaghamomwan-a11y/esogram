@@ -203,6 +203,22 @@ export function EsogramMediaEditor({
     musicEndMs: track.durationMs,
     musicVolume: 1,
   });
+  const addVoiceoverTrack = (track: MediaMusicTrack) => {
+    const current = recipe.audioTracks ?? [];
+    if (current.some(item => item.id === `voice-${track.id}`)) {
+      setExportError('This audio track is already in your timeline.');
+      return;
+    }
+    update({ audioTracks: [...current, {
+      id: `voice-${track.id}`, uri: track.uri, startAtMs: 0,
+      sourceStartMs: 0, sourceEndMs: track.durationMs, volume: 0.8, loop: false,
+    }] });
+    setExportError(null);
+  };
+  const updateVoiceover = (id: string, patch: { startAtMs?: number; volume?: number }) => {
+    update({ audioTracks: (recipe.audioTracks ?? []).map(item => item.id === id ? { ...item, ...patch } : item) });
+  };
+
   const adjustMusicTrim = (edge: 'start' | 'end', deltaMs: number) => {
     if (!recipe.musicTrack) return;
     const duration = Math.max(0, recipe.musicTrack.durationMs);
@@ -533,10 +549,15 @@ export function EsogramMediaEditor({
             <Pressable onPress={() => searchMusicTracks(musicQuery)} style={styles.searchButton}><Text style={styles.primaryActionText}>Search</Text></Pressable>
           </View>
           {musicLoading ? <ActivityIndicator color={theme.colors.violet} /> : <ScrollView style={{ maxHeight: 112 }} keyboardShouldPersistTaps="handled">
-            {musicResults.map(track => <Pressable key={track.id} onPress={() => chooseMusicTrack(track)} style={[styles.cropRow, { justifyContent: 'space-between', paddingVertical: 6 }]}>
-              <View style={{ flex: 1 }}><Text style={styles.cropButtonText}>{track.title}</Text><Text style={styles.infoText}>{track.artist}</Text></View>
-              <Text style={styles.infoText}>{recipe.musicTrack?.id === track.id ? 'Selected ✓' : 'Use track'}</Text>
-            </Pressable>)}
+            {musicResults.map(track => <View key={track.id} style={[styles.cropRow, { justifyContent: 'space-between', paddingVertical: 6 }]}>
+              <Pressable onPress={() => chooseMusicTrack(track)} style={{ flex: 1 }}>
+                <Text style={styles.cropButtonText}>{track.title}</Text><Text style={styles.infoText}>{track.artist}</Text>
+                <Text style={styles.infoText}>{recipe.musicTrack?.id === track.id ? 'Main soundtrack selected ✓' : 'Tap title to set as soundtrack'}</Text>
+              </Pressable>
+              <Pressable onPress={() => addVoiceoverTrack(track)} style={styles.cropButton}>
+                <Text style={styles.cropButtonText}>＋ Add layer</Text>
+              </Pressable>
+            </View>)}
           </ScrollView>}
           {recipe.musicTrack ? <>
             <Text style={styles.infoText}>Music trim · {(recipe.musicStartMs / 1000).toFixed(1)}s – {((recipe.musicEndMs > recipe.musicStartMs ? recipe.musicEndMs : recipe.musicTrack.durationMs) / 1000).toFixed(1)}s</Text>
@@ -554,6 +575,26 @@ export function EsogramMediaEditor({
               <Pressable onPress={() => update({ musicVolume: Math.min(1, recipe.musicVolume + 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
             </View>
             <Pressable onPress={() => update({ musicTrack: null, musicStartMs: 0, musicEndMs: 0, musicVolume: 1 })}><Text style={styles.infoText}>Remove soundtrack</Text></Pressable>
+          </> : null}
+          {(recipe.audioTracks ?? []).length > 0 ? <>
+            <Text style={styles.infoText}>Additional audio layers</Text>
+            {(recipe.audioTracks ?? []).map(track => <View key={track.id} style={styles.infoPanel}>
+              <Text style={styles.cropButtonText}>{track.id.replace(/^voice-/, 'Voiceover · ')}</Text>
+              <View style={styles.adjustControl}>
+                <Text style={styles.adjustLabel}>Starts at {(track.startAtMs / 1000).toFixed(1)}s</Text>
+                <Pressable onPress={() => updateVoiceover(track.id, { startAtMs: Math.max(0, track.startAtMs - 500) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Pressable onPress={() => updateVoiceover(track.id, { startAtMs: Math.min(Math.max(0, recipe.trimEndMs - recipe.trimStartMs - 500), track.startAtMs + 500) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+              </View>
+              <View style={styles.adjustControl}>
+                <Text style={styles.adjustLabel}>Volume</Text>
+                <Pressable onPress={() => updateVoiceover(track.id, { volume: Math.max(0, track.volume - 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Text style={styles.adjustValue}>{Math.round(track.volume * 100)}%</Text>
+                <Pressable onPress={() => updateVoiceover(track.id, { volume: Math.min(1, track.volume + 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+              </View>
+              <Pressable onPress={() => update({ audioTracks: (recipe.audioTracks ?? []).filter(item => item.id !== track.id) })}>
+                <Text style={styles.infoText}>Remove audio layer</Text>
+              </Pressable>
+            </View>)}
           </> : null}
           {!searchMusic && onRequestMusic ? <Pressable onPress={chooseMusic} style={styles.primaryAction}><Text style={styles.primaryActionText}>Open Esogram music picker</Text></Pressable> : null}
         </View>}
