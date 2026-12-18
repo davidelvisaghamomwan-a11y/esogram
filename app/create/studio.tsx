@@ -78,7 +78,7 @@ export default function MediaStudioRoute() {
       fileName: source.kind === 'photo' ? 'esogram-edited.jpg' : 'esogram-edited.mp4',
       editedExport: true,
     }]);
-    router.replace(mode === 'reel' ? '/create/reel/caption' : mode === 'story' ? '/create/story' : '/create/caption');
+    router.replace(mode === 'reel' ? '/create/reel/caption' : mode === 'story' ? '/story/editor' : '/create/caption');
   };
 
   if (asset) {
