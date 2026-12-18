@@ -86,6 +86,7 @@ export function EsogramMediaEditor({
   const [playheadMs, setPlayheadMs] = useState(0);
   const [keyframeTrackWidth, setKeyframeTrackWidth] = useState(280);
   const [selectedKeyframeId, setSelectedKeyframeId] = useState<string | null>(null);
+  const activeLayerDragRef = useRef<{ layerId: string; keyframeId: string; initialFrame: LayerKeyframe } | null>(null);
   const [textValue, setTextValue] = useState('');
   const [textColor, setTextColor] = useState('#FFFFFF');
   const [fontFamily, setFontFamily] = useState('System');
@@ -273,6 +274,7 @@ export function EsogramMediaEditor({
   const chooseFilter = (filter: MediaFilter) => { setSelectedFilter(filter); update({ filter }); };
   const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
   const animatedLayers = useMemo(() => evaluateAnimatedLayers(recipe.layers, playheadMs), [recipe.layers, playheadMs]);
+  const animatedSelectedLayer = animatedLayers.find(layer => layer.id === selectedLayerId) ?? selectedLayer;
   const selectedKeyframe = selectedLayer?.keyframes?.find(frame => frame.id === selectedKeyframeId) ?? null;
   const playbackSegments = recipe.videoSegments?.length ? recipe.videoSegments : [{ startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
   const animationDurationMs = Math.max(1000, playbackSegments.reduce((sum, segment) => sum + (segment.endMs - segment.startMs) / segment.speed, 0) || asset.durationMs || 1000);
@@ -280,8 +282,9 @@ export function EsogramMediaEditor({
   const addLayerKeyframe = () => {
     if (!selectedLayer) { setExportError('Select a text or sticker layer before adding a keyframe.'); return; }
     const timeMs = Math.max(0, Math.min(animationDurationMs, playheadMs));
-    const frame: LayerKeyframe = { id: `kf-${Date.now()}`, timeMs, x: selectedLayer.x, y: selectedLayer.y,
-      scale: selectedLayer.scale, rotation: selectedLayer.rotation, opacity: selectedLayer.opacity, easing: 'ease-in-out' };
+    const current = animatedSelectedLayer ?? selectedLayer;
+    const frame: LayerKeyframe = { id: `kf-${Date.now()}`, timeMs, x: current.x, y: current.y,
+      scale: current.scale, rotation: current.rotation, opacity: current.opacity, easing: 'ease-in-out' };
     const frames = normalizeLayerKeyframes([...(selectedLayer.keyframes ?? []), frame]);
     patchSelected({ keyframes: frames } as Partial<PhotoLayer>);
     setSelectedKeyframeId(frame.id);
@@ -295,9 +298,9 @@ export function EsogramMediaEditor({
     if (!selectedKeyframeId) {
       const timeMs = Math.max(0, Math.min(animationDurationMs, playheadMs));
       const frame: LayerKeyframe = {
-        id: `kf-${Date.now()}`, timeMs, x: selectedLayer.x, y: selectedLayer.y,
-        scale: selectedLayer.scale, rotation: selectedLayer.rotation,
-        opacity: selectedLayer.opacity, easing: 'ease-in-out', ...patch,
+        id: `kf-${Date.now()}`, timeMs, x: (animatedSelectedLayer ?? selectedLayer).x, y: (animatedSelectedLayer ?? selectedLayer).y,
+        scale: (animatedSelectedLayer ?? selectedLayer).scale, rotation: (animatedSelectedLayer ?? selectedLayer).rotation,
+        opacity: (animatedSelectedLayer ?? selectedLayer).opacity, easing: 'ease-in-out', ...patch,
       };
       patchSelected({ keyframes: normalizeLayerKeyframes([...(selectedLayer.keyframes ?? []), frame]) } as Partial<PhotoLayer>);
       setSelectedKeyframeId(frame.id);
@@ -306,6 +309,37 @@ export function EsogramMediaEditor({
     }
     const frames = (selectedLayer.keyframes ?? []).map(frame => frame.id === selectedKeyframeId ? { ...frame, ...patch } : frame);
     patchSelected({ keyframes: normalizeLayerKeyframes(frames) } as Partial<PhotoLayer>);
+  };
+  const beginAnimatedLayerDrag = (layerId: string) => {
+    const source = recipe.layers.find(layer => layer.id === layerId);
+    const current = animatedLayers.find(layer => layer.id === layerId);
+    if (!source || !current) return;
+    const timeMs = Math.max(0, Math.min(animationDurationMs, playheadMs));
+    const existing = source.keyframes?.find(frame => Math.abs(frame.timeMs - timeMs) < 1);
+    const frame: LayerKeyframe = existing ?? {
+      id: `kf-${Date.now()}`, timeMs, x: current.x, y: current.y,
+      scale: current.scale, rotation: current.rotation, opacity: current.opacity, easing: 'ease-in-out',
+    };
+    activeLayerDragRef.current = { layerId, keyframeId: frame.id, initialFrame: frame };
+    setSelectedLayerId(layerId);
+    setSelectedKeyframeId(frame.id);
+    if (!existing) {
+      changeLayers(updatePhotoLayer(recipe.layers, layerId, {
+        keyframes: normalizeLayerKeyframes([...(source.keyframes ?? []), frame]),
+      }));
+    }
+  };
+  const moveAnimatedLayerDrag = (layerId: string, x: number, y: number) => {
+    const drag = activeLayerDragRef.current;
+    const source = recipe.layers.find(layer => layer.id === layerId);
+    if (!source || !drag || drag.layerId !== layerId) return;
+    const frames = source.keyframes ?? [];
+    const currentFrame = frames.find(frame => frame.id === drag.keyframeId) ?? drag.initialFrame;
+    const nextFrame = { ...currentFrame, x, y };
+    changeLayers(updatePhotoLayer(recipe.layers, layerId, {
+      keyframes: normalizeLayerKeyframes([...frames.filter(frame => frame.id !== drag.keyframeId), nextFrame]),
+    }));
+    setSelectedKeyframeId(drag.keyframeId);
   };
   const moveKeyframeTime = (frameId: string, deltaX: number) => {
     if (!selectedLayer) return;
@@ -475,14 +509,21 @@ export function EsogramMediaEditor({
           const pan = PanResponder.create({
             onStartShouldSetPanResponder: () => true,
             onMoveShouldSetPanResponder: () => true,
-            onPanResponderGrant: () => { startX = layer.x; startY = layer.y; setSelectedLayerId(layer.id); setSelectedKeyframeId(null); },
+            onPanResponderGrant: () => {
+              startX = layer.x; startY = layer.y;
+              setSelectedLayerId(layer.id);
+              if (asset.kind === 'video') beginAnimatedLayerDrag(layer.id);
+              else setSelectedKeyframeId(null);
+            },
             onPanResponderMove: (_, gesture) => {
               if (previewSize.width <= 0 || previewSize.height <= 0) return;
-              changeLayers(updatePhotoLayer(recipe.layers, layer.id, {
-                x: Math.max(0, Math.min(1, startX + gesture.dx / previewSize.width)),
-                y: Math.max(0, Math.min(1, startY + gesture.dy / previewSize.height)),
-              }));
+              const x = Math.max(0, Math.min(1, startX + gesture.dx / previewSize.width));
+              const y = Math.max(0, Math.min(1, startY + gesture.dy / previewSize.height));
+              if (asset.kind === 'video') moveAnimatedLayerDrag(layer.id, x, y);
+              else changeLayers(updatePhotoLayer(recipe.layers, layer.id, { x, y }));
             },
+            onPanResponderRelease: () => { activeLayerDragRef.current = null; },
+            onPanResponderTerminate: () => { activeLayerDragRef.current = null; },
           });
           return (
           <View key={layer.id} {...pan.panHandlers} style={[styles.layerOverlay, {
