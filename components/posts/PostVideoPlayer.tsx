@@ -18,13 +18,13 @@ import { loadSession } from '@/lib/session';
  * controls, COVER fit and a loop.
  */
 import { Ionicons } from '@expo/vector-icons';
+import { Image as CachedImage } from 'expo-image';
 import { router } from 'expo-router';
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSource } from 'expo-video';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Animated,
   AppState,
   Easing,
@@ -393,10 +393,12 @@ export function PostVideoPlayer({
   return (
     <View style={{ width, height, backgroundColor: '#000000' }}>
       {visiblePoster ? (
-        <Image
+        <CachedImage
           source={toImageSource(visiblePoster)}
           style={[styles.poster, { width, height, backgroundColor: theme.skeleton }]}
-          resizeMode="cover"
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={0}
         />
       ) : null}
 
@@ -418,12 +420,6 @@ export function PostVideoPlayer({
         accessibilityLabel={postId ? 'Open this video full screen' : labels.play}
         style={[StyleSheet.absoluteFill, { width, height }]}
       />
-
-      {status === 'loading' ? (
-        <View style={styles.centered} pointerEvents="none">
-          <ActivityIndicator color="#FFFFFF" />
-        </View>
-      ) : null}
 
       {failed ? (
         <View style={styles.centered}>
