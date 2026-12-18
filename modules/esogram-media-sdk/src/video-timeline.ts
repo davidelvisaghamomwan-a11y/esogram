@@ -234,6 +234,7 @@ export function buildVideoTimelinePlan(timeline: VideoTimeline): VideoTimelinePl
   const transitions = timeline.transitions.map(transition => {
     const index = segments.findIndex(segment => segment.id === transition.afterSegmentId);
     if (index < 0 || index >= segments.length - 1) throw new Error('A transition must be placed between two existing clips.');
+    if (transition.style !== 'fade-black') throw new Error('Unsupported video transition style.');
     const durationMs = finite(transition.durationMs, 'Transition duration');
     const leftDuration = (segments[index].sourceEndMs - segments[index].sourceStartMs) / segments[index].speed;
     const rightDuration = (segments[index + 1].sourceEndMs - segments[index + 1].sourceStartMs) / segments[index + 1].speed;
