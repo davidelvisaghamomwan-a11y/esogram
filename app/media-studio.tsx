@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { router } from 'expo-router';
 import { ActivityIndicator, Alert, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { EsogramMediaEditor, type EsogramMediaAsset, type EsogramMediaMode } from '@esogram/media-sdk';
+import { EsogramMediaEditor, exportVideo, type EsogramMediaAsset, type EsogramMediaMode } from '@esogram/media-sdk';
 import { useCreateStore } from '@/store/createStore';
 import { gifPreview, gifUrl, searchGifs } from '@/lib/giphy';
 import { getAudiusStreamUrl, searchAudiusTracks } from '@/lib/audius';
@@ -65,7 +65,28 @@ export default function MediaStudioRoute() {
         }}
         onRequestExport={async (sourceAsset, recipe, exportedUri) => {
           if (sourceAsset.kind === 'video') {
-            Alert.alert('Video renderer in development', 'Your original video is safe. Video export with music, text and effects is not enabled until the native Android and iOS renderer is ready.');
+            if (mode !== 'reel') {
+              Alert.alert('Choose Reel mode', 'Video exports from Media Studio currently continue into Esogram Reels.');
+              return;
+            }
+            const output = await exportVideo(sourceAsset, recipe);
+            const store = useCreateStore.getState();
+            store.setKind('reel');
+            store.setMedia([{
+              uri: output.uri, originalUri: sourceAsset.uri, type: 'video',
+              fileName: 'esogram-edited-reel.mp4', mimeType: 'video/mp4', fileSize: null,
+              width: sourceAsset.width ?? 0, height: sourceAsset.height ?? 0,
+              duration: output.durationMs / 1000, editedExport: true,
+            }]);
+            store.setVideoVolume(recipe.muted ? 0 : 1);
+            store.setMusicVolume(1);
+            store.setMusic(recipe.musicTrack ? {
+              id: recipe.musicTrack.id, title: recipe.musicTrack.title, artist: recipe.musicTrack.artist,
+              previewUrl: recipe.musicTrack.uri, startTime: 0,
+              duration: Math.min(output.durationMs, recipe.musicTrack.durationMs) / 1000,
+              trackDuration: recipe.musicTrack.durationMs / 1000,
+            } : null);
+            router.replace('/create/reel/caption' as never);
             return;
           }
           if (!exportedUri) throw new Error('The photo renderer did not return an exported image.');
