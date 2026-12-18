@@ -1537,7 +1537,7 @@ async function musicArtistSearch(request, env) {
  * a one hour cache for the same username, and a cached answer costs no credit.
  */
 async function instagramProfile(request, env) {
-  await requireUser(request, env);
+  await requireModerator(request, env);
   if (!env.SERPAPI_API_KEY) {
     throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server');
   }
@@ -1580,6 +1580,9 @@ async function instagramProfile(request, env) {
   const profile = payload.profile_results ?? {};
   if (!profile.username) {
     throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
+  }
+  if (profile.is_private === true) {
+    throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
   }
   const picture = (item) =>
     item.serpapi_display_url || item.display_url || item.serpapi_thumbnail_src || item.thumbnail_src || null;
