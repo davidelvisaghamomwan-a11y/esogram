@@ -59,10 +59,10 @@ function makePaint(color: string, opacity: number, antiAlias = true) {
 }
 
 function drawTextLayer(canvas: SkCanvas, layer: TextLayer, width: number, height: number) {
-  const font = Skia.Font(Skia.FontMgr.System(), Math.max(8, layer.fontSize * Math.max(width, height) / 1080));
+  const font = Skia.Font(Skia.FontMgr.System(), Math.max(8, layer.fontSize * width / 1080));
   const textWidth = font.measureText(layer.text).width;
   const x = layer.alignment === 'center' ? -textWidth / 2 : layer.alignment === 'right' ? -textWidth : 0;
-  const y = 0;
+  const y = Math.max(8, layer.fontSize * width / 1080 * 0.35);
   const paint = makePaint(layer.color, layer.opacity);
   if (layer.shadowColor) {
     const shadow = makePaint(layer.shadowColor, layer.opacity);
