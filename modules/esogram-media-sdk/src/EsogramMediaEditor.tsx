@@ -215,8 +215,18 @@ export function EsogramMediaEditor({
     }] });
     setExportError(null);
   };
-  const updateVoiceover = (id: string, patch: { startAtMs?: number; volume?: number }) => {
+  const updateVoiceover = (id: string, patch: { startAtMs?: number; sourceStartMs?: number; sourceEndMs?: number; volume?: number }) => {
     update({ audioTracks: (recipe.audioTracks ?? []).map(item => item.id === id ? { ...item, ...patch } : item) });
+  };
+  const adjustVoiceoverTrim = (id: string, edge: 'start' | 'end', deltaMs: number) => {
+    const track = (recipe.audioTracks ?? []).find(item => item.id === id);
+    if (!track) return;
+    const sourceEndMs = track.sourceEndMs ?? track.sourceStartMs + 1000;
+    if (edge === 'start') {
+      updateVoiceover(id, { sourceStartMs: Math.max(0, Math.min(sourceEndMs - 250, track.sourceStartMs + deltaMs)) });
+    } else {
+      updateVoiceover(id, { sourceEndMs: Math.max(track.sourceStartMs + 250, sourceEndMs + deltaMs) });
+    }
   };
 
   const adjustMusicTrim = (edge: 'start' | 'end', deltaMs: number) => {
@@ -584,6 +594,16 @@ export function EsogramMediaEditor({
                 <Text style={styles.adjustLabel}>Starts at {(track.startAtMs / 1000).toFixed(1)}s</Text>
                 <Pressable onPress={() => updateVoiceover(track.id, { startAtMs: Math.max(0, track.startAtMs - 500) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
                 <Pressable onPress={() => updateVoiceover(track.id, { startAtMs: Math.min(Math.max(0, recipe.trimEndMs - recipe.trimStartMs - 500), track.startAtMs + 500) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+              </View>
+              <View style={styles.adjustControl}>
+                <Text style={styles.adjustLabel}>Source in · {(track.sourceStartMs / 1000).toFixed(1)}s</Text>
+                <Pressable onPress={() => adjustVoiceoverTrim(track.id, 'start', -250)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Pressable onPress={() => adjustVoiceoverTrim(track.id, 'start', 250)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+              </View>
+              <View style={styles.adjustControl}>
+                <Text style={styles.adjustLabel}>Source out · {((track.sourceEndMs ?? track.sourceStartMs + 1000) / 1000).toFixed(1)}s</Text>
+                <Pressable onPress={() => adjustVoiceoverTrim(track.id, 'end', -250)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Pressable onPress={() => adjustVoiceoverTrim(track.id, 'end', 250)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
               </View>
               <View style={styles.adjustControl}>
                 <Text style={styles.adjustLabel}>Volume</Text>
