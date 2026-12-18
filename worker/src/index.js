@@ -6130,6 +6130,8 @@ async function getSettings(request, env) {
       saved[row.key] = row.value;
     }
   }
+  // Older builds saved "system". The app theme is now only light or dark.
+  if (saved.theme === 'system') saved.theme = 'light';
   const factor = await one(env, 'SELECT enabled, method FROM user_two_factor WHERE user_id = ?', user.id);
   return json({
     ...saved,
@@ -6151,6 +6153,23 @@ async function saveSetting(request, env, params) {
     if (typeof body.value !== 'boolean') throw new HttpError(400, 'invalid_settings', 'Private account must be true or false');
     await run(env, 'UPDATE users SET is_private = ? WHERE id = ?', body.value ? 1 : 0, user.id);
     return json({ saved: true, key, value: body.value });
+  }
+  // The app theme is saved on the account and must never follow the phone.
+  if (key === 'theme') {
+    const value = body.value === 'system' ? 'light' : body.value;
+    if (value !== 'light' && value !== 'dark') {
+      throw new HttpError(400, 'invalid_theme', 'Theme must be light or dark');
+    }
+    await run(
+      env,
+      `INSERT INTO user_settings (user_id, key, value, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      user.id,
+      key,
+      JSON.stringify(value),
+      now()
+    );
+    return json({ saved: true, key, value });
   }
   // Keep older versions of the app in sync with the account-scoped settings.
   if (key === 'tagsFrom' || key === 'manualTagReview') {

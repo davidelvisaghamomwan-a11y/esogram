@@ -496,7 +496,7 @@ from `core/types`.
 │   │   ├── motion.ts                    # durations, easings, spring presets
 │   │   ├── elevation.ts
 │   │   ├── icons.ts                     # icon names → source
-│   │   ├── ThemeProvider.tsx            # light / dark / system
+│   │   ├── ThemeProvider.tsx            # saved account light / dark theme
 │   │   └── index.ts
 │   ├── /constants
 │   │   ├── routes.ts

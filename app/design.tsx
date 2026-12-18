@@ -45,7 +45,7 @@ export default function DesignScreen() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const modes: ThemeMode[] = ['system', 'light', 'dark'];
+  const modes: ThemeMode[] = ['light', 'dark'];
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
@@ -67,7 +67,7 @@ export default function DesignScreen() {
             {modes.map((mode) => (
               <Button
                 key={mode}
-                label={mode === 'system' ? 'System' : mode === 'light' ? 'Light' : 'Dark'}
+                label={mode === 'light' ? 'Light' : 'Dark'}
                 size="sm"
                 variant={theme.mode === mode ? 'primary' : 'secondary'}
                 onPress={() => theme.setMode(mode)}

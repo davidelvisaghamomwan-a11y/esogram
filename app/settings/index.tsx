@@ -14,7 +14,7 @@
  *   /settings/data           Download your data
  *   /settings/data-usage     Storage and data saver
  *   /settings/language       Language
- *   /settings/theme          Light / Dark / System
+ *   /settings/theme          Light / Dark
  *   /settings/help, /settings/about, /settings/account-status
  *   /profile/:username/saved, /profile/:username/archive
  *   /login                   Add account

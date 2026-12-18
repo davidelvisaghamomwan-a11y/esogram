@@ -665,7 +665,7 @@ Keys are free-form except for the routes below, which have their own logic.
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/settings` | `{ ...savedKeys, is_private, twoFactor, twoFactorMethod }` |
-| PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings` |
+| PATCH | `/api/settings/:key` | body `{ value }`; stored as JSON in `user_settings`. `theme` accepts `light` or `dark` only. |
 | PATCH | `/api/settings/account` | body `{ field, value }`; `phone` or `birthday` only |
 | POST | `/api/settings/two-factor/setup` | body `{ method }`; `authenticator` only. Returns `{ secret, otpauth }`. Replaces any set-up that is not yet on. |
 | POST | `/api/settings/two-factor` | body `{ method, code, device_name }`; checks the 6-digit code, turns 2FA on, returns `{ backup_codes, device_token }` once |

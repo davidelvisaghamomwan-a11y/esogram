@@ -80,7 +80,7 @@ export const ACCOUNT_CENTER_GROUPS: AccountGroup[] = [
       { key: 'password', title: 'Password', icon: 'key-outline', path: '/settings/account/password', keywords: 'change password forgot reset' },
       { key: 'account-status', title: 'Account status', icon: 'checkmark-circle-outline', path: '/settings/account-status', keywords: 'standing violations appeal restricted' },
       { key: 'language', title: 'Language', icon: 'language-outline', path: '/settings/language', valueKey: 'language', keywords: 'english spanish french' },
-      { key: 'theme', title: 'Theme', icon: 'moon-outline', path: '/settings/theme', valueKey: 'theme', keywords: 'dark light system appearance' },
+      { key: 'theme', title: 'Theme', icon: 'moon-outline', path: '/settings/theme', valueKey: 'theme', keywords: 'dark light appearance' },
       { key: 'data-usage', title: 'Data usage', icon: 'cellular-outline', path: '/settings/data-usage', keywords: 'storage cache data saver' },
     ],
   },

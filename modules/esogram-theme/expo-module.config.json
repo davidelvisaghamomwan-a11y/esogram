@@ -1,0 +1,10 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["EsogramThemeModule"],
+    "appDelegateSubscribers": ["EsogramThemeAppDelegateSubscriber"]
+  },
+  "android": {
+    "modules": ["com.esogram.theme.ThemeModule"]
+  }
+}
