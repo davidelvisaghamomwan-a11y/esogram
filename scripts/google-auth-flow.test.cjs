@@ -100,12 +100,13 @@ function screenHandler(vars) {
 }
 function screenFixture(os, result, nativeToken = 'native-token') {
   class ApiError extends Error { constructor(code) { super(code); this.code = code; } }
-  const state = { errors: [], busy: [], routes: [], native: 0, popup: 0, tokens: [] };
+  const state = { errors: [], busy: [], routes: [], native: 0, popup: 0, redirect: 0, tokens: [] };
   const vars = {
     busy: false, googleBusy: false, setError: v => state.errors.push(v), setGoogleBusy: v => state.busy.push(v),
     isGoogleConfigured: true, Platform: { OS: os }, ApiError, identifier: '',
     router: { replace: value => state.routes.push(value) }, openDisabledPage: () => false,
     signInWithGooglePopup: async () => { state.popup++; if (typeof result === 'string') throw new ApiError(result); return result; },
+    beginGoogleRedirectSignIn: async () => { state.redirect++; if (result === 'redirect-failed') throw new Error('redirect failed'); },
     signInWithGoogleNative: async () => { state.native++; return { status: 'success', idToken: nativeToken }; },
     signInWithGoogleIdToken: async token => { state.tokens.push(token); return result; },
   };
@@ -114,24 +115,26 @@ function screenFixture(os, result, nativeToken = 'native-token') {
 
 test('login screen routes existing and new users and leaves native sign-in intact', async () => {
   const existing = screenFixture('web', { profile: { id: 'u' }, displayName: 'User' });
-  await existing.run(); assert.deepEqual(existing.state.routes, ['/home']); assert.equal(existing.state.native, 0);
+  await existing.run(); assert.equal(existing.state.redirect, 1); assert.deepEqual(existing.state.routes, []); assert.equal(existing.state.native, 0);
   const fresh = screenFixture('web', { profile: null, displayName: 'New' });
-  await fresh.run(); assert.equal(fresh.state.routes[0].pathname, '/finish-signup'); assert.equal(fresh.state.routes[0].params.name, 'New');
+  await fresh.run(); assert.equal(fresh.state.redirect, 1); assert.deepEqual(fresh.state.routes, []);
   const native = screenFixture('android', { profile: { id: 'u' }, displayName: 'User' });
   await native.run(); assert.deepEqual(native.state.tokens, ['native-token']); assert.equal(native.state.popup, 0);
   const noToken = screenFixture('android', null, '');
   await noToken.run(); assert.deepEqual(noToken.state.tokens, []); assert.equal(noToken.state.errors.at(-1), 'Google did not return an ID token.');
 });
 
-test('closing or replacing the popup clears busy state without an error', async () => {
-  for (const code of ['auth/popup-closed-by-user', 'auth/cancelled-popup-request']) {
-    const fixture = screenFixture('web', code);
-    await fixture.run();
-    assert.deepEqual(fixture.state.errors, ['']);
-    assert.deepEqual(fixture.state.busy, [true, false]);
-    assert.deepEqual(fixture.state.routes, []);
-  }
-  const blocked = screenFixture('web', 'auth/popup-blocked');
-  await blocked.run();
-  assert.deepEqual(blocked.state.errors, ['', 'auth/popup-blocked']);
+test('web login starts the full-page Google redirect and restores busy state', async () => {
+  const fixture = screenFixture('web', { profile: { id: 'u' } });
+  await fixture.run();
+  assert.equal(fixture.state.redirect, 1);
+  assert.equal(fixture.state.popup, 0);
+  assert.deepEqual(fixture.state.busy, [true, false]);
+  assert.deepEqual(fixture.state.errors, ['']);
+
+  const failed = screenFixture('web', 'redirect-failed');
+  await failed.run();
+  assert.equal(failed.state.redirect, 1);
+  assert.deepEqual(failed.state.busy, [true, false]);
+  assert.deepEqual(failed.state.errors, ['', 'redirect failed']);
 });
