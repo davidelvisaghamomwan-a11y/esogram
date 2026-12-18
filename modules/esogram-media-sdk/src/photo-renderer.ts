@@ -1,4 +1,4 @@
-import { ImageFormat, Skia, type SkCanvas } from '@shopify/react-native-skia';
+import { BlendMode, ImageFormat, PaintStyle, Skia, StrokeCap, StrokeJoin, type SkCanvas } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
@@ -59,7 +59,7 @@ function makePaint(color: string, opacity: number, antiAlias = true) {
 }
 
 function drawTextLayer(canvas: SkCanvas, layer: TextLayer, width: number, height: number) {
-  const font = Skia.Font(Skia.FontMgr.System(), Math.max(8, layer.fontSize * width / 1080));
+  const font = Skia.Font(null, Math.max(8, layer.fontSize * width / 1080));
   const textWidth = font.measureText(layer.text).width;
   const x = layer.alignment === 'center' ? -textWidth / 2 : layer.alignment === 'right' ? -textWidth : 0;
   const y = Math.max(8, layer.fontSize * width / 1080 * 0.35);
@@ -70,7 +70,7 @@ function drawTextLayer(canvas: SkCanvas, layer: TextLayer, width: number, height
   }
   if (layer.strokeColor && (layer.strokeWidth ?? 0) > 0) {
     const stroke = makePaint(layer.strokeColor, layer.opacity);
-    stroke.setStyle(Skia.PaintStyle.Stroke);
+    stroke.setStyle(PaintStyle.Stroke);
     stroke.setStrokeWidth(layer.strokeWidth ?? 1);
     canvas.drawText(layer.text, x, y, stroke, font);
   }
@@ -105,7 +105,7 @@ async function drawStickerLayer(
 }
 
 function drawDrawingLayer(
-  canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOffscreen>['getCanvas']>,
+  canvas: SkCanvas,
   layer: DrawingLayer,
   width: number,
   height: number,
@@ -125,14 +125,14 @@ function drawDrawingLayer(
     const baseWidth = Math.max(1, stroke.width * Math.max(width, height) / 1080);
     const opacity = Math.max(0, Math.min(1, stroke.opacity * layer.opacity));
     const paint = makePaint(stroke.color, opacity);
-    paint.setStyle(Skia.PaintStyle.Stroke);
-    paint.setStrokeCap(Skia.StrokeCap.Round);
-    paint.setStrokeJoin(Skia.StrokeJoin.Round);
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeCap(StrokeCap.Round);
+    paint.setStrokeJoin(StrokeJoin.Round);
 
     // Keep brush semantics in the saved recipe instead of silently flattening
     // every stroke into an identical pen line.
     if (stroke.tool === 'eraser') {
-      paint.setBlendMode(Skia.BlendMode.Clear);
+      paint.setBlendMode(BlendMode.Clear);
       paint.setStrokeWidth(baseWidth * 2.5);
       canvas.drawPath(path, paint);
       continue;
@@ -145,10 +145,10 @@ function drawDrawingLayer(
     }
     if (stroke.tool === 'neon') {
       const glow = makePaint(stroke.color, opacity * 0.22);
-      glow.setStyle(Skia.PaintStyle.Stroke);
+      glow.setStyle(PaintStyle.Stroke);
       glow.setStrokeWidth(baseWidth * 3.2);
-      glow.setStrokeCap(Skia.StrokeCap.Round);
-      glow.setStrokeJoin(Skia.StrokeJoin.Round);
+      glow.setStrokeCap(StrokeCap.Round);
+      glow.setStrokeJoin(StrokeJoin.Round);
       canvas.drawPath(path, glow);
       paint.setColor(Skia.Color('#FFFFFF'));
       paint.setAlphaf(opacity * 0.92);
