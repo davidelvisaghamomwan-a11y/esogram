@@ -263,3 +263,41 @@ export async function renderPhoto(
   await output.write(bytes);
   return {uri:output.uri,width:renderWidth,height:renderHeight,mimeType:'image/jpeg',renderer:'skia'};
 }
+
+
+/** Rasterize the editable creative layers into a transparent PNG for native video compositing. */
+export async function renderVideoOverlay(
+  layers: MediaEditRecipe['layers'],
+  width: number,
+  height: number,
+): Promise<string | null> {
+  if (!layers.length) return null;
+  const renderWidth = Math.max(1, Math.round(width));
+  const renderHeight = Math.max(1, Math.round(height));
+  const surface = Skia.Surface.MakeOffscreen(renderWidth, renderHeight);
+  if (!surface) throw new Error('Skia could not allocate a video overlay surface.');
+  const canvas = surface.getCanvas();
+  canvas.clear(Skia.Color('transparent'));
+  for (const layer of layers) {
+    if (layer.type === 'sticker') {
+      await drawStickerLayer(canvas, layer, renderWidth, renderHeight);
+      continue;
+    }
+    if (layer.type === 'drawing') {
+      drawDrawingLayer(canvas, layer, renderWidth, renderHeight);
+      continue;
+    }
+    canvas.save();
+    canvas.translate(layer.x * renderWidth, layer.y * renderHeight);
+    canvas.rotate(layer.rotation, 0, 0);
+    canvas.scale(layer.scale, layer.scale);
+    drawTextLayer(canvas, layer, renderWidth, renderHeight);
+    canvas.restore();
+  }
+  surface.flush();
+  const bytes = surface.makeImageSnapshot().encodeToBytes(ImageFormat.PNG);
+  if (!bytes?.length) throw new Error('Skia failed to encode the video overlay.');
+  const output = new File(Paths.cache, `esogram-video-overlay-${Date.now()}.png`);
+  await output.write(bytes);
+  return output.uri;
+}
