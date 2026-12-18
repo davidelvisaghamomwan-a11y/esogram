@@ -70,6 +70,8 @@ export const aiCharacters = {
   setActive: (character: string, active: boolean) => write(`${adminPath}/${encodeURIComponent(character)}`, 'PATCH', { active }),
   publish: (character: string, body: string, photos: PickedMedia[] = [], video?: PickedMedia | null, scheduledAt?: string) =>
     withPhoto<{ id: string; scheduled_at?: string }>(`${adminPath}/${encodeURIComponent(character)}/posts`, { body, ...(scheduledAt ? { scheduledAt } : {}) }, photos, video),
+  generateAndSchedule: (character: string, body: string, prompt: string, scheduledAt: string) =>
+    write<{ id: string; scheduled_at: string; media_type: 'image' }>(`${adminPath}/${encodeURIComponent(character)}/generate-and-schedule`, 'POST', { body, prompt, scheduledAt }, 180000),
   scheduled: (after?: string) => apiRequest<{ posts: ScheduledAiPost[]; next: string | null }>(
     `/api/admin/ai-character-scheduled-posts${after ? `?after=${encodeURIComponent(after)}` : ''}`
   ),
