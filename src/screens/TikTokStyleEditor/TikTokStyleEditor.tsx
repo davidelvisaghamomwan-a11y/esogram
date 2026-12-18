@@ -74,7 +74,9 @@ const TRIM_STEP_SECONDS = 0.5;
 const STICKER_EMOJI = ['😀', '🔥', '❤️', '⭐', '🎉', '✨', '💯', '🙌', '😂', '🌟'];
 const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
 const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
-const CAPTION_BACKGROUNDS = ['transparent', 'rgba(0,0,0,0.55)', 'rgba(255,255,255,0.85)', '#FF3B30', '#007AFF'];
+/** A press at least this long is a hold: releasing it stops the recording. */
+const VOICE_HOLD_MS = 350;
+const CAPTION_BACKGROUNDS =['transparent', 'rgba(0,0,0,0.55)', 'rgba(255,255,255,0.85)', '#FF3B30', '#007AFF'];
 const CAPTURE_WIDTH = 360;
 const CAPTURE_HEIGHT = 640;
 /** Photos are posted at this width; the height follows the screen's shape. */
@@ -381,6 +383,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [voiceRecording, setVoiceRecording] = useState(false);
   const [voicePlaying, setVoicePlaying] = useState(false);
   const [voiceVolume, setVoiceVolume] = useState(1);
+  const [keepOriginalSound, setKeepOriginalSound] = useState(true);
+  const voicePress = useRef<{ startedAt: number; wasRecording: boolean; pending: Promise<void> }>({
+    startedAt: 0,
+    wasRecording: false,
+    pending: Promise.resolve(),
+  });
+  // What the voiceover was when its screen opened, so Cancel can put it back.
+  const voiceSnapshot = useRef<{ uri: string | null; seconds: number; volume: number }>({ uri: null, seconds: 0, volume: 1 });
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const voiceRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const voiceStartedAt = useRef(0);
@@ -709,7 +719,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         caption,
         music,
         musicVolume,
-        videoVolume,
+        videoVolume: voiceover && !keepOriginalSound ? 0 : videoVolume,
         voiceover,
         audience,
         editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions, effect: activeEffect }),
@@ -728,7 +738,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions, activeEffect, keepOriginalSound]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -968,6 +978,33 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     await stopVoicePlayback();
     setVoiceOpen(false);
   }, [stopVoice, stopVoicePlayback]);
+
+  // Cancel drops anything recorded since the screen opened; Save keeps it.
+  const cancelVoice = useCallback(async () => {
+    await stopVoice();
+    await stopVoicePlayback();
+    const snapshot = voiceSnapshot.current;
+    setVoiceUri(snapshot.uri);
+    setVoiceDurationSec(snapshot.seconds);
+    setVoiceVolume(snapshot.volume);
+    setVoiceSeconds(0);
+    setVoiceError(null);
+    setVoiceOpen(false);
+  }, [stopVoice, stopVoicePlayback]);
+
+  // Hold to record and release to stop. A quick tap starts a recording and the next tap stops it.
+  const onVoicePressIn = useCallback(() => {
+    const wasRecording = voiceRecordingRef.current;
+    const pending = wasRecording ? Promise.resolve() : startVoice();
+    voicePress.current = { startedAt: Date.now(), wasRecording, pending };
+  }, [startVoice]);
+
+  const onVoicePressOut = useCallback(async () => {
+    const { startedAt, wasRecording, pending } = voicePress.current;
+    await pending;
+    const held = Date.now() - startedAt >= VOICE_HOLD_MS;
+    if (wasRecording || held) await stopVoice();
+  }, [stopVoice]);
 
   // Captions: a new one starts at the playhead and lasts two seconds (or less, near the end).
   const visibleCaptions = captions.filter(isVisible);
@@ -1264,7 +1301,19 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <RailButton label="Effects" icon="✦" accessibilityLabel="Effects" selected={panel === 'effects'} disabled={busy} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
           <RailButton label="Draw" icon="✎" accessibilityLabel="Draw" selected={drawing} disabled={busy} onPress={startDrawing} />
           <RailButton label="Cover" icon="▣" accessibilityLabel="Cover" selected={coverOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCoverOpen(true); }} />
-          <RailButton label="Voiceover" icon="🎙" accessibilityLabel="Voiceover" selected={voiceOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setVoiceOpen(true); }} />
+          <RailButton
+            label="Voiceover"
+            icon="🎙"
+            accessibilityLabel="Voiceover"
+            selected={voiceOpen}
+            disabled={busy}
+            onPress={() => {
+              setPanel(null);
+              setSelection(null);
+              voiceSnapshot.current = { uri: voiceUri, seconds: voiceDurationSec, volume: voiceVolume };
+              setVoiceOpen(true);
+            }}
+          />
           <RailButton label="Captions" icon="CC" accessibilityLabel="Captions" selected={captionsOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
           {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
           {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
@@ -1535,8 +1584,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       {voiceOpen && step === 'edit' && !drawing ? (
         <View style={styles.textScreen}>
           <View style={styles.textScreenTop}>
-            <Text style={styles.sectionLabel}>Voiceover</Text>
-            <ToolButton label="Done" onPress={() => void closeVoice()} />
+            <ToolButton label="Cancel" onPress={() => void cancelVoice()} />
+            <ToolButton label="Save" onPress={() => void closeVoice()} />
           </View>
           {clips[0]?.type === 'photo' ? <Text style={styles.hint}>Voiceover is added to videos only.</Text> : null}
           <View style={styles.voiceCenter}>
@@ -1549,12 +1598,26 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={voiceRecording ? 'Stop recording' : voiceUri ? 'Record again' : 'Start recording'}
-              onPress={() => void (voiceRecording ? stopVoice() : startVoice())}
+              onPressIn={onVoicePressIn}
+              onPressOut={() => void onVoicePressOut()}
               disabled={busy}
               style={[styles.recordButton, voiceRecording && styles.recordButtonActive]}>
               <Text style={styles.recordLabel}>{voiceRecording ? '■' : '●'}</Text>
             </Pressable>
-            <Text style={styles.hint}>{voiceRecording ? 'Tap to stop' : voiceUri ? 'Tap to record again' : 'Tap to record'}</Text>
+            <Text style={styles.hint}>
+              {voiceRecording ? 'Release or tap to stop' : voiceUri ? 'Tap or long press to record again' : 'Tap or long press to record'}
+            </Text>
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: keepOriginalSound }}
+              accessibilityLabel="Keep original sound"
+              onPress={() => setKeepOriginalSound((value) => !value)}
+              style={styles.keepRow}>
+              <View style={[styles.checkBox, keepOriginalSound && styles.checkBoxOn]}>
+                <Text style={styles.checkMark}>{keepOriginalSound ? '✓' : ''}</Text>
+              </View>
+              <Text style={styles.sectionLabel}>Keep original sound</Text>
+            </Pressable>
           </View>
           {voiceUri && !voiceRecording ? (
             <View style={styles.trimRow}>
@@ -1972,6 +2035,10 @@ function makeStyles(colors: ThemeColors) {
     recordButtonActive: { borderWidth: 4, borderColor: colors.text },
     recordLabel: { color: colors.text, fontSize: 24 },
     captionEditor: { gap: 12, paddingBottom: 24 },
+    keepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH },
+    checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },
+    checkBoxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
+    checkMark: { color: colors.text, fontSize: 16, fontWeight: '700' },
     coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
     sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     sheetBackdrop: { flex: 1 },
