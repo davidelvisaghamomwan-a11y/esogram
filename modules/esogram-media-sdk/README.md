@@ -43,7 +43,7 @@ The app must not treat a recipe or preview as a finished exported asset. A selec
 - Deterministic normalization sorts frames, rejects invalid values and collapses duplicate timestamps.
 - Linear, ease-in, ease-out and ease-in-out interpolation is available through the exported animation utilities; rotation follows the shortest angular path.
 - Layers without keyframes keep their existing static behavior, preserving backward compatibility.
-- This is the animation data/interpolation foundation. Timeline editing controls, live playback preview and frame-accurate native export integration are still pending; the feature is not yet a complete rendered animation workflow.
+- The video editor includes a diamond keyframe lane, Add Keyframe control, editable position/scale/rotation/opacity/easing properties, playhead scrubbing and draggable keyframe timing. The preview resolves transforms against the video playhead. Native Android Media3 and iOS AVFoundation exporters receive each layer once and interpolate transforms at render time, avoiding per-frame full-canvas PNG generation.
 
 ## Integration
 
