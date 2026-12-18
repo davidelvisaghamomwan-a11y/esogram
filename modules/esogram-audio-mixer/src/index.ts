@@ -2,42 +2,31 @@ import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 export type AudioMixOptions = {
-  /** Offset into the selected music file, in milliseconds. */
   musicStartMs: number;
-  /** Music clip length, in milliseconds. */
   musicDurationMs: number;
-  /** Duration of the already-edited video, in milliseconds. */
   videoDurationMs: number;
-  /** Render a still image as the visual track (Android). */
   sourceIsPhoto?: boolean;
-  /** Original video audio level, normalized to 0..1. */
   videoVolume: number;
-  /** Added soundtrack level, normalized to 0..1. */
   musicVolume: number;
 };
 
-export type AudioMixResult = {
+export type AudioMixResult = { uri: string; durationMs: number };
+export type VideoExportSegment = { startMs: number; endMs: number; speed?: number };
+export type VideoExportOverlay = { imageUri: string; startMs: number; endMs: number; opacity?: number };
+export type VideoExportAudioTrack = {
+  id: string;
   uri: string;
-  durationMs: number;
-};
-
-export type VideoExportSegment = {
-  startMs: number;
-  endMs: number;
-  speed?: number;
-};
-
-export type VideoExportOverlay = {
-  imageUri: string;
-  startMs: number;
-  endMs: number;
-  opacity?: number;
+  sourceStartMs: number;
+  sourceEndMs: number;
+  volume: number;
 };
 
 export type VideoExportOptions = {
   segments: VideoExportSegment[];
   overlays?: VideoExportOverlay[];
   muted?: boolean;
+  audioTracks?: VideoExportAudioTrack[];
+  /** Legacy single-track fields retained for older callers. */
   musicUri?: string;
   musicStartMs?: number;
   musicDurationMs?: number;
@@ -49,42 +38,21 @@ type NativeAudioMixer = {
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
 };
 
-/**
- * Optional on purpose: an app build that does not include this native module
- * (Expo Go, web, or an older installed build) must still open. Only mixing a
- * soundtrack or exporting an edited video needs the native module, and that
- * throws a clear error below.
- */
 const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
 
-export function isAudioMixerAvailable(): boolean {
-  return NativeMixer != null;
-}
+export function isAudioMixerAvailable(): boolean { return NativeMixer != null; }
 
 export default {
-  async mix(
-    videoUri: string,
-    musicUri: string,
-    options: AudioMixOptions,
-  ): Promise<AudioMixResult> {
-    if (!NativeMixer) {
-      throw new Error(
-        'Soundtrack mixing needs the latest Esogram app build. Update the app and try again.',
-      );
-    }
+  async mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult> {
+    if (!NativeMixer) throw new Error('Soundtrack mixing needs the latest Esogram app build. Update the app and try again.');
     if (options.sourceIsPhoto && Platform.OS !== 'android') {
       throw new Error('Saving a photo with music as a video is available in the Android app.');
     }
     return NativeMixer.mix(videoUri, musicUri, options);
   },
-  async exportVideo(
-    videoUri: string,
-    options: VideoExportOptions,
-  ): Promise<AudioMixResult> {
+  async exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult> {
     if (!NativeMixer || typeof NativeMixer.exportVideo !== 'function') {
-      throw new Error(
-        'Video export needs the latest Esogram app build. Update the app and try again.',
-      );
+      throw new Error('Video export needs the latest Esogram app build. Update the app and try again.');
     }
     return NativeMixer.exportVideo(videoUri, options);
   },
