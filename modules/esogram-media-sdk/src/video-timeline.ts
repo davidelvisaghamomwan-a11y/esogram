@@ -309,3 +309,37 @@ export function mapOutputTimeToSourceTime(
   }
   return segments[segments.length - 1]?.endMs ?? 0;
 }
+
+/** Expand looping soundtrack/voiceover clips into deterministic native audio placements. */
+export function expandLoopingAudioTracks(
+  tracks: VideoAudioTrack[],
+  outputDurationMs: number,
+): VideoAudioTrack[] {
+  if (!Number.isFinite(outputDurationMs) || outputDurationMs <= 0) {
+    throw new Error('Output duration must be greater than zero.');
+  }
+  return tracks.flatMap(track => {
+    if (!track.loop) return [{ ...track }];
+    const sourceEndMs = track.sourceEndMs;
+    if (sourceEndMs === undefined || !Number.isFinite(sourceEndMs) ||
+        !Number.isFinite(track.sourceStartMs) || sourceEndMs <= track.sourceStartMs) {
+      throw new Error(`Looping audio track "${track.id}" needs a valid, finite source trim range.`);
+    }
+    const clipDurationMs = sourceEndMs - track.sourceStartMs;
+    const placements: VideoAudioTrack[] = [];
+    let startAtMs = track.startAtMs;
+    let index = 0;
+    while (startAtMs < outputDurationMs) {
+      placements.push({
+        ...track,
+        id: index === 0 ? track.id : `${track.id}-loop-${index + 1}`,
+        startAtMs,
+        loop: false,
+      });
+      startAtMs += clipDurationMs;
+      index += 1;
+      if (index > 10000) throw new Error(`Looping audio track "${track.id}" exceeds the safe repeat limit.`);
+    }
+    return placements;
+  });
+}
