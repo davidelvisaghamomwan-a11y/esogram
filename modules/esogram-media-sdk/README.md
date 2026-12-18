@@ -9,19 +9,33 @@ Esogram's independently maintained photo and video editing SDK.
 - Shared editing vocabulary across Posts, Stories and Reels.
 - No dependency on a proprietary TikTok or Instagram SDK.
 
-## Implemented in this milestone
+## Photo renderer implemented
 
-- Reusable React Native editor shell and theme.
-- Typed photo/video assets and edit recipes.
-- Photo export to a new local JPEG using Expo ImageManipulator.
-- Rotation (90-degree increments) and centered aspect-ratio crops (original, 1:1, 4:5, 9:16) are baked into the exported photo.
-- Source photos are not overwritten.
+- Offscreen pixel rendering with Shopify React Native Skia.
+- Color-matrix filter looks: Original, Vivid, Warm, Cool, Cinema and Mono.
+- Filter intensity is supported by the renderer recipe.
+- Brightness, contrast and saturation are baked into the output JPEG.
+- Rotation and centered aspect-ratio crop (original, 1:1, 4:5, 9:16) are normalized before pixel rendering.
+- Exports a new local JPEG; the original camera/gallery file is never overwritten.
+- renderPhoto is the renderer API; exportPhoto delegates to it.
+
+## Current editor controls
+
+- Filter selection.
+- Brightness, contrast and saturation increment/decrement controls.
+- Crop presets and rotation controls.
 - Native video preview through expo-video.
 
-## Not implemented yet
+## Still pending
 
-Filter selection is currently stored in the recipe but is **not yet baked into exported pixels**. Brightness, contrast, saturation, text/sticker compositing, drawing, and the GPU filter renderer are pending. Video trim/split/speed/music timeline rendering and final video export are also pending. The app must not treat a recipe or preview as a finished exported asset.
+- Live Skia preview in the editor canvas (the current editor preview still shows the source image until export).
+- Filter intensity control in the editor UI.
+- Text, sticker and drawing layers composited into the photo export.
+- Photo-renderer device tests and image-diff/quality benchmarks on Android and iOS.
+- Video trim/split/speed/music timeline rendering and final video export.
+
+The app must not treat a recipe or preview as a finished exported asset. The SDK remains isolated from Esogram's production editor until integration is explicitly approved.
 
 ## Integration
 
-The package is local to the Esogram monorepo. The host app supplies a selected local media URI. A successful photo export returns a new local URI; the host app remains responsible for upload to Cloudflare R2 after its normal validation and publishing flow.
+The host app supplies a selected local media URI. A successful photo export returns a new local URI; the host app remains responsible for upload to Cloudflare R2 after its normal validation and publishing flow.
