@@ -1,3 +1,4 @@
+import { cacheMediaSource, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 /**
  * Reels state (Zustand + AsyncStorage).
  *
@@ -193,13 +194,24 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     const comments = initialComments();
     const savedIds = get().savedIds;
 
+    const background = await readBackgroundContent();
+    const snapshot = freshSection(background?.reels);
+    if (background && snapshot?.length && useProfileStore.getState().me === profile.me && !get().reels.length) {
+      const items = snapshot.filter((reel) => !get().hiddenIds.includes(reel.id) && !get().pendingDeleteIds.includes(reel.id))
+        .map((reel) => {
+          const local = cacheMediaSource(background, reel.video);
+          return { ...reel, poster: cacheMediaSource(background, reel.poster), cachedVideo: typeof local === 'string' && local !== reel.video ? local : undefined };
+        });
+      set({ reels: decorate(items, { likedIds, savedIds, comments }), loadedFor: profile.me, source: 'local' });
+    }
+
     let remote: Reel[] | null = null;
     try {
       remote = await fetchReelPage(1, REELS_PAGE_SIZE);
     } catch {
       const local = localReels().filter((reel) => !get().hiddenIds.includes(reel.id) && !get().pendingDeleteIds.includes(reel.id));
       if (useProfileStore.getState().me !== profile.me) {
-        set({ status: 'idle', reels: [], loadedFor: null });
+        if (get().loadedFor === profile.me) set({ status: 'idle', reels: [], loadedFor: null });
         return;
       }
       const previous = get();
@@ -214,13 +226,20 @@ export const useReelsStore = create<ReelsState>()((set, get) => ({
     }
 
     if (useProfileStore.getState().me !== profile.me) {
-      set({ status: 'idle', reels: [], loadedFor: null });
+      if (get().loadedFor === profile.me) set({ status: 'idle', reels: [], loadedFor: null });
       return;
     }
 
     const { hiddenIds, pendingDeleteIds } = get();
     const local = localReels().filter((reel) => !hiddenIds.includes(reel.id) && !pendingDeleteIds.includes(reel.id));
-    const visibleRemote = remote?.filter((reel) => !hiddenIds.includes(reel.id) && !pendingDeleteIds.includes(reel.id)) ?? [];
+    if (!remote && get().source === 'local' && snapshot?.length && get().reels.length) {
+      set({ status: 'ready' });
+      return;
+    }
+    const visibleRemote = remote?.filter((reel) => !hiddenIds.includes(reel.id) && !pendingDeleteIds.includes(reel.id)).map((reel) => {
+      const local = background ? cacheMediaSource(background, reel.video) : reel.video;
+      return { ...reel, cachedVideo: typeof local === 'string' && local !== reel.video ? local : undefined };
+    }) ?? [];
     const list = remote && remote.length ? [...visibleRemote, ...local.filter((reel) => !remote!.some((item) => item.id === reel.id))] : local;
 
     set({
@@ -527,3 +546,11 @@ export function useReelComments(reelId: string | undefined): ReelComment[] {
 
 /** Counts and labels the player and the grids share. */
 export { formatCount };
+
+useProfileStore.subscribe((state, previous) => {
+  if (state.me === previous.me) return;
+  const store = useReelsStore.getState();
+  if (store.loadedFor && store.loadedFor !== state.me) {
+    useReelsStore.setState({ reels: [], loadedFor: null, status: 'idle', currentIndex: 0 });
+  }
+});

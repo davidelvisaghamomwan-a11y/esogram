@@ -4229,6 +4229,7 @@ async function deleteNotification(request, env, params) {
 
 async function listThreads(request, env) {
   const user = await requireUser(request, env);
+  const limit = Math.max(1, Math.min(50, Math.trunc(Number(new URL(request.url).searchParams.get('limit')) || 50)));
   // An archived chat leaves the inbox for its own screen, so this list skips it.
   const rows = await all(
     env,
@@ -4244,11 +4245,12 @@ async function listThreads(request, env) {
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
       WHERE t.id IN (SELECT thread_id FROM thread_members WHERE user_id = ?)
         AND COALESCE(pf.archived, 0) = 0
-      ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT 50`,
+      ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT ?`,
     user.id,
     user.id,
     user.id,
-    user.id
+    user.id,
+    limit
   );
   return json(
     rows.map((row) => ({
@@ -4290,14 +4292,16 @@ async function ensureThreadUnblocked(env, threadId, userId) {
 async function threadMessages(request, env, params) {
   const user = await requireUser(request, env);
   await ensureThreadMember(env, params.id, user.id);
+  const limit = Math.max(1, Math.min(200, Math.trunc(Number(new URL(request.url).searchParams.get('limit')) || 200)));
   const rows = await all(
     env,
     `SELECT m.id, m.sender_id, u.username, m.body, m.media_key, m.created_at, m.kind, m.duration_ms, m.story_id,
        EXISTS(SELECT 1 FROM message_reads mr LEFT JOIN user_settings pref ON pref.user_id=mr.user_id AND pref.key='readReceipts'
          WHERE mr.message_id=m.id AND mr.user_id!=m.sender_id AND COALESCE(pref.value,'true')='true') AS seen
-       FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, id DESC LIMIT 200) m
+       FROM (SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) m
        JOIN users u ON u.id = m.sender_id ORDER BY m.created_at ASC, m.id ASC`,
-    params.id
+    params.id,
+    limit
   );
   return json(
     await Promise.all(rows.map(async (row) => {

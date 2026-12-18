@@ -1,3 +1,5 @@
+import { auth } from '@/lib/firebase';
+import { cacheMediaUri, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 /**
  * Story state (Zustand + AsyncStorage).
  *
@@ -417,6 +419,8 @@ function collectArchived(stories: Record<string, Story[]>): Story[] {
     .filter((story) => story.archived);
 }
 
+const backgroundStoryIds = new Set<string>();
+
 let persistenceTail: Promise<void> = Promise.resolve();
 
 function persistSnapshot(state: StoryState): Promise<void> {
@@ -432,7 +436,7 @@ function persistSnapshot(state: StoryState): Promise<void> {
     settings: state.settings,
     createdStories: Object.values(state.stories)
       .flat()
-      .filter((story) => !SEED_IDS.has(story.id)),
+      .filter((story) => !SEED_IDS.has(story.id) && !backgroundStoryIds.has(story.id)),
     deletedIds: state.deletedIds,
     serverSynced: state.serverSynced,
   };
@@ -519,9 +523,31 @@ export const useStoryStore = create<StoryState>((set, get) => ({
   },
 
   syncFromServer: async () => {
-    const rows = await fetchStoryFeed();
+    const owner = auth?.currentUser?.uid;
+    const pending = fetchStoryFeed();
+    const background = await readBackgroundContent();
+    const cached = freshSection(background?.stories);
+    if (background && cached?.length && owner && auth?.currentUser?.uid === owner) {
+      set((state) => {
+        const stories = { ...state.stories };
+        for (const row of cached) {
+          if (Date.parse(row.expires_at) <= Date.now() || state.deletedIds.includes(row.id) ||
+            pendingStoryDeletes.has(row.id) || stories[row.username]?.some((story) => story.id === row.id)) continue;
+          const item = storyFromRow({
+            ...row,
+            avatar_url: row.avatar_url ? cacheMediaUri(background, row.avatar_url) : null,
+            media_url: row.media_url ? cacheMediaUri(background, row.media_url) : null,
+            thumbnail_url: row.thumbnail_url ? cacheMediaUri(background, row.thumbnail_url) : null,
+          });
+          backgroundStoryIds.add(item.id);
+          stories[row.username] = [...(stories[row.username] ?? []), item];
+        }
+        return { stories };
+      });
+    }
+    const rows = await pending;
     // A failed call keeps the device rows: they are the offline fallback.
-    if (!rows) return false;
+    if (!rows || auth?.currentUser?.uid !== owner) return false;
     set((state) => {
       const seen = { ...state.seen };
       /*
@@ -554,13 +580,15 @@ export const useStoryStore = create<StoryState>((set, get) => ({
           // Keep the local canvas and id; take the live counts from the row.
           stories[remote.username] = list.map((item, index) =>
             index === at
-              ? { ...item, remoteId: remote.id, visibilityVerified: remote.visibilityVerified, likes: remote.likes, replies: remote.replies }
+              ? backgroundStoryIds.has(item.id) ? remote
+                : { ...item, remoteId: remote.id, visibilityVerified: remote.visibilityVerified, likes: remote.likes, replies: remote.replies }
               : item
           );
         } else {
           stories[remote.username] = [remote, ...list];
         }
       }
+      backgroundStoryIds.clear();
       return { stories, seen, serverSynced: true, archived: collectArchived(stories) };
     });
     persist(get());
@@ -890,4 +918,18 @@ export function hasUnseenStories(
 export function sendStoryReply(storyId: string, text: string): Promise<boolean> {
   const remoteId = useStoryStore.getState().storyById(storyId)?.remoteId;
   return remoteId ? replyToStory(remoteId, text) : Promise.resolve(false);
+}
+
+if (auth) {
+  let owner = auth.currentUser?.uid;
+  auth.onAuthStateChanged((user) => {
+    if (owner === user?.uid) return;
+    owner = user?.uid;
+    if (!backgroundStoryIds.size) return;
+    useStoryStore.setState((state) => ({
+      stories: Object.fromEntries(Object.entries(state.stories).map(([name, rows]) =>
+        [name, rows.filter((story) => !backgroundStoryIds.has(story.id))])),
+    }));
+    backgroundStoryIds.clear();
+  });
 }

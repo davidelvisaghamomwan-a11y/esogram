@@ -1,3 +1,4 @@
+import { freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 /**
  * Notifications state (Zustand + AsyncStorage).
  *
@@ -184,6 +185,17 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     const mutedUsers = Array.isArray(data.mutedUsers) ? data.mutedUsers : [];
     const localDisabledKinds = Array.isArray(data.disabledKinds) ? data.disabledKinds : [];
     const handledRequests = Array.isArray(data.handledRequests) ? data.handledRequests : [];
+    const backgroundNotifications = freshSection((await readBackgroundContent())?.notifications) ?? [];
+    if (auth?.currentUser?.uid !== uid) return;
+    if (backgroundNotifications.length) {
+      set({ notifications: backgroundNotifications.map(notificationFromRow)
+        .filter((row) => !deletedIds.includes(row.id))
+        .map((row) => readIds.includes(row.id) ? { ...row, read: true } : row),
+        mutedUsers, disabledKinds: localDisabledKinds,
+        settings: { ...DEFAULT_NOTIFICATION_SETTINGS, ...data.settings },
+      });
+      syncBadge(get());
+    }
     // The Worker is authoritative for notification rows and account preferences.
     const [remote, remoteSettings] = await Promise.all([fetchNotificationPage(1), loadRemoteSettings()]);
     if (auth?.currentUser?.uid !== uid) return;
@@ -198,7 +210,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
         ? savedNotificationSettings
         : data.settings) as Partial<NotificationSettingsState> | undefined),
     };
-    const notifications = (remote ?? [])
+    const notifications = (remote ?? backgroundNotifications)
       .map(notificationFromRow)
       .filter((row) => !deletedIds.includes(row.id))
       .map((row) => (readIds.includes(row.id) ? { ...row, read: true } : row));

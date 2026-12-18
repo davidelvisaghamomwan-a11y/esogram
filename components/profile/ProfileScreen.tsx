@@ -1,3 +1,4 @@
+import { cacheMediaUri, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 /**
  * The profile screen, shared by both routes that show a profile:
  *
@@ -173,6 +174,17 @@ export function ProfileScreen() {
   // Another account: the follow options sheet, the photo at full size and the
   // facts sheet behind "About this account".
   const [followSheet, setFollowSheet] = useState(false);
+  const [syncedAvatar, setSyncedAvatar] = useState<{ username: string; remote: string; uri: string } | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (isMe) void readBackgroundContent().then((data) => {
+      const uri = freshSection(data?.profileAvatar);
+      if (active && data && uri) setSyncedAvatar({ username, remote: uri, uri: cacheMediaUri(data, uri) });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [isMe, username]);
+  const avatarOverride = isMe && syncedAvatar?.username === username &&
+    (!account?.avatar || account.avatar === syncedAvatar.remote) ? syncedAvatar.uri : undefined;
   const [avatarPhotoOpen, setAvatarPhotoOpen] = useState(false);
   const [aboutSheet, setAboutSheet] = useState(false);
   const notificationsOn = usePostNotificationsStore((state) => Boolean(state.on[username]));
@@ -786,6 +798,7 @@ export function ProfileScreen() {
         ) : null}
         <ProfileHeader
           username={account.username}
+          avatarOverride={avatarOverride}
           postCount={Math.max(
             postTiles.length,
             profileTotal?.username === account.username

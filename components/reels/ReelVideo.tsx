@@ -71,15 +71,17 @@ export function ReelVideo({
     return local ? { url: reel.video, local } : null;
   });
   const rejectedCache = useRef<string | null>(null);
+  const [backgroundRejected, setBackgroundRejected] = useState<string | null>(null);
   const cachedUri = cachedVideo && cachedVideo.url === reel.video ? cachedVideo.local : null;
   const source = useMemo(() => {
     if (!allowed || !prepare) return null;
     if (cachedUri) return { uri: cachedUri } as VideoSource;
+    if (reel.cachedVideo && backgroundRejected !== reel.cachedVideo) return { uri: reel.cachedVideo } as VideoSource;
     if (Platform.OS !== 'web' && typeof reel.video === 'string' && API_BASE_URL && reel.video.startsWith(`${API_BASE_URL}/media/`)) {
       return { uri: reel.video, headers: getMediaAuthHeaders() };
     }
     return (toImageSource(reel.video) ?? null) as VideoSource;
-  }, [allowed, cachedUri, prepare, reel.video]);
+  }, [allowed, backgroundRejected, cachedUri, prepare, reel.cachedVideo, reel.video]);
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = true;
     instance.muted = muted;
@@ -141,10 +143,15 @@ export function ReelVideo({
   // A file can be evicted or become unreadable after it was cached. Retry the
   // remote source instead of trapping the viewer on the stale local file.
   useEffect(() => {
-    if (status !== 'error' || !cachedUri || typeof reel.video !== 'string') return;
+    if (status !== 'error') return;
+    if (!cachedUri && reel.cachedVideo && backgroundRejected !== reel.cachedVideo) {
+      setBackgroundRejected(reel.cachedVideo);
+      return;
+    }
+    if (!cachedUri || typeof reel.video !== 'string') return;
     rejectedCache.current = reel.video;
     setCachedVideo(null);
-  }, [cachedUri, reel.video, status]);
+  }, [backgroundRejected, cachedUri, reel.cachedVideo, reel.video, status]);
   const { status: audioStatus } = useEvent(audioPlayer, 'statusChange', {
     status: audioPlayer.status,
   });

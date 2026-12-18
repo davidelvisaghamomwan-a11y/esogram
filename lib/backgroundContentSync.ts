@@ -1,0 +1,225 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
+import * as Battery from 'expo-battery';
+import { digestStringAsync, CryptoDigestAlgorithm } from 'expo-crypto';
+import { fetch } from 'expo/fetch';
+import { File } from 'expo-file-system';
+import { API_BASE_URL } from './config';
+import { auth } from './firebase';
+import { loadSession } from './session';
+import { apiRequest } from './api';
+import { loadHomeFeed } from './feed';
+import { fetchStoryFeed } from './storyApi';
+import { fetchReelPage } from './reels';
+import { fetchThreads, fetchThreadMessages, type MessageRow } from './dmApi';
+import { fetchNotificationPage } from './notificationApi';
+import {
+  BACKGROUND_SYNC_MODE_KEY, backgroundSessionOwner, nativeSync, readBackgroundContent, syncMediaDirectory, writeBackgroundContent,
+  type BackgroundContent,
+} from './backgroundContentCache';
+import {
+  CACHE_MAX_BYTES, SNAPSHOT_MAX_BYTES, syncAllowance, usableAge, type BackgroundSyncMode,
+} from './backgroundSyncPolicy';
+
+export async function getBackgroundSyncMode(): Promise<BackgroundSyncMode> {
+  if (!nativeSync()) return 'off';
+  const value = await AsyncStorage.getItem(BACKGROUND_SYNC_MODE_KEY);
+  return value === 'off' || value === 'data' ? value : 'wifi';
+}
+
+async function allowance() {
+  const mode = await getBackgroundSyncMode();
+  if (mode === 'off') return null;
+  const [network, power] = await Promise.all([NetInfo.fetch(), Battery.getPowerStateAsync()]);
+  return syncAllowance(mode, network, power,
+    power.batteryState === Battery.BatteryState.CHARGING || power.batteryState === Battery.BatteryState.FULL);
+}
+
+const within = async <T>(work: Promise<T>, ms: number): Promise<T | null> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work.catch(() => null), new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); })]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
+function mediaUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.origin === new URL(API_BASE_URL).origin && url.pathname.startsWith('/media/');
+  } catch { return false; }
+}
+
+const extensions: Record<string, string> = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4',
+};
+
+async function download(url: string, token: string, maxBytes: number, isVideo: boolean, owner: string) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  let file: File | undefined;
+  let saved = false;
+  try {
+    const headers = { Authorization: `Bearer ${token}` };
+    const options = { headers, signal: controller.signal, redirect: 'error' as const };
+    const head = await fetch(url, { ...options, method: 'HEAD' });
+    const type = (head.headers.get('content-type') ?? '').split(';')[0];
+    const size = Number(head.headers.get('content-length'));
+    const ext = extensions[type];
+    if (!head.ok || !ext || isVideo !== (ext === 'mp4') || size <= 0 || size > maxBytes) return null;
+    const current = await allowance();
+    if (!current || size > (isVideo ? current.videoBytes : current.imageBytes) ||
+      await backgroundSessionOwner() !== owner) return null;
+    const dir = syncMediaDirectory();
+    dir.create({ idempotent: true, intermediates: true });
+    const name = `${await digestStringAsync(CryptoDigestAlgorithm.SHA256, `${owner}:\n${url}`)}.${ext}`;
+    file = new File(dir, name);
+    const response = await fetch(url, options);
+    if (!response.ok || !response.body || response.headers.get('content-type')?.split(';')[0] !== type) return null;
+    const reader = response.body.getReader();
+    file.create({ overwrite: true });
+    const handle = file.open();
+    let written = 0;
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        written += value.length;
+        if (written > size) return null;
+        handle.writeBytes(value);
+      }
+    } finally {
+      handle.close();
+      void reader.cancel().catch(() => {});
+    }
+    if (written !== size || await backgroundSessionOwner() !== owner || await getBackgroundSyncMode() === 'off') return null;
+    saved = true;
+    return { name, size, savedAt: Date.now() };
+  } catch { return null; }
+  finally {
+    clearTimeout(timer);
+    if (!saved && file?.exists) file.delete();
+  }
+}
+
+function firstAuthors(rows: Awaited<ReturnType<typeof fetchStoryFeed>>) {
+  const authors = new Set<string>();
+  return (rows ?? []).filter((row) => {
+    if (!row.visibility_verified || row.audience !== 'EVERYONE' || Date.parse(row.expires_at) <= Date.now() ||
+      authors.has(row.user_id) || authors.size >= 10) return false;
+    authors.add(row.user_id);
+    return true;
+  });
+}
+
+let running: Promise<void> | null = null;
+
+async function runSync() {
+  const end = Date.now() + 24_000;
+  if (!nativeSync() || !API_BASE_URL || !await allowance()) return;
+  await within(auth?.authStateReady() ?? Promise.resolve(), 3500);
+  const owner = await backgroundSessionOwner();
+  if (!owner) return;
+  const token = await within(loadSession(), 3500);
+  if (!token || await backgroundSessionOwner() !== owner) return;
+
+  const previous = await readBackgroundContent();
+  const cache: BackgroundContent = previous?.owner === owner ? previous : { owner };
+  const timed = <T>(value: T) => ({ value, savedAt: Date.now() });
+  const [home, stories, reels, threads, notices, profile] = await within(Promise.all([
+    within(loadHomeFeed(null, 10, 'forYou'), 7500),
+    within(fetchStoryFeed(), 7500), within(fetchReelPage(1, 5), 7500),
+    within(fetchThreads(10), 7500), within(fetchNotificationPage(1), 7500),
+    within(apiRequest<{ user?: { avatar_url?: string } }>('/api/me', undefined, 6500, false, true), 7500),
+  ]), 8000) ?? [];
+  if (await backgroundSessionOwner() !== owner || !await allowance()) return;
+
+  if (home?.source === 'd1' && !home.error) cache.home = timed({ ...home, posts: home.posts.slice(0, 10).map(post => ({ ...post, comments: post.comments.slice(0, 3) })), stories: home.stories.slice(0, 10) });
+  if (stories) cache.stories = timed(firstAuthors(stories));
+  if (reels) cache.reels = timed(reels.slice(0, 5));
+  if (notices) cache.notifications = timed(notices.slice(0, 30));
+  if (typeof profile?.user?.avatar_url === 'string') cache.profileAvatar = timed(profile.user.avatar_url);
+  if (threads) {
+    cache.threads = timed(threads.slice(0, 10));
+    const messages: Record<string, MessageRow[]> = {};
+    await Promise.all(threads.slice(0, 3).map(async ({ id }) => {
+      const rows = await within(fetchThreadMessages(id, 15), 3500);
+      if (rows) messages[id] = rows.slice(-15).map((row) => ({ ...row, story_thumbnail: null, story_caption: null }));
+    }));
+    if (Object.keys(messages).length) cache.messages = timed(messages);
+  }
+
+  // Age out each section independently and keep successful sections on partial outages.
+  for (const key of ['home','stories','reels','threads','messages','notifications','profileAvatar'] as const) {
+    const section = cache[key];
+    if (section && !usableAge(section.savedAt)) delete cache[key];
+  }
+  if (!await allowance()) return;
+  const dir = syncMediaDirectory();
+  dir.create({ idempotent: true, intermediates: true });
+  const media = cache.media ??= {};
+  for (const [url, entry] of Object.entries(media)) {
+    if (!usableAge(entry.savedAt)) delete media[url];
+  }
+  const retained = new Set(Object.values(media).map((entry) => entry.name));
+  let used = 0;
+  for (const file of dir.list()) {
+    if (file instanceof File && retained.has(file.name) && used + file.size <= CACHE_MAX_BYTES - SNAPSHOT_MAX_BYTES) used += file.size;
+    else if (file instanceof File) file.delete();
+  }
+  await writeBackgroundContent(cache);
+  const candidates = new Map<string, boolean>();
+  const queue = (value: unknown, video = false) => { if (mediaUrl(value)) candidates.set(value, video); };
+  for (const post of cache.home?.value.posts ?? []) {
+    queue(post.author.avatar);
+    if (!post.sensitive) {
+      const slide = post.media[0];
+      queue(slide?.type === 'image' ? slide.url : slide?.thumbnail);
+    }
+  }
+  for (const story of cache.stories?.value ?? []) {
+    queue(story.avatar_url);
+    queue(story.thumbnail_url);
+    queue(story.media_url, story.media_type === 'VIDEO' || story.media_type === 'BOOMERANG');
+  }
+  queue(cache.profileAvatar?.value);
+  for (const reel of cache.reels?.value ?? []) {
+    if (!reel.sensitive) {
+      queue(reel.poster);
+      queue(reel.video, true);
+    }
+  }
+  // Make room for current first-screen media instead of waiting for old
+  // content to expire when a busy account reaches the byte limit.
+  for (const [url, entry] of Object.entries(media)) {
+    if (candidates.has(url)) continue;
+    const file = new File(dir, entry.name);
+    if (file.exists) {
+      used -= file.size;
+      file.delete();
+    }
+    delete media[url];
+  }
+  await writeBackgroundContent(cache);
+  // Give first-screen photos priority over videos.
+  for (const [url, isVideo] of [...candidates].sort((a, b) => Number(a[1]) - Number(b[1]))) {
+    if (Date.now() > end || await backgroundSessionOwner() !== owner) break;
+    if (media[url] && new File(dir, media[url].name).exists) continue;
+    const allowed = await allowance();
+    if (!allowed) break;
+    const limit = Math.min(CACHE_MAX_BYTES - SNAPSHOT_MAX_BYTES - used, isVideo ? allowed.videoBytes : allowed.imageBytes);
+    if (limit <= 0) break;
+    const result = await download(url, token, limit, isVideo, owner);
+    if (!result) continue;
+    used += result.size;
+    media[url] = { name: result.name, savedAt: result.savedAt };
+    await writeBackgroundContent(cache);
+  }
+}
+
+export function syncBackgroundContent() {
+  if (!running) running = runSync().finally(() => { running = null; });
+  return running;
+}
