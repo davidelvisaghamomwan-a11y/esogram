@@ -7721,23 +7721,48 @@ async function workersAiText(env, system, prompt, maxTokens = 500) {
 }
 
 async function openaiCharacterImage(env, prompt) {
-  const result = await openaiRequest(env, 'images/generations', {
-    model: 'gpt-image-2.6-flare',
-    prompt: String(prompt).slice(0, 1800),
-    n: 1,
-    size: '1024x1024',
-    quality: 'medium',
-    output_format: 'jpeg',
-    output_compression: 88,
-  });
-  const base64 = result?.data?.[0]?.b64_json;
-  if (typeof base64 !== 'string' || !base64) {
-    throw new HttpError(502, 'ai_image_empty_result', 'The AI provider returned no image.');
+  let failure = null;
+  try {
+    const result = await openaiRequest(env, 'images/generations', {
+      model: 'gpt-image-2.6-flare',
+      prompt: String(prompt).slice(0, 1800),
+      n: 1,
+      size: '1024x1024',
+      quality: 'medium',
+      output_format: 'jpeg',
+      output_compression: 88,
+    });
+    const base64 = result?.data?.[0]?.b64_json;
+    if (typeof base64 !== 'string' || !base64) {
+      throw new HttpError(502, 'ai_image_empty_result', 'The AI provider returned no image.');
+    }
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch (error) {
+    failure = error;
   }
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
+  // The Worker already has a Workers AI binding; use it as a fallback if the
+  // OpenAI image model is unavailable, unverified, or out of credits.
+  if (env.AI) {
+    try {
+      const result = await env.AI.run('@cf/black-forest-labs/flux-1-schnell', {
+        prompt: String(prompt).slice(0, 1000),
+        steps: 4,
+      });
+      const base64 = result?.image;
+      if (typeof base64 === 'string' && base64) {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+      }
+    } catch {
+      // Preserve the useful OpenAI error if both image providers fail.
+    }
+  }
+  throw failure ?? new HttpError(502, 'ai_image_empty_result', 'The AI provider returned no image.');
 }
 
 async function openaiText(env, system, prompt, maxTokens = 500) {
