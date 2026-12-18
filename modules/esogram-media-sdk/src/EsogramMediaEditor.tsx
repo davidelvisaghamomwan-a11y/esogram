@@ -3,7 +3,9 @@ import {
   ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
+import { Canvas, ColorMatrix, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
 import { exportPhoto } from './photo-export';
+import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
 import {
   createDefaultRecipe,
@@ -51,6 +53,9 @@ export function EsogramMediaEditor({
   asset, mode, onClose, onRecipeChange, onRequestExport,
 }: Props) {
   const [recipe, setRecipe] = useState(() => createDefaultRecipe(asset, mode));
+  const previewImage = useImage(asset.kind === 'photo' ? asset.uri : null);
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 });
+  const previewMatrix = useMemo(() => createPhotoColorMatrix(recipe), [recipe]);
   const videoPlayer = useVideoPlayer(asset.kind === 'video' ? asset.uri : null, player => {
     player.loop = true;
     player.muted = true;
@@ -121,9 +126,15 @@ export function EsogramMediaEditor({
         </Pressable>
       </View>
 
-      <View style={styles.previewWrap}>
+      <View style={styles.previewWrap} onLayout={({ nativeEvent }) => setPreviewSize({ width: nativeEvent.layout.width, height: nativeEvent.layout.height })}>
         {asset.kind === 'photo' ? (
-          <Image source={{ uri: asset.uri }} style={styles.preview} resizeMode="contain" />
+          <Canvas style={styles.preview}>
+            {previewImage && previewSize.width > 0 && previewSize.height > 0 ? (
+              <SkiaImage x={0} y={0} width={previewSize.width} height={previewSize.height} image={previewImage} fit="contain">
+                <ColorMatrix matrix={previewMatrix} />
+              </SkiaImage>
+            ) : null}
+          </Canvas>
         ) : (
           <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />
         )}
@@ -173,6 +184,14 @@ export function EsogramMediaEditor({
               </Pressable>
             ))}
           </ScrollView>
+        )}
+        {activeTool === 'filters' && (
+          <View style={styles.filterIntensity}>
+            <Text style={styles.infoText}>Filter intensity</Text>
+            <Pressable onPress={() => update({ filterIntensity: Math.max(0, recipe.filterIntensity - 5) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+            <Text style={styles.adjustValue}>{recipe.filterIntensity}%</Text>
+            <Pressable onPress={() => update({ filterIntensity: Math.min(100, recipe.filterIntensity + 5) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>+</Text></Pressable>
+          </View>
         )}
         {activeTool === 'crop' && (
           <View style={styles.infoPanel}>
@@ -278,6 +297,7 @@ const styles = StyleSheet.create({
   filterSelected: { borderWidth: 2, borderColor: theme.colors.violet },
   filterInner: { flex: 1, borderRadius: 8, backgroundColor: '#725B82' },
   filterLabel: { color: theme.colors.muted, fontSize: 10 },
+  filterIntensity: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12, paddingHorizontal: 18, paddingTop: 10 },
   infoPanel: { minHeight: 88, paddingHorizontal: 18, paddingTop: 12, gap: 8 },
   cropRow: { flexDirection: 'row', gap: 8, marginTop: 4 },
   cropButton: { borderWidth: 1, borderColor: theme.colors.border, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
