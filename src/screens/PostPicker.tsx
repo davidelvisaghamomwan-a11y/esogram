@@ -251,6 +251,35 @@ function chunkRows(photos: PickerPhoto[]): PickerPhoto[][] {
   return rows;
 }
 
+function SelectedPhotoPreview({ photo, fit }: { photo: PickerPhoto; fit: 'contain' | 'cover' }) {
+  const [uri, setUri] = useState(photo.uri);
+  const [failed, setFailed] = useState(false);
+
+  const onError = () => {
+    // Android's gallery returns a file path. If the full-size decode cannot
+    // open that path, try the same asset through the MediaStore provider.
+    if (Platform.OS === 'android' && uri === photo.uri && uri.startsWith('file://') && /^\d+$/.test(photo.id)) {
+      setUri(`content://media/external/images/media/${photo.id}`);
+    } else {
+      setFailed(true);
+    }
+  };
+
+  return failed ? (
+    <Text accessibilityRole="alert" style={styles.previewError}>Couldn’t preview this photo. Try another one.</Text>
+  ) : (
+    <Image
+      key={uri}
+      source={{ uri }}
+      style={StyleSheet.absoluteFill}
+      contentFit={fit}
+      cachePolicy="memory-disk"
+      accessibilityLabel="Selected photo preview"
+      onError={onError}
+    />
+  );
+}
+
 /* -------------------------------------------------------------------------- */
 /* Screen                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -492,13 +521,10 @@ export default function PostPicker() {
             activePhoto ? null : styles.previewEmpty,
           ]}>
           {activePhoto ? (
-            <Image
-              key={activePhoto.uri}
-              source={{ uri: activePhoto.uri }}
-              style={styles.previewImage}
-              contentFit={sizeMode === 'full' ? 'contain' : 'cover'}
-              cachePolicy="none"
-              accessibilityLabel="Selected photo preview"
+            <SelectedPhotoPreview
+              key={`${activePhoto.id}:${activePhoto.uri}`}
+              photo={activePhoto}
+              fit={sizeMode === 'full' ? 'contain' : 'cover'}
             />
           ) : null}
 
@@ -744,10 +770,11 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     backgroundColor: PREVIEW_BG,
   },
-  previewImage: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#000000',
+  previewError: {
+    color: TEXT,
+    backgroundColor: WHITE,
+    padding: 8,
+    textAlign: 'center',
   },
   expandBtn: {
     position: 'absolute',
