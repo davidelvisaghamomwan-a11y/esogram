@@ -2,24 +2,29 @@
  * TikTok-style media editor. Opened from the Create flow for videos, one photo,
  * or several photos (a carousel). Keeps its timeline in useEditorStore.
  *
- * Layout: a top bar (close, duration, Post), a vertical tool rail on the right
- * (Text, Sticker, Filter, Speed, Split, Delete), a bottom panel (text and
- * sticker editing, the filter and sticker pickers, the clip strip, trim, caption,
- * audience) and a trash zone at the bottom centre that appears while an overlay
- * is being dragged.
+ * Edit step: a top bar (close, Add sound), a vertical tool rail on the right
+ * (Text, Sticker, Filter, Speed, Split, Delete), a bottom panel (text and sticker
+ * editing, the filter and sticker pickers, the clip strip, trim), a bottom bar
+ * (Your Story, Save, Next) and a trash zone at the bottom centre while an overlay
+ * is being dragged. Post step (Next): caption, audience and Post.
  *
  * Videos post through publishVideoReel; a timeline with edits is rendered first.
  * Photos and carousels post through publishSinglePhotoPost: each slide is drawn
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData } from './editorData';
 import { publishVideoReel } from '@/lib/media/publishReel';
+import { preparePostMedia } from '@/lib/media/postPhoto';
+import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
+import { uploadMedia, validateMedia } from '@/lib/uploads';
+import { createStory } from '@/lib/storyApi';
 import { makeTimelineExportPlan, renderEditorTimeline, type TimelineOverlay } from '@/lib/media/editorTimeline';
 import type { PostAudience } from '@/lib/api';
 import type { CreateAudience, CreateMedia, CreateSettings } from '@/store/createStore';
@@ -65,6 +70,8 @@ const CAPTURE_WIDTH = 360;
 const CAPTURE_HEIGHT = 640;
 /** Photos are posted at this width; the height follows the screen's shape. */
 const PHOTO_EXPORT_WIDTH = 1080;
+/** Where Save draft keeps the last draft on this device. */
+const DRAFT_KEY = 'esogram.editor-draft';
 
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
@@ -185,6 +192,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [step, setStep] = useState<'edit' | 'post'>('edit');
+  const [soundOpen, setSoundOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -462,8 +472,75 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     }
   }, [audience, busy, capturePhoto, caption, captureOverlay, onPosted, picked, screenHeight, screenWidth]);
 
+  const saveDraft = useCallback(async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      const draft = {
+        version: 1,
+        savedAt: new Date().toISOString(),
+        media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
+        caption,
+        audience,
+        editorData: buildEditorData(useEditorStore.getState()),
+      };
+      await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      setNotice('Draft saved on this device.');
+    } catch {
+      setError('Could not save the draft.');
+    }
+  }, [audience, caption, picked]);
+
+  // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
+  const postStory = useCallback(async () => {
+    setError(null);
+    setNotice(null);
+    const first = picked[0];
+    if (!first || first.type !== 'photo') {
+      setError('Only a photo can go to your story for now.');
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.current?.abort();
+    abortRef.current = controller;
+    setProgress({ value: 10, label: 'Preparing photo' });
+    try {
+      const prepared = await preparePostMedia({ uri: first.uri, type: 'image', width: first.width, height: first.height, duration: 0 });
+      const invalid = validateMedia(prepared);
+      if (invalid) throw new Error('Choose a photo under 8 MB.');
+      setProgress({ value: 40, label: 'Uploading photo' });
+      const optimized = await optimizeMedia(prepared, DEFAULT_QUALITY, { signal: controller.signal });
+      const uploaded = await uploadMedia(optimized.media, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setProgress({ value: 90, label: 'Publishing story' });
+      const row = await createStory({
+        media_type: 'IMAGE',
+        media_key: uploaded.key,
+        media_url: uploaded.url,
+        audience: audience === 'CLOSE_FRIENDS' ? 'CLOSE_FRIENDS' : 'EVERYONE',
+      });
+      if (!row) throw new Error('Could not post your story.');
+      setProgress(null);
+      onPosted();
+    } catch (cause) {
+      setProgress(null);
+      if (controller.signal.aborted) return;
+      setError(cause instanceof Error ? cause.message : 'Could not post your story.');
+    } finally {
+      abortRef.current = null;
+    }
+  }, [audience, onPosted, picked]);
+
+  const goNext = useCallback(() => {
+    setError(null);
+    setNotice(null);
+    setPanel(null);
+    setSelection(null);
+    setStep('post');
+  }, []);
+
   if (!picked.length || !clip) {
-    return (
+  return (
       <View style={styles.root}>
         <Text style={styles.message}>Choose a video or photo to continue.</Text>
         <Pressable accessibilityRole="button" onPress={onClose} style={styles.textButton}>
@@ -557,35 +634,41 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         </View>
       ) : null}
 
-      {/* Top bar: close, duration, Post. */}
+      {/* Top bar: close (back on the post step), Add sound, duration on the post step. */}
       <View style={styles.topBar}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close editor" onPress={onClose} style={styles.iconButton} disabled={busy}>
-          <Text style={styles.iconLabel}>✕</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={step === 'edit' ? 'Close editor' : 'Back to editing'}
+          onPress={step === 'edit' ? onClose : () => setStep('edit')}
+          style={styles.iconButton}
+          disabled={busy}>
+          <Text style={styles.iconLabel}>{step === 'edit' ? '✕' : '‹'}</Text>
         </Pressable>
-        <Text style={styles.duration}>{totalSeconds.toFixed(1)}s</Text>
-        {busy ? (
-          <View style={styles.postBusy}>
-            <ActivityIndicator color={colors.text} />
-          </View>
-        ) : (
-          <Pressable accessibilityRole="button" onPress={post} style={styles.postButton}>
-            <Text style={styles.postLabel}>Post</Text>
+        {step === 'edit' ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="Add sound" onPress={() => setSoundOpen(true)} disabled={busy} style={styles.soundButton}>
+            <Text style={styles.soundLabel}>♫ Add sound</Text>
           </Pressable>
+        ) : (
+          <Text style={styles.duration}>{totalSeconds.toFixed(1)}s</Text>
         )}
+        <View style={styles.topSpacer} />
       </View>
 
-      {/* Right tool rail. */}
-      <View style={styles.rightTools}>
-        <RailButton label="Text" icon="Aa" accessibilityLabel="Add text" disabled={busy} onPress={onAddText} />
-        <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
-        <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
-        {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
-        {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
-        <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
-      </View>
+      {/* Right tool rail (edit step only). */}
+      {step === 'edit' ? (
+        <View style={styles.rightTools}>
+          <RailButton label="Text" icon="Aa" accessibilityLabel="Add text" disabled={busy} onPress={onAddText} />
+          <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
+          <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
+          {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
+          {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
+          <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
+        </View>
+      ) : null}
 
-      {/* Bottom panel. */}
-      <View style={styles.bottomPanel}>
+      {/* Bottom panel: editing tools on the edit step, caption and audience on the post step. */}
+      {step === 'edit' ? (
+        <View style={[styles.bottomPanel, styles.bottomPanelAboveBar]}>
         {selection ? (
           <View style={styles.trimRow}>
             <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
@@ -664,6 +747,19 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           </Text>
         )}
 
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+        {notice ? <Text style={styles.hint}>{notice}</Text> : null}
+        {busy ? (
+          <View style={styles.progressRow}>
+            <ActivityIndicator color={colors.text} />
+            <Text style={styles.progressLabel}>
+              {progress?.label} {Math.round(progress?.value ?? 0)}%
+            </Text>
+          </View>
+        ) : null}
+        </View>
+      ) : (
+        <View style={styles.bottomPanel}>
         <TextInput
           value={caption}
           onChangeText={setCaption}
@@ -702,7 +798,41 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             </Text>
           </View>
         ) : null}
-      </View>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {busy ? (
+            <View style={styles.progressRow}>
+              <ActivityIndicator color={colors.text} />
+              <Text style={styles.progressLabel}>
+                {progress?.label} {Math.round(progress?.value ?? 0)}%
+              </Text>
+            </View>
+          ) : null}
+          <Pressable accessibilityRole="button" accessibilityLabel="Post" onPress={post} disabled={busy} style={styles.postWide}>
+            <Text style={styles.postLabel}>Post</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {/* Bottom bar (edit step): Your Story, Save, Next. */}
+      {step === 'edit' ? (
+        <View style={styles.bottomBar}>
+          <ToolButton label="Your Story" disabled={busy} onPress={postStory} />
+          <ToolButton label="Save" disabled={busy} onPress={saveDraft} />
+          <ToolButton label="Next" disabled={busy} onPress={goNext} />
+        </View>
+      ) : null}
+
+      {/* Add sound sheet: sounds are not in the editor yet, so it says so. */}
+      <Modal visible={soundOpen} transparent animationType="slide" onRequestClose={() => setSoundOpen(false)}>
+        <View style={styles.sheetScrim}>
+          <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Dismiss sounds" onPress={() => setSoundOpen(false)} />
+          <View style={styles.sheet}>
+            <Text style={styles.sheetTitle}>Sounds</Text>
+            <Text style={styles.sheetText}>Sounds are not available in the editor yet. Your post keeps its own audio.</Text>
+            <ToolButton label="Close" onPress={() => setSoundOpen(false)} />
+          </View>
+        </View>
+      </Modal>
 
       {/* Full-screen text screen, opened by the Text button or by tapping a text. */}
       {textEditing && selectedText ? (
@@ -839,6 +969,17 @@ function makeStyles(colors: ThemeColors) {
     textButton: { alignSelf: 'center', marginTop: 16, minHeight: TOUCH, justifyContent: 'center' },
     textButtonLabel: { color: colors.accent, fontSize: 16, fontWeight: '600' },
     topBar: { position: 'absolute', top: 48, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    topSpacer: { width: TOUCH, height: TOUCH },
+    soundButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
+    soundLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
+    bottomPanelAboveBar: { bottom: 80 },
+    bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
+    postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+    sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
+    sheetBackdrop: { flex: 1 },
+    sheet: { padding: 20, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.overlaySurface },
+    sheetTitle: { color: colors.text, fontSize: 17, fontWeight: '700' },
+    sheetText: { color: colors.textMuted, fontSize: 14, lineHeight: 20 },
     iconButton: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     iconLabel: { color: colors.text, fontSize: 20 },
     duration: {
