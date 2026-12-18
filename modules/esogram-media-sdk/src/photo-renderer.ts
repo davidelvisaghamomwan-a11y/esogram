@@ -1,4 +1,4 @@
-import { BlendMode, ImageFormat, PaintStyle, Skia, StrokeCap, StrokeJoin, type SkCanvas } from '@shopify/react-native-skia';
+import { BlendMode, FontStyle, ImageFormat, PaintStyle, Skia, StrokeCap, StrokeJoin, type SkCanvas } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
@@ -59,10 +59,18 @@ function makePaint(color: string, opacity: number, antiAlias = true) {
 }
 
 function drawTextLayer(canvas: SkCanvas, layer: TextLayer, width: number, height: number) {
-  const font = Skia.Font(null, Math.max(8, layer.fontSize * width / 1080));
+  const fontSize = Math.max(8, layer.fontSize * width / 1080);
+  const fontManager = Skia.FontMgr.System();
+  const family = layer.fontFamily === 'System' ? 'sans-serif' : layer.fontFamily;
+  const typeface = fontManager.matchFamilyStyle(family, FontStyle.Normal);
+  const font = Skia.Font(typeface, fontSize);
   const textWidth = font.measureText(layer.text).width;
   const x = layer.alignment === 'center' ? -textWidth / 2 : layer.alignment === 'right' ? -textWidth : 0;
-  const y = Math.max(8, layer.fontSize * width / 1080 * 0.35);
+  const y = Math.max(8, fontSize * 0.35);
+  if (layer.backgroundColor) {
+    const background = makePaint(layer.backgroundColor, layer.opacity);
+    canvas.drawRect(Skia.XYWHRect(x - fontSize * 0.24, y - fontSize, textWidth + fontSize * 0.48, fontSize * 1.35), background);
+  }
   const paint = makePaint(layer.color, layer.opacity);
   if (layer.shadowColor) {
     const shadow = makePaint(layer.shadowColor, layer.opacity);
