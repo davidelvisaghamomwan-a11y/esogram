@@ -224,7 +224,15 @@ export async function renderPhoto(
       continue;
     } else if (layer.type === 'drawing') {
       canvas.restore();
-      drawDrawingLayer(canvas, layer, renderWidth, renderHeight);
+      // Render strokes on their own transparent surface so eraser strokes
+      // clear earlier ink without punching transparent holes in the photo.
+      const drawingSurface = Skia.Surface.MakeOffscreen(renderWidth, renderHeight);
+      if (!drawingSurface) throw new Error('Skia could not allocate a drawing layer.');
+      const drawingCanvas = drawingSurface.getCanvas();
+      drawingCanvas.clear(Skia.Color('transparent'));
+      drawDrawingLayer(drawingCanvas, layer, renderWidth, renderHeight);
+      drawingSurface.flush();
+      canvas.drawImage(drawingSurface.makeImageSnapshot(), 0, 0);
       continue;
     }
     canvas.restore();
