@@ -51,10 +51,19 @@ object VideoExporter {
       return
     }
 
+    val sourceDurationMs = readDurationMs(context, videoUri)
+    if (sourceDurationMs == null || sourceDurationMs <= 0L) {
+      promise.reject("ERR_VIDEO_EXPORT", "Could not read the selected video's duration.", null)
+      return
+    }
     val segments = options.segments.orEmpty()
-      .filter { it.startMs >= 0.0 && it.endMs - it.startMs > 10.0 && it.speed >= 0.25 && it.speed <= 4.0 }
+      .filter {
+        it.startMs.isFinite() && it.endMs.isFinite() && it.speed.isFinite() &&
+          it.startMs >= 0.0 && it.endMs <= sourceDurationMs.toDouble() &&
+          it.endMs - it.startMs > 10.0 && it.speed >= 0.25 && it.speed <= 4.0
+      }
     if (segments.isEmpty()) {
-      promise.reject("ERR_VIDEO_EXPORT", "Nothing to export. Keep at least one clip.", null)
+      promise.reject("ERR_VIDEO_EXPORT", "Nothing to export. Keep at least one valid clip inside the source video.", null)
       return
     }
 
@@ -183,8 +192,9 @@ object VideoExporter {
     // Fade-through-black transitions are timed against the assembled output timeline.
     options.transitions.orEmpty().forEach { transition ->
       if (transition.style != "fade-black" || !transition.atMs.isFinite() ||
-        !transition.durationMs.isFinite() || transition.durationMs < 100.0 ||
-        transition.durationMs > 2000.0) {
+        !transition.durationMs.isFinite() || transition.atMs < 0.0 ||
+        transition.atMs > expectedDurationMs.toDouble() ||
+        transition.durationMs < 100.0 || transition.durationMs > 2000.0) {
         promise.reject("ERR_VIDEO_EXPORT", "A video transition has invalid timing or style.", null)
         return
       }
@@ -238,9 +248,10 @@ object VideoExporter {
     private var scaleX = 1f
     private var scaleY = 1f
     override fun configure(videoSize: Size) {
-      if (videoSize.width > 0 && videoSize.height > 0) {
-        scaleX = if (overlayWidth > 0.0) overlayWidth.toFloat() / videoSize.width.toFloat() else videoSize.width.toFloat() / bitmap.width.toFloat()
-        scaleY = if (overlayHeight > 0.0) overlayHeight.toFloat() / videoSize.height.toFloat() else videoSize.height.toFloat() / bitmap.height.toFloat()
+      if (videoSize.width > 0 && videoSize.height > 0 && bitmap.width > 0 && bitmap.height > 0) {
+        // The fade layer is a full-frame black bitmap; fit it to the output frame.
+        scaleX = videoSize.width.toFloat() / bitmap.width.toFloat()
+        scaleY = videoSize.height.toFloat() / bitmap.height.toFloat()
       }
     }
     override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
