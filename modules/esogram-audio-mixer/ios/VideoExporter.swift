@@ -216,7 +216,7 @@ enum VideoExporter {
           let rotation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
           rotation.values = sampleTimes.map { time in
             guard let first = frames.first else { return 0.0 }
-            if time <= first.timeMs { return -(first.rotation ?? overlay.rotation - overlay.rotation) * .pi / 180 }
+            if time <= first.timeMs { return -((first.rotation ?? overlay.rotation) - overlay.rotation) * .pi / 180 }
             let rightIndex = frames.firstIndex(where: { $0.timeMs >= time }) ?? (frames.count - 1)
             let left = frames[max(0, rightIndex - 1)]
             let right = frames[rightIndex]
