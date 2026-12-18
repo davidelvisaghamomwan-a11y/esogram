@@ -87,7 +87,8 @@ enum VideoExporter {
     var audioIds = Set<String>()
     for track in requestedTracks {
       guard !track.id.isEmpty, audioIds.insert(track.id).inserted,
-            !track.uri.isEmpty, track.sourceStartMs.isFinite, track.sourceEndMs.isFinite,
+            !track.uri.isEmpty, track.startAtMs.isFinite, track.sourceStartMs.isFinite, track.sourceEndMs.isFinite,
+            track.startAtMs >= 0, track.startAtMs < cursor.seconds * 1000,
             track.sourceStartMs >= 0, track.sourceEndMs > track.sourceStartMs,
             track.volume.isFinite, track.volume >= 0, track.volume <= 1,
             let musicURL = URL(string: track.uri) else {
@@ -101,15 +102,17 @@ enum VideoExporter {
       }
       let startMs = track.sourceStartMs
       let availableMs = max(0, musicDuration.seconds * 1000 - startMs)
-      let clipMs = min(track.sourceEndMs - startMs, min(availableMs, cursor.seconds * 1000))
+      let remainingTimelineMs = max(0, cursor.seconds * 1000 - track.startAtMs)
+      let clipMs = min(track.sourceEndMs - startMs, min(availableMs, remainingTimelineMs))
       guard clipMs > 0 else { throw VideoExporterError.invalidMusic }
       let musicRange = CMTimeRange(
         start: CMTime(seconds: startMs / 1000, preferredTimescale: 600),
         duration: CMTime(seconds: clipMs / 1000, preferredTimescale: 600)
       )
-      try outputMusic.insertTimeRange(musicRange, of: sourceMusic, at: .zero)
+      let placement = CMTime(seconds: track.startAtMs / 1000, preferredTimescale: 600)
+      try outputMusic.insertTimeRange(musicRange, of: sourceMusic, at: placement)
       let parameters = AVMutableAudioMixInputParameters(track: outputMusic)
-      parameters.setVolume(Float(track.volume), at: .zero)
+      parameters.setVolume(Float(track.volume), at: placement)
       audioMixInputs.append(parameters)
     }
 
