@@ -168,7 +168,7 @@ if (preview) {
   assert.equal(generatedImage.media_type, 'image');
   const generatedRow = db.prepare('SELECT media_type, media_key, media_keys FROM ai_character_scheduled_posts WHERE id=?').get(generatedImage.id);
   assert.equal(generatedRow.media_type, 'image');
-  assert.match(generatedRow.media_key, /^ai-scheduled\\//);
+  assert.match(generatedRow.media_key, /^ai-scheduled\//);
   assert.deepEqual(JSON.parse(generatedRow.media_keys), [generatedRow.media_key]);
   assert.equal(objects.get(generatedRow.media_key).type, 'image/jpeg');
   await publishDueAiCharacterPosts(env, scheduleFor);
