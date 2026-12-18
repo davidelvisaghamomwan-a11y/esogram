@@ -2,6 +2,7 @@ import { ImageFormat, Skia } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
+import type { DrawingLayer, StickerLayer, TextLayer } from './layers';
 
 export type PhotoRenderResult = {
   uri: string;
@@ -38,27 +39,101 @@ export function createPhotoColorMatrix(recipe: MediaEditRecipe): Matrix {
     }
     return out;
   };
-
   const filter = blend(identity, filters[recipe.filter] ?? identity, intensity);
   const sat = clamp(1 + recipe.saturation / 100, 0, 2.5);
   const r = 0.2126 * (1 - sat), g = 0.7152 * (1 - sat), b = 0.0722 * (1 - sat);
-  const saturation: Matrix = [
-    r+sat,g,b,0,0, r,g+sat,b,0,0, r,g,b+sat,0,0, 0,0,0,1,0,
-  ];
+  const saturation: Matrix = [r+sat,g,b,0,0, r,g+sat,b,0,0, r,g,b+sat,0,0, 0,0,0,1,0];
   const contrast = clamp(1 + recipe.contrast / 100, 0, 3);
   const brightness = clamp(recipe.brightness / 100, -1, 1);
   const offset = 0.5 * (1 - contrast) + brightness;
-  const adjustment: Matrix = [
-    contrast,0,0,0,offset, 0,contrast,0,0,offset,
-    0,0,contrast,0,offset, 0,0,0,1,0,
-  ];
+  const adjustment: Matrix = [contrast,0,0,0,offset, 0,contrast,0,0,offset, 0,0,contrast,0,offset, 0,0,0,1,0];
   return multiply(adjustment, multiply(saturation, filter));
 }
 
-/**
- * Geometry is normalized first; Skia then applies the final per-pixel color
- * transform and encodes a new file. The original source is never overwritten.
- */
+function makePaint(color: string, opacity: number, antiAlias = true) {
+  const paint = Skia.Paint();
+  paint.setAntiAlias(antiAlias);
+  paint.setColor(Skia.Color(color));
+  paint.setAlphaf(Math.max(0, Math.min(1, opacity)));
+  return paint;
+}
+
+function drawTextLayer(canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOffscreen>['getCanvas']>, layer: TextLayer, width: number, height: number) {
+  const font = Skia.Font(Skia.FontMgr.System(), Math.max(8, layer.fontSize * Math.max(width, height) / 1080));
+  const textWidth = font.measureText(layer.text).width;
+  const x = layer.x * width - (layer.alignment === 'center' ? textWidth / 2 : layer.alignment === 'right' ? textWidth : 0);
+  const y = layer.y * height;
+  const paint = makePaint(layer.color, layer.opacity);
+  if (layer.shadowColor) {
+    const shadow = makePaint(layer.shadowColor, layer.opacity);
+    shadow.setMaskFilter(Skia.MaskFilter.MakeBlur(1, 3, true));
+    canvas.drawText(layer.text, x + 1, y + 2, shadow, font);
+  }
+  if (layer.strokeColor && (layer.strokeWidth ?? 0) > 0) {
+    const stroke = makePaint(layer.strokeColor, layer.opacity);
+    stroke.setStyle(1);
+    stroke.setStrokeWidth(layer.strokeWidth ?? 1);
+    canvas.drawText(layer.text, x, y, stroke, font);
+  }
+  canvas.drawText(layer.text, x, y, paint, font);
+}
+
+async function drawStickerLayer(
+  canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOffscreen>['getCanvas']>,
+  layer: StickerLayer,
+  width: number,
+  height: number,
+) {
+  const data = await Skia.Data.fromURI(layer.uri);
+  const image = Skia.Image.MakeImageFromEncoded(data);
+  if (!image) return;
+  const targetWidth = layer.width * layer.scale * width / 1080;
+  const targetHeight = layer.height * layer.scale * height / 1080;
+  const x = layer.x * width - targetWidth / 2;
+  const y = layer.y * height - targetHeight / 2;
+  const paint = makePaint('#FFFFFF', layer.opacity);
+  canvas.save();
+  canvas.translate(layer.x * width, layer.y * height);
+  canvas.rotate(layer.rotation, 0, 0);
+  canvas.drawImageRect(
+    image,
+    Skia.XYWHRect(0, 0, image.width(), image.height()),
+    Skia.XYWHRect(-targetWidth / 2, -targetHeight / 2, targetWidth, targetHeight),
+    paint,
+  );
+  canvas.restore();
+  void x; void y;
+}
+
+function drawDrawingLayer(
+  canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOffscreen>['getCanvas']>,
+  layer: DrawingLayer,
+  width: number,
+  height: number,
+) {
+  canvas.save();
+  canvas.translate(layer.x * width, layer.y * height);
+  canvas.rotate(layer.rotation, 0, 0);
+  canvas.scale(layer.scale, layer.scale);
+  for (const stroke of layer.strokes) {
+    if (!stroke.points.length) continue;
+    const path = Skia.Path.Make();
+    path.moveTo((stroke.points[0].x - 0.5) * width, (stroke.points[0].y - 0.5) * height);
+    for (let i = 1; i < stroke.points.length; i += 1) {
+      const point = stroke.points[i];
+      path.lineTo((point.x - 0.5) * width, (point.y - 0.5) * height);
+    }
+    const paint = makePaint(stroke.color, stroke.opacity * layer.opacity);
+    paint.setStyle(1);
+    paint.setStrokeWidth(Math.max(1, stroke.width * Math.max(width, height) / 1080));
+    paint.setStrokeCap(1);
+    paint.setStrokeJoin(1);
+    canvas.drawPath(path, paint);
+  }
+  canvas.restore();
+}
+
+/** Render geometry, color grading, text, sticker and drawing layers into one JPEG. */
 export async function renderPhoto(
   asset: EsogramMediaAsset,
   recipe: MediaEditRecipe,
@@ -90,7 +165,6 @@ export async function renderPhoto(
     originY:Math.max(0,Math.floor((outputHeight-cropHeight)/2)),
     width:cropWidth,height:cropHeight,
   }});
-
   const geometry = await ImageManipulator.manipulateAsync(asset.uri, actions, {
     compress: 1, format: ImageManipulator.SaveFormat.PNG,
   });
@@ -101,18 +175,35 @@ export async function renderPhoto(
   const renderWidth = image.width(), renderHeight = image.height();
   const surface = Skia.Surface.MakeOffscreen(renderWidth, renderHeight);
   if (!surface) throw new Error('Skia could not allocate a photo rendering surface.');
+  const canvas = surface.getCanvas();
+  canvas.clear(Skia.Color('transparent'));
+  const basePaint = Skia.Paint();
+  basePaint.setAntiAlias(true);
+  basePaint.setColorFilter(Skia.ColorFilter.MakeMatrix(createPhotoColorMatrix(recipe)));
+  canvas.drawImage(image, 0, 0, basePaint);
 
-  const paint = Skia.Paint();
-  paint.setAntiAlias(true);
-  paint.setColorFilter(Skia.ColorFilter.MakeMatrix(createPhotoColorMatrix(recipe)));
-  surface.getCanvas().clear(Skia.Color('transparent'));
-  surface.getCanvas().drawImage(image, 0, 0, paint);
+  for (const layer of recipe.layers ?? []) {
+    canvas.save();
+    canvas.translate(layer.x * renderWidth, layer.y * renderHeight);
+    canvas.rotate(layer.rotation, 0, 0);
+    canvas.scale(layer.scale, layer.scale);
+    if (layer.type === 'text') {
+      drawTextLayer(canvas, layer, renderWidth, renderHeight);
+    } else if (layer.type === 'sticker') {
+      canvas.restore();
+      await drawStickerLayer(canvas, layer, renderWidth, renderHeight);
+      continue;
+    } else if (layer.type === 'drawing') {
+      canvas.restore();
+      drawDrawingLayer(canvas, layer, renderWidth, renderHeight);
+      continue;
+    }
+    canvas.restore();
+  }
   surface.flush();
-
   const rendered = surface.makeImageSnapshot();
   const bytes = rendered.encodeToBytes(ImageFormat.JPEG, Math.max(70, Math.min(100, quality)));
   if (!bytes?.length) throw new Error('Skia failed to encode the rendered photo.');
-
   const output = new File(Paths.cache, `esogram-rendered-${Date.now()}.jpg`);
   await output.write(bytes);
   return {uri:output.uri,width:renderWidth,height:renderHeight,mimeType:'image/jpeg',renderer:'skia'};
