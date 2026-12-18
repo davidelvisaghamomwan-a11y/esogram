@@ -165,8 +165,11 @@ enum VideoExporter {
           throw VideoExporterError.missingOverlay(overlay.imageUri)
         }
         let overlayLayer = CALayer()
-        overlayLayer.bounds = parentLayer.bounds
-        overlayLayer.anchorPoint = CGPoint(x: overlay.x, y: 1 - overlay.y)
+        overlayLayer.bounds = CGRect(origin: .zero, size: CGSize(
+          width: overlay.width > 0 ? overlay.width : renderSize.width,
+          height: overlay.height > 0 ? overlay.height : renderSize.height
+        ))
+        overlayLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         overlayLayer.position = CGPoint(x: overlay.x * renderSize.width, y: (1 - overlay.y) * renderSize.height)
         overlayLayer.contents = cgImage
         overlayLayer.contentsScale = 1
