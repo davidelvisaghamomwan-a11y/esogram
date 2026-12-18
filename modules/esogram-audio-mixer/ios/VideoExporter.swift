@@ -32,9 +32,9 @@ enum VideoExporter {
     let sourceDuration = try await source.load(.duration)
     let sourceDurationMs = sourceDuration.seconds * 1000
     let validSegments = options.segments.filter {
-      $0.startMs.isFinite && $0.endMs.isFinite &&
+      $0.startMs.isFinite && $0.endMs.isFinite && $0.speed.isFinite &&
       $0.startMs >= 0 && $0.endMs <= sourceDurationMs &&
-      $0.endMs - $0.startMs > 10
+      $0.endMs - $0.startMs > 10 && $0.speed >= 0.25 && $0.speed <= 4
     }
     guard !validSegments.isEmpty else { throw VideoExporterError.invalidSegments }
 
@@ -46,7 +46,7 @@ enum VideoExporter {
       throw VideoExporterError.exportUnavailable
     }
 
-    let sourceAudio = try await source.loadTracks(withMediaType: .audio).first
+    let sourceAudio = options.muted ? nil : try await source.loadTracks(withMediaType: .audio).first
     let outputAudio = sourceAudio == nil ? nil : composition.addMutableTrack(
       withMediaType: .audio,
       preferredTrackID: kCMPersistentTrackID_Invalid
@@ -57,7 +57,9 @@ enum VideoExporter {
       let start = CMTime(seconds: segment.startMs / 1000, preferredTimescale: 600)
       let end = CMTime(seconds: segment.endMs / 1000, preferredTimescale: 600)
       let range = CMTimeRange(start: start, duration: CMTimeSubtract(end, start))
+      let outputSegmentDuration = CMTime(seconds: (segment.endMs - segment.startMs) / 1000 / segment.speed, preferredTimescale: 600)
       try outputVideo.insertTimeRange(range, of: sourceVideo, at: cursor)
+      outputVideo.scaleTimeRange(CMTimeRange(start: cursor, duration: range.duration), toDuration: outputSegmentDuration)
       if let sourceAudio, let outputAudio {
         let audioRange = try await sourceAudio.load(.timeRange)
         let availableEnd = CMTimeMinimum(CMTimeAdd(audioRange.start, audioRange.duration), end)
@@ -66,9 +68,10 @@ enum VideoExporter {
           let clippedAudio = CMTimeRange(start: audioStart, duration: CMTimeSubtract(availableEnd, audioStart))
           let destination = CMTimeAdd(cursor, CMTimeSubtract(audioStart, start))
           try outputAudio.insertTimeRange(clippedAudio, of: sourceAudio, at: destination)
+          outputAudio.scaleTimeRange(CMTimeRange(start: destination, duration: clippedAudio.duration), toDuration: CMTime(seconds: clippedAudio.duration.seconds / segment.speed, preferredTimescale: 600))
         }
       }
-      cursor = CMTimeAdd(cursor, range.duration)
+      cursor = CMTimeAdd(cursor, outputSegmentDuration)
     }
 
     let preferredTransform = try await sourceVideo.load(.preferredTransform)
