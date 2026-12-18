@@ -1,7 +1,7 @@
 export type EsogramMediaKind = 'photo' | 'video';
 export type EsogramMediaMode = 'post' | 'story' | 'reel';
 export type MediaFilter = 'original' | 'vivid' | 'warm' | 'cool' | 'mono' | 'cinema';
-export type MediaTool = 'filters' | 'adjust' | 'crop' | 'text' | 'stickers' | 'trim' | 'split' | 'speed' | 'music' | 'effects';
+export type MediaTool = 'filters' | 'adjust' | 'crop' | 'text' | 'stickers' | 'draw' | 'trim' | 'split' | 'speed' | 'music' | 'effects';
 export type CropPreset = 'original' | 'square' | 'portrait' | 'story';
 import type { PhotoLayer } from './layers';
 
