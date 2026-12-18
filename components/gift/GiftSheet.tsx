@@ -20,8 +20,9 @@
  */
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Modal,
   Pressable,
@@ -65,59 +66,75 @@ export function GiftSheet({ visible, onClose, receiver, postId, postType, thumbn
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [note, setNote] = useState('');
-  const [sent, setSent] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const sendTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const selected = GIFT_SHEET_ITEMS.find((item) => item.id === selectedId) ?? null;
   const sheetWidth = Math.min(width, 480);
   const tileWidth = Math.floor((sheetWidth - 40 - 20) / 3);
   const isProfileGift = !postId;
 
+  const clearSendTimer = () => {
+    if (sendTimer.current) {
+      clearTimeout(sendTimer.current);
+      sendTimer.current = null;
+    }
+  };
+
   useEffect(() => {
     if (!visible) {
+      clearSendTimer();
       setNote('');
-      setSent(null);
+      setSending(false);
+      setSelectedId(null);
     }
   }, [visible]);
 
-  useEffect(() => {
-    if (!sent) return;
-    const timer = setTimeout(() => setSent(null), 2200);
-    return () => clearTimeout(timer);
-  }, [sent]);
+  useEffect(() => clearSendTimer, []);
 
   const send = () => {
-    if (!selected) return;
+    if (!selected || sending) return;
     if (receiver === me) {
       setNote('You cannot gift yourself');
       return;
     }
-    // Too few coins: say so, and offer the free way to earn them.
+    // Too few coins: stay on this sheet and say so.
     if (balance < selected.priceCoins) {
       setNote('Not enough coins');
       return;
     }
-    const gift = sendGift({
-      item: selected,
-      senderId: me,
-      receiverId: receiver,
-      message: '',
-      postId: postId ?? undefined,
-      postType,
-      postThumbnail: typeof thumbnail === 'string' ? thumbnail : undefined,
-    });
-    if (!gift) {
-      setNote('Could not send this gift');
-      return;
-    }
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    const item = selected;
     setNote('');
-    setSent(`${selected.name} sent to @${receiver}`);
+    setSending(true);
+    // A short "Sending..." state, then the gift goes out and the sheet closes.
+    sendTimer.current = setTimeout(() => {
+      sendTimer.current = null;
+      const gift = sendGift({
+        item,
+        senderId: me,
+        receiverId: receiver,
+        message: '',
+        postId: postId ?? undefined,
+        postType,
+        postThumbnail: typeof thumbnail === 'string' ? thumbnail : undefined,
+      });
+      if (!gift) {
+        setSending(false);
+        setNote(useGiftStore.getState().balance < item.priceCoins ? 'Not enough coins' : 'Could not send this gift');
+        return;
+      }
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setSending(false);
+      setSelectedId(null);
+      useGiftStore.getState().announceGiftSent(receiver);
+      onClose();
+    }, 1000);
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { if (!sending) onClose(); }}>
       <View style={styles.root}>
-        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close gifts" />
+        <Pressable style={styles.backdrop} onPress={() => { if (!sending) onClose(); }} accessibilityLabel="Close gifts" />
 
         <View
           style={[
@@ -166,29 +183,35 @@ export function GiftSheet({ visible, onClose, receiver, postId, postType, thumbn
           <GiftTiles
             items={GIFT_SHEET_ITEMS}
             selectedId={selectedId}
-            onPick={(item) => setSelectedId(item.id)}
+            onPick={(item) => { if (!sending) setSelectedId(item.id); }}
             tileWidth={tileWidth}
           />
 
-          {note ? <Text style={[styles.note, { color: theme.danger }]}>{note}</Text> : null}
-          {sent ? (
-            <Text style={[styles.note, { color: theme.accent }]} accessibilityLiveRegion="polite">
-              Gift sent · {sent}
-            </Text>
-          ) : null}
+          {note ? <Text style={[styles.note, { color: theme.danger }]} accessibilityLiveRegion="polite">{note}</Text> : null}
 
           <Pressable
             onPress={send}
-            disabled={!selected}
+            disabled={!selected || sending}
             style={[styles.sendButton, { backgroundColor: selected ? theme.accent : theme.surface }]}
             accessibilityRole="button"
-            accessibilityState={{ disabled: !selected }}
+            accessibilityState={{ disabled: !selected || sending, busy: sending }}
             accessibilityLabel={
-              selected ? `Send Gift, ${selected.name}, ${selected.priceCoins} coins` : 'Select a gift'
+              sending
+                ? 'Sending gift'
+                : selected
+                  ? `Send Gift, ${selected.name}, ${selected.priceCoins} coins`
+                  : 'Select a gift'
             }>
-            <Text style={[styles.sendText, { color: selected ? theme.onAccent : theme.textMuted }]}>
-              {selected ? 'Send Gift' : 'Select a gift'}
-            </Text>
+            {sending ? (
+              <View style={styles.sendingRow}>
+                <ActivityIndicator size="small" color={theme.onAccent} />
+                <Text style={[styles.sendText, { color: theme.onAccent }]}>Sending...</Text>
+              </View>
+            ) : (
+              <Text style={[styles.sendText, { color: selected ? theme.onAccent : theme.textMuted }]}>
+                {selected ? 'Send Gift' : 'Select a gift'}
+              </Text>
+            )}
           </Pressable>
 
           {selected && balance < selected.priceCoins ? (
@@ -268,6 +291,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   sendText: { fontSize: 16, fontWeight: '700' },
+  sendingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   earnButton: {
     minHeight: 44,
     borderRadius: 10,

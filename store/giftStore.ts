@@ -58,6 +58,9 @@ type GiftState = {
    * so the blocked state is reachable without a second account.
    */
   giftAllowance: Record<string, GiftSettings['allow']>;
+  /** Last successful gift send, so the profile can show its short confirmation. */
+  sentEvent: { id: number; receiver: string } | null;
+  announceGiftSent: (receiver: string) => void;
 
   /** GET /api/gifts/balance + GET /api/gifts/history */
   syncFromServer: () => Promise<void>;
@@ -100,6 +103,8 @@ export const useGiftStore = create<GiftState>((set, get) => ({
   spent: 0,
   settings: DEFAULT_SETTINGS,
   giftAllowance: {} as GiftState['giftAllowance'],
+  sentEvent: null,
+  announceGiftSent: (receiver) => set({ sentEvent: { id: Date.now(), receiver } }),
 
   // The Worker owns the wallet and the Live gifts. A device row that the
   // Worker does not return stays, so an unsent gift never disappears.

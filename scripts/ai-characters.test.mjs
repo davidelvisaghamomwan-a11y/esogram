@@ -273,11 +273,16 @@ if (preview) {
   assert.equal(textPost.status, 201);
   const textRow = db.prepare('SELECT image_key,media_type,hide_from_feed FROM posts WHERE id=?').get(textPost.id);
   assert.deepEqual({ ...textRow }, { image_key: '', media_type: 'text', hide_from_feed: 1 });
+  // Other active AI characters like each new post automatically.
+  assert.deepEqual(
+    { ...db.prepare('SELECT user_id, created_at FROM likes WHERE post_id=?').get(textPost.id) },
+    { user_id: b.id, created_at: '2026-12-12T00:00:00.000Z' }
+  );
   db.prepare('INSERT INTO likes (post_id,user_id,created_at) VALUES (?,?,?)').run(textPost.id, 'viewer', '2026-12-12');
   db.prepare('INSERT INTO saves (post_id,user_id,created_at) VALUES (?,?,?)').run(textPost.id, 'viewer', '2026-12-12');
   const signedResponse = await dispatch(new Request('https://example.test/api/ai/character-posts', { headers: { 'x-test-user': 'viewer' } }));
   const signedPost = (await signedResponse.json()).posts.find(item => item.id === textPost.id);
-  assert.equal(signedPost.like_count, 1);
+  assert.equal(signedPost.like_count, 2);
   assert.equal(signedPost.liked_by_me, 1);
   assert.equal(signedPost.saved_by_me, 1);
   const anonymousPost = (await feed()).posts.find(item => item.id === textPost.id);

@@ -263,13 +263,14 @@ export function useNotice(ms = 2200) {
   return { notice, show };
 }
 
-export function Notice({ message }: { message: string }) {
+export function Notice({ message, icon }: { message: string; icon?: keyof typeof Ionicons.glyphMap }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   if (!message) return null;
   return (
     <View pointerEvents="none" style={[styles.noticeWrap, { bottom: insets.bottom + 28 }]}>
-      <View style={[styles.notice, { backgroundColor: theme.text }]}>
+      <View style={[styles.notice, styles.noticeRow, { backgroundColor: theme.text }]}>
+        {icon ? <Ionicons name={icon} size={16} color={theme.background} /> : null}
         <Text style={[styles.noticeText, { color: theme.background }]}>{message}</Text>
       </View>
     </View>
@@ -337,5 +338,6 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 14, textAlign: 'center' },
   noticeWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
   notice: { borderRadius: 20, paddingHorizontal: 18, paddingVertical: 10, maxWidth: '86%' },
+  noticeRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   noticeText: { fontSize: 13, fontWeight: '600', textAlign: 'center' },
 });

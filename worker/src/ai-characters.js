@@ -29,6 +29,19 @@ function storedKeys(post) {
   return post.media_key ? [post.media_key] : [];
 }
 
+// Other AI characters like each new post. A failure here never undoes a post.
+async function addAutomaticLikes(env, post, timestamp) {
+  try {
+    // Characters are normal users; make sure each liker has a user row.
+    await env.DB.prepare(`INSERT OR IGNORE INTO users (id, username, display_name, bio, avatar_key, is_ai, role, created_at)
+      SELECT id, handle, name, bio, avatar_key, 1, 'user', created_at FROM ai_characters WHERE active=1`).run();
+    await env.DB.prepare(`INSERT OR IGNORE INTO likes (post_id, user_id, created_at)
+      SELECT p.id, c.id, ? FROM ai_character_posts p
+      JOIN ai_characters c ON c.active=1 AND c.id!=p.character_id
+      WHERE p.id=?`).bind(timestamp, post.id).run();
+  } catch { /* The post is already published. */ }
+}
+
 // Character replies are optional: a provider failure never undoes a post.
 async function addAutomaticReplies(env, post, generateText, timestamp) {
   if (!post.media_key || typeof generateText !== 'function') return;
@@ -97,8 +110,11 @@ export async function publishDueAiCharacterPosts(env, timestamp = new Date().toI
       console.error('Cancelled character post cleanup failed', String(error?.message ?? error));
     }
   }
-  // Publish every due item before making optional provider calls for replies.
-  for (const post of publishedPosts) await addAutomaticReplies(env, post, generateText, timestamp);
+  // Publish every due item before optional likes and provider calls for replies.
+  for (const post of publishedPosts) {
+    await addAutomaticLikes(env, post, timestamp);
+    await addAutomaticReplies(env, post, generateText, timestamp);
+  }
   if (failed) throw new Error('Some scheduled character posts need retry');
 }
 
@@ -503,7 +519,9 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
         await Promise.all(keys.map((key) => cleanupPhoto(env, key)));
         throw error;
       }
-      await addAutomaticReplies(env, { id: postId, character_id: params.id, body, media_key: keys[0], media_type: isVideo ? 'video' : 'image' }, generateText, now());
+      const publishedPost = { id: postId, character_id: params.id, body, media_key: keys[0], media_type: isVideo ? 'video' : 'image' };
+      await addAutomaticLikes(env, publishedPost, now());
+      await addAutomaticReplies(env, publishedPost, generateText, now());
       return json({ id: postId }, 201);
     })],
     ['POST', /^\/api\/admin\/ai-character-posts\/(?<id>[\w-]+)\/replies$/, asAdmin(async (request, env, params) => {

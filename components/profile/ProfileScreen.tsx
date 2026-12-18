@@ -44,6 +44,7 @@ import { ShareSheet } from '@/components/share/ShareSheet';
 import { ProfileQrSheet } from '@/components/profile/ProfileQrSheet';
 import { useDmStore } from '@/store/dmStore';
 import { useProfileStore } from '@/store/profileStore';
+import { useGiftStore } from '@/store/giftStore';
 import { useLiveStore } from '@/store/liveStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { canSeeCloseFriendsContent, useCloseFriendsStore } from '@/store/closeFriendsStore';
@@ -149,6 +150,22 @@ export function ProfileScreen() {
   const gone = goneAccounts[username];
   const publicStanding = useSuspendedStore((state) => state.publicStatuses[username]);
   const { notice, show } = useNotice();
+  const giftSentEvent = useGiftStore((state) => state.sentEvent);
+  const [giftToast, setGiftToast] = useState('');
+
+  // After the Send Gift sheet slides down, confirm on the profile for 2 seconds.
+  useEffect(() => {
+    if (!giftSentEvent) return;
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    const showTimer = setTimeout(() => {
+      setGiftToast(`Gift sent to @${giftSentEvent.receiver}`);
+      hideTimer = setTimeout(() => setGiftToast(''), 2000);
+    }, 320);
+    return () => {
+      clearTimeout(showTimer);
+      if (hideTimer) clearTimeout(hideTimer);
+    };
+  }, [giftSentEvent]);
 
   const initialTab: ProfileTabKey =
     params.tab === 'reels' ? 'reels' : params.tab === 'tagged' ? 'tagged' : 'posts';
@@ -1324,7 +1341,7 @@ export function ProfileScreen() {
         ) : null}
       </Modal>
 
-      <Notice message={notice} />
+      <Notice message={giftToast || notice} icon={giftToast ? 'gift' : undefined} />
 
       {/* One confirmation for every Block entry point on a profile. */}
       <BlockConfirmSheet
