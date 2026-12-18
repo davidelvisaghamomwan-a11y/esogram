@@ -12,9 +12,3 @@ export {
 
 export { exportPhoto, type PhotoExportResult } from './photo-export';
 export { renderPhoto, createPhotoColorMatrix, type PhotoRenderResult } from './photo-renderer';
-
-export {
-  getUnsupportedPhotoEdits,
-  assertPhotoRecipeCanBeExported,
-  type PhotoRenderCapability,
-} from './photo-renderer';
