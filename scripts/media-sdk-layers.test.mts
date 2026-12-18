@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { addVideoAudioTrack, applyVideoSpeedRamp, buildVideoTimelinePlan, createVideoTimeline, createVideoTimelineFromRecipe, removeVideoAudioTrack, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
+import { addVideoAudioTrack, applyVideoSpeedRamp, buildVideoTimelinePlan, createVideoTimeline, createVideoTimelineFromRecipe, removeVideoAudioTrack, reconcileClipTransitions, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
 import { createDefaultRecipe } from '../modules/esogram-media-sdk/src/types.ts';
 import {
   addPhotoLayer, appendDrawingStroke, createDefaultTransform, moveLayerBy, normalizeDegrees,
@@ -62,6 +62,23 @@ equal(rampOut.map(item => item.speed), [2, 1, 0.5], 'ramp-out creates three cont
 let rejectedShortRamp = false;
 try { applyVideoSpeedRamp([{ id: 'short', startMs: 0, endMs: 700, speed: 1 }], 'short', 'in'); } catch { rejectedShortRamp = true; }
 ok(rejectedShortRamp, 'speed ramps reject clips that are too short');
+const transitionAnchors = [{ afterSegmentId: 'clip-a', style: 'fade-black' as const, durationMs: 500 }];
+const splitSegments = [
+  { id: 'clip-a-a', startMs: 0, endMs: 2500, speed: 1 },
+  { id: 'clip-a-b', startMs: 2500, endMs: 5000, speed: 1 },
+  { id: 'clip-b', startMs: 5000, endMs: 9000, speed: 1 },
+];
+equal(reconcileClipTransitions(transitionAnchors, splitSegments, { 'clip-a': 'clip-a-b' }).map(item => item.afterSegmentId),
+  ['clip-a-b'], 'splitting a clip moves its outgoing transition to the right-hand piece');
+const rampSegments = applyVideoSpeedRamp([{ id: 'clip-a', startMs: 0, endMs: 3000, speed: 1 },
+  { id: 'clip-b', startMs: 3000, endMs: 6000, speed: 1 }], 'clip-a', 'in');
+equal(reconcileClipTransitions(transitionAnchors, rampSegments, { 'clip-a': 'clip-a-ramp-3' }).map(item => item.afterSegmentId),
+  ['clip-a-ramp-3'], 'speed ramp moves the outgoing transition to its final stage');
+equal(reconcileClipTransitions(transitionAnchors, [{ id: 'clip-b', startMs: 0, endMs: 4000, speed: 1 }]), [],
+  'deleting the transition anchor removes the orphan transition');
+equal(reconcileClipTransitions([{ ...transitionAnchors[0], afterSegmentId: 'clip-b' }],
+  [{ id: 'clip-a', startMs: 0, endMs: 2000, speed: 1 }, { id: 'clip-b', startMs: 2000, endMs: 4000, speed: 1 }]), [],
+  'moving the transition anchor to the final clip removes the invalid transition');
 const videoAsset = { uri: 'file:///camera.mp4', kind: 'video' as const, durationMs: 12000 };
 const transitionRecipe = {
   ...createDefaultRecipe(videoAsset, 'reel'),
