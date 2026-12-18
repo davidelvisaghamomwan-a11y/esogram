@@ -14,6 +14,7 @@ export {
 export { exportPhoto, type PhotoExportResult } from './photo-export';
 export { renderPhoto, renderVideoOverlay, createPhotoColorMatrix, type PhotoRenderResult } from './photo-renderer';
 export { exportVideo, type VideoExportResult } from './video-export';
+export { buildAnimationFrameSamples, type AnimationFrameSample } from './animation-export';
 
 export {
   addPhotoLayer,
