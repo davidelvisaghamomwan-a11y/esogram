@@ -42,7 +42,5 @@ export const createDefaultRecipe = (asset: EsogramMediaAsset, mode: EsogramMedia
   version: 1, kind: asset.kind, mode, filter: 'original', filterIntensity: 100,
   brightness: 0, contrast: 0, saturation: 0, rotation: 0, cropPreset: 'original',
   trimStartMs: 0, trimEndMs: asset.kind === 'video' ? Math.max(0, asset.durationMs ?? 0) : 0,
-  speed: 1, muted: false,
-  videoSegments: asset.kind === 'video' ? [{ id: 'segment-1', startMs: 0, endMs: Math.max(0, asset.durationMs ?? 0), speed: 1 }] : undefined,
-  layers: [],
+  speed: 1, muted: false, layers: [],
 });
