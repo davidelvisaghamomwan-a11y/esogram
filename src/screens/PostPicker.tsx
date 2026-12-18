@@ -23,9 +23,11 @@ import { Image } from 'expo-image';
 import * as MediaLibrary from 'expo-media-library';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
+  FlatList,
   Modal,
   Platform,
   Pressable,
@@ -50,6 +52,10 @@ const GRID_PAD = 16;
 const GRID_GAP = 10;
 const COLUMNS = 3;
 const MAX_ALBUM_PAGES = 4;
+/** Photos per page; the next page loads as the grid nears its end. */
+const PAGE_SIZE = 120;
+/** Month label height: lineHeight 18 + padding 12 + 12. */
+const MONTH_ROW_H = 42;
 
 const WHITE = '#FFFFFF';
 const TEXT = '#111111';
@@ -210,15 +216,27 @@ export async function getSortedPhotos(): Promise<PickerPhoto[]> {
   }
 }
 
-async function getPhotosForAlbum(album: AlbumKey, showFirstPage: (photos: PickerPhoto[]) => void): Promise<PickerPhoto[]> {
+type GalleryPage = { photos: PickerPhoto[]; cursor: string | null; hasMore: boolean };
+
+async function loadAlbumPage(album: AlbumKey, after?: string): Promise<GalleryPage> {
   try {
-    if (!(await ensurePhotoPermission())) return [];
+    if (!(await ensurePhotoPermission())) return { photos: [], cursor: null, hasMore: false };
     const albumId = album === 'recents' ? undefined : await findAlbumId(ALBUM_PATTERNS[album]);
-    if (albumId === null) return [];
-    const assets = await loadGalleryAssets(albumId, (page) => showFirstPage(sortPhotosNewestFirst(page.map(toPickerPhoto))));
-    return sortPhotosNewestFirst(assets.map(toPickerPhoto));
+    if (album !== 'recents' && albumId === null) return { photos: [], cursor: null, hasMore: false };
+    const page = await MediaLibrary.getAssetsAsync({
+      first: PAGE_SIZE,
+      mediaType: ['photo'],
+      sortBy: [[MediaLibrary.SortBy.creationTime, false]],
+      ...(albumId ? { album: albumId } : {}),
+      ...(after ? { after } : {}),
+    });
+    return {
+      photos: sortPhotosNewestFirst(page.assets.map(toPickerPhoto)),
+      cursor: page.endCursor ?? null,
+      hasMore: Boolean(page.hasNextPage && page.endCursor),
+    };
   } catch {
-    return [];
+    return { photos: [], cursor: null, hasMore: false };
   }
 }
 
@@ -271,7 +289,7 @@ function SelectedPhotoPreview({ photo, fit }: { photo: PickerPhoto; fit: 'contai
     <Image
       key={uri}
       source={{ uri }}
-      style={StyleSheet.absoluteFill}
+      style={styles.previewImage}
       contentFit={fit}
       cachePolicy="memory-disk"
       accessibilityLabel="Selected photo preview"
@@ -279,6 +297,64 @@ function SelectedPhotoPreview({ photo, fit }: { photo: PickerPhoto; fit: 'contai
     />
   );
 }
+
+type GalleryRow =
+  | { type: 'month'; id: string; title: string }
+  | { type: 'row'; id: string; photos: PickerPhoto[] };
+
+/** One grid row of up to 3 photos. Memo keeps scroll frames cheap. */
+const PhotoTileRow = memo(function PhotoTileRow({
+  photos,
+  tileSize,
+  highlightIds,
+  onSelect,
+}: {
+  photos: PickerPhoto[];
+  tileSize: number;
+  highlightIds: string[];
+  onSelect: (photo: PickerPhoto) => void;
+}) {
+  return (
+    <View style={styles.gridRow}>
+      {photos.map((photo) => {
+        const selected = highlightIds.includes(photo.id);
+        return (
+          <Pressable
+            key={photo.id}
+            style={[
+              styles.tile,
+              { width: tileSize, height: tileSize },
+              selected ? styles.tileSelected : null,
+            ]}
+            onPress={() => onSelect(photo)}
+            accessibilityRole="button"
+            accessibilityState={{ selected }}
+            accessibilityLabel={selected ? 'Selected photo' : 'Photo'}>
+            <Image
+              source={{ uri: photo.uri }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              recyclingKey={photo.id}
+              transition={0}
+            />
+            {selected ? (
+              <>
+                <View pointerEvents="none" style={styles.tileBorder} />
+                <View style={styles.tileCheck}>
+                  <Ionicons name="checkmark" size={14} color={WHITE} />
+                </View>
+              </>
+            ) : null}
+          </Pressable>
+        );
+      })}
+      {Array.from({ length: Math.max(0, COLUMNS - photos.length) }).map((_, index) => (
+        <View key={`spacer-${index}`} style={{ width: tileSize, height: tileSize }} />
+      ))}
+    </View>
+  );
+});
 
 /* -------------------------------------------------------------------------- */
 /* Screen                                                                     */
@@ -291,6 +367,10 @@ export default function PostPicker() {
   const [album, setAlbum] = useState<AlbumKey>('recents');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [galleryPhotos, setGalleryPhotos] = useState<PickerPhoto[]>([]);
+  const [endCursor, setEndCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [galleryLoading, setGalleryLoading] = useState(false);
   const [fileError, setFileError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
   const [sizeMode, setSizeMode] = useState<SizeMode>('square');
@@ -305,6 +385,7 @@ export default function PostPicker() {
   const pillScrollRef = useRef<ScrollView>(null);
   const pillModeRef = useRef<PillMode>('post');
   const navTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const galleryRequestRef = useRef(0);
 
   const preview = useMemo(() => {
     const maxWidth = Math.min(width - 32, width >= 600 ? 520 : width - 32);
@@ -316,17 +397,43 @@ export default function PostPicker() {
     return { width: portraitW, height: portraitH };
   }, [height, sizeMode, width]);
 
+  // First page only. Older photos come in as the grid scrolls near its end,
+  // so the picker opens at once instead of reading the whole library up front.
   useEffect(() => {
     if (Platform.OS === 'web') return;
+    const ticket = ++galleryRequestRef.current;
     let alive = true;
-    const showPhotos = (list: PickerPhoto[]) => {
-      if (alive) setGalleryPhotos(list);
-    };
-    void getPhotosForAlbum(album, showPhotos).then(showPhotos);
+    setGalleryPhotos([]);
+    setEndCursor(null);
+    setHasMore(false);
+    setLoadingMore(false);
+    setGalleryLoading(true);
+    void loadAlbumPage(album).then((page) => {
+      if (!alive || galleryRequestRef.current !== ticket) return;
+      setGalleryPhotos(page.photos);
+      setEndCursor(page.cursor);
+      setHasMore(page.hasMore);
+      setGalleryLoading(false);
+    });
     return () => {
       alive = false;
     };
   }, [album, reloadKey]);
+
+  const loadMorePhotos = useCallback(async () => {
+    if (Platform.OS === 'web' || !hasMore || !endCursor || loadingMore || galleryLoading) return;
+    const ticket = galleryRequestRef.current;
+    setLoadingMore(true);
+    const page = await loadAlbumPage(album, endCursor);
+    if (galleryRequestRef.current !== ticket) return;
+    setGalleryPhotos((previous) => {
+      const seen = new Set(previous.map((item) => item.id));
+      return [...previous, ...page.photos.filter((item) => !seen.has(item.id))];
+    });
+    setEndCursor(page.cursor);
+    setHasMore(Boolean(page.hasMore && page.cursor && page.cursor !== endCursor));
+    setLoadingMore(false);
+  }, [album, endCursor, galleryLoading, hasMore, loadingMore]);
 
   useEffect(
     () => () => {
@@ -339,6 +446,34 @@ export default function PostPicker() {
   const activePhoto = (galleryPhotos.find((photo) => photo.id === selection.activeId)
     ?? galleryPhotos[0]) ?? null;
   const selectedLabel = ALBUM_OPTIONS.find((item) => item.key === album)?.label ?? 'Recents';
+
+  const tileSize = useMemo(
+    () => Math.floor((width - GRID_PAD * 2 - GRID_GAP * (COLUMNS - 1)) / COLUMNS),
+    [width]
+  );
+  const rows = useMemo<GalleryRow[]>(() => {
+    const list: GalleryRow[] = [];
+    for (const group of groups) {
+      list.push({ type: 'month', id: `month-${group.id}`, title: group.title });
+      chunkRows(group.photos).forEach((photos, index) => {
+        list.push({ type: 'row', id: `${group.id}-row-${index}`, photos });
+      });
+    }
+    return list;
+  }, [groups]);
+  const rowLayouts = useMemo(() => {
+    let offset = 0;
+    return rows.map((row, index) => {
+      const length = row.type === 'month' ? MONTH_ROW_H : tileSize + GRID_GAP;
+      const layout = { length, offset, index };
+      offset += length;
+      return layout;
+    });
+  }, [rows, tileSize]);
+  const highlightIds = useMemo(
+    () => (multiSelect ? selection.ids : activePhoto ? [activePhoto.id] : []),
+    [activePhoto, multiSelect, selection.ids]
+  );
 
   const onClose = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -574,53 +709,34 @@ export default function PostPicker() {
       {/* Gallery + floating mode pill */}
       <View style={styles.galleryWrap} onLayout={onGalleryLayout}>
         {fileError ? <Text accessibilityRole="alert">{fileError}</Text> : null}
-        <ScrollView
+        <FlatList
           style={styles.gallery}
+          data={rows}
+          keyExtractor={(row) => row.id}
+          renderItem={({ item }) =>
+            item.type === 'month' ? (
+              <Text style={styles.monthLabel}>{item.title}</Text>
+            ) : (
+              <PhotoTileRow
+                photos={item.photos}
+                tileSize={tileSize}
+                highlightIds={highlightIds}
+                onSelect={onSelectPhoto}
+              />
+            )
+          }
+          getItemLayout={(_, index) => rowLayouts[index] ?? { length: 0, offset: 0, index }}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={9}
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: Math.max(100, insets.bottom + 72) }}>
-          {galleryPhotos.length > 0
-            ? groups.map((group) => (
-                <View key={group.id}>
-                  <Text style={styles.monthLabel}>{group.title}</Text>
-                  {chunkRows(group.photos).map((row, rowIndex) => (
-                    <View key={`${group.id}-${rowIndex}`} style={styles.gridRow}>
-                      {row.map((photo) => {
-                        const selected = multiSelect ? selection.ids.includes(photo.id) : photo.id === activePhoto?.id;
-                        return (
-                          <Pressable
-                            key={photo.id}
-                            style={[styles.tile, selected ? styles.tileSelected : null]}
-                            onPress={() => onSelectPhoto(photo)}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected }}
-                            accessibilityLabel={selected ? 'Selected photo' : 'Photo'}>
-                            <Image
-                              source={{ uri: photo.uri }}
-                              style={StyleSheet.absoluteFill}
-                              contentFit="cover"
-                              cachePolicy="memory-disk"
-                              recyclingKey={photo.id}
-                            />
-                            {selected ? (
-                              <>
-                                <View pointerEvents="none" style={styles.tileBorder} />
-                                <View style={styles.tileCheck}>
-                                  <Ionicons name="checkmark" size={14} color={WHITE} />
-                                </View>
-                              </>
-                            ) : null}
-                          </Pressable>
-                        );
-                      })}
-                      {Array.from({ length: Math.max(0, COLUMNS - row.length) }).map((_, index) => (
-                        <View key={`spacer-${index}`} style={styles.tileSpacer} />
-                      ))}
-                    </View>
-                  ))}
-                </View>
-              ))
-            : null}
-        </ScrollView>
+          contentContainerStyle={{ paddingBottom: Math.max(100, insets.bottom + 72) }}
+          onEndReached={() => void loadMorePhotos()}
+          onEndReachedThreshold={0.8}
+          ListFooterComponent={
+            loadingMore ? <ActivityIndicator style={styles.loadingMore} color={BLUE} /> : null
+          }
+        />
 
         {/* Floating horizontal pill: POST | VIDEO | REEL | STORY | LIVE */}
         <View
@@ -770,6 +886,11 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     backgroundColor: PREVIEW_BG,
   },
+  previewImage: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: PREVIEW_BG,
+  },
   previewError: {
     color: TEXT,
     backgroundColor: WHITE,
@@ -836,11 +957,12 @@ const styles = StyleSheet.create({
   monthLabel: {
     color: TEXT,
     fontSize: 15,
+    lineHeight: 18,
     fontFamily: fonts2026.sansBold,
     letterSpacing: 0.2,
     paddingHorizontal: GRID_PAD,
-    paddingTop: 14,
-    paddingBottom: 10,
+    paddingTop: 12,
+    paddingBottom: 12,
     backgroundColor: WHITE,
   },
   gridRow: {
@@ -850,8 +972,6 @@ const styles = StyleSheet.create({
     marginBottom: GRID_GAP,
   },
   tile: {
-    flex: 1,
-    aspectRatio: 1,
     borderRadius: 12,
     overflow: 'hidden',
     backgroundColor: '#ECECEC',
@@ -860,8 +980,8 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: BLUE,
   },
-  tileSpacer: {
-    flex: 1,
+  loadingMore: {
+    marginVertical: 16,
   },
   tileBorder: {
     ...StyleSheet.absoluteFillObject,
