@@ -707,12 +707,9 @@ function RootNavigator() {
       nativeSplashHidden.current = true;
       NativeSplash.hideAsync().catch(() => {});
     };
-    if (Platform.OS === 'android' && startupSession === 'signed-in' && pathname === '/') {
-      // A quick restore can go straight from the system launch window to Home.
-      // On a slow connection, reveal the existing session check after a short wait.
-      const timeout = setTimeout(hide, 1200);
-      return () => clearTimeout(timeout);
-    }
+    // Authenticated users skip the branded splash entirely. Hide the native
+    // launch window on the first frame; feed, fonts and background services
+    // must not add an artificial startup delay.
     const frame = requestAnimationFrame(hide);
     return () => cancelAnimationFrame(frame);
   }, [pathname, splashReady, startupSession]);
