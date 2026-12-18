@@ -10,7 +10,7 @@ import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
 import {
   addPhotoLayer, createDefaultTransform, removePhotoLayer, updatePhotoLayer,
-  type PhotoLayer, type TextLayer, type StickerLayer, type DrawingLayer, type DrawingPoint,
+  type PhotoLayer, type TextLayer, type StickerLayer, type DrawingLayer, type DrawingPoint, type DrawingStroke,
 } from './layers';
 import {
   createDefaultRecipe, type EsogramMediaAsset, type EsogramMediaMode,
