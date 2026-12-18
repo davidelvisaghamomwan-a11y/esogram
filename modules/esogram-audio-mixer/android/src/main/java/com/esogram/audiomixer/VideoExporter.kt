@@ -258,8 +258,8 @@ object VideoExporter {
 
     override fun configure(videoSize: Size) {
       if (videoSize.width > 0 && videoSize.height > 0 && bitmap.width > 0 && bitmap.height > 0) {
-        scaleX = videoSize.width.toFloat() / bitmap.width.toFloat()
-        scaleY = videoSize.height.toFloat() / bitmap.height.toFloat()
+        scaleX = if (overlayWidth > 0.0) overlayWidth.toFloat() / videoSize.width.toFloat() else videoSize.width.toFloat() / bitmap.width.toFloat()
+        scaleY = if (overlayHeight > 0.0) overlayHeight.toFloat() / videoSize.height.toFloat() else videoSize.height.toFloat() / bitmap.height.toFloat()
       }
     }
 
