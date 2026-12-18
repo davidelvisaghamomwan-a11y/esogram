@@ -1,3 +1,4 @@
+import type { EsogramMediaAsset, MediaEditRecipe } from './types';
 /**
  * Platform-neutral video timeline model.
  *
