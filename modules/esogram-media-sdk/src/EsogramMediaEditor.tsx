@@ -70,6 +70,7 @@ export function EsogramMediaEditor({
   const [stickerQuery, setStickerQuery] = useState('');
   const [drawingColor, setDrawingColor] = useState('#FFFFFF');
   const [brushWidth, setBrushWidth] = useState(8);
+  const [drawingTool, setDrawingTool] = useState<DrawingStroke['tool']>('pen');
   const drawingPoints = useRef<DrawingPoint[]>([]);
   const [stickers, setStickers] = useState<MediaStickerResult[]>([]);
   const [stickerLoading, setStickerLoading] = useState(false);
@@ -165,7 +166,7 @@ export function EsogramMediaEditor({
       if (drawingPoints.current.length < 2) { drawingPoints.current = []; return; }
       const layer: DrawingLayer = {
         ...createDefaultTransform(), id: 'drawing-' + Date.now(), type: 'drawing',
-        strokes: [{ id: 'stroke-' + Date.now(), points: drawingPoints.current, color: drawingColor, width: brushWidth, opacity: 1, tool: 'pen' }],
+        strokes: [{ id: 'stroke-' + Date.now(), points: drawingPoints.current, color: drawingColor, width: brushWidth, opacity: 1, tool: drawingTool }],
       };
       changeLayers(addPhotoLayer(recipe.layers, layer));
       setSelectedLayerId(layer.id);
@@ -289,6 +290,13 @@ export function EsogramMediaEditor({
         </View>}
         {activeTool === 'draw' && <View style={styles.infoPanel}>
           <Text style={styles.infoText}>Draw directly on the image. Strokes remain editable and are included in export.</Text>
+          <View style={styles.cropRow}>
+            {(['pen', 'marker', 'neon', 'eraser'] as DrawingStroke['tool'][]).map(tool => (
+              <Pressable key={tool} onPress={() => setDrawingTool(tool)} style={[styles.cropButton, drawingTool === tool && styles.cropButtonActive]}>
+                <Text style={[styles.cropButtonText, drawingTool === tool && styles.toolTextActive]}>{tool[0].toUpperCase() + tool.slice(1)}</Text>
+              </Pressable>
+            ))}
+          </View>
           <View style={styles.colorRow}>{colors.map(color => <Pressable key={color} onPress={() => setDrawingColor(color)} style={[styles.colorDot, { backgroundColor: color }, drawingColor === color && styles.colorSelected]} />)}</View>
           <View style={styles.cropRow}><Pressable onPress={() => setBrushWidth(value => Math.max(2, value - 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable><Text style={styles.adjustValue}>Brush {brushWidth}</Text><Pressable onPress={() => setBrushWidth(value => Math.min(40, value + 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable></View>
         </View>}
