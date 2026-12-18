@@ -5,6 +5,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { EsogramMediaEditor, type EsogramMediaAsset, type EsogramMediaMode } from '@esogram/media-sdk';
 import { useCreateStore } from '@/store/createStore';
 import { gifPreview, gifUrl, searchGifs } from '@/lib/giphy';
+import { getAudiusStreamUrl, searchAudiusTracks } from '@/lib/audius';
 
 export default function MediaStudioRoute() {
   const [asset, setAsset] = useState<EsogramMediaAsset | null>(null);
@@ -50,6 +51,16 @@ export default function MediaStudioRoute() {
           return results.map((gif) => ({
             id: gif.id, title: gif.title, previewUri: gifPreview(gif),
             uri: gifUrl(gif) || gifPreview(gif), isAnimated: true,
+          }));
+        }}
+        searchMusic={async (query) => {
+          const tracks = await searchAudiusTracks(query);
+          return tracks.map((track) => ({
+            id: track.id,
+            title: track.name,
+            artist: track.artist,
+            uri: getAudiusStreamUrl(track.id),
+            durationMs: Math.max(0, track.duration * 1000),
           }));
         }}
         onRequestExport={async (sourceAsset, recipe, exportedUri) => {
