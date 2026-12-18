@@ -67,8 +67,11 @@ export async function renderPhoto(
   if (asset.kind !== 'photo') throw new Error('Photo renderer only accepts photo assets.');
   if (!asset.uri) throw new Error('The selected photo has no readable local URI.');
 
-  const width = Math.max(1, Math.round(asset.width ?? 1));
-  const height = Math.max(1, Math.round(asset.height ?? 1));
+  const sourceData = await Skia.Data.fromURI(asset.uri);
+  const sourceImage = Skia.Image.MakeImageFromEncoded(sourceData);
+  if (!sourceImage) throw new Error('Skia could not decode the selected photo.');
+  const width = Math.max(1, Math.round(asset.width ?? sourceImage.width()));
+  const height = Math.max(1, Math.round(asset.height ?? sourceImage.height()));
   const rotated = recipe.rotation === 90 || recipe.rotation === 270;
   const outputWidth = rotated ? height : width;
   const outputHeight = rotated ? width : height;
