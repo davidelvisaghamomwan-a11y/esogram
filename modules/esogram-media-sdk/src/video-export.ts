@@ -28,7 +28,7 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
   const staticOverlay = await renderVideoOverlay(staticLayers, width, height);
   if (staticOverlay) overlays.push({ imageUri: staticOverlay, startMs: 0, endMs: plan.outputDurationMs, opacity: 1 });
   for (const layer of animated) {
-    const imageUri = await renderVideoOverlay([layer], width, height);
+    const imageUri = await renderVideoOverlay([{ ...layer, opacity: 1 }], width, height);
     if (!imageUri) continue;
     overlays.push({
       imageUri, startMs: 0, endMs: plan.outputDurationMs,
