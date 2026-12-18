@@ -288,7 +288,22 @@ export function EsogramMediaEditor({
     setExportError(null);
   };
   const patchSelectedKeyframe = (patch: Partial<LayerKeyframe>) => {
-    if (!selectedLayer || !selectedKeyframeId) return;
+    if (!selectedLayer) return;
+    // Property controls must work immediately after selecting a layer. If the
+    // user has not created a keyframe yet, seed one at the current playhead
+    // from the layer's live transform and apply the requested edit atomically.
+    if (!selectedKeyframeId) {
+      const timeMs = Math.max(0, Math.min(animationDurationMs, playheadMs));
+      const frame: LayerKeyframe = {
+        id: `kf-${Date.now()}`, timeMs, x: selectedLayer.x, y: selectedLayer.y,
+        scale: selectedLayer.scale, rotation: selectedLayer.rotation,
+        opacity: selectedLayer.opacity, easing: 'ease-in-out', ...patch,
+      };
+      patchSelected({ keyframes: normalizeLayerKeyframes([...(selectedLayer.keyframes ?? []), frame]) } as Partial<PhotoLayer>);
+      setSelectedKeyframeId(frame.id);
+      setExportError(null);
+      return;
+    }
     const frames = (selectedLayer.keyframes ?? []).map(frame => frame.id === selectedKeyframeId ? { ...frame, ...patch } : frame);
     patchSelected({ keyframes: normalizeLayerKeyframes(frames) } as Partial<PhotoLayer>);
   };
