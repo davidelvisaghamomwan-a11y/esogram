@@ -1,4 +1,4 @@
-import type { EsogramMediaAsset, MediaEditRecipe } from './types';
+import type { EsogramMediaAsset, MediaEditRecipe, MediaClipTransition } from './types';
 /**
  * Platform-neutral video timeline model.
  *
@@ -29,6 +29,7 @@ export type VideoTimeline = {
   segments: VideoSegment[];
   audioTracks: VideoAudioTrack[];
   muted: boolean;
+  transitions: MediaClipTransition[];
 };
 
 export type VideoTimelinePlan = {
@@ -38,6 +39,7 @@ export type VideoTimelinePlan = {
   audioTracks: VideoAudioTrack[];
   muted: boolean;
   outputDurationMs: number;
+  transitions: Array<{ atMs: number; durationMs: number; style: 'fade-black' }>;
 };
 
 const finite = (value: number, label: string) => {
@@ -56,6 +58,7 @@ export function createVideoTimeline(sourceUri: string, durationMs: number): Vide
     segments: [{ id: 'segment-1', sourceStartMs: 0, sourceEndMs: durationMs, speed: 1 }],
     audioTracks: [],
     muted: false,
+    transitions: [],
   };
 }
 
@@ -124,6 +127,7 @@ export function createVideoTimelineFromRecipe(asset: EsogramMediaAsset, recipe: 
     })),
     audioTracks,
     muted: recipe.muted,
+    transitions: (recipe.clipTransitions ?? []).map(transition => ({ ...transition })),
   };
 }
 
@@ -227,6 +231,19 @@ export function buildVideoTimelinePlan(timeline: VideoTimeline): VideoTimelinePl
     if (volume < 0 || volume > 1) throw new Error('Audio volume must be between 0 and 1.');
     return { ...track };
   });
+  const transitions = timeline.transitions.map(transition => {
+    const index = segments.findIndex(segment => segment.id === transition.afterSegmentId);
+    if (index < 0 || index >= segments.length - 1) throw new Error('A transition must be placed between two existing clips.');
+    const durationMs = finite(transition.durationMs, 'Transition duration');
+    const leftDuration = (segments[index].sourceEndMs - segments[index].sourceStartMs) / segments[index].speed;
+    const rightDuration = (segments[index + 1].sourceEndMs - segments[index + 1].sourceStartMs) / segments[index + 1].speed;
+    if (durationMs < 100 || durationMs > Math.min(2000, leftDuration, rightDuration)) {
+      throw new Error('Transition duration must be between 0.1 seconds and the length of either adjacent clip (maximum 2 seconds).');
+    }
+    const atMs = segments.slice(0, index + 1).reduce((sum, segment) =>
+      sum + (segment.sourceEndMs - segment.sourceStartMs) / segment.speed, 0);
+    return { atMs, durationMs, style: transition.style };
+  });
   return {
     sourceUri: timeline.sourceUri,
     sourceDurationMs: timeline.sourceDurationMs,
@@ -234,5 +251,6 @@ export function buildVideoTimelinePlan(timeline: VideoTimeline): VideoTimelinePl
     audioTracks,
     muted: timeline.muted,
     outputDurationMs: Math.round(outputDurationMs),
+    transitions,
   };
 }
