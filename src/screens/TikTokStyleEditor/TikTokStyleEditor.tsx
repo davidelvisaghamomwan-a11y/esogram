@@ -18,6 +18,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
+import * as ImagePicker from 'expo-image-picker';
+import * as VideoThumbnails from 'expo-video-thumbnails';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { buildEditorData, type DrawStroke } from './editorData';
 import { publishVideoReel } from '@/lib/media/publishReel';
@@ -85,6 +87,8 @@ type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
 type Panel = 'stickers' | 'filters' | null;
 type Layer = { color: string; opacity: number } | null;
+/** The cover: a frame of the video, or a picture from the gallery. */
+type CoverChoice = { kind: 'frame' | 'picture'; uri: string } | null;
 
 /** The colour laid over a picture or video for the chosen filter, or null for Normal. */
 function filterLayer(name: FilterName, intensity: number): Layer {
@@ -105,6 +109,22 @@ function withAlpha(hex: string, alpha: number): string {
 /** Overlays that are on screen during a time range (a photo slide or the whole timeline). */
 function overlaysIn<T extends { start: number; end: number }>(items: T[], span: { start: number; end: number }): T[] {
   return items.filter((item) => item.end > span.start && item.start < span.end);
+}
+
+/** A cover image with optional text in the middle. Used for the preview and for capture. */
+function CoverArt({ uri, text, color, width, height }: { uri: string; text: string; color: string; width: number; height: number }) {
+  return (
+    <View style={{ width, height, backgroundColor: '#000' }}>
+      <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+      {text.trim() ? (
+        <View style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', padding: width * 0.06 }]}>
+          <Text style={{ color, fontSize: width * 0.1, fontWeight: '700', textAlign: 'center', textShadowColor: 'rgba(0,0,0,0.5)', textShadowRadius: 6 }}>
+            {text}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
 }
 
 /** Brush sizes are stored in px at this frame width, so the same stroke fits any capture size. */
@@ -262,6 +282,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [brushSize, setBrushSize] = useState(8);
   const activeStroke = useRef<DrawStroke | null>(null);
   const [filterTab, setFilterTab] = useState<FilterTab>('Portrait');
+  const [coverOpen, setCoverOpen] = useState(false);
+  const [cover, setCover] = useState<CoverChoice>(null);
+  const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
+  const [coverText, setCoverText] = useState('');
+  const [coverColor, setCoverColor] = useState(TEXT_COLORS[0]);
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -388,6 +413,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     [screenHeight, screenWidth]
   );
 
+  // Draws the cover (picture or frame, with its text) at 1080 x 1920 for a video.
+  const captureCoverVideo = useCallback(async (art: ReactNode): Promise<string> => {
+    setCaptureNode(art);
+    await delay(250);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    if (!captureView.current) throw new Error('Could not draw the cover. Try again.');
+    const uri = await captureRef(captureView.current, { format: 'jpg', quality: 0.9, result: 'tmpfile', width: 1080, height: 1920 });
+    setCaptureNode(null);
+    return uri;
+  }, []);
+
   const post = useCallback(async () => {
     if (!picked.length || busy) return;
     const controller = new AbortController();
@@ -407,6 +443,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         // One slide per photo. Each slide carries the overlays that are on it, so a
         // carousel keeps its text and stickers on the right photo.
         const frames: CreateMedia[] = [];
+        if (cover) {
+          setProgress({ value: 0, label: 'Drawing cover' });
+          const coverUri = await capturePhoto(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={screenWidth} height={screenHeight} />);
+          frames.push({ uri: coverUri, type: 'image', width: PHOTO_EXPORT_WIDTH, height: Math.round((PHOTO_EXPORT_WIDTH * screenHeight) / screenWidth) });
+        }
         for (let index = 0; index < state.clips.length; index += 1) {
           if (controller.signal.aborted) return;
           setProgress({ value: Math.round((index / state.clips.length) * 10), label: 'Drawing photos' });
@@ -528,9 +569,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         };
       }
       if (controller.signal.aborted) return;
+      const coverUri = cover ? await captureCoverVideo(<CoverArt uri={cover.uri} text={coverText} color={coverColor} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />) : null;
       await publishVideoReel({
         media,
-        cover: null,
+        cover: coverUri,
         caption,
         music: null,
         audience,
@@ -550,7 +592,42 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, capturePhoto, caption, captureOverlay, onPosted, picked, screenHeight, screenWidth, strokes]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, onPosted, picked, screenHeight, screenWidth, strokes]);
+
+  // Eight frames across the first video, made once when the cover screen opens.
+  useEffect(() => {
+    const original = clips[0];
+    if (!coverOpen || original?.type !== 'video' || coverFrames.length > 0) return;
+    let cancelled = false;
+    (async () => {
+      const frames: { uri: string; time: number }[] = [];
+      const count = 8;
+      for (let index = 0; index < count; index += 1) {
+        const time = ((index + 0.5) / count) * original.sourceDuration;
+        try {
+          const frame = await VideoThumbnails.getThumbnailAsync(original.uri, { time: Math.round(time * 1000) });
+          frames.push({ uri: frame.uri, time });
+        } catch {
+          // A frame that cannot be read is skipped; the others still show.
+        }
+      }
+      if (!cancelled) setCoverFrames(frames);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [clips, coverOpen, coverFrames.length]);
+
+  const uploadCoverPicture = useCallback(async () => {
+    setError(null);
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
+      if (result.canceled || !result.assets[0]) return;
+      setCover({ kind: 'picture', uri: result.assets[0].uri });
+    } catch {
+      setError('Could not open your pictures.');
+    }
+  }, []);
 
   const startDrawing = useCallback(() => {
     setPanel(null);
@@ -670,6 +747,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   }
 
   const visibleTexts = texts.filter(isVisible);
+  const coverPreviewWidth = Math.round(screenWidth * 0.5);
   const visibleStickers = stickers.filter(isVisible);
   const clipName = (type: string) => (type === 'photo' ? 'Photo' : 'Clip');
 
@@ -783,6 +861,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
           <RailButton label="Draw" icon="✎" accessibilityLabel="Draw" selected={drawing} disabled={busy} onPress={startDrawing} />
+          <RailButton label="Cover" icon="▣" accessibilityLabel="Cover" selected={coverOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCoverOpen(true); }} />
           {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
           {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
           <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
@@ -953,6 +1032,59 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <ToolButton label="Your Story" disabled={busy} onPress={postStory} />
           <ToolButton label="Save" disabled={busy} onPress={saveDraft} />
           <ToolButton label="Next" disabled={busy} onPress={goNext} />
+        </View>
+      ) : null}
+
+      {/* Cover screen: a frame of the video or an uploaded picture, with text on it. */}
+      {coverOpen && step === 'edit' && !drawing ? (
+        <View style={styles.textScreen}>
+          <View style={styles.textScreenTop}>
+            <Text style={styles.sectionLabel}>Cover</Text>
+            <ToolButton label="Done" onPress={() => setCoverOpen(false)} />
+          </View>
+          <View style={styles.coverPreview}>
+            {cover ? (
+              <CoverArt uri={cover.uri} text={coverText} color={coverColor} width={coverPreviewWidth} height={Math.round((coverPreviewWidth * 16) / 9)} />
+            ) : (
+              <Text style={styles.hint}>Choose a frame or upload a picture</Text>
+            )}
+          </View>
+          {clips[0]?.type === 'video' ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+              {coverFrames.map((frame) => (
+                <Pressable
+                  key={frame.time}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use this frame as the cover"
+                  accessibilityState={{ selected: cover?.uri === frame.uri }}
+                  onPress={() => setCover({ kind: 'frame', uri: frame.uri })}
+                  style={[styles.filterThumb, cover?.uri === frame.uri && styles.filterThumbSelected]}>
+                  <Image source={{ uri: frame.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : null}
+          <ToolButton label="Upload picture" disabled={busy} onPress={uploadCoverPicture} />
+          <TextInput
+            value={coverText}
+            onChangeText={setCoverText}
+            placeholder="Add text on cover"
+            placeholderTextColor={colors.textMuted}
+            maxLength={60}
+            style={styles.caption}
+          />
+          <View style={styles.swatchRow}>
+            {TEXT_COLORS.map((color) => (
+              <Pressable
+                key={color}
+                accessibilityRole="button"
+                accessibilityLabel={`Cover text colour ${color}`}
+                accessibilityState={{ selected: coverColor === color }}
+                onPress={() => setCoverColor(color)}
+                style={[styles.swatch, { backgroundColor: color }, coverColor === color && styles.swatchSelected]}
+              />
+            ))}
+          </View>
         </View>
       ) : null}
 
@@ -1172,6 +1304,7 @@ function makeStyles(colors: ThemeColors) {
     filterThumb: { width: TOUCH * 1.5, height: TOUCH * 2, borderRadius: radius.md, overflow: 'hidden', backgroundColor: colors.overlayFill, borderWidth: 3, borderColor: 'transparent' },
     filterThumbSelected: { borderColor: colors.accent },
     filterName: { color: colors.textMuted, fontSize: 12 },
+    coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
     sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     sheetBackdrop: { flex: 1 },
     sheet: { padding: 20, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.overlaySurface },
