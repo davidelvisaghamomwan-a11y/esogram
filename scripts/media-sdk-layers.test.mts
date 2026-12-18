@@ -84,6 +84,11 @@ ok(rejectedInvalidMusicVolume, 'music volume outside the supported range is reje
 const withVoice = addVideoAudioTrack(recipeTimeline, { id: 'voice', uri: 'file:///voice.m4a', startAtMs: 500, sourceStartMs: 0, volume: 0.8, loop: false });
 equal(withVoice.audioTracks.length, 2, 'timeline supports multiple separately mixed audio tracks');
 equal(removeVideoAudioTrack(withVoice, 'voice').audioTracks.length, 1, 'timeline can remove a selected audio track');
+let rejectedDuplicateAudioId = false;
+try {
+  buildVideoTimelinePlan({ ...withVoice, audioTracks: [...withVoice.audioTracks, { ...withVoice.audioTracks[0] }] });
+} catch { rejectedDuplicateAudioId = true; }
+ok(rejectedDuplicateAudioId, 'duplicate audio track IDs are rejected before export');
 let rejectedInvalidTrim = false;
 try {
   buildVideoTimelinePlan({ ...timeline, segments: [{ id: 'bad', sourceStartMs: -1, sourceEndMs: 2000, speed: 1 }] });
