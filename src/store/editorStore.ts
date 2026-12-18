@@ -103,6 +103,8 @@ export function sourceAtTimeline(
 
 export type TextInput = Pick<TextOverlay, 'text' | 'font' | 'color' | 'background'>;
 
+export type OverlayTransformPatch = { x?: number; y?: number; scale?: number; rotation?: number };
+
 export type EditorState = {
   projectName: string;
   selectedAssets: MediaAsset[];
@@ -166,6 +168,7 @@ export type EditorState = {
   addText: (input: TextInput) => string;
   updateText: (id: string, patch: Partial<TextInput>) => void;
   moveText: (id: string, x: number, y: number) => void;
+  setOverlayTransform: (kind: 'text' | 'sticker', id: string, patch: OverlayTransformPatch) => void;
   setTextAnimation: (id: string, animation: OverlayAnimation) => void;
   removeText: (id: string) => void;
   addSticker: (kind: StickerKind, label: string, emoji: string) => string;
@@ -566,6 +569,23 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
         item.id === id ? { ...item, x: clamp(x, 0, 1), y: clamp(y, 0, 1) } : item
       ),
     })),
+
+  setOverlayTransform: (kind, id, patch) => {
+    const apply = <T extends { id: string; x: number; y: number; scale?: number; rotation?: number }>(items: T[]) =>
+      items.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              x: patch.x === undefined ? item.x : clamp(patch.x, 0, 1),
+              y: patch.y === undefined ? item.y : clamp(patch.y, 0, 1),
+              scale: patch.scale === undefined ? item.scale ?? 1 : clamp(patch.scale, 0.3, 4),
+              rotation: patch.rotation === undefined ? item.rotation ?? 0 : patch.rotation,
+            }
+          : item
+      );
+    if (kind === 'text') set((state) => ({ texts: apply(state.texts) }));
+    else set((state) => ({ stickers: apply(state.stickers) }));
+  },
 
   setTextAnimation: (id, animation) =>
     set((state) => ({

@@ -1,27 +1,30 @@
 /**
- * TikTok-style media editor (not routed yet; nothing imports this file).
+ * TikTok-style media editor. Opened from the Create flow for one or more picked
+ * videos, or for a photo. Keeps its timeline in useEditorStore.
  *
- * Takes the same picked media as the current editor (MediaAsset[]), keeps its
- * timeline in useEditorStore, and posts through publishVideoReel, so it can
- * replace the old editor later without changing the server contract.
+ * Videos post through publishVideoReel, and a timeline with edits is rendered
+ * first. A photo stays on the canvas, its text and stickers are placed on it,
+ * and the whole frame is captured and posted through publishSinglePhotoPost.
  *
  * Working now: preview with trim-aware looping, trim start/end on the active
  * clip, split at playhead, delete clip, speed (0.5x, 1x, 2x), text overlays
- * (add, edit, background, remove, timed by the playhead), emoji stickers (add,
- * remove), caption, audience, and Post. Post renders the timeline and the
- * overlays when the edit changes anything.
+ * (add, edit, background, remove, timed by the playhead), emoji stickers, drag
+ * to move, pinch to resize, twist to rotate, drop on the trash zone to delete,
+ * caption, audience, and Post.
  *
- * Not here yet: moving overlays by drag, stickers beyond emoji, draw, filters,
- * music, voiceover, captions, drafts, photo posting.
+ * Not here yet: stickers beyond emoji, draw, filters, music, voiceover,
+ * captions, drafts.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, PixelRatio, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Image } from 'expo-image';
 import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
+import { publishSinglePhotoPost } from '@/lib/media/publishPost';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { makeTimelineExportPlan, renderEditorTimeline, type TimelineOverlay } from '@/lib/media/editorTimeline';
 import type { PostAudience } from '@/lib/api';
-import type { CreateMedia } from '@/store/createStore';
+import type { CreateAudience, CreateMedia, CreateSettings } from '@/store/createStore';
 import {
   useEditorStore,
   MIN_CLIP_SECONDS,
@@ -32,7 +35,7 @@ import {
 import type { MediaAsset } from '@/src/types/create';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
-import { OverlayPlacement, StickerOverlayNode, TextOverlayNode } from './overlays';
+import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
 
 // Corner radii; sizes and colours come from lib/layout.ts and lib/theme.tsx.
 const radius = { md: 16, pill: 999 } as const;
@@ -42,6 +45,15 @@ const AUDIENCES: { value: PostAudience; label: string }[] = [
   { value: 'FOLLOWERS_ONLY', label: 'Followers' },
   { value: 'CLOSE_FRIENDS', label: 'Close friends' },
 ];
+
+// The photo post flow names its audiences differently from the reel API.
+const PHOTO_AUDIENCE: Record<PostAudience, CreateAudience> = {
+  EVERYONE: 'Everyone',
+  FOLLOWERS_ONLY: 'Followers only',
+  CLOSE_FRIENDS: 'Close friends',
+};
+
+const PHOTO_SETTINGS: CreateSettings = { hideLikes: false, disableComments: false, hideFromFeed: false, allowRemix: false };
 
 const SPEEDS = [0.5, 1, 2];
 const TRIM_STEP_SECONDS = 0.5;
@@ -63,7 +75,9 @@ type Selection = { kind: 'text' | 'sticker'; id: string } | null;
 export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, onPosted }: TikTokStyleEditorProps) {
   const colors = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const videos = useMemo(() => assets.filter((asset) => asset.type === 'video'), [assets]);
+  // All picked media: several videos for a reel, or one photo for a photo post.
+  const videos = useMemo(() => assets, [assets]);
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const clips = useEditorStore((state) => state.clips);
   const currentClip = useEditorStore((state) => state.currentClip);
   const trimStart = useEditorStore((state) => state.trimStart);
@@ -83,11 +97,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const removeText = useEditorStore((state) => state.removeText);
   const addSticker = useEditorStore((state) => state.addSticker);
   const removeSticker = useEditorStore((state) => state.removeSticker);
+  const setOverlayTransform = useEditorStore((state) => state.setOverlayTransform);
 
   const videoRef = useRef<Video>(null);
   const captureView = useRef<View>(null);
+  const frameRef = useRef<View>(null);
   const [captureNode, setCaptureNode] = useState<ReactNode>(null);
   const [playing, setPlaying] = useState(true);
+  const [dragging, setDragging] = useState(false);
   const [caption, setCaption] = useState('');
   const [audience, setAudience] = useState<PostAudience>('EVERYONE');
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -188,6 +205,36 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     setProgress({ value: 0, label: 'Preparing' });
     try {
       const state = useEditorStore.getState();
+      if (state.clips.some((item) => item.type === 'photo')) {
+        if (!state.clips.every((item) => item.type === 'photo')) {
+          throw new Error('Use only photos or only videos in one post.');
+        }
+        // A photo post is the whole frame: the photo with its text and stickers on it.
+        setSelection(null);
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        if (!frameRef.current) throw new Error('Could not draw the photo. Try again.');
+        const frameUri = await captureRef(frameRef.current, { format: 'png', result: 'tmpfile', quality: 1 });
+        if (controller.signal.aborted) return;
+        await publishSinglePhotoPost({
+          media: {
+            uri: frameUri,
+            type: 'image',
+            width: Math.round(screenWidth * PixelRatio.get()),
+            height: Math.round(screenHeight * PixelRatio.get()),
+          },
+          caption,
+          tags: [],
+          location: null,
+          music: null,
+          audience: PHOTO_AUDIENCE[audience],
+          settings: PHOTO_SETTINGS,
+          signal: controller.signal,
+          onProgress: (value, label) => setProgress({ value, label }),
+        });
+        setProgress(null);
+        onPosted();
+        return;
+      }
       const original = state.clips[0];
       const total = timelineDuration(state.clips, state.speed);
       const textLayers = state.texts.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
@@ -212,7 +259,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             start: item.start,
             end: item.end,
             node: (
-              <OverlayPlacement x={item.x} y={item.y}>
+              <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
                 <TextOverlayNode item={item} />
               </OverlayPlacement>
             ),
@@ -221,7 +268,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             start: item.start,
             end: item.end,
             node: (
-              <OverlayPlacement x={item.x} y={item.y}>
+              <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
                 <StickerOverlayNode item={item} />
               </OverlayPlacement>
             ),
@@ -266,7 +313,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setCaptureNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, caption, captureOverlay, onPosted, videos]);
+  }, [audience, busy, caption, captureOverlay, onPosted, screenHeight, screenWidth, videos]);
 
   if (!videos.length || !clip) {
     return (
@@ -284,34 +331,70 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
   return (
     <View style={styles.root}>
-      <Pressable accessibilityRole="button" onPress={togglePlay} style={StyleSheet.absoluteFill}>
-        <Video
-          ref={videoRef}
-          source={{ uri: clip.uri }}
-          style={StyleSheet.absoluteFill}
-          resizeMode={ResizeMode.COVER}
-          shouldPlay
-          rate={speed}
-          onPlaybackStatusUpdate={onPlaybackStatus}
-        />
-      </Pressable>
+      <View ref={frameRef} collapsable={false} style={StyleSheet.absoluteFill}>
+        {clip.type === 'photo' ? (
+          <Image source={{ uri: clip.uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+        ) : (
+          <Pressable accessibilityRole="button" onPress={togglePlay} style={StyleSheet.absoluteFill}>
+            <Video
+              ref={videoRef}
+              source={{ uri: clip.uri }}
+              style={StyleSheet.absoluteFill}
+              resizeMode={ResizeMode.COVER}
+              shouldPlay
+              rate={speed}
+              onPlaybackStatusUpdate={onPlaybackStatus}
+            />
+          </Pressable>
+        )}
 
-      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
         {visibleTexts.map((item) => (
-          <OverlayPlacement key={item.id} x={item.x} y={item.y}>
-            <Pressable accessibilityRole="button" onPress={() => setSelection({ kind: 'text', id: item.id })} disabled={busy}>
-              <TextOverlayNode item={item} selected={selection?.id === item.id} />
-            </Pressable>
-          </OverlayPlacement>
+          <DraggableOverlay
+            key={item.id}
+            x={item.x}
+            y={item.y}
+            scale={item.scale}
+            rotation={item.rotation}
+            selected={selection?.id === item.id}
+            disabled={busy}
+            onSelect={() => setSelection({ kind: 'text', id: item.id })}
+            onCommit={(next) => setOverlayTransform('text', item.id, next)}
+            onDelete={() => {
+              removeText(item.id);
+              setSelection(null);
+            }}
+            onDragChange={setDragging}>
+            <TextOverlayNode item={item} selected={selection?.id === item.id} />
+          </DraggableOverlay>
         ))}
         {visibleStickers.map((item) => (
-          <OverlayPlacement key={item.id} x={item.x} y={item.y}>
-            <Pressable accessibilityRole="button" onPress={() => setSelection({ kind: 'sticker', id: item.id })} disabled={busy}>
-              <StickerOverlayNode item={item} selected={selection?.id === item.id} />
-            </Pressable>
-          </OverlayPlacement>
+          <DraggableOverlay
+            key={item.id}
+            x={item.x}
+            y={item.y}
+            scale={item.scale}
+            rotation={item.rotation}
+            selected={selection?.id === item.id}
+            disabled={busy}
+            onSelect={() => setSelection({ kind: 'sticker', id: item.id })}
+            onCommit={(next) => setOverlayTransform('sticker', item.id, next)}
+            onDelete={() => {
+              removeSticker(item.id);
+              setSelection(null);
+            }}
+            onDragChange={setDragging}>
+            <StickerOverlayNode item={item} selected={selection?.id === item.id} />
+          </DraggableOverlay>
         ))}
       </View>
+
+      {dragging ? (
+        <View pointerEvents="none" style={[styles.trashZone, { height: TRASH_ZONE_HEIGHT }]}>
+          <View style={styles.trashTarget}>
+            <Text style={styles.trashLabel}>🗑 Drop to delete</Text>
+          </View>
+        </View>
+      ) : null}
 
       {/* Off-screen layer used only while an overlay is being captured for export. */}
       {captureNode ? (
@@ -328,13 +411,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       </View>
 
       <View style={styles.rightTools}>
-        <Text style={styles.sectionLabel}>Speed</Text>
-        {SPEEDS.map((value) => (
-          <ToolButton key={value} label={`${value}x`} selected={speed === value} disabled={busy} onPress={() => setSpeed(value)} />
-        ))}
+        {clip.type === 'video' ? (
+          <>
+            <Text style={styles.sectionLabel}>Speed</Text>
+            {SPEEDS.map((value) => (
+              <ToolButton key={value} label={`${value}x`} selected={speed === value} disabled={busy} onPress={() => setSpeed(value)} />
+            ))}
+          </>
+        ) : null}
         <ToolButton label="Text" disabled={busy} onPress={onAddText} />
         <ToolButton label="Sticker" disabled={busy} onPress={onAddSticker} />
-        <ToolButton label="Split" disabled={busy} onPress={split} />
+        {clip.type === 'video' ? <ToolButton label="Split" disabled={busy} onPress={split} /> : null}
         <ToolButton label="Delete" disabled={busy || clips.length < 2} onPress={remove} />
       </View>
 
@@ -382,16 +469,20 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           </View>
         ) : null}
 
-        <View style={styles.trimRow}>
-          <Text style={styles.sectionLabel}>Trim</Text>
-          <ToolButton label="−" disabled={busy || clip.start + MIN_CLIP_SECONDS >= clip.end} onPress={() => nudgeTrim('start', 1)} />
-          <Text style={styles.trimLabel}>Start {trimStart.toFixed(1)}s</Text>
-          <ToolButton label="+" disabled={busy || trimStart <= 0} onPress={() => nudgeTrim('start', -1)} />
-          <ToolButton label="−" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart} onPress={() => nudgeTrim('end', -1)} />
-          <Text style={styles.trimLabel}>End {trimEnd.toFixed(1)}s</Text>
-          <ToolButton label="+" disabled={busy || trimEnd >= clip.sourceDuration} onPress={() => nudgeTrim('end', 1)} />
-        </View>
-        <Text style={styles.hint}>Clip length {clipSeconds.toFixed(1)}s</Text>
+        {clip.type === 'video' ? (
+          <>
+            <View style={styles.trimRow}>
+              <Text style={styles.sectionLabel}>Trim</Text>
+              <ToolButton label="−" disabled={busy || clip.start + MIN_CLIP_SECONDS >= clip.end} onPress={() => nudgeTrim('start', 1)} />
+              <Text style={styles.trimLabel}>Start {trimStart.toFixed(1)}s</Text>
+              <ToolButton label="+" disabled={busy || trimStart <= 0} onPress={() => nudgeTrim('start', -1)} />
+              <ToolButton label="−" disabled={busy || trimEnd - MIN_CLIP_SECONDS <= trimStart} onPress={() => nudgeTrim('end', -1)} />
+              <Text style={styles.trimLabel}>End {trimEnd.toFixed(1)}s</Text>
+              <ToolButton label="+" disabled={busy || trimEnd >= clip.sourceDuration} onPress={() => nudgeTrim('end', 1)} />
+            </View>
+            <Text style={styles.hint}>Clip length {clipSeconds.toFixed(1)}s</Text>
+          </>
+        ) : null}
 
         <TextInput
           value={caption}
@@ -499,5 +590,8 @@ function makeStyles(colors: ThemeColors) {
     postButton: { minHeight: TOUCH, borderRadius: radius.md, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     postLabel: { color: colors.text, fontSize: 16, fontWeight: '700' },
     captureLayer: { position: 'absolute', left: 0, top: 0, width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: 'transparent' },
+    trashZone: { position: 'absolute', left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim },
+    trashTarget: { minHeight: TOUCH, paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: colors.danger, justifyContent: 'center' },
+    trashLabel: { color: colors.text, fontSize: 14, fontWeight: '700' },
   });
 }

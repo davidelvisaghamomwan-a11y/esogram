@@ -15,9 +15,11 @@ export default function CreateFlowEditorRoute() {
   if (handoffRef.current === null) {
     const handoff = peekEditorHandoff();
     handoffRef.current = handoff;
-    const videos = (handoff.assets ?? []).filter((asset) => asset.type === 'video');
-    if (videos.length > 0) {
-      useEditorStore.getState().initEditor(videos, 'reel', { speed: handoff.speed ?? 1 });
+    // Videos (a reel) or one photo (a photo post) both start the timeline.
+    const picked = handoff.assets ?? [];
+    if (picked.length > 0) {
+      const type = picked[0].type === 'photo' ? 'post' : 'reel';
+      useEditorStore.getState().initEditor(picked, type, { speed: handoff.speed ?? 1 });
     }
   }
   const handoff = handoffRef.current ?? EMPTY_HANDOFF;

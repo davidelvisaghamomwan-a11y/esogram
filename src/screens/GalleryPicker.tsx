@@ -372,7 +372,8 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       return;
     }
     if (mode === 'reel' && asset.type === 'photo' && !multiSelect) {
-      navigation.navigate('Editor', { assets: [asset], type: 'post' });
+      // One photo opens in the TikTok-style editor, the same as a video.
+      navigation.navigate('Editor', { assets: [asset], type: 'post', direct: true });
       return;
     }
     if (selectedIds.includes(asset.id)) {
@@ -488,7 +489,9 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       Alert.alert('Choose one media type', 'Choose only videos for a Reel or only photos for a photo post.');
       return;
     }
-    navigation.navigate('Editor', { assets, type: hasVideo ? 'reel' : 'post' });
+    // A single photo opens in the TikTok-style editor; several photos keep the carousel path.
+    const singlePhoto = !hasVideo && assets.length === 1;
+    navigation.navigate('Editor', { assets, type: hasVideo ? 'reel' : 'post', direct: singlePhoto });
   };
 
   const close = () => {
