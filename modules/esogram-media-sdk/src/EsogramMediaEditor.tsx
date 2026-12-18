@@ -32,6 +32,8 @@ type Props = {
   onStickerUsed?: (id: string) => void;
   /** Host adapter opens Esogram's real music picker and returns a selected track. */
   onRequestMusic?: () => Promise<MediaMusicTrack | null>;
+  /** Search the host app's real licensed/catalogue-backed music service. */
+  searchMusic?: (query: string) => Promise<MediaMusicTrack[]>;
 };
 
 const filters: { id: MediaFilter; label: string }[] = [
@@ -53,7 +55,7 @@ const colors = ['#FFFFFF', '#111111', '#FF4D6D', '#FFB703', '#80ED99', '#55C1FF'
 const fonts = ['System', 'serif', 'monospace'];
 
 export function EsogramMediaEditor({
-  asset, mode, onClose, onRecipeChange, onRequestExport, searchStickers, onStickerUsed, onRequestMusic,
+  asset, mode, onClose, onRecipeChange, onRequestExport, searchStickers, onStickerUsed, onRequestMusic, searchMusic,
 }: Props) {
   const [recipe, setRecipe] = useState(() => createDefaultRecipe(asset, mode));
   const previewImage = useImage(asset.kind === 'photo' ? asset.uri : null);
@@ -76,6 +78,9 @@ export function EsogramMediaEditor({
   const drawingPoints = useRef<DrawingPoint[]>([]);
   const [liveDrawingPoints, setLiveDrawingPoints] = useState<DrawingPoint[]>([]);
   const [stickers, setStickers] = useState<MediaStickerResult[]>([]);
+  const [musicQuery, setMusicQuery] = useState('');
+  const [musicResults, setMusicResults] = useState<MediaMusicTrack[]>([]);
+  const [musicLoading, setMusicLoading] = useState(false);
   const [stickerLoading, setStickerLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -158,6 +163,20 @@ export function EsogramMediaEditor({
     } finally { setExporting(false); }
   };
   const chooseCrop = (cropPreset: CropPreset) => update({ cropPreset });
+  const searchMusicTracks = async (query: string) => {
+    if (!searchMusic) {
+      setExportError("Connect Esogram's music catalogue to search for tracks.");
+      return;
+    }
+    setMusicLoading(true);
+    try {
+      setMusicResults(await searchMusic(query));
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not search Esogram music.');
+    } finally {
+      setMusicLoading(false);
+    }
+  };
   const chooseMusic = async () => {
     if (!onRequestMusic) {
       setExportError("Connect Esogram's music picker to add a licensed soundtrack.");
@@ -382,9 +401,19 @@ export function EsogramMediaEditor({
           <Pressable onPress={() => update({ muted: !recipe.muted })} style={styles.cropButton}><Text style={styles.cropButtonText}>{recipe.muted ? 'Unmute original audio' : 'Mute original audio'}</Text></Pressable>
         </View>}
         {activeTool === 'music' && <View style={styles.infoPanel}>
-          <Text style={styles.infoText}>{recipe.musicTrack ? 'Selected: ' + recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : "Choose a real track from Esogram's connected music library."}</Text>
-          <Pressable onPress={chooseMusic} style={styles.primaryAction}><Text style={styles.primaryActionText}>{recipe.musicTrack ? 'Change music' : 'Choose music'}</Text></Pressable>
+          <Text style={styles.infoText}>{recipe.musicTrack ? 'Selected: ' + recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : "Search Esogram's real music catalogue."}</Text>
+          <View style={styles.searchRow}>
+            <TextInput value={musicQuery} onChangeText={setMusicQuery} placeholder="Search songs or artists" placeholderTextColor={theme.colors.muted} style={[styles.textInput, { flex: 1 }]} returnKeyType="search" onSubmitEditing={() => searchMusicTracks(musicQuery)} />
+            <Pressable onPress={() => searchMusicTracks(musicQuery)} style={styles.searchButton}><Text style={styles.primaryActionText}>Search</Text></Pressable>
+          </View>
+          {musicLoading ? <ActivityIndicator color={theme.colors.violet} /> : <ScrollView style={{ maxHeight: 112 }} keyboardShouldPersistTaps="handled">
+            {musicResults.map(track => <Pressable key={track.id} onPress={() => update({ musicTrack: track })} style={[styles.cropRow, { justifyContent: 'space-between', paddingVertical: 6 }]}>
+              <View style={{ flex: 1 }}><Text style={styles.cropButtonText}>{track.title}</Text><Text style={styles.infoText}>{track.artist}</Text></View>
+              <Text style={styles.infoText}>{recipe.musicTrack?.id === track.id ? 'Selected ✓' : 'Use track'}</Text>
+            </Pressable>)}
+          </ScrollView>}
           {recipe.musicTrack ? <Pressable onPress={() => update({ musicTrack: null })}><Text style={styles.infoText}>Remove soundtrack</Text></Pressable> : null}
+          {!searchMusic && onRequestMusic ? <Pressable onPress={chooseMusic} style={styles.primaryAction}><Text style={styles.primaryActionText}>Open Esogram music picker</Text></Pressable> : null}
         </View>}
         {activeTool === 'filters' && <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
