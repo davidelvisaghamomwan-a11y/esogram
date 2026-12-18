@@ -4,6 +4,7 @@ import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 
 class VideoSegmentOption : Record {
+  @Field var sourceUri: String? = null
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
 }
@@ -18,4 +19,9 @@ class VideoOverlayOption : Record {
 class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
+  @Field var speed: Double = 1.0
+  @Field var width: Int = 0
+  @Field var height: Int = 0
+  @Field var maxFrameRate: Int = 0
+  @Field var cameraVolume: Double = 1.0
 }

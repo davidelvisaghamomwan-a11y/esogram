@@ -38,9 +38,20 @@ export type VideoExportOptions = {
   overlays?: VideoExportOverlay[];
 };
 
+export type TimelineExportOptions = {
+  segments: (VideoExportSegment & { sourceUri: string })[];
+  overlays: VideoExportOverlay[];
+  speed: number;
+  width: number;
+  height: number;
+  maxFrameRate: number;
+  cameraVolume: number;
+};
+
 type NativeAudioMixer = {
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
+  exportTimeline?(options: TimelineExportOptions): Promise<AudioMixResult>;
 };
 
 /**
@@ -50,6 +61,10 @@ type NativeAudioMixer = {
  * throws a clear error below.
  */
 const NativeMixer = requireOptionalNativeModule<NativeAudioMixer>('EsogramAudioMixer');
+
+export function isTimelineExportAvailable(): boolean {
+  return typeof NativeMixer?.exportTimeline === 'function';
+}
 
 export function isAudioMixerAvailable(): boolean {
   return NativeMixer != null;
@@ -70,6 +85,12 @@ export default {
       throw new Error('Saving a photo with music as a video is available in the Android app.');
     }
     return NativeMixer.mix(videoUri, musicUri, options);
+  },
+  async exportTimeline(options: TimelineExportOptions): Promise<AudioMixResult> {
+    if (!NativeMixer?.exportTimeline) {
+      throw new Error('Timeline export needs a new Esogram Android app build.');
+    }
+    return NativeMixer.exportTimeline(options);
   },
   async exportVideo(
     videoUri: string,

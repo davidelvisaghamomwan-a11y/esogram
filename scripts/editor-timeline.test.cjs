@@ -1,0 +1,83 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const test = require('node:test');
+const ts = require('typescript');
+
+function load({ platform = 'android', available = true, mixFails = false } = {}) {
+  const nativeCalls = [], mixCalls = [], deleted = [];
+  const mock = {
+    '@esogram/audio-mixer': {
+      default: { exportTimeline: async (options) => {
+        nativeCalls.push(options);
+        return { uri: 'file:///joined.mp4', durationMs: 2500 };
+      } },
+      isTimelineExportAvailable: () => available,
+    },
+    'expo-file-system/legacy': { deleteAsync: async (uri) => { deleted.push(uri); } },
+    'react-native': { Platform: { OS: platform } },
+    './mixVideoAudio': { mixVideoAudio: async (...args) => {
+      mixCalls.push(args);
+      if (mixFails) throw Error('No audio stream');
+      return { uri: 'file:///mixed.mp4', durationMs: 2500 };
+    } },
+  };
+  const raw = fs.readFileSync('lib/media/editorTimeline.ts', 'utf8');
+  const js = ts.transpileModule(raw, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const mod = { exports: {} };
+  new Function('require', 'exports', js)((id) => {
+    assert.ok(mock[id], id);
+    return mock[id];
+  }, mod.exports);
+  return { ...mod.exports, nativeCalls, mixCalls, deleted };
+}
+const clip = (name, start, end) => ({ uri: `file:///${name}.mp4`, type: 'video', start, end, sourceDuration: 10 });
+const project = {
+  clips: [clip('last', 3, 5), clip('first', 1, 3), clip('last', 0, 1)],
+  cameraVolume: 40,
+  musicVolume: 80,
+  speed: 2,
+  audio: { id: 'music', duration: 15 },
+  exportSettings: { resolution: '1080p', frameRate: 30 },
+};
+
+test('keeps each source, trim and clip order and applies overlays in output time', () => {
+  const editor = load();
+  const plan = editor.makeTimelineExportPlan(project, [
+    { uri: 'file:///title.png', start: 1, end: 5 },
+    { uri: 'file:///finished.png', start: 3, end: 4 },
+  ]);
+  assert.equal(plan.durationMs, 2500);
+  assert.deepEqual(plan.options.segments, [
+    { sourceUri: 'file:///last.mp4', startMs: 3000, endMs: 5000 },
+    { sourceUri: 'file:///first.mp4', startMs: 1000, endMs: 3000 },
+    { sourceUri: 'file:///last.mp4', startMs: 0, endMs: 1000 },
+  ]);
+  assert.deepEqual(plan.options.overlays, [{ imageUri: 'file:///title.png', startMs: 1000, endMs: 2500, opacity: 1 }]);
+  assert.equal(plan.options.speed, 2);
+  assert.equal(plan.options.cameraVolume, 0.4);
+  assert.deepEqual([plan.options.width, plan.options.height, plan.options.maxFrameRate], [1080, 1920, 30]);
+  assert.throws(() => editor.makeTimelineExportPlan({ ...project, clips: [clip('bad', 5, 4)] }, []), /invalid trim/i);
+});
+
+test('mixes music into the rendered timeline and removes its intermediate; mix failure never returns an unedited clip', async () => {
+  const editor = load();
+  assert.deepEqual(await editor.renderEditorTimeline(project, []), {
+    uri: 'file:///mixed.mp4', durationSec: 2.5, width: 1080, height: 1920,
+  });
+  assert.deepEqual(editor.mixCalls[0], [
+    'file:///joined.mp4', 'music',
+    { musicStartMs: 0, musicDurationMs: 2500, videoDurationMs: 2500, videoVolume: 1, musicVolume: 0.8 },
+    false,
+  ]);
+  assert.deepEqual(editor.deleted, ['file:///joined.mp4']);
+  const failing = load({ mixFails: true });
+  await assert.rejects(failing.renderEditorTimeline(project, []), /No audio stream/);
+  assert.deepEqual(failing.deleted, ['file:///joined.mp4']);
+});
+
+test('web and older Android builds never fall back to saving the first clip', async () => {
+  for (const editor of [load({ platform: 'web' }), load({ available: false })]) {
+    await assert.rejects(editor.renderEditorTimeline(project, []), /Android app|Update Esogram/);
+    assert.equal(editor.nativeCalls.length, 0);
+  }
+});

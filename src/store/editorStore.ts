@@ -160,6 +160,8 @@ export type EditorState = {
   trimActiveClip: (start: number, end: number) => void;
   splitAtPlayhead: () => boolean;
   duplicateClip: (index: number) => boolean;
+  reorderClip: (from: number, to: number) => void;
+  appendVideos: (assets: MediaAsset[]) => void;
   discardClip: (index: number) => boolean;
   replaceClip: (index: number, uri: string, type: MediaAsset['type'], sourceDuration: number) => void;
   addText: (input: TextInput) => string;
@@ -468,6 +470,39 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       isPlaying: false,
     });
     return true;
+  },
+
+  reorderClip: (from, to) => {
+    const state = get();
+    const source = state.clips[from];
+    if (!source || !state.clips[to] || from === to) return;
+    const clips = [...state.clips];
+    clips.splice(from, 1);
+    clips.splice(to, 0, source);
+    set({
+      clips,
+      currentClip: to,
+      trimStart: source.start,
+      trimEnd: source.end,
+      playhead: timelineStartOf(clips, to, state.speed),
+      isPlaying: false,
+    });
+  },
+
+  appendVideos: (assets) => {
+    const state = get();
+    const selected = assets.filter((asset) => asset.type === 'video' && Number.isFinite(asset.duration) && asset.duration > 0);
+    const added = selected.slice(0, Math.max(0, 20 - state.clips.length)).map(makeClip);
+    if (!added.length) return;
+    const index = state.clips.length;
+    set({
+      clips: [...state.clips, ...added],
+      currentClip: index,
+      trimStart: added[0].start,
+      trimEnd: added[0].end,
+      playhead: timelineDuration(state.clips, state.speed),
+      isPlaying: false,
+    });
   },
 
   discardClip: (index) => {
