@@ -508,8 +508,22 @@ export function EsogramMediaEditor({
           <Text style={styles.infoText}>Selected duration: {Math.max(0, recipe.trimEndMs - recipe.trimStartMs) / 1000}s</Text>
         </View>}
         {activeTool === 'speed' && <View style={styles.infoPanel}>
-          <Text style={styles.infoText}>Playback speed</Text>
-          <View style={styles.cropRow}>{[0.25, 0.5, 1, 1.5, 2, 3, 4].map(speed => <Pressable key={speed} onPress={() => update({ speed })} style={[styles.cropButton, recipe.speed === speed && styles.cropButtonActive]}><Text style={[styles.cropButtonText, recipe.speed === speed && styles.toolTextActive]}>{speed}×</Text></Pressable>)}</View>
+          <Text style={styles.infoText}>{recipe.videoSegments?.length ? 'Playback speed · selected clip' : 'Playback speed · full clip'}</Text>
+          <View style={styles.cropRow}>{[0.25, 0.5, 1, 1.5, 2, 3, 4].map(speed => {
+            const segments = recipe.videoSegments;
+            const selected = segments?.find(item => item.id === selectedSegmentId);
+            const currentSpeed = selected?.speed ?? recipe.speed;
+            return <Pressable key={speed} onPress={() => {
+              if (segments?.length) {
+                update({ videoSegments: segments.map(item => item.id === selectedSegmentId ? { ...item, speed } : item) });
+              } else {
+                update({ speed });
+              }
+            }} style={[styles.cropButton, currentSpeed === speed && styles.cropButtonActive]}>
+              <Text style={[styles.cropButtonText, currentSpeed === speed && styles.toolTextActive]}>{speed}×</Text>
+            </Pressable>;
+          })}</View>
+          {recipe.videoSegments?.length ? <Text style={styles.infoText}>Choose a clip in the timeline to change its speed. Each clip speed is included in video export.</Text> : null}
           <Pressable onPress={() => update({ muted: !recipe.muted })} style={styles.cropButton}><Text style={styles.cropButtonText}>{recipe.muted ? 'Unmute original audio' : 'Mute original audio'}</Text></Pressable>
         </View>}
         {activeTool === 'music' && <View style={styles.infoPanel}>
