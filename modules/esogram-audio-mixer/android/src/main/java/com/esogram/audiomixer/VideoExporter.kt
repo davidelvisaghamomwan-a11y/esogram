@@ -105,19 +105,37 @@ object VideoExporter {
     val sequences = mutableListOf(visualSequence)
     val expectedDurationMs = segments.sumOf { max(1.0, (it.endMs - it.startMs) / it.speed).toLong() }
 
-    // Add a separate audio-only sequence so the soundtrack overlaps the
-    // concatenated video instead of replacing its visual sequence.
-    if (options.musicUri.isNotBlank() && options.musicDurationMs > 0.0) {
-      val sourceStartMs = max(0L, options.musicStartMs.toLong())
-      val requestedDurationMs = options.musicDurationMs.toLong()
-      val availableMs = readDurationMs(context, options.musicUri)?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
-      val clipDurationMs = min(requestedDurationMs, min(availableMs, expectedDurationMs))
-      if (clipDurationMs <= 0L) {
-        promise.reject("ERR_VIDEO_EXPORT", "The selected soundtrack trim is outside the audio file.", null)
+    // Each soundtrack/voiceover is an independent audio-only sequence mixed
+    // alongside the visual sequence. Legacy music fields remain supported.
+    val requestedTracks = options.audioTracks.orEmpty().toMutableList()
+    if (requestedTracks.isEmpty() && options.musicUri.isNotBlank() && options.musicDurationMs > 0.0) {
+      requestedTracks.add(VideoAudioTrackOption().apply {
+        id = "legacy-music"
+        uri = options.musicUri
+        sourceStartMs = options.musicStartMs
+        sourceEndMs = options.musicStartMs + options.musicDurationMs
+        volume = options.musicVolume
+      })
+    }
+    val audioIds = HashSet<String>()
+    for (track in requestedTracks) {
+      if (track.id.isBlank() || !audioIds.add(track.id) || track.uri.isBlank() ||
+        !track.sourceStartMs.isFinite() || !track.sourceEndMs.isFinite() ||
+        track.sourceStartMs < 0.0 || track.sourceEndMs <= track.sourceStartMs ||
+        !track.volume.isFinite() || track.volume < 0.0 || track.volume > 1.0) {
+        promise.reject("ERR_VIDEO_EXPORT", "An audio track has invalid identity, source trim, or volume.", null)
         return
       }
-      val musicItem = MediaItem.Builder()
-        .setUri(Uri.parse(options.musicUri))
+      val sourceStartMs = track.sourceStartMs.toLong()
+      val requestedDurationMs = (track.sourceEndMs - track.sourceStartMs).toLong()
+      val availableMs = readDurationMs(context, track.uri)?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
+      val clipDurationMs = min(requestedDurationMs, min(availableMs, expectedDurationMs))
+      if (clipDurationMs <= 0L) {
+        promise.reject("ERR_VIDEO_EXPORT", "An audio track trim is outside its source file.", null)
+        return
+      }
+      val audioItem = MediaItem.Builder()
+        .setUri(Uri.parse(track.uri))
         .setClippingConfiguration(
           MediaItem.ClippingConfiguration.Builder()
             .setStartPositionMs(sourceStartMs)
@@ -126,13 +144,13 @@ object VideoExporter {
         )
         .build()
       val gain = GainProcessor(
-        DefaultGainProvider.Builder(options.musicVolume.coerceIn(0.0, 1.0).toFloat()).build()
+        DefaultGainProvider.Builder(track.volume.toFloat()).build()
       )
-      val musicEdited = EditedMediaItem.Builder(musicItem)
+      val audioEdited = EditedMediaItem.Builder(audioItem)
         .setRemoveVideo(true)
         .setEffects(Effects(listOf(ToInt16PcmAudioProcessor(), gain), emptyList()))
         .build()
-      sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(musicEdited)))
+      sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioEdited)))
     }
 
     val compositionBuilder = Composition.Builder(sequences)
