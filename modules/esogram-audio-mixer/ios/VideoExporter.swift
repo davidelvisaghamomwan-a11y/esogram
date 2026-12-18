@@ -187,7 +187,7 @@ enum VideoExporter {
           overlayLayer.add(visibility, forKey: "esogram-overlay-visibility")
         } else {
           let frames = overlay.keyframes.sorted { $0.timeMs < $1.timeMs }
-          let sampleTimes = Array(Set([0.0] + frames.map { min(max(0, $0.timeMs), cursor.seconds * 1000) })).sorted()
+          let sampleTimes = Array(Set([0.0, cursor.seconds * 1000] + frames.map { min(max(0, $0.timeMs), cursor.seconds * 1000) })).sorted()
           let normalizedTimes = sampleTimes.map { NSNumber(value: min(1, max(0, $0 / max(1, cursor.seconds * 1000)))) }
           func interpolate(_ time: Double, _ key: (VideoOverlayKeyframeOption) -> Double?, _ fallback: Double) -> Double {
             guard let first = frames.first else { return fallback }
@@ -214,7 +214,24 @@ enum VideoExporter {
           let scale = CAKeyframeAnimation(keyPath: "transform.scale")
           scale.values = sampleTimes.map { interpolate($0, { $0.scale }, overlay.scale) / max(0.001, overlay.scale) }
           let rotation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-          rotation.values = sampleTimes.map { -(interpolate($0, { $0.rotation }, overlay.rotation) - overlay.rotation) * .pi / 180 }
+          rotation.values = sampleTimes.map { time in
+            guard let first = frames.first else { return 0.0 }
+            if time <= first.timeMs { return -(first.rotation ?? overlay.rotation - overlay.rotation) * .pi / 180 }
+            let rightIndex = frames.firstIndex(where: { $0.timeMs >= time }) ?? (frames.count - 1)
+            let left = frames[max(0, rightIndex - 1)]
+            let right = frames[rightIndex]
+            var progress = min(1, max(0, (time - left.timeMs) / max(1, right.timeMs - left.timeMs)))
+            switch left.easing {
+            case "ease-in": progress *= progress
+            case "ease-out": progress = 1 - (1 - progress) * (1 - progress)
+            case "ease-in-out": progress = progress < 0.5 ? 2 * progress * progress : 1 - pow(-2 * progress + 2, 2) / 2
+            default: break
+            }
+            let from = left.rotation ?? overlay.rotation
+            let to = right.rotation ?? overlay.rotation
+            let delta = (to - from + 540).truncatingRemainder(dividingBy: 360) - 180
+            return -((from + delta * progress) - overlay.rotation) * .pi / 180
+          }
           let opacity = CAKeyframeAnimation(keyPath: "opacity")
           opacity.values = sampleTimes.map { interpolate($0, { $0.opacity }, overlay.opacity) }
           for animation in [position, scale, rotation, opacity] {
