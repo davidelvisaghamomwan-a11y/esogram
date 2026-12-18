@@ -7720,6 +7720,26 @@ async function workersAiText(env, system, prompt, maxTokens = 500) {
   }
 }
 
+async function openaiCharacterImage(env, prompt) {
+  const result = await openaiRequest(env, 'images/generations', {
+    model: 'gpt-image-2.6-flare',
+    prompt: String(prompt).slice(0, 1800),
+    n: 1,
+    size: '1024x1024',
+    quality: 'medium',
+    output_format: 'jpeg',
+    output_compression: 88,
+  });
+  const base64 = result?.data?.[0]?.b64_json;
+  if (typeof base64 !== 'string' || !base64) {
+    throw new HttpError(502, 'ai_image_empty_result', 'The AI provider returned no image.');
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 async function openaiText(env, system, prompt, maxTokens = 500) {
   let failure = null;
   try {
@@ -10725,7 +10745,7 @@ async function requireAiCharacterAdmin(request, env) {
 }
 
 const ROUTES = [
-  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText }),
+  ...aiCharacterRoutes({ requireAdmin: requireAiCharacterAdmin, currentUser, all, one, run, json, HttpError, now, generateText: openaiText, generateImage: openaiCharacterImage }),
   ['GET', /^\/api\/filters$/, filtersRoute],
   ['GET', /^\/api\/filters\/my$/, myFiltersRoute],
   ['GET', /^\/api\/filters\/favorites$/, favoriteFiltersRoute],
