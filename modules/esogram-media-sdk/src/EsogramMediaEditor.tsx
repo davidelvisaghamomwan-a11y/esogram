@@ -294,15 +294,24 @@ export function EsogramMediaEditor({
   };
   const moveKeyframeTime = (frameId: string, deltaX: number) => {
     if (!selectedLayer) return;
-    const frames = (selectedLayer.keyframes ?? []).map(frame => frame.id === frameId ? {
-      ...frame, timeMs: Math.max(0, Math.min(animationDurationMs, frame.timeMs + deltaX / Math.max(1, keyframeTrackWidth) * animationDurationMs)),
-    } : frame);
+    const current = (selectedLayer.keyframes ?? []).find(frame => frame.id === frameId);
+    if (!current) return;
+    const nextTime = Math.max(0, Math.min(animationDurationMs, current.timeMs + deltaX / Math.max(1, keyframeTrackWidth) * animationDurationMs));
+    const frames = (selectedLayer.keyframes ?? []).map(frame => frame.id === frameId ? { ...frame, timeMs: nextTime } : frame);
     patchSelected({ keyframes: normalizeLayerKeyframes(frames) } as Partial<PhotoLayer>);
+    if (selectedKeyframeId === frameId) {
+      setPlayheadMs(nextTime);
+      seekToOutputTime(nextTime);
+    }
   };
   const createKeyframeDragResponder = (frame: LayerKeyframe) => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: () => setSelectedKeyframeId(frame.id),
+    onPanResponderGrant: () => {
+      setSelectedKeyframeId(frame.id);
+      setPlayheadMs(frame.timeMs);
+      seekToOutputTime(frame.timeMs);
+    },
     onPanResponderRelease: (_, gesture) => moveKeyframeTime(frame.id, gesture.dx),
   });
   // Drawing coordinates are normalized to the actual contained photo, not
