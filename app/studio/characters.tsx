@@ -251,7 +251,7 @@ export default function AiCharactersScreen() {
   async function generateAndScheduleWeek() {
     if (!selected) throw new Error('Choose an active character first.');
     const start = new Date(`${scheduleDate}T${scheduleTime}:00`);
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(scheduleDate) || !/^\\d{2}:\\d{2}$/.test(scheduleTime)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduleDate) || !/^\d{2}:\d{2}$/.test(scheduleTime)
       || !Number.isFinite(start.getTime()) || start.getTime() <= Date.now()) {
       throw new Error('Choose a valid future start date and time.');
     }
@@ -265,7 +265,7 @@ export default function AiCharactersScreen() {
         `Creator direction: ${brief.trim() || concept.trim() || 'Use the character bio and imported creator references.'}`,
         'Write one engaging, distinct Esogram social caption. Vary the topic and format across the week. Avoid repeating previous days, do not claim to be a real person, and return only the caption.',
         `This is day ${day + 1}; make its angle distinct from the other days.`,
-      ].join('\\n');
+      ].join('\n');
       const generated = await aiCharacters.draft({ kind: 'post', characterId: selected.id, brief: dayBrief });
       const visualPrompt = [
         `Create an original, polished social-media photograph for the fictional AI character ${selected.name}.`,
