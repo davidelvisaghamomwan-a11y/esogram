@@ -37,6 +37,7 @@ import { Icon } from '@/components/Icon';
 import { PostCard } from '@/components/PostCard';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { openCreateCamera } from '@/src/navigation/createFlow';
 import { PostSkeleton } from '@/components/posts/PostSkeleton';
 import { useVideoVisibility } from '@/lib/hooks/useVideoVisibility';
 import { notifyScroll } from '@/lib/hooks/useOnScreen';
@@ -286,10 +287,8 @@ const Home = () => {
     setLoading(true);
   }, [me, suggestionOwnerId]);
   const homeTick = useTabStore((state) => state.scrollTicks.home);
-  const openCamera = useCallback(() => {
-    if (!guardRestrictedAction('post')) return;
-    router.push('/create-flow/camera?mode=post');
-  }, [router]);
+  // Same action as the centre + in the bottom bar.
+  const openCamera = useCallback(() => openCreateCamera(), []);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
   const currentViewportPost = useRef(null);
   currentViewportPost.current = visibleId;

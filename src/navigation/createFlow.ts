@@ -11,6 +11,7 @@
  */
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { router, type Href } from 'expo-router';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { goToPostCrop } from './PostFlow';
 import type { RootStackParamList } from './types';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
@@ -45,6 +46,15 @@ export function galleryPath(mode: CreateMode = 'reel'): string {
 
 export function cameraPath(mode: CreateMode = 'reel'): string {
   return `/create-flow/camera?mode=${mode}`;
+}
+
+/**
+ * The one Create action: the centre + in the bottom bar, the + in the Home
+ * header and `/create` all open the same camera page with the same mode.
+ */
+export function openCreateCamera(): void {
+  if (!guardRestrictedAction('post')) return;
+  router.push(cameraPath('post') as Href);
 }
 
 function toRecord(params: unknown): Record<string, unknown> {

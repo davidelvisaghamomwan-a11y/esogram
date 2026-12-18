@@ -37,7 +37,7 @@ import { useReelsStore } from '@/store/reelsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useTabStore, type TabKey } from '@/store/tabStore';
-import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { openCreateCamera } from '@/src/navigation/createFlow';
 import { useTheme } from '@/lib/theme';
 import { useLayout, WEB_COMPACT_NAV_WIDTH, WEB_NAV_BREAKPOINT, WEB_NAV_WIDTH, WEB_WIDE_NAV_BREAKPOINT } from '@/lib/layout';
 import { go, goReplace } from '@/utils/navigation';
@@ -108,10 +108,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   }, [hydrateNotifications]);
 
   // The centre + opens the camera at once. No menu or gallery in between.
-  const openCamera = () => {
-    if (!guardRestrictedAction('post')) return;
-    go('/create-flow/camera?mode=post');
-  };
+  const openCamera = () => openCreateCamera();
 
   // Local sheet state, so the bar is self-contained.
   const [feedOpen, setFeedOpen] = useState(false);
