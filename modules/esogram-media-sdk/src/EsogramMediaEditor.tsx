@@ -85,7 +85,7 @@ export function EsogramMediaEditor({
       );
       if (segmentIndex < 0) {
         // Skip trimmed/deleted gaps and loop to the first retained clip at the end.
-        segmentIndex = segments.findIndex(segment => segment.startMs > sourceTimeMs);
+        segmentIndex = segments.findIndex(segment => segment.startMs >= sourceTimeMs);
         if (segmentIndex < 0) segmentIndex = 0;
         const nextSegment = segments[segmentIndex];
         if (nextSegment) {
