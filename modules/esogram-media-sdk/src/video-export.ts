@@ -19,24 +19,25 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
   const overlayUri = await renderVideoOverlay(recipe.layers, asset.width ?? 1080, asset.height ?? 1920);
   if (overlayUri) overlays.push({ imageUri: overlayUri, startMs: 0, endMs: plan.outputDurationMs, opacity: 1 });
 
-  const musicTrack = recipe.musicTrack;
-  if (musicTrack && (!musicTrack.uri.trim() || !Number.isFinite(musicTrack.durationMs) || musicTrack.durationMs <= 0)) {
-    throw new Error('The selected soundtrack has no valid audio file or duration.');
-  }
-
-  const musicStartMs = recipe.musicStartMs ?? 0;
-  const musicEndMs = recipe.musicEndMs > musicStartMs ? recipe.musicEndMs : musicTrack?.durationMs ?? 0;
-  const musicDurationMs = musicTrack ? musicEndMs - musicStartMs : 0;
-  if (musicTrack && musicDurationMs <= 0) throw new Error('Choose a valid soundtrack trim range before exporting.');
+  const audioTracks = plan.audioTracks.map(track => {
+    const sourceEndMs = track.sourceEndMs ?? track.sourceStartMs + plan.outputDurationMs;
+    if (!track.uri.trim() || !Number.isFinite(sourceEndMs) || sourceEndMs <= track.sourceStartMs) {
+      throw new Error(`Audio track "${track.id}" has an invalid source trim range.`);
+    }
+    return {
+      id: track.id,
+      uri: track.uri,
+      sourceStartMs: track.sourceStartMs,
+      sourceEndMs,
+      volume: track.volume,
+    };
+  });
 
   const result = await AudioMixer.exportVideo(plan.sourceUri, {
     segments: plan.segments.map(segment => ({ startMs: segment.sourceStartMs, endMs: segment.sourceEndMs, speed: segment.speed })),
     overlays,
     muted: plan.muted,
-    musicUri: musicTrack?.uri,
-    musicStartMs,
-    musicDurationMs,
-    musicVolume: recipe.musicVolume ?? 1,
+    audioTracks,
   });
   if (!result.uri || !result.uri.startsWith('file://')) throw new Error('The native video renderer did not return a local MP4 file.');
   return { uri: result.uri, durationMs: result.durationMs, mimeType: 'video/mp4', renderer: 'native' };
