@@ -36,7 +36,6 @@
  * publishVideoReel, then opens /home (Feed + Profile > Reels).
  */
 import { Ionicons } from '@expo/vector-icons';
-import { getVideoInfo } from '@dahab-tech/react-native-media-editor';
 import { ResizeMode, Video } from 'expo-av';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -273,13 +272,9 @@ export default function ReelShare() {
       const segments = getReelExportSegments(current);
       const shouldExport = Platform.OS !== 'web' && needsReelExport(segments, overlayCount, current.duration || duration);
       if (shouldExport) {
-        let videoInfo: { width: number; height: number } | null = null;
-        try {
-          const info = await getVideoInfo(sourceVideo);
-          videoInfo = { width: info.width, height: info.height };
-        } catch {
-          videoInfo = null;
-        }
+        // The native editor SDK is not part of Esogram. Preserve export using
+        // dimensions from the selected media when available, otherwise 9:16.
+        const videoInfo: { width: number; height: number } | null = null;
         let captured: CapturedReelOverlay[] = [];
         if (overlayCount > 0) {
           if (!overlayCaptureRef.current) {
