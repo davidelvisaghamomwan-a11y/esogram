@@ -77,6 +77,8 @@ object VideoExporter {
             baseY = overlay.y.coerceIn(0.0, 1.0).toFloat(),
             baseScale = overlay.scale.coerceIn(0.01, 20.0).toFloat(),
             baseRotation = overlay.rotation.toFloat(),
+            overlayWidth = overlay.width,
+            overlayHeight = overlay.height,
             keyframes = overlay.keyframes.orEmpty(),
           )
         )
@@ -225,8 +227,8 @@ object VideoExporter {
     private var scaleY = 1f
     override fun configure(videoSize: Size) {
       if (videoSize.width > 0 && videoSize.height > 0) {
-        scaleX = videoSize.width.toFloat() / bitmap.width.toFloat()
-        scaleY = videoSize.height.toFloat() / bitmap.height.toFloat()
+        scaleX = if (overlayWidth > 0.0) overlayWidth.toFloat() / videoSize.width.toFloat() else videoSize.width.toFloat() / bitmap.width.toFloat()
+        scaleY = if (overlayHeight > 0.0) overlayHeight.toFloat() / videoSize.height.toFloat() else videoSize.height.toFloat() / bitmap.height.toFloat()
       }
     }
     override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
@@ -247,6 +249,8 @@ object VideoExporter {
     private val baseY: Float,
     private val baseScale: Float,
     private val baseRotation: Float,
+    private val overlayWidth: Double,
+    private val overlayHeight: Double,
     private val keyframes: List<VideoOverlayKeyframeOption>,
   ) : BitmapOverlay() {
     private var scaleX = 1f
@@ -306,7 +310,7 @@ object VideoExporter {
         .setAlphaScale(if (visible) transform.opacity.coerceIn(0f, 1f) else 0f)
         .setScale(scaleX * relativeScale, scaleY * relativeScale)
         .setRotationDegrees(-rotationDelta)
-        .setOverlayFrameAnchor(baseX * 2f - 1f, 1f - baseY * 2f)
+        .setOverlayFrameAnchor(0f, 0f)
         .setBackgroundFrameAnchor(transform.x * 2f - 1f, 1f - transform.y * 2f)
         .build()
     }
