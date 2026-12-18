@@ -163,6 +163,34 @@ export function splitVideoSegment(
   return { ...timeline, segments };
 }
 
+/** Split a selected clip into three contiguous speed stages to create a renderable speed ramp. */
+export function applyVideoSpeedRamp(
+  segments: Array<{ id: string; startMs: number; endMs: number; speed: number }>,
+  segmentId: string,
+  direction: 'in' | 'out',
+): Array<{ id: string; startMs: number; endMs: number; speed: number }> {
+  const index = segments.findIndex(segment => segment.id === segmentId);
+  if (index < 0) throw new Error(`Video segment "${segmentId}" was not found.`);
+  const selected = segments[index];
+  const duration = selected.endMs - selected.startMs;
+  if (!Number.isFinite(duration) || duration < 750) {
+    throw new Error('Select a clip at least 0.75 seconds long for a speed ramp.');
+  }
+  const first = selected.startMs + duration / 3;
+  const second = selected.startMs + duration * 2 / 3;
+  const speeds = direction === 'in' ? [0.5, 1, 2] : [2, 1, 0.5];
+  const ramp = [
+    { ...selected, id: `${selected.id}-ramp-1`, startMs: selected.startMs, endMs: first, speed: speeds[0] },
+    { ...selected, id: `${selected.id}-ramp-2`, startMs: first, endMs: second, speed: speeds[1] },
+    { ...selected, id: `${selected.id}-ramp-3`, startMs: second, endMs: selected.endMs, speed: speeds[2] },
+  ];
+  const ids = new Set(segments.filter(segment => segment.id !== segmentId).map(segment => segment.id));
+  if (ramp.some(segment => ids.has(segment.id))) {
+    throw new Error('Could not create a speed ramp because a clip ID already exists.');
+  }
+  return [...segments.slice(0, index), ...ramp, ...segments.slice(index + 1)];
+}
+
 export function buildVideoTimelinePlan(timeline: VideoTimeline): VideoTimelinePlan {
   finite(timeline.sourceDurationMs, 'Video duration');
   if (!timeline.sourceUri.trim() || timeline.sourceDurationMs <= 0) {
