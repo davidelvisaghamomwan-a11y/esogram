@@ -165,7 +165,9 @@ enum VideoExporter {
           throw VideoExporterError.missingOverlay(overlay.imageUri)
         }
         let overlayLayer = CALayer()
-        overlayLayer.frame = parentLayer.bounds
+        overlayLayer.bounds = parentLayer.bounds
+        overlayLayer.anchorPoint = CGPoint(x: overlay.x, y: overlay.y)
+        overlayLayer.position = CGPoint(x: overlay.x * renderSize.width, y: overlay.y * renderSize.height)
         overlayLayer.contents = cgImage
         overlayLayer.contentsScale = 1
         overlayLayer.contentsGravity = .resize
@@ -173,15 +175,60 @@ enum VideoExporter {
         parentLayer.addSublayer(overlayLayer)
         let start = max(0, overlay.startMs) / 1000
         let duration = (overlay.endMs - overlay.startMs) / 1000
-        let opacity = Float(min(1, max(0, overlay.opacity)))
-        let animation = CAKeyframeAnimation(keyPath: "opacity")
-        animation.values = [0, opacity, opacity, 0]
-        animation.keyTimes = [0, 0.001, 0.999, 1]
-        animation.beginTime = AVCoreAnimationBeginTimeAtZero + start
-        animation.duration = duration
-        animation.fillMode = .both
-        animation.isRemovedOnCompletion = false
-        overlayLayer.add(animation, forKey: "esogram-overlay-visibility")
+        let baseOpacity = Float(min(1, max(0, overlay.opacity)))
+        if overlay.keyframes.isEmpty {
+          let visibility = CAKeyframeAnimation(keyPath: "opacity")
+          visibility.values = [0, baseOpacity, baseOpacity, 0]
+          visibility.keyTimes = [0, 0.001, 0.999, 1]
+          visibility.beginTime = AVCoreAnimationBeginTimeAtZero + start
+          visibility.duration = duration
+          visibility.fillMode = .both
+          visibility.isRemovedOnCompletion = false
+          overlayLayer.add(visibility, forKey: "esogram-overlay-visibility")
+        } else {
+          let frames = overlay.keyframes.sorted { $0.timeMs < $1.timeMs }
+          let sampleTimes = Array(Set([0.0] + frames.map { min(max(0, $0.timeMs), cursor.seconds * 1000) })).sorted()
+          let normalizedTimes = sampleTimes.map { NSNumber(value: min(1, max(0, $0 / max(1, cursor.seconds * 1000)))) }
+          func interpolate(_ time: Double, _ key: (VideoOverlayKeyframeOption) -> Double?, _ fallback: Double) -> Double {
+            guard let first = frames.first else { return fallback }
+            func value(_ frame: VideoOverlayKeyframeOption) -> Double { key(frame) ?? fallback }
+            if time <= first.timeMs { return value(first) }
+            if let last = frames.last, time >= last.timeMs { return value(last) }
+            let rightIndex = frames.firstIndex(where: { $0.timeMs >= time }) ?? (frames.count - 1)
+            let left = frames[max(0, rightIndex - 1)]
+            let right = frames[rightIndex]
+            var progress = min(1, max(0, (time - left.timeMs) / max(1, right.timeMs - left.timeMs)))
+            switch left.easing {
+            case "ease-in": progress *= progress
+            case "ease-out": progress = 1 - (1 - progress) * (1 - progress)
+            case "ease-in-out": progress = progress < 0.5 ? 2 * progress * progress : 1 - pow(-2 * progress + 2, 2) / 2
+            default: break
+            }
+            return value(left) + (value(right) - value(left)) * progress
+          }
+          let position = CAKeyframeAnimation(keyPath: "position")
+          position.values = sampleTimes.map { NSValue(cgPoint: CGPoint(
+            x: interpolate($0, { $0.x }, overlay.x) * renderSize.width,
+            y: interpolate($0, { $0.y }, overlay.y) * renderSize.height
+          )) }
+          let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+          scale.values = sampleTimes.map { interpolate($0, { $0.scale }, overlay.scale) / max(0.001, overlay.scale) }
+          let rotation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
+          rotation.values = sampleTimes.map { (interpolate($0, { $0.rotation }, overlay.rotation) - overlay.rotation) * .pi / 180 }
+          let opacity = CAKeyframeAnimation(keyPath: "opacity")
+          opacity.values = sampleTimes.map { interpolate($0, { $0.opacity }, overlay.opacity) }
+          for animation in [position, scale, rotation, opacity] {
+            animation.keyTimes = normalizedTimes
+            animation.beginTime = AVCoreAnimationBeginTimeAtZero
+            animation.duration = cursor.seconds
+            animation.fillMode = .both
+            animation.isRemovedOnCompletion = false
+          }
+          overlayLayer.add(position, forKey: "esogram-overlay-position")
+          overlayLayer.add(scale, forKey: "esogram-overlay-scale")
+          overlayLayer.add(rotation, forKey: "esogram-overlay-rotation")
+          overlayLayer.add(opacity, forKey: "esogram-overlay-opacity")
+        }
       }
       videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: videoLayer, in: parentLayer)
     }
