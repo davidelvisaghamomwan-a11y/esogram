@@ -37,6 +37,14 @@ Esogram's independently maintained photo and video editing SDK.
 
 The app must not treat a recipe or preview as a finished exported asset. A selected soundtrack is now passed into the native export options instead of being silently omitted. The SDK remains isolated from Esogram's production editor until integration is explicitly approved.
 
+## Keyframe animation foundation
+
+- Visual layers can optionally carry timestamped keyframes for position, scale, rotation and opacity.
+- Deterministic normalization sorts frames, rejects invalid values and collapses duplicate timestamps.
+- Linear, ease-in, ease-out and ease-in-out interpolation is available through the exported animation utilities; rotation follows the shortest angular path.
+- Layers without keyframes keep their existing static behavior, preserving backward compatibility.
+- This is the animation data/interpolation foundation. Timeline editing controls, live playback preview and frame-accurate native export integration are still pending; the feature is not yet a complete rendered animation workflow.
+
 ## Integration
 
 The host app supplies a selected local media URI. A successful photo export returns a new local URI; the host app remains responsible for upload to Cloudflare R2 after its normal validation and publishing flow.
