@@ -31,6 +31,7 @@ export {
   type DrawingPoint,
   type DrawingStroke,
   type NormalizedTransform,
+  type LayerKeyframe,
   type PhotoCanvasRecipe,
   type PhotoLayer,
   type PhotoLayerType,
@@ -44,5 +45,7 @@ export {
   type GiphySearchPage,
   type GiphySticker,
 } from './giphy';
+
+export { evaluateAnimatedLayers, evaluateLayerTransform, normalizeLayerKeyframes, type AnimatedLayer } from './keyframes';
 
 export { addVideoAudioTrack, buildVideoTimelinePlan, createVideoTimeline, createVideoTimelineFromRecipe, removeVideoAudioTrack, splitVideoSegment, type VideoTimeline, type VideoTimelinePlan, type VideoSegment, type VideoAudioTrack } from './video-timeline';
