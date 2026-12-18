@@ -1,7 +1,7 @@
 import AudioMixer from '@esogram/audio-mixer';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
 import { buildVideoTimelinePlan, createVideoTimelineFromRecipe } from './video-timeline';
-import { renderVideoOverlay } from './photo-renderer';
+import { renderVideoOverlay, renderVideoOverlayLayer } from './photo-renderer';
 import { evaluateAnimatedLayers } from './keyframes';
 
 export type VideoExportResult = {
@@ -18,7 +18,7 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
   const plan = buildVideoTimelinePlan(createVideoTimelineFromRecipe(asset, recipe));
   const overlays: Array<{
     imageUri: string; startMs: number; endMs: number; opacity: number;
-    x?: number; y?: number; scale?: number; rotation?: number;
+    x?: number; y?: number; width?: number; height?: number; scale?: number; rotation?: number;
     keyframes?: Array<{ timeMs: number; x?: number; y?: number; scale?: number; rotation?: number; opacity?: number; easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' }>;
   }> = [];
   const width = asset.width ?? 1080;
@@ -28,11 +28,11 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
   const staticOverlay = await renderVideoOverlay(staticLayers, width, height);
   if (staticOverlay) overlays.push({ imageUri: staticOverlay, startMs: 0, endMs: plan.outputDurationMs, opacity: 1 });
   for (const layer of animated) {
-    const imageUri = await renderVideoOverlay([{ ...layer, opacity: 1 }], width, height);
-    if (!imageUri) continue;
+    const renderedLayer = await renderVideoOverlayLayer(layer, width, height);
+    if (!renderedLayer) continue;
     overlays.push({
-      imageUri, startMs: 0, endMs: plan.outputDurationMs,
-      opacity: layer.opacity, x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation,
+      imageUri: renderedLayer.uri, startMs: 0, endMs: plan.outputDurationMs,
+      opacity: layer.opacity, x: renderedLayer.x, y: renderedLayer.y, width: renderedLayer.width, height: renderedLayer.height, scale: layer.scale, rotation: layer.rotation,
       keyframes: (layer.keyframes ?? []).map(frame => ({
         timeMs: frame.timeMs, x: frame.x, y: frame.y, scale: frame.scale,
         rotation: frame.rotation, opacity: frame.opacity, easing: frame.easing,
