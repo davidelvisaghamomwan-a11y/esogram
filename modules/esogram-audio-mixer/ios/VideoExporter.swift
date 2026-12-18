@@ -46,7 +46,12 @@ enum VideoExporter {
       throw VideoExporterError.exportUnavailable
     }
 
-    let sourceAudio = options.muted ? nil : try await source.loadTracks(withMediaType: .audio).first
+    let sourceAudio: AVAssetTrack?
+    if options.muted {
+      sourceAudio = nil
+    } else {
+      sourceAudio = try await source.loadTracks(withMediaType: .audio).first
+    }
     let outputAudio = sourceAudio == nil ? nil : composition.addMutableTrack(
       withMediaType: .audio,
       preferredTrackID: kCMPersistentTrackID_Invalid
