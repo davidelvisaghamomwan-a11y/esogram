@@ -12,7 +12,8 @@ export {
 } from './types';
 
 export { exportPhoto, type PhotoExportResult } from './photo-export';
-export { renderPhoto, createPhotoColorMatrix, type PhotoRenderResult } from './photo-renderer';
+export { renderPhoto, renderVideoOverlay, createPhotoColorMatrix, type PhotoRenderResult } from './photo-renderer';
+export { exportVideo, type VideoExportResult } from './video-export';
 
 export {
   addPhotoLayer,
