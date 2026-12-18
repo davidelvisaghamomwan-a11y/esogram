@@ -56,6 +56,7 @@ export type Reel = {
   sensitive?: boolean;
   /** Bundled asset or a URL. Absent means a photo reel: the poster still shows. */
   video?: number | string;
+  cachedVideo?: string;
   poster: MediaSource;
   caption: string;
   tags: string[];

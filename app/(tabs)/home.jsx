@@ -60,6 +60,7 @@ import {
 import { isFeedApiConfigured, loadHomeFeed, setPostLiked, setPostSaved } from '@/lib/feed';
 import { readCachedAi, readCachedHome, syncHomeCache, writeCachedAi, writeCachedHome } from '@/lib/feedCache';
 import { takeAndroidHomePage, takeAndroidHomeProfile } from '@/lib/androidHomeLaunch';
+import { cacheMediaSource, freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
 import { readAndroidHomePreview, registerAndroidHomeRefresh } from '@/lib/androidHomeBackground';
 import { mergeHomeCharacterPosts } from '@/lib/homeCharacterFeed';
 import { nextFeedImageUris, nextFeedVideoToPrepare } from '@/lib/media/feedPlayback';
@@ -266,6 +267,8 @@ const Home = () => {
   const feedGeneration = useRef(0);
   const feedOwner = useRef({ username: me, id: suggestionOwnerId });
   const [newHashtagPosts, setNewHashtagPosts] = useState(0);
+  const queuedHome = useRef(null);
+  const [newHomeCount, setNewHomeCount] = useState(0);
 
   useEffect(() => { seenHashtagPosts.current = null; setNewHashtagPosts(0); }, [me]);
   useEffect(() => {
@@ -273,6 +276,8 @@ const Home = () => {
     feedOwner.current = { username: me, id: suggestionOwnerId };
     setPosts([]);
     setStartupPreview(null);
+    queuedHome.current = null;
+    setNewHomeCount(0);
     setStories([]);
     setLiveSessions([]);
     setSponsoredAds([]);
@@ -283,6 +288,10 @@ const Home = () => {
   const homeTick = useTabStore((state) => state.scrollTicks.home);
   const openCreateSheet = useTabStore((state) => state.openCreateSheet);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
+  const currentViewportPost = useRef(null);
+  currentViewportPost.current = visibleId;
+  const postsOnScreen = useRef(posts);
+  postsOnScreen.current = posts;
   const [startedVideoId, setStartedVideoId] = useState(null);
   const videoDataSaver = useFeedVideoStore((state) => state.dataSaver);
   const videoAutoplay = useFeedVideoStore((state) => state.autoplay);
@@ -332,6 +341,11 @@ const Home = () => {
     unmute: t.home.unmute,
   };
 
+  useEffect(() => {
+    queuedHome.current = null;
+    setNewHomeCount(0);
+  }, [feedView]);
+
   const loadFirstPage = useCallback(async () => {
     const generation = ++feedGeneration.current;
     let networkDone = false;
@@ -341,7 +355,21 @@ const Home = () => {
     };
     // Show the saved page at once, then replace it with fresh posts.
     if (isFeedApiConfigured && me) {
-      void readCachedHome(me, feedView).then((cached) => {
+      void (async () => {
+        const background = feedView === 'forYou' ? await readBackgroundContent() : null;
+        const page = freshSection(background?.home);
+        if (background && page) {
+          const uploads = page.posts.map((post) => ({
+            ...post,
+            author: { ...post.author, avatar: cacheMediaSource(background, post.author.avatar) },
+            media: post.media.map((item) => item.type === 'image'
+              ? { ...item, url: cacheMediaSource(background, item.url) }
+              : { ...item, thumbnail: cacheMediaSource(background, item.thumbnail) }),
+          }));
+          return { ...page, posts: uploads, stories: page.stories.filter((story) => Date.parse(story.expiresAt) > Date.now()) };
+        }
+        return readCachedHome(me, feedView);
+      })().then((cached) => {
         if (!cached || networkDone || !isCurrent()) return;
         setPosts((current) => current.length ? current : cached.posts.filter((post) => !hiddenPostIds.includes(post.id)));
         setStories((current) => current.length ? current : cached.stories);
@@ -359,14 +387,31 @@ const Home = () => {
         if (isCurrent()) setSponsoredAds(Array.isArray(adResult?.ads) ? adResult.ads : []);
       });
       const page = await pageRequest;
-      networkDone = true;
+      networkDone = !page.error;
       if (!isCurrent()) return;
       const safePosts = Array.isArray(page?.posts) ? page.posts.filter((post) => post && typeof post.id === 'string' && post.author && typeof post.author.username === 'string' && Array.isArray(post.media)) : [];
       const hashtagIds = safePosts.filter((post) => post.source === 'followedHashtag').map((post) => post.id);
       if (feedView === 'forYou' && !page.error && seenHashtagPosts.current) setNewHashtagPosts(hashtagIds.filter((id) => !seenHashtagPosts.current.has(id)).length);
       if (feedView === 'forYou' && !page.error) seenHashtagPosts.current = new Set(hashtagIds);
       const safeStories = Array.isArray(page?.stories) ? page.stories.filter((story) => story && typeof story.id === 'string' && story.author && typeof story.author.username === 'string') : [];
-      setPosts(safePosts.filter((post) => !hiddenPostIds.includes(post.id)));
+      const filtered = safePosts.filter((post) => !hiddenPostIds.includes(post.id));
+      if (!page.error) {
+        const previous = postsOnScreen.current;
+        const visibleIndex = previous.findIndex((post) => post.id === currentViewportPost.current);
+        const previousIds = new Set(previous.map((post) => post.id));
+        const anchor = filtered.findIndex((post) => post.id === currentViewportPost.current);
+        const incoming = anchor > 0 ? filtered.slice(0, anchor).filter((post) => !previousIds.has(post.id)).length : 0;
+        if (Platform.OS !== 'web' && visibleIndex > 0 && incoming > 0) {
+          queuedHome.current = filtered;
+          setNewHomeCount(incoming);
+        } else {
+          queuedHome.current = null;
+          setNewHomeCount(0);
+          setPosts(filtered);
+        }
+      } else {
+        setPosts((current) => current.length ? current : filtered);
+      }
       // A failed request shows its reason, not a bare "No posts yet".
       setFeedError(page.error ?? null);
       // Keep the story tray in sync before adding the feed's story rows, but
@@ -392,14 +437,22 @@ const Home = () => {
     useCallback(() => {
       if (!feedViewReady) return;
       void loadFirstPage();
-      return () => { feedGeneration.current += 1; };
+      let wasActive = AppState.currentState === 'active';
+      const resumed = Platform.OS === 'web' ? null : AppState.addEventListener('change', (state) => {
+        if (state === 'active' && !wasActive) void loadFirstPage();
+        wasActive = state === 'active';
+      });
+      return () => {
+        resumed?.remove();
+        feedGeneration.current += 1;
+      };
     }, [feedViewReady, loadFirstPage])
   );
 
   // Android uses the scheduled refresh and its Data and storage toggle.
   // Preserve the existing cache refresh on other platforms.
   useEffect(() => {
-    if (Platform.OS === 'android') return;
+    if (Platform.OS !== 'web') return;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background' && me) void syncHomeCache(me, feedView).catch(() => {});
     });
@@ -1039,6 +1092,19 @@ const Home = () => {
         onEndReached={() => { void handleLoadMore(); void loadMoreAi(aiPosts.length + 1); }}
         onEndReachedThreshold={0.6}
       />
+      {newHomeCount > 0 ? (
+        <Pressable accessibilityRole="button"
+          style={{ position: 'absolute', alignSelf: 'center', top: 8, zIndex: 2, backgroundColor: theme.accent,
+            borderRadius: 24, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center' }}
+          onPress={() => {
+            if (queuedHome.current) setPosts(queuedHome.current);
+            queuedHome.current = null;
+            setNewHomeCount(0);
+            listRef.current?.scrollToOffset({ offset: 0, animated: true });
+          }}>
+          <Text style={{ color: theme.onAccent }}>{newHomeCount} new posts</Text>
+        </Pressable>
+      ) : null}
       {showWebAside ? <WebHomeAside /> : null}
       </View>
 

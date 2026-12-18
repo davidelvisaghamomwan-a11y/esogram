@@ -1,3 +1,5 @@
+import { freshSection, readBackgroundContent } from '@/lib/backgroundContentCache';
+import { auth } from '@/lib/firebase';
 /**
  * Direct message state (Zustand + AsyncStorage).
  *
@@ -260,6 +262,16 @@ function isUnknownSender(username: string): boolean {
   return !(profile.following[username] ?? []).includes(profile.me);
 }
 
+// Keep background rows in the expiring account cache. Do not serialize them
+// again into the older, unscoped DM persistence.
+const backgroundThreads = new Set<string>();
+const backgroundMessages = new Map<string, Set<string>>();
+
+function withoutBackgroundMessages(messages: Record<string, DmMessage[]>) {
+  return Object.fromEntries(Object.entries(messages).map(([id, rows]) =>
+    [id, rows.filter((row) => !backgroundMessages.get(id)?.has(row.id))]));
+}
+
 /** Demo transport: delivered at once, seen a moment later, when no socket is set. */
 export const useDmStore = create<DmState>()((set, get) => ({
   ...initialState(),
@@ -267,69 +279,91 @@ export const useDmStore = create<DmState>()((set, get) => ({
   // The Worker owns the shared threads. Saved device state keeps mute, theme
   // and pin choices; a thread the Worker no longer returns stays until deleted.
   syncThreads: async () => {
-    const rows = await fetchThreads();
-    if (!rows) return;
-    const handle = me();
-    set((state) => {
-      const threads = [...state.threads];
-      for (const row of rows) {
-        const peer = row.peer?.username;
-        if (!peer || peer === handle) continue;
-        const at = row.last_message_at ?? row.created_at;
-        const index = threads.findIndex((item) => item.id === row.id);
-        if (index >= 0) {
-          threads[index] = { ...threads[index], lastActivity: at };
-          continue;
+    const owner = auth?.currentUser?.uid;
+    const pending = fetchThreads();
+    const cached = freshSection((await readBackgroundContent())?.threads);
+    if (cached && owner && auth?.currentUser?.uid === owner) applyThreads(cached, true);
+    const rows = await pending;
+    if (rows && auth?.currentUser?.uid === owner) applyThreads(rows, false);
+
+    function applyThreads(rows: NonNullable<Awaited<ReturnType<typeof fetchThreads>>>, fromCache: boolean) {
+      const handle = me();
+      set((state) => {
+        const threads = [...state.threads];
+        for (const row of rows) {
+          const peer = row.peer?.username;
+          if (!peer || peer === handle) continue;
+          const at = row.last_message_at ?? row.created_at;
+          const index = threads.findIndex((item) => item.id === row.id);
+          if (!fromCache) backgroundThreads.delete(row.id);
+          if (index >= 0) {
+            if (fromCache) continue;
+            threads[index] = { ...threads[index], lastActivity: at };
+            continue;
+          }
+          if (fromCache) backgroundThreads.add(row.id);
+          threads.push({
+            id: row.id,
+            kind: 'direct',
+            members: [handle, peer],
+            createdAt: row.created_at,
+            lastActivity: at,
+            unread: 0,
+            pinned: false,
+            muted: false,
+            archived: false,
+            request: false,
+            hiddenRequest: false,
+            blocked: false,
+            theme: 'default',
+          });
         }
-        threads.push({
-          id: row.id,
-          kind: 'direct',
-          members: [handle, peer],
-          createdAt: row.created_at,
-          lastActivity: at,
-          unread: 0,
-          pinned: false,
-          muted: false,
-          archived: false,
-          request: false,
-          hiddenRequest: false,
-          blocked: false,
-          theme: 'default',
-        });
-      }
-      return { threads: sortThreads(threads) };
-    });
+        return { threads: sortThreads(threads) };
+      });
+    }
   },
 
   loadMessages: async (threadId) => {
-    const rows = await fetchThreadMessages(threadId);
-    if (!rows) return;
+    const owner = auth?.currentUser?.uid;
+    const pending = fetchThreadMessages(threadId);
+    const cached = freshSection((await readBackgroundContent())?.messages)?.[threadId];
+    if (cached && owner && auth?.currentUser?.uid === owner && !(get().messages[threadId]?.length)) {
+      backgroundMessages.set(threadId, new Set(cached.map((message) => message.id)));
+      applyMessages(cached);
+    }
+    const rows = await pending;
+    if (!rows || auth?.currentUser?.uid !== owner) return;
+    backgroundMessages.delete(threadId);
     if (get().activeThreadId === threadId) void markThreadRead(threadId, rows.filter((row) => !row.is_mine).map((row) => row.id));
-    set((state) => {
-      // A message that is still on its way here must not be dropped.
-      const pending = (state.messages[threadId] ?? []).filter(
-        (item) => item.status === 'sending' || item.status === 'failed'
-      );
-      const remote: DmMessage[] = rows.map((row) => ({
-        id: row.id,
-        threadId,
-        senderId: row.username,
-        kind: row.kind === 'story_mention' || row.kind === 'story_reply' ? 'story' : row.kind && row.kind !== 'text'
-          ? row.kind as DmMessageKind
-          : row.media_url
-            ? 'photo'
-            : 'text',
-        text: row.body ?? undefined,
-        media: row.kind === 'story_mention' || row.kind === 'story_reply' ? row.story_thumbnail ?? undefined : row.media_url ?? undefined,
-        storyId: row.story_id ?? undefined,
-        storyCaption: row.story_caption ?? undefined,
-        durationMs: row.duration_ms ? Number(row.duration_ms) : undefined,
-        reactions: {},
-        status: row.is_mine && row.seen ? 'seen' : 'sent',
-        createdAt: row.created_at,
-      }));
-      return { messages: { ...state.messages, [threadId]: [...remote, ...pending] } };
-    });
+    applyMessages(rows);
+
+    function applyMessages(rows: NonNullable<Awaited<ReturnType<typeof fetchThreadMessages>>>) {
+      set((state) => {
+        // A message that is still on its way here must not be dropped.
+        const pending = (state.messages[threadId] ?? []).filter(
+          (item) => item.status === 'sending' || item.status === 'failed'
+        );
+        const remote: DmMessage[] = rows.map((row) => ({
+          id: row.id,
+          threadId,
+          senderId: row.username,
+          kind: row.kind === 'story_mention' || row.kind === 'story_reply' ? 'story' : row.kind && row.kind !== 'text'
+            ? row.kind as DmMessageKind
+            : row.media_url
+              ? 'photo'
+              : 'text',
+          text: row.body ?? undefined,
+          media: row.kind === 'story_mention' || row.kind === 'story_reply' ? row.story_thumbnail ?? undefined : row.media_url ?? undefined,
+          storyId: row.story_id ?? undefined,
+          storyCaption: row.story_caption ?? undefined,
+          durationMs: row.duration_ms ? Number(row.duration_ms) : undefined,
+          reactions: {},
+          status: row.is_mine && row.seen ? 'seen' : 'sent',
+          createdAt: row.created_at,
+        }));
+        return { messages: { ...state.messages, [threadId]: [...remote, ...pending] } };
+      });
+    }
   },
 
   send: (threadId, payload) => {
@@ -1155,7 +1189,11 @@ function persistedFields(state: DmState): Record<string, unknown> {
     applyTheme, setWallpaper, setQuickEmoji, setNickname, setDraft, setSettings, addHiddenWord, removeHiddenWord, setNote, clearNote,
     addRecentSearch, clearRecentSearches, reset, activeThreadId, typing, ...data
   } = state;
-  return data;
+  return {
+    ...data,
+    threads: data.threads.filter((thread) => !backgroundThreads.has(thread.id)),
+    messages: withoutBackgroundMessages(data.messages),
+  };
 }
 
 const canPersist = typeof window !== 'undefined';
@@ -1174,6 +1212,21 @@ async function hydrate() {
   } finally {
     hydrated = true;
   }
+}
+
+if (auth) {
+  let owner = auth.currentUser?.uid;
+  auth.onAuthStateChanged((user) => {
+    if (owner === user?.uid) return;
+    owner = user?.uid;
+    if (!backgroundThreads.size && !backgroundMessages.size) return;
+    useDmStore.setState((state) => ({
+      threads: state.threads.filter((thread) => !backgroundThreads.has(thread.id)),
+      messages: withoutBackgroundMessages(state.messages),
+    }));
+    backgroundThreads.clear();
+    backgroundMessages.clear();
+  });
 }
 
 if (canPersist) {

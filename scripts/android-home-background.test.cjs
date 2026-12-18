@@ -13,11 +13,12 @@ const thumbnail = id => `${origin}/media/${id}.jpg`;
 function photo(id, extra = {}) {
   return { id, username: 'public_author', media_type: 'image', sensitive: false, thumb_url: thumbnail(id), ...extra };
 }
-function setup({ rows = [], platform = 'android', signedIn = true, session = 'owner:device-session' } = {}) {
+function setup({ rows = [], platform = 'android', signedIn = true, session = 'owner:device-session', initialInterval } = {}) {
   const mod = { exports: {} };
   const records = new Map(), files = new Set(), downloads = [], registrations = [], removals = [];
   const auth = { currentUser: signedIn ? { uid: 'owner' } : null, authStateReady: async () => {} };
   let reads = 0;
+  let interval = initialInterval;
   const modules = {
     'react-native': { Platform: { OS: platform } },
     '@react-native-async-storage/async-storage': { default: {
@@ -36,9 +37,12 @@ function setup({ rows = [], platform = 'android', signedIn = true, session = 'ow
     'expo-background-task': {
       BackgroundTaskStatus: { Available: 1 },
       getStatusAsync: async () => 1,
-      registerTaskAsync: async (...args) => registrations.push(args),
-      unregisterTaskAsync: async (...args) => removals.push(args),
+      registerTaskAsync: async (...args) => { registrations.push(args); interval = args[1].minimumInterval; },
+      unregisterTaskAsync: async (...args) => { removals.push(args); interval = undefined; },
     },
+    'expo-task-manager': { isTaskRegisteredAsync: async () => interval !== undefined, getTaskOptionsAsync: async () => ({ minimumInterval: interval }) },
+    './backgroundSyncPolicy': { SYNC_INTERVAL_MINUTES: 15 },
+    './backgroundContentCache': { clearBackgroundContent: async () => {} },
     './firebase': { auth },
     './config': { API_BASE_URL: origin },
     './feed': { loadPublicHomePreviewRows: async () => { reads++; return typeof rows === 'function' ? rows() : rows; } },
@@ -96,10 +100,10 @@ test('disabled, signed-out, unknown-session and web devices do not fetch', async
   }
   const bg = setup({ rows: [photo('one')] });
   await bg.registerAndroidHomeRefresh();
-  assert.deepEqual(bg.registrations, [[bg.HOME_REFRESH_TASK, { minimumInterval: 30 }]]);
+  assert.deepEqual(bg.registrations, [[bg.HOME_REFRESH_TASK, { minimumInterval: 15 }]]);
   const ios = setup({ platform: 'ios', rows: [photo('one')] });
   await ios.registerAndroidHomeRefresh();
-  assert.deepEqual(ios.registrations, [[ios.HOME_REFRESH_TASK, { minimumInterval: 30 }]]);
+  assert.deepEqual(ios.registrations, [[ios.HOME_REFRESH_TASK, { minimumInterval: 15 }]]);
   await ios.syncAndroidHomePreview();
   assert.deepEqual((await ios.readAndroidHomePreview()).map(item => item.id), ['one']);
   await bg.syncAndroidHomePreview();
@@ -135,4 +139,30 @@ test('an account switch during refresh cannot publish a snapshot', async () => {
   await job;
   assert.equal(bg.records.size, 0);
   assert.deepEqual(bg.downloads, []);
+});
+
+test('stored 30-minute registrations are migrated to 15 minutes once', async () => {
+  const bg = setup({ initialInterval: 30 });
+  await bg.registerAndroidHomeRefresh();
+  await bg.registerAndroidHomeRefresh();
+  assert.deepEqual(bg.removals, [[bg.HOME_REFRESH_TASK]]);
+  assert.deepEqual(bg.registrations, [[bg.HOME_REFRESH_TASK, { minimumInterval: 15 }]]);
+});
+
+test('background policy resists offline, metered, battery saver and stale-cache cases', () => {
+  const mod = { exports: {} };
+  new Function('exports', transpile(fs.readFileSync('lib/backgroundSyncPolicy.ts', 'utf8')))(mod.exports);
+  const { syncAllowance, usableAge, CACHE_MAX_BYTES } = mod.exports;
+  const wifi = { type: 'wifi', isConnected: true, isInternetReachable: true };
+  const cell = { ...wifi, type: 'cellular' };
+  const normal = { batteryLevel: 0.8, lowPowerMode: false };
+  assert.equal(syncAllowance('wifi', cell, normal, true), null);
+  assert.equal(syncAllowance('off', wifi, normal, true), null);
+  assert.equal(syncAllowance('data', { ...cell, isInternetReachable: false }, normal, true), null);
+  assert.equal(syncAllowance('data', cell, { ...normal, lowPowerMode: true }, false), null);
+  assert.equal(syncAllowance('data', cell, { batteryLevel: 0.19, lowPowerMode: false }, false), null);
+  assert.equal(syncAllowance('data', cell, normal, true).videoBytes, 1_000_000);
+  assert.equal(syncAllowance('wifi', wifi, { ...normal, lowPowerMode: true }, true).videoBytes, 24_000_000);
+  assert.equal(CACHE_MAX_BYTES, 200_000_000);
+  assert.equal(usableAge(1000, 1000 + 3 * 86400000 + 1), false);
 });

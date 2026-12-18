@@ -27,6 +27,8 @@ const mockApi = {
   fetchStoryFeed: async () => feedRows, replyToStory: async () => true,
 };
 const mocks = {
+  '@/lib/firebase': { auth: null },
+  '@/lib/backgroundContentCache': { readBackgroundContent: async () => null, freshSection: () => undefined },
   '@react-native-async-storage/async-storage': { __esModule: true, default: storage },
   zustand: { create: (init) => createStore(init) },
   '@/lib/storyData': { DEFAULT_STORY_SETTINGS: { saveToArchive: true }, seedStories: () => ({}), findStoryIn: () => null },

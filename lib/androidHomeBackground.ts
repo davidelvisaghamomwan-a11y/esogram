@@ -1,10 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as BackgroundTask from 'expo-background-task';
+import * as TaskManager from 'expo-task-manager';
 import { Image } from 'expo-image';
 import { Platform } from 'react-native';
 import { API_BASE_URL } from './config';
 import { loadPublicHomePreviewRows } from './feed';
 import { auth } from './firebase';
+import { SYNC_INTERVAL_MINUTES, type BackgroundSyncMode } from './backgroundSyncPolicy';
+import { clearBackgroundContent } from './backgroundContentCache';
 import { getAuthSessionToken } from './secureTokens';
 
 export const HOME_REFRESH_TASK = 'esogram.android.home-preview.v1';
@@ -105,13 +108,21 @@ export function registerAndroidHomeRefresh() {
   return enqueue(async () => {
     if (!await getAndroidHomeRefreshEnabled() || !await sessionOwner()) return;
     if (await BackgroundTask.getStatusAsync() !== BackgroundTask.BackgroundTaskStatus.Available) return;
-    await BackgroundTask.registerTaskAsync(HOME_REFRESH_TASK, { minimumInterval: 30 });
+    if (await TaskManager.isTaskRegisteredAsync(HOME_REFRESH_TASK)) {
+      const options = await TaskManager.getTaskOptionsAsync<{ minimumInterval?: number }>(HOME_REFRESH_TASK);
+      if (options?.minimumInterval === SYNC_INTERVAL_MINUTES) return;
+      await BackgroundTask.unregisterTaskAsync(HOME_REFRESH_TASK);
+    }
+    await BackgroundTask.registerTaskAsync(HOME_REFRESH_TASK, { minimumInterval: SYNC_INTERVAL_MINUTES });
   });
 }
 
 async function clearAndUnregister() {
   await AsyncStorage.removeItem(CACHE_KEY);
-  await BackgroundTask.unregisterTaskAsync(HOME_REFRESH_TASK);
+  await clearBackgroundContent();
+  if (await TaskManager.isTaskRegisteredAsync(HOME_REFRESH_TASK)) {
+    await BackgroundTask.unregisterTaskAsync(HOME_REFRESH_TASK);
+  }
 }
 
 export function clearAndroidHomeRefreshOnSignOut() {
@@ -119,9 +130,13 @@ export function clearAndroidHomeRefreshOnSignOut() {
   return enqueue(clearAndUnregister);
 }
 
-export async function setAndroidHomeRefreshEnabled(enabled: boolean) {
+export async function setBackgroundSyncMode(mode: BackgroundSyncMode) {
   if (!isNativePlatform()) return;
-  await AsyncStorage.setItem(ENABLED_KEY, enabled ? 'on' : 'off');
-  if (enabled) await registerAndroidHomeRefresh();
+  await AsyncStorage.setItem(ENABLED_KEY, mode);
+  if (mode !== 'off') await registerAndroidHomeRefresh();
   else await enqueue(clearAndUnregister);
+}
+
+export function setAndroidHomeRefreshEnabled(enabled: boolean) {
+  return setBackgroundSyncMode(enabled ? 'wifi' : 'off');
 }

@@ -22,11 +22,12 @@ const profile = () => ({ me: currentUser, following: {}, reels: [], users: {}, l
 const feed = createStore(() => ({ pendingDeleteIds: [] }));
 const removedPosts = [];
 const mocks = {
+  '@/lib/backgroundContentCache': { readBackgroundContent: async () => null, freshSection: () => undefined },
   '@react-native-async-storage/async-storage': { __esModule: true, default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } },
   react: { useMemo: (fn) => fn() },
   zustand: { create: () => (init) => createStore(init) },
   '@/lib/reels': reelLib,
-  '@/store/profileStore': { useProfileStore: { getState: profile, setState: () => {} } },
+  '@/store/profileStore': { useProfileStore: { getState: profile, setState: () => {}, subscribe: () => {} } },
   '@/store/feedStore': { useFeedStore: feed },
   '@/lib/postRemoval': { removePostEverywhere: (id) => removedPosts.push(id) },
   '@/lib/restrictedActions': { guardRestrictedAction: () => true },

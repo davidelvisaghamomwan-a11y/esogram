@@ -59,6 +59,7 @@ function compactCount(value: number): string {
 
 export function ProfileHeader({
   username,
+  avatarOverride,
   postCount,
   onBack,
   onAccountMenu,
@@ -82,6 +83,7 @@ export function ProfileHeader({
   onNewHighlight,
 }: {
   username: string;
+  avatarOverride?: string;
   postCount: number;
   onBack: () => void;
   onAccountMenu: () => void;
@@ -256,14 +258,14 @@ export function ProfileHeader({
               gap={3}
               backgroundColor={theme.background}>
               <EsogramAvatar
-                imageUrl={account.avatar}
+                imageUrl={avatarOverride ?? account.avatar}
                 username={account.username}
                 size={avatarSize}
               />
             </StoryRing>
           ) : (
             <EsogramAvatar
-              imageUrl={account.avatar}
+              imageUrl={avatarOverride ?? account.avatar}
               username={account.username}
               size={avatarSize}
             />

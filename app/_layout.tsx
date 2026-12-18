@@ -1,3 +1,4 @@
+import NetInfo from '@react-native-community/netinfo';
 import * as Linking from "expo-linking";
 import { router, Stack, usePathname, type Href } from "expo-router";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
@@ -522,6 +523,21 @@ function RootNavigator() {
   const [startupSession, setStartupSession] = useState<StartupSession>(Platform.OS === 'web' ? 'unknown' : 'pending');
   const opacity = useRef(new Animated.Value(1)).current;
   const nativeSplashHidden = useRef(false);
+
+  // Reconnect immediately while the OS keeps the JS process alive; scheduled
+  // OS work is the fallback when there is no process to receive this event.
+  useEffect(() => {
+    if (Platform.OS !== 'android' && Platform.OS !== 'ios') return;
+    let wasOffline = false;
+    return NetInfo.addEventListener((state) => {
+      const online = state.isConnected === true && state.isInternetReachable !== false;
+      if (online && wasOffline) {
+        void import('@/lib/backgroundContentSync').then(({ syncBackgroundContent }) => syncBackgroundContent()).catch(() => {});
+      }
+      wasOffline = !online;
+    });
+  }, []);
+
   const brandFontReady = useBrandFont();
   // The icon font is loaded from a project asset. The copy inside the
   // @expo/vector-icons package is not served by the dev asset handler on web.

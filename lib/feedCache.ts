@@ -6,6 +6,7 @@
  * `syncHomeCache` entry point for the background refresh.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { usableAge } from './backgroundSyncPolicy';
 import { isFeedApiConfigured, loadHomeFeed, type FeedPost, type FeedStory, type FeedViewKey } from './feed';
 import { aiCharacters, type AiCharacter, type AiCharacterEntry } from './aiCharactersApi';
 
@@ -50,6 +51,10 @@ async function readJson<T>(storageKey: string): Promise<T | null> {
 export async function readCachedHome(account: string, view: FeedViewKey): Promise<CachedHome | null> {
   const value = await readJson<CachedHome>(key(account, `home:${view}`));
   if (!value || !Array.isArray(value.posts)) return null;
+  if (!usableAge(value.savedAt)) {
+    await AsyncStorage.removeItem(key(account, `home:${view}`)).catch(() => {});
+    return null;
+  }
   return value;
 }
 

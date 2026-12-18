@@ -8,8 +8,11 @@
  * with Clear cache, and the Data saver / auto-play switches.
  */
 import { useEffect, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
-import { getAndroidHomeRefreshEnabled, setAndroidHomeRefreshEnabled } from '@/lib/androidHomeBackground';
+import { Alert, Platform, StyleSheet, Text, View } from 'react-native';
+import { setBackgroundSyncMode } from '@/lib/androidHomeBackground';
+import { getBackgroundSyncMode, syncBackgroundContent } from '@/lib/backgroundContentSync';
+import { clearBackgroundContent } from '@/lib/backgroundContentCache';
+import type { BackgroundSyncMode } from '@/lib/backgroundSyncPolicy';
 import { useSettingsPalette } from '@/lib/settingsTheme';
 import { formatBytes, STORAGE_CATEGORIES } from '@/lib/settingsData';
 import { requestDataDownload } from '@/lib/settingsApi';
@@ -41,25 +44,26 @@ export default function DataScreen() {
   const { notice, show } = useNotice();
   const [requesting, setRequesting] = useState(false);
 
-  const [backgroundRefresh, setBackgroundRefresh] = useState(false);
+  const [backgroundRefresh, setBackgroundRefresh] = useState<BackgroundSyncMode>('off');
   const [updatingRefresh, setUpdatingRefresh] = useState(false);
 
   useEffect(() => {
     let active = true;
-    void getAndroidHomeRefreshEnabled().then((enabled) => {
+    void getBackgroundSyncMode().then((enabled) => {
       if (active) setBackgroundRefresh(enabled);
     }).catch(() => {});
     return () => { active = false; };
   }, []);
 
-  const changeBackgroundRefresh = async (enabled: boolean) => {
+  const changeBackgroundRefresh = async (enabled: BackgroundSyncMode) => {
     if (updatingRefresh) return;
     setUpdatingRefresh(true);
     try {
-      await setAndroidHomeRefreshEnabled(enabled);
+      await setBackgroundSyncMode(enabled);
       setBackgroundRefresh(enabled);
+      if (enabled !== 'off') void syncBackgroundContent().catch(() => {});
     } catch {
-      void getAndroidHomeRefreshEnabled().then(setBackgroundRefresh).catch(() => {});
+      void getBackgroundSyncMode().then(setBackgroundRefresh).catch(() => {});
       show('Could not update background refresh. Try again.');
     } finally {
       setUpdatingRefresh(false);
@@ -150,6 +154,7 @@ export default function DataScreen() {
                   confirmLabel: 'Clear',
                 });
                 if (!ok) return;
+                await clearBackgroundContent().catch(() => {});
                 clearCache();
                 show(
                   `Cache cleared · ${formatBytes(
@@ -172,12 +177,17 @@ export default function DataScreen() {
           onChange={setDataSaver}
         />
         {Platform.OS === 'android' || Platform.OS === 'ios' ? (
-          <SettingsToggleRow
-            title="Background refresh"
-            subtitle="Load a few photo previews while the app is closed."
+          <SettingsRow
+            title="Background Sync"
+            subtitle={backgroundRefresh === 'wifi' ? 'WiFi Only' : backgroundRefresh === 'data' ? 'WiFi + Data' : 'Off'}
             icon="refresh-outline"
-            value={backgroundRefresh}
-            onChange={(enabled) => void changeBackgroundRefresh(enabled)}
+            onPress={updatingRefresh ? undefined : () => {
+              Alert.alert('Background Sync', 'Choose when Esogram can refresh its cache.', [
+                { text: 'WiFi Only', onPress: () => void changeBackgroundRefresh('wifi') },
+                { text: 'WiFi + Data', onPress: () => void changeBackgroundRefresh('data') },
+                { text: 'Off', onPress: () => void changeBackgroundRefresh('off') },
+              ]);
+            }}
           />
         ) : null}
         <SettingsToggleRow

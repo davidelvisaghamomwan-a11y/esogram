@@ -43,9 +43,9 @@ export type MessageRow = {
   duration_ms?: number;
 };
 
-export async function fetchThreads(): Promise<ThreadRow[] | null> {
+export async function fetchThreads(limit?: number): Promise<ThreadRow[] | null> {
   try {
-    const data = await apiRequest<ThreadRow[]>('/api/threads');
+    const data = await apiRequest<ThreadRow[]>(limit ? `/api/threads?limit=${Math.max(1, Math.round(limit))}` : '/api/threads');
     return Array.isArray(data) ? data : null;
   } catch {
     return null;
@@ -61,10 +61,10 @@ export async function markThreadRead(threadId: string, messageIds: string[]): Pr
   } catch { /* A later refresh retries the receipt. */ }
 }
 
-export async function fetchThreadMessages(threadId: string): Promise<MessageRow[] | null> {
+export async function fetchThreadMessages(threadId: string, limit?: number): Promise<MessageRow[] | null> {
   try {
     const data = await apiRequest<MessageRow[]>(
-      `/api/threads/${encodeURIComponent(threadId)}/messages`
+      `/api/threads/${encodeURIComponent(threadId)}/messages${limit ? `?limit=${Math.max(1, Math.round(limit))}` : ''}`
     );
     return Array.isArray(data) ? data : null;
   } catch {
