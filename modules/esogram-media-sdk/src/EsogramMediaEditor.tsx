@@ -48,6 +48,11 @@ export function EsogramMediaEditor({
   asset, mode, onClose, onRecipeChange, onRequestExport,
 }: Props) {
   const [recipe, setRecipe] = useState(() => createDefaultRecipe(asset, mode));
+  const videoPlayer = useVideoPlayer(asset.kind === 'video' ? asset.uri : null, player => {
+    player.loop = true;
+    player.muted = true;
+    player.play();
+  });
   const [activeTool, setActiveTool] = useState<MediaTool>(
     asset.kind === 'photo' ? 'filters' : 'trim',
   );
@@ -94,11 +99,7 @@ export function EsogramMediaEditor({
         {asset.kind === 'photo' ? (
           <Image source={{ uri: asset.uri }} style={styles.preview} resizeMode="contain" />
         ) : (
-          <View style={styles.videoPlaceholder}>
-            <Text style={styles.playGlyph}>▶</Text>
-            <Text style={styles.videoHint}>Video preview supplied by Esogram</Text>
-            <Text style={styles.duration}>{durationLabel}</Text>
-          </View>
+          <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />
         )}
       </View>
 
