@@ -73,6 +73,7 @@ const routes = aiCharacterRoutes({
     const { task, name } = JSON.parse(prompt);
     return `${name}: sample ${task.includes('reply') ? 'reply' : 'draft'} for local verification.`;
   },
+  generateImage: async (_env, prompt) => { assert.match(prompt, /image/i); return Uint8Array.from([255, 216, 255, 217]); },
   inspectMedia: async () => { scanCount++; throw new Error('scanner unavailable'); },
   json,
   HttpError,
@@ -160,6 +161,21 @@ if (preview) {
   assert.equal((await call('POST', admin, { ...profile, handle: 'NOVA' })).status, 409);
   const schedules = 'admin/ai-character-scheduled-posts';
   const scheduleFor = '2026-12-12T00:05:00.000Z';
+  const generatedImage = await call('POST', `${admin}/${a.id}/generate-and-schedule`, {
+    body: 'A new caption', prompt: 'A bright editorial garden photograph', scheduledAt: scheduleFor,
+  });
+  assert.equal(generatedImage.status, 201);
+  assert.equal(generatedImage.media_type, 'image');
+  const generatedRow = db.prepare('SELECT media_type, media_key, media_keys FROM ai_character_scheduled_posts WHERE id=?').get(generatedImage.id);
+  assert.equal(generatedRow.media_type, 'image');
+  assert.match(generatedRow.media_key, /^ai-scheduled\\//);
+  assert.deepEqual(JSON.parse(generatedRow.media_keys), [generatedRow.media_key]);
+  assert.equal(objects.get(generatedRow.media_key).type, 'image/jpeg');
+  await publishDueAiCharacterPosts(env, scheduleFor);
+  assert.equal(db.prepare('SELECT media_type FROM posts WHERE id=?').get(generatedImage.id).media_type, 'image');
+  assert.equal((await readMedia(`https://example.test/api/ai/character-media/post/${generatedImage.id}`)).status, 200);
+  await call('DELETE', `${postPath}/${generatedImage.id}`);
+  assert.equal(objects.has(generatedRow.media_key), false);
   assert.equal((await call('GET', schedules, undefined, false)).status, 403);
   assert.equal((await call('POST', `${admin}/${a.id}/posts`, { body: 'No access', scheduledAt: scheduleFor }, false)).status, 403);
   for (const invalid of ['', '2026-12-12T00:00:00.000Z', '2026-02-30T12:00:00.000Z', '2026-12-13T00:00:00', 'not-a-date']) {
