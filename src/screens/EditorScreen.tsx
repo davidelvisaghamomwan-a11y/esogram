@@ -454,7 +454,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   const initEditor = useEditorStore((state) => state.initEditor);
   const setProjectName = useEditorStore((state) => state.setProjectName);
-  const setCurrentClip = useEditorStore((state) => state.setCurrentClip);
   const trimActiveClip = useEditorStore((state) => state.trimActiveClip);
   const moveText = useEditorStore((state) => state.moveText);
   const moveSticker = useEditorStore((state) => state.moveSticker);
@@ -680,6 +679,13 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
       void videoRef.current?.pauseAsync();
     }
   }, []);
+
+  const selectClip = useCallback((index: number) => {
+    const state = useEditorStore.getState();
+    if (!state.clips[index]) return;
+    pausePlayback();
+    seekTo(timelineStartOf(state.clips, index, state.speed));
+  }, [pausePlayback, seekTo]);
 
   const togglePlay = useCallback(() => {
     const state = useEditorStore.getState();
@@ -1263,7 +1269,10 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 1 });
       if (result.canceled || !result.assets[0]) return;
       const asset = result.assets[0];
-      const duration = asset.duration && asset.duration > 0 ? asset.duration / 1000 : 10;
+      // Web's image picker returns seconds; native returns milliseconds.
+      const duration = asset.duration && asset.duration > 0
+        ? asset.duration / (Platform.OS === 'web' ? 1 : 1000)
+        : 10;
       replaceClip(index, asset.uri, 'video', duration);
     } catch {
       Alert.alert('Replace clip', 'Could not open your library.');
@@ -2608,7 +2617,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           <View style={styles.tabletMiddle}>
             {renderPanel()}
             <VideoTimeline
-              onSelectClip={(index) => setCurrentClip(index)}
+              onSelectClip={selectClip}
               onAddClips={() => void addVideoClips()}
               onLongPressClip={(clipId) => setClipMenuId(clipId)}
               onSelectText={(id) => {
@@ -2641,7 +2650,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           {renderPanel()}
           <EditorToolbar activeTool={activeTool} onSelect={handleToolSelect} />
           <VideoTimeline
-            onSelectClip={(index) => setCurrentClip(index)}
+            onSelectClip={selectClip}
             onAddClips={() => void addVideoClips()}
             onLongPressClip={(clipId) => setClipMenuId(clipId)}
             onSelectText={(id) => {
