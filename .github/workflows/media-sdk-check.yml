@@ -13,6 +13,7 @@ on:
       - 'store/createStore.ts'
       - 'scripts/media-sdk-layers.test.mts'
       - 'scripts/media-sdk-keyframes.test.mts'
+      - 'scripts/media-sdk-animation-export.test.mts'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
