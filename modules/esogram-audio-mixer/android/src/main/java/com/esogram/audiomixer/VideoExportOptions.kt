@@ -20,4 +20,8 @@ class VideoExportOptions : Record {
   @Field var segments: List<VideoSegmentOption>? = null
   @Field var overlays: List<VideoOverlayOption>? = null
   @Field var muted: Boolean = false
+  @Field var musicUri: String = ""
+  @Field var musicStartMs: Double = 0.0
+  @Field var musicDurationMs: Double = 0.0
+  @Field var musicVolume: Double = 1.0
 }
