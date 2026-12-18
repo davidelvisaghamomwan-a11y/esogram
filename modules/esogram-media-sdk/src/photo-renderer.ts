@@ -329,6 +329,8 @@ export async function renderVideoOverlayLayer(
   let contentHeight = renderHeight;
   let centerX = layer.x * renderWidth;
   let centerY = layer.y * renderHeight;
+  let localOffsetX = 0;
+  let localOffsetY = 0;
   if (layer.type === 'sticker') {
     contentWidth = layer.width * layer.scale * renderWidth / 1080;
     contentHeight = layer.height * layer.scale * renderHeight / 1080;
@@ -338,6 +340,8 @@ export async function renderVideoOverlayLayer(
     const family = layer.fontFamily === 'System' ? 'sans-serif' : layer.fontFamily;
     const typeface = fontManager.matchFamilyStyle(family, FontStyle.Normal);
     const font = Skia.Font(typeface, fontSize);
+    const measuredWidth = font.measureText(layer.text).width * layer.scale;
+    localOffsetX = layer.alignment === 'left' ? measuredWidth / 2 : layer.alignment === 'right' ? -measuredWidth / 2 : 0;
     contentWidth = Math.max(fontSize, font.measureText(layer.text).width) * layer.scale + fontSize * 0.9 * layer.scale;
     contentHeight = fontSize * 1.8 * layer.scale;
   } else {
@@ -359,6 +363,8 @@ export async function renderVideoOverlayLayer(
     contentHeight = localHeight * layer.scale;
   }
   const radians = layer.rotation * Math.PI / 180;
+  centerX += localOffsetX * Math.cos(radians) - localOffsetY * Math.sin(radians);
+  centerY += localOffsetX * Math.sin(radians) + localOffsetY * Math.cos(radians);
   const rotatedWidth = Math.abs(contentWidth * Math.cos(radians)) + Math.abs(contentHeight * Math.sin(radians));
   const rotatedHeight = Math.abs(contentWidth * Math.sin(radians)) + Math.abs(contentHeight * Math.cos(radians));
   const padding = Math.max(8, Math.round(Math.max(contentWidth, contentHeight) * 0.12));
