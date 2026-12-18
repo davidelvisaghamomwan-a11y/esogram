@@ -121,8 +121,8 @@ export default function AiCharactersScreen() {
         style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
     );
   }
-  function resetComposer() {  async function importInstagramProfile() {
-    const match = instagramUrl.trim().match(/(?:instagram\\.com\\/)([A-Za-z0-9._]{1,30})/i);
+  async function importInstagramProfile() {
+    const match = instagramUrl.trim().match(/(?:instagram\.com\/)([A-Za-z0-9._]{1,30})/i);
     const username = match?.[1]?.replace(/^@+/, '');
     if (!username) throw new Error('Enter a valid Instagram profile link.');
     if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
@@ -141,10 +141,11 @@ export default function AiCharactersScreen() {
       `Follower count: ${profile.followers ?? 'unknown'}`,
       'Learn the broad subject matter, tone, and recurring themes from these publicly visible captions. Do not copy captions or impersonate the owner without their authorization.',
       ...captions.map((caption, index) => `Example ${index + 1}: ${caption}`),
-    ].join('\\n').slice(0, 600));
+    ].join('\n').slice(0, 600));
     setNotice(`Imported public profile @${profile.username}. Review the character details before creating it.`);
   }
 
+  function resetComposer() {
     setDraft('');
     setBrief('');
     setPhotos([]);
