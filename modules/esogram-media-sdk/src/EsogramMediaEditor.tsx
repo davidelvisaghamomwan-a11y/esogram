@@ -530,7 +530,13 @@ export function EsogramMediaEditor({
               const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
               const index = segments.findIndex(item => item.id === selectedSegmentId);
               const canTransition = index >= 0 && index < segments.length - 1;
-              const active = (recipe.clipTransitions ?? []).some(item => item.afterSegmentId === selectedSegmentId);
+              const currentTransition = (recipe.clipTransitions ?? []).find(item => item.afterSegmentId === selectedSegmentId);
+              const active = Boolean(currentTransition);
+              const maxTransitionMs = index >= 0 && index < segments.length - 1
+                ? Math.floor(Math.min(2000,
+                  (segments[index].endMs - segments[index].startMs) / segments[index].speed,
+                  (segments[index + 1].endMs - segments[index + 1].startMs) / segments[index + 1].speed) / 250) * 250
+                : 0;
               return <Pressable accessibilityRole="button" disabled={!canTransition} onPress={() => {
                 const current = recipe.clipTransitions ?? [];
                 update({ clipTransitions: active
@@ -541,6 +547,17 @@ export function EsogramMediaEditor({
                 <Text style={styles.cropButtonText}>{!canTransition ? 'No next clip' : active ? '✓ Fade · 0.5s (tap to remove)' : '＋ Fade through black · 0.5s'}</Text>
               </Pressable>;
             })()}
+            {active && currentTransition ? <View style={styles.cropRow}>
+              <Text style={styles.infoText}>Fade duration · {(currentTransition.durationMs / 1000).toFixed(2)}s</Text>
+              <Pressable accessibilityRole="button" disabled={currentTransition.durationMs <= 100}
+                onPress={() => update({ clipTransitions: (recipe.clipTransitions ?? []).map(item => item.afterSegmentId === selectedSegmentId
+                  ? { ...item, durationMs: Math.max(100, item.durationMs - 250) } : item) })}
+                style={styles.cropButton}><Text style={styles.cropButtonText}>− 0.25s</Text></Pressable>
+              <Pressable accessibilityRole="button" disabled={currentTransition.durationMs >= maxTransitionMs}
+                onPress={() => update({ clipTransitions: (recipe.clipTransitions ?? []).map(item => item.afterSegmentId === selectedSegmentId
+                  ? { ...item, durationMs: Math.min(maxTransitionMs, item.durationMs + 250) } : item) })}
+                style={styles.cropButton}><Text style={styles.cropButtonText}>＋ 0.25s</Text></Pressable>
+            </View> : null}
           </View>
           <Pressable accessibilityRole="button" onPress={chooseMusic} style={styles.audioTrack}><Text style={styles.audioTrackText}>♫  {recipe.musicTrack ? recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : 'Add music from Esogram'}</Text></Pressable>
         </View>
@@ -602,7 +619,7 @@ export function EsogramMediaEditor({
               const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
               try {
                 const next = applyVideoSpeedRamp(segments, selectedSegmentId, 'out');
-                update({ videoSegments: next });
+                update({ videoSegments: next, clipTransitions: reconcileClipTransitions(recipe.clipTransitions, next, { [selectedSegmentId]: `${selectedSegmentId}-ramp-3` }) });
                 setSelectedSegmentId(`${selectedSegmentId}-ramp-1`);
                 setExportError(null);
               } catch (error) {
