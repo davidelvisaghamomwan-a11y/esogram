@@ -155,12 +155,21 @@ object VideoExporter {
         promise.reject("ERR_VIDEO_EXPORT", "An audio track has invalid identity, source trim, or volume.", null)
         return
       }
+      val sourceDurationMs = readDurationMs(context, track.uri)
+      if (sourceDurationMs == null || sourceDurationMs <= 0L) {
+        promise.reject("ERR_VIDEO_EXPORT", "Could not read the selected audio track.", null)
+        return
+      }
+      if (track.sourceEndMs > sourceDurationMs.toDouble()) {
+        promise.reject("ERR_VIDEO_EXPORT", "An audio track trim extends beyond the source file.", null)
+        return
+      }
       val sourceStartMs = track.sourceStartMs.toLong()
       val requestedDurationMs = (track.sourceEndMs - track.sourceStartMs).toLong()
-      val availableMs = readDurationMs(context, track.uri)?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
-      val clipDurationMs = min(requestedDurationMs, min(availableMs, expectedDurationMs - track.startAtMs.toLong()))
+      val remainingTimelineMs = expectedDurationMs - track.startAtMs.toLong()
+      val clipDurationMs = min(requestedDurationMs, remainingTimelineMs)
       if (clipDurationMs <= 0L) {
-        promise.reject("ERR_VIDEO_EXPORT", "An audio track trim is outside its source file.", null)
+        promise.reject("ERR_VIDEO_EXPORT", "An audio track trim is outside the export timeline.", null)
         return
       }
       val audioItem = MediaItem.Builder()
