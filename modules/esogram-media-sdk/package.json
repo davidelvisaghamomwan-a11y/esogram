@@ -11,6 +11,7 @@
     "expo-video": ">=3",
     "expo-image-manipulator": ">=14",
     "@shopify/react-native-skia": ">=2.2",
-    "expo-file-system": ">=19"
+    "expo-file-system": ">=19",
+    "expo-image": ">=3"
   }
 }
