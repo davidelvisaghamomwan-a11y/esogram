@@ -6,6 +6,7 @@ import expo.modules.kotlin.records.Record
 class VideoSegmentOption : Record {
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
+  @Field var speed: Double = 1.0
 }
 
 class VideoOverlayOption : Record {
