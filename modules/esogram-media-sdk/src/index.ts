@@ -44,4 +44,4 @@ export {
   type GiphySticker,
 } from './giphy';
 
-export { buildVideoTimelinePlan, createVideoTimeline, splitVideoSegment, type VideoTimeline, type VideoTimelinePlan, type VideoSegment, type VideoAudioTrack } from './video-timeline';
+export { addVideoAudioTrack, buildVideoTimelinePlan, createVideoTimeline, createVideoTimelineFromRecipe, removeVideoAudioTrack, splitVideoSegment, type VideoTimeline, type VideoTimelinePlan, type VideoSegment, type VideoAudioTrack } from './video-timeline';
