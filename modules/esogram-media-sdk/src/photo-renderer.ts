@@ -268,7 +268,7 @@ export async function renderPhoto(
   }
   surface.flush();
   const rendered = surface.makeImageSnapshot();
-  const bytes = rendered.encodeToBytes(ImageFormat.JPEG, Math.max(70, Math.min(100, quality)));
+  // Keep the encoder input finite; NaN otherwise propagates through Math.min/Math.max.\n  const jpegQuality = Number.isFinite(quality) ? Math.round(Math.max(70, Math.min(100, quality))) : 96;\n  const bytes = rendered.encodeToBytes(ImageFormat.JPEG, jpegQuality);
   if (!bytes?.length) throw new Error('Skia failed to encode the rendered photo.');
   const output = new File(Paths.cache, `esogram-rendered-${Date.now()}.jpg`);
   await output.write(bytes);
