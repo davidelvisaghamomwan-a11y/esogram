@@ -86,6 +86,28 @@ export function removePhotoLayer(layers: PhotoLayer[], id: string): PhotoLayer[]
   return layers.filter(layer => layer.id !== id);
 }
 
+/** Append a stroke to the shared drawing layer, preserving paint/eraser order. */
+export function appendDrawingStroke(
+  layers: PhotoLayer[],
+  stroke: DrawingStroke,
+): { layers: PhotoLayer[]; layerId: string } {
+  const existing = layers.find((layer): layer is DrawingLayer => layer.type === 'drawing');
+  if (existing) {
+    return {
+      layers: updatePhotoLayer(layers, existing.id, { strokes: [...existing.strokes, stroke] }),
+      layerId: existing.id,
+    };
+  }
+  const layerId = `drawing-${stroke.id}`;
+  const layer: DrawingLayer = {
+    ...createDefaultTransform(),
+    id: layerId,
+    type: 'drawing',
+    strokes: [stroke],
+  };
+  return { layers: addPhotoLayer(layers, layer), layerId };
+}
+
 export function reorderPhotoLayer(layers: PhotoLayer[], id: string, targetIndex: number): PhotoLayer[] {
   const from = layers.findIndex(layer => layer.id === id);
   if (from < 0) return layers;
