@@ -64,6 +64,25 @@ const videoAsset = { uri: 'file:///camera.mp4', kind: 'video' as const, duration
 const recipe = { ...createDefaultRecipe(videoAsset, 'reel'), trimStartMs: 1000, trimEndMs: 9000, speed: 2, muted: true,
   musicStartMs: 3000, musicEndMs: 11000, musicVolume: 0.65,
   musicTrack: { id: 'licensed-track-1', title: 'Track', artist: 'Artist', uri: 'file:///music.m4a', durationMs: 30000 } };
+const recipeWithVoiceover = {
+  ...recipe,
+  audioTracks: [{ id: 'voiceover-1', uri: 'file:///voice.m4a', startAtMs: 1250,
+    sourceStartMs: 500, sourceEndMs: 6500, volume: 0.8, loop: false }],
+};
+const multiTrackTimeline = createVideoTimelineFromRecipe(videoAsset, recipeWithVoiceover);
+const multiTrackPlan = buildVideoTimelinePlan(multiTrackTimeline);
+equal(multiTrackPlan.audioTracks.length, 2, 'recipe converts soundtrack and voiceover into independent tracks');
+equal([multiTrackPlan.audioTracks[1].startAtMs, multiTrackPlan.audioTracks[1].sourceStartMs,
+  multiTrackPlan.audioTracks[1].sourceEndMs, multiTrackPlan.audioTracks[1].volume],
+  [1250, 500, 6500, 0.8], 'voiceover placement, source trim and volume are retained');
+let rejectedInvalidTrackPlacement = false;
+try {
+  createVideoTimelineFromRecipe(videoAsset, { ...recipe, audioTracks: [{
+    id: 'late-track', uri: 'file:///late.m4a', startAtMs: -1,
+    sourceStartMs: 0, sourceEndMs: 1000, volume: 1, loop: false,
+  }] });
+} catch { rejectedInvalidTrackPlacement = true; }
+ok(rejectedInvalidTrackPlacement, 'negative audio track placement is rejected');
 const recipeTimeline = createVideoTimelineFromRecipe(videoAsset, recipe);
 const recipePlan = buildVideoTimelinePlan(recipeTimeline);
 equal(recipePlan.outputDurationMs, 4000, 'recipe trim and speed produce the expected output duration');
