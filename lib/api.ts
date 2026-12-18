@@ -15,6 +15,8 @@ import {
   GoogleAuthProvider,
   FacebookAuthProvider,
   signInWithCredential,
+  signInWithRedirect,
+  getRedirectResult,
   sendEmailVerification,
   sendPasswordResetEmail as firebaseSendPasswordResetEmail,
   signInWithEmailAndPassword,
@@ -270,6 +272,32 @@ export async function signInWithGoogleIdToken(
   try {
     const credential = GoogleAuthProvider.credential(idToken);
     const result = await signInWithCredential(instance, credential);
+    return await resolveGoogleProfile(result.user);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Starts a full-page Google redirect, which works reliably in mobile browsers. */
+export async function beginGoogleRedirectSignIn(): Promise<void> {
+  const instance = authInstance();
+  const provider = new GoogleAuthProvider();
+  provider.addScope('email');
+  provider.addScope('openid');
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    await signInWithRedirect(instance, provider);
+  } catch (err) {
+    throw firebaseError(err);
+  }
+}
+
+/** Completes a Google redirect after the browser returns to Esogram. */
+export async function completeGoogleRedirectSignIn(): Promise<{ profile: UserProfile | null; displayName: string } | null> {
+  const instance = authInstance();
+  try {
+    const result = await getRedirectResult(instance);
+    if (!result) return null;
     return await resolveGoogleProfile(result.user);
   } catch (err) {
     throw firebaseError(err);
