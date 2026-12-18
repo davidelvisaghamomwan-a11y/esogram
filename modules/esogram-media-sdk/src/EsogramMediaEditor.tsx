@@ -157,19 +157,28 @@ export function EsogramMediaEditor({
   const chooseCrop = (cropPreset: CropPreset) => update({ cropPreset });
   const chooseFilter = (filter: MediaFilter) => { setSelectedFilter(filter); update({ filter }); };
   const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
+  // Drawing coordinates are normalized to the actual contained photo, not
+  // the larger preview viewport (which can include letterboxed margins).
+  const toPhotoPoint = (x: number, y: number): DrawingPoint => {
+    const imageLeft = (previewSize.width - cropPreview.imageWidth) / 2;
+    const imageTop = (previewSize.height - cropPreview.imageHeight) / 2;
+    return {
+      x: cropPreview.imageWidth > 0
+        ? Math.max(0, Math.min(1, (x - imageLeft) / cropPreview.imageWidth)) : 0,
+      y: cropPreview.imageHeight > 0
+        ? Math.max(0, Math.min(1, (y - imageTop) / cropPreview.imageHeight)) : 0,
+    };
+  };
   const drawingResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => activeTool === 'draw',
     onMoveShouldSetPanResponder: () => activeTool === 'draw',
     onPanResponderGrant: event => {
-      if (!previewSize.width || !previewSize.height) return;
-      drawingPoints.current = [{ x: Math.max(0, Math.min(1, event.nativeEvent.locationX / previewSize.width)), y: Math.max(0, Math.min(1, event.nativeEvent.locationY / previewSize.height)) }];
+      if (!previewSize.width || !previewSize.height || !cropPreview.imageWidth || !cropPreview.imageHeight) return;
+      drawingPoints.current = [toPhotoPoint(event.nativeEvent.locationX, event.nativeEvent.locationY)];
     },
     onPanResponderMove: event => {
-      if (!previewSize.width || !previewSize.height) return;
-      drawingPoints.current.push({
-        x: Math.max(0, Math.min(1, event.nativeEvent.locationX / previewSize.width)),
-        y: Math.max(0, Math.min(1, event.nativeEvent.locationY / previewSize.height)),
-      });
+      if (!previewSize.width || !previewSize.height || !cropPreview.imageWidth || !cropPreview.imageHeight) return;
+      drawingPoints.current.push(toPhotoPoint(event.nativeEvent.locationX, event.nativeEvent.locationY));
     },
     onPanResponderRelease: () => {
       if (drawingPoints.current.length < 2) { drawingPoints.current = []; return; }
@@ -183,7 +192,7 @@ export function EsogramMediaEditor({
       setSelectedLayerId(result.layerId);
       drawingPoints.current = [];
     },
-  }), [activeTool, previewSize.width, previewSize.height, drawingColor, brushWidth, recipe.layers]);
+  }), [activeTool, previewSize.width, previewSize.height, cropPreview.imageWidth, cropPreview.imageHeight, drawingColor, brushWidth, recipe.layers]);
 
 
   return (
