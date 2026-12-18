@@ -13,6 +13,7 @@ export type AudioMixOptions = {
 export type AudioMixResult = { uri: string; durationMs: number };
 export type VideoExportSegment = { startMs: number; endMs: number; speed?: number };
 export type VideoExportOverlay = { imageUri: string; startMs: number; endMs: number; opacity?: number };
+export type VideoExportTransition = { atMs: number; durationMs: number; style: 'fade-black' };
 export type VideoExportAudioTrack = {
   id: string;
   uri: string;
@@ -27,6 +28,7 @@ export type VideoExportOptions = {
   overlays?: VideoExportOverlay[];
   muted?: boolean;
   audioTracks?: VideoExportAudioTrack[];
+  transitions?: VideoExportTransition[];
   /** Legacy single-track fields retained for older callers. */
   musicUri?: string;
   musicStartMs?: number;
