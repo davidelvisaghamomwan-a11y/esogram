@@ -65,28 +65,33 @@ export default function MediaStudioRoute() {
         }}
         onRequestExport={async (sourceAsset, recipe, exportedUri) => {
           if (sourceAsset.kind === 'video') {
-            if (mode !== 'reel') {
-              Alert.alert('Choose Reel mode', 'Video exports from Media Studio currently continue into Esogram Reels.');
-              return;
-            }
             const output = await exportVideo(sourceAsset, recipe);
             const store = useCreateStore.getState();
-            store.setKind('reel');
-            store.setMedia([{
-              uri: output.uri, originalUri: sourceAsset.uri, type: 'video',
-              fileName: 'esogram-edited-reel.mp4', mimeType: 'video/mp4', fileSize: null,
+            const editedVideo = {
+              uri: output.uri, originalUri: sourceAsset.uri, type: 'video' as const,
+              fileName: 'esogram-edited-video.mp4', mimeType: 'video/mp4', fileSize: null,
               width: sourceAsset.width ?? 0, height: sourceAsset.height ?? 0,
               duration: output.durationMs / 1000, editedExport: true,
-            }]);
-            store.setVideoVolume(recipe.muted ? 0 : 1);
+            };
+
+            // The native renderer already mixes the selected soundtrack into the MP4.
+            // Do not add the same track again in the publishing flow.
+            if (mode === 'story') {
+              router.replace({
+                pathname: '/story/editor',
+                params: { uri: output.uri, kind: 'video', duration: String(output.durationMs) },
+              });
+              return;
+            }
+
+            store.setKind(mode === 'reel' ? 'reel' : 'post');
+            store.setMedia([editedVideo]);
+            store.setVideoVolume(1);
             store.setMusicVolume(1);
-            store.setMusic(recipe.musicTrack ? {
-              id: recipe.musicTrack.id, title: recipe.musicTrack.title, artist: recipe.musicTrack.artist,
-              previewUrl: recipe.musicTrack.uri, startTime: 0,
-              duration: Math.min(output.durationMs, recipe.musicTrack.durationMs) / 1000,
-              trackDuration: recipe.musicTrack.durationMs / 1000,
-            } : null);
-            router.replace('/create/reel/caption' as never);
+            store.setMusic(null);
+
+            if (mode === 'reel') router.replace('/create/reel/caption' as never);
+            else router.replace('/create/caption' as never);
             return;
           }
           if (!exportedUri) throw new Error('The photo renderer did not return an exported image.');
@@ -117,7 +122,7 @@ export default function MediaStudioRoute() {
         <Text style={styles.subtitle}>ESOGRAM MEDIA STUDIO</Text>
       </View>
       <Text style={styles.title}>Create something worth sharing.</Text>
-      <Text style={styles.description}>Edit your photo, then continue straight to Esogram's Post or Story publishing flow.</Text>
+      <Text style={styles.description}>Edit photos and videos, then continue directly to Esogram Posts, Reels or Stories.</Text>
       <View style={styles.modeRow}>
         {(['post', 'story', 'reel'] as const).map(item => (
           <Pressable key={item} onPress={() => setMode(item)} style={[styles.mode, mode === item && styles.modeActive]}>
@@ -128,7 +133,7 @@ export default function MediaStudioRoute() {
       <Pressable onPress={pickMedia} disabled={busy} style={styles.pickButton}>
         {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.pickText}>Choose photo or video</Text>}
       </Pressable>
-      <Text style={styles.note}>Edited photos continue to Posts or Stories. Edited videos are rendered natively and continue to Reel publishing; device export checks are running.</Text>
+      <Text style={styles.note}>Edited photos continue to Posts or Stories. Edited videos continue to Posts, Reels or Stories with the soundtrack already mixed into the exported MP4.</Text>
     </SafeAreaView>
   );
 }
