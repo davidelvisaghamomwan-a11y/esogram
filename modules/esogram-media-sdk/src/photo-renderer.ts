@@ -16,7 +16,7 @@ type Matrix = number[];
 
 /** Decode both local media-picker URIs and remote GIPHY URLs into Skia data. */
 async function loadSkiaData(uri: string) {
-  if (/^https?:\\/\\//i.test(uri)) {
+  if (uri.startsWith('https://') || uri.startsWith('http://')) {
     const response = await fetch(uri);
     if (!response.ok) throw new Error(`Could not download media layer (${response.status}).`);
     return Skia.Data.fromBytes(new Uint8Array(await response.arrayBuffer()));
