@@ -1,4 +1,4 @@
-import { ImageFormat, Skia } from '@shopify/react-native-skia';
+import { ImageFormat, Skia, type SkCanvas } from '@shopify/react-native-skia';
 import { File, Paths } from 'expo-file-system';
 import * as ImageManipulator from 'expo-image-manipulator';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
@@ -58,11 +58,11 @@ function makePaint(color: string, opacity: number, antiAlias = true) {
   return paint;
 }
 
-function drawTextLayer(canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOffscreen>['getCanvas']>, layer: TextLayer, width: number, height: number) {
+function drawTextLayer(canvas: SkCanvas, layer: TextLayer, width: number, height: number) {
   const font = Skia.Font(Skia.FontMgr.System(), Math.max(8, layer.fontSize * Math.max(width, height) / 1080));
   const textWidth = font.measureText(layer.text).width;
-  const x = layer.x * width - (layer.alignment === 'center' ? textWidth / 2 : layer.alignment === 'right' ? textWidth : 0);
-  const y = layer.y * height;
+  const x = layer.alignment === 'center' ? -textWidth / 2 : layer.alignment === 'right' ? -textWidth : 0;
+  const y = 0;
   const paint = makePaint(layer.color, layer.opacity);
   if (layer.shadowColor) {
     const shadow = makePaint(layer.shadowColor, layer.opacity);
@@ -71,7 +71,7 @@ function drawTextLayer(canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOff
   }
   if (layer.strokeColor && (layer.strokeWidth ?? 0) > 0) {
     const stroke = makePaint(layer.strokeColor, layer.opacity);
-    stroke.setStyle(1);
+    stroke.setStyle(Skia.PaintStyle.Stroke);
     stroke.setStrokeWidth(layer.strokeWidth ?? 1);
     canvas.drawText(layer.text, x, y, stroke, font);
   }
@@ -79,7 +79,7 @@ function drawTextLayer(canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOff
 }
 
 async function drawStickerLayer(
-  canvas: ReturnType<ReturnType<typeof Skia.Surface.MakeOffscreen>['getCanvas']>,
+  canvas: SkCanvas,
   layer: StickerLayer,
   width: number,
   height: number,
@@ -124,10 +124,10 @@ function drawDrawingLayer(
       path.lineTo((point.x - 0.5) * width, (point.y - 0.5) * height);
     }
     const paint = makePaint(stroke.color, stroke.opacity * layer.opacity);
-    paint.setStyle(1);
+    paint.setStyle(Skia.PaintStyle.Stroke);
     paint.setStrokeWidth(Math.max(1, stroke.width * Math.max(width, height) / 1080));
-    paint.setStrokeCap(1);
-    paint.setStrokeJoin(1);
+    paint.setStrokeCap(Skia.StrokeCap.Round);
+    paint.setStrokeJoin(Skia.StrokeJoin.Round);
     canvas.drawPath(path, paint);
   }
   canvas.restore();
