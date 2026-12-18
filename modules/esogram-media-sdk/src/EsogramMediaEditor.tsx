@@ -67,16 +67,41 @@ export function EsogramMediaEditor({
   const videoPlayer = useVideoPlayer(asset.kind === 'video' ? asset.uri : null, player => {
     player.loop = true; player.muted = true; player.play();
   });
+  const previewSegmentIndexRef = useRef(-1);
   useEffect(() => {
     if (asset.kind !== 'video') return;
     videoPlayer.muted = recipe.muted;
-    videoPlayer.playbackRate = recipe.speed;
-  }, [asset.kind, recipe.muted, recipe.speed, videoPlayer]);
+  }, [asset.kind, recipe.muted, videoPlayer]);
   useEffect(() => {
     if (asset.kind !== 'video') return;
+    const segments = recipe.videoSegments?.length
+      ? recipe.videoSegments
+      : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
+    previewSegmentIndexRef.current = -1;
     const timer = setInterval(() => {
-      const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }];
-      setPlayheadMs(mapSourceTimeToOutputTime(segments, videoPlayer.currentTime * 1000));
+      const sourceTimeMs = videoPlayer.currentTime * 1000;
+      let segmentIndex = segments.findIndex(segment =>
+        sourceTimeMs >= segment.startMs && sourceTimeMs < segment.endMs
+      );
+      if (segmentIndex < 0) {
+        // Skip trimmed/deleted gaps and loop to the first retained clip at the end.
+        segmentIndex = segments.findIndex(segment => segment.startMs > sourceTimeMs);
+        if (segmentIndex < 0) segmentIndex = 0;
+        const nextSegment = segments[segmentIndex];
+        if (nextSegment) {
+          videoPlayer.currentTime = nextSegment.startMs / 1000;
+          videoPlayer.play();
+        }
+      }
+      const activeSegment = segments[segmentIndex];
+      if (activeSegment) {
+        if (previewSegmentIndexRef.current !== segmentIndex) {
+          videoPlayer.playbackRate = activeSegment.speed;
+          previewSegmentIndexRef.current = segmentIndex;
+        }
+        setPlayheadMs(mapSourceTimeToOutputTime(segments, activeSegment.startMs <= sourceTimeMs && sourceTimeMs < activeSegment.endMs
+          ? sourceTimeMs : activeSegment.startMs));
+      }
     }, 80);
     return () => clearInterval(timer);
   }, [asset.kind, videoPlayer, recipe.trimStartMs, recipe.trimEndMs, recipe.speed, recipe.videoSegments, asset.durationMs]);
