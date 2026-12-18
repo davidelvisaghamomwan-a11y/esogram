@@ -38,6 +38,10 @@ export type VideoExportOptions = {
   segments: VideoExportSegment[];
   overlays?: VideoExportOverlay[];
   muted?: boolean;
+  musicUri?: string;
+  musicStartMs?: number;
+  musicDurationMs?: number;
+  musicVolume?: number;
 };
 
 type NativeAudioMixer = {
