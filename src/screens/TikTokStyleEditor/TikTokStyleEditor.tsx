@@ -16,12 +16,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
-import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
+import { Audio, ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
-import { buildEditorData, type DrawStroke } from './editorData';
+import { buildEditorData, type DrawStroke, type MusicChoice } from './editorData';
+import { fetchGlobalTracks, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
+import { getAudiusStreamUrl } from '@/lib/audius';
+import { useMusicStore } from '@/store/musicStore';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
@@ -74,6 +77,10 @@ const CAPTURE_HEIGHT = 640;
 const PHOTO_EXPORT_WIDTH = 1080;
 /** Where Save draft keeps the last draft on this device. */
 const DRAFT_KEY = 'esogram.editor-draft';
+const SOUND_TABS: { id: 'forYou' | 'favorites'; label: string }[] = [
+  { id: 'forYou', label: 'For you' },
+  { id: 'favorites', label: 'Favorites' },
+];
 
 export type TikTokStyleEditorProps = {
   assets: MediaAsset[];
@@ -287,6 +294,19 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
   const [coverText, setCoverText] = useState('');
   const [coverColor, setCoverColor] = useState(TEXT_COLORS[0]);
+  const [soundTab, setSoundTab] = useState<'forYou' | 'favorites'>('forYou');
+  const [soundQuery, setSoundQuery] = useState('');
+  const [soundRows, setSoundRows] = useState<AudioTrack[]>([]);
+  const [soundLoading, setSoundLoading] = useState(false);
+  const [soundError, setSoundError] = useState<string | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const [music, setMusic] = useState<MusicChoice | null>(null);
+  const [musicVolume, setMusicVolume] = useState(1);
+  const [videoVolume, setVideoVolume] = useState(1);
+  const previewSound = useRef<Audio.Sound | null>(null);
+  const savedIds = useMusicStore((state) => state.savedIds);
+  const savedTracks = useMusicStore((state) => state.savedTracks);
+  const libraryTracks = useMusicStore((state) => state.tracks);
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -481,7 +501,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -574,9 +594,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         media,
         cover: coverUri,
         caption,
-        music: null,
+        music,
+        musicVolume,
+        videoVolume,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -592,7 +614,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, onPosted, picked, screenHeight, screenWidth, strokes]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -628,6 +650,106 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setError('Could not open your pictures.');
     }
   }, []);
+
+  // Plays one track at a time; a second tap on the same track stops it.
+  const stopPreview = useCallback(async () => {
+    const sound = previewSound.current;
+    previewSound.current = null;
+    setPreviewId(null);
+    if (sound) {
+      try {
+        await sound.stopAsync();
+        await sound.unloadAsync();
+      } catch {
+        // The sound was already released.
+      }
+    }
+  }, []);
+
+  useEffect(() => () => void stopPreview(), [stopPreview]);
+
+  const togglePreview = useCallback(
+    async (track: AudioTrack) => {
+      if (previewId === track.id) {
+        await stopPreview();
+        return;
+      }
+      await stopPreview();
+      try {
+        await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: false });
+        const { sound } = await Audio.Sound.createAsync({ uri: getAudiusStreamUrl(track.id) }, { shouldPlay: true });
+        previewSound.current = sound;
+        setPreviewId(track.id);
+        sound.setOnPlaybackStatusUpdate((status) => {
+          if (status.isLoaded && status.didJustFinish) void stopPreview();
+        });
+      } catch {
+        setSoundError('Could not play this song. Try again.');
+      }
+    },
+    [previewId, stopPreview]
+  );
+
+  const closeSounds = useCallback(() => {
+    void stopPreview();
+    setSoundOpen(false);
+  }, [stopPreview]);
+
+  const chooseSound = useCallback(
+    (track: AudioTrack) => {
+      void stopPreview();
+      setMusic({ id: track.id, title: track.title, artist: track.artist, startTime: 0, trackDuration: track.durationSec });
+      useMusicStore.getState().remember(track.id);
+      setSoundOpen(false);
+    },
+    [stopPreview]
+  );
+
+  const removeSound = useCallback(() => {
+    void stopPreview();
+    setMusic(null);
+  }, [stopPreview]);
+
+  // Trending tracks, or search results, load while the sheet is open on For you.
+  useEffect(() => {
+    if (!soundOpen || soundTab !== 'forYou') return;
+    let active = true;
+    const query = soundQuery.trim();
+    setSoundLoading(true);
+    setSoundError(null);
+    const timer = setTimeout(() => {
+      fetchGlobalTracks(query)
+        .then((rows) => {
+          if (active) setSoundRows(rows);
+        })
+        .catch(() => {
+          if (active) setSoundError(MUSIC_UNAVAILABLE);
+        })
+        .finally(() => {
+          if (active) setSoundLoading(false);
+        });
+    }, query ? 350 : 0);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [soundOpen, soundTab, soundQuery]);
+
+  const favoriteTracks = useMemo(
+    () =>
+      savedIds
+        .map((id) => libraryTracks.find((track) => track.id === id) ?? savedTracks[id])
+        .filter((track): track is AudioTrack => Boolean(track)),
+    [libraryTracks, savedIds, savedTracks]
+  );
+
+  const visibleRows = useMemo(() => {
+    if (soundTab === 'forYou') return soundRows;
+    const query = soundQuery.trim().toLowerCase();
+    return favoriteTracks.filter(
+      (track) => !query || track.title.toLowerCase().includes(query) || track.artist.toLowerCase().includes(query)
+    );
+  }, [favoriteTracks, soundQuery, soundRows, soundTab]);
 
   const startDrawing = useCallback(() => {
     setPanel(null);
@@ -678,14 +800,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
         caption,
         audience,
-        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes }),
+        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume }),
       };
       await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
       setNotice('Draft saved on this device.');
     } catch {
       setError('Could not save the draft.');
     }
-  }, [audience, caption, picked, strokes]);
+  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume]);
 
   // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
   const postStory = useCallback(async () => {
@@ -748,6 +870,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
   const visibleTexts = texts.filter(isVisible);
   const coverPreviewWidth = Math.round(screenWidth * 0.5);
+  // How far into the track the clip can start, so the clip still fits inside it.
+  const maxSoundStart = music ? Math.max(0, (music.trackDuration ?? 0) - totalSeconds) : 0;
   const visibleStickers = stickers.filter(isVisible);
   const clipName = (type: string) => (type === 'photo' ? 'Photo' : 'Clip');
 
@@ -844,8 +968,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <Text style={styles.iconLabel}>{step === 'edit' ? '✕' : '‹'}</Text>
         </Pressable>
         {step === 'edit' ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Add sound" onPress={() => setSoundOpen(true)} disabled={busy} style={styles.soundButton}>
-            <Text style={styles.soundLabel}>♫ Add sound</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={music ? `Change sound, ${music.title}` : 'Add sound'}
+            onPress={() => setSoundOpen(true)}
+            disabled={busy}
+            style={styles.soundButton}>
+            <Text style={styles.soundLabel} numberOfLines={1}>
+              ♫ {music ? music.title : 'Add sound'}
+            </Text>
           </Pressable>
         ) : (
           <Text style={styles.duration}>{totalSeconds.toFixed(1)}s</Text>
@@ -1141,14 +1272,98 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         </View>
       ) : null}
 
-      {/* Add sound sheet: sounds are not in the editor yet, so it says so. */}
-      <Modal visible={soundOpen} transparent animationType="slide" onRequestClose={() => setSoundOpen(false)}>
+      {/* Sounds sheet: the Audius catalogue (For you, search) and saved tracks (Favorites). */}
+      <Modal visible={soundOpen} transparent animationType="slide" onRequestClose={closeSounds}>
         <View style={styles.sheetScrim}>
-          <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Dismiss sounds" onPress={() => setSoundOpen(false)} />
-          <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>Sounds</Text>
-            <Text style={styles.sheetText}>Sounds are not available in the editor yet. Your post keeps its own audio.</Text>
-            <ToolButton label="Close" onPress={() => setSoundOpen(false)} />
+          <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close sounds" onPress={closeSounds} />
+          <View style={styles.soundSheet}>
+            <View style={styles.filterHeader}>
+              <Text style={styles.sectionLabel}>Sounds</Text>
+              <ToolButton label="Close" onPress={closeSounds} />
+            </View>
+            <TextInput
+              value={soundQuery}
+              onChangeText={setSoundQuery}
+              placeholder="Search sounds"
+              placeholderTextColor={colors.textMuted}
+              autoCorrect={false}
+              style={styles.caption}
+            />
+            <View style={styles.audienceRow}>
+              {SOUND_TABS.map((tab) => (
+                <Pressable
+                  key={tab.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: soundTab === tab.id }}
+                  onPress={() => setSoundTab(tab.id)}
+                  style={[styles.chip, soundTab === tab.id && styles.chipSelected]}>
+                  <Text style={[styles.chipLabel, soundTab === tab.id && styles.chipLabelSelected]}>{tab.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            {clips[0]?.type === 'photo' ? <Text style={styles.hint}>Music is added to videos only. Photo posts have no soundtrack.</Text> : null}
+            {soundError ? <Text style={styles.error}>{soundError}</Text> : null}
+            <ScrollView style={styles.soundList} contentContainerStyle={styles.soundListContent}>
+              {soundLoading ? <ActivityIndicator color={colors.text} /> : null}
+              {!soundLoading && visibleRows.length === 0 ? (
+                <Text style={styles.hint}>{soundTab === 'favorites' ? 'No favourites yet.' : 'No sounds found.'}</Text>
+              ) : null}
+              {visibleRows.map((track) => {
+                const playing = previewId === track.id;
+                const favourite = savedIds.includes(track.id);
+                const chosen = music?.id === track.id;
+                return (
+                  <View key={`${soundTab}-${track.id}`} style={[styles.soundRow, chosen && styles.chipSelected]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`${playing ? 'Pause' : 'Play'} ${track.title}`}
+                      onPress={() => void togglePreview(track)}
+                      style={styles.iconButton}>
+                      <Text style={styles.iconLabel}>{playing ? '❚❚' : '▶'}</Text>
+                    </Pressable>
+                    <View style={styles.soundText}>
+                      <Text style={styles.chipLabel} numberOfLines={1}>{track.title}</Text>
+                      <Text style={styles.hint} numberOfLines={1}>{track.artist}</Text>
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={favourite ? `Remove ${track.title} from favourites` : `Add ${track.title} to favourites`}
+                      onPress={() => useMusicStore.getState().toggleSave(track.id, track)}
+                      style={styles.iconButton}>
+                      <Text style={styles.iconLabel}>{favourite ? '♥' : '♡'}</Text>
+                    </Pressable>
+                    <ToolButton label="Use" disabled={busy} onPress={() => chooseSound(track)} />
+                  </View>
+                );
+              })}
+            </ScrollView>
+            {music ? (
+              <View style={styles.soundSelected}>
+                <View style={styles.filterHeader}>
+                  <Text style={styles.sectionLabel} numberOfLines={1}>Selected: {music.title}</Text>
+                  <ToolButton label="Remove" onPress={removeSound} />
+                </View>
+                {maxSoundStart > 0 ? (
+                  <View style={styles.sliderRow}>
+                    <Text style={styles.sectionLabel}>Start {music.startTime.toFixed(1)}s</Text>
+                    <CustomSlider
+                      value={music.startTime}
+                      min={0}
+                      max={maxSoundStart}
+                      onChangeEnd={(value) => setMusic((current) => (current ? { ...current, startTime: Math.round(value * 10) / 10 } : current))}
+                    />
+                  </View>
+                ) : null}
+                <View style={styles.sliderRow}>
+                  <Text style={styles.sectionLabel}>Music volume {Math.round(musicVolume * 100)}</Text>
+                  <CustomSlider value={musicVolume * 100} min={0} max={100} onChangeEnd={(value) => setMusicVolume(Math.round(value) / 100)} />
+                </View>
+                <View style={styles.sliderRow}>
+                  <Text style={styles.sectionLabel}>Original volume {Math.round(videoVolume * 100)}</Text>
+                  <CustomSlider value={videoVolume * 100} min={0} max={100} onChangeEnd={(value) => setVideoVolume(Math.round(value) / 100)} />
+                </View>
+              </View>
+            ) : null}
           </View>
         </View>
       </Modal>
@@ -1289,7 +1504,7 @@ function makeStyles(colors: ThemeColors) {
     textButtonLabel: { color: colors.accent, fontSize: 16, fontWeight: '600' },
     topBar: { position: 'absolute', top: 48, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
     topSpacer: { width: TOUCH, height: TOUCH },
-    soundButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
+    soundButton: { maxWidth: '70%', minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     soundLabel: { color: colors.text, fontSize: 15, fontWeight: '600' },
     bottomPanelAboveBar: { bottom: 80 },
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
@@ -1304,6 +1519,12 @@ function makeStyles(colors: ThemeColors) {
     filterThumb: { width: TOUCH * 1.5, height: TOUCH * 2, borderRadius: radius.md, overflow: 'hidden', backgroundColor: colors.overlayFill, borderWidth: 3, borderColor: 'transparent' },
     filterThumbSelected: { borderColor: colors.accent },
     filterName: { color: colors.textMuted, fontSize: 12 },
+    soundSheet: { maxHeight: '80%', padding: 16, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.surface },
+    soundList: { flexShrink: 1 },
+    soundListContent: { gap: 8 },
+    soundRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 6, borderRadius: radius.md },
+    soundText: { flex: 1, gap: 2 },
+    soundSelected: { gap: 10, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.overlayFill },
     coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
     sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     sheetBackdrop: { flex: 1 },

@@ -13,7 +13,21 @@ export type DrawStroke = {
   points: [number, number][];
 };
 
+/** The added sound: which track, where its clip starts, and the track's length. */
+export type MusicChoice = {
+  id: string;
+  title: string;
+  artist: string;
+  startTime: number;
+  trackDuration?: number;
+};
+
 export type EditorDataSource = {
+  music: MusicChoice | null;
+  /** 0 to 1: the added sound's level in the mix. */
+  musicVolume: number;
+  /** 0 to 1: the video's own sound level in the mix. */
+  videoVolume: number;
   filter: string;
   filterIntensity: number;
   speed: number;
@@ -34,6 +48,9 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     speed: state.speed,
     texts: state.texts,
     stickers: state.stickers,
+    music: state.music,
+    music_volume: state.musicVolume,
+    video_volume: state.videoVolume,
     drawings: state.drawings.map((stroke) => ({
       color: stroke.color,
       size: stroke.size,
