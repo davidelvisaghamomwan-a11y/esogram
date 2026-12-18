@@ -70,6 +70,17 @@ equal(recipePlan.outputDurationMs, 4000, 'recipe trim and speed produce the expe
 equal(recipePlan.muted, true, 'recipe preserves original audio mute setting');
 equal(recipePlan.audioTracks[0].uri, 'file:///music.m4a', 'selected soundtrack becomes a timeline audio track');
 equal([recipePlan.audioTracks[0].sourceStartMs, recipePlan.audioTracks[0].sourceEndMs, recipePlan.audioTracks[0].volume], [3000, 11000, 0.65], 'music trim and volume are retained in the timeline plan');
+let rejectedInvalidMusicTrim = false;
+try {
+  createVideoTimelineFromRecipe(videoAsset, { ...recipe, musicEndMs: 31000 });
+} catch { rejectedInvalidMusicTrim = true; }
+ok(rejectedInvalidMusicTrim, 'music trim cannot extend beyond the selected audio file');
+let rejectedInvalidMusicVolume = false;
+try {
+  createVideoTimelineFromRecipe(videoAsset, { ...recipe, musicVolume: 1.5 });
+} catch { rejectedInvalidMusicVolume = true; }
+ok(rejectedInvalidMusicVolume, 'music volume outside the supported range is rejected');
+
 const withVoice = addVideoAudioTrack(recipeTimeline, { id: 'voice', uri: 'file:///voice.m4a', startAtMs: 500, sourceStartMs: 0, volume: 0.8, loop: false });
 equal(withVoice.audioTracks.length, 2, 'timeline supports multiple separately mixed audio tracks');
 equal(removeVideoAudioTrack(withVoice, 'voice').audioTracks.length, 1, 'timeline can remove a selected audio track');
