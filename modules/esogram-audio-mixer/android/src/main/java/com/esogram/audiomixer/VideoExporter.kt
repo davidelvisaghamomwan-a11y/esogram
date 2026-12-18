@@ -219,13 +219,20 @@ object VideoExporter {
     private val startUs: Long,
     private val endUs: Long,
   ) : BitmapOverlay() {
-    override fun configure(videoSize: Size) = Unit
+    private var scaleX = 1f
+    private var scaleY = 1f
+    override fun configure(videoSize: Size) {
+      if (videoSize.width > 0 && videoSize.height > 0) {
+        scaleX = videoSize.width.toFloat() / bitmap.width.toFloat()
+        scaleY = videoSize.height.toFloat() / bitmap.height.toFloat()
+      }
+    }
     override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
     override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
       val duration = (endUs - startUs).coerceAtLeast(1L).toFloat()
       val progress = ((presentationTimeUs - startUs).toFloat() / duration).coerceIn(0f, 1f)
       val alpha = if (progress <= 0.5f) progress * 2f else (1f - progress) * 2f
-      return StaticOverlaySettings.Builder().setAlphaScale(alpha).build()
+      return StaticOverlaySettings.Builder().setAlphaScale(alpha).setScale(scaleX, scaleY).build()
     }
   }
 
