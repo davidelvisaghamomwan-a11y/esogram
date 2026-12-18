@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useRef } from 'react';
 import {
   ActivityIndicator, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
@@ -10,7 +10,7 @@ import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
 import {
   addPhotoLayer, createDefaultTransform, removePhotoLayer, updatePhotoLayer,
-  type PhotoLayer, type TextLayer, type StickerLayer,
+  type PhotoLayer, type TextLayer, type StickerLayer, type DrawingLayer, type DrawingPoint,
 } from './layers';
 import {
   createDefaultRecipe, type EsogramMediaAsset, type EsogramMediaMode,
@@ -40,7 +40,7 @@ const filters: { id: MediaFilter; label: string }[] = [
 const photoTools: { id: MediaTool; label: string; glyph: string }[] = [
   { id: 'filters', label: 'Filters', glyph: '◉' }, { id: 'adjust', label: 'Adjust', glyph: '☷' },
   { id: 'crop', label: 'Crop', glyph: '⌗' }, { id: 'text', label: 'Text', glyph: 'T' },
-  { id: 'stickers', label: 'Stickers', glyph: '☺' },
+  { id: 'stickers', label: 'Stickers', glyph: '☺' }, { id: 'draw', label: 'Draw', glyph: '✎' },
 ];
 const videoTools: { id: MediaTool; label: string; glyph: string }[] = [
   { id: 'trim', label: 'Trim', glyph: '✂' }, { id: 'split', label: 'Split', glyph: 'Ⅱ' },
@@ -68,6 +68,9 @@ export function EsogramMediaEditor({
   const [fontFamily, setFontFamily] = useState('System');
   const [fontSize, setFontSize] = useState(34);
   const [stickerQuery, setStickerQuery] = useState('');
+  const [drawingColor, setDrawingColor] = useState('#FFFFFF');
+  const [brushWidth, setBrushWidth] = useState(8);
+  const drawingPoints = useRef<DrawingPoint[]>([]);
   const [stickers, setStickers] = useState<MediaStickerResult[]>([]);
   const [stickerLoading, setStickerLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -132,6 +135,32 @@ export function EsogramMediaEditor({
   const chooseCrop = (cropPreset: CropPreset) => update({ cropPreset });
   const chooseFilter = (filter: MediaFilter) => { setSelectedFilter(filter); update({ filter }); };
   const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
+  const drawingResponder = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => activeTool === 'draw',
+    onMoveShouldSetPanResponder: () => activeTool === 'draw',
+    onPanResponderGrant: event => {
+      if (!previewSize.width || !previewSize.height) return;
+      drawingPoints.current = [{ x: Math.max(0, Math.min(1, event.nativeEvent.locationX / previewSize.width)), y: Math.max(0, Math.min(1, event.nativeEvent.locationY / previewSize.height)) }];
+    },
+    onPanResponderMove: event => {
+      if (!previewSize.width || !previewSize.height) return;
+      drawingPoints.current.push({
+        x: Math.max(0, Math.min(1, event.nativeEvent.locationX / previewSize.width)),
+        y: Math.max(0, Math.min(1, event.nativeEvent.locationY / previewSize.height)),
+      });
+    },
+    onPanResponderRelease: () => {
+      if (drawingPoints.current.length < 2) { drawingPoints.current = []; return; }
+      const layer: DrawingLayer = {
+        ...createDefaultTransform(), id: 'drawing-' + Date.now(), type: 'drawing',
+        strokes: [{ id: 'stroke-' + Date.now(), points: drawingPoints.current, color: drawingColor, width: brushWidth, opacity: 1, tool: 'pen' }],
+      };
+      changeLayers(addPhotoLayer(recipe.layers, layer));
+      setSelectedLayerId(layer.id);
+      drawingPoints.current = [];
+    },
+  }), [activeTool, previewSize.width, previewSize.height, drawingColor, brushWidth, recipe.layers]);
+
 
   return (
     <View style={styles.root}>
@@ -153,6 +182,7 @@ export function EsogramMediaEditor({
             ) : null}
           </Canvas>
         ) : <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />}
+        {asset.kind === 'photo' && activeTool === 'draw' ? <View {...drawingResponder.panHandlers} style={styles.drawingSurface} /> : null}
         {asset.kind === 'photo' && recipe.layers.map(layer => {
           let startX = layer.x;
           let startY = layer.y;
@@ -244,6 +274,11 @@ export function EsogramMediaEditor({
           <View style={styles.colorRow}>{colors.map(color => <Pressable key={color} onPress={() => setTextColor(color)} style={[styles.colorDot, { backgroundColor: color }, textColor === color && styles.colorSelected]} />)}</View>
           <Pressable onPress={addText} style={styles.primaryAction}><Text style={styles.primaryActionText}>Add text to photo</Text></Pressable>
         </View>}
+        {activeTool === 'draw' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Draw directly on the image. Strokes remain editable and are included in export.</Text>
+          <View style={styles.colorRow}>{colors.map(color => <Pressable key={color} onPress={() => setDrawingColor(color)} style={[styles.colorDot, { backgroundColor: color }, drawingColor === color && styles.colorSelected]} />)}</View>
+          <View style={styles.cropRow}><Pressable onPress={() => setBrushWidth(value => Math.max(2, value - 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable><Text style={styles.adjustValue}>Brush {brushWidth}</Text><Pressable onPress={() => setBrushWidth(value => Math.min(40, value + 2))} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable></View>
+        </View>}
         {activeTool === 'stickers' && <View style={styles.infoPanel}>
           <Text style={styles.infoText}>Search Esogram's connected GIPHY sticker library.</Text>
           <View style={styles.searchRow}><TextInput value={stickerQuery} onChangeText={setStickerQuery} placeholder="Search stickers" placeholderTextColor={theme.colors.muted} style={[styles.textInput, { flex: 1 }]} returnKeyType="search" onSubmitEditing={() => search(stickerQuery)} />
@@ -273,7 +308,7 @@ function toolDescription(tool: MediaTool) {
   const descriptions: Record<MediaTool, string> = {
     filters: 'Choose a look for your media.', adjust: 'Fine-tune brightness, contrast and saturation.',
     crop: 'Crop and rotate your photo.', text: 'Add text overlays to your creation.',
-    stickers: 'Add stickers and expressive graphics.', trim: 'Set the in and out points of your clip.',
+    stickers: 'Add stickers and expressive graphics.', draw: 'Draw directly on your photo.', trim: 'Set the in and out points of your clip.',
     split: 'Split a clip into separate timeline segments.', speed: 'Adjust playback speed.',
     music: 'Add a soundtrack and align it to your edit.', effects: 'Add visual effects and transitions.',
   };
@@ -289,7 +324,7 @@ const styles = StyleSheet.create({
   exportButton: { backgroundColor: theme.colors.violet, borderRadius: 18, paddingHorizontal: 17, paddingVertical: 9 },
   exportText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   previewWrap: { flex: 1, minHeight: 220, marginHorizontal: 12, marginTop: 6, marginBottom: 10, borderRadius: 18, overflow: 'hidden', backgroundColor: '#100D17', alignItems: 'center', justifyContent: 'center' },
-  preview: { width: '100%', height: '100%' }, layerOverlay: { position: 'absolute', minWidth: 90, minHeight: 48, padding: 5, borderWidth: 1, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+  preview: { width: '100%', height: '100%' }, drawingSurface: { ...StyleSheet.absoluteFillObject, zIndex: 5 }, layerOverlay: { position: 'absolute', minWidth: 90, minHeight: 48, padding: 5, borderWidth: 1, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
   duration: { color: theme.colors.muted, fontSize: 11, fontVariant: ['tabular-nums'] },
   timeline: { paddingHorizontal: 16, paddingBottom: 10 }, timelineTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
   sectionLabel: { color: theme.colors.muted, fontSize: 10, fontWeight: '700', letterSpacing: 1.4 },
