@@ -66,7 +66,11 @@ enum VideoExporter {
         let audioStart = CMTimeMaximum(start, audioRange.start)
         if CMTimeCompare(availableEnd, audioStart) > 0 {
           let clippedAudio = CMTimeRange(start: audioStart, duration: CMTimeSubtract(availableEnd, audioStart))
-          let destination = CMTimeAdd(cursor, CMTimeSubtract(audioStart, start))
+          // Source-audio offsets must be speed-adjusted just like the inserted clip.
+          // Otherwise audio drifts out of sync whenever a segment is sped up or slowed down.
+          let sourceOffset = CMTimeSubtract(audioStart, start)
+          let outputOffset = CMTime(seconds: sourceOffset.seconds / segment.speed, preferredTimescale: 600)
+          let destination = CMTimeAdd(cursor, outputOffset)
           try outputAudio.insertTimeRange(clippedAudio, of: sourceAudio, at: destination)
           outputAudio.scaleTimeRange(CMTimeRange(start: destination, duration: clippedAudio.duration), toDuration: CMTime(seconds: clippedAudio.duration.seconds / segment.speed, preferredTimescale: 600))
         }
