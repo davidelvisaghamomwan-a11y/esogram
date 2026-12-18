@@ -35,6 +35,9 @@ function withAndroidThemeStyles(config) {
       // MainActivity sets the real window colour from the saved account theme.
       // Transparent prevents the system from showing a white or dark flash.
       setStyleItem(splashTheme, 'windowSplashScreenBackground', '@android:color/transparent');
+      // Android 12 draws this icon in a large white mask unless it is replaced.
+      setStyleItem(splashTheme, 'windowSplashScreenAnimatedIcon', '@drawable/esogram_splash_icon');
+      setStyleItem(splashTheme, 'windowSplashScreenAnimationDuration', '0');
       setStyleItem(splashTheme, 'android:windowBackground', '@android:color/transparent');
       setStyleItem(splashTheme, 'android:statusBarColor', '@android:color/transparent');
       setStyleItem(splashTheme, 'android:navigationBarColor', '@android:color/transparent');
@@ -139,6 +142,19 @@ function withAndroidNightColors(config) {
           '<resources>\n  <color name="splashscreen_background">#00000000</color>\n</resources>\n'
         );
       }
+      const drawableDir = path.join(
+        config.modRequest.platformProjectRoot,
+        'app',
+        'src',
+        'main',
+        'res',
+        'drawable'
+      );
+      fs.mkdirSync(drawableDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(drawableDir, 'esogram_splash_icon.xml'),
+        '<?xml version="1.0" encoding="utf-8"?>\n<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">\n  <solid android:color="@android:color/transparent"/>\n  <size android:width="1dp" android:height="1dp"/>\n</shape>\n'
+      );
       return config;
     },
   ]);
