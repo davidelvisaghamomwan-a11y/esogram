@@ -4,7 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
-import { ApiError } from '@/lib/api';
+import { ApiError, apiRequest } from '@/lib/api';
 import { aiCharacters, type AiCharacter, type AiCharacterEntry, type ManagedAiCharacter, type ScheduledAiPost } from '@/lib/aiCharactersApi';
 import { defaultLocalSchedule, localScheduleToIso } from '@/lib/aiSchedule';
 import { confirm } from '@/utils/confirm';
@@ -31,6 +31,9 @@ export default function AiCharactersScreen() {
   const [photos, setPhotos] = useState<PickedMedia[]>([]);
   const [video, setVideo] = useState<PickedMedia | null>(null);
   const [concept, setConcept] = useState('');
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [instagramProfile, setInstagramProfile] = useState<{ username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean } | null>(null);
+  const [instagramOwnershipConfirmed, setInstagramOwnershipConfirmed] = useState(false);
   const [brief, setBrief] = useState('');
   const [draft, setDraft] = useState('');
   const initialSchedule = useRef(defaultLocalSchedule()).current;
@@ -118,7 +121,30 @@ export default function AiCharactersScreen() {
         style={[styles.input, multiline && styles.multiline, { color: theme.text, borderColor: theme.border, backgroundColor: theme.background }]} />
     );
   }
-  function resetComposer() {
+  function resetComposer() {  async function importInstagramProfile() {
+    const match = instagramUrl.trim().match(/(?:instagram\\.com\\/)([A-Za-z0-9._]{1,30})/i);
+    const username = match?.[1]?.replace(/^@+/, '');
+    if (!username) throw new Error('Enter a valid Instagram profile link.');
+    if (!instagramOwnershipConfirmed) throw new Error('Confirm that you own this profile or have permission to create its AI representation.');
+    const result = await apiRequest<{ profile: { username: string; fullName?: string | null; bio?: string | null; avatar?: string | null; followers?: number; isPrivate?: boolean }; posts: { caption?: string | null; mediaType?: string }[] }>(`/api/instagram/profile?username=${encodeURIComponent(username)}`);
+    const profile = result.profile;
+    if (!profile?.username) throw new Error('Instagram did not return a usable profile.');
+    setInstagramProfile(profile);
+    setName(profile.fullName?.trim() || profile.username);
+    setHandle(profile.username.toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 30));
+    setBio((profile.bio || '').slice(0, 240));
+    const captions = (result.posts ?? []).map((post) => post.caption?.trim()).filter(Boolean).slice(0, 20);
+    setConcept([
+      'Create an original AI character representing the authorized owner of this Instagram profile.',
+      `Profile: @${profile.username}`,
+      `Bio: ${profile.bio || 'No public bio'}`,
+      `Follower count: ${profile.followers ?? 'unknown'}`,
+      'Learn the broad subject matter, tone, and recurring themes from these publicly visible captions. Do not copy captions or impersonate the owner without their authorization.',
+      ...captions.map((caption, index) => `Example ${index + 1}: ${caption}`),
+    ].join('\\n').slice(0, 600));
+    setNotice(`Imported public profile @${profile.username}. Review the character details before creating it.`);
+  }
+
     setDraft('');
     setBrief('');
     setPhotos([]);
@@ -233,6 +259,16 @@ export default function AiCharactersScreen() {
         {managed !== null && (
           <View style={box} onLayout={(event) => { adminTop.current = event.nativeEvent.layout.y; }}>
             <Text style={[styles.heading, { color: theme.text }]}>Admin controls</Text>
+            <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
+            <Text style={{ color: theme.textMuted }}>Import public profile details and recent captions as creative references. Full private data and publishing access require the account owner's official Meta authorization.</Text>
+            {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); }, 300)}
+            <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
+              <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
+              <Text style={[styles.grow, { color: theme.textMuted }]}>I own this account or have permission to create its AI representation.</Text>
+            </Pressable>
+            {button('Import public profile', () => void perform(importInstagramProfile), !instagramUrl.trim() || !instagramOwnershipConfirmed)}
+            {instagramProfile ? <Text style={{ color: theme.textMuted }}>Imported @{instagramProfile.username}{instagramProfile.isPrivate ? ' · Private profile: only limited information may be available' : ''}. The profile owner must separately authorize any Instagram publishing connection.</Text> : null}
+
             <Text style={{ color: theme.textMuted }}>Create up to 50 characters. Review each draft before publishing.</Text>
             {input('Character name', name, setName, 60)}
             {input('Character handle', handle, setHandle, 30)}
