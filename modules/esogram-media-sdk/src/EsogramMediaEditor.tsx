@@ -6,7 +6,7 @@ import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { BlendMode, Canvas, ColorMatrix, Image as SkiaImage, Path as SkiaPath, Skia, useImage } from '@shopify/react-native-skia';
 import { exportPhoto } from './photo-export';
-import { applyVideoSpeedRamp, splitVideoSegment } from './video-timeline';
+import { applyVideoSpeedRamp, reconcileClipTransitions, splitVideoSegment } from './video-timeline';
 import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
 import {
@@ -452,7 +452,7 @@ export function EsogramMediaEditor({
                   return;
                 }
                 const next = segments.filter(item => item.id !== selected.id);
-                update({ videoSegments: next });
+                update({ videoSegments: next, clipTransitions: reconcileClipTransitions(recipe.clipTransitions, next) });
                 setSelectedSegmentId(next[Math.max(0, selectedIndex - 1)].id);
                 setExportError(null);
               }} style={styles.timelineAction}><Text style={styles.timelineActionText}>Delete clip</Text></Pressable>
@@ -486,7 +486,7 @@ export function EsogramMediaEditor({
                 if (index <= 0) return;
                 const next = [...segments];
                 [next[index - 1], next[index]] = [next[index], next[index - 1]];
-                update({ videoSegments: next });
+                update({ videoSegments: next, clipTransitions: reconcileClipTransitions(recipe.clipTransitions, next) });
                 setExportError(null);
               }} style={styles.timelineAction} disabled={(recipe.videoSegments?.length ?? 1) < 2}><Text style={styles.timelineActionText}>Move ←</Text></Pressable>
               <Pressable accessibilityRole="button" onPress={() => {
@@ -495,7 +495,7 @@ export function EsogramMediaEditor({
                 if (index < 0 || index >= segments.length - 1) return;
                 const next = [...segments];
                 [next[index], next[index + 1]] = [next[index + 1], next[index]];
-                update({ videoSegments: next });
+                update({ videoSegments: next, clipTransitions: reconcileClipTransitions(recipe.clipTransitions, next) });
                 setExportError(null);
               }} style={styles.timelineAction} disabled={(recipe.videoSegments?.length ?? 1) < 2}><Text style={styles.timelineActionText}>Move →</Text></Pressable>
             </View>
@@ -516,7 +516,7 @@ export function EsogramMediaEditor({
                 };
                 const result = splitVideoSegment(timeline, selected.id, splitAt);
                 const nextSegments = result.segments.map(item => ({ id: item.id, startMs: item.sourceStartMs, endMs: item.sourceEndMs, speed: item.speed }));
-                update({ videoSegments: nextSegments });
+                update({ videoSegments: nextSegments, clipTransitions: reconcileClipTransitions(recipe.clipTransitions, nextSegments, { [selected.id]: `${selected.id}-b` }) });
                 setSelectedSegmentId(nextSegments.find(item => item.startMs === selected.startMs)?.id ?? nextSegments[0].id);
                 setExportError(null);
               } catch (error) {
@@ -591,7 +591,7 @@ export function EsogramMediaEditor({
               const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
               try {
                 const next = applyVideoSpeedRamp(segments, selectedSegmentId, 'in');
-                update({ videoSegments: next });
+                update({ videoSegments: next, clipTransitions: reconcileClipTransitions(recipe.clipTransitions, next, { [selectedSegmentId]: `${selectedSegmentId}-ramp-3` }) });
                 setSelectedSegmentId(`${selectedSegmentId}-ramp-1`);
                 setExportError(null);
               } catch (error) {
