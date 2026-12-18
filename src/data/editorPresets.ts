@@ -10,8 +10,14 @@ import type {
   TextFont,
 } from '../types/create';
 
+/** The tabs of the filter sheet. */
+export type FilterTab = 'Portrait' | 'Landscape' | 'Food' | 'Vibe';
+export const FILTER_TABS: FilterTab[] = ['Portrait', 'Landscape', 'Food', 'Vibe'];
+
 export type FilterPresetDef = {
   name: FilterName;
+  /** The sheet tab the filter is listed under. Normal is listed under every tab. */
+  tab?: FilterTab;
   /** Colour laid over the preview; "transparent" means no overlay. */
   tint: string;
   /** Overlay opacity at intensity 100. */
@@ -22,12 +28,12 @@ export type FilterPresetDef = {
 /** November 2026 filter list. Saudade, Cafuné and Borogodó are the new presets. */
 export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Normal', tint: 'transparent', opacity: 0 },
-  { name: 'Saudade', tint: '#5F7CFF', opacity: 0.24, isNew: true },
-  { name: 'Cafuné', tint: '#FFAE85', opacity: 0.24, isNew: true },
-  { name: 'Borogodó', tint: '#FF5FA8', opacity: 0.2, isNew: true },
-  { name: 'Paris', tint: '#FFD1DC', opacity: 0.2 },
-  { name: 'Los Angeles', tint: '#FFB36B', opacity: 0.22 },
-  { name: 'Oslo', tint: '#A9C7FF', opacity: 0.22 },
+  { name: 'Saudade', tint: '#5F7CFF', opacity: 0.24, isNew: true, tab: 'Landscape' },
+  { name: 'Cafuné', tint: '#FFAE85', opacity: 0.24, isNew: true, tab: 'Portrait' },
+  { name: 'Borogodó', tint: '#FF5FA8', opacity: 0.2, isNew: true, tab: 'Vibe' },
+  { name: 'Paris', tint: '#FFD1DC', opacity: 0.2, tab: 'Portrait' },
+  { name: 'Los Angeles', tint: '#FFB36B', opacity: 0.22, tab: 'Food' },
+  { name: 'Oslo', tint: '#A9C7FF', opacity: 0.22, tab: 'Landscape' },
 ];
 
 export const EFFECT_NAMES: EffectName[] = ['Normal', '4K', '8K', 'Blur', 'Zoom', 'Shake', 'Glitch'];

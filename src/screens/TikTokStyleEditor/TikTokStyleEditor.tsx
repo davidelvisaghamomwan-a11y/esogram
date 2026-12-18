@@ -38,7 +38,7 @@ import {
 } from '@/src/store/editorStore';
 import type { FilterName, MediaAsset, StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
-import { FILTER_PRESETS } from '@/src/data/editorPresets';
+import { FILTER_PRESETS, FILTER_TABS, type FilterTab } from '@/src/data/editorPresets';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
 import { DraggableOverlay, OverlayPlacement, StickerOverlayNode, TextOverlayNode, TRASH_ZONE_HEIGHT } from './overlays';
@@ -261,6 +261,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [brushColor, setBrushColor] = useState(TEXT_COLORS[0]);
   const [brushSize, setBrushSize] = useState(8);
   const activeStroke = useRef<DrawStroke | null>(null);
+  const [filterTab, setFilterTab] = useState<FilterTab>('Portrait');
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -843,30 +844,6 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           </ScrollView>
         ) : null}
 
-        {panel === 'filters' ? (
-          <View style={styles.filterPanel}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-              {FILTER_PRESETS.map((preset) => (
-                <Pressable
-                  key={preset.name}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: filter === preset.name }}
-                  onPress={() => setFilter(preset.name)}
-                  disabled={busy}
-                  style={[styles.chip, filter === preset.name && styles.chipSelected]}>
-                  <Text style={[styles.chipLabel, filter === preset.name && styles.chipLabelSelected]}>{preset.name}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-            {filter !== 'Normal' ? (
-              <View style={styles.sliderRow}>
-                <Text style={styles.sectionLabel}>Strength {filterIntensity}</Text>
-                <CustomSlider value={filterIntensity} min={0} max={100} onChangeEnd={(value) => setFilterIntensity(Math.round(value))} />
-              </View>
-            ) : null}
-          </View>
-        ) : null}
-
         {clips.length > 1 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
             {clips.map((item, index) => (
@@ -976,6 +953,59 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <ToolButton label="Your Story" disabled={busy} onPress={postStory} />
           <ToolButton label="Save" disabled={busy} onPress={saveDraft} />
           <ToolButton label="Next" disabled={busy} onPress={goNext} />
+        </View>
+      ) : null}
+
+      {/* Filters sheet: tabs, filter tiles that preview live, strength and None. */}
+      {panel === 'filters' && step === 'edit' && !drawing ? (
+        <View style={styles.filtersSheet}>
+          <View style={styles.filterHeader}>
+            <Text style={styles.sectionLabel}>Filters</Text>
+            <ToolButton label="Done" onPress={() => setPanel(null)} />
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+            {FILTER_TABS.map((tab) => (
+              <Pressable
+                key={tab}
+                accessibilityRole="button"
+                accessibilityState={{ selected: filterTab === tab }}
+                onPress={() => setFilterTab(tab)}
+                disabled={busy}
+                style={[styles.chip, filterTab === tab && styles.chipSelected]}>
+                <Text style={[styles.chipLabel, filterTab === tab && styles.chipLabelSelected]}>{tab}</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+            {FILTER_PRESETS.filter((preset) => preset.name === 'Normal' || preset.tab === filterTab).map((preset) => {
+              const selected = filter === preset.name;
+              const thumbUri = picked[0]?.type === 'photo' ? picked[0].uri : null;
+              return (
+                <Pressable
+                  key={preset.name}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Filter ${preset.name}`}
+                  accessibilityState={{ selected }}
+                  onPress={() => setFilter(preset.name)}
+                  disabled={busy}
+                  style={styles.filterTile}>
+                  <View style={[styles.filterThumb, selected && styles.filterThumbSelected]}>
+                    {thumbUri ? <Image source={{ uri: thumbUri }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
+                    {preset.tint !== 'transparent' ? (
+                      <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(preset.tint, preset.opacity) }]} />
+                    ) : null}
+                  </View>
+                  <Text style={[styles.filterName, selected && styles.chipLabelSelected]}>{preset.name === 'Normal' ? 'None' : preset.name}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          {filter !== 'Normal' ? (
+            <View style={styles.sliderRow}>
+              <Text style={styles.sectionLabel}>Strength {filterIntensity}</Text>
+              <CustomSlider value={filterIntensity} min={0} max={100} onChangeEnd={(value) => setFilterIntensity(Math.round(value))} />
+            </View>
+          ) : null}
         </View>
       ) : null}
 
@@ -1136,6 +1166,12 @@ function makeStyles(colors: ThemeColors) {
     swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'center' },
     swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: colors.overlaySurface },
     swatchSelected: { borderWidth: 3, borderColor: colors.accent },
+    filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, backgroundColor: colors.surface },
+    filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    filterTile: { width: TOUCH * 1.5, alignItems: 'center', gap: 6 },
+    filterThumb: { width: TOUCH * 1.5, height: TOUCH * 2, borderRadius: radius.md, overflow: 'hidden', backgroundColor: colors.overlayFill, borderWidth: 3, borderColor: 'transparent' },
+    filterThumbSelected: { borderColor: colors.accent },
+    filterName: { color: colors.textMuted, fontSize: 12 },
     sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     sheetBackdrop: { flex: 1 },
     sheet: { padding: 20, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.overlaySurface },
