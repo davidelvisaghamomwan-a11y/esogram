@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { addVideoAudioTrack, buildVideoTimelinePlan, createVideoTimeline, createVideoTimelineFromRecipe, removeVideoAudioTrack, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
+import { addVideoAudioTrack, applyVideoSpeedRamp, buildVideoTimelinePlan, createVideoTimeline, createVideoTimelineFromRecipe, removeVideoAudioTrack, splitVideoSegment } from '../modules/esogram-media-sdk/src/video-timeline.ts';
 import { createDefaultRecipe } from '../modules/esogram-media-sdk/src/types.ts';
 import {
   addPhotoLayer, appendDrawingStroke, createDefaultTransform, moveLayerBy, normalizeDegrees,
@@ -55,6 +55,13 @@ let timeline = createVideoTimeline('file:///clip.mp4', 12000);
 timeline = splitVideoSegment(timeline, 'segment-1', 5000);
 equal(timeline.segments.map(segment => [segment.sourceStartMs, segment.sourceEndMs]), [[0, 5000], [5000, 12000]], 'split keeps adjacent source ranges without gaps');
 timeline = { ...timeline, segments: timeline.segments.map((segment, index) => ({ ...segment, speed: index === 0 ? 2 : 1 })) };
+const rampIn = applyVideoSpeedRamp([{ id: 'ramp-source', startMs: 0, endMs: 9000, speed: 1 }], 'ramp-source', 'in');
+equal(rampIn.map(item => [item.startMs, item.endMs, item.speed]), [[0, 3000, 0.5], [3000, 6000, 1], [6000, 9000, 2]], 'ramp-in creates three contiguous accelerating stages');
+const rampOut = applyVideoSpeedRamp([{ id: 'ramp-source', startMs: 0, endMs: 9000, speed: 1 }], 'ramp-source', 'out');
+equal(rampOut.map(item => item.speed), [2, 1, 0.5], 'ramp-out creates three contiguous decelerating stages');
+let rejectedShortRamp = false;
+try { applyVideoSpeedRamp([{ id: 'short', startMs: 0, endMs: 700, speed: 1 }], 'short', 'in'); } catch { rejectedShortRamp = true; }
+ok(rejectedShortRamp, 'speed ramps reject clips that are too short');
 const plan = buildVideoTimelinePlan(timeline);
 equal(plan.outputDurationMs, 9500, 'timeline output duration accounts for per-segment speed');
 equal(plan.sourceUri, 'file:///clip.mp4', 'render plan retains the original source URI');
