@@ -237,8 +237,18 @@ enum VideoExporter {
           }
           let opacity = CAKeyframeAnimation(keyPath: "opacity")
           opacity.values = sampleTimes.map { interpolate($0, { $0.opacity }, overlay.opacity) }
+          let timingFunctions = sampleTimes.dropLast().map { sampleTime -> CAMediaTimingFunction in
+            let easing = frames.last(where: { $0.timeMs <= sampleTime })?.easing ?? "linear"
+            switch easing {
+            case "ease-in": return CAMediaTimingFunction(name: .easeIn)
+            case "ease-out": return CAMediaTimingFunction(name: .easeOut)
+            case "ease-in-out": return CAMediaTimingFunction(name: .easeInEaseOut)
+            default: return CAMediaTimingFunction(name: .linear)
+            }
+          }
           for animation in [position, scale, rotation, opacity] {
             animation.keyTimes = normalizedTimes
+            animation.timingFunctions = timingFunctions
             animation.beginTime = AVCoreAnimationBeginTimeAtZero
             animation.duration = cursor.seconds
             animation.fillMode = .both
