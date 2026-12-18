@@ -13,13 +13,13 @@
  * with its filter, text and stickers and captured as one image.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { ResizeMode, Video, type AVPlaybackStatus } from 'expo-av';
 import { captureRef } from 'react-native-view-shot';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
-import { buildEditorData } from './editorData';
+import { buildEditorData, type DrawStroke } from './editorData';
 import { publishVideoReel } from '@/lib/media/publishReel';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { DEFAULT_QUALITY, optimizeMedia } from '@/lib/media';
@@ -107,6 +107,63 @@ function overlaysIn<T extends { start: number; end: number }>(items: T[], span: 
   return items.filter((item) => item.end > span.start && item.start < span.end);
 }
 
+/** Brush sizes are stored in px at this frame width, so the same stroke fits any capture size. */
+const BRUSH_REFERENCE_WIDTH = 360;
+const MIN_BRUSH = 2;
+const MAX_BRUSH = 24;
+
+/** Points along a stroke, spaced closely enough that the dots read as one line. */
+function strokeDots(stroke: DrawStroke, width: number, height: number, scale: number) {
+  const diameter = Math.max(2, stroke.size * scale);
+  const spacing = Math.max(1, diameter / 3);
+  const dots: { x: number; y: number }[] = [{ x: stroke.points[0][0], y: stroke.points[0][1] }];
+  for (let index = 1; index < stroke.points.length; index += 1) {
+    const [x0, y0] = stroke.points[index - 1];
+    const [x1, y1] = stroke.points[index];
+    const steps = Math.max(1, Math.ceil(Math.hypot((x1 - x0) * width, (y1 - y0) * height) / spacing));
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      dots.push({ x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t });
+    }
+  }
+  return { dots, diameter };
+}
+
+/** The finger strokes, drawn as round dots over a frame of the given width and height. */
+function DrawingLayer({ strokes, width, height }: { strokes: DrawStroke[]; width: number; height: number }) {
+  if (strokes.length === 0) return null;
+  const scale = width / BRUSH_REFERENCE_WIDTH;
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {strokes.map((stroke, strokeIndex) => {
+        const { dots, diameter } = strokeDots(stroke, width, height, scale);
+        return dots.map((dot, dotIndex) => (
+          <View
+            key={`${strokeIndex}-${dotIndex}`}
+            style={{
+              position: 'absolute',
+              left: `${dot.x * 100}%`,
+              top: `${dot.y * 100}%`,
+              width: diameter,
+              height: diameter,
+              marginLeft: -diameter / 2,
+              marginTop: -diameter / 2,
+              borderRadius: diameter / 2,
+              backgroundColor: stroke.color,
+            }}
+          />
+        ));
+      })}
+    </View>
+  );
+}
+
+/** A touch position as 0 to 1 of the drawing surface. */
+function normalisedPoint(event: GestureResponderEvent, width: number, height: number): [number, number] {
+  const { locationX, locationY } = event.nativeEvent;
+  return [Math.min(1, Math.max(0, locationX / width)), Math.min(1, Math.max(0, locationY / height))];
+}
+
 /**
  * One picture as it is posted: the photo, the filter, and the text and stickers
  * that are on screen during the slide. Not interactive; used only for capture.
@@ -116,6 +173,7 @@ function StaticFrame({
   layer,
   texts,
   stickers,
+  strokes,
   width,
   height,
 }: {
@@ -123,6 +181,7 @@ function StaticFrame({
   layer: Layer;
   texts: TextOverlay[];
   stickers: StickerOverlay[];
+  strokes: DrawStroke[];
   width: number;
   height: number;
 }) {
@@ -130,6 +189,7 @@ function StaticFrame({
     <View style={{ width, height, backgroundColor: '#000' }}>
       <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
+      <DrawingLayer strokes={strokes} width={width} height={height} />
       {texts.map((item) => (
         <OverlayPlacement key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
           <TextOverlayNode item={item} />
@@ -195,6 +255,12 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [step, setStep] = useState<'edit' | 'post'>('edit');
   const [soundOpen, setSoundOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [strokes, setStrokes] = useState<DrawStroke[]>([]);
+  const [liveStroke, setLiveStroke] = useState<DrawStroke | null>(null);
+  const [brushColor, setBrushColor] = useState(TEXT_COLORS[0]);
+  const [brushSize, setBrushSize] = useState(8);
+  const activeStroke = useRef<DrawStroke | null>(null);
   const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -350,6 +416,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             <StaticFrame
               uri={slideClip.uri}
               layer={stateLayer}
+              strokes={strokes}
               texts={overlaysIn(state.texts, span).filter((item) => item.text.trim())}
               stickers={overlaysIn(state.stickers, span)}
               width={screenWidth}
@@ -372,7 +439,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData(state),
+          editorData: buildEditorData({ ...state, drawings: strokes }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -389,6 +456,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         textLayers.length > 0 ||
         stickerLayers.length > 0 ||
         stateLayer !== null ||
+        strokes.length > 0 ||
         state.clips.length > 1 ||
         state.speed !== 1 ||
         state.clips.some((item) => item.start > 0.01 || item.end < item.sourceDuration - 0.01);
@@ -429,6 +497,17 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             node: <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT, backgroundColor: withAlpha(stateLayer.color, stateLayer.opacity) }} />,
           });
         }
+        if (strokes.length > 0) {
+          layers.push({
+            start: 0,
+            end: total,
+            node: (
+              <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
+                <DrawingLayer strokes={strokes} width={CAPTURE_WIDTH} height={CAPTURE_HEIGHT} />
+              </View>
+            ),
+          });
+        }
         const overlays: TimelineOverlay[] = [];
         for (let index = 0; index < layers.length; index += 1) {
           if (controller.signal.aborted) return;
@@ -454,7 +533,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         caption,
         music: null,
         audience,
-        editorData: buildEditorData(state),
+        editorData: buildEditorData({ ...state, drawings: strokes }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -470,7 +549,46 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, capturePhoto, caption, captureOverlay, onPosted, picked, screenHeight, screenWidth]);
+  }, [audience, busy, capturePhoto, caption, captureOverlay, onPosted, picked, screenHeight, screenWidth, strokes]);
+
+  const startDrawing = useCallback(() => {
+    setPanel(null);
+    setSelection(null);
+    setDrawing(true);
+  }, []);
+
+  const onDrawStart = useCallback(
+    (event: GestureResponderEvent) => {
+      const stroke: DrawStroke = { color: brushColor, size: brushSize, points: [normalisedPoint(event, screenWidth, screenHeight)] };
+      activeStroke.current = stroke;
+      setLiveStroke(stroke);
+    },
+    [brushColor, brushSize, screenHeight, screenWidth]
+  );
+
+  const onDrawMove = useCallback(
+    (event: GestureResponderEvent) => {
+      const stroke = activeStroke.current;
+      if (!stroke) return;
+      const point = normalisedPoint(event, screenWidth, screenHeight);
+      const last = stroke.points[stroke.points.length - 1];
+      // Skip tiny moves so a long stroke stays a short list of points.
+      if (Math.hypot((point[0] - last[0]) * screenWidth, (point[1] - last[1]) * screenHeight) < 4) return;
+      stroke.points = [...stroke.points, point];
+      setLiveStroke({ ...stroke });
+    },
+    [screenHeight, screenWidth]
+  );
+
+  const onDrawEnd = useCallback(() => {
+    const stroke = activeStroke.current;
+    activeStroke.current = null;
+    setLiveStroke(null);
+    if (stroke) setStrokes((previous) => [...previous, stroke]);
+  }, []);
+
+  const undoStroke = useCallback(() => setStrokes((previous) => previous.slice(0, -1)), []);
+  const clearStrokes = useCallback(() => setStrokes([]), []);
 
   const saveDraft = useCallback(async () => {
     setError(null);
@@ -482,14 +600,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
         caption,
         audience,
-        editorData: buildEditorData(useEditorStore.getState()),
+        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes }),
       };
       await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
       setNotice('Draft saved on this device.');
     } catch {
       setError('Could not save the draft.');
     }
-  }, [audience, caption, picked]);
+  }, [audience, caption, picked, strokes]);
 
   // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
   const postStory = useCallback(async () => {
@@ -576,6 +694,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         {layer ? (
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} />
         ) : null}
+        <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={screenWidth} height={screenHeight} />
 
         {visibleTexts.map((item) => (
           <DraggableOverlay
@@ -635,6 +754,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       ) : null}
 
       {/* Top bar: close (back on the post step), Add sound, duration on the post step. */}
+      {!drawing ? (
       <View style={styles.topBar}>
         <Pressable
           accessibilityRole="button"
@@ -653,13 +773,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         )}
         <View style={styles.topSpacer} />
       </View>
+      ) : null}
 
       {/* Right tool rail (edit step only). */}
-      {step === 'edit' ? (
+      {step === 'edit' && !drawing ? (
         <View style={styles.rightTools}>
           <RailButton label="Text" icon="Aa" accessibilityLabel="Add text" disabled={busy} onPress={onAddText} />
           <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
           <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
+          <RailButton label="Draw" icon="✎" accessibilityLabel="Draw" selected={drawing} disabled={busy} onPress={startDrawing} />
           {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
           {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
           <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
@@ -667,7 +789,42 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       ) : null}
 
       {/* Bottom panel: editing tools on the edit step, caption and audience on the post step. */}
-      {step === 'edit' ? (
+      {drawing ? (
+        <>
+          <View
+            style={StyleSheet.absoluteFill}
+            onStartShouldSetResponder={() => true}
+            onMoveShouldSetResponder={() => true}
+            onResponderGrant={onDrawStart}
+            onResponderMove={onDrawMove}
+            onResponderRelease={onDrawEnd}
+            onResponderTerminate={onDrawEnd}
+          />
+          <View style={styles.drawBar}>
+            <View style={styles.swatchRow}>
+              {TEXT_COLORS.map((color) => (
+                <Pressable
+                  key={color}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Brush colour ${color}`}
+                  accessibilityState={{ selected: brushColor === color }}
+                  onPress={() => setBrushColor(color)}
+                  style={[styles.swatch, { backgroundColor: color }, brushColor === color && styles.swatchSelected]}
+                />
+              ))}
+            </View>
+            <View style={styles.sliderRow}>
+              <Text style={styles.sectionLabel}>Brush {brushSize}</Text>
+              <CustomSlider value={brushSize} min={MIN_BRUSH} max={MAX_BRUSH} onChangeEnd={(value) => setBrushSize(Math.round(value))} />
+            </View>
+            <View style={styles.trimRow}>
+              <ToolButton label="Undo" disabled={strokes.length === 0} onPress={undoStroke} />
+              <ToolButton label="Clear" disabled={strokes.length === 0} onPress={clearStrokes} />
+              <ToolButton label="Done" onPress={() => setDrawing(false)} />
+            </View>
+          </View>
+        </>
+      ) : step === 'edit' ? (
         <View style={[styles.bottomPanel, styles.bottomPanelAboveBar]}>
         {selection ? (
           <View style={styles.trimRow}>
@@ -814,7 +971,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       )}
 
       {/* Bottom bar (edit step): Your Story, Save, Next. */}
-      {step === 'edit' ? (
+      {step === 'edit' && !drawing ? (
         <View style={styles.bottomBar}>
           <ToolButton label="Your Story" disabled={busy} onPress={postStory} />
           <ToolButton label="Save" disabled={busy} onPress={saveDraft} />
@@ -975,6 +1132,10 @@ function makeStyles(colors: ThemeColors) {
     bottomPanelAboveBar: { bottom: 80 },
     bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, minHeight: 80, paddingHorizontal: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, backgroundColor: colors.scrim },
     postWide: { minHeight: TOUCH, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
+    drawBar: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 10, backgroundColor: colors.scrim },
+    swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'center' },
+    swatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderColor: colors.overlaySurface },
+    swatchSelected: { borderWidth: 3, borderColor: colors.accent },
     sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     sheetBackdrop: { flex: 1 },
     sheet: { padding: 20, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.overlaySurface },
