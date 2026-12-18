@@ -32,7 +32,8 @@ Esogram's independently maintained photo and video editing SDK.
 - Android and iOS device verification of photo preview/export parity and image quality.
 - Animated GIF sticker rasterization policy for still JPEG export (choose a representative frame; preserve animation in story/video export).
 - Connect the editor's music-picker callback to Esogram's real licensed/catalogue-backed music picker; no static or fabricated track list is bundled.
-- Native video rendering/export on Android (Media3 Transformer) and iOS (AVFoundation), including composited text/sticker/effect layers and the selected soundtrack. The current video timeline model and editor controls produce an edit recipe only; they are not yet a transcoder and must not be presented as an exported video.
+- Recipe-to-timeline conversion now carries trim, speed, original-audio mute and selected soundtrack into a validated render plan; timeline helpers support multiple audio tracks and collision-safe segment splitting.
+- Native video rendering/export on Android (Media3 Transformer) and iOS (AVFoundation), including composited text/sticker/effect layers and the selected soundtrack, remains the next implementation milestone. The timeline model is a render plan, not yet a transcoder and must not be presented as an exported video.
 
 The app must not treat a recipe or preview as a finished exported asset. The SDK remains isolated from Esogram's production editor until integration is explicitly approved.
 
