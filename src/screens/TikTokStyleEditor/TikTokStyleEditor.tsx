@@ -30,7 +30,8 @@ import {
   timelineDuration,
   timelineStartOf,
 } from '@/src/store/editorStore';
-import type { FilterName, MediaAsset, StickerOverlay, TextOverlay } from '@/src/types/create';
+import type { FilterName, MediaAsset, StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
+import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS } from '@/src/data/editorPresets';
 import { useTheme, type ThemeColors } from '@/lib/theme';
 import { TOUCH_TARGET as TOUCH } from '@/lib/layout';
@@ -57,7 +58,8 @@ const PHOTO_SETTINGS: CreateSettings = { hideLikes: false, disableComments: fals
 const SPEEDS = [0.5, 1, 2];
 const TRIM_STEP_SECONDS = 0.5;
 const STICKER_EMOJI = ['😀', '🔥', '❤️', '⭐', '🎉', '✨', '💯', '🙌', '😂', '🌟'];
-const FILTER_INTENSITIES = [50, 75, 100];
+const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
+const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
 const CAPTURE_WIDTH = 360;
 const CAPTURE_HEIGHT = 640;
 /** Photos are posted at this width; the height follows the screen's shape. */
@@ -182,6 +184,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const [error, setError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [textEditing, setTextEditing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   // Start a fresh timeline from the picked media; the store is shared app-wide.
@@ -258,6 +261,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     setPanel(null);
     const id = addText({ text: '', font: 'Classic', color: '#FFFFFF', background: false });
     setSelection({ kind: 'text', id });
+    setTextEditing(true);
   }, [addText]);
 
   const onAddSticker = useCallback(
@@ -502,7 +506,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
             rotation={item.rotation}
             selected={selection?.id === item.id}
             disabled={busy}
-            onSelect={() => setSelection({ kind: 'text', id: item.id })}
+            onSelect={() => {
+              setSelection({ kind: 'text', id: item.id });
+              setTextEditing(true);
+            }}
             onCommit={(next) => setOverlayTransform('text', item.id, next)}
             onDelete={() => {
               removeText(item.id);
@@ -566,36 +573,16 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 
       {/* Right tool rail. */}
       <View style={styles.rightTools}>
-        <ToolButton label="Aa" accessibilityLabel="Add text" disabled={busy} onPress={onAddText} />
-        <ToolButton label="😀" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
-        <ToolButton label="Filter" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
-        {clip.type === 'video' ? <ToolButton label={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
-        {clip.type === 'video' ? <ToolButton label="Split" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
-        <ToolButton label="Delete" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
+        <RailButton label="Text" icon="Aa" accessibilityLabel="Add text" disabled={busy} onPress={onAddText} />
+        <RailButton label="Stickers" icon="☺" accessibilityLabel="Add sticker" selected={panel === 'stickers'} disabled={busy} onPress={() => setPanel(panel === 'stickers' ? null : 'stickers')} />
+        <RailButton label="Filters" icon="◎" accessibilityLabel="Filters" selected={panel === 'filters'} disabled={busy} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
+        {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
+        {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
+        <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
       </View>
 
       {/* Bottom panel. */}
       <View style={styles.bottomPanel}>
-        {selectedText ? (
-          <View style={styles.textEditRow}>
-            <TextInput
-              value={selectedText.text}
-              onChangeText={(value) => updateText(selectedText.id, { text: value })}
-              placeholder="Type your text"
-              placeholderTextColor={colors.textMuted}
-              maxLength={120}
-              editable={!busy}
-              style={styles.textField}
-            />
-            <ToolButton
-              label="Background"
-              selected={selectedText.background}
-              disabled={busy}
-              onPress={() => updateText(selectedText.id, { background: !selectedText.background })}
-            />
-          </View>
-        ) : null}
-
         {selection ? (
           <View style={styles.trimRow}>
             <ToolButton label="Remove overlay" disabled={busy} onPress={removeSelected} />
@@ -629,11 +616,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               ))}
             </ScrollView>
             {filter !== 'Normal' ? (
-              <View style={styles.trimRow}>
-                <Text style={styles.sectionLabel}>Strength</Text>
-                {FILTER_INTENSITIES.map((value) => (
-                  <ToolButton key={value} label={`${value}%`} selected={filterIntensity === value} disabled={busy} onPress={() => setFilterIntensity(value)} />
-                ))}
+              <View style={styles.sliderRow}>
+                <Text style={styles.sectionLabel}>Strength {filterIntensity}</Text>
+                <CustomSlider value={filterIntensity} min={0} max={100} onChangeEnd={(value) => setFilterIntensity(Math.round(value))} />
               </View>
             ) : null}
           </View>
@@ -716,6 +701,60 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         ) : null}
       </View>
 
+      {/* Full-screen text screen, opened by the Text button or by tapping a text. */}
+      {textEditing && selectedText ? (
+        <View style={styles.textScreen}>
+          <View style={styles.textScreenTop}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={() => setTextEditing(false)} style={styles.iconButton}>
+              <Text style={styles.iconLabel}>‹</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Done" onPress={() => setTextEditing(false)} style={styles.textDone}>
+              <Text style={styles.postLabel}>Done</Text>
+            </Pressable>
+          </View>
+          <TextInput
+            autoFocus
+            value={selectedText.text}
+            onChangeText={(value) => updateText(selectedText.id, { text: value })}
+            placeholder="Type something…"
+            placeholderTextColor={colors.textMuted}
+            maxLength={120}
+            style={[styles.textScreenInput, { color: selectedText.color }]}
+          />
+          <View style={styles.textScreenTools}>
+            {TEXT_FONTS.map((font) => (
+              <Pressable
+                key={font}
+                accessibilityRole="button"
+                accessibilityState={{ selected: selectedText.font === font }}
+                onPress={() => updateText(selectedText.id, { font })}
+                style={[styles.chip, selectedText.font === font && styles.chipSelected]}>
+                <Text style={styles.chipLabel}>{font}</Text>
+              </Pressable>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedText.background }}
+              onPress={() => updateText(selectedText.id, { background: !selectedText.background })}
+              style={[styles.chip, selectedText.background && styles.chipSelected]}>
+              <Text style={styles.chipLabel}>Background</Text>
+            </Pressable>
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+            {TEXT_COLORS.map((color) => (
+              <Pressable
+                key={color}
+                accessibilityRole="button"
+                accessibilityLabel={`Text colour ${color}`}
+                accessibilityState={{ selected: selectedText.color === color }}
+                onPress={() => updateText(selectedText.id, { color })}
+                style={[styles.colorDot, { backgroundColor: color }, selectedText.color === color && styles.colorDotSelected]}
+              />
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
+
       {/* Trash zone, bottom centre, while an overlay is dragged. */}
       {dragging ? (
         <View pointerEvents="none" style={[styles.trashZone, { height: TRASH_ZONE_HEIGHT }]}>
@@ -725,6 +764,40 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         </View>
       ) : null}
     </View>
+  );
+}
+
+/** One tool on the right rail: the label sits to the left of a round icon, as in TikTok. */
+function RailButton({
+  label,
+  icon,
+  onPress,
+  disabled,
+  selected,
+  accessibilityLabel,
+}: {
+  label: string;
+  icon: string;
+  onPress: () => void;
+  disabled?: boolean;
+  selected?: boolean;
+  accessibilityLabel?: string;
+}) {
+  const colors = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityState={{ disabled: !!disabled, selected: !!selected }}
+      onPress={onPress}
+      disabled={disabled}
+      style={[styles.railRow, disabled && styles.toolDisabled]}>
+      <Text style={styles.railLabel}>{label}</Text>
+      <View style={[styles.railIcon, selected && styles.chipSelected]}>
+        <Text style={styles.railGlyph}>{icon}</Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -778,7 +851,19 @@ function makeStyles(colors: ThemeColors) {
     postButton: { minHeight: TOUCH, paddingHorizontal: 18, borderRadius: radius.pill, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
     postLabel: { color: colors.text, fontSize: 15, fontWeight: '700' },
     postBusy: { minHeight: TOUCH, minWidth: TOUCH, alignItems: 'center', justifyContent: 'center' },
-    rightTools: { position: 'absolute', right: 12, top: 120, gap: 10, alignItems: 'center' },
+    rightTools: { position: 'absolute', right: 12, top: 120, gap: 12, alignItems: 'flex-end' },
+    railRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    railLabel: { color: colors.text, fontSize: 13, fontWeight: '600' },
+    railIcon: { width: TOUCH, height: TOUCH, borderRadius: TOUCH / 2, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
+    railGlyph: { color: colors.text, fontSize: 18, fontWeight: '700' },
+    sliderRow: { gap: 6 },
+    textScreen: { ...StyleSheet.absoluteFillObject, backgroundColor: colors.background, paddingTop: 48, paddingHorizontal: 16, paddingBottom: 16, justifyContent: 'space-between' },
+    textScreenTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    textDone: { minHeight: TOUCH, justifyContent: 'center', paddingHorizontal: 12 },
+    textScreenInput: { fontSize: 28, fontWeight: '700', textAlign: 'center', minHeight: 120 },
+    textScreenTools: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
+    colorDot: { width: 32, height: 32, borderRadius: 16, borderWidth: 2, borderColor: 'transparent' },
+    colorDotSelected: { borderColor: colors.text },
     sectionLabel: { color: colors.textMuted, fontSize: 12, fontWeight: '600' },
     tool: { minWidth: TOUCH, minHeight: TOUCH, paddingHorizontal: 8, borderRadius: radius.pill, backgroundColor: colors.overlaySurface, alignItems: 'center', justifyContent: 'center' },
     toolDisabled: { opacity: 0.4 },
