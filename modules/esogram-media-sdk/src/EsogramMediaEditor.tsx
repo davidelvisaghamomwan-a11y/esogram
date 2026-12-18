@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useCallback } from 'react';
 import {
-  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -153,9 +153,21 @@ export function EsogramMediaEditor({
             ) : null}
           </Canvas>
         ) : <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />}
-        {asset.kind === 'photo' && recipe.layers.map(layer => (
-          <Pressable key={layer.id} onPress={() => setSelectedLayerId(layer.id)}
-            style={[styles.layerOverlay, {
+        {asset.kind === 'photo' && recipe.layers.map(layer => {
+          const pan = PanResponder.create({
+            onStartShouldSetPanResponder: () => true,
+            onMoveShouldSetPanResponder: () => true,
+            onPanResponderGrant: () => setSelectedLayerId(layer.id),
+            onPanResponderMove: (_, gesture) => {
+              if (previewSize.width <= 0 || previewSize.height <= 0) return;
+              changeLayers(updatePhotoLayer(recipe.layers, layer.id, {
+                x: Math.max(0, Math.min(1, layer.x + gesture.dx / previewSize.width)),
+                y: Math.max(0, Math.min(1, layer.y + gesture.dy / previewSize.height)),
+              }));
+            },
+          });
+          return (
+          <View key={layer.id} {...pan.panHandlers} style={[styles.layerOverlay, {
               left: `${layer.x * 100}%`, top: `${layer.y * 100}%`,
               transform: [{ translateX: -45 }, { translateY: -24 }, { scale: layer.scale }, { rotate: `${layer.rotation}deg` }],
               opacity: layer.opacity,
@@ -166,8 +178,8 @@ export function EsogramMediaEditor({
             ) : layer.type === 'sticker' ? (
               <Image source={{ uri: layer.previewUri || layer.uri }} style={{ width: 88, height: 88 }} contentFit="contain" />
             ) : null}
-          </Pressable>
-        ))}
+          </View>
+        );})}
       </View>
 
       {asset.kind === 'video' && (
