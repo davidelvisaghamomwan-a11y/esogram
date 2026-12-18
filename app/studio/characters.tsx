@@ -269,7 +269,7 @@ export default function AiCharactersScreen() {
           <View style={box} onLayout={(event) => { adminTop.current = event.nativeEvent.layout.y; }}>
             <Text style={[styles.heading, { color: theme.text }]}>Admin controls</Text>
             <Text style={[styles.heading, { color: theme.text }]}>Import an Instagram profile</Text>
-            <Text style={{ color: theme.textMuted }}>Import public profile details and recent captions as creative references. Full private data and publishing access require the account owner's official Meta authorization.</Text>
+            <Text style={{ color: theme.textMuted }}>Import public profile details and recent captions as creative references. Full private data and publishing access require the account owner&apos;s official Meta authorization.</Text>
             {input('Instagram profile link', instagramUrl, (value) => { setInstagramUrl(value); setInstagramProfile(null); }, 300)}
             <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: instagramOwnershipConfirmed }} onPress={() => setInstagramOwnershipConfirmed((value) => !value)} style={styles.row}>
               <Text style={{ color: theme.text, fontSize: 20 }}>{instagramOwnershipConfirmed ? '☑' : '☐'}</Text>
