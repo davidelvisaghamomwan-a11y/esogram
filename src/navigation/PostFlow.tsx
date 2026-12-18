@@ -123,7 +123,7 @@ export function openPostFlow(): void {
 }
 
 /** Picker Next: starts a fresh draft for the one selected photo. */
-export function goToPostCrop(photo: CropPhoto, photos?: CropPhoto[]): void {
+export function goToPostCrop(photo: CropPhoto, photos?: CropPhoto[], replace = false): void {
   draft = {
     selectedPhoto: photo,
     selectedPhotos: photos && photos.length > 0 ? photos : [photo],
@@ -138,10 +138,9 @@ export function goToPostCrop(photo: CropPhoto, photos?: CropPhoto[]): void {
     scheduledDate: null,
     scheduledTime: null,
   };
-  router.push({
-    pathname: POST_FLOW_ROUTES.crop,
-    params: { uri: photo.uri, createdAt: String(photo.createdAt) },
-  } as never);
+  const target = { pathname: POST_FLOW_ROUTES.crop, params: { uri: photo.uri, createdAt: String(photo.createdAt) } } as const;
+  if (replace) router.replace(target);
+  else router.push(target);
 }
 
 /** Crop Next: carries selectedPhoto + cropData to Filters / Edit. */

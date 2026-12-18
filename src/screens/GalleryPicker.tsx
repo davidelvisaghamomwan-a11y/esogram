@@ -340,6 +340,10 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       onOpenStory(asset);
       return;
     }
+    if (mode === 'reel' && asset.type === 'photo' && !multiSelect) {
+      navigation.navigate('Editor', { assets: [asset], type: 'post' });
+      return;
+    }
     if (selectedIds.includes(asset.id)) {
       if (!multiSelect) return;
       const next = selectedIds.filter((id) => id !== asset.id);
@@ -449,6 +453,10 @@ export default function GalleryPicker({ navigation, route, onOpenStory }: RootSt
       return;
     }
     const hasVideo = assets.some((asset) => asset.type === 'video');
+    if (hasVideo && assets.some((asset) => asset.type === 'photo')) {
+      Alert.alert('Choose one media type', 'Choose only videos for a Reel or only photos for a photo post.');
+      return;
+    }
     navigation.navigate('Editor', { assets, type: hasVideo ? 'reel' : 'post' });
   };
 

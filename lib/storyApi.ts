@@ -192,6 +192,7 @@ export type StoryPayload = {
     audioUrl: string;
     lyrics: string;
     startTime: number;
+    startAt?: number;
     duration: number;
     style: string;
     createdAt?: string;

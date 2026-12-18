@@ -179,7 +179,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
   const isVideo = kind === 'video' || kind === 'boomerang';
   const music =
     row.music && typeof row.music === 'object'
-      ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; duration?: number })
+      ? (row.music as { trackId?: string; title?: string; artist?: string; startTime?: number; startAt?: number; duration?: number })
       : null;
   return {
     id: row.id,
@@ -212,7 +212,7 @@ export function storyFromRow(row: StoryFeedRow): Story {
     texts: Array.isArray(row.text_layers) ? (row.text_layers as StoryTextLayer[]) : undefined,
     drawings: Array.isArray(row.drawings) ? (row.drawings as StoryDrawing[]) : undefined,
     music: music?.trackId
-      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '', startTime: music.startTime, duration: music.duration }
+      ? { id: music.trackId, title: music.title ?? '', artist: music.artist ?? '', startTime: music.startAt ?? music.startTime, duration: music.duration }
       : undefined,
     videoVolume: typeof row.video_volume === 'number' ? row.video_volume : undefined,
     musicVolume: typeof row.music_volume === 'number' ? row.music_volume : undefined,
@@ -388,7 +388,7 @@ async function publishStory(story: Story): Promise<{ id: string; moderation?: { 
     text_layers: story.texts ?? [],
     drawings: story.drawings ?? [],
     caption: story.caption ?? story.text ?? null,
-    music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist, startTime: story.music.startTime ?? 0, duration: story.music.duration ?? Math.max(1, story.durationMs / 1000) } : null,
+    music: story.music ? { trackId: story.music.id, title: story.music.title, artist: story.music.artist, startTime: story.music.startTime ?? 0, startAt: story.music.startTime ?? 0, duration: story.music.duration ?? Math.max(1, story.durationMs / 1000) } : null,
     video_volume: story.videoVolume,
     music_volume: story.musicVolume,
   });

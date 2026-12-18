@@ -72,12 +72,20 @@ import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useStoryStore } from '@/store/storyStore';
 import { go, goBack } from '@/utils/navigation';
 import { clearReelDraft, updateReelDraft } from '@/src/navigation/reelDraft';
+import { goToPostCrop } from '@/src/navigation/PostFlow';
 import { editorHrefFor } from '@/utils/mediaPickerDeepLink';
 
 type Props = { kind: PickerKind };
 
 /** Items per library page. Hidden photos continue on the next page. */
 const PAGE_SIZE = 120;
+
+function openSelectedPhotos(assets: PickerAsset[]) {
+  const photos = assets.map(({ uri, width, height, creationTime, fileName, mimeType, fileSize }) => ({
+    uri, width, height, createdAt: creationTime ?? Date.now(), filename: fileName, mimeType, fileSize,
+  }));
+  if (photos.length) goToPostCrop(photos[0], photos);
+}
 
 /** Maps an expo-media-library asset to the type the picker uses. */
 function toAsset(asset: MediaLibrary.Asset): PickerAsset {
@@ -411,6 +419,10 @@ export function MediaPickerScreen({ kind }: Props) {
         id: uri, uri, type, width, height, duration: (durationMs ?? 0) / 1000, fileName, mimeType, fileSize,
       }));
       setRawAssets((previous) => [...imported, ...previous.filter((asset) => !imported.some((item) => item.id === asset.id))]);
+      if (kind === 'reel' && imported.length === 1 && imported[0].type === 'image') {
+        openSelectedPhotos(imported);
+        return;
+      }
       const onlyVideo = imported.length > 0 && imported.every((item) => item.type === 'video');
       setMultiSelect(multiple && !onlyVideo);
       if (onlyVideo && !multiSelect) sendVideoToReel(imported[0]);
@@ -485,6 +497,10 @@ export function MediaPickerScreen({ kind }: Props) {
           ? 'reel'
           : kind;
     const targetIsPost = targetKind === 'post';
+    if (targetIsPost && !hasVideo) {
+      openSelectedPhotos(chosen);
+      return;
+    }
     const primary = targetIsPost ? chosen[0] : (chosen[previewIndex] ?? chosen[0]);
 
     // The editors read createStore; the picker also passes mediaId in the URL.
@@ -540,11 +556,9 @@ export function MediaPickerScreen({ kind }: Props) {
       sendVideoToReel(asset);
       return;
     }
-    if (kind === 'reel' && asset.type === 'image' && !multiSelect && selected.length === 0) {
-      // A photo is never a Reel: switch to the Post editor at once.
-      toggleSelect(asset);
+    if (kind === 'reel' && asset.type === 'image' && !multiSelect) {
       setError(null);
-      next([...useMediaPickerStore.getState().selected]);
+      openSelectedPhotos([asset]);
       return;
     }
     if (isPost && asset.type === 'video' && multiSelect) {
@@ -930,6 +944,11 @@ export function MediaPickerScreen({ kind }: Props) {
             onOpenGallery={() => setTab('gallery')}
             onClose={() => setTab('gallery')}
             onCaptured={(asset) => {
+              if (kind === 'reel' && asset.type === 'image') {
+                setTab('gallery');
+                openSelectedPhotos([asset]);
+                return;
+              }
               if (kind === 'post' && asset.type === 'video') {
                 setTab('gallery');
                 sendVideoToReel(asset);

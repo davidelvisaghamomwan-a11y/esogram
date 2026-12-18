@@ -9,9 +9,13 @@ import { STORY } from '@/lib/storyTheme';
 
 type Soundtrack = { id: string; title: string; artist: string; startTime: number; duration: number };
 
-export function StorySoundtrack({ trackId, playing, volume = 1 }: { trackId: string; playing: boolean; volume?: number }) {
+export function StorySoundtrack({ trackId, playing, volume = 1, startTime = 0 }: { trackId: string; playing: boolean; volume?: number; startTime?: number }) {
   const focused = useIsFocused();
   const player = useAudioPlayer(isApiConfigured ? getAudiusStreamUrl(trackId) : null);
+  const { isLoaded } = useAudioPlayerStatus(player);
+  useEffect(() => {
+    if (isLoaded && startTime > 0) void player.seekTo(startTime).catch(() => {});
+  }, [isLoaded, player, startTime]);
   useEffect(() => {
     try {
       player.loop = true;

@@ -540,7 +540,7 @@ export default function StoryViewerScreen() {
       <View style={[StyleSheet.absoluteFill, filterStyle(storyParams)]}>
         {/* The music level set in the editor, so the mix here is the mix viewers get. */}
         {story.music ? <StorySoundtrack key={story.id} trackId={story.music.id}
-          volume={story.musicVolume ?? 1}
+          volume={story.musicVolume ?? 1} startTime={story.music.startTime}
           playing={focused && !muted && !paused && !moreOpen && !viewersOpen && !blockOpen && !shareOpen} /> : null}
         <StoryMedia story={story} muted={muted} volume={story.videoVolume ?? 1}
           paused={!focused || paused || moreOpen || viewersOpen || blockOpen || shareOpen} />

@@ -84,7 +84,7 @@ import {
   timelineStartOf,
   useEditorStore,
 } from '../store/editorStore';
-import { SAFE_ZONE, colors, radius, TOUCH } from '../theme';
+import { colors, radius, TOUCH } from '../theme';
 import type {
   AudioTrack,
   CaptionStyle,
@@ -323,17 +323,6 @@ function AnimatedOverlayBox({
   return <Animated.View style={style}>{children}</Animated.View>;
 }
 
-function SafeZoneOverlay() {
-  return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <View style={styles.zoneTop} />
-      <View style={styles.zoneBottom} />
-      <View style={styles.zoneLeft} />
-      <View style={styles.zoneRight} />
-    </View>
-  );
-}
-
 function textOverlayStyle(item: TextOverlay): TextStyle {
   return {
     color: item.color,
@@ -526,7 +515,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const [clipMenuId, setClipMenuId] = useState<string | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
-  const [safeZone, setSafeZone] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [shareProgress, setShareProgress] = useState<{ value: number; label: string } | null>(null);
   const [stage, setStage] = useState({ w: 0, h: 0 });
@@ -1709,8 +1697,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
             {renderOverlayMedia()}
 
-            {safeZone ? <SafeZoneOverlay /> : null}
-
             {renderCaptions()}
             {renderTexts()}
             {renderStickers()}
@@ -1722,17 +1708,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
               accessibilityRole="button"
               accessibilityLabel={isPlaying ? 'Pause' : 'Play'}>
               <Ionicons name={isPlaying ? 'pause' : 'play'} size={24} color={colors.text} />
-            </TouchableOpacity>
-
-            {/* Safe zone toggle */}
-            <TouchableOpacity
-              style={[styles.safeChip, safeZone ? styles.safeChipOn : null]}
-              onPress={() => setSafeZone((value) => !value)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: safeZone }}
-              accessibilityLabel="Safe zone overlay">
-              <Ionicons name="scan-outline" size={13} color={colors.text} />
-              <Text style={styles.safeChipText}>Safe Zone</Text>
             </TouchableOpacity>
 
             {/* Background captions progress */}
@@ -3023,26 +2998,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  safeChip: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    borderRadius: radius.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  safeChipOn: {
-    backgroundColor: colors.primary,
-  },
-  safeChipText: {
-    color: colors.text,
-    fontSize: 10,
-    fontWeight: '700',
-  },
   progressPill: {
     position: 'absolute',
     top: 8,
@@ -3091,42 +3046,6 @@ const styles = StyleSheet.create({
     color: colors.firstDraft,
     fontSize: 10,
     fontWeight: '800',
-  },
-  zoneTop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: `${SAFE_ZONE.top * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.34)',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.8)',
-  },
-  zoneBottom: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: `${SAFE_ZONE.bottom * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.34)',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.8)',
-  },
-  zoneLeft: {
-    position: 'absolute',
-    top: `${SAFE_ZONE.top * 100}%`,
-    bottom: `${SAFE_ZONE.bottom * 100}%`,
-    left: 0,
-    width: `${SAFE_ZONE.side * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.34)',
-  },
-  zoneRight: {
-    position: 'absolute',
-    top: `${SAFE_ZONE.top * 100}%`,
-    bottom: `${SAFE_ZONE.bottom * 100}%`,
-    right: 0,
-    width: `${SAFE_ZONE.side * 100}%`,
-    backgroundColor: 'rgba(0,0,0,0.34)',
   },
   overlayBox: {
     position: 'absolute',

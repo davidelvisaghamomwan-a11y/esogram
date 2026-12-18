@@ -58,3 +58,9 @@ export function nextFeedImageUris(posts: FeedPost[], visibleId: string): string[
     return uri && uri !== videoUri ? [uri] : [];
   });
 }
+
+/** Protected Worker media can outlive the Firebase token captured when a row mounted. */
+export function isWorkerVideo(source: VideoSource, workerOrigin: string): boolean {
+  const uri = typeof source === 'string' ? source : typeof source === 'object' ? source?.uri : null;
+  return Boolean(workerOrigin && uri?.startsWith(`${workerOrigin.replace(/\/+$/, '')}/media/`));
+}

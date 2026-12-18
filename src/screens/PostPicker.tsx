@@ -160,10 +160,10 @@ function toPickerPhoto(asset: MediaLibrary.Asset): PickerPhoto {
 async function ensurePhotoPermission(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
   try {
-    const current = await MediaLibrary.getPermissionsAsync();
+    const current = await MediaLibrary.getPermissionsAsync(false, ['photo']);
     if (current.granted) return true;
     if (!current.canAskAgain) return false;
-    const asked = await MediaLibrary.requestPermissionsAsync();
+    const asked = await MediaLibrary.requestPermissionsAsync(false, ['photo']);
     return asked.granted;
   } catch {
     return false;
@@ -177,7 +177,7 @@ async function loadGalleryAssets(albumId?: string, onFirstPage?: (assets: MediaL
     const page = await MediaLibrary.getAssetsAsync({
       first: 500,
       mediaType: ['photo'],
-      sortBy: [MediaLibrary.SortBy.creationTime],
+      sortBy: [[MediaLibrary.SortBy.creationTime, false]],
       ...(albumId ? { album: albumId } : {}),
       ...(after ? { after } : {}),
     });
@@ -308,7 +308,7 @@ export default function PostPicker() {
 
   const groups = useMemo(() => groupPhotosByMonth(galleryPhotos), [galleryPhotos]);
   const activePhoto = (galleryPhotos.find((photo) => photo.id === selection.activeId)
-    ?? (!multiSelect ? galleryPhotos[0] : undefined)) ?? null;
+    ?? galleryPhotos[0]) ?? null;
   const selectedLabel = ALBUM_OPTIONS.find((item) => item.key === album)?.label ?? 'Recents';
 
   const onClose = useCallback(() => {
@@ -493,10 +493,11 @@ export default function PostPicker() {
           ]}>
           {activePhoto ? (
             <Image
+              key={activePhoto.uri}
               source={{ uri: activePhoto.uri }}
               style={styles.previewImage}
               contentFit={sizeMode === 'full' ? 'contain' : 'cover'}
-              cachePolicy="memory-disk"
+              cachePolicy="none"
               accessibilityLabel="Selected photo preview"
             />
           ) : null}

@@ -45,7 +45,8 @@ import {
   View,
   Image,
 } from 'react-native';
-import { captureRef } from 'react-native-view-shot';
+import { captureStory } from '@/lib/media/captureStory';
+import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { prefetchTrendingAudiusTracks } from '@/lib/audius';
 import { StoryMusicPicker } from '@/components/story/StoryMusic';
@@ -552,7 +553,7 @@ export default function StoryEditor() {
 
   /* ---------------- Download ---------------- */
   const download = async () => {
-    if (busy) return;
+    if (busy || !mediaUri) return;
     setBusy(true);
     try {
       if (Platform.OS !== 'web') {
@@ -563,22 +564,29 @@ export default function StoryEditor() {
         }
       }
       if (!canvasRef.current) return;
-      const saved = await captureRef(canvasRef.current, {
-        format: 'jpg',
-        quality: 0.95,
-        result: 'tmpfile',
-      });
+      let saved = isVideo ? mediaUri : await captureStory(canvasRef.current);
+      if (music) {
+        ({ uri: saved } = await mixVideoAudio(saved, music.id, {
+          sourceIsPhoto: !isVideo,
+          videoDurationMs: durationMs,
+          musicStartMs: Math.round(music.startTime * 1000),
+          musicDurationMs: Math.min(durationMs, Math.round(music.duration * 1000)),
+          videoVolume: isVideo ? 1 : 0,
+          musicVolume: 1,
+        }));
+      }
+
       if (Platform.OS === 'web') {
         const link = document.createElement('a');
         link.href = saved;
-        link.download = 'esogram-story.jpg';
+        link.download = isVideo ? 'esogram-story' : 'esogram-story.jpg';
         link.click();
       } else {
         await MediaLibrary.saveToLibraryAsync(saved);
       }
-      flash('Saved to your gallery');
-    } catch {
-      flash('Could not save the story. Try again.');
+      flash(Platform.OS === 'web' ? 'Story download started' : 'Saved to your gallery');
+    } catch (error) {
+      flash(error instanceof Error && music ? error.message : 'Could not save the story. Try again.');
     } finally {
       setBusy(false);
     }
@@ -839,7 +847,7 @@ export default function StoryEditor() {
             accessibilityLabel="Add music">
             <Ionicons name="musical-notes-outline" size={26} color={WHITE} />
           </Pressable>
-          <Pressable style={styles.topIcon} onPress={() => void download()} accessibilityRole="button" accessibilityLabel="Download story">
+          <Pressable style={styles.topIcon} onPress={() => void download()} disabled={busy || !hasMedia} accessibilityRole="button" accessibilityLabel="Download story">
             <Ionicons name="download-outline" size={26} color={WHITE} />
           </Pressable>
           <Pressable

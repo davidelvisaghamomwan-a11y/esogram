@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 export type AudioMixOptions = {
@@ -7,6 +8,8 @@ export type AudioMixOptions = {
   musicDurationMs: number;
   /** Duration of the already-edited video, in milliseconds. */
   videoDurationMs: number;
+  /** Render a still image as the visual track (Android). */
+  sourceIsPhoto?: boolean;
   /** Original video audio level, normalized to 0..1. */
   videoVolume: number;
   /** Added soundtrack level, normalized to 0..1. */
@@ -62,6 +65,9 @@ export default {
       throw new Error(
         'Soundtrack mixing needs the latest Esogram app build. Update the app and try again.',
       );
+    }
+    if (options.sourceIsPhoto && Platform.OS !== 'android') {
+      throw new Error('Saving a photo with music as a video is available in the Android app.');
     }
     return NativeMixer.mix(videoUri, musicUri, options);
   },

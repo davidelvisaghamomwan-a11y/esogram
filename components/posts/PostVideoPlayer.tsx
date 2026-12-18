@@ -1,3 +1,4 @@
+import { loadSession } from '@/lib/session';
 /**
  * One video in the feed.
  *
@@ -42,7 +43,7 @@ import { toImageSource, type MediaSource, type PostAudio } from '@/lib/feed';
 import { useTheme } from '@/lib/theme';
 import { clampVolume, getTrackStreamUrl } from '@/lib/audioPlayback';
 import { useFeedVideoStore } from '@/store/feedVideoStore';
-import { canReuseFeedVideoCache, feedVideoSource } from '@/lib/media/feedPlayback';
+import { canReuseFeedVideoCache, feedVideoSource, isWorkerVideo } from '@/lib/media/feedPlayback';
 import { API_BASE_URL } from '@/lib/config';
 import { getCachedVideoUri, getCachedVideoUriSync } from '@/lib/videoCache';
 import {
@@ -370,11 +371,20 @@ export function PostVideoPlayer({
     }
   };
 
-  const retry = () => {
+  const retry = async () => {
+    if (!source) return;
+    // A broken saved copy or a quality override can mask a working original.
+    const original = typeof source === 'string' ? { uri: source } : source;
     setFailed(false);
+    setStartedByUser(true);
     try {
-      player.replace(playbackSource);
-      player.play();
+      let next = original;
+      if (Platform.OS !== 'web' && typeof original === 'object' && isWorkerVideo(original, API_BASE_URL)) {
+        const token = await loadSession(true);
+        if (token) next = { ...original, headers: { ...original.headers, Authorization: `Bearer ${token}` } };
+      }
+      await player.replaceAsync(next);
+      if (active) player.play();
     } catch {
       setFailed(true);
     }
