@@ -34,7 +34,10 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
       imageUri: renderedLayer.uri, startMs: 0, endMs: plan.outputDurationMs,
       opacity: layer.opacity, x: renderedLayer.x, y: renderedLayer.y, width: renderedLayer.width, height: renderedLayer.height, scale: layer.scale, rotation: layer.rotation,
       keyframes: (layer.keyframes ?? []).map(frame => ({
-        timeMs: frame.timeMs, x: frame.x, y: frame.y, scale: frame.scale,
+        timeMs: frame.timeMs,
+        x: frame.x === undefined ? undefined : renderedLayer.x + (frame.x - layer.x),
+        y: frame.y === undefined ? undefined : renderedLayer.y + (frame.y - layer.y),
+        scale: frame.scale,
         rotation: frame.rotation, opacity: frame.opacity, easing: frame.easing,
       })),
     });
