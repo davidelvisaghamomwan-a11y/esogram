@@ -15,13 +15,23 @@ export type PhotoRenderResult = {
 type Matrix = number[];
 
 /** Decode both local media-picker URIs and remote GIPHY URLs into Skia data. */
-async function loadSkiaData(uri: string) {
+async function loadSkiaDataUncached(uri: string) {
   if (uri.startsWith('https://') || uri.startsWith('http://')) {
     const response = await fetch(uri);
     if (!response.ok) throw new Error(`Could not download media layer (${response.status}).`);
     return Skia.Data.fromBytes(new Uint8Array(await response.arrayBuffer()));
   }
   return Skia.Data.fromURI(uri);
+}
+
+const skiaDataCache = new Map<string, Promise<ReturnType<typeof Skia.Data.fromURI>>>();
+async function loadSkiaData(uri: string) {
+  let pending = skiaDataCache.get(uri);
+  if (!pending) {
+    pending = loadSkiaDataUncached(uri);
+    skiaDataCache.set(uri, pending);
+  }
+  return pending;
 }
 
 /** Build a Skia 4x5 color matrix from the active look and manual adjustments. */
