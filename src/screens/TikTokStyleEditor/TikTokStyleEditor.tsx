@@ -42,7 +42,7 @@ import {
   timelineDuration,
   timelineStartOf,
 } from '@/src/store/editorStore';
-import type { FilterName, MediaAsset, StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
+import type { EditorClip, FilterName, MediaAsset, StickerOverlay, TextFont, TextOverlay } from '@/src/types/create';
 import { CustomSlider } from '@/components/create/editor/CustomSlider';
 import { FILTER_PRESETS, FILTER_TABS, type FilterTab } from '@/src/data/editorPresets';
 import EffectOverlay from '@/src/components/reel/EffectOverlay';
@@ -101,6 +101,16 @@ export type TikTokStyleEditorProps = {
 type Progress = { value: number; label: string };
 type Selection = { kind: 'text' | 'sticker'; id: string } | null;
 type Panel = 'stickers' | 'filters' | 'effects' | null;
+
+/** The edit tabs under the timeline, in TikTok's order. Only Visual has tools so far. */
+type EditTab = 'visual' | 'sticker' | 'trans' | 'split' | 'time';
+const EDIT_TABS: { id: EditTab; label: string }[] = [
+  { id: 'visual', label: 'Visual' },
+  { id: 'sticker', label: 'Sticker' },
+  { id: 'trans', label: 'Trans' },
+  { id: 'split', label: 'Split' },
+  { id: 'time', label: 'Time' },
+];
 type Layer = { color: string; opacity: number } | null;
 /** The cover: a frame of the video, or a picture from the gallery. */
 type CoverChoice = { kind: 'frame' | 'picture'; uri: string } | null;
@@ -355,6 +365,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const activeStroke = useRef<DrawStroke | null>(null);
   const [filterTab, setFilterTab] = useState<FilterTab>('Portrait');
   const [effectId, setEffectId] = useState('normal');
+  const [editTab, setEditTab] = useState<EditTab>('visual');
   const [coverOpen, setCoverOpen] = useState(false);
   const [cover, setCover] = useState<CoverChoice>(null);
   const [coverFrames, setCoverFrames] = useState<{ uri: string; time: number }[]>([]);
@@ -1479,6 +1490,39 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         </View>
       )}
 
+      {/* Edit tabs with the timeline above them: Visual, Sticker, Trans, Split, Time. */}
+      {step === 'edit' && !drawing && clips.length > 0 ? (
+        <View style={[styles.bottomPanel, styles.bottomPanelAboveBar]}>
+          <TimelineStrip clips={clips} speed={speed} total={totalSeconds} playhead={playhead} />
+          {editTab === 'visual' ? (
+            <View style={styles.visualPanel}>
+              <ToolButton label="Filters" disabled={busy} selected={panel === 'filters'} onPress={() => setPanel(panel === 'filters' ? null : 'filters')} />
+              <ToolButton label="Effects" disabled={busy} selected={panel === 'effects'} onPress={() => setPanel(panel === 'effects' ? null : 'effects')} />
+              {clip.type === 'video' ? <ToolButton label={`Speed ${speed}x`} disabled={busy} onPress={cycleSpeed} /> : null}
+            </View>
+          ) : (
+            <Text style={styles.hint}>{EDIT_TABS.find((tab) => tab.id === editTab)?.label} tools are coming next.</Text>
+          )}
+          <View style={styles.editTabRow}>
+            {EDIT_TABS.map((tab) => {
+              const selected = editTab === tab.id;
+              return (
+                <Pressable
+                  key={tab.id}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={tab.label}
+                  onPress={() => setEditTab(tab.id)}
+                  disabled={busy}
+                  style={[styles.editTab, selected && styles.editTabSelected]}>
+                  <Text style={[styles.editTabLabel, selected && styles.editTabLabelSelected]}>{tab.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+
       {/* Bottom bar (edit step): Your Story, Save, Next. */}
       {step === 'edit' && !drawing ? (
         <View style={styles.bottomBar}>
@@ -1937,6 +1981,28 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
 }
 
 /** One tool on the right rail: the label sits to the left of a round icon, as in TikTok. */
+/** The clips on the timeline as blocks sized by their length, with the playhead over them. */
+function TimelineStrip({ clips, speed, total, playhead }: { clips: EditorClip[]; speed: number; total: number; playhead: number }) {
+  const colors = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const position = total > 0 ? Math.min(100, (playhead / total) * 100) : 0;
+  return (
+    <View style={styles.timelineTrack}>
+      {clips.map((item, index) => {
+        const share = total > 0 ? (clipOutputDuration(item, speed) / total) * 100 : 0;
+        return (
+          <View key={`${item.uri}-${index}`} style={[styles.timelineClip, { width: `${share}%` as never }]}>
+            <Text style={styles.timelineClipLabel} numberOfLines={1}>
+              {item.type === 'photo' ? `Photo ${index + 1}` : `Video ${index + 1}`}
+            </Text>
+          </View>
+        );
+      })}
+      <View pointerEvents="none" style={[styles.timelinePlayhead, { left: `${position}%` as never }]} />
+    </View>
+  );
+}
+
 function RailButton({
   label,
   icon,
@@ -2035,6 +2101,16 @@ function makeStyles(colors: ThemeColors) {
     recordButtonActive: { borderWidth: 4, borderColor: colors.text },
     recordLabel: { color: colors.text, fontSize: 24 },
     captionEditor: { gap: 12, paddingBottom: 24 },
+    timelineTrack: { height: 44, flexDirection: 'row', borderRadius: 8, overflow: 'hidden', backgroundColor: colors.overlayFill },
+    timelineClip: { height: '100%', justifyContent: 'center', paddingHorizontal: 6, borderRightWidth: 2, borderRightColor: colors.background, backgroundColor: colors.overlaySurface },
+    timelineClipLabel: { color: colors.textMuted, fontSize: 11 },
+    timelinePlayhead: { position: 'absolute', top: 0, bottom: 0, width: 3, backgroundColor: colors.accent },
+    visualPanel: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    editTabRow: { flexDirection: 'row', justifyContent: 'space-around' },
+    editTab: { minHeight: TOUCH, minWidth: TOUCH, paddingHorizontal: 12, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
+    editTabSelected: { backgroundColor: colors.overlaySurface },
+    editTabLabel: { color: colors.textMuted, fontSize: 14, fontWeight: '600' },
+    editTabLabelSelected: { color: colors.text },
     keepRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: TOUCH },
     checkBox: { width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },
     checkBoxOn: { backgroundColor: colors.accent, borderColor: colors.accent },
