@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { EsogramMediaEditor, exportVideo, type EsogramMediaAsset, type MediaStickerResult } from '@/modules/esogram-media-sdk/src';
+import { EsogramMediaEditor, type MediaStickerResult } from '@/modules/esogram-media-sdk/src/EsogramMediaEditor';
+import type { EsogramMediaAsset } from '@/modules/esogram-media-sdk/src/types';
+import { exportVideo } from '@/modules/esogram-media-sdk/src/video-export';
 import { searchGifs, gifPreview, gifUrl } from '@/lib/giphy';
 import { useCreateStore } from '@/store/createStore';
 
@@ -35,7 +37,7 @@ export default function MediaStudioRoute() {
         kind,
         width: item.width || 1080,
         height: item.height || (kind === 'video' ? 1920 : 1080),
-        durationMs: item.duration ? item.duration * 1000 : undefined,
+        durationMs: item.duration ?? undefined,
         mimeType: item.mimeType ?? undefined,
         fileName: item.fileName ?? undefined,
       });
