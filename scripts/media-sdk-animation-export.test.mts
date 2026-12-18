@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { buildAnimationFrameSamples } from '../modules/esogram-media-sdk/src/animation-export.ts';
 import { evaluateAnimatedLayers } from '../modules/esogram-media-sdk/src/keyframes.ts';
+import { mapOutputTimeToSourceTime, mapSourceTimeToOutputTime } from '../modules/esogram-media-sdk/src/video-timeline.ts';
 import { createDefaultTransform, type TextLayer, type StickerLayer } from '../modules/esogram-media-sdk/src/layers.ts';
 
 const samples = buildAnimationFrameSamples(1000, 10);
@@ -26,4 +27,9 @@ assert.equal(halfway[0].scale, 1.5);
 assert.equal(halfway[0].opacity, 0.625);
 assert.equal(halfway[1].x, 0.55);
 assert.equal(halfway[0].keyframes?.length, 2);
+const segments = [{ startMs: 1000, endMs: 5000, speed: 2 }, { startMs: 8000, endMs: 10000, speed: 1 }];
+assert.equal(mapSourceTimeToOutputTime(segments, 3000), 1000);
+assert.equal(mapSourceTimeToOutputTime(segments, 9000), 3000);
+assert.equal(mapOutputTimeToSourceTime(segments, 1000), 3000);
+assert.equal(mapOutputTimeToSourceTime(segments, 3000), 9000);
 console.log('media SDK animation export tests passed');
