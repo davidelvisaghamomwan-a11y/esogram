@@ -6,11 +6,26 @@ struct VideoSegmentOption: Record {
   @Field var speed: Double = 1
 }
 
+struct VideoOverlayKeyframeOption: Record {
+  @Field var timeMs: Double = 0
+  @Field var x: Double? = nil
+  @Field var y: Double? = nil
+  @Field var scale: Double? = nil
+  @Field var rotation: Double? = nil
+  @Field var opacity: Double? = nil
+  @Field var easing: String = "linear"
+}
+
 struct VideoOverlayOption: Record {
   @Field var imageUri: String = ""
   @Field var startMs: Double = 0
   @Field var endMs: Double = 0
   @Field var opacity: Double = 1
+  @Field var x: Double = 0.5
+  @Field var y: Double = 0.5
+  @Field var scale: Double = 1
+  @Field var rotation: Double = 0
+  @Field var keyframes: [VideoOverlayKeyframeOption] = []
 }
 
 struct VideoTransitionOption: Record {
