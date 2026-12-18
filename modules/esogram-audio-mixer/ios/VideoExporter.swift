@@ -206,13 +206,10 @@ enum VideoExporter {
           overlayLayer.add(visibility, forKey: "esogram-overlay-visibility")
         } else {
           let frames = overlay.keyframes.sorted { $0.timeMs < $1.timeMs }
-          let timelineDurationMs = cursor.seconds * 1000
-          let visibleStartMs = min(max(0, overlay.startMs), timelineDurationMs)
-          let visibleEndMs = min(max(visibleStartMs, overlay.endMs), timelineDurationMs)
-          // Include visibility boundaries so animated overlays cannot leak into frames
-          // before their clip-in point or after their clip-out point.
-          let sampleTimes = Array(Set([0.0, visibleStartMs, visibleEndMs, timelineDurationMs] + frames.map { min(max(0, $0.timeMs), timelineDurationMs) })).sorted()
-          let normalizedTimes = sampleTimes.map { NSNumber(value: min(1, max(0, $0 / max(1, cursor.seconds * 1000)))) }
+          // Match Android Media3: keyframe timestamps are relative to the overlay's clip-in.
+          let overlayDurationMs = max(1, overlay.endMs - overlay.startMs)
+          let sampleTimes = Array(Set([0.0, overlayDurationMs] + frames.map { min(max(0, $0.timeMs), overlayDurationMs) })).sorted()
+          let normalizedTimes = sampleTimes.map { NSNumber(value: min(1, max(0, $0 / overlayDurationMs))) }
           func interpolate(_ time: Double, _ key: (VideoOverlayKeyframeOption) -> Double?, _ fallback: Double) -> Double {
             guard let first = frames.first else { return fallback }
             func value(_ frame: VideoOverlayKeyframeOption) -> Double { key(frame) ?? fallback }
@@ -247,10 +244,7 @@ enum VideoExporter {
             return -((from + delta * progress) - overlay.rotation) * .pi / 180
           }
           let opacity = CAKeyframeAnimation(keyPath: "opacity")
-          opacity.values = sampleTimes.map { time in
-            guard time >= visibleStartMs && time <= visibleEndMs else { return 0.0 }
-            return interpolate(time, { $0.opacity }, overlay.opacity)
-          }
+          opacity.values = sampleTimes.map { interpolate($0, { $0.opacity }, overlay.opacity) }
           let timingFunctions = sampleTimes.dropLast().map { sampleTime -> CAMediaTimingFunction in
             let easing = frames.last(where: { $0.timeMs <= sampleTime })?.easing ?? "linear"
             switch easing {
@@ -263,8 +257,8 @@ enum VideoExporter {
           for animation in [position, scale, rotation, opacity] {
             animation.keyTimes = normalizedTimes
             animation.timingFunctions = timingFunctions
-            animation.beginTime = AVCoreAnimationBeginTimeAtZero
-            animation.duration = cursor.seconds
+            animation.beginTime = AVCoreAnimationBeginTimeAtZero + start
+            animation.duration = duration
             animation.fillMode = .both
             animation.isRemovedOnCompletion = false
           }
