@@ -6,6 +6,7 @@ export {
   type EsogramMediaKind,
   type EsogramMediaMode,
   type MediaEditRecipe,
+  type MediaMusicTrack,
   type MediaFilter,
   type MediaTool,
 } from './types';
