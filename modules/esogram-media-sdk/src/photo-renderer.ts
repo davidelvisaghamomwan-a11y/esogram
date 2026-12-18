@@ -66,7 +66,6 @@ function drawTextLayer(canvas: SkCanvas, layer: TextLayer, width: number, height
   const paint = makePaint(layer.color, layer.opacity);
   if (layer.shadowColor) {
     const shadow = makePaint(layer.shadowColor, layer.opacity);
-    shadow.setMaskFilter(Skia.MaskFilter.MakeBlur(1, 3, true));
     canvas.drawText(layer.text, x + 1, y + 2, shadow, font);
   }
   if (layer.strokeColor && (layer.strokeWidth ?? 0) > 0) {
