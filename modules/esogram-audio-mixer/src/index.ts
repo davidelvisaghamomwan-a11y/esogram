@@ -12,7 +12,11 @@ export type AudioMixOptions = {
 
 export type AudioMixResult = { uri: string; durationMs: number };
 export type VideoExportSegment = { startMs: number; endMs: number; speed?: number };
-export type VideoExportOverlay = { imageUri: string; startMs: number; endMs: number; opacity?: number };
+export type VideoOverlayKeyframe = { timeMs: number; x?: number; y?: number; scale?: number; rotation?: number; opacity?: number; easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' };
+export type VideoExportOverlay = {
+  imageUri: string; startMs: number; endMs: number; opacity?: number;
+  x?: number; y?: number; scale?: number; rotation?: number; keyframes?: VideoOverlayKeyframe[];
+};
 export type VideoExportTransition = { atMs: number; durationMs: number; style: 'fade-black' };
 export type VideoExportAudioTrack = {
   id: string;
