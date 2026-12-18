@@ -255,8 +255,9 @@ export default function AiCharactersScreen() {
       || !Number.isFinite(start.getTime()) || start.getTime() <= Date.now()) {
       throw new Error('Choose a valid future start date and time.');
     }
-    const created: string[] = [];
-    for (let day = 0; day < 7; day += 1) {
+    let created = 0;
+    try {
+      for (let day = 0; day < 7; day += 1) {
       const publishAt = new Date(start);
       publishAt.setDate(start.getDate() + day);
       const dayBrief = [
@@ -274,7 +275,12 @@ export default function AiCharactersScreen() {
         'Create a fresh scene that visually supports the caption. Do not depict or imitate a real person, do not recreate an Instagram post, do not include logos, watermarks or written text. Natural editorial photography, coherent lighting, strong composition, square 1:1 image.',
       ].join(' ').slice(0, 1800);
       const result = await aiCharacters.generateAndSchedule(selected.id, generated.draft, visualPrompt, publishAt.toISOString());
-      created.push(result.id);
+      created += 1;
+      }
+    } catch (problem) {
+      await load(filter);
+      if (created > 0) throw new Error(`Generated and scheduled ${created} of 7 posts. The remaining posts were not scheduled. ${message(problem)}`);
+      throw problem;
     }
     await load(filter);
     setNotice(`Generated and scheduled all 7 original AI image posts with captions for ${selected.name} on Esogram. You can cancel any of them below.`);
