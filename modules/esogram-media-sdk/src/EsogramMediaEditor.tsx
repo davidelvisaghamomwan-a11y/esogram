@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View,
+  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Canvas, ColorMatrix, Image as SkiaImage, useImage } from '@shopify/react-native-skia';
