@@ -1,0 +1,54 @@
+export type EsogramMediaKind = 'photo' | 'video';
+export type EsogramMediaMode = 'post' | 'story' | 'reel';
+
+export type MediaFilter =
+  | 'original' | 'vivid' | 'warm' | 'cool' | 'mono' | 'cinema';
+
+export type MediaTool =
+  | 'filters' | 'adjust' | 'crop' | 'text' | 'stickers'
+  | 'trim' | 'split' | 'speed' | 'music' | 'effects';
+
+export type MediaEditRecipe = {
+  version: 1;
+  kind: EsogramMediaKind;
+  mode: EsogramMediaMode;
+  filter: MediaFilter;
+  filterIntensity: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  rotation: 0 | 90 | 180 | 270;
+  trimStartMs: number;
+  trimEndMs: number;
+  speed: number;
+  muted: boolean;
+};
+
+export type EsogramMediaAsset = {
+  uri: string;
+  kind: EsogramMediaKind;
+  width?: number;
+  height?: number;
+  durationMs?: number;
+  mimeType?: string;
+  fileName?: string;
+};
+
+export const createDefaultRecipe = (
+  asset: EsogramMediaAsset,
+  mode: EsogramMediaMode,
+): MediaEditRecipe => ({
+  version: 1,
+  kind: asset.kind,
+  mode,
+  filter: 'original',
+  filterIntensity: 100,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  rotation: 0,
+  trimStartMs: 0,
+  trimEndMs: asset.kind === 'video' ? Math.max(0, asset.durationMs ?? 0) : 0,
+  speed: 1,
+  muted: false,
+});
