@@ -24,6 +24,7 @@ export type AudioMixResult = {
 export type VideoExportSegment = {
   startMs: number;
   endMs: number;
+  speed: number;
 };
 
 export type VideoExportOverlay = {
@@ -36,6 +37,7 @@ export type VideoExportOverlay = {
 export type VideoExportOptions = {
   segments: VideoExportSegment[];
   overlays?: VideoExportOverlay[];
+  muted?: boolean;
 };
 
 type NativeAudioMixer = {
