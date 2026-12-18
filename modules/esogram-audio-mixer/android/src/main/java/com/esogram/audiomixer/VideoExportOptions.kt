@@ -16,6 +16,12 @@ class VideoOverlayOption : Record {
   @Field var opacity: Double = 1.0
 }
 
+class VideoTransitionOption : Record {
+  @Field var atMs: Double = 0.0
+  @Field var durationMs: Double = 0.0
+  @Field var style: String = "fade-black"
+}
+
 class VideoAudioTrackOption : Record {
   @Field var id: String = ""
   @Field var uri: String = ""
@@ -30,6 +36,7 @@ class VideoExportOptions : Record {
   @Field var overlays: List<VideoOverlayOption>? = null
   @Field var muted: Boolean = false
   @Field var audioTracks: List<VideoAudioTrackOption>? = null
+  @Field var transitions: List<VideoTransitionOption>? = null
   @Field var musicUri: String = ""
   @Field var musicStartMs: Double = 0.0
   @Field var musicDurationMs: Double = 0.0
