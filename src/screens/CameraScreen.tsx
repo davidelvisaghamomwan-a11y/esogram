@@ -445,9 +445,15 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     );
   }
 
-  // Centre canvas frame: 4:5 portrait, like the reference camera page.
-  const frameWidth = Math.min(winW * 0.64, 340, winH * 0.5 * 0.8);
-  const frameHeight = frameWidth / 0.8;
+  // Centre canvas frame: 4:5 for photos, 9:16 for videos. The selected
+  // media type wins after a capture or gallery pick.
+  const canvasAspect =
+    (canvasMedia ? canvasMedia.type : cameraMode === 'Post' ? 'photo' : 'video') === 'video'
+      ? 9 / 16
+      : 4 / 5;
+  const availableHeight = Math.max(160, winH - insets.top - insets.bottom - 300);
+  const frameWidth = Math.min(winW * 0.64, 340, availableHeight * canvasAspect);
+  const frameHeight = frameWidth / canvasAspect;
   const progress = maxSeconds > 0 ? recordSeconds / maxSeconds : 0;
 
   return (
@@ -603,7 +609,7 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         </TouchableOpacity>
       </View>
 
-      {/* Centre canvas frame with 4 corners: what is inside is what gets posted */}
+      {/* Centre canvas frame: what is inside is what gets posted */}
       <View pointerEvents="none" style={styles.guideWrap}>
         <View style={[styles.canvasFrame, { width: frameWidth, height: frameHeight }]}>
           {canvasMedia ? (
@@ -626,11 +632,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
               />
             )
           ) : null}
-          <View style={styles.canvasBorder} />
-          <View style={[styles.corner, styles.cornerTL]} />
-          <View style={[styles.corner, styles.cornerTR]} />
-          <View style={[styles.corner, styles.cornerBL]} />
-          <View style={[styles.corner, styles.cornerBR]} />
         </View>
       </View>
 
@@ -956,46 +957,6 @@ const styles = StyleSheet.create({
   canvasFrame: {
     borderRadius: 12,
     overflow: 'hidden',
-  },
-  canvasBorder: {
-    ...StyleSheet.absoluteFillObject,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.85)',
-    borderRadius: 12,
-  },
-  corner: {
-    position: 'absolute',
-    width: 24,
-    height: 24,
-    borderColor: '#FFFFFF',
-  },
-  cornerTL: {
-    top: 0,
-    left: 0,
-    borderTopWidth: 3,
-    borderLeftWidth: 3,
-    borderTopLeftRadius: 12,
-  },
-  cornerTR: {
-    top: 0,
-    right: 0,
-    borderTopWidth: 3,
-    borderRightWidth: 3,
-    borderTopRightRadius: 12,
-  },
-  cornerBL: {
-    bottom: 0,
-    left: 0,
-    borderBottomWidth: 3,
-    borderLeftWidth: 3,
-    borderBottomLeftRadius: 12,
-  },
-  cornerBR: {
-    bottom: 0,
-    right: 0,
-    borderBottomWidth: 3,
-    borderRightWidth: 3,
-    borderBottomRightRadius: 12,
   },
   zoneTop: {
     position: 'absolute',
