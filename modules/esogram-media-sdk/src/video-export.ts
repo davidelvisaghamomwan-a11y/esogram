@@ -1,7 +1,7 @@
 import AudioMixer from '@esogram/audio-mixer';
 import { File } from 'expo-file-system';
 import type { EsogramMediaAsset, MediaEditRecipe } from './types';
-import { buildVideoTimelinePlan, createVideoTimelineFromRecipe } from './video-timeline';
+import { buildVideoTimelinePlan, createVideoTimelineFromRecipe, expandLoopingAudioTracks } from './video-timeline';
 import { renderVideoOverlay, renderVideoOverlayLayer } from './photo-renderer';
 import { normalizeLayerKeyframes } from './keyframes';
 
@@ -46,20 +46,13 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
     });
   }
 
-  const audioTracks = plan.audioTracks.map(track => {
+  const audioTracks = expandLoopingAudioTracks(plan.audioTracks.map(track => {
     const sourceEndMs = track.sourceEndMs ?? track.sourceStartMs + plan.outputDurationMs;
     if (!track.uri.trim() || !Number.isFinite(sourceEndMs) || sourceEndMs <= track.sourceStartMs) {
       throw new Error(`Audio track "${track.id}" has an invalid source trim range.`);
     }
-    return {
-      id: track.id,
-      uri: track.uri,
-      startAtMs: track.startAtMs,
-      sourceStartMs: track.sourceStartMs,
-      sourceEndMs,
-      volume: track.volume,
-    };
-  });
+    return { ...track, sourceEndMs };
+  }), plan.outputDurationMs).map(({ loop: _loop, ...track }) => track);
 
   try {
     const result = await AudioMixer.exportVideo(plan.sourceUri, {
