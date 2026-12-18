@@ -9,11 +9,26 @@ class VideoSegmentOption : Record {
   @Field var speed: Double = 1.0
 }
 
+class VideoOverlayKeyframeOption : Record {
+  @Field var timeMs: Double = 0.0
+  @Field var x: Double? = null
+  @Field var y: Double? = null
+  @Field var scale: Double? = null
+  @Field var rotation: Double? = null
+  @Field var opacity: Double? = null
+  @Field var easing: String = "linear"
+}
+
 class VideoOverlayOption : Record {
   @Field var imageUri: String = ""
   @Field var startMs: Double = 0.0
   @Field var endMs: Double = 0.0
   @Field var opacity: Double = 1.0
+  @Field var x: Double = 0.5
+  @Field var y: Double = 0.5
+  @Field var scale: Double = 1.0
+  @Field var rotation: Double = 0.0
+  @Field var keyframes: List<VideoOverlayKeyframeOption>? = null
 }
 
 class VideoTransitionOption : Record {
