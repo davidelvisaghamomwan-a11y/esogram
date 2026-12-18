@@ -22,6 +22,9 @@ export type MediaEditRecipe = {
   trimEndMs: number;
   speed: number;
   muted: boolean;
+  musicStartMs: number;
+  musicEndMs: number;
+  musicVolume: number;
   musicTrack?: MediaMusicTrack | null;
   videoSegments?: MediaVideoSegment[];
   /** Editable overlays are stored in the draft recipe, not as transient UI state. */
@@ -42,5 +45,5 @@ export const createDefaultRecipe = (asset: EsogramMediaAsset, mode: EsogramMedia
   version: 1, kind: asset.kind, mode, filter: 'original', filterIntensity: 100,
   brightness: 0, contrast: 0, saturation: 0, rotation: 0, cropPreset: 'original',
   trimStartMs: 0, trimEndMs: asset.kind === 'video' ? Math.max(0, asset.durationMs ?? 0) : 0,
-  speed: 1, muted: false, layers: [],
+  speed: 1, muted: false, musicStartMs: 0, musicEndMs: 0, musicVolume: 1, layers: [],
 });
