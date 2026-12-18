@@ -166,8 +166,8 @@ enum VideoExporter {
         }
         let overlayLayer = CALayer()
         overlayLayer.bounds = parentLayer.bounds
-        overlayLayer.anchorPoint = CGPoint(x: overlay.x, y: overlay.y)
-        overlayLayer.position = CGPoint(x: overlay.x * renderSize.width, y: overlay.y * renderSize.height)
+        overlayLayer.anchorPoint = CGPoint(x: overlay.x, y: 1 - overlay.y)
+        overlayLayer.position = CGPoint(x: overlay.x * renderSize.width, y: (1 - overlay.y) * renderSize.height)
         overlayLayer.contents = cgImage
         overlayLayer.contentsScale = 1
         overlayLayer.contentsGravity = .resize
@@ -209,7 +209,7 @@ enum VideoExporter {
           let position = CAKeyframeAnimation(keyPath: "position")
           position.values = sampleTimes.map { NSValue(cgPoint: CGPoint(
             x: interpolate($0, { $0.x }, overlay.x) * renderSize.width,
-            y: interpolate($0, { $0.y }, overlay.y) * renderSize.height
+            y: (1 - interpolate($0, { $0.y }, overlay.y)) * renderSize.height
           )) }
           let scale = CAKeyframeAnimation(keyPath: "transform.scale")
           scale.values = sampleTimes.map { interpolate($0, { $0.scale }, overlay.scale) / max(0.001, overlay.scale) }
