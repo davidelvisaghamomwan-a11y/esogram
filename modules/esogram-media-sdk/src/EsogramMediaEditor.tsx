@@ -154,15 +154,17 @@ export function EsogramMediaEditor({
           </Canvas>
         ) : <VideoView player={videoPlayer} style={styles.preview} contentFit="contain" nativeControls={false} />}
         {asset.kind === 'photo' && recipe.layers.map(layer => {
+          let startX = layer.x;
+          let startY = layer.y;
           const pan = PanResponder.create({
             onStartShouldSetPanResponder: () => true,
             onMoveShouldSetPanResponder: () => true,
-            onPanResponderGrant: () => setSelectedLayerId(layer.id),
+            onPanResponderGrant: () => { startX = layer.x; startY = layer.y; setSelectedLayerId(layer.id); },
             onPanResponderMove: (_, gesture) => {
               if (previewSize.width <= 0 || previewSize.height <= 0) return;
               changeLayers(updatePhotoLayer(recipe.layers, layer.id, {
-                x: Math.max(0, Math.min(1, layer.x + gesture.dx / previewSize.width)),
-                y: Math.max(0, Math.min(1, layer.y + gesture.dy / previewSize.height)),
+                x: Math.max(0, Math.min(1, startX + gesture.dx / previewSize.width)),
+                y: Math.max(0, Math.min(1, startY + gesture.dy / previewSize.height)),
               }));
             },
           });
