@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback, useRef } from 'react';
+import React, { useMemo, useState, useCallback, useRef, useEffect } from 'react';
 import {
   ActivityIndicator, PanResponder, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
@@ -64,6 +64,11 @@ export function EsogramMediaEditor({
   const videoPlayer = useVideoPlayer(asset.kind === 'video' ? asset.uri : null, player => {
     player.loop = true; player.muted = true; player.play();
   });
+  useEffect(() => {
+    if (asset.kind !== 'video') return;
+    videoPlayer.muted = recipe.muted;
+    videoPlayer.playbackRate = recipe.speed;
+  }, [asset.kind, recipe.muted, recipe.speed, videoPlayer]);
   const [activeTool, setActiveTool] = useState<MediaTool>(asset.kind === 'photo' ? 'filters' : 'trim');
   const [selectedFilter, setSelectedFilter] = useState<MediaFilter>('original');
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
