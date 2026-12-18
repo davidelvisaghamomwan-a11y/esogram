@@ -17,4 +17,8 @@ struct VideoExportOptions: Record {
   @Field var segments: [VideoSegmentOption] = []
   @Field var overlays: [VideoOverlayOption] = []
   @Field var muted: Bool = false
+  @Field var musicUri: String = ""
+  @Field var musicStartMs: Double = 0
+  @Field var musicDurationMs: Double = 0
+  @Field var musicVolume: Double = 1
 }
