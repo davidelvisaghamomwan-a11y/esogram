@@ -1,6 +1,7 @@
 export type EsogramMediaKind = 'photo' | 'video';
 export type EsogramMediaMode = 'post' | 'story' | 'reel';
 export type MediaFilter = 'original' | 'vivid' | 'warm' | 'cool' | 'mono' | 'cinema';
+export type MediaVideoSegment = { id: string; startMs: number; endMs: number; speed: number };
 export type MediaMusicTrack = { id: string; title: string; artist: string; uri: string; durationMs: number };
 export type MediaTool = 'filters' | 'adjust' | 'crop' | 'text' | 'stickers' | 'draw' | 'trim' | 'split' | 'speed' | 'music' | 'effects';
 export type CropPreset = 'original' | 'square' | 'portrait' | 'story';
@@ -22,6 +23,7 @@ export type MediaEditRecipe = {
   speed: number;
   muted: boolean;
   musicTrack?: MediaMusicTrack | null;
+  videoSegments?: MediaVideoSegment[];
   /** Editable overlays are stored in the draft recipe, not as transient UI state. */
   layers: PhotoLayer[];
 };
@@ -40,5 +42,7 @@ export const createDefaultRecipe = (asset: EsogramMediaAsset, mode: EsogramMedia
   version: 1, kind: asset.kind, mode, filter: 'original', filterIntensity: 100,
   brightness: 0, contrast: 0, saturation: 0, rotation: 0, cropPreset: 'original',
   trimStartMs: 0, trimEndMs: asset.kind === 'video' ? Math.max(0, asset.durationMs ?? 0) : 0,
-  speed: 1, muted: false, layers: [],
+  speed: 1, muted: false,
+  videoSegments: asset.kind === 'video' ? [{ id: 'segment-1', startMs: 0, endMs: Math.max(0, asset.durationMs ?? 0), speed: 1 }] : undefined,
+  layers: [],
 });
