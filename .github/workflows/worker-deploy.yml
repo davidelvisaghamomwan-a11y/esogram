@@ -56,7 +56,7 @@ jobs:
       ESOGRAM_WEB_SPA: '1'
       EXPO_PUBLIC_API_URL: https://esogram-api.davidelvisaghamomwan.workers.dev
       EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyAA6hwqhpRLNz8VxqeExLSBcBwniZuJHGk' }}
-      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: ${{ secrets.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN || 'esogram-fa6c6.firebaseapp.com' }}
+      EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: esogram.com
       EXPO_PUBLIC_FIREBASE_PROJECT_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_PROJECT_ID || 'esogram-fa6c6' }}
       EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || '1:70074875481:web:c8b91cdc21c90d86927b48' }}
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || '70074875481-s0nn9lagci1b75h8t0luvjv5olnvednp.apps.googleusercontent.com' }}
@@ -74,6 +74,8 @@ jobs:
         run: npm ci
       - name: Test domain deployment verification
         run: node --test scripts/check-domain-deployment.test.mjs
+      - name: Test Firebase auth proxy
+        run: node --test auth-proxy/auth-proxy.test.mjs
       - name: Build website
         run: npx expo export --platform web --output-dir dist --max-workers 2
       - name: Verify deployment credentials
@@ -93,6 +95,9 @@ jobs:
         working-directory: worker
         shell: bash
         run: printf '%s' "$CLOUDFLARE_STREAM_API_TOKEN" | wrangler secret put CLOUDFLARE_STREAM_API_TOKEN --config wrangler.toml
+      - name: Deploy Firebase auth proxy
+        working-directory: auth-proxy
+        run: wrangler deploy --config wrangler.toml
       - name: Deploy Worker
         working-directory: worker
         run: wrangler deploy --config wrangler.toml

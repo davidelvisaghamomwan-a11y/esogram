@@ -63,7 +63,7 @@ test('native login does not load the web popup', async () => {
   await assert.rejects(native.openGooglePopup({}), /unavailable on this device/);
 });
 
-test('web login uses Firebase popup and prompts for an account', async () => {
+test('web login uses Firebase popup without forcing account selection', async () => {
   let received, parameters;
   const scopes = [];
   class GoogleAuthProvider {
@@ -78,6 +78,6 @@ test('web login uses Firebase popup and prompts for an account', async () => {
   assert.equal(await web.openGooglePopup(auth), result);
   assert.equal(received.auth, auth);
   assert.ok(received.provider instanceof GoogleAuthProvider);
-  assert.deepEqual(parameters, { prompt: 'select_account' });
+  assert.equal(parameters, undefined);
   assert.deepEqual(scopes, ['email', 'openid']);
 });
