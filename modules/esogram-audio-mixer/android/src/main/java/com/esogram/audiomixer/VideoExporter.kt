@@ -164,6 +164,19 @@ object VideoExporter {
       sequences.add(EditedMediaItemSequence.withAudioFrom(sequenceItems))
     }
 
+    // Fade-through-black transitions are timed against the assembled output timeline.
+    options.transitions.orEmpty().forEach { transition ->
+      if (transition.style != "fade-black" || !transition.atMs.isFinite() ||
+        !transition.durationMs.isFinite() || transition.durationMs < 100.0 ||
+        transition.durationMs > 2000.0) {
+        promise.reject("ERR_VIDEO_EXPORT", "A video transition has invalid timing or style.", null)
+        return
+      }
+      val halfUs = (transition.durationMs * 500.0).toLong() * 1000L
+      val centerUs = (transition.atMs * 1000.0).toLong()
+      val black = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLACK) }
+      overlays.add(FadeBlackOverlay(black, max(0L, centerUs - halfUs), centerUs + halfUs))
+    }
     val compositionBuilder = Composition.Builder(sequences)
     if (overlays.isNotEmpty()) {
       val videoEffects: List<Effect> = listOf(OverlayEffect(overlays))
@@ -198,6 +211,21 @@ object VideoExporter {
         outputFile.delete()
         promise.reject("ERR_VIDEO_EXPORT", error.message ?: "Could not start video export.", error)
       }
+    }
+  }
+
+  private class FadeBlackOverlay(
+    private val bitmap: Bitmap,
+    private val startUs: Long,
+    private val endUs: Long,
+  ) : BitmapOverlay() {
+    override fun configure(videoSize: Size) = Unit
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+      val duration = (endUs - startUs).coerceAtLeast(1L).toFloat()
+      val progress = ((presentationTimeUs - startUs).toFloat() / duration).coerceIn(0f, 1f)
+      val alpha = if (progress <= 0.5f) progress * 2f else (1f - progress) * 2f
+      return StaticOverlaySettings.Builder().setAlphaScale(alpha).build()
     }
   }
 
