@@ -62,6 +62,7 @@ equal(rampOut.map(item => item.speed), [2, 1, 0.5], 'ramp-out creates three cont
 let rejectedShortRamp = false;
 try { applyVideoSpeedRamp([{ id: 'short', startMs: 0, endMs: 700, speed: 1 }], 'short', 'in'); } catch { rejectedShortRamp = true; }
 ok(rejectedShortRamp, 'speed ramps reject clips that are too short');
+const videoAsset = { uri: 'file:///camera.mp4', kind: 'video' as const, durationMs: 12000 };
 const transitionRecipe = {
   ...createDefaultRecipe(videoAsset, 'reel'),
   trimStartMs: 0, trimEndMs: 12000,
@@ -90,7 +91,6 @@ equal(plan.outputDurationMs, 9500, 'timeline output duration accounts for per-se
 equal(plan.sourceUri, 'file:///clip.mp4', 'render plan retains the original source URI');
 const repeatedSplit = splitVideoSegment(timeline, 'segment-1-a', 2500);
 ok(new Set(repeatedSplit.segments.map(item => item.id)).size === repeatedSplit.segments.length, 'repeated splits keep segment IDs unique');
-const videoAsset = { uri: 'file:///camera.mp4', kind: 'video' as const, durationMs: 12000 };
 const recipe = { ...createDefaultRecipe(videoAsset, 'reel'), trimStartMs: 1000, trimEndMs: 9000, speed: 2, muted: true,
   musicStartMs: 3000, musicEndMs: 11000, musicVolume: 0.65,
   musicTrack: { id: 'licensed-track-1', title: 'Track', artist: 'Artist', uri: 'file:///music.m4a', durationMs: 30000 } };
