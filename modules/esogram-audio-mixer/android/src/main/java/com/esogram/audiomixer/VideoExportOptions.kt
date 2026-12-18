@@ -19,6 +19,7 @@ class VideoOverlayOption : Record {
 class VideoAudioTrackOption : Record {
   @Field var id: String = ""
   @Field var uri: String = ""
+  @Field var startAtMs: Double = 0.0
   @Field var sourceStartMs: Double = 0.0
   @Field var sourceEndMs: Double = 0.0
   @Field var volume: Double = 1.0
