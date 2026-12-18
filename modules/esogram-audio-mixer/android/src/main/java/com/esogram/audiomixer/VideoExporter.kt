@@ -219,7 +219,12 @@ object VideoExporter {
               promise.reject("ERR_VIDEO_EXPORT", "The exported video is empty.", null)
               return
             }
-            val actualDurationMs = readDurationMs(context, Uri.fromFile(outputFile).toString()) ?: expectedDurationMs
+            val actualDurationMs = readDurationMs(context, Uri.fromFile(outputFile).toString())
+            if (actualDurationMs == null || actualDurationMs <= 0L) {
+              outputFile.delete()
+              promise.reject("ERR_VIDEO_EXPORT", "The exported MP4 could not be decoded or has no valid duration.", null)
+              return
+            }
             promise.resolve(mapOf("uri" to Uri.fromFile(outputFile).toString(), "durationMs" to actualDurationMs))
           }
 
