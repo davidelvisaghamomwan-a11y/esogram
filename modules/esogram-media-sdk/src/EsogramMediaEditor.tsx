@@ -480,6 +480,24 @@ export function EsogramMediaEditor({
                 if (selected) update({ videoSegments: segments.map(item => item.id === selected.id ? { ...item, speed: Math.max(0.25, selected.speed / 2) } : item) });
                 setExportError(null);
               }} style={styles.timelineAction}><Text style={styles.timelineActionText}>Slower</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => {
+                const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
+                const index = segments.findIndex(item => item.id === selectedSegmentId);
+                if (index <= 0) return;
+                const next = [...segments];
+                [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                update({ videoSegments: next });
+                setExportError(null);
+              }} style={styles.timelineAction} disabled={(recipe.videoSegments?.length ?? 1) < 2}><Text style={styles.timelineActionText}>Move ←</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => {
+                const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
+                const index = segments.findIndex(item => item.id === selectedSegmentId);
+                if (index < 0 || index >= segments.length - 1) return;
+                const next = [...segments];
+                [next[index], next[index + 1]] = [next[index + 1], next[index]];
+                update({ videoSegments: next });
+                setExportError(null);
+              }} style={styles.timelineAction} disabled={(recipe.videoSegments?.length ?? 1) < 2}><Text style={styles.timelineActionText}>Move →</Text></Pressable>
             </View>
             <Pressable accessibilityRole="button" onPress={() => {
               const duration = Math.max(0, asset.durationMs ?? 0);
