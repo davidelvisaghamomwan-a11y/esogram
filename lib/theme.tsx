@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -337,29 +338,51 @@ type ThemeContextValue = ThemeColors & {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+function isThemeMode(value: unknown): value is ThemeMode {
+  return value === 'light' || value === 'dark' || value === 'system';
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme();
   const [mode, setModeState] = useState<ThemeMode>('system');
+  const [modeLoaded, setModeLoaded] = useState(false);
+  // A choice made in this session always wins over a late restore.
+  const pickedRef = useRef(false);
 
   useEffect(() => {
-    // The selected appearance belongs to the signed-in account. SettingsStore
-    // hydrates it from D1 after Firebase restores the account session.
+    let active = true;
+    // Read the device choice first, so a saved Light or Dark look never starts
+    // with the phone's System theme while the account settings load.
+    void AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (!active || pickedRef.current) return;
+        if (isThemeMode(raw)) setModeState(raw);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setModeLoaded(true);
+      });
+
+    // The account copy in the settings store can still arrive later (for
+    // example a choice made on another device). Apply it only when it is ready
+    // and the user has not picked a theme in this session.
     const applySavedTheme = () => {
+      if (pickedRef.current) return;
       const settings = useSettingsStore.getState();
-      if (settings.status === 'ready' &&
-          (settings.theme === 'light' || settings.theme === 'dark' || settings.theme === 'system')) {
+      if (settings.status === 'ready' && isThemeMode(settings.theme)) {
         setModeState(settings.theme);
-      } else if (settings.status === 'idle') {
-        setModeState('system');
       }
     };
-    applySavedTheme();
     const unsubscribe = useSettingsStore.subscribe(applySavedTheme);
     void useSettingsStore.getState().hydrate();
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const setMode = useCallback((next: ThemeMode) => {
+    pickedRef.current = true;
     setModeState(next);
     AsyncStorage.setItem(STORAGE_KEY, next).catch(() => {});
   }, []);
@@ -371,6 +394,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     () => ({ ...colors, mode, setMode, palette: { light: LIGHT, dark: DARK, system: colors } }),
     [colors, mode, setMode]
   );
+
+  // Wait for the short device read before drawing any screen. The native
+  // splash stays up during this time, so the phone theme is never shown first.
+  if (!modeLoaded) return null;
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
