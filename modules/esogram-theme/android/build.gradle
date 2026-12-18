@@ -9,7 +9,7 @@ version = '1.0.0'
 android {
   namespace "com.esogram.theme"
   defaultConfig {
-    minSdkVersion 26
+    minSdkVersion 24
     versionCode 1
     versionName "1.0.0"
   }
