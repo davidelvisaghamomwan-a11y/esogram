@@ -301,7 +301,7 @@ export function EsogramMediaEditor({
                 strokeCap="round"
                 strokeJoin="round"
                 opacity={stroke.opacity}
-                blendMode={stroke.tool === 'eraser' ? BlendMode.Clear : undefined}
+                blendMode={stroke.tool === 'eraser' ? 'clear' : undefined}
               />
             ))}
           </Canvas>
