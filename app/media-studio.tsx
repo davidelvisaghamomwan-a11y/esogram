@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { EsogramMediaEditor, type EsogramMediaAsset, type EsogramMediaMode } from '@esogram/media-sdk';
 
@@ -42,8 +42,12 @@ export default function MediaStudioRoute() {
         mode={mode}
         onClose={() => setAsset(null)}
         onRecipeChange={() => {}}
-        onRequestExport={() => {
-          // Export is intentionally not wired until the native renderer exists.
+        onRequestExport={(_asset, recipe, exportedUri) => {
+          if (exportedUri) {
+            Alert.alert('Photo exported', `Your cropped and rotated photo is ready on this device.\n\n${exportedUri}`, [{ text: 'OK' }]);
+          } else if (recipe.kind === 'video') {
+            Alert.alert('Video export not ready', 'The video rendering pipeline is the next SDK milestone. Your original video has not been changed.');
+          }
         }}
       />
     );
