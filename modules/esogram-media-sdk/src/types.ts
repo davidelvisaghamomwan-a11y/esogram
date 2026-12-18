@@ -1,6 +1,7 @@
 export type EsogramMediaKind = 'photo' | 'video';
 export type EsogramMediaMode = 'post' | 'story' | 'reel';
 export type MediaFilter = 'original' | 'vivid' | 'warm' | 'cool' | 'mono' | 'cinema';
+export type MediaMusicTrack = { id: string; title: string; artist: string; uri: string; durationMs: number };
 export type MediaTool = 'filters' | 'adjust' | 'crop' | 'text' | 'stickers' | 'draw' | 'trim' | 'split' | 'speed' | 'music' | 'effects';
 export type CropPreset = 'original' | 'square' | 'portrait' | 'story';
 import type { PhotoLayer } from './layers';
@@ -20,6 +21,7 @@ export type MediaEditRecipe = {
   trimEndMs: number;
   speed: number;
   muted: boolean;
+  musicTrack?: MediaMusicTrack | null;
   /** Editable overlays are stored in the draft recipe, not as transient UI state. */
   layers: PhotoLayer[];
 };
