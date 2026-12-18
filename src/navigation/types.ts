@@ -15,7 +15,7 @@ export type RootStackParamList = {
   Main: undefined;
   GalleryPicker: { mode?: CreateMode } | undefined;
   Camera: { mode?: CreateMode } | undefined;
-  Editor: { assets?: MediaAsset[]; type?: CreateType; speed?: number } | undefined;
+  Editor: { assets?: MediaAsset[]; type?: CreateType; speed?: number; direct?: boolean } | undefined;
 };
 
 export type RootStackScreenProps<T extends keyof RootStackParamList> = NativeStackScreenProps<

@@ -20,6 +20,7 @@ import {
   type FlashMode,
 } from 'expo-camera';
 import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import * as MediaLibrary from 'expo-media-library';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -42,7 +43,7 @@ type CameraMode = 'Post' | 'Story' | 'Reel' | 'Live';
 type CaptureMode = 'photo' | 'video';
 
 const CAMERA_MODES: CameraMode[] = ['Post', 'Story', 'Reel', 'Live'];
-const MIN_RECORD_SECONDS = 3;
+const MIN_RECORD_SECONDS = 1;
 const REEL_MAX_SECONDS = 180; // 3 minutes in 2026
 const SHORT_MAX_SECONDS = 60;
 
@@ -60,7 +61,8 @@ const LUT_LOOKS: { name: string; color: string; opacity: number }[] = [
   { name: 'Noir', color: '#14141E', opacity: 0.4 },
 ];
 
-type Captured = {
+/** Media shown inside the centre canvas frame: a capture or a gallery pick. */
+type CanvasMedia = {
   uri: string;
   type: CaptureMode;
   duration: number;
@@ -74,13 +76,6 @@ function modeFromParam(mode: CreateMode | undefined): CameraMode {
   if (mode === 'story') return 'Story';
   if (mode === 'live') return 'Live';
   return 'Reel';
-}
-
-function createModeForCamera(mode: CameraMode): CreateMode {
-  if (mode === 'Post') return 'post';
-  if (mode === 'Story') return 'story';
-  if (mode === 'Live') return 'live';
-  return 'reel';
 }
 
 function SafeZoneOverlay() {
@@ -112,7 +107,7 @@ function RecordingRing({ progress }: { progress: number }) {
 
 export default function CameraScreen({ navigation, route }: RootStackScreenProps<'Camera'>) {
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicrophonePermission] = useMicrophonePermissions();
 
@@ -129,13 +124,13 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [captured, setCaptured] = useState<Captured | null>(null);
-  const [previewPlaying, setPreviewPlaying] = useState(true);
+  const [canvasMedia, setCanvasMedia] = useState<CanvasMedia | null>(null);
   const [galleryUri, setGalleryUri] = useState<string | null>(null);
   const [hint, setHint] = useState<string | null>(null);
 
   const cameraRef = useRef<CameraView>(null);
   const startedAt = useRef(0);
+  const modeTouchX = useRef<number | null>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recordTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -165,7 +160,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     };
   }, []);
 
-  // Ask for camera + microphone once, when the screen opens.
+  // Ask for camera and microphone once, when the screen opens. The camera
+  // still opens when only the camera is allowed; the microphone is asked in
+  // the same pass and only blocks video recording.
   useEffect(() => {
     if (askedRef.current) return;
     if (cameraPermission && micPermission) {
@@ -245,20 +242,17 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     try {
       const photo = await cameraRef.current.takePictureAsync({ quality: 0.9 });
       if (photo?.uri && mountedRef.current) {
-        const now = Date.now();
-        navigation.replace('Editor', {
-          type: 'post',
-          assets: [{
-            id: `camera-${now}`,
-            uri: photo.uri,
-            type: 'photo',
-            duration: 0,
-            width: photo.width || 1080,
-            height: photo.height || 1920,
-            creationTime: now,
-            filename: 'camera.jpg',
-          }],
+        // The photo lands in the centre canvas frame, ready to edit.
+        setCanvasMedia({
+          uri: photo.uri,
+          type: 'photo',
+          duration: 0,
+          width: photo.width || 1080,
+          height: photo.height || 1920,
+          isLog: logMode,
         });
+        setGalleryUri(photo.uri);
+        setHint(null);
       }
     } catch {
       if (mountedRef.current) Alert.alert('Camera', 'Could not take the photo. Try again.');
@@ -294,9 +288,10 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
       const elapsed = (Date.now() - startedAt.current) / 1000;
       if (video?.uri && mountedRef.current) {
         if (elapsed < MIN_RECORD_SECONDS) {
-          Alert.alert('Too short', 'Hold the capture button for at least 3 seconds.');
+          Alert.alert('Too short', 'Hold the capture button to record a video.');
         } else {
-          setCaptured({
+          // The clip lands in the centre canvas frame, ready to edit.
+          setCanvasMedia({
             uri: video.uri,
             type: 'video',
             duration: Math.min(elapsed, limit),
@@ -304,7 +299,8 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
             height: 1920,
             isLog: log,
           });
-          setPreviewPlaying(true);
+          setGalleryUri(video.uri);
+          setHint(null);
         }
       }
     } catch {
@@ -322,8 +318,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     }
   };
 
+  // Tap takes a photo. Hold records a video in every mode.
   const onCapturePressIn = () => {
-    if (!isVideo || captured || busyRef.current) return;
+    if (canvasMedia || busyRef.current || recordingRef.current) return;
     holdRef.current = true;
     holdTimer.current = setTimeout(() => {
       if (!holdRef.current) return;
@@ -334,7 +331,6 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   };
 
   const onCapturePressOut = () => {
-    if (!isVideo) return;
     holdRef.current = false;
     if (holdTimer.current) {
       clearTimeout(holdTimer.current);
@@ -349,56 +345,71 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
   };
 
   const onCapturePress = () => {
-    if (captured || recordingRef.current) return;
-    if (isVideo) {
-      if (Date.now() - lastReleaseRef.current < 500) return;
-      setHint(
-        cameraMode === 'Reel'
-          ? 'Hold to record. Up to 3:00.'
-          : `Hold to record. Up to ${formatDuration(maxSeconds)}.`
-      );
-      return;
-    }
+    if (canvasMedia || recordingRef.current || busyRef.current) return;
+    if (Date.now() - lastReleaseRef.current < 500) return;
     runCountdown(() => {
       void takePhoto();
     });
   };
 
-  /* ------------------------------- Preview -------------------------------- */
+  /* ------------------------------- Canvas --------------------------------- */
 
-  const retake = () => {
-    setCaptured(null);
-    setPreviewPlaying(true);
+  const clearCanvas = () => {
+    setCanvasMedia(null);
     setHint(null);
   };
 
+  /** Picks any photo or video and shows it in the centre canvas frame. */
+  const openGallery = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images', 'videos'],
+        quality: 1,
+        allowsMultipleSelection: false,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      const picked: CanvasMedia = {
+        uri: asset.uri,
+        type: asset.type === 'video' ? 'video' : 'photo',
+        width: asset.width || 1080,
+        height: asset.height || 1920,
+        duration: Math.max(0, (asset.duration ?? 0) / 1000),
+        isLog: false,
+      };
+      setCanvasMedia(picked);
+      setGalleryUri(asset.uri);
+      setHint(null);
+    } catch {
+      setHint('Could not open your gallery. Try again.');
+    }
+  };
+
+  /** Next: open the editor with the canvas media for music, volume and share. */
   const goEditor = () => {
-    if (!captured) return;
+    if (!canvasMedia) return;
     const asset: MediaAsset = {
       id: `camera-${Date.now()}`,
-      uri: captured.uri,
-      type: captured.type === 'video' ? 'video' : 'photo',
-      width: captured.width,
-      height: captured.height,
-      duration: captured.duration,
+      uri: canvasMedia.uri,
+      type: canvasMedia.type === 'video' ? 'video' : 'photo',
+      width: canvasMedia.width,
+      height: canvasMedia.height,
+      duration: canvasMedia.duration,
       creationTime: Date.now(),
-      isLog: captured.isLog,
+      isLog: canvasMedia.isLog,
     };
     navigation.replace('Editor', {
       assets: [asset],
-      type: captured.type === 'video' ? 'reel' : 'post',
+      type: canvasMedia.type === 'video' ? 'reel' : 'post',
       // The chosen camera speed opens in the editor, where it is applied to playback and export data.
-      speed: captured.type === 'video' ? speed : 1,
+      speed: canvasMedia.type === 'video' ? speed : 1,
+      direct: true,
     });
-  };
-
-  const openGallery = () => {
-    navigation.navigate('GalleryPicker', { mode: createModeForCamera(cameraMode) });
   };
 
   /* ------------------------------- Render --------------------------------- */
 
-  if (!cameraPermission || !micPermission) {
+  if (!cameraPermission) {
     return (
       <View style={[styles.root, styles.center]}>
         <ActivityIndicator color={colors.text} />
@@ -407,23 +418,25 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     );
   }
 
-  if (!cameraPermission.granted || !micPermission.granted) {
-    const canAsk = cameraPermission.canAskAgain || micPermission.canAskAgain;
+  if (!cameraPermission.granted) {
+    const canAsk = cameraPermission.canAskAgain;
     const ask = async () => {
       if (!canAsk) {
         await Linking.openSettings();
         return;
       }
-      if (!cameraPermission.granted) await requestCameraPermission();
-      if (!micPermission.granted) await requestMicrophonePermission();
+      await requestCameraPermission();
+      if (micPermission && !micPermission.granted && micPermission.canAskAgain) {
+        await requestMicrophonePermission();
+      }
     };
     return (
       <View style={[styles.root, styles.center]}>
         <Ionicons name="camera-outline" size={52} color={colors.text} />
-        <Text style={styles.permTitle}>Allow Esogram to use your camera and microphone</Text>
-        <Text style={styles.permText}>The camera makes your Reels. The microphone records sound.</Text>
+        <Text style={styles.permTitle}>Allow Esogram to use your camera</Text>
+        <Text style={styles.permText}>The camera takes your photos and videos. The microphone records sound for video.</Text>
         <TouchableOpacity style={styles.permBtn} onPress={() => void ask()}>
-          <Text style={styles.permBtnText}>{canAsk ? 'Allow camera and microphone' : 'Open Settings'}</Text>
+          <Text style={styles.permBtnText}>{canAsk ? 'Allow camera' : 'Open Settings'}</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.permCancel}>
           <Text style={styles.permCancelText}>Not now</Text>
@@ -432,75 +445,9 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
     );
   }
 
-  if (captured) {
-    return (
-      <View style={styles.root}>
-        <View style={[styles.previewHeader, { paddingTop: insets.top + 6 }]}>
-          <TouchableOpacity
-            style={styles.roundBtn}
-            onPress={retake}
-            accessibilityRole="button"
-            accessibilityLabel="Close preview">
-            <Ionicons name="close" size={24} color={colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.previewTitle}>
-            {captured.type === 'video' ? 'Video preview' : 'Photo preview'}
-          </Text>
-          <View style={styles.roundBtn} />
-        </View>
-
-        <View style={styles.previewStage}>
-          {captured.type === 'video' ? (
-            <Video
-              source={{ uri: captured.uri }}
-              style={StyleSheet.absoluteFill}
-              resizeMode={ResizeMode.CONTAIN}
-              shouldPlay={previewPlaying}
-              isLooping
-              useNativeControls={false}
-            />
-          ) : (
-            <Image
-              source={{ uri: captured.uri }}
-              style={StyleSheet.absoluteFill}
-              contentFit="contain"
-            />
-          )}
-          {captured.type === 'video' ? (
-            <TouchableOpacity
-              style={styles.previewPlay}
-              onPress={() => setPreviewPlaying((value) => !value)}
-              accessibilityRole="button"
-              accessibilityLabel={previewPlaying ? 'Pause video' : 'Play video'}>
-              <Ionicons name={previewPlaying ? 'pause' : 'play'} size={28} color={colors.text} />
-            </TouchableOpacity>
-          ) : null}
-          <View style={styles.capturedMeta}>
-            {captured.type === 'video' ? (
-              <Text style={styles.capturedMetaText}>{formatDuration(captured.duration)}</Text>
-            ) : null}
-            {captured.isLog ? (
-              <View style={styles.logBadge}>
-                <Text style={styles.logBadgeText}>LOG</Text>
-              </View>
-            ) : null}
-          </View>
-        </View>
-
-        <View style={[styles.previewActions, { paddingBottom: insets.bottom + 20 }]}>
-          <TouchableOpacity style={styles.retakeBtn} onPress={retake} accessibilityRole="button">
-            <Text style={styles.retakeText}>Retake</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.nextBtn} onPress={goEditor} accessibilityRole="button">
-            <Text style={styles.nextText}>Next</Text>
-            <Ionicons name="arrow-forward" size={16} color={colors.text} />
-          </TouchableOpacity>
-        </View>
-      </View>
-    );
-  }
-
-  const frameWidth = Math.min(winW * 0.56, 300);
+  // Centre canvas frame: 4:5 portrait, like the reference camera page.
+  const frameWidth = Math.min(winW * 0.64, 340, winH * 0.5 * 0.8);
+  const frameHeight = frameWidth / 0.8;
   const progress = maxSeconds > 0 ? recordSeconds / maxSeconds : 0;
 
   return (
@@ -656,14 +603,57 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
         </TouchableOpacity>
       </View>
 
-      {/* Preview guide frame (9:16) */}
+      {/* Centre canvas frame with 4 corners: what is inside is what gets posted */}
       <View pointerEvents="none" style={styles.guideWrap}>
-        <View style={[styles.guideFrame, { width: frameWidth, height: (frameWidth * 16) / 9 }]} />
+        <View style={[styles.canvasFrame, { width: frameWidth, height: frameHeight }]}>
+          {canvasMedia ? (
+            canvasMedia.type === 'video' ? (
+              <Video
+                source={{ uri: canvasMedia.uri }}
+                style={StyleSheet.absoluteFill}
+                resizeMode={ResizeMode.COVER}
+                shouldPlay
+                isLooping
+                useNativeControls={false}
+              />
+            ) : (
+              <Image
+                source={{ uri: canvasMedia.uri }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                accessibilityLabel="Canvas photo"
+              />
+            )
+          ) : null}
+          <View style={styles.canvasBorder} />
+          <View style={[styles.corner, styles.cornerTL]} />
+          <View style={[styles.corner, styles.cornerTR]} />
+          <View style={[styles.corner, styles.cornerBL]} />
+          <View style={[styles.corner, styles.cornerBR]} />
+        </View>
       </View>
 
       {/* Bottom controls */}
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 12 }]}>
-        <View style={styles.modeRow}>
+        <View
+          style={styles.modeRow}
+          onTouchStart={(event) => {
+            modeTouchX.current = event.nativeEvent.pageX;
+          }}
+          onTouchEnd={(event) => {
+            const startX = modeTouchX.current;
+            modeTouchX.current = null;
+            if (startX === null || recording || countdown !== null) return;
+            const dx = event.nativeEvent.pageX - startX;
+            if (Math.abs(dx) < 40) return;
+            const index = CAMERA_MODES.indexOf(cameraMode);
+            const next = Math.max(0, Math.min(CAMERA_MODES.length - 1, index + (dx < 0 ? 1 : -1)));
+            if (next !== index) {
+              setCameraMode(CAMERA_MODES[next]);
+              setRecordSeconds(0);
+            }
+          }}>
           {CAMERA_MODES.map((item) => {
             const active = item === cameraMode;
             return (
@@ -684,52 +674,73 @@ export default function CameraScreen({ navigation, route }: RootStackScreenProps
           })}
         </View>
 
-        <View style={styles.captureRow}>
-          <TouchableOpacity
-            style={styles.galleryThumb}
-            onPress={openGallery}
-            accessibilityRole="button"
-            accessibilityLabel="Open gallery">
-            {galleryUri ? (
-              <Image
-                source={{ uri: galleryUri }}
-                style={StyleSheet.absoluteFill}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-              />
-            ) : (
-              <Ionicons name="images-outline" size={22} color={colors.text} />
-            )}
-          </TouchableOpacity>
-
-          <View style={styles.captureWrap}>
-            {recording ? <RecordingRing progress={progress} /> : null}
+        {canvasMedia ? (
+          <View style={styles.canvasActions}>
+            <Text style={styles.canvasHint}>Ready to edit · add music and set volume next</Text>
+            <View style={styles.canvasButtons}>
+              <TouchableOpacity
+                style={styles.removeBtn}
+                onPress={clearCanvas}
+                accessibilityRole="button"
+                accessibilityLabel="Remove media from the canvas">
+                <Text style={styles.removeText}>Remove</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.nextBtn}
+                onPress={goEditor}
+                accessibilityRole="button"
+                accessibilityLabel="Next, edit, add music and share">
+                <Text style={styles.nextText}>Next</Text>
+                <Ionicons name="arrow-forward" size={16} color={colors.text} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.captureRow}>
             <TouchableOpacity
-              activeOpacity={0.9}
-              style={[styles.capture, recording ? styles.captureRecording : null]}
-              onPress={onCapturePress}
-              onPressIn={isVideo ? onCapturePressIn : undefined}
-              onPressOut={isVideo ? onCapturePressOut : undefined}
+              style={styles.galleryThumb}
+              onPress={() => void openGallery()}
               accessibilityRole="button"
-              accessibilityLabel={
-                isVideo ? 'Hold to record video' : 'Take photo'
-              }>
-              {recording ? (
-                <View style={styles.captureStop} />
+              accessibilityLabel="Open gallery">
+              {galleryUri ? (
+                <Image
+                  source={{ uri: galleryUri }}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  cachePolicy="memory-disk"
+                />
               ) : (
-                <View style={[styles.captureInner, isVideo ? styles.captureVideo : styles.capturePhoto]} />
+                <Ionicons name="images-outline" size={22} color={colors.text} />
               )}
             </TouchableOpacity>
-          </View>
 
-          <TouchableOpacity
-            style={styles.galleryBtn}
-            onPress={openGallery}
-            accessibilityRole="button"
-            accessibilityLabel="Gallery">
-            <Ionicons name="images-outline" size={24} color={colors.text} />
-          </TouchableOpacity>
-        </View>
+            <View style={styles.captureWrap}>
+              {recording ? <RecordingRing progress={progress} /> : null}
+              <TouchableOpacity
+                activeOpacity={0.9}
+                style={[styles.capture, recording ? styles.captureRecording : null]}
+                onPress={onCapturePress}
+                onPressIn={onCapturePressIn}
+                onPressOut={onCapturePressOut}
+                accessibilityRole="button"
+                accessibilityLabel="Take a photo, or hold to record a video">
+                {recording ? (
+                  <View style={styles.captureStop} />
+                ) : (
+                  <View style={[styles.captureInner, styles.capturePhoto]} />
+                )}
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={styles.galleryBtn}
+              onPress={() => void openGallery()}
+              accessibilityRole="button"
+              accessibilityLabel="Gallery">
+              <Ionicons name="images-outline" size={24} color={colors.text} />
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
     </View>
   );
@@ -891,20 +902,20 @@ const styles = StyleSheet.create({
   sideTools: {
     position: 'absolute',
     right: 8,
-    gap: 12,
+    gap: 14,
     alignItems: 'center',
     zIndex: 20,
   },
   sideBtn: {
     alignItems: 'center',
-    width: 52,
-    gap: 3,
+    width: 58,
+    gap: 4,
   },
   sideIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(0,0,0,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -916,7 +927,7 @@ const styles = StyleSheet.create({
   },
   sideLabel: {
     color: colors.text,
-    fontSize: 9,
+    fontSize: 11,
     fontWeight: '700',
     textShadowColor: 'rgba(0,0,0,0.7)',
     textShadowRadius: 3,
@@ -939,12 +950,52 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingBottom: 90,
+    paddingBottom: 100,
+    zIndex: 10,
   },
-  guideFrame: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.35)',
-    borderRadius: 4,
+  canvasFrame: {
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  canvasBorder: {
+    ...StyleSheet.absoluteFillObject,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.85)',
+    borderRadius: 12,
+  },
+  corner: {
+    position: 'absolute',
+    width: 24,
+    height: 24,
+    borderColor: '#FFFFFF',
+  },
+  cornerTL: {
+    top: 0,
+    left: 0,
+    borderTopWidth: 3,
+    borderLeftWidth: 3,
+    borderTopLeftRadius: 12,
+  },
+  cornerTR: {
+    top: 0,
+    right: 0,
+    borderTopWidth: 3,
+    borderRightWidth: 3,
+    borderTopRightRadius: 12,
+  },
+  cornerBL: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 3,
+    borderLeftWidth: 3,
+    borderBottomLeftRadius: 12,
+  },
+  cornerBR: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 3,
+    borderRightWidth: 3,
+    borderBottomRightRadius: 12,
   },
   zoneTop: {
     position: 'absolute',
@@ -1022,6 +1073,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 30,
+  },
+  canvasActions: {
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 24,
+    paddingBottom: 6,
+  },
+  canvasHint: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 12,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  canvasButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    alignSelf: 'stretch',
+  },
+  removeBtn: {
+    flex: 1,
+    minHeight: 50,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeText: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '800',
   },
   galleryThumb: {
     width: 48,

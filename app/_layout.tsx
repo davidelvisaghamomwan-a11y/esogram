@@ -293,7 +293,7 @@ if (Platform.OS !== 'web') NativeSplash.preventAutoHideAsync().catch(() => {});
  * `esogram://feed`, `esogram://explore`, `esogram://reels`,
  * `esogram://notifications`, `esogram://profile/alex_travels` and
  * `esogram://create/post` are the tab links. Create is an action, not a tab:
- * the centre + opens `components/CreateSheet.tsx`. The bar hides on every
+ * the centre + opens the camera at `/create-flow/camera?mode=post`. The bar hides on every
  * route outside the group (story, chat, camera, live, create steps, the
  * full-screen reel player), so nothing needs a special case. The unread
  * notification count lives on Home; the message count stays in the feed header.

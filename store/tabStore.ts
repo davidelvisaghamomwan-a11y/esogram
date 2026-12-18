@@ -8,7 +8,7 @@
  *     header) and the new-reels dot;
  *   - a "scroll to top" pulse, so a second tap on the active tab scrolls the
  *     list to the top instead of pushing the same screen again;
- *   - the Create sheet, which is not a tab but a sheet over the current tab.
+ *   - feeds the centre + button, which opens the camera directly.
  *
  * No AsyncStorage: a badge is a live number, not a preference. The feed
  * preference switches are session state too, so a restart shows the normal
@@ -35,7 +35,6 @@ type TabState = {
   reelsDot: boolean;
   /** A tap on the active tab increments its counter; the screen listens. */
   scrollTicks: Record<TabKey, number>;
-  createSheetOpen: boolean;
   feedPrefs: FeedPrefs;
 
   setActiveTab: (tab: TabKey) => void;
@@ -43,8 +42,6 @@ type TabState = {
   markReelsSeen: () => void;
   /** Second tap on the active tab: scroll its list to the top. */
   bumpScroll: (tab: TabKey) => void;
-  openCreateSheet: () => void;
-  closeCreateSheet: () => void;
   setFeedPref: <K extends keyof FeedPrefs>(key: K, value: FeedPrefs[K]) => void;
   reset: () => void;
 };
@@ -55,7 +52,6 @@ const initialState = () => ({
   unreadDMs: 0,
   reelsDot: true,
   scrollTicks: { home: 0, explore: 0, reels: 0, profile: 0 } as Record<TabKey, number>,
-  createSheetOpen: false,
   feedPrefs: { suggested: true, snooze: false } as FeedPrefs,
 });
 
@@ -76,9 +72,6 @@ export const useTabStore = create<TabState>((set) => ({
     set((state) => ({
       scrollTicks: { ...state.scrollTicks, [tab]: state.scrollTicks[tab] + 1 },
     })),
-
-  openCreateSheet: () => set({ createSheetOpen: true }),
-  closeCreateSheet: () => set({ createSheetOpen: false }),
 
   setFeedPref: (key, value) =>
     set((state) => ({ feedPrefs: { ...state.feedPrefs, [key]: value } })),

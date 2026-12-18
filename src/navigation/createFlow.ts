@@ -63,7 +63,10 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
   if (name === 'Editor') {
     const assets = Array.isArray(record.assets) ? (record.assets as MediaAsset[]) : [];
     const videos = assets.filter((asset) => asset.type === 'video');
-    if (assets.length && !videos.length) {
+    // `direct` opens the editor with photos too (the camera canvas flow),
+    // instead of sending them to the separate crop page.
+    const direct = record.direct === true;
+    if (assets.length && !videos.length && !direct) {
       const photos = assets.map(({ uri, width, height, filename, creationTime }) => ({
         uri, width, height, filename, createdAt: creationTime ?? Date.now(),
       }));
@@ -71,8 +74,8 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
       return;
     }
     editorHandoff = {
-      assets: videos.length ? videos : undefined,
-      type: 'reel',
+      assets: direct ? assets : videos.length ? videos : undefined,
+      type: direct && record.type === 'post' ? 'post' : 'reel',
       speed: typeof record.speed === 'number' ? record.speed : undefined,
     };
     if (replace) router.replace('/create-flow/editor' as Href);

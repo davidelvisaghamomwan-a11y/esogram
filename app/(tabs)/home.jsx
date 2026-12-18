@@ -286,7 +286,10 @@ const Home = () => {
     setLoading(true);
   }, [me, suggestionOwnerId]);
   const homeTick = useTabStore((state) => state.scrollTicks.home);
-  const openCreateSheet = useTabStore((state) => state.openCreateSheet);
+  const openCamera = useCallback(() => {
+    if (!guardRestrictedAction('post')) return;
+    router.push('/create-flow/camera?mode=post');
+  }, [router]);
   const { visibleId, onViewableItemsChanged, viewabilityConfig } = useVideoVisibility();
   const currentViewportPost = useRef(null);
   currentViewportPost.current = visibleId;
@@ -853,10 +856,10 @@ const Home = () => {
         </Pressable>
         <View style={styles.headerActions}>
           <Pressable
-            onPress={openCreateSheet}
+            onPress={openCamera}
             style={styles.iconButton}
             accessibilityRole="button"
-            accessibilityLabel="Create a post, Reel or Story">
+            accessibilityLabel="Open camera">
             <Icon name="create" size={25} color={theme.text} />
           </Pressable>
           <Pressable

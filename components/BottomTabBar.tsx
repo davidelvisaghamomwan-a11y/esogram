@@ -9,7 +9,7 @@
  *             No badge number is shown on this tab.
  *   Explore   Magnifier. A second tap refreshes the grid.
  *   Create    A larger + in a square. It is an action, not a tab: it opens
- *             `components/CreateSheet.tsx` over the current tab.
+ *             the camera straight away at `/create-flow/camera?mode=post`.
  *   Reels     Play. A dot marks new reels until the tab is opened once.
  *   Profile   Your own photo with a ring when your story is unseen. Long press
  *             -> Switch account, Add account, Settings.
@@ -27,7 +27,6 @@ import { Platform, Pressable, StyleSheet, Switch, Text, View } from 'react-nativ
 import { Ionicons } from '@expo/vector-icons';
 import { Icon } from '@/components/Icon';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { CreateSheet } from '@/components/CreateSheet';
 import { EsogramAvatar } from '@/components/EsogramAvatar';
 import { EsogramLogo } from '@/components/EsogramLogo';
 import { ListRow, Sheet } from '@/components/profile/ui';
@@ -38,6 +37,7 @@ import { useReelsStore } from '@/store/reelsStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useStoryStore } from '@/store/storyStore';
 import { useTabStore, type TabKey } from '@/store/tabStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { useTheme } from '@/lib/theme';
 import { useLayout, WEB_COMPACT_NAV_WIDTH, WEB_NAV_BREAKPOINT, WEB_NAV_WIDTH, WEB_WIDE_NAV_BREAKPOINT } from '@/lib/layout';
 import { go, goReplace } from '@/utils/navigation';
@@ -67,7 +67,6 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   const activeTab = useTabStore((store) => store.activeTab);
   const setActiveTab = useTabStore((store) => store.setActiveTab);
   const bumpScroll = useTabStore((store) => store.bumpScroll);
-  const openCreateSheet = useTabStore((store) => store.openCreateSheet);
   const reelsDot = useTabStore((store) => store.reelsDot);
   const markReelsSeen = useTabStore((store) => store.markReelsSeen);
   const setBadge = useTabStore((store) => store.setBadge);
@@ -107,6 +106,12 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   useEffect(() => {
     void hydrateNotifications();
   }, [hydrateNotifications]);
+
+  // The centre + opens the camera at once. No menu or gallery in between.
+  const openCamera = () => {
+    if (!guardRestrictedAction('post')) return;
+    go('/create-flow/camera?mode=post');
+  };
 
   // Local sheet state, so the bar is self-contained.
   const [feedOpen, setFeedOpen] = useState(false);
@@ -152,7 +157,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
             const selected = item.key === activeRoute;
             const onPress = () => {
               if (item.key === 'home' || item.key === 'explore' || item.key === 'reels' || item.key === 'profile') press(item.key);
-              else if (item.key === 'create') openCreateSheet();
+              else if (item.key === 'create') openCamera();
               else if (item.key === 'messages') go('/direct/inbox');
               else if (item.key === 'notifications') go('/notifications');
               else go('/search');
@@ -185,7 +190,7 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
           if (slot === 'create') {
             return (
               <View key="create" style={styles.slot}>
-                {renderCreate(openCreateSheet, reelsOverlay ? '#FFFFFF' : theme.text)}
+                {renderCreate(openCamera, reelsOverlay ? '#FFFFFF' : theme.text)}
               </View>
             );
           }
@@ -256,8 +261,6 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
 
       </View>
       )}
-
-      <CreateSheet />
 
       {/* Long press Home: feed preferences. */}
       <Sheet visible={feedOpen} onClose={() => setFeedOpen(false)} title="Feed preferences">
@@ -344,14 +347,14 @@ export function BottomTabBar({ state, navigation }: BottomTabBarProps) {
   );
 }
 
-/** The larger square + that opens CreateSheet. */
+/** The larger square + that opens the camera. */
 function renderCreate(onPress: () => void, color: string) {
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel="Create"
-      accessibilityHint="Post, reel, story or live"
+      accessibilityHint="Opens the camera"
       style={({ pressed }) => [styles.createButton, pressed && styles.pressed]}>
       <Icon name="create" size={31} color={color} />
     </Pressable>

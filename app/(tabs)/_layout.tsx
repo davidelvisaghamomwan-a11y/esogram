@@ -11,7 +11,7 @@
  *   /profile     app/(tabs)/profile.tsx
  *
  * `components/BottomTabBar.tsx` draws the bar. It is not the default bar because
- * the centre button is an action (opens CreateSheet), not a tab, and the badge,
+ * the centre button is an action (opens the camera), not a tab, and the badge,
  * avatar ring and long-press sheets live in one place.
  *
  * What is NOT here, on purpose:
