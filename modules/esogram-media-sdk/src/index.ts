@@ -9,3 +9,5 @@ export {
   type MediaFilter,
   type MediaTool,
 } from './types';
+
+export { exportPhoto, type PhotoExportResult } from './photo-export';
