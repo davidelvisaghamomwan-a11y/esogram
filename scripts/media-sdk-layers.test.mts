@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {
-  addPhotoLayer, createDefaultTransform, moveLayerBy, normalizeDegrees,
+  addPhotoLayer, appendDrawingStroke, createDefaultTransform, moveLayerBy, normalizeDegrees,
   removePhotoLayer, reorderPhotoLayer, rotateLayerBy, scaleLayerBy, updatePhotoLayer,
-  type TextLayer,
+  type DrawingStroke, type TextLayer,
 } from '../modules/esogram-media-sdk/src/layers.ts';
 
 let checks = 0;
@@ -33,5 +33,18 @@ equal(scaleLayerBy(createDefaultTransform(), 2).scale, 2, 'pinch scale is applie
 equal(scaleLayerBy(createDefaultTransform(), 0).scale, 0.08, 'scale has a safe minimum');
 equal(rotateLayerBy(createDefaultTransform(), -90).rotation, 270, 'rotation wraps into positive degrees');
 equal(normalizeDegrees(810), 90, 'degree normalization handles multiple turns');
+
+const stroke = (id: string, tool: DrawingStroke['tool']): DrawingStroke => ({
+  id, points: [{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.4 }],
+  color: '#FFFFFF', width: 8, opacity: 1, tool,
+});
+const firstDrawing = appendDrawingStroke([], stroke('ink-1', 'pen'));
+const secondDrawing = appendDrawingStroke(firstDrawing.layers, stroke('erase-1', 'eraser'));
+equal(secondDrawing.layers.length, 1, 'strokes share one drawing layer');
+equal(secondDrawing.layers[0].type, 'drawing', 'drawing layer is created on first stroke');
+if (secondDrawing.layers[0].type === 'drawing') {
+  equal(secondDrawing.layers[0].strokes.map(item => item.tool), ['pen', 'eraser'], 'eraser order is preserved after ink');
+}
+equal(secondDrawing.layerId, firstDrawing.layerId, 'appending a stroke keeps the shared layer identity');
 ok(true, 'creative layer helpers loaded');
 console.log(`Esogram Media SDK layer checks passed: ${checks}`);
