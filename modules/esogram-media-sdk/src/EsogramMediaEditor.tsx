@@ -529,6 +529,17 @@ export function EsogramMediaEditor({
                 <Text style={styles.keyframeValue}>{Math.round((selectedKeyframe?.opacity ?? selectedLayer.opacity) * 100)}%</Text>
                 <Pressable onPress={() => patchSelectedKeyframe({ opacity: Math.min(1, (selectedKeyframe?.opacity ?? selectedLayer.opacity) + 0.1) })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
               </View>
+              <View style={styles.keyframePropertyRow}>
+                <Text style={styles.keyframePropertyLabel}>Rotation</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ rotation: (selectedKeyframe?.rotation ?? selectedLayer.rotation) - 5 })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+                <Text style={styles.keyframeValue}>{Math.round(selectedKeyframe?.rotation ?? selectedLayer.rotation)}°</Text>
+                <Pressable onPress={() => patchSelectedKeyframe({ rotation: (selectedKeyframe?.rotation ?? selectedLayer.rotation) + 5 })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+                <Pressable onPress={() => {
+                  const frames = (selectedLayer.keyframes ?? []).filter(frame => frame.id !== selectedKeyframeId);
+                  changeLayers(updatePhotoLayer(recipe.layers, selectedLayer.id, { keyframes: frames }));
+                  setSelectedKeyframeId(null);
+                }} disabled={!selectedKeyframeId} style={styles.deleteButton}><Text style={styles.deleteText}>Delete keyframe</Text></Pressable>
+              </View>
               <View style={styles.cropRow}>
                 {(['linear', 'ease-in', 'ease-out', 'ease-in-out'] as const).map(easing => <Pressable key={easing} onPress={() => patchSelectedKeyframe({ easing })} style={[styles.cropButton, (selectedKeyframe?.easing ?? 'linear') === easing && styles.cropButtonActive]}><Text style={styles.cropButtonText}>{easing}</Text></Pressable>)}
               </View>
