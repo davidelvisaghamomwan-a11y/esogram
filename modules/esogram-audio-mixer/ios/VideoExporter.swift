@@ -74,18 +74,34 @@ enum VideoExporter {
       cursor = CMTimeAdd(cursor, outputSegmentDuration)
     }
 
-    if !options.musicUri.isEmpty && options.musicDurationMs > 0 {
-      guard let musicURL = URL(string: options.musicUri) else { throw VideoExporterError.invalidMusic }
+    var requestedTracks = options.audioTracks
+    if requestedTracks.isEmpty && !options.musicUri.isEmpty && options.musicDurationMs > 0 {
+      var legacy = VideoAudioTrackOption()
+      legacy.id = "legacy-music"
+      legacy.uri = options.musicUri
+      legacy.sourceStartMs = options.musicStartMs
+      legacy.sourceEndMs = options.musicStartMs + options.musicDurationMs
+      legacy.volume = options.musicVolume
+      requestedTracks = [legacy]
+    }
+    var audioIds = Set<String>()
+    for track in requestedTracks {
+      guard !track.id.isEmpty, audioIds.insert(track.id).inserted,
+            !track.uri.isEmpty, track.sourceStartMs.isFinite, track.sourceEndMs.isFinite,
+            track.sourceStartMs >= 0, track.sourceEndMs > track.sourceStartMs,
+            track.volume.isFinite, track.volume >= 0, track.volume <= 1,
+            let musicURL = URL(string: track.uri) else {
+        throw VideoExporterError.invalidMusic
+      }
       let musicAsset = AVURLAsset(url: musicURL)
       let musicDuration = try await musicAsset.load(.duration)
       guard let sourceMusic = try await musicAsset.loadTracks(withMediaType: .audio).first,
             let outputMusic = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
         throw VideoExporterError.invalidMusic
       }
-      let startMs = max(0, options.musicStartMs)
-      let requestedMs = options.musicDurationMs
+      let startMs = track.sourceStartMs
       let availableMs = max(0, musicDuration.seconds * 1000 - startMs)
-      let clipMs = min(requestedMs, min(availableMs, cursor.seconds * 1000))
+      let clipMs = min(track.sourceEndMs - startMs, min(availableMs, cursor.seconds * 1000))
       guard clipMs > 0 else { throw VideoExporterError.invalidMusic }
       let musicRange = CMTimeRange(
         start: CMTime(seconds: startMs / 1000, preferredTimescale: 600),
@@ -93,7 +109,7 @@ enum VideoExporter {
       )
       try outputMusic.insertTimeRange(musicRange, of: sourceMusic, at: .zero)
       let parameters = AVMutableAudioMixInputParameters(track: outputMusic)
-      parameters.setVolume(Float(min(1, max(0, options.musicVolume))), at: .zero)
+      parameters.setVolume(Float(track.volume), at: .zero)
       audioMixInputs.append(parameters)
     }
 
