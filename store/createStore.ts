@@ -83,11 +83,13 @@ export type CreateSettings = {
   disableComments: boolean;
   hideFromFeed: boolean;
   allowRemix: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
 };
 
 /** The apps a post can also go to. The switches only record the choice. */
 export type ShareTargets = { facebook: boolean; threads: boolean; whatsapp: boolean };
-export type CreateAudience = 'Everyone' | 'Followers only' | 'Close friends';
+export type CreateAudience = 'Friends' | 'Private' | 'Everyone' | 'Followers only' | 'Close friends';
 
 export type MediaEdit = { filter: string; adjustments: Adjustments };
 
@@ -109,6 +111,7 @@ export type CreateDraft = {
   /** Filter + sliders for every photo in a carousel, keyed by uri. */
   mediaEdits: Record<string, MediaEdit>;
   settings: CreateSettings;
+  audience?: CreateAudience;
 };
 
 export const DEFAULT_ADJUSTMENTS: Adjustments = {
@@ -365,6 +368,7 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
       adjustments: state.adjustments,
       mediaEdits: state.mediaEdits,
       settings: state.settings,
+      audience: state.audience,
     };
     set((current) => ({ drafts: [draft, ...current.drafts] }));
     return id;
@@ -390,6 +394,7 @@ export const useCreateStore = create<CreateState>()((set, get) => ({
       adjustments: draft.adjustments,
       mediaEdits: draft.mediaEdits ?? {},
       settings: draft.settings,
+      audience: draft.audience ?? 'Everyone',
       progress: 0,
     });
     return true;

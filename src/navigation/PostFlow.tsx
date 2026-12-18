@@ -9,7 +9,19 @@
  * loaded or sorted outside the picker.
  */
 import { router, type Href } from 'expo-router';
-import type { CropPhoto, CropShape } from '../screens/PostCrop';
+export type CropPhoto = {
+  uri: string;
+  createdAt: number;
+  width?: number;
+  height?: number;
+  filename?: string;
+  mimeType?: string;
+  fileSize?: number | null;
+};
+
+export type CropShape = 'original' | '1:1' | '4:5' | '9:16';
+
+
 import { DEFAULT_EDITS, type EditValues, type FilterPresetId } from '../utils/filters';
 
 export type ScheduledAt = {

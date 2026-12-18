@@ -25,8 +25,10 @@ import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useProfileStore } from '@/store/profileStore';
 import { useTagStore } from '@/store/tagStore';
 
-const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
+const AUDIENCE_VALUE: Record<CreateAudience, 'PRIVATE' | 'FRIENDS' | 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
   Everyone: 'EVERYONE',
+  Friends: 'FRIENDS',
+  Private: 'PRIVATE',
   'Followers only': 'FOLLOWERS_ONLY',
   'Close friends': 'CLOSE_FRIENDS',
 };
@@ -52,6 +54,9 @@ export type PublishPostResult = {
 
 export async function publishSinglePhotoPost(input: PublishPostInput): Promise<PublishPostResult> {
   const { media, caption, tags, location, music, audience, settings, signal, onProgress } = input;
+  if (!isUploadApiConfigured && audience !== 'Everyone') {
+    throw new Error('Connect to Esogram before posting with a restricted audience.');
+  }
   const mediaList = Array.isArray(media) ? media : [media];
   if (mediaList.length === 0) throw new Error('Choose a photo first.');
   const report = (value: number, label: string) => onProgress?.(value, label);
@@ -158,6 +163,7 @@ export async function publishSinglePhotoPost(input: PublishPostInput): Promise<P
       videoVolume: 1,
       musicVolume: 1,
       audience: AUDIENCE_VALUE[audience],
+      allowComments: !settings?.disableComments,
       hideFromFeed: settings?.hideFromFeed ?? false,
       audio: music
         ? { id: music.id, name: music.title, artist: music.artist, artworkUrl: null }

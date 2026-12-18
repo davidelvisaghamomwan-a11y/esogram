@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS locations (
 CREATE INDEX IF NOT EXISTS idx_locations_name ON locations (name);
 
 CREATE TABLE IF NOT EXISTS posts (
+  allow_comments INTEGER NOT NULL DEFAULT 1, allow_duet INTEGER NOT NULL DEFAULT 1, allow_stitch INTEGER NOT NULL DEFAULT 1,
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   image_key TEXT NOT NULL,

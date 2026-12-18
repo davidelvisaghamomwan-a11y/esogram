@@ -38,7 +38,7 @@ let providerCalls = 0;
 let date = '2026-12-13T04:00:00Z';
 const handlers = new Function('one', 'HttpError', 'requireUser', 'ensureThreadMember', 'now', 'json', 'mediaUrl', 'notify', 'sha256Hex', 'fetch',
   source.slice(source.indexOf('async function sendVoiceMessage'), source.indexOf('async function voiceHistory')) +
-  '\nreturn { sendVoiceMessage, transcribeVoiceMessage };'
+  '\nreturn { sendVoiceMessage, transcribeVoiceMessage, captionEditorVideo };'
 )(
   one, HttpError,
   async (request) => {
@@ -58,6 +58,12 @@ const handlers = new Function('one', 'HttpError', 'requireUser', 'ensureThreadMe
     providerCalls++;
     assert.equal(new URL(url).origin, 'https://api.deepgram.com');
     assert.equal(init.redirect, 'error');
+    if (init.headers['content-type'] === 'video/mp4') {
+      assert.equal(await new Response(init.body).text(), 'test');
+      return Response.json({ results: { channels: [{ alternatives: [{ words: [
+        { word: 'hello', punctuated_word: 'Hello!', start: 1, end: 2 },
+      ] }] }] } });
+    }
     assert.equal(init.headers['content-type'], 'audio/webm');
     assert.equal(await new Response(init.body).text(), 'synthetic audio');
     return Response.json({ results: { channels: [{ alternatives: [{ transcript: '  Spoken sentence.  ' }] }] } });
@@ -105,5 +111,16 @@ const send = (user, mime = 'audio/webm') => {
   db.prepare('DELETE FROM messages WHERE id = ?').run(voice.id);
   await assert.rejects(transcribe('listener'), { status: 404 });
   assert.equal(providerCalls, 26);
+  const captions = (user, type = 'video/mp4', length = 4) => {
+    const req = request(user, 'test');
+    req.headers.set('content-type', type);
+    req.headers.set('content-length', String(length));
+    return handlers.captionEditorVideo(req, env);
+  };
+  await assert.rejects(captions(null), { status: 401 });
+  await assert.rejects(captions('listener', 'text/plain'), { status: 415 });
+  await assert.rejects(captions('listener', 'video/mp4', 70000000), { status: 413 });
+  assert.equal(providerCalls, 26);
+  assert.deepEqual(await (await captions('listener')).json(), { words: [{ text: 'Hello!', start: 1, end: 2 }] });
   console.log('Voice upload, safe retry, thread access, provider behavior and daily limits passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

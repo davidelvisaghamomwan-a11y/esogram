@@ -1,12 +1,8 @@
-/**
- * Editor - Edits App v457.0 (November 2026).
- *
- * Phone (portrait): preview on top, tool tray, layered timeline at the bottom.
- * Tablet / iPad: preview on the left, timeline in the middle, tool tray on the right.
- *
- * All edits (clips, texts, stickers, audio, LUT, captions, filters, speed,
- * restyle, export settings) live in `editorStore`.
- */
+import { GiphyPickerSheet } from '@/components/giphy/GiphyPickerSheet';
+import { gifPreview } from '@/lib/giphy';
+import { Asset } from 'expo-asset';
+import AudioMixer from '@esogram/audio-mixer';
+import { transcribeClips } from '@/lib/media/studioCaptions';
 import { Ionicons } from '@expo/vector-icons';
 import {
   BottomSheetBackdrop,
@@ -52,7 +48,12 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { DraggableOverlay } from '../components/DraggableOverlay';
 import { EditorToolbar, type EditorTool } from '../components/EditorToolbar';
 import { Slider } from '../components/Slider';
-import { publishVideoReel } from '@/lib/media/publishReel';
+import { router } from 'expo-router';
+import { useCreateStore } from '@/store/createStore';
+import { useStoryStore } from '@/store/storyStore';
+import { guardRestrictedAction } from '@/lib/restrictedActions';
+import { persistEditorExport } from '@/lib/media/persistEditorExport';
+import { initialBrush, InkTools, StudioInk } from '../components/StudioInk';
 import { deleteEditorTemp, makeTimelineExportPlan, renderEditorTimeline, timelineExportAvailability, type TimelineOverlay } from '@/lib/media/editorTimeline';
 import { VideoTimeline } from '../components/VideoTimeline';
 import {
@@ -65,7 +66,6 @@ import { isApiConfigured } from '@/lib/config';
 import type { AudioTrack as LibraryTrack } from '@/lib/globalMusic';
 import { useMusicStore } from '@/store/musicStore';
 import {
-  CAPTION_LANGUAGES,
   CAPTION_STYLES,
   EFFECT_NAMES,
   FILTER_PRESETS,
@@ -73,6 +73,7 @@ import {
   OVERLAY_ANIMATIONS,
   RESTYLE_PRESETS,
   SOUND_EFFECTS,
+  SOUND_EFFECT_FILES,
   STICKER_CATALOG,
   STICKER_CATEGORIES,
   TEXT_COLORS,
@@ -115,7 +116,7 @@ const SHEET_SNAP: Record<SheetKind, string[]> = {
   drafts: ['60%'],
 };
 
-const SPEED_OPTIONS: number[] = [0.5, 1, 1.5, 2];
+const SPEED_OPTIONS: number[] = [0.3, 0.5, 1, 1.5, 2, 3];
 
 /** Maps a global Audius track to the editor's audio shape. */
 function toEditorTrack(track: AudiusTrack): AudioTrack {
@@ -352,6 +353,10 @@ function AnimatedOverlayBox({
   return <Animated.View style={style}>{children}</Animated.View>;
 }
 
+function layerTransform(item: TextOverlay | StickerOverlay): Pick<ViewStyle, 'transform'> {
+  return { transform: [{ rotate: (item.rotation ?? 0) + 'deg' }, { scale: item.scale ?? 1 }] };
+}
+
 function textOverlayStyle(item: TextOverlay): TextStyle {
   return {
     color: item.color,
@@ -437,7 +442,7 @@ function filterOpacityFor(filter: FilterName, intensity: number): number {
 /* Editor screen                                                              */
 /* -------------------------------------------------------------------------- */
 
-export default function EditorScreen({ navigation, route }: RootStackScreenProps<'Editor'>) {
+export default function CreatorStudio({ navigation, route }: RootStackScreenProps<'Editor'>) {
   const { width: winW, height: winH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const isTablet = winW >= 768 && winW > winH;
@@ -468,10 +473,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const captions = useEditorStore((state) => state.captions);
   const captionsEnabled = useEditorStore((state) => state.captionsEnabled);
   const captionsStyle = useEditorStore((state) => state.captionsStyle);
-  const captionsLanguage = useEditorStore((state) => state.captionsLanguage);
-  const captionsSecondLanguage = useEditorStore((state) => state.captionsSecondLanguage);
   const captionsGenerating = useEditorStore((state) => state.captionsGenerating);
-  const captionsProgress = useEditorStore((state) => state.captionsProgress);
   const firstDraft = useEditorStore((state) => state.firstDraft);
   const drafts = useEditorStore((state) => state.drafts);
   const trimStart = useEditorStore((state) => state.trimStart);
@@ -512,9 +514,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const removeLut = useEditorStore((state) => state.removeLut);
   const setCaptionsEnabled = useEditorStore((state) => state.setCaptionsEnabled);
   const setCaptionsStyle = useEditorStore((state) => state.setCaptionsStyle);
-  const setCaptionsLanguage = useEditorStore((state) => state.setCaptionsLanguage);
-  const setCaptionsSecondLanguage = useEditorStore((state) => state.setCaptionsSecondLanguage);
-  const generateCaptions = useEditorStore((state) => state.generateCaptions);
   const clearCaptions = useEditorStore((state) => state.clearCaptions);
   const startFirstDraft = useEditorStore((state) => state.startFirstDraft);
   const saveDraft = useEditorStore((state) => state.saveDraft);
@@ -529,10 +528,33 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const setStickerAnimation = useEditorStore((state) => state.setStickerAnimation);
 
   /* ------------------------------ Local state ----------------------------- */
+  const [brush, setBrush] = useState(initialBrush);
+  const ink = useEditorStore(state => state.ink);
+  const photoView = useRef<View>(null);
   const [activeTool, setActiveTool] = useState<EditorTool | null>(null);
   const [sheetKind, setSheetKind] = useState<SheetKind | null>(null);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
+  const [narrating, setNarrating] = useState(false);
+  const narrate = async (text: string) => {
+    if (!text || narrating) return;
+    setNarrating(true);
+    const original = useEditorStore.getState();
+    try {
+      const uri = await AudioMixer.narrate(text);
+      const current = useEditorStore.getState();
+      if (current.clips !== original.clips || current.voiceoverUri !== original.voiceoverUri) {
+        await deleteEditorTemp(uri);
+        return;
+      }
+      setVoiceoverUri(uri);
+      Alert.alert('Speech added', 'Use Voiceover to preview or adjust the volume.');
+    } catch (error) {
+      Alert.alert('Text-to-speech', error instanceof Error ? error.message : 'Could not generate speech.');
+    } finally {
+      setNarrating(false);
+    }
+  };
   const [textModal, setTextModal] = useState<{
     id: string | null;
     text: string;
@@ -564,6 +586,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const [voiceSeconds, setVoiceSeconds] = useState(0);
 
   /* Stickers sheet state */
+  const [gifOpen, setGifOpen] = useState(false);
   const [stickerQuery, setStickerQuery] = useState('');
   const [stickerCategory, setStickerCategory] = useState<StickerCategory>('Trending');
 
@@ -592,6 +615,11 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         speed: route.params.speed ?? 1,
       });
     }
+    if (route.params?.audioId) {
+      const id = route.params.audioId;
+      setAudio({ id, title: route.params.audioName || id, artist: '', duration: 60, previewUrl: getAudiusStreamUrl(id) });
+    }
+    if (route.params?.filter) setFilter(route.params.filter);
     // Run once for the params this screen opened with.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -600,6 +628,11 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   const activeClip: EditorClip | undefined = clips[currentClip];
 
+  const adjustments = activeClip?.adjustments ?? {};
+  const adjustClip = (patch: NonNullable<EditorClip['adjustments']>) => {
+    useEditorStore.setState(state => ({ clips: state.clips.map((clip, index) =>
+      index === state.currentClip ? { ...clip, adjustments: { ...clip.adjustments, ...patch } } : clip) }));
+  };
   const applyPendingVideo = useCallback(async (autoplay: boolean) => {
     const target = pendingSeekRef.current;
     pendingSeekRef.current = null;
@@ -914,7 +947,31 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     );
   };
 
+  const generateCaptions = async () => {
+    if (!clips.some(clip => clip.type === 'video')) return Alert.alert('Select a video with speech.');
+    if (useEditorStore.getState().captionsGenerating) return;
+    useEditorStore.setState({ captionsGenerating: true });
+    try {
+      const words = await transcribeClips(clips, speed);
+      const state = useEditorStore.getState();
+      if (state.clips !== clips || state.speed !== speed) return;
+      if (!words.length) return Alert.alert('No speech detected');
+      useEditorStore.setState({ captions: words, captionsEnabled: true });
+    } catch (error) {
+      Alert.alert('Captions', error instanceof Error ? error.message : 'Could not generate captions.');
+    } finally {
+      useEditorStore.setState({ captionsGenerating: false });
+    }
+  };
+
   const handleToolSelect = (tool: EditorTool) => {
+    if (tool === 'voiceover') {
+      pausePlayback();
+      setActiveTool('voiceover');
+      setSheetKind('audio');
+      return;
+    }
+    if (tool === 'draw') pausePlayback();
     if (tool === 'first-draft') {
       if (firstDraft.status === 'working') {
         setActiveTool('first-draft');
@@ -1078,8 +1135,31 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   /* ------------------------ Music + voiceover playback -------------------- */
 
+  const effectSound = useRef<Audio.Sound | null>(null);
+  const effectToken = useRef(0);
+  const playEffect = useCallback(async (name: string | null, offset = 0) => {
+    const token = ++effectToken.current;
+    const previous = effectSound.current;
+    effectSound.current = null;
+    if (previous) await previous.unloadAsync().catch(() => {});
+    if (!name || !SOUND_EFFECT_FILES[name] || offset >= 1400) return;
+    try {
+      const { sound, status } = await Audio.Sound.createAsync(SOUND_EFFECT_FILES[name]);
+      if (token !== effectToken.current || !status.isLoaded || offset >= (status.durationMillis ?? 1400)) {
+        await sound.unloadAsync();
+        return;
+      }
+      effectSound.current = sound;
+      await sound.playFromPositionAsync(offset);
+    } catch {
+      if (token === effectToken.current) Alert.alert('Could not play this sound effect.');
+    }
+  }, []);
+  useEffect(() => () => { void playEffect(null); }, [playEffect]);
+
   const pauseBackingAudio = useCallback(async () => {
     backingTokenRef.current += 1;
+    void playEffect(null);
     const sounds = [musicPlayerRef.current, voiceoverPlayerRef.current];
     for (const sound of sounds) {
       if (!sound) continue;
@@ -1089,13 +1169,14 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         // not loaded yet
       }
     }
-  }, []);
+  }, [playEffect]);
 
   const startBackingAudio = useCallback(async () => {
     const token = backingTokenRef.current + 1;
     backingTokenRef.current = token;
     const state = useEditorStore.getState();
     const positionMs = Math.max(0, Math.round(state.playhead * 1000));
+    void playEffect(state.soundEffect, positionMs);
 
     try {
       await Audio.setAudioModeAsync({ playsInSilentModeIOS: true, allowsRecordingIOS: false });
@@ -1141,7 +1222,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
       if (music && backingTokenRef.current === token) {
         try {
           await music.setVolumeAsync(state.musicVolume / 100);
-          await music.setPositionAsync(positionMs);
+          await music.setPositionAsync(positionMs + (state.audio?.startSeconds ?? 0) * 1000);
           if (backingTokenRef.current === token) await music.playAsync();
         } catch {
           // playback is best effort
@@ -1151,7 +1232,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
     if (backingTokenRef.current !== token) return;
 
-    // Voiceover: start at the playhead, or from the start if the playhead is past its end.
+    // A short narration ends once, just as it does in the exported video.
     const voiceUri = state.voiceoverUri;
     let voice = voiceoverPlayerRef.current;
     if (!voiceUri) {
@@ -1191,7 +1272,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           await voice.setVolumeAsync(state.voiceoverVolume / 100);
           const status = await voice.getStatusAsync();
           const durationMs = status.isLoaded ? status.durationMillis ?? 0 : 0;
-          const startMs = durationMs > 0 && positionMs >= durationMs - 100 ? 0 : positionMs;
+          if (durationMs > 0 && positionMs >= durationMs) return;
+          const startMs = positionMs;
           await voice.setPositionAsync(startMs);
           if (backingTokenRef.current === token) await voice.playAsync();
         } catch {
@@ -1199,7 +1281,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         }
       }
     }
-  }, []);
+  }, [playEffect]);
 
   // Play music and voiceover with the video preview; pause them when playback stops.
   useEffect(() => {
@@ -1214,7 +1296,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     return () => {
       cancelled = true;
     };
-  }, [isPlaying, audio?.id, voiceoverUri, stopTrackPreview, startBackingAudio, pauseBackingAudio]);
+  }, [isPlaying, audio?.id, audio?.startSeconds, voiceoverUri, stopTrackPreview, startBackingAudio, pauseBackingAudio]);
 
   /* ------------------------------ LUT (Labs) ------------------------------ */
 
@@ -1293,6 +1375,32 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   /* ------------------------------ Clip menu ------------------------------- */
 
+  const [reversing, setReversing] = useState(false);
+  const reverseClip = async () => {
+    if (exportInFlight.current || !activeClip || activeClip.type !== 'video') return;
+    exportInFlight.current = true;
+    pausePlayback();
+    setReversing(true);
+    try {
+      const result = await AudioMixer.exportTimeline({
+        reverse: true, speed: 1, width: 1080, height: 1920, maxFrameRate: 30,
+        cameraVolume: 0, overlays: [], segments: [{
+          sourceUri: activeClip.uri, startMs: activeClip.start * 1000, endMs: activeClip.end * 1000,
+        }],
+      });
+      if (useEditorStore.getState().clips[currentClip] !== activeClip) {
+        await deleteEditorTemp(result.uri);
+        return;
+      }
+      replaceClip(currentClip, result.uri, 'video', result.durationMs / 1000);
+    } catch (error) {
+      Alert.alert('Reverse', error instanceof Error ? error.message : 'Could not reverse this clip.');
+    } finally {
+      exportInFlight.current = false;
+      setReversing(false);
+    }
+  };
+
   const replaceClipWithPicker = async (index: number) => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['videos'], quality: 1 });
@@ -1342,10 +1450,11 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   /* ------------------------------- Export --------------------------------- */
 
-  const exportTimeline = async (destination: 'camera' | 'esogram') => {
+  const exportTimeline = async (destination: 'camera' | 'esogram' | 'story') => {
     if (exportInFlight.current) return;
+    if (destination !== 'camera' && !guardRestrictedAction('post')) return;
     const useOriginal = Boolean(exportUnavailable && canUseOriginal);
-    if (exportUnavailable && (!useOriginal || (destination === 'camera' && Platform.OS === 'web'))) {
+    if (!still && exportUnavailable && (!useOriginal || (destination === 'camera' && Platform.OS === 'web'))) {
       Alert.alert('Export', exportUnavailable);
       return;
     }
@@ -1356,86 +1465,113 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     pausePlayback();
     let output: Awaited<ReturnType<typeof renderEditorTimeline>> | undefined;
     const captured: TimelineOverlay[] = [];
+    const deliver = async (uri: string, seconds: number, width: number, height: number) => {
+      if (destination === 'camera') {
+        await MediaLibrary.saveToLibraryAsync(uri);
+        Alert.alert('Saved', 'Saved to Camera Roll.');
+        return;
+      }
+      const saved = Platform.OS === 'web' || useOriginal ? uri :
+        await persistEditorExport(uri, 'studio-' + Date.now() + (still ? '.jpg' : '.mp4'));
+      if (destination === 'story') {
+        const result = await useStoryStore.getState().addStory({
+          kind: still ? 'photo' : 'video', image: saved, video: still ? undefined : saved,
+          audience: 'everyone', durationMs: still ? 5000 : Math.round(seconds * 1000), filter: 'normal',
+        });
+        if (result.status === 'failed') throw new Error(result.message || 'Could not share story.');
+        closeSheet();
+        navigation.navigate('Main');
+        return;
+      }
+      const create = useCreateStore.getState();
+      create.clearCreate();
+      create.setKind(still ? 'post' : 'reel');
+      create.setMedia([{ uri: saved, type: still ? 'image' : 'video', width, height,
+        duration: still ? undefined : seconds, editedExport: !useOriginal }]);
+      create.setCaption(state.projectName === 'Untitled' ? '' : state.projectName);
+      closeSheet();
+      router.push('/create/reel/caption' as never);
+    };
     try {
       const originalClip = state.clips[0];
-      const durationMs = useOriginal ? originalClip.sourceDuration * 1000 : makeTimelineExportPlan(state, []).durationMs;
-      if (destination === 'esogram' && durationMs > 60_000) {
-        throw new Error('Trim the timeline to 60 seconds or less to publish a Reel.');
+      const durationMs = still ? 0 : useOriginal ? originalClip.sourceDuration * 1000 : makeTimelineExportPlan(state, []).durationMs;
+      if (destination === 'esogram' && durationMs > 600_000) {
+        throw new Error('Trim the timeline to 10 minutes or less to publish a Reel.');
       }
       if (destination === 'camera' && !(await MediaLibrary.requestPermissionsAsync(true)).granted) {
         throw new Error('Allow access to save to your Camera Roll.');
       }
 
+      if (still) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        if (!photoView.current) throw new Error('Wait for your picture to load.');
+        const uri = Platform.OS === 'web'
+          ? (await (await import('html2canvas')).default(photoView.current as unknown as HTMLElement,
+            { scale: 1080 / frame.w, logging: false, useCORS: true })).toDataURL('image/jpeg', 0.98)
+          : await captureRef(photoView.current, { format: 'jpg', quality: 0.98, width: 1080, height: 1920 });
+        try { await deliver(uri, 0, 1080, 1920); }
+        finally { if (Platform.OS !== 'web') await deleteEditorTemp(uri); }
+        return;
+      }
       const center = (x: number, y: number, node: ReactNode) => (
         <View style={{ position: 'absolute', left: `${x * 100}%`, top: `${y * 100}%`,
           maxWidth: '90%', transform: [{ translateX: '-50%' }, { translateY: '-50%' }] }}>
           {node}
         </View>
       );
-      const layers: { start: number; end: number; node: ReactNode }[] = [];
+      const layers: (Omit<TimelineOverlay, 'uri'> & { node: ReactNode })[] = [];
       if (filterOpacity > 0) layers.push({ start: 0, end: durationMs / 1000, node: renderFilterTint() });
+      if (lutOpacity > 0 && lutColor) layers.push({ start: 0, end: durationMs / 1000,
+        node: <View style={[StyleSheet.absoluteFill, { backgroundColor: lutColor, opacity: lutOpacity }]} /> });
+      if (state.ink.length) layers.push({ start: 0, end: durationMs / 1000, node: <StudioInk width={360} height={640} /> });
       state.texts.forEach((item) => {
-        layers.push({ start: item.start, end: item.end, node: center(item.x, item.y,
-          <Text style={textOverlayStyle(item)}>{item.text || 'Text'}</Text>) });
+        layers.push({ start: item.start, end: item.end, animation: item.animation, anchorX: item.x, anchorY: item.y, node: center(item.x, item.y,
+          <Text style={[textOverlayStyle(item), layerTransform(item)]}>{item.text || 'Text'}</Text>) });
       });
       state.stickers.forEach((item) => {
-        layers.push({ start: item.start, end: item.end, node: center(item.x, item.y,
-          <View style={styles.stickerBox}>
+        layers.push({ start: item.start, end: item.end, animation: item.animation, anchorX: item.x, anchorY: item.y, node: center(item.x, item.y,
+          <View style={[styles.stickerBox, layerTransform(item)]}>
             <View style={styles.stickerContent}>
-              <Text style={styles.stickerEmoji}>{item.emoji}</Text>
-              {item.kind !== 'Emoji' ? <Text style={styles.stickerLabel}>{item.label}</Text> : null}
+               {item.gifUri ? <Image source={{ uri: item.gifUri }} style={{ width: 108, aspectRatio: 1 }} contentFit="contain" /> :
+                <Text style={styles.stickerEmoji}>{item.emoji}</Text>}
+              {!item.gifUri && item.kind !== 'Emoji' ? <Text style={styles.stickerLabel}>{item.label}</Text> : null}
             </View>
           </View>) });
       });
 
-      for (const { start, end, node } of useOriginal ? [] : layers) {
+      if (state.captionsEnabled) {
+        for (const word of state.captions) {
+          layers.push({ start: word.start, end: word.end, node: (
+            <View style={styles.captionWrap}>
+              <Text style={captionTextStyle(state.captionsStyle)}>{word.text}</Text>
+              {word.text2 ? <Text style={styles.captionSecond}>{word.text2}</Text> : null}
+            </View>
+          ) });
+        }
+      }
+      for (const { start, end, node, ...motion } of useOriginal ? [] : layers) {
         if (start >= durationMs / 1000 || end <= start) continue;
         setCaptureLayer(node);
         await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
         if (!captureView.current) throw new Error('Could not draw the video layers. Try again.');
         const uri = await captureRef(captureView.current, { format: 'png', result: 'tmpfile', width: 360, height: 640 });
-        captured.push({ uri, start, end });
+        captured.push({ uri, start, end, ...motion });
       }
       setCaptureLayer(null);
       setShareProgress({ value: 20, label: 'Rendering timeline' });
-      if (!useOriginal) output = await renderEditorTimeline(state, captured);
+      if (!useOriginal) {
+        const sound = state.soundEffect ? await Asset.fromModule(SOUND_EFFECT_FILES[state.soundEffect]).downloadAsync() : null;
+        if (sound && !sound.localUri) throw new Error('Could not prepare the sound effect.');
+        output = await renderEditorTimeline({ ...state, effectUri: sound?.localUri }, captured);
+      }
       const uri = output?.uri ?? originalClip.uri;
 
-      if (destination === 'camera') {
-        await MediaLibrary.saveToLibraryAsync(uri);
-        Alert.alert('Saved', 'Your video is in the Camera Roll.');
-        return;
-      }
-
-      const music = state.musicVolume > 0 ? state.audio : null;
-      await publishVideoReel({
-        media: {
-          uri,
-          type: 'video',
-          width: output?.width ?? 1080,
-          height: output?.height ?? 1920,
-          duration: output?.durationSec ?? originalClip.sourceDuration,
-          editedExport: !useOriginal,
-        },
-        cover: null,
-        caption: state.projectName === 'Untitled' ? '' : state.projectName,
-        // The renderer already mixed the soundtrack. Store attribution but
-        // mute the separate stream in feed players to avoid a double mix.
-        music: null,
-        audioId: music?.id,
-        audioName: music?.title,
-        videoVolume: 1,
-        musicVolume: music ? 0 : 1,
-        signal: new AbortController().signal,
-        onProgress: (value, label) => setShareProgress({ value: Math.max(25, value), label }),
-        onPublish: () => setShareProgress({ value: 96, label: 'Publishing Reel' }),
-      });
-      saveDraft();
-      closeSheet();
-      Alert.alert('Shared to Esogram', 'Your Reel is published.');
-      navigation.navigate('Main');
+      await deliver(uri, output?.durationSec ?? originalClip.sourceDuration,
+        output?.width ?? 1080, output?.height ?? 1920);
     } catch (error) {
-      Alert.alert('Export failed', error instanceof Error ? error.message : 'Could not export the edited video.');
+      const message = error instanceof Error ? error.message : 'Could not export the edited media.';
+      if (Platform.OS === 'web') window.alert(message);
+      else Alert.alert('Export failed', message);
     } finally {
       setCaptureLayer(null);
       setShareProgress(null);
@@ -1445,8 +1581,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     }
   };
 
-  const requestTimelineExport = (destination: 'camera' | 'esogram') => {
-    if (previewOnly.length) {
+  const requestTimelineExport = (destination: 'camera' | 'esogram' | 'story') => {
+    if (!still && previewOnly.length) {
       Alert.alert('Some edits are preview only', `This video will omit: ${previewOnly.join(', ')}.`, [
         { text: 'Back', style: 'cancel' },
         { text: 'Continue', onPress: () => void exportTimeline(destination) },
@@ -1456,9 +1592,18 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     }
   };
 
-  const handleSaveDraft = () => {
-    saveDraft();
-    Alert.alert('Saved to Drafts', 'Your project is in Drafts.');
+  const handleSaveDraft = async () => {
+    if (sharing) return;
+    setSharing(true);
+    try {
+      await saveDraft();
+      closeSheet();
+      Alert.alert('Saved to Drafts', 'Your project is in Drafts.');
+    } catch {
+      Alert.alert('Draft not saved', 'Check your device storage and try again.');
+    } finally {
+      setSharing(false);
+    }
   };
 
   const handleLoadDraft = (id: string) => {
@@ -1481,7 +1626,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
   const frame = useMemo(() => {
     if (stage.w <= 0 || stage.h <= 0) return { w: 0, h: 0 };
-    const reserved = isTablet ? 12 : 68;
+    const reserved = isTablet ? 12 : 0;
     const maxW = Math.max(80, stage.w - reserved);
     const maxH = Math.max(80, stage.h - 10);
     const w = Math.min(maxW, (maxH * 9) / 16);
@@ -1503,6 +1648,14 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         }),
     [zoomScale, savedZoom]
   );
+  const filterGesture = useMemo(() => Gesture.Simultaneous(pinch,
+    Gesture.Pan().enabled(!activeTool && !selectedTextId && !selectedStickerId)
+      .activeOffsetX([-50, 50]).failOffsetY([-20, 20]).maxPointers(1).runOnJS(true)
+      .onEnd(({ translationX }) => {
+        const i = FILTER_PRESETS.findIndex(preset => preset.name === filter);
+        const count = FILTER_PRESETS.length;
+        setFilter(FILTER_PRESETS[(i + count + (translationX < 0 ? 1 : -1)) % count].name);
+      })), [pinch, activeTool, selectedTextId, selectedStickerId, setFilter, filter]);
   const zoomStyle = useAnimatedStyle(() => ({
     transform: [{ scale: zoomScale.value }],
   }));
@@ -1590,26 +1743,32 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const clipMenuIndex = clipMenuId ? clips.findIndex((clip) => clip.id === clipMenuId) : -1;
 
   const previewOnly = [
-    voiceoverUri && 'voiceover',
-    soundEffect && 'sound effects',
+
+    stickers.some(item => item.gifUri) && 'GIF motion',
     overlay && 'photo or video overlay',
-    (effect !== 'Normal' || restylePreset || lutOpacity > 0) && 'effects, restyle or LUT',
-    captionsEnabled && captions.length > 0 && 'sample captions',
-    [...texts, ...stickers].some((item) => item.animation !== 'None') && 'text or sticker animation',
+
   ].filter(Boolean);
 
   const firstClip = clips[0];
-  const canUseOriginal = clips.length === 1 && firstClip.type === 'video'
+  const still = clips.length === 1 && firstClip.type === 'photo' && !audio && !voiceoverUri && !soundEffect;
+  const canUseOriginal = !soundEffect && effect === 'Normal' && !lutOpacity && !ink.length && clips.length === 1 && firstClip.type === 'video'
     && firstClip.start === 0 && firstClip.end === firstClip.sourceDuration
-    && speed === 1 && cameraVolume === 100 && (!audio || musicVolume === 0)
-    && !previewOnly.length && !texts.length && !stickers.length && filterOpacity === 0;
-  const canPublish = !exportUnavailable || canUseOriginal;
-  const canSaveToCamera = !exportUnavailable || (canUseOriginal && Platform.OS !== 'web');
+    && !firstClip.adjustments && !voiceoverUri && speed === 1 && cameraVolume === 100 && (!audio || musicVolume === 0)
+    && !(captionsEnabled && captions.length) && !previewOnly.length && !texts.length && !stickers.length && filterOpacity === 0;
+  const canPublish = still || !exportUnavailable || canUseOriginal;
+  const canSaveToCamera = (still && Platform.OS !== 'web') || !exportUnavailable || (canUseOriginal && Platform.OS !== 'web');
 
   const selectedAnimateText = selectedTextId ? texts.find((item) => item.id === selectedTextId) : undefined;
   const selectedAnimateSticker = selectedStickerId
     ? stickers.find((item) => item.id === selectedStickerId)
     : undefined;
+  const layer = selectedAnimateText ?? selectedAnimateSticker;
+  const adjustLayer = (patch: Partial<Pick<TextOverlay, 'scale' | 'rotation' | 'start' | 'end'>>) => {
+    if (!layer) return;
+    useEditorStore.setState(state => selectedAnimateText
+      ? { texts: state.texts.map(item => item.id === layer.id ? { ...item, ...patch } : item) }
+      : { stickers: state.stickers.map(item => item.id === layer.id ? { ...item, ...patch } : item) });
+  };
   const animateTargetAnimation: OverlayAnimation | null = selectedAnimateText
     ? selectedAnimateText.animation
     : selectedAnimateSticker
@@ -1706,7 +1865,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           containerWidth={frame.w}
           containerHeight={frame.h}
           onMove={(x, y) => moveText(item.id, x, y)}
-          selected={selected}
+          selected={selected && !sharing}
+          style={layerTransform(item)}
           zIndex={8}>
           <Pressable onPress={() => openTextEditor(item)} accessibilityLabel={`Text: ${item.text}`}>
             <AnimatedOverlayBox animation={item.animation} playing={isPlaying}>
@@ -1732,20 +1892,22 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           containerWidth={frame.w}
           containerHeight={frame.h}
           onMove={(x, y) => moveSticker(item.id, x, y)}
-          selected={selected}
+          selected={selected && !sharing}
+          style={layerTransform(item)}
           zIndex={9}>
           <View style={styles.stickerBox}>
             <Pressable
-              onPress={() => setSelectedStickerId(selected ? null : item.id)}
+              onPress={() => { setSelectedTextId(null); setSelectedStickerId(selected ? null : item.id); }}
               accessibilityLabel={`Sticker ${item.label}`}>
               <AnimatedOverlayBox animation={item.animation} playing={isPlaying}>
                 <View style={styles.stickerContent}>
-                  <Text style={styles.stickerEmoji}>{item.emoji}</Text>
-                  {item.kind !== 'Emoji' ? <Text style={styles.stickerLabel}>{item.label}</Text> : null}
+                   {item.gifUri ? <Image source={{ uri: item.gifUri }} style={{ width: 108, aspectRatio: 1 }} contentFit="contain" /> :
+                <Text style={styles.stickerEmoji}>{item.emoji}</Text>}
+                  {!item.gifUri && item.kind !== 'Emoji' ? <Text style={styles.stickerLabel}>{item.label}</Text> : null}
                 </View>
               </AnimatedOverlayBox>
             </Pressable>
-            {selected ? (
+            {selected && !sharing ? (
               <TouchableOpacity
                 style={styles.stickerRemove}
                 onPress={() => {
@@ -1778,9 +1940,17 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   const renderPreview = () => (
     <View style={styles.stage} onLayout={onStageLayout}>
       {frame.w > 0 && activeClip ? (
-        <GestureDetector gesture={pinch}>
+        <GestureDetector gesture={filterGesture}>
           <View style={[styles.frame, { width: frame.w, height: frame.h }]}>
+            <View ref={photoView} collapsable={false} style={StyleSheet.absoluteFill}>
             <EffectBox effect={effect} playing={isPlaying} style={StyleSheet.absoluteFill}>
+              <View style={[StyleSheet.absoluteFill, {
+                transform: [{ rotate: (adjustments.rotation ?? 0) + 'deg' }],
+                filter: [{ brightness: 1 + (adjustments.brightness ?? 0) }, { contrast: 1 + (adjustments.contrast ?? 0) },
+                  { saturate: 1 + (adjustments.saturation ?? 0) }],
+                opacity: adjustments.fade ? clamp(Math.min(playhead - timelineStartOf(clips, currentClip, speed),
+                  timelineStartOf(clips, currentClip + 1, speed) - playhead) * speed / 0.25, 0, 1) : 1,
+              }]}>
               <AnimatedReanimated.View style={[StyleSheet.absoluteFill, zoomStyle]}>
                 {activeClip.type === 'video' ? (
                   <Video
@@ -1788,7 +1958,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
                     ref={videoRef}
                     source={{ uri: activeClip.uri }}
                     style={StyleSheet.absoluteFill}
-                    resizeMode={ResizeMode.CONTAIN}
+                    resizeMode={adjustments.crop ? ResizeMode.COVER : ResizeMode.CONTAIN}
                     shouldPlay={false}
                     useNativeControls={false}
                     onLoad={onVideoLoad}
@@ -1798,11 +1968,12 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
                   <Image
                     source={{ uri: activeClip.uri }}
                     style={StyleSheet.absoluteFill}
-                    contentFit="contain"
+                    contentFit={adjustments.crop ? "cover" : "contain"}
                     cachePolicy="memory-disk"
                   />
                 )}
               </AnimatedReanimated.View>
+              </View>
             </EffectBox>
 
             {renderFilterTint()}
@@ -1816,11 +1987,13 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
 
             {renderOverlayMedia()}
 
+            <StudioInk width={frame.w} height={frame.h} brush={activeTool === 'draw' ? brush : undefined} />
             {renderCaptions()}
             {renderTexts()}
             {renderStickers()}
 
-            {/* Center play / pause */}
+            </View>
+            {!still && activeTool !== 'draw' && (
             <TouchableOpacity
               style={styles.playBtn}
               onPress={togglePlay}
@@ -1829,11 +2002,12 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
               <Ionicons name={isPlaying ? 'pause' : 'play'} size={24} color={colors.text} />
             </TouchableOpacity>
 
+            )}
             {/* Background captions progress */}
             {captionsGenerating ? (
               <View style={styles.progressPill} pointerEvents="none">
                 <ActivityIndicator size="small" color={colors.text} />
-                <Text style={styles.progressText}>Generating captions... {Math.round(captionsProgress)}%</Text>
+                <Text style={styles.progressText}>Generating captions…</Text>
               </View>
             ) : null}
 
@@ -1866,7 +2040,8 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
   /* ------------------------------ Tool panels ----------------------------- */
 
   const renderPanel = () => {
-    if (!activeTool) return null;
+    if (activeTool === 'draw') return <InkTools brush={brush} change={setBrush} />;
+    if (!activeTool || activeTool === 'voiceover') return null;
     if (
       activeTool === 'first-draft' ||
       activeTool === 'audio' ||
@@ -1881,9 +2056,24 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
     if (activeTool === 'trim') {
       body = (
         <View style={styles.panelColumn}>
-          <Text style={styles.panelHint}>
-            Drag the blue handles on the main clip, or tap Split at the playhead.
-          </Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {activeClip?.type === 'video' && Platform.OS !== 'web' && (
+              <Chip label={reversing ? 'Reversing…' : 'Reverse'} active={reversing}
+                onPress={() => !reversing && Alert.alert('Reverse clip?', 'Reverse the trimmed video without camera sound. Music and voiceover stay in place.', [
+                  { text: 'Cancel', style: 'cancel' }, { text: 'Reverse', onPress: () => void reverseClip() },
+                ])} />
+            )}
+            <Chip label="Crop" active={!!adjustments.crop} onPress={() => adjustClip({ crop: !adjustments.crop })} />
+            <Chip label="Rotate" active={!!adjustments.rotation}
+              onPress={() => adjustClip({ rotation: ((adjustments.rotation ?? 0) + 90) % 360 })} />
+            <Chip label="Fade" active={!!adjustments.fade} onPress={() => adjustClip({ fade: !adjustments.fade })} />
+            {(['brightness', 'contrast', 'saturation'] as const).map(key => (
+              <View key={key} style={{ width: winW * 0.45 }}>
+                <Text style={styles.panelHint}>{key} {Math.round((adjustments[key] ?? 0) * 100)}</Text>
+                <Slider min={-0.8} max={0.8} value={adjustments[key] ?? 0} onChange={value => adjustClip({ [key]: value })} />
+              </View>
+            ))}
+          </ScrollView>
           <Text style={styles.panelValue}>
             Clip {currentClip + 1} of {clips.length}: {formatDuration(trimStart)} – {formatDuration(trimEnd)}{' '}
             ({formatDuration(Math.max(0, (trimEnd - trimStart) / speed))} at {formatSpeed(speed)})
@@ -1929,8 +2119,10 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
               style={[styles.primaryMini, captionsGenerating ? styles.disabled : null]}
               disabled={captionsGenerating}
               onPress={() => {
-                if (captions.length > 0) clearCaptions();
-                generateCaptions();
+                Alert.alert('Generate captions', 'Send the full selected videos to Deepgram for speech recognition?', [
+                  { text: 'Cancel', style: 'cancel' },
+                  { text: 'Generate', onPress: () => void generateCaptions() },
+                ]);
               }}
               accessibilityRole="button">
               <Ionicons name="chatbox-ellipses-outline" size={15} color={colors.text} />
@@ -1965,45 +2157,6 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
             ))}
           </ScrollView>
 
-          <Text style={styles.panelLabel}>Language</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
-            {CAPTION_LANGUAGES.map((language) => (
-              <Chip
-                key={language}
-                label={language}
-                active={captionsLanguage === language}
-                onPress={() => {
-                  setCaptionsLanguage(language);
-                  if (captionsSecondLanguage === language) setCaptionsSecondLanguage(null);
-                }}
-              />
-            ))}
-          </ScrollView>
-
-          <View style={styles.bilingualRow}>
-            <Text style={styles.panelLabel}>Bilingual Captions</Text>
-            <Switch
-              value={captionsSecondLanguage !== null}
-              onValueChange={(enabled) =>
-                setCaptionsSecondLanguage(enabled ? (captionsLanguage === 'English' ? 'Spanish' : 'English') : null)
-              }
-              trackColor={{ false: colors.border, true: colors.primary }}
-              thumbColor={colors.text}
-              style={styles.smallSwitch}
-            />
-          </View>
-          {captionsSecondLanguage ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
-              {CAPTION_LANGUAGES.filter((language) => language !== captionsLanguage).map((language) => (
-                <Chip
-                  key={language}
-                  label={language}
-                  active={captionsSecondLanguage === language}
-                  onPress={() => setCaptionsSecondLanguage(language)}
-                />
-              ))}
-            </ScrollView>
-          ) : null}
         </ScrollView>
       );
     } else if (activeTool === 'lut') {
@@ -2110,6 +2263,13 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
               : 'Tap a text or sticker on the preview to select it, then pick an animation.'}
           </Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.panelRow}>
+            {layer && <>
+              <Chip label="Smaller" active={false} onPress={() => adjustLayer({ scale: Math.max(0.3, (layer.scale ?? 1) - 0.15) })} />
+              <Chip label="Larger" active={false} onPress={() => adjustLayer({ scale: Math.min(4, (layer.scale ?? 1) + 0.15) })} />
+              <Chip label="Rotate" active={false} onPress={() => adjustLayer({ rotation: ((layer.rotation ?? 0) + 15) % 360 })} />
+              <Chip label="Start here" active={false} onPress={() => adjustLayer({ start: Math.max(0, Math.min(playhead, layer.end - 0.1)) })} />
+              <Chip label="End here" active={false} onPress={() => adjustLayer({ end: Math.min(totalT, Math.max(playhead, layer.start + 0.1)) })} />
+            </>}
             {OVERLAY_ANIMATIONS.map((animation) => (
               <Chip
                 key={animation}
@@ -2153,6 +2313,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
       contentContainerStyle={[styles.sheetContent, styles.audioSheetContent]}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled">
+      {activeTool !== 'voiceover' && <>
       <View style={styles.searchBar}>
         <Ionicons name="search" size={19} color="rgba(255, 255, 255, 0.8)" />
         <TextInput
@@ -2285,6 +2446,12 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         </TouchableOpacity>
       ) : null}
 
+      {audio && audio.duration > 1 ? <>
+        <Text style={styles.sheetSection}>Music starts at {formatDuration(audio.startSeconds ?? 0)}</Text>
+        <Slider min={0} max={audio.duration - 1} value={audio.startSeconds ?? 0}
+          onChange={startSeconds => setAudio({ ...audio, startSeconds })} />
+      </> : null}
+      </>}
       <Text style={styles.sheetSection}>Voiceover</Text>
       <View style={styles.panelRow}>
         <TouchableOpacity
@@ -2343,7 +2510,11 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
             key={name}
             label={name}
             active={soundEffect === name}
-            onPress={() => setSoundEffect(soundEffect === name ? null : name)}
+            onPress={() => {
+              const next = soundEffect === name ? null : name;
+              setSoundEffect(next);
+              void playEffect(next);
+            }}
           />
         ))}
       </ScrollView>
@@ -2426,6 +2597,12 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         <TouchableOpacity
           style={styles.stickerCell}
           onPress={() => {
+            if (item.kind === 'GIF') {
+              closeSheet();
+              setGifOpen(true);
+              return;
+            }
+            setSelectedTextId(null);
             const id = addSticker(item.kind, item.label, item.emoji);
             setSelectedStickerId(id);
             closeSheet();
@@ -2477,7 +2654,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           onPress={() => requestTimelineExport('esogram')}
           accessibilityRole="button">
           <Ionicons name="paper-plane-outline" size={16} color={colors.text} />
-          <Text style={styles.exportPrimaryText}>Share to Esogram</Text>
+          <Text style={styles.exportPrimaryText}>Next</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.exportCamera, sharing || !canSaveToCamera ? styles.disabled : null]}
@@ -2559,7 +2736,7 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.ghostMini}
-                onPress={() => deleteDraft(draft.id)}
+                onPress={() => void deleteDraft(draft.id).catch(() => Alert.alert('Could not delete draft.'))}
                 accessibilityRole="button"
                 accessibilityLabel={`Delete draft ${draft.name}`}>
                 <Ionicons name="trash-outline" size={16} color={colors.danger} />
@@ -2607,18 +2784,10 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
           accessibilityLabel="Back">
           <Ionicons name="chevron-back" size={26} color={colors.text} />
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.projectName}
-          onPress={() => {
-            setNameDraft(projectName);
-            setRenameOpen(true);
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={`Project name ${projectName}. Rename`}>
-          <Text style={styles.projectNameText} numberOfLines={1}>
-            {projectName}
-          </Text>
-          <Ionicons name="pencil" size={11} color={colors.secondary} />
+        <TouchableOpacity style={styles.projectName} onPress={() => handleToolSelect('audio')}
+          onLongPress={() => { setNameDraft(projectName); setRenameOpen(true); }} accessibilityRole="button">
+          <Ionicons name="musical-notes" size={18} color={colors.text} />
+          <Text style={styles.projectNameText} numberOfLines={1}>{audio?.title ?? 'Add sound'}</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.draftsBtn}
@@ -2678,10 +2847,14 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
         </View>
       ) : (
         <>
-          {renderPreview()}
+          <View style={{ flex: 1 }}>
+            {renderPreview()}
+            <View style={{ position: 'absolute', right: 0, top: 0, bottom: 0 }}>
+              <EditorToolbar orientation="vertical" activeTool={activeTool} onSelect={handleToolSelect} />
+            </View>
+          </View>
           {renderPanel()}
-          <EditorToolbar activeTool={activeTool} onSelect={handleToolSelect} />
-          <VideoTimeline
+          {(!still || activeTool === 'trim') && <VideoTimeline
             onSelectClip={selectClip}
             onAddClips={() => void addVideoClips()}
             onLongPressClip={(clipId) => setClipMenuId(clipId)}
@@ -2703,10 +2876,29 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
             }}
             selectedTextId={selectedTextId}
             selectedStickerId={selectedStickerId}
-          />
+          />}
         </>
       )}
+      <View style={[styles.panelRow, { padding: 8 }]}>
+        <TouchableOpacity style={[styles.ghostMini, { flex: 1 }]} disabled={sharing}
+          onPress={() => requestTimelineExport('story')}>
+          <Text style={styles.ghostMiniText}>Your Story</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.primaryMini, { flex: 1, backgroundColor: colors.danger }]}
+          disabled={sharing} onPress={() => requestTimelineExport('esogram')}>
+          <Text style={styles.primaryMiniText}>{sharing ? 'Preparing…' : 'Next'}</Text>
+        </TouchableOpacity>
+      </View>
 
+      <GiphyPickerSheet mode="reel" visible={gifOpen} onClose={() => setGifOpen(false)}
+        onPick={gif => {
+          const id = addSticker('GIF', gif.title, '');
+          useEditorStore.setState(state => ({ stickers: state.stickers.map(item =>
+            item.id === id ? { ...item, gifUri: gifPreview(gif) } : item) }));
+          setSelectedTextId(null);
+          setSelectedStickerId(id);
+          setGifOpen(false);
+        }} />
       {/* Bottom sheet: audio / stickers / export / overlay / drafts */}
       <BottomSheetModal
         ref={sheetRef}
@@ -2799,6 +2991,18 @@ export default function EditorScreen({ navigation, route }: RootStackScreenProps
                   thumbColor={colors.text}
                 />
               </View>
+              {Platform.OS !== 'web' && (
+                <TouchableOpacity style={styles.ghostMini} disabled={narrating || !textModal.text.trim()}
+                  accessibilityRole="button" onPress={() => {
+                    const generate = () => void narrate(textModal.text.trim());
+                    if (!voiceoverUri) generate();
+                    else Alert.alert('Replace voiceover?', 'This will replace the current voiceover with speech.', [
+                      { text: 'Cancel', style: 'cancel' }, { text: 'Replace', onPress: generate },
+                    ]);
+                  }}>
+                  <Text style={styles.ghostMiniText}>{narrating ? 'Generating speech…' : 'Text-to-speech'}</Text>
+                </TouchableOpacity>
+              )}
               <View style={styles.textActions}>
                 {textModal.id ? (
                   <TouchableOpacity
@@ -2983,7 +3187,9 @@ function catFilterMismatch(category: StickerCategory, selected: StickerCategory,
 
 const TOOL_TITLES: Record<EditorTool, string> = {
   'first-draft': 'First Draft',
-  trim: 'Trim',
+  draw: 'Draw',
+  voiceover: 'Voiceover',
+  trim: 'Adjust clips',
   audio: 'Audio',
   text: 'Text',
   stickers: 'Stickers',

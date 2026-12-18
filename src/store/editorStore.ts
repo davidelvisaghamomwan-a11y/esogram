@@ -7,12 +7,12 @@
  *   - timeline (output) seconds: `playhead`, texts, stickers, captions, scaled
  *     by `speed`.
  */
+import { Platform } from 'react-native';
+import * as Files from 'expo-file-system/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { getAudiusStreamUrl, getTrendingAudiusTracks } from '@/lib/audius';
 import {
-  CAPTION_TRANSLATIONS,
-  CAPTION_TRANSCRIPT,
   RESTYLE_PRESETS,
   type RestylePresetDef,
 } from '../data/editorPresets';
@@ -109,6 +109,7 @@ export type EditorState = {
   createType: CreateType;
   clips: EditorClip[];
   currentClip: number;
+  ink: import('../navigation/storyDrawDraft').StoryDrawStroke[];
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   overlay: OverlayMedia | null;
@@ -195,14 +196,13 @@ export type EditorState = {
   setCaptionsStyle: (style: CaptionStyle) => void;
   setCaptionsLanguage: (language: string) => void;
   setCaptionsSecondLanguage: (language: string | null) => void;
-  generateCaptions: () => void;
   clearCaptions: () => void;
   startFirstDraft: () => boolean;
   setExportResolution: (resolution: ExportResolution) => void;
   setExportFrameRate: (frameRate: ExportFrameRate) => void;
-  saveDraft: () => string;
+  saveDraft: () => Promise<string>;
   loadDraft: (id: string) => boolean;
-  deleteDraft: (id: string) => void;
+  deleteDraft: (id: string) => Promise<void>;
   reset: () => void;
 };
 
@@ -212,6 +212,7 @@ const INITIAL = {
   createType: 'reel' as CreateType,
   clips: [] as EditorClip[],
   currentClip: 0,
+  ink: [],
   texts: [] as TextOverlay[],
   stickers: [] as StickerOverlay[],
   overlay: null as OverlayMedia | null,
@@ -258,44 +259,14 @@ function makeClip(asset: MediaAsset): EditorClip {
     id: nextId('clip'),
     uri: asset.uri,
     type: asset.type,
+    adjustments: asset.adjustments,
     sourceDuration: length,
     start,
     end,
   };
 }
 
-/** Builds timed words for the background caption job. */
-function buildCaptionWords(total: number, language: string, second: string | null): CaptionWord[] {
-  const lines = CAPTION_TRANSLATIONS[language] ?? CAPTION_TRANSCRIPT;
-  const lines2 = second ? CAPTION_TRANSLATIONS[second] ?? [] : [];
-  const safeTotal = Math.max(total, 1);
-  const perLine = safeTotal / lines.length;
-  const words: CaptionWord[] = [];
-  lines.forEach((line, lineIndex) => {
-    const parts = line.split(' ').filter(Boolean);
-    const secondParts = (lines2[lineIndex] ?? '').split(' ').filter(Boolean);
-    const lineStart = lineIndex * perLine;
-    const perWord = perLine / Math.max(parts.length, 1);
-    parts.forEach((part, partIndex) => {
-      words.push({
-        id: nextId('cap'),
-        text: part,
-        text2: secondParts.length > 0 ? secondParts.join(' ') : '',
-        start: lineStart + partIndex * perWord,
-        end: lineStart + (partIndex + 1) * perWord,
-      });
-    });
-  });
-  return words;
-}
-
-let captionTimer: ReturnType<typeof setInterval> | null = null;
 let firstDraftTimer: ReturnType<typeof setInterval> | null = null;
-
-function stopCaptionTimer(): void {
-  if (captionTimer) clearInterval(captionTimer);
-  captionTimer = null;
-}
 
 function stopFirstDraftTimer(): void {
   if (firstDraftTimer) clearInterval(firstDraftTimer);
@@ -308,6 +279,7 @@ function draftFromState(state: EditorState): EditorDraft {
     name: state.projectName,
     savedAt: new Date().toISOString(),
     clips: state.clips,
+    ink: state.ink,
     texts: state.texts,
     stickers: state.stickers,
     audio: state.audio,
@@ -343,7 +315,6 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   drafts: [],
 
   initEditor: (assets, type, options) => {
-    stopCaptionTimer();
     stopFirstDraftTimer();
     const clips = assets.map(makeClip);
     const first = clips[0];
@@ -690,38 +661,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setCaptionsLanguage: (captionsLanguage) => set({ captionsLanguage }),
   setCaptionsSecondLanguage: (captionsSecondLanguage) => set({ captionsSecondLanguage }),
 
-  /**
-   * Background caption job. It keeps running while the user edits, and the
-   * progress pill reads `captionsProgress`.
-   */
-  generateCaptions: () => {
-    const state = get();
-    if (state.captionsGenerating || state.clips.length === 0) return;
-    stopCaptionTimer();
-    set({ captionsGenerating: true, captionsProgress: 0, captionsEnabled: true });
-    let progress = 0;
-    captionTimer = setInterval(() => {
-      progress = Math.min(100, progress + 6 + Math.floor(Math.random() * 7));
-      set({ captionsProgress: progress });
-      if (progress >= 100) {
-        stopCaptionTimer();
-        const current = get();
-        const total = timelineDuration(current.clips, current.speed);
-        set({
-          captions: buildCaptionWords(
-            total,
-            current.captionsLanguage,
-            current.captionsSecondLanguage
-          ),
-          captionsGenerating: false,
-          captionsProgress: 100,
-        });
-      }
-    }, 300);
-  },
-
   clearCaptions: () => {
-    stopCaptionTimer();
     set({ captions: [], captionsEnabled: false, captionsGenerating: false, captionsProgress: 0 });
   },
 
@@ -787,7 +727,6 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
             });
           })
           .catch(() => undefined);
-        get().generateCaptions();
       }
     }, 250);
     return true;
@@ -798,17 +737,21 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   setExportFrameRate: (frameRate) =>
     set((state) => ({ exportSettings: { ...state.exportSettings, frameRate } })),
 
-  saveDraft: () => {
-    const state = get();
-    const draft = draftFromState(state);
-    set((current) => ({ drafts: [draft, ...current.drafts] }));
-    return draft.id;
+  saveDraft: async () => {
+    const draft = draftFromState(get());
+    try {
+      await preserveSources(draft);
+      await changeDrafts(items => [draft, ...items]);
+      return draft.id;
+    } catch (error) {
+      await removeSources(draft.id);
+      throw error;
+    }
   },
 
   loadDraft: (id) => {
     const draft = get().drafts.find((item) => item.id === id);
     if (!draft) return false;
-    stopCaptionTimer();
     stopFirstDraftTimer();
     const first = draft.clips[0];
     set({
@@ -817,6 +760,7 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
       currentClip: 0,
       trimStart: first ? first.start : 0,
       trimEnd: first ? first.end : 0,
+      ink: draft.ink ?? [],
       texts: draft.texts,
       stickers: draft.stickers,
       audio: draft.audio,
@@ -850,11 +794,16 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
     return true;
   },
 
-  deleteDraft: (id) =>
-    set((state) => ({ drafts: state.drafts.filter((draft) => draft.id !== id) })),
+  deleteDraft: async (id) => {
+    await changeDrafts(items => items.filter(item => item.id !== id));
+    // An open edit may still reference this draft's media.
+    const state = get();
+    const directory = draftDirectory(id);
+    if (directory && ![...state.clips.map(clip => clip.uri), state.voiceoverUri, state.overlay?.uri]
+      .some(uri => uri?.startsWith(directory))) await removeSources(id);
+  },
 
   reset: () => {
-    stopCaptionTimer();
     stopFirstDraftTimer();
     set({ ...INITIAL, drafts: get().drafts });
   },
@@ -918,10 +867,47 @@ async function loadEditorDrafts(): Promise<void> {
   }
 }
 
-if (typeof window !== 'undefined') {
-  void loadEditorDrafts();
-  useEditorStore.subscribe((state, previous) => {
-    if (state.drafts === previous.drafts) return;
-    AsyncStorage.setItem(DRAFTS_KEY, JSON.stringify(state.drafts)).catch(() => {});
+function draftDirectory(id: string) {
+  return Files.documentDirectory && /^draft-\d+-\d+$/.test(id)
+    ? Files.documentDirectory + 'studio/' + id + '/' : null;
+}
+
+async function removeSources(id: string) {
+  const directory = draftDirectory(id);
+  if (directory) await Files.deleteAsync(directory, { idempotent: true }).catch(() => {});
+}
+
+async function preserveSources(draft: EditorDraft) {
+  if (Platform.OS === 'web') return;
+  const directory = draftDirectory(draft.id);
+  if (!directory) throw new Error('Device storage is unavailable.');
+  await Files.makeDirectoryAsync(directory, { intermediates: true });
+  const copied = new Map<string, string>();
+  const copy = async (uri: string) => {
+    if (!/^(file|content):/.test(uri)) return uri;
+    const saved = copied.get(uri);
+    if (saved) return saved;
+    const extension = uri.split('?')[0].match(/\.[a-z0-9]{1,6}$/i)?.[0] ?? '';
+    const to = directory + copied.size + extension;
+    await Files.copyAsync({ from: uri, to });
+    copied.set(uri, to);
+    return to;
+  };
+  const clips: EditorClip[] = [];
+  for (const clip of draft.clips) clips.push({ ...clip, uri: await copy(clip.uri) });
+  draft.clips = clips;
+  if (draft.voiceoverUri) draft.voiceoverUri = await copy(draft.voiceoverUri);
+  if (draft.overlay) draft.overlay = { ...draft.overlay, uri: await copy(draft.overlay.uri) };
+}
+
+// Serialize edits after hydration. Confirm a save only once storage accepts it.
+let pending = typeof window !== 'undefined' ? loadEditorDrafts() : Promise.resolve();
+function changeDrafts(update: (items: EditorDraft[]) => EditorDraft[]) {
+  const write = pending.then(async () => {
+    const drafts = update(useEditorStore.getState().drafts);
+    await AsyncStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+    useEditorStore.setState({ drafts });
   });
+  pending = write.catch(() => {});
+  return write;
 }

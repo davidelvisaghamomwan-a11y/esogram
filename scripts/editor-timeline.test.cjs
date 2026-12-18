@@ -7,7 +7,10 @@ function load({ platform = 'android', available = true, mixFails = false } = {})
   const nativeCalls = [], mixCalls = [], deleted = [];
   const mock = {
     '@esogram/audio-mixer': {
-      default: { exportTimeline: async (options) => {
+      default: { mix: async (...args) => {
+        mixCalls.push(args);
+        return { uri: args[1] === 'file:///chime.wav' ? 'file:///fx.mp4' : 'file:///voice.mp4', durationMs: 2500 };
+      }, exportTimeline: async (options) => {
         nativeCalls.push(options);
         return { uri: 'file:///joined.mp4', durationMs: 2500 };
       } },
@@ -80,4 +83,117 @@ test('web and older Android builds never fall back to saving the first clip', as
     await assert.rejects(editor.renderEditorTimeline(project, []), /Android app|Update Esogram/);
     assert.equal(editor.nativeCalls.length, 0);
   }
+});
+
+test('preserves a timed photo between video segments and starts music at the selected offset', async () => {
+  const editor = load();
+  const still = { uri: 'file:///image.jpg', type: 'photo', start: 1, end: 3, sourceDuration: 3 };
+  const mixed = { ...project, clips: [project.clips[0], still, project.clips[1]],
+    audio: { ...project.audio, startSeconds: 14 } };
+  const plan = editor.makeTimelineExportPlan(mixed, []);
+  assert.equal(plan.durationMs, 3000);
+  assert.deepEqual(plan.options.segments[1], { sourceUri: still.uri, photo: true, startMs: 1000, endMs: 3000 });
+  await editor.renderEditorTimeline(mixed, []);
+  assert.equal(editor.mixCalls[0][2].musicStartMs, 14000);
+  assert.equal(editor.mixCalls[0][2].musicDurationMs, 1000);
+});
+
+test('caption timing accounts for photos, speed and repeated source trims', async () => {
+  const js = ts.transpileModule(fs.readFileSync('lib/media/studioCaptions.ts', 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  let requests = 0;
+  const apiRequest = async () => {
+    requests++;
+    return { words: [{ text: 'Hello', start: 1, end: 3 }] };
+  };
+  const exports = {};
+  new Function('require', 'exports', 'fetch', js)(() => ({ apiRequest }), exports,
+    async () => new Response(new Blob(['fixture'], { type: 'video/mp4' })));
+  const result = await exports.transcribeClips([
+    clip('a', 0, 2), { type: 'photo', start: 0, end: 4 }, clip('a', 2, 4),
+  ], 2);
+  assert.equal(requests, 1);
+  assert.deepEqual(result.map(word => [word.text, word.start, word.end]), [['Hello', 0.5, 1], ['Hello', 3, 3.5]]);
+});
+
+test('both renderers receive graded clips and timed motion before voice and song mixing', async () => {
+  for (const platform of ['android', 'ios']) {
+    const editor = load({ platform });
+    const adjustments = { rotation: 90, contrast: 0.4, fade: true, crop: true };
+    const clips = [{ ...clip('a', 1, 6), adjustments }];
+    await editor.renderEditorTimeline({ ...project, clips, effectUri: 'file:///chime.wav', voiceoverUri: 'file:///take.m4a', voiceoverVolume: 35 },
+      [{ uri: 'file:///label.png', animation: 'Pop', anchorX: 0.4, anchorY: 0.2, start: 0.4, end: 3 }]);
+    assert.deepEqual(editor.nativeCalls[0].segments, [
+      { sourceUri: 'file:///a.mp4', startMs: 1000, endMs: 6000, ...adjustments },
+    ]);
+    assert.deepEqual(editor.nativeCalls[0].overlays, [
+      { imageUri: 'file:///label.png', animation: 'Pop', anchorX: 0.4, anchorY: 0.2, opacity: 1, startMs: 400, endMs: 2500 },
+    ]);
+    assert.deepEqual(editor.mixCalls.map(([input, track, params]) => [input, track, params.musicVolume]), [
+      ['file:///joined.mp4', 'file:///take.m4a', 0.35],
+      ['file:///voice.mp4', 'file:///chime.wav', 1],
+      ['file:///fx.mp4', 'music', 0.8],
+    ]);
+    assert.deepEqual(editor.deleted, ['file:///joined.mp4', 'file:///voice.mp4', 'file:///fx.mp4']);
+  }
+});
+
+test('split, duplicate and reorder survive restart after picker cache eviction; failed writes do not add a draft', async () => {
+  const entries = new Map();
+  const files = new Map([['file:///cache/photo.jpg', 'still'], ['file:///cache/clip.mp4', 'video'], ['file:///cache/voice.wav', 'speech']]);
+  let full = false;
+  const storage = {
+    getItem: async key => entries.get(key),
+    setItem: async (key, content) => {
+      if (full) throw Error('full');
+      entries.set(key, content);
+    },
+  };
+  const mocks = {
+    'react-native': { Platform: { OS: 'android' } },
+    'expo-file-system/legacy': {
+      documentDirectory: 'file:///docs/',
+      makeDirectoryAsync: async () => {},
+      copyAsync: async ({ from, to }) => { assert.ok(files.has(from)); files.set(to, files.get(from)); },
+      deleteAsync: async dir => { for (const key of files.keys()) if (key.startsWith(dir)) files.delete(key); },
+    },
+    '@react-native-async-storage/async-storage': { default: storage },
+    zustand: require('zustand'),
+    '../utils/format': { clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)) },
+  };
+  async function open() {
+    const exports = {};
+    const js = ts.transpileModule(fs.readFileSync('src/store/editorStore.ts', 'utf8'),
+      { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    new Function('require', 'exports', 'window', js)(key => mocks[key] ?? {}, exports, {});
+    await new Promise(resolve => setImmediate(resolve));
+    return exports.useEditorStore;
+  }
+  const store = await open();
+  const edit = store.getState();
+  edit.initEditor([
+    { type: 'video', uri: 'file:///cache/clip.mp4', duration: 6 },
+    { type: 'photo', uri: 'file:///cache/photo.jpg', duration: 0 },
+  ], 'reel');
+  edit.setPlayhead(2);
+  assert.equal(edit.splitAtPlayhead(), true);
+  edit.reorderClip(2, 0);
+  assert.equal(edit.duplicateClip(0), true);
+  assert.equal(edit.discardClip(1), true);
+  edit.setVoiceoverUri('file:///cache/voice.wav');
+  edit.setVoiceoverVolume(31);
+  const id = await edit.saveDraft();
+  full = true;
+  await assert.rejects(edit.saveDraft(), /full/);
+  assert.equal(store.getState().drafts.length, 1);
+  for (const path of files.keys()) if (path.startsWith('file:///cache/')) files.delete(path);
+  assert.equal(files.size, 3);
+  const reopened = await open();
+  assert.equal(reopened.getState().loadDraft(id), true);
+  const state = reopened.getState();
+  assert.deepEqual(state.clips.map(c => [files.get(c.uri), c.start, c.end]), [
+    ['still', 0, 3], ['video', 0, 2], ['video', 2, 6],
+  ]);
+  assert.equal(files.get(state.voiceoverUri), 'speech');
+  assert.equal(state.voiceoverVolume, 31);
 });

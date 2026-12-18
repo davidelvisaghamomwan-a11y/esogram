@@ -27,6 +27,10 @@ export const FILTER_PRESETS: FilterPresetDef[] = [
   { name: 'Borogodó', tint: '#FF5FA8', opacity: 0.2, isNew: true },
   { name: 'Paris', tint: '#FFD1DC', opacity: 0.2 },
   { name: 'Los Angeles', tint: '#FFB36B', opacity: 0.22 },
+  { name: 'Juno', tint: '#FFD9A0', opacity: 0.16 },
+  { name: 'Valencia', tint: '#FFC9A3', opacity: 0.2 },
+  { name: 'Moon', tint: '#D8D8D8', opacity: 0.3 },
+  { name: 'Clarendon', tint: '#B9D4FF', opacity: 0.18 },
   { name: 'Oslo', tint: '#A9C7FF', opacity: 0.22 },
 ];
 
@@ -135,16 +139,17 @@ export const RESTYLE_PRESETS: RestylePresetDef[] = [
   },
 ];
 
-export const SOUND_EFFECTS: string[] = [
-  'Whoosh',
-  'Pop',
-  'Ding',
-  'Applause',
-  'Riser',
-  'Camera Click',
-  'Sparkle',
-  'Bass Drop',
-];
+export const SOUND_EFFECT_FILES: Record<string, number> = {
+  'Whoosh': require('../../assets/studio/Whoosh.wav'),
+  'Pop': require('../../assets/studio/Pop.wav'),
+  'Ding': require('../../assets/studio/Ding.wav'),
+  'Applause': require('../../assets/studio/Applause.wav'),
+  'Riser': require('../../assets/studio/Riser.wav'),
+  'Camera Click': require('../../assets/studio/CameraClick.wav'),
+  'Sparkle': require('../../assets/studio/Sparkle.wav'),
+  'Bass Drop': require('../../assets/studio/BassDrop.wav'),
+};
+export const SOUND_EFFECTS = Object.keys(SOUND_EFFECT_FILES);
 
 /* -------------------------------------------------------------------------- */
 /* Sticker catalogue: 1600+ entries in 6 searchable categories                */

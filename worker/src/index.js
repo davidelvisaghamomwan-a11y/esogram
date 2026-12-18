@@ -117,7 +117,7 @@ const SCHEMA = [
 
   `CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, firebase_uid TEXT, username TEXT UNIQUE NOT NULL, email TEXT, display_name TEXT, bio TEXT, website TEXT, location TEXT, avatar_key TEXT, is_private INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS follows (follower_id TEXT NOT NULL, following_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (follower_id, following_id))`,
-  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, video_volume REAL NOT NULL DEFAULT 1, music_volume REAL NOT NULL DEFAULT 1, created_at TEXT NOT NULL, deleted_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS posts (id TEXT PRIMARY KEY, allow_comments INTEGER NOT NULL DEFAULT 1, allow_duet INTEGER NOT NULL DEFAULT 1, allow_stitch INTEGER NOT NULL DEFAULT 1, user_id TEXT NOT NULL, image_key TEXT NOT NULL, poster_key TEXT, media_type TEXT NOT NULL DEFAULT 'image', caption TEXT, tags TEXT, audio_track_id TEXT, audio_title TEXT, audio_artist TEXT, audio_artwork_url TEXT, video_volume REAL NOT NULL DEFAULT 1, music_volume REAL NOT NULL DEFAULT 1, created_at TEXT NOT NULL, deleted_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS likes (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS saves (post_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (post_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, user_id TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT)`,
@@ -336,6 +336,9 @@ async function initializeSchema(env) {
   await addColumn("ALTER TABLE posts ADD COLUMN audience TEXT NOT NULL DEFAULT 'EVERYONE'");
   await addColumn('ALTER TABLE posts ADD COLUMN hide_from_feed INTEGER NOT NULL DEFAULT 0');
   // Reels default to downloadable; the author can turn the Download button off.
+  await addColumn('ALTER TABLE posts ADD COLUMN allow_comments INTEGER NOT NULL DEFAULT 1');
+  await addColumn('ALTER TABLE posts ADD COLUMN allow_duet INTEGER NOT NULL DEFAULT 1');
+  await addColumn('ALTER TABLE posts ADD COLUMN allow_stitch INTEGER NOT NULL DEFAULT 1');
   await addColumn('ALTER TABLE posts ADD COLUMN allow_downloads INTEGER NOT NULL DEFAULT 1');
   // Reel tags can show at a set time and move with the person in the video.
   await addColumn('ALTER TABLE post_tags ADD COLUMN tag_time REAL NOT NULL DEFAULT 0');
@@ -808,7 +811,7 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
          p.thumb_key, p.preview_key, p.mime_type, p.original_bytes, p.optimized_bytes,
          p.original_width, p.original_height, p.optimized_width, p.optimized_height,
          p.duration_ms, p.frame_rate, p.compression_format, p.quality, p.upload_status,
-         p.caption, p.tags, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.created_at,
+         p.caption, p.tags, p.allow_comments, p.allow_duet, p.allow_stitch, p.audience, p.hide_from_feed, p.allow_downloads, p.location_id, (SELECT name FROM locations WHERE id=p.location_id) AS location_name, p.audio_track_id, p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume, p.created_at,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
          (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS like_count,
          EXISTS(SELECT 1 FROM likes l WHERE l.post_id = p.id AND l.user_id = ?) AS liked_by_me,
@@ -818,8 +821,10 @@ const POST_COLUMNS = `p.id, p.user_id, u.username, u.avatar_key, u.is_verified, 
 // the author's saved list. Five ? binds, all the viewer id.
 const POST_AUDIENCE_VISIBILITY = `(
   p.user_id = ? OR COALESCE(p.audience, 'EVERYONE') = 'EVERYONE'
-  OR (p.audience = 'FOLLOWERS_ONLY' AND ? != ''
-    AND EXISTS (SELECT 1 FROM follows pf WHERE pf.follower_id = ? AND pf.following_id = p.user_id))
+  OR (p.audience IN ('FRIENDS', 'FOLLOWERS_ONLY') AND ? != ''
+    AND EXISTS (SELECT 1 FROM follows pf WHERE pf.follower_id = ? AND pf.following_id = p.user_id
+      AND (p.audience = 'FOLLOWERS_ONLY' OR EXISTS (SELECT 1 FROM follows mutual
+        WHERE mutual.follower_id = p.user_id AND mutual.following_id = pf.follower_id))))
   OR (p.audience = 'CLOSE_FRIENDS' AND ? != '' AND EXISTS (
     SELECT 1 FROM user_settings pref,
       json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) member
@@ -943,7 +948,7 @@ async function setStoryAudienceMember(request, env, params, included) {
 
 async function assertCanViewPost(env, postId, viewerId) {
   // Liking, saving or commenting follows the same rule as the feed.
-  const post = await one(env, `SELECT p.user_id ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewerId), postId);
+  const post = await one(env, `SELECT p.user_id, p.allow_comments ${VISIBLE_POSTS} AND p.id = ?`, ...visiblePostParams(viewerId), postId);
   if (!post) throw new HttpError(404, 'not_found', 'No such post');
   return post;
 }
@@ -1100,6 +1105,10 @@ async function mapPosts(request, env, rows, viewerId) {
     created_at: row.created_at,
     // The app covers this post until the viewer taps it.
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
+    audience: row.audience ?? 'EVERYONE',
+    allow_comments: Number(row.allow_comments ?? 1),
+    allow_duet: Number(row.allow_duet ?? 1),
+    allow_stitch: Number(row.allow_stitch ?? 1),
     allow_downloads: row.allow_downloads === null || row.allow_downloads === undefined ? 1 : Number(row.allow_downloads),
     like_count: Number(row.like_count ?? 0),
     liked_by_me: Boolean(row.liked_by_me),
@@ -2448,6 +2457,7 @@ async function addComment(request, env, params) {
   const text = String(body.body ?? body.text ?? '').trim();
   if (!text) throw new HttpError(400, 'empty_comment', 'Write something first');
   const post = await assertCanViewPost(env, params.id, user.id);
+  if (Number(post.allow_comments) === 0) throw new HttpError(403, 'comments_disabled', 'Comments are off for this post');
   const mentionTargets = await captionMentionTargets(env, user, text.slice(0, 2000), false);
   const id = crypto.randomUUID();
   await run(
@@ -2835,6 +2845,9 @@ async function createPost(request, env) {
     return { key, poster, thumb, preview, type: slide.media_type === 'video' ? 'video' : 'image' };
   }));
   const rawMedia = body.media_metadata && typeof body.media_metadata === 'object' ? body.media_metadata : null;
+  if (mediaType === 'video' && Number(rawMedia?.duration_ms) > (body.studio_reel === true ? 600000 : 60000)) {
+    throw new HttpError(400, 'video_too_long', 'Trim this video before posting.');
+  }
   const safeNumber = (value, max) => {
     const number = Number(value);
     return Number.isFinite(number) && number >= 0 ? Math.min(Math.round(number), max) : null;
@@ -2906,8 +2919,8 @@ async function createPost(request, env) {
                         optimized_width, optimized_height, duration_ms, frame_rate, compression_format, quality,
                         upload_status, caption, tags, audio_track_id, audio_title, audio_artist, audio_artwork_url,
                         video_volume, music_volume,
-                        created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                        created_at, moderation_status, location_id, audience, hide_from_feed, allow_downloads, allow_comments, allow_duet, allow_stitch)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).bind(
     id,
     user.id,
@@ -2942,7 +2955,10 @@ async function createPost(request, env) {
     locationId || null,
     audience,
     hideFromFeed,
-    allowDownloads
+    allowDownloads,
+    body.allow_comments === false ? 0 : 1,
+    body.allow_duet === false ? 0 : 1,
+    body.allow_stitch === false ? 0 : 1
   );
   const inserts = slides.map((slide, index) => env.DB.prepare(
     `INSERT INTO post_media (id, post_id, position, image_key, media_type, poster_key, thumb_key, preview_key, created_at)
@@ -3370,11 +3386,12 @@ async function search(request, env) {
   const tagRows = await all(
     env,
     `SELECT p.tags FROM posts p JOIN users u ON u.id = p.user_id
-       WHERE p.tags IS NOT NULL AND lower(p.tags) LIKE ?
+       WHERE p.tags IS NOT NULL AND lower(p.tags) LIKE ? AND ${POST_AUDIENCE_VISIBILITY}
          AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
            OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
        LIMIT 200`,
     like,
+    ...audienceParams(viewer?.id),
     viewer?.id ?? '',
     viewer?.id ?? ''
   );
@@ -3408,11 +3425,12 @@ async function suggestions(request, env) {
   const tagRows = await all(
     env,
     `SELECT p.tags FROM posts p JOIN users u ON u.id = p.user_id
-        WHERE p.tags IS NOT NULL AND p.created_at > ?
+        WHERE p.tags IS NOT NULL AND p.created_at > ? AND ${POST_AUDIENCE_VISIBILITY}
           AND (COALESCE(u.is_private, 0) = 0 OR u.id = ?
             OR EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = ? AND f.following_id = u.id))
         LIMIT 300`,
     new Date(Date.now() - 30 * 86_400_000).toISOString(),
+    ...audienceParams(viewer?.id),
     viewer?.id ?? '',
     viewer?.id ?? ''
   );
@@ -3439,7 +3457,7 @@ function parseStoryList(value) {
 const STORY_MEDIA_TYPES = new Set(['IMAGE', 'VIDEO', 'TEXT', 'BOOMERANG']);
 const STORY_AUDIENCES = new Set(['EVERYONE', 'CLOSE_FRIENDS', 'HIDE']);
 // A post or reel is public, for followers only, or for the Close Friends list.
-const POST_AUDIENCES = new Set(['EVERYONE', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS']);
+const POST_AUDIENCES = new Set(['EVERYONE', 'FRIENDS', 'PRIVATE', 'FOLLOWERS_ONLY', 'CLOSE_FRIENDS']);
 
 function mapStoryRow(request, row, viewerId, extras = {}) {
   const mine = viewerId === row.user_id;
@@ -8040,7 +8058,7 @@ async function aiHostChat(request, env) {
 /* Reels: video posts in the same `posts` table                              */
 /* -------------------------------------------------------------------------- */
 
-const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.audience, p.audio_track_id,
+const REEL_SELECT = `SELECT p.id, p.user_id, p.image_key, p.poster_key, p.caption, p.allow_comments, p.allow_duet, p.allow_stitch, p.audience, p.audio_track_id,
          p.audio_title, p.audio_artist, p.audio_artwork_url, p.video_volume, p.music_volume,
          p.created_at, u.username, u.avatar_key, u.is_verified,
          COALESCE(p.moderation_status, 'approved') AS moderation_status,
@@ -8067,6 +8085,10 @@ function mapReel(request, row) {
     poster_url: mediaUrl(request, row.poster_key ?? row.image_key),
     caption: row.caption ?? '',
     sensitive: (row.moderation_status ?? 'approved') === 'sensitive',
+    audience: row.audience ?? 'EVERYONE',
+    allow_comments: Number(row.allow_comments ?? 1),
+    allow_duet: Number(row.allow_duet ?? 1),
+    allow_stitch: Number(row.allow_stitch ?? 1),
     audio_id: row.audio_track_id ?? null,
     audio_name: row.audio_title ?? `Original audio · ${row.username}`,
     audio_artist: row.audio_artist ?? row.username,
@@ -9862,12 +9884,7 @@ function locationPayload(request, row) {
 const LOCATION_POST_VISIBLE = `p.location_id = l.id AND p.deleted_at IS NULL AND COALESCE(p.moderation_status,'approved') IN ('approved','sensitive')
   AND (COALESCE(pu.is_private,0)=0 OR pu.id=? OR EXISTS(SELECT 1 FROM follows f WHERE f.follower_id=? AND f.following_id=pu.id))
   AND NOT EXISTS(SELECT 1 FROM user_blocks b WHERE (b.blocker_id=? AND b.blocked_id=pu.id) OR (b.blocker_id=? AND b.blocker_id=pu.id))
-  AND (p.user_id=? OR COALESCE(p.audience,'EVERYONE')='EVERYONE'
-    OR (p.audience='FOLLOWERS_ONLY' AND ?!='' AND EXISTS(SELECT 1 FROM follows pf WHERE pf.follower_id=? AND pf.following_id=p.user_id))
-    OR (p.audience='CLOSE_FRIENDS' AND ?!='' AND EXISTS(
-      SELECT 1 FROM user_settings pref, json_each(CASE WHEN json_valid(pref.value) THEN pref.value ELSE '[]' END) member
-      WHERE pref.user_id=p.user_id AND pref.key='closeFriends'
-        AND lower(CAST(member.value AS TEXT))=lower(COALESCE((SELECT username FROM users WHERE id=?),'')))))`;
+  AND ${POST_AUDIENCE_VISIBILITY}`;
 const LOCATION_SELECT = `SELECT l.*, (SELECT COUNT(*) FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE}) AS posts_count,
   (SELECT p.image_key FROM posts p JOIN users pu ON pu.id=p.user_id WHERE ${LOCATION_POST_VISIBLE} AND COALESCE(p.moderation_status,'approved')='approved' ORDER BY p.created_at DESC LIMIT 1) AS thumbnail_key
   FROM locations l`;
@@ -10645,6 +10662,42 @@ function isVoiceAudio(type) {
   return /^audio\/(mp4|m4a|x-m4a|aac|mpeg|webm|ogg|wav|x-wav)$/.test(type ?? '');
 }
 
+async function transcribeRecording(env, user, type, body) {
+  const allowance = await one(env, `INSERT INTO voice_transcription_limits (user_id, day, requests)
+    VALUES (?, ?, 1) ON CONFLICT(user_id) DO UPDATE SET
+    requests = CASE WHEN day = excluded.day THEN requests + 1 ELSE 1 END,
+    day = excluded.day WHERE day != excluded.day OR requests < 25 RETURNING requests`,
+    user.id, now().slice(0, 10));
+  if (!allowance) throw new HttpError(429, 'transcription_limit', 'Daily voice transcription limit reached');
+  const upstream = await fetch('https://api.deepgram.com/v1/listen?model=nova-3&detect_language=true&smart_format=true', {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: `Token ${env.DEEPGRAM_API_KEY}`, 'content-type': type },
+    body,
+    signal: AbortSignal.timeout(45_000),
+  }).catch(() => null);
+  if (!upstream?.ok) throw new HttpError(502, 'transcription_failed', 'Could not transcribe this recording');
+  const data = await upstream.json().catch(() => null);
+  return data;
+}
+
+async function captionEditorVideo(request, env) {
+  const user = await requireUser(request, env);
+  if (!env.DEEPGRAM_API_KEY) throw new HttpError(503, 'transcription_unconfigured', 'Captions are unavailable');
+  const type = request.headers.get('content-type')?.split(';')[0];
+  const length = Number(request.headers.get('content-length'));
+  if (!request.body || !['video/mp4', 'video/quicktime', 'video/webm'].includes(type)) {
+    throw new HttpError(415, 'unsupported_type', 'Select a supported recording');
+  }
+  if (!Number.isSafeInteger(length) || length <= 0 || length > 60 * 1024 * 1024) {
+    throw new HttpError(413, 'invalid_size', 'Choose a video up to 60 MB');
+  }
+  const data = await transcribeRecording(env, user, type, request.body);
+  const words = data?.results?.channels?.[0]?.alternatives?.[0]?.words;
+  if (!Array.isArray(words)) throw new HttpError(502, 'transcription_failed', 'Could not read captions');
+  return json({ words: words.map(({ start, end, punctuated_word, word }) => ({ start, end, text: punctuated_word || word })) });
+}
+
 async function transcribeVoiceMessage(request, env, params) {
   const user = await requireUser(request, env);
   const row = await one(env, `SELECT v.media_key FROM voice_messages v
@@ -10658,21 +10711,7 @@ async function transcribeVoiceMessage(request, env, params) {
   if (!object || !isVoiceAudio(type) || !object.size || object.size > MAX_VOICE_BYTES) {
     throw new HttpError(415, 'unsupported_type', 'The recording cannot be transcribed');
   }
-  const allowance = await one(env, `INSERT INTO voice_transcription_limits (user_id, day, requests)
-    VALUES (?, ?, 1) ON CONFLICT(user_id) DO UPDATE SET
-    requests = CASE WHEN day = excluded.day THEN requests + 1 ELSE 1 END,
-    day = excluded.day WHERE day != excluded.day OR requests < 25 RETURNING requests`,
-    user.id, now().slice(0, 10));
-  if (!allowance) throw new HttpError(429, 'transcription_limit', 'Daily voice transcription limit reached');
-  const upstream = await fetch('https://api.deepgram.com/v1/listen?model=nova-3&detect_language=true&smart_format=true', {
-    method: 'POST',
-    redirect: 'error',
-    headers: { authorization: `Token ${env.DEEPGRAM_API_KEY}`, 'content-type': type },
-    body: object.body,
-    signal: AbortSignal.timeout(45_000),
-  }).catch(() => null);
-  if (!upstream?.ok) throw new HttpError(502, 'transcription_failed', 'Could not transcribe this recording');
-  const data = await upstream.json().catch(() => null);
+  const data = await transcribeRecording(env, user, type, object.body);
   const text = data?.results?.channels?.[0]?.alternatives?.[0]?.transcript;
   if (typeof text !== 'string') throw new HttpError(502, 'transcription_failed', 'Could not transcribe this recording');
   return json({ text: text.trim() });
@@ -11055,6 +11094,7 @@ const ROUTES = [
   ['POST', /^\/api\/polls\/(?<id>[^/]+)\/close$/, closeThreadPoll],
   ['POST', /^\/api\/threads\/(?<id>[^/]+)\/voice$/, sendVoiceMessage],
   ['GET', /^\/api\/voice\/history$/, voiceHistory],
+  ['POST', /^\/api\/editor\/captions$/, captionEditorVideo],
   ['POST', /^\/api\/voice\/(?<id>[^/]+)\/transcribe$/, transcribeVoiceMessage],
   ['DELETE', /^\/api\/voice\/(?<id>[^/]+)$/, deleteVoiceMessage],
   ['GET', /^\/api\/calls\/history$/, callHistory],

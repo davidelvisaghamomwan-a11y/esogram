@@ -7,7 +7,7 @@ import {
   type EditorHandoff,
 } from '@/src/navigation/createFlow';
 import type { RootStackScreenProps } from '@/src/navigation/types';
-import EditorScreen from '@/src/screens/EditorScreen';
+import CreatorStudio from '@/src/screens/CreatorStudio';
 import { useEditorStore } from '@/src/store/editorStore';
 
 const EMPTY_HANDOFF: EditorHandoff = {};
@@ -24,6 +24,7 @@ export default function CreateFlowEditorRoute() {
       useEditorStore.getState().initEditor(handoff.assets, handoff.type ?? 'reel', {
         speed: handoff.speed ?? 1,
       });
+      if (handoff.filter) useEditorStore.getState().setFilter(handoff.filter);
     }
   }
   const handoff = handoffRef.current ?? EMPTY_HANDOFF;
@@ -38,9 +39,12 @@ export default function CreateFlowEditorRoute() {
           assets: handoff.assets,
           type: handoff.type,
           speed: handoff.speed,
+          filter: handoff.filter,
+          audioId: handoff.audioId,
+          audioName: handoff.audioName,
         },
       }) as unknown as RootStackScreenProps<'Editor'>['route'],
     [handoff]
   );
-  return <EditorScreen navigation={navigation} route={route} />;
+  return <CreatorStudio navigation={navigation} route={route} />;
 }

@@ -12,6 +12,10 @@ class AudioMixerModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("EsogramAudioMixer")
 
+    AsyncFunction("narrate") { text: String, promise: Promise ->
+      Narration.write(context, text, promise)
+    }
+
     AsyncFunction("mix") { videoUri: String, musicUri: String, options: AudioMixOptions, promise: Promise ->
       AudioMixer.mix(context, videoUri, musicUri, options, promise)
     }

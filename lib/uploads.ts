@@ -52,6 +52,7 @@ export const UPLOAD_LIMITS = {
   imageBytes: 8 * 1024 * 1024,
   videoBytes: 60 * 1024 * 1024,
   videoMs: 60_000,
+  studioVideoMs: 600_000,
   // HEIC is the iPhone camera format. The Smart Media Engine converts it to
   // WebP before upload; a device that cannot is allowed to send it as it is.
   imageTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif'],
@@ -105,6 +106,14 @@ export function toPickedMedia(asset: ImagePicker.ImagePickerAsset, kind: MediaKi
 
 /** Checks type, byte size and video length. `null` means the file is fine. */
 export function validateMedia(media: PickedMedia): MediaIssue | null {
+  return checkMedia(media, UPLOAD_LIMITS.videoMs);
+}
+
+export function validateStudioReel(media: PickedMedia): MediaIssue | null {
+  return checkMedia(media, UPLOAD_LIMITS.studioVideoMs);
+}
+
+function checkMedia(media: PickedMedia, maximumDuration: number): MediaIssue | null {
   const allowed: readonly string[] =
     media.kind === 'video' ? UPLOAD_LIMITS.videoTypes : UPLOAD_LIMITS.imageTypes;
   if (!allowed.includes(media.mimeType)) return 'unsupportedType';
@@ -113,7 +122,7 @@ export function validateMedia(media: PickedMedia): MediaIssue | null {
     media.kind === 'video' ? UPLOAD_LIMITS.videoBytes : UPLOAD_LIMITS.imageBytes;
   if (media.fileSize !== null && media.fileSize > maxBytes) return 'tooLarge';
 
-  if (media.kind === 'video' && media.durationMs !== null && media.durationMs > UPLOAD_LIMITS.videoMs) {
+  if (media.kind === 'video' && media.durationMs !== null && media.durationMs > maximumDuration) {
     return 'tooLong';
   }
   return null;

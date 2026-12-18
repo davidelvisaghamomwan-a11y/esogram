@@ -6,6 +6,8 @@ import { colors, radius } from '../theme';
 
 export type EditorTool =
   | 'first-draft'
+  | 'draw'
+  | 'voiceover'
   | 'trim'
   | 'audio'
   | 'text'
@@ -26,14 +28,14 @@ export type ToolDef = {
 };
 
 export const EDITOR_TOOLS: ToolDef[] = [
-  { id: 'first-draft', label: 'First Draft', icon: 'flash' },
-  { id: 'trim', label: 'Trim', icon: 'cut-outline' },
-  { id: 'audio', label: 'Audio', icon: 'musical-notes-outline' },
   { id: 'text', label: 'Text', icon: 'text-outline' },
   { id: 'stickers', label: 'Stickers', icon: 'happy-outline' },
   { id: 'effects', label: 'Effects', icon: 'sparkles-outline' },
   { id: 'filters', label: 'Filters', icon: 'color-filter-outline' },
+  { id: 'trim', label: 'Adjust clips', icon: 'cut-outline' },
+  { id: 'voiceover', label: 'Voiceover', icon: 'mic-outline' },
   { id: 'captions', label: 'Captions', icon: 'chatbox-ellipses-outline' },
+  { id: 'draw', label: 'Draw', icon: 'brush-outline' },
   { id: 'lut', label: 'LUT', icon: 'contrast-outline' },
   { id: 'restyle', label: 'Restyle', icon: 'brush-outline' },
   { id: 'overlay', label: 'Overlay', icon: 'layers-outline' },
@@ -164,11 +166,10 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   vItem: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    minHeight: 44,
-    paddingHorizontal: 10,
+    gap: 3,
+    minHeight: 52,
+    justifyContent: 'center',
     borderRadius: radius.md,
   },
   vItemActive: {
@@ -176,7 +177,9 @@ const styles = StyleSheet.create({
   },
   vLabel: {
     color: colors.text,
-    fontSize: 13,
+    fontSize: 11,
+    textShadowColor: colors.background,
+    textShadowRadius: 4,
     fontWeight: '600',
   },
   vLabelActive: {

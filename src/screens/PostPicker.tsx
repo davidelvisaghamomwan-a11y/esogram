@@ -43,7 +43,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { pickMedia, validateMedia } from '@/lib/uploads';
-import { goToPostCrop } from '../navigation/PostFlow';
+import { createRouterNavigation } from '../navigation/createFlow';
 import { fonts2026 } from '../theme/fonts2026';
 
 const TOP_BAR = 52;
@@ -567,7 +567,11 @@ export default function PostPicker() {
         .map((id) => galleryPhotos.find((photo) => photo.id === id))
         .filter((photo): photo is PickerPhoto => Boolean(photo)),
     ];
-    goToPostCrop(activePhoto, ordered);
+    createRouterNavigation().navigate('Editor', {
+      type: 'post',
+      assets: ordered.map(photo => ({ ...photo, type: 'photo', duration: 0,
+        width: photo.width ?? 0, height: photo.height ?? 0 })),
+    });
   }, [activePhoto, galleryPhotos, selection.ids]);
 
   const onCycleSize = useCallback(() => {

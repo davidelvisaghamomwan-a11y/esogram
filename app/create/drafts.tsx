@@ -11,6 +11,8 @@ import { Alert, FlatList, Image, Pressable, Share, StyleSheet, Text, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
+import { useEditorStore } from '@/src/store/editorStore';
+import { createRouterNavigation } from '@/src/navigation/createFlow';
 import { useCreateStore, type CreateDraft } from '@/store/createStore';
 import { CreateHeader } from '@/components/create/ui';
 import { Empty, ListRow, Sheet } from '@/components/profile/ui';
@@ -20,6 +22,7 @@ import { go, goBack } from '@/utils/navigation';
 export default function DraftsScreen() {
   const theme = useTheme();
   const { width, gutter } = useLayout();
+  const projects = useEditorStore(state => state.drafts);
   const drafts = useCreateStore((state) => state.drafts);
   const loadDraft = useCreateStore((state) => state.loadDraft);
   const deleteDraft = useCreateStore((state) => state.deleteDraft);
@@ -29,7 +32,7 @@ export default function DraftsScreen() {
 
   const resume = (draft: CreateDraft) => {
     setActive(null);
-    if (loadDraft(draft.id)) go('/create/edit');
+    if (loadDraft(draft.id)) go('/create/reel/caption');
   };
 
   const confirmDelete = (draft: CreateDraft) => {
@@ -50,15 +53,22 @@ export default function DraftsScreen() {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]} edges={['top']}>
       <CreateHeader title="Drafts" onBack={() => goBack('/profile')} />
 
-      {drafts.length === 0 ? (
+      {drafts.length === 0 && projects.length === 0 ? (
         <View style={styles.emptyWrap}>
           <Empty text="No drafts yet" />
-          <Pressable onPress={() => go('/create/select')} accessibilityRole="button">
+          <Pressable onPress={() => go('/create-flow/camera')} accessibilityRole="button">
             <Text style={[styles.link, { color: theme.accent }]}>Start a post</Text>
           </Pressable>
         </View>
       ) : (
         <FlatList
+          ListHeaderComponent={<View>{projects.map(project => (
+            <ListRow key={project.id} title={project.name} onPress={() => {
+              if (useEditorStore.getState().loadDraft(project.id)) {
+                createRouterNavigation().navigate('Editor', {});
+              }
+            }} />
+          ))}</View>}
           data={drafts}
           keyExtractor={(item) => item.id}
           numColumns={3}

@@ -31,6 +31,9 @@ export type VideoExportOverlay = {
   startMs: number;
   endMs: number;
   opacity?: number;
+  animation?: string;
+  anchorX?: number;
+  anchorY?: number;
 };
 
 export type VideoExportOptions = {
@@ -39,7 +42,10 @@ export type VideoExportOptions = {
 };
 
 export type TimelineExportOptions = {
-  segments: (VideoExportSegment & { sourceUri: string })[];
+  reverse?: boolean;
+  effect?: string;
+  segments: (VideoExportSegment & { sourceUri: string; photo?: boolean; rotation?: number; crop?: boolean;
+    brightness?: number; contrast?: number; saturation?: number; fade?: boolean })[];
   overlays: VideoExportOverlay[];
   speed: number;
   width: number;
@@ -49,6 +55,7 @@ export type TimelineExportOptions = {
 };
 
 type NativeAudioMixer = {
+  narrate?(text: string): Promise<string>;
   mix(videoUri: string, musicUri: string, options: AudioMixOptions): Promise<AudioMixResult>;
   exportVideo(videoUri: string, options: VideoExportOptions): Promise<AudioMixResult>;
   exportTimeline?(options: TimelineExportOptions): Promise<AudioMixResult>;
@@ -71,6 +78,10 @@ export function isAudioMixerAvailable(): boolean {
 }
 
 export default {
+  async narrate(text: string) {
+    if (!NativeMixer?.narrate) throw new Error('Update Esogram to use text-to-speech.');
+    return NativeMixer.narrate(text);
+  },
   async mix(
     videoUri: string,
     musicUri: string,
@@ -88,7 +99,7 @@ export default {
   },
   async exportTimeline(options: TimelineExportOptions): Promise<AudioMixResult> {
     if (!NativeMixer?.exportTimeline) {
-      throw new Error('Timeline export needs a new Esogram Android app build.');
+      throw new Error('Timeline export needs a new Esogram app build.');
     }
     return NativeMixer.exportTimeline(options);
   },

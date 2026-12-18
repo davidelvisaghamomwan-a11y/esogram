@@ -80,3 +80,18 @@ assert.equal((await readClip('post/private/slide.mp4', 'follower')).status, 206)
 assert.equal((await readClip('post/public/followers-slide.mp4')).status, 404);
 assert.equal((await readClip('post/public/followers-slide.mp4', 'follower')).status, 206);
 assert.equal((await readClip('post/public/blocked-slide.mp4', 'public')).status, 404);
+
+db.exec(`
+  INSERT INTO posts (id,user_id,image_key,media_type,created_at,moderation_status,audience) VALUES
+    ('only-me','public','post/public/me.mp4','video','2026-01-10','approved','PRIVATE'),
+    ('mutual','public','post/public/mutual.mp4','video','2026-01-11','approved','FRIENDS');
+`);
+for (const viewer of [undefined, 'follower']) {
+  assert.ok(!(await list(viewer)).reels.some(row => ['only-me','mutual'].includes(row.id)));
+  for (const key of ['me', 'mutual']) assert.equal((await readClip('post/public/' + key + '.mp4', viewer)).status, 404);
+}
+db.exec("INSERT INTO follows (follower_id,following_id,created_at) VALUES ('public','follower','2026-01-11')");
+assert.equal((await list('follower')).reels[0].id, 'mutual');
+assert.equal((await readClip('post/public/mutual.mp4','follower')).status, 206);
+assert.equal((await readClip('post/public/me.mp4','follower')).status, 404);
+assert.equal((await readClip('post/public/me.mp4','public')).status, 206);

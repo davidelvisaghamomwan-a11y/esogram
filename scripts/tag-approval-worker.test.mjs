@@ -284,3 +284,16 @@ assert.equal(db.prepare('SELECT count(*) AS n FROM likes WHERE post_id=?').get(t
 console.log('Character text likes, saves, comments and pause visibility passed');
 console.log('D1 places search, privacy, bookmarks and post publication checks passed');
 console.log('D1 tag privacy, approval, notifications and settings checks passed');
+
+const locked = await (await call('createPost', 'owner', {}, {
+  image_key: 'post/owner/locked', allow_comments: false, allow_duet: false, allow_stitch: true,
+})).json();
+assert.deepEqual([locked.allow_comments, locked.allow_duet, locked.allow_stitch], [0, 0, 1]);
+await assert.rejects(() => call('addComment', 'other', { id: locked.id }, { body: 'test' }), { code: 'not_found' });
+await assert.rejects(() => call('addComment', 'target', { id: locked.id }, { body: 'test' }), { code: 'comments_disabled' });
+const publishDuration = (duration_ms, studio_reel) => call('createPost', 'owner', {}, {
+  image_key: 'post/owner/long.mp4', media_type: 'video', media_metadata: { duration_ms }, studio_reel,
+});
+await assert.rejects(() => publishDuration(60001, false), { code: 'video_too_long' });
+await assert.rejects(() => publishDuration(600001, true), { code: 'video_too_long' });
+assert.equal((await publishDuration(600000, true)).status, 201);

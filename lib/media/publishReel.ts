@@ -2,7 +2,7 @@ import { createPost, type PostAudience } from '@/lib/api';
 import { optimizeMedia, DEFAULT_QUALITY } from '@/lib/media';
 import { preparePostMedia } from '@/lib/media/postPhoto';
 import { mixVideoAudio } from '@/lib/media/mixVideoAudio';
-import { uploadMedia, validateMedia } from '@/lib/uploads';
+import { uploadMedia, validateMedia, validateStudioReel } from '@/lib/uploads';
 import type { CreateMedia, CreateMusic } from '@/store/createStore';
 
 /** Upload a video and publish its server-owned post before reporting success. */
@@ -29,13 +29,16 @@ export async function publishVideoReel(input: {
   hideFromFeed?: boolean;
   /** false hides the Download button on the posted reel. */
   allowDownloads?: boolean;
+  allowComments?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
   signal: AbortSignal;
   onProgress: (progress: number, label: string) => void;
   onPublish: () => void;
 }) {
   const picked = await preparePostMedia(input.media);
-  const issue = validateMedia(picked);
-  if (issue) throw new Error(issue === 'tooLong' ? 'Videos must be 60 seconds or shorter.' : issue === 'tooLarge' ? 'Choose a video under 60 MB.' : 'Choose a supported video file.');
+  const issue = input.media.editedExport ? validateStudioReel(picked) : validateMedia(picked);
+  if (issue) throw new Error(issue === 'tooLong' ? (input.media.editedExport ? 'Trim the Reel to 10 minutes.' : 'Videos must be 60 seconds or shorter.') : issue === 'tooLarge' ? 'Choose a video under 60 MB.' : 'Choose a supported video file.');
   if (picked.kind !== 'video') throw new Error('Choose a video for this reel.');
   if (input.signal.aborted) throw new Error('cancelled');
   input.onProgress(10, 'Preparing video');
@@ -108,12 +111,16 @@ export async function publishVideoReel(input: {
     mediaType: 'video',
     posterKey,
     mediaMetadata: optimized.metadata,
+    studioReel: input.media.editedExport,
     caption: input.caption.trim(),
     locationId: input.locationId,
     taggedUsers: input.taggedUsers,
     audience: input.audience,
     hideFromFeed: input.hideFromFeed,
     allowDownloads: input.allowDownloads,
+    allowComments: input.allowComments,
+    allowDuet: input.allowDuet,
+    allowStitch: input.allowStitch,
     videoVolume: input.videoVolume ?? 1,
     musicVolume: input.musicVolume ?? 1,
     tags: (input.caption.match(/#[\w.]+/g) ?? []).map((tag) => tag.slice(1)),

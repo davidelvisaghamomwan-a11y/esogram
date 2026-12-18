@@ -64,6 +64,7 @@ import { confirm } from '@/utils/confirm';
 import { removePostEverywhere } from '@/lib/postRemoval';
 import { ProfileHeader } from '@/components/ProfileHeader';
 import { RestrictedBanner } from '@/components/suspended/RestrictedBanner';
+import { openCreateCamera } from '@/src/navigation/createFlow';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
 import { LockedProfile } from '@/components/profile/LockedProfile';
 import { UserNotFound } from '@/components/profile/UserNotFound';
@@ -422,7 +423,7 @@ export function ProfileScreen() {
   const [accountSheet, setAccountSheet] = useState(false);
   const [safetySheet, setSafetySheet] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
-  const [createSheet, setCreateSheet] = useState(false);
+
   const [shareSheet, setShareSheet] = useState(false);
   const [highlightSheet, setHighlightSheet] = useState<(HighlightSummary & { reload: () => void }) | null>(null);
   const [switchSheet, setSwitchSheet] = useState(false);
@@ -835,7 +836,7 @@ export function ProfileScreen() {
           notificationsOn={notificationsOn}
           onFollowingMenu={() => setFollowSheet(true)}
           onSuggestedPress={() => go(`/profile/${account.username}/suggested`)}
-          onCreate={() => setCreateSheet(true)}
+          onCreate={openCreateCamera}
           onSettings={() => go('/settings')}
           onAvatarPress={openAvatar}
           onPostsPress={openPosts}
@@ -1204,12 +1205,7 @@ export function ProfileScreen() {
       </Sheet>
 
       {/* Create menu */}
-      <Sheet visible={createSheet} onClose={() => setCreateSheet(false)} title="Create">
-        <ListRow title="Post" icon="image-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create/post/picker'); }} />
-        <ListRow title="Reel" icon="videocam-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/gallery?mode=reel'); }} />
-        <ListRow title="Story" icon="aperture-outline" onPress={() => { if (!guardRestrictedAction('post')) return; setCreateSheet(false); go('/create-flow/camera?mode=story'); }} />
-        <ListRow title="Live" icon="radio-outline" onPress={() => { if (!guardRestrictedAction('live')) return; setCreateSheet(false); go('/create/live'); }} />
-      </Sheet>
+
 
       {/* QR code: a real code that opens this profile. */}
       {account ? (

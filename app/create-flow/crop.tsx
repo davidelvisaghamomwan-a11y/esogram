@@ -1,25 +1,20 @@
-/**
- * Crop step of the Post flow — /create-flow/crop?uri=…&createdAt=…
- *
- * Receives ONLY the selected photo { uri, createdAt } from the picker.
- * Back returns to the gallery picker; Next opens Filters / Edit.
- */
-import { router, useLocalSearchParams } from 'expo-router';
-import PostCrop from '@/src/screens/PostCrop';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect } from 'react';
+import { createRouterNavigation } from '@/src/navigation/createFlow';
 import { peekPostDraft } from '@/src/navigation/PostFlow';
 
-export default function CreateFlowCropRoute() {
-  const search = useLocalSearchParams<{ uri?: string; createdAt?: string }>();
-  const uri = typeof search.uri === 'string' ? search.uri : '';
-  const createdRaw = typeof search.createdAt === 'string' ? Number(search.createdAt) : 0;
-  const createdAt = Number.isFinite(createdRaw) ? createdRaw : 0;
-
-  const onBack = () => {
-    if (router.canGoBack()) router.back();
-    else router.replace('/create/post/picker' as never);
-  };
-
-  const draftPhoto = peekPostDraft().selectedPhoto;
-  const photo = draftPhoto?.uri === uri ? draftPhoto : uri ? { uri, createdAt } : null;
-  return <PostCrop selectedPhoto={photo} onBack={onBack} />;
+export default function OpenPhotoInStudio() {
+  const { uri } = useLocalSearchParams<{ uri?: string }>();
+  useEffect(() => {
+    const navigation = createRouterNavigation();
+    const draft = peekPostDraft();
+    const photos = uri && draft.selectedPhoto?.uri !== uri ? [{ uri, width: 0, height: 0 }]
+      : draft.selectedPhotos?.length ? draft.selectedPhotos : draft.selectedPhoto ? [draft.selectedPhoto] : [];
+    if (!photos.length) return navigation.replace('Camera', { mode: 'post' });
+    navigation.replace('Editor', { type: 'post', assets: photos.map((photo, index) => ({
+      id: photo.uri + index, uri: photo.uri, type: 'photo', duration: 0,
+      width: photo.width ?? 0, height: photo.height ?? 0,
+    })) });
+  }, [uri]);
+  return null;
 }

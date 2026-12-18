@@ -37,6 +37,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTheme } from '@/lib/theme';
 import { useLayout } from '@/lib/layout';
 import { useCreateStore, type CreateAudience } from '@/store/createStore';
+import { useStoryStore } from '@/store/storyStore';
 import { useMediaPickerStore } from '@/store/mediaPickerStore';
 import { useTagStore } from '@/store/tagStore';
 import { createPost, updatePostCaption } from '@/lib/api';
@@ -64,10 +65,12 @@ import { ListRow, Notice, PrimaryButton, Sheet, useNotice } from '@/components/p
 import { generatePostLink } from '@/utils/deepLink';
 import { go, goBack, goProfileAfterCreate, goReplace } from '@/utils/navigation';
 
-const AUDIENCES: CreateAudience[] = ['Everyone', 'Followers only', 'Close friends'];
+const AUDIENCES: CreateAudience[] = ['Everyone', 'Friends', 'Private', 'Followers only', 'Close friends'];
 // The label on the Audience row and the value the Worker stores.
-const AUDIENCE_VALUE: Record<CreateAudience, 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
+const AUDIENCE_VALUE: Record<CreateAudience, 'PRIVATE' | 'FRIENDS' | 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS'> = {
   Everyone: 'EVERYONE',
+  Friends: 'FRIENDS',
+  Private: 'PRIVATE',
   'Followers only': 'FOLLOWERS_ONLY',
   'Close friends': 'CLOSE_FRIENDS',
 };
@@ -405,9 +408,41 @@ export default function CreateCaptionScreen() {
     }
   };
 
+  const shareStory = async () => {
+    if (publishInFlight.current || !guardRestrictedAction('post') || !media[0]) return;
+    if (audience !== 'Everyone' && audience !== 'Close friends') {
+      show('Stories support Everyone or Close friends. Choose a Story audience before sharing.');
+      return;
+    }
+    publishInFlight.current = true;
+    setPublishing(true);
+    try {
+      const source = media[0];
+      const video = source.type === 'video';
+      const result = await useStoryStore.getState().addStory({
+        kind: video ? 'video' : 'photo', image: video ? reelCover ?? source.uri : source.uri,
+        video: video ? source.uri : undefined, filter: 'normal',
+        durationMs: video ? Math.round((source.duration || 15) * 1000) : 5000,
+        audience: audience === 'Close friends' ? 'close_friends' : 'everyone',
+      });
+      if (result.status === 'failed') throw new Error(result.message || 'Could not share story.');
+      clearCreate();
+      goReplace('/home');
+    } catch (error) {
+      show(error instanceof Error ? error.message : 'Could not share story.');
+    } finally {
+      publishInFlight.current = false;
+      setPublishing(false);
+    }
+  };
+
   const publish = async () => {
     if (publishInFlight.current || published) return;
     if (!guardRestrictedAction('post')) return;
+    if (audience !== 'Everyone' && !isUploadApiConfigured) {
+      show('Connect to Esogram before posting with a restricted audience.');
+      return;
+    }
     if (!media.length) {
       show('Add a photo first.');
       return;
@@ -427,6 +462,11 @@ export default function CreateCaptionScreen() {
             media: media[0], cover: reelCover, caption, music, audioId, audioName,
             videoVolume, musicVolume,
             audience: AUDIENCE_VALUE[audience],
+            allowComments: !settings.disableComments,
+            taggedUsers: tags.map(({ username, x, y }) => ({ username, x, y })),
+            locationId: location?.id,
+            allowDuet: settings.allowDuet ?? settings.allowRemix,
+            allowStitch: settings.allowStitch ?? settings.allowRemix,
             hideFromFeed: settings.hideFromFeed,
             signal: abort.signal,
             onProgress: (value, label) => { setProgress(value); setUploadLabel(label); },
@@ -593,6 +633,9 @@ export default function CreateCaptionScreen() {
           videoVolume,
           musicVolume,
           audience: AUDIENCE_VALUE[audience],
+          allowComments: !settings.disableComments,
+          taggedUsers: tags.map(({ username, x, y }) => ({ username, x, y })),
+          locationId: location?.id,
           // The Add Music screen stores the selected track in createStore.
           // Use that selection for photo posts and reels instead of relying only
           // on optional deep-link parameters (which are absent in the normal flow).
@@ -825,6 +868,14 @@ export default function CreateCaptionScreen() {
           </View>
 
           <View style={styles.reelSwitches}>
+            {([['disableComments', 'Allow comments'], ['allowDuet', 'Allow Duet'], ['allowStitch', 'Allow Stitch']] as const).map(([key, label]) => (
+              <View key={key} style={[styles.reelToggleRow, styles.reelSwitchRow]}>
+                <Text style={styles.reelToggleLabel}>{label}</Text>
+                <Switch accessibilityLabel={label}
+                  value={key === 'disableComments' ? !settings.disableComments : settings[key] ?? settings.allowRemix}
+                  onValueChange={value => setSetting(key, key === 'disableComments' ? !value : value)} />
+              </View>
+            ))}
             <View style={[styles.reelToggleRow, styles.reelSwitchRow]}>
               <Text style={styles.reelToggleLabel}>Also share to Feed</Text>
               <Switch
@@ -856,13 +907,23 @@ export default function CreateCaptionScreen() {
         </ScrollView>
 
         <View style={[styles.reelFooter, { paddingBottom: insets.bottom + 10 }]}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+            <Pressable accessibilityRole="button" style={styles.reelShareTop} disabled={publishing}
+              onPress={() => { saveDraft(); goReplace(`/profile/${me}`); }}>
+              <Text style={styles.reelShareTopText}>Save draft</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" style={styles.reelShareTop} disabled={publishing}
+              onPress={() => void shareStory()}>
+              <Text style={styles.reelShareTopText}>Your Story</Text>
+            </Pressable>
+          </View>
           <Pressable
             onPress={() => void publish()}
             disabled={publishing || !media.length}
             style={[styles.reelShare, publishing || !media.length ? { opacity: 0.6 } : null]}
             accessibilityRole="button"
-            accessibilityLabel="Share reel">
-            <Text style={styles.reelShareText}>{publishing ? 'Sharing…' : 'Share'}</Text>
+            accessibilityLabel="Post reel">
+            <Text style={styles.reelShareText}>{publishing ? 'Sharing…' : 'Post'}</Text>
           </Pressable>
         </View>
 
@@ -1129,6 +1190,9 @@ export default function CreateCaptionScreen() {
               disabled={publishing}
             />}
             <View style={{ height: 8 }} />
+            {newPost && media.length === 1 && (
+              <PrimaryButton label="Your Story" variant="secondary" disabled={publishing} onPress={() => void shareStory()} />
+            )}
             <PrimaryButton
               label="Save as draft"
               variant="secondary"

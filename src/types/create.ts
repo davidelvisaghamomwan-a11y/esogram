@@ -13,6 +13,7 @@ export type ImportTrim = { start: number; end: number };
 
 /** One asset picked in the gallery or captured in the camera. */
 export type MediaAsset = {
+  adjustments?: ClipAdjustments;
   id: string;
   uri: string;
   type: MediaKind;
@@ -34,7 +35,17 @@ export type MediaAsset = {
  * One clip on the main video track.
  * `start` and `end` are seconds inside the source file.
  */
+export type ClipAdjustments = {
+  rotation?: number;
+  crop?: boolean;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+  fade?: boolean;
+};
+
 export type EditorClip = {
+  adjustments?: ClipAdjustments;
   id: string;
   uri: string;
   type: MediaKind;
@@ -63,6 +74,8 @@ export type TextOverlay = {
   start: number;
   end: number;
   animation: OverlayAnimation;
+  rotation?: number;
+  scale?: number;
 };
 
 export type StickerKind =
@@ -81,11 +94,14 @@ export type StickerOverlay = {
   kind: StickerKind;
   label: string;
   emoji: string;
+  gifUri?: string;
   x: number;
   y: number;
   start: number;
   end: number;
   animation: OverlayAnimation;
+  rotation?: number;
+  scale?: number;
 };
 
 /** A second photo or video drawn over the main clip. Sizes are shares of the preview. */
@@ -105,6 +121,7 @@ export type AudioTrack = {
   /** Length in seconds. */
   duration: number;
   previewUrl: string;
+  startSeconds?: number;
   /** Cover image from the global catalogue, when there is one. */
   artworkUrl?: string | null;
 };
@@ -142,7 +159,7 @@ export type FilterName =
   | 'Borogodó'
   | 'Paris'
   | 'Los Angeles'
-  | 'Oslo';
+  | 'Oslo' | 'Juno' | 'Moon' | 'Valencia' | 'Clarendon';
 
 export type EffectName = 'Normal' | '4K' | '8K' | 'Blur' | 'Zoom' | 'Shake' | 'Glitch';
 
@@ -162,6 +179,7 @@ export type EditorDraft = {
   id: string;
   name: string;
   savedAt: string;
+  ink?: import('../navigation/storyDrawDraft').StoryDrawStroke[];
   clips: EditorClip[];
   texts: TextOverlay[];
   stickers: StickerOverlay[];

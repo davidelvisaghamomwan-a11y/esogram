@@ -252,7 +252,17 @@ lock is drawn from `GET /users/:username`.
 
 One pipeline: pick (`expo-image-picker`) → `validateMedia` → `uploadMedia` → `createPost`.
 Limits live in `UPLOAD_LIMITS` (`lib/uploads.ts`) and the Worker must enforce the same ones:
-images ≤ 8 MB (jpeg, png, webp, gif), videos ≤ 60 MB and 60 s (mp4, quicktime, webm).
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:7db31f88508002d836df674547716f20f750e918aba4a7ed9f38454ecef4769b -->
+
+images ≤ 8 MB (jpeg, png, webp, gif), videos ≤ 60 MB and 60 s (mp4, quicktime, webm). Studio Reels set `studio_reel: true` on post creation and permit up to 600 seconds within the same byte limit. Duration validation uses reported `media_metadata.duration_ms`, not server decoding.
+
+Post creation accepts `audience` values EVERYONE, FOLLOWERS_ONLY, CLOSE_FRIENDS, FRIENDS (mutual follows), and PRIVATE (author only). The boolean fields `allow_comments`, `allow_duet` and `allow_stitch` default to true. Comment creation enforces the comment setting. Duet and Stitch are stored permissions; they do not create a remix.
+
+`POST /api/editor/captions` accepts authenticated raw video up to 60 MiB and returns `{ words: [{ text, start, end }] }` in source seconds. It shares the voice transcription quota and Deepgram Worker secret. The client requests confirmation before sending the full source for transcription.
+
+<!-- /coderabbit-ai-generated:v1 -->
 The client check is a fast path only, never the security boundary.
 
 Offline (`EXPO_PUBLIC_API_URL` unset) `uploadMedia` returns

@@ -12,7 +12,7 @@
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { router, type Href } from 'expo-router';
 import { guardRestrictedAction } from '@/lib/restrictedActions';
-import { goToPostCrop } from './PostFlow';
+import type { FilterName } from '../types/create';
 import type { RootStackParamList } from './types';
 import type { CreateMode, CreateType, MediaAsset } from '../types/create';
 
@@ -20,6 +20,9 @@ export type EditorHandoff = {
   assets?: MediaAsset[];
   type?: CreateType;
   speed?: number;
+  audioId?: string;
+  audioName?: string;
+  filter?: FilterName;
 };
 
 let editorHandoff: EditorHandoff = {};
@@ -72,20 +75,12 @@ function routeTo(name: string, params: unknown, replace: boolean): void {
   }
   if (name === 'Editor') {
     const assets = Array.isArray(record.assets) ? (record.assets as MediaAsset[]) : [];
-    const videos = assets.filter((asset) => asset.type === 'video');
-    // `direct` opens the editor with photos too (the camera canvas flow),
-    // instead of sending them to the separate crop page.
-    const direct = record.direct === true;
-    if (assets.length && !videos.length && !direct) {
-      const photos = assets.map(({ uri, width, height, filename, creationTime }) => ({
-        uri, width, height, filename, createdAt: creationTime ?? Date.now(),
-      }));
-      goToPostCrop(photos[0], photos, replace);
-      return;
-    }
     editorHandoff = {
-      assets: direct ? assets : videos.length ? videos : undefined,
-      type: direct && record.type === 'post' ? 'post' : 'reel',
+      assets,
+      audioId: typeof record.audioId === 'string' ? record.audioId : undefined,
+      audioName: typeof record.audioName === 'string' ? record.audioName : undefined,
+      type: assets.some(asset => asset.type === 'video') ? 'reel' : 'post',
+      filter: record.filter as FilterName | undefined,
       speed: typeof record.speed === 'number' ? record.speed : undefined,
     };
     if (replace) router.replace('/create-flow/editor' as Href);

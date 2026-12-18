@@ -19,7 +19,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BottomTabNavigator } from './src/components/BottomTabNavigator';
 import type { RootStackParamList } from './src/navigation/types';
 import CameraScreen from './src/screens/CameraScreen';
-import EditorScreen from './src/screens/EditorScreen';
+import CreatorStudio from './src/screens/CreatorStudio';
 import GalleryPicker from './src/screens/GalleryPicker';
 import { colors } from './src/theme';
 
@@ -59,7 +59,7 @@ export default function App() {
                 component={CameraScreen}
                 options={{ animation: 'slide_from_bottom' }}
               />
-              <Stack.Screen name="Editor" component={EditorScreen} />
+              <Stack.Screen name="Editor" component={CreatorStudio} />
             </Stack.Navigator>
           </NavigationContainer>
         </BottomSheetModalProvider>

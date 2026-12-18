@@ -1040,14 +1040,18 @@ export type NewPostInput = {
   audio?: { id: string; name: string; artist: string; artworkUrl?: string | null } | null;
   /** Who can see the post. Defaults to everyone. */
   audience?: PostAudience;
+  studioReel?: boolean;
   /** A reel with `hideFromFeed` stays on Reels and off the home feed. */
   hideFromFeed?: boolean;
   /** A reel with `allowDownloads` false hides the Download button for viewers. */
   allowDownloads?: boolean;
+  allowComments?: boolean;
+  allowDuet?: boolean;
+  allowStitch?: boolean;
 };
 
-/** The three audiences a post or reel can have. */
-export type PostAudience = 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS';
+/** The audiences a post or reel can have. */
+export type PostAudience = 'PRIVATE' | 'FRIENDS' | 'EVERYONE' | 'FOLLOWERS_ONLY' | 'CLOSE_FRIENDS';
 
 /**
  * Creates a post from an uploaded media key.
@@ -1118,7 +1122,11 @@ export async function createPost(
       music_volume: input.musicVolume ?? 1,
       audio: input.audio ?? null,
       audience: input.audience ?? 'EVERYONE',
+      studio_reel: input.studioReel === true,
       hide_from_feed: input.hideFromFeed ?? false,
+      allow_comments: input.allowComments ?? true,
+      allow_duet: input.allowDuet ?? true,
+      allow_stitch: input.allowStitch ?? true,
       allow_downloads: input.allowDownloads ?? true,
       // Extra slides of a carousel post, in the order they were picked.
       media: (input.carousel ?? []).map((slide) => ({

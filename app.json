@@ -58,6 +58,7 @@
     },
     "plugins": [
       "./plugins/withSavedThemeLaunch",
+      "./plugins/withAndroidMinimum",
       "expo-router",
       "expo-background-task",
       "@react-native-firebase/app",
