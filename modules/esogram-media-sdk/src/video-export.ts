@@ -62,8 +62,14 @@ export async function exportVideo(asset: EsogramMediaAsset, recipe: MediaEditRec
       audioTracks,
       transitions: plan.transitions,
     });
-    if (!result.uri || !result.uri.startsWith('file://')) throw new Error('The native video renderer did not return a local MP4 file.');
-    return { uri: result.uri, durationMs: result.durationMs, mimeType: 'video/mp4', renderer: 'native' };
+    if (!result.uri || !result.uri.startsWith('file://')) {
+      throw new Error('The native video renderer did not return a local MP4 file.');
+    }
+    if (!Number.isFinite(result.durationMs) || result.durationMs <= 0) {
+      try { new File(result.uri).delete(); } catch { /* invalid output cleanup is best effort */ }
+      throw new Error('The native video renderer returned an MP4 with an invalid duration.');
+    }
+    return { uri: result.uri, durationMs: Math.round(result.durationMs), mimeType: 'video/mp4', renderer: 'native' };
   } finally {
     // Native export has completed or failed; discard only temporary overlay PNGs.
     overlays.forEach(overlay => {
