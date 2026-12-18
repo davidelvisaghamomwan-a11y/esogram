@@ -158,6 +158,18 @@ enum VideoExporter {
       videoLayer.frame = parentLayer.frame
       parentLayer.addSublayer(videoLayer)
       for overlay in options.overlays {
+        let invalidKeyframe = overlay.keyframes.contains { frame in
+          !frame.timeMs.isFinite || frame.timeMs < 0 ||
+          (frame.x.map { !$0.isFinite } ?? false) ||
+          (frame.y.map { !$0.isFinite } ?? false) ||
+          (frame.scale.map { !$0.isFinite || $0 <= 0 } ?? false) ||
+          (frame.rotation.map { !$0.isFinite } ?? false) ||
+          (frame.opacity.map { !$0.isFinite || $0 < 0 || $0 > 1 } ?? false) ||
+          !["linear", "ease-in", "ease-out", "ease-in-out"].contains(frame.easing)
+        }
+        guard !invalidKeyframe else {
+          throw VideoExporterError.exportFailed("An overlay contains an invalid animation keyframe.")
+        }
         guard overlay.startMs.isFinite, overlay.endMs.isFinite,
               overlay.endMs > overlay.startMs, !overlay.imageUri.isEmpty else { continue }
         guard let url = URL(string: overlay.imageUri), url.isFileURL,
