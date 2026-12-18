@@ -429,9 +429,15 @@ export function EsogramMediaEditor({
               <Pressable accessibilityRole="button" onPress={() => {
                 const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
                 const selected = segments.find(item => item.id === selectedSegmentId) ?? segments[0];
-                if (selected) update({ videoSegments: segments.map(item => item.id === selected.id ? { ...item, speed: selected.speed >= 4 ? 0.25 : selected.speed * 2 } : item) });
+                if (selected) update({ videoSegments: segments.map(item => item.id === selected.id ? { ...item, speed: Math.min(4, selected.speed * 2) } : item) });
                 setExportError(null);
-              }} style={styles.timelineAction}><Text style={styles.timelineActionText}>2× Speed</Text></Pressable>
+              }} style={styles.timelineAction}><Text style={styles.timelineActionText}>Faster</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={() => {
+                const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || Math.max(0, asset.durationMs ?? 0), speed: recipe.speed }];
+                const selected = segments.find(item => item.id === selectedSegmentId) ?? segments[0];
+                if (selected) update({ videoSegments: segments.map(item => item.id === selected.id ? { ...item, speed: Math.max(0.25, selected.speed / 2) } : item) });
+                setExportError(null);
+              }} style={styles.timelineAction}><Text style={styles.timelineActionText}>Slower</Text></Pressable>
             </View>
             <Pressable accessibilityRole="button" onPress={() => {
               const duration = Math.max(0, asset.durationMs ?? 0);
