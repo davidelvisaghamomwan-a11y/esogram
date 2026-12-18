@@ -248,6 +248,32 @@ export default function AiCharactersScreen() {
     if (open) setReplies((await aiCharacters.replies(open.id)).replies);
   });
 
+  async function generateAndScheduleWeek() {
+    if (!selected) throw new Error('Choose an active character first.');
+    const start = new Date(`${scheduleDate}T${scheduleTime}:00`);
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(scheduleDate) || !/^\\d{2}:\\d{2}$/.test(scheduleTime)
+      || !Number.isFinite(start.getTime()) || start.getTime() <= Date.now()) {
+      throw new Error('Choose a valid future start date and time.');
+    }
+    const created: string[] = [];
+    for (let day = 0; day < 7; day += 1) {
+      const publishAt = new Date(start);
+      publishAt.setDate(start.getDate() + day);
+      const dayBrief = [
+        `Create day ${day + 1} of a seven-day original content series for ${selected.name}.`,
+        `Character bio: ${selected.bio}`,
+        `Creator direction: ${brief.trim() || concept.trim() || 'Use the character bio and imported creator references.'}`,
+        'Write one engaging, distinct Esogram social caption. Vary the topic and format across the week. Avoid repeating previous days, do not claim to be a real person, and return only the caption.',
+        `This is day ${day + 1}; make its angle distinct from the other days.`,
+      ].join('\\n');
+      const generated = await aiCharacters.draft({ kind: 'post', characterId: selected.id, brief: dayBrief });
+      const result = await aiCharacters.publish(selected.id, generated.draft, [], null, publishAt.toISOString());
+      created.push(result.id);
+    }
+    await load(filter);
+    setNotice(`Created and scheduled all 7 original text posts for ${selected.name} on Esogram. You can cancel any of them below.`);
+  }
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.background }]}>
       <ScrollView ref={scroll} keyboardShouldPersistTaps="handled"
@@ -327,6 +353,8 @@ export default function AiCharactersScreen() {
                   });
                   setDraft(result.draft);
                 }), !brief.trim())}
+                {!open ? button('Generate and schedule 7 days', () => void perform(generateAndScheduleWeek), false) : null}
+                {!open ? <Text style={{ color: theme.textMuted }}>Creates seven original text-only posts, one per day, starting at the date and time below. They are scheduled on Esogram, not Instagram.</Text> : null}
                 {input(open ? 'Edit reply draft' : 'Edit post draft', draft, setDraft, 500, true)}
                 {!open && <>
                   {button(photos.length ? 'Change post photos' : 'Choose post photos', () => void selectPostPhotos())}
