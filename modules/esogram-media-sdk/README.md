@@ -5,20 +5,23 @@ Esogram's independently maintained photo and video editing SDK.
 ## Design direction
 
 - Dark-first interface with Esogram violet and magenta accents.
-- A hybrid creator workflow: fast Instagram-like photo tools and a TikTok-like multi-clip video timeline.
+- Hybrid creator workflow: fast photo tools and a timeline-oriented video editor.
 - Shared editing vocabulary across Posts, Stories and Reels.
 - No dependency on a proprietary TikTok or Instagram SDK.
 
-## Current milestone
+## Implemented in this milestone
 
-This first package establishes the reusable editor UI, typed edit model, theme tokens and host-app integration contract. It does **not** claim to render edits into final media yet. Preview controls update an edit recipe; a native rendering/export adapter is a separate milestone and must be implemented and device-tested before publishing edited media.
+- Reusable React Native editor shell and theme.
+- Typed photo/video assets and edit recipes.
+- Photo export to a new local JPEG using Expo ImageManipulator.
+- Rotation (90-degree increments) and centered aspect-ratio crops (original, 1:1, 4:5, 9:16) are baked into the exported photo.
+- Source photos are not overwritten.
+- Native video preview through expo-video.
+
+## Not implemented yet
+
+Filter selection is currently stored in the recipe but is **not yet baked into exported pixels**. Brightness, contrast, saturation, text/sticker compositing, drawing, and the GPU filter renderer are pending. Video trim/split/speed/music timeline rendering and final video export are also pending. The app must not treat a recipe or preview as a finished exported asset.
 
 ## Integration
 
-The package is local to the Esogram monorepo. Add it as a workspace/local dependency and import:
-
-```ts
-import { EsogramMediaEditor, type MediaEditRecipe } from '@esogram/media-sdk';
-```
-
-The host app supplies a selected local media URI and handles the final upload to Cloudflare R2 after a verified export.
+The package is local to the Esogram monorepo. The host app supplies a selected local media URI. A successful photo export returns a new local URI; the host app remains responsible for upload to Cloudflare R2 after its normal validation and publishing flow.
