@@ -274,7 +274,7 @@ export default function ReelShare() {
       if (shouldExport) {
         // The native editor SDK is not part of Esogram. Preserve export using
         // dimensions from the selected media when available, otherwise 9:16.
-        const videoInfo: { width: number; height: number } | null = null;
+        const videoInfo = (null as unknown) as { width: number; height: number } | null;
         let captured: CapturedReelOverlay[] = [];
         if (overlayCount > 0) {
           if (!overlayCaptureRef.current) {
