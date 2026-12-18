@@ -6,6 +6,7 @@ import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { BlendMode, Canvas, ColorMatrix, Image as SkiaImage, Path as SkiaPath, Skia, useImage } from '@shopify/react-native-skia';
 import { exportPhoto } from './photo-export';
+import { splitVideoSegment } from './video-timeline';
 import { createPhotoColorMatrix } from './photo-renderer';
 import { esogramMediaTheme as theme } from './theme';
 import {
@@ -84,6 +85,7 @@ export function EsogramMediaEditor({
   const [liveDrawingPoints, setLiveDrawingPoints] = useState<DrawingPoint[]>([]);
   const [stickers, setStickers] = useState<MediaStickerResult[]>([]);
   const [musicQuery, setMusicQuery] = useState('');
+  const [selectedSegmentId, setSelectedSegmentId] = useState('segment-1');
   const [musicResults, setMusicResults] = useState<MediaMusicTrack[]>([]);
   const [musicLoading, setMusicLoading] = useState(false);
   const [stickerLoading, setStickerLoading] = useState(false);
@@ -387,8 +389,42 @@ export function EsogramMediaEditor({
 
       {asset.kind === 'video' && (
         <View style={styles.timeline}>
-          <View style={styles.timelineTop}><Text style={styles.sectionLabel}>TIMELINE</Text><Text style={styles.duration}>{durationLabel}</Text></View>
-          <View style={styles.filmstrip}>{Array.from({ length: 8 }, (_, index) => <View key={index} style={[styles.frame, index === 3 && styles.frameActive]} />)}</View>
+          <View style={styles.timelineTop}><Text style={styles.sectionLabel}>TIMELINE · {recipe.videoSegments?.length ?? 1} CLIP{(recipe.videoSegments?.length ?? 1) === 1 ? '' : 'S'}</Text><Text style={styles.duration}>{durationLabel}</Text></View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filmstrip}>
+            {(recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs, speed: recipe.speed }]).map((segment, index) => (
+              <Pressable key={segment.id} onPress={() => setSelectedSegmentId(segment.id)} style={[styles.frame, { minWidth: 76 }, selectedSegmentId === segment.id && styles.frameActive]}>
+                <Text style={styles.audioTrackText}>Clip {index + 1}</Text>
+                <Text style={styles.infoText}>{((segment.endMs - segment.startMs) / 1000).toFixed(1)}s</Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <View style={styles.timelineTracks}>
+            <Text style={styles.infoText}>VIDEO</Text>
+            <Pressable accessibilityRole="button" onPress={() => {
+              const duration = Math.max(0, asset.durationMs ?? 0);
+              const segments = recipe.videoSegments?.length ? recipe.videoSegments : [{ id: 'segment-1', startMs: recipe.trimStartMs, endMs: recipe.trimEndMs || duration, speed: recipe.speed }];
+              const selected = segments.find(item => item.id === selectedSegmentId) ?? segments[0];
+              const splitAt = selected.startMs + (selected.endMs - selected.startMs) / 2;
+              if (splitAt - selected.startMs < 250 || selected.endMs - splitAt < 250) {
+                setExportError('Select a clip at least 0.5 seconds long to split.');
+                return;
+              }
+              try {
+                const timeline = {
+                  version: 1 as const, sourceUri: asset.uri, sourceDurationMs: duration,
+                  segments: segments.map(item => ({ id: item.id, sourceStartMs: item.startMs, sourceEndMs: item.endMs, speed: item.speed })),
+                  audioTracks: [], muted: recipe.muted,
+                };
+                const result = splitVideoSegment(timeline, selected.id, splitAt);
+                const nextSegments = result.segments.map(item => ({ id: item.id, startMs: item.sourceStartMs, endMs: item.sourceEndMs, speed: item.speed }));
+                update({ videoSegments: nextSegments });
+                setSelectedSegmentId(nextSegments.find(item => item.startMs === selected.startMs)?.id ?? nextSegments[0].id);
+                setExportError(null);
+              } catch (error) {
+                setExportError(error instanceof Error ? error.message : 'Could not split this clip.');
+              }
+            }} style={styles.splitButton}><Text style={styles.primaryActionText}>✂ Split selected clip</Text></Pressable>
+          </View>
           <Pressable accessibilityRole="button" onPress={chooseMusic} style={styles.audioTrack}><Text style={styles.audioTrackText}>♫  {recipe.musicTrack ? recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : 'Add music from Esogram'}</Text></Pressable>
         </View>
       )}
