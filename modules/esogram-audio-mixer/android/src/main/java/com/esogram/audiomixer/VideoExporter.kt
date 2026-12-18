@@ -65,6 +65,18 @@ object VideoExporter {
         val startMs = max(0.0, overlay.startMs)
         val endMs = overlay.endMs
         if (endMs <= startMs) return@forEach
+        val keyframes = overlay.keyframes.orEmpty()
+        val supportedEasing = setOf("linear", "ease-in", "ease-out", "ease-in-out")
+        keyframes.forEach { frame ->
+          if (!frame.timeMs.isFinite() || frame.timeMs < 0.0 ||
+            frame.x?.isFinite() == false || frame.y?.isFinite() == false ||
+            frame.scale?.let { !it.isFinite() || it <= 0.0 } == true ||
+            frame.rotation?.isFinite() == false ||
+            frame.opacity?.let { !it.isFinite() || it < 0.0 || it > 1.0 } == true ||
+            frame.easing !in supportedEasing) {
+            throw IllegalStateException("An overlay contains an invalid animation keyframe.")
+          }
+        }
         val bitmap = decodeBitmap(context, overlay.imageUri)
           ?: throw IllegalStateException("Could not read an overlay image.")
         overlays.add(
@@ -79,7 +91,7 @@ object VideoExporter {
             baseRotation = overlay.rotation.toFloat(),
             overlayWidth = overlay.width,
             overlayHeight = overlay.height,
-            keyframes = overlay.keyframes.orEmpty(),
+            keyframes = keyframes,
           )
         )
       }
