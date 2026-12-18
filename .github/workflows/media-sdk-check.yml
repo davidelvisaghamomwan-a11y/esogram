@@ -21,12 +21,14 @@ on:
   pull_request:
     paths:
       - 'modules/esogram-media-sdk/**'
+      - 'modules/esogram-audio-mixer/**'
       - 'app/media-studio.tsx'
       - 'lib/audius.ts'
       - 'lib/giphy.ts'
       - 'store/createStore.ts'
       - 'scripts/media-sdk-layers.test.mts'
       - 'scripts/media-sdk-keyframes.test.mts'
+      - 'scripts/media-sdk-animation-export.test.mts'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
