@@ -73,9 +73,10 @@ export function createVideoTimelineFromRecipe(asset: EsogramMediaAsset, recipe: 
     id: recipe.musicTrack.id,
     uri: recipe.musicTrack.uri,
     startAtMs: 0,
-    sourceStartMs: 0,
-    sourceEndMs: recipe.musicTrack.durationMs > 0 ? recipe.musicTrack.durationMs : undefined,
-    volume: 1,
+    sourceStartMs: recipe.musicStartMs,
+    sourceEndMs: (recipe.musicEndMs > recipe.musicStartMs ? recipe.musicEndMs : recipe.musicTrack.durationMs) > recipe.musicStartMs
+      ? (recipe.musicEndMs > recipe.musicStartMs ? recipe.musicEndMs : recipe.musicTrack.durationMs) : undefined,
+    volume: recipe.musicVolume,
     loop: false,
   }] : [];
   const editedSegments = recipe.videoSegments?.length
