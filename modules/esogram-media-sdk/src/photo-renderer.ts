@@ -311,3 +311,49 @@ export async function renderVideoOverlay(
   await output.write(bytes);
   return output.uri;
 }
+
+
+export type VideoOverlayLayerResult = { uri: string; x: number; y: number; width: number; height: number };
+
+/** Rasterize one visual layer to a tight transparent image so native rotation pivots around the layer, not the video frame. */
+export async function renderVideoOverlayLayer(
+  layer: PhotoLayer,
+  width: number,
+  height: number,
+): Promise<VideoOverlayLayerResult | null> {
+  const renderWidth = Math.max(1, Math.round(width));
+  const renderHeight = Math.max(1, Math.round(height));
+  const fullUri = await renderVideoOverlay([{ ...layer, opacity: 1 }], renderWidth, renderHeight);
+  if (!fullUri) return null;
+  let contentWidth = renderWidth;
+  let contentHeight = renderHeight;
+  if (layer.type === 'sticker') {
+    contentWidth = layer.width * layer.scale * renderWidth / 1080;
+    contentHeight = layer.height * layer.scale * renderHeight / 1080;
+  } else if (layer.type === 'text') {
+    const fontSize = Math.max(8, layer.fontSize * renderWidth / 1080) * layer.scale;
+    const fontManager = Skia.FontMgr.System();
+    const family = layer.fontFamily === 'System' ? 'sans-serif' : layer.fontFamily;
+    const typeface = fontManager.matchFamilyStyle(family, FontStyle.Normal);
+    const font = Skia.Font(typeface, fontSize);
+    contentWidth = Math.max(fontSize, font.measureText(layer.text).width * layer.scale) + fontSize * 0.7;
+    contentHeight = fontSize * 1.8;
+  }
+  // Drawings use the full canvas because their strokes can span arbitrary points.
+  if (layer.type === 'drawing') {
+    return { uri: fullUri, x: 0.5, y: 0.5, width: renderWidth, height: renderHeight };
+  }
+  const radians = layer.rotation * Math.PI / 180;
+  const rotatedWidth = Math.abs(contentWidth * Math.cos(radians)) + Math.abs(contentHeight * Math.sin(radians));
+  const rotatedHeight = Math.abs(contentWidth * Math.sin(radians)) + Math.abs(contentHeight * Math.cos(radians));
+  const padding = Math.max(8, Math.round(Math.max(contentWidth, contentHeight) * 0.08));
+  const cropWidth = Math.max(1, Math.min(renderWidth, Math.ceil(rotatedWidth + padding * 2)));
+  const cropHeight = Math.max(1, Math.min(renderHeight, Math.ceil(rotatedHeight + padding * 2)));
+  const originX = Math.max(0, Math.min(renderWidth - cropWidth, Math.floor(layer.x * renderWidth - cropWidth / 2)));
+  const originY = Math.max(0, Math.min(renderHeight - cropHeight, Math.floor(layer.y * renderHeight - cropHeight / 2)));
+  const cropped = await ImageManipulator.manipulateAsync(fullUri, [{
+    crop: { originX, originY, width: cropWidth, height: cropHeight },
+  }], { compress: 1, format: ImageManipulator.SaveFormat.PNG });
+  try { new File(fullUri).delete(); } catch { /* cache cleanup is best effort */ }
+  return { uri: cropped.uri, x: layer.x, y: layer.y, width: cropWidth, height: cropHeight };
+}
