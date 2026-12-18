@@ -1220,6 +1220,10 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               ♫ {music ? music.title : 'Add sound'}
             </Text>
           </Pressable>
+        ) : music ? (
+          <View style={styles.soundButton}>
+            <Text style={styles.soundLabel} numberOfLines={1}>♫ {music.title}</Text>
+          </View>
         ) : (
           <Text style={styles.duration}>{totalSeconds.toFixed(1)}s</Text>
         )}
@@ -1395,8 +1399,8 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               </Text>
             </View>
           ) : null}
-          <Pressable accessibilityRole="button" accessibilityLabel="Post" onPress={post} disabled={busy} style={styles.postWide}>
-            <Text style={styles.postLabel}>Post</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Post to feed" onPress={post} disabled={busy} style={styles.postWide}>
+            <Text style={styles.postLabel}>Post to feed</Text>
           </Pressable>
         </View>
       )}
@@ -1622,7 +1626,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                 <Pressable
                   key={preset.name}
                   accessibilityRole="button"
-                  accessibilityLabel={`Filter ${preset.name}`}
+                  accessibilityLabel={`Filter ${preset.name === 'Normal' ? 'None' : preset.name}`}
                   accessibilityState={{ selected }}
                   onPress={() => setFilter(preset.name)}
                   disabled={busy}
@@ -1633,7 +1637,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                       <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(preset.tint, preset.opacity) }]} />
                     ) : null}
                   </View>
-                  <Text style={[styles.filterName, selected && styles.chipLabelSelected]}>{preset.name === 'Normal' ? 'None' : preset.name}</Text>
+                  <Text style={[styles.filterName, selected && styles.chipLabelSelected]}>{preset.name === 'Normal' ? '⊘' : preset.name}</Text>
                 </Pressable>
               );
             })}
@@ -1653,8 +1657,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <Pressable style={styles.sheetBackdrop} accessibilityRole="button" accessibilityLabel="Close sounds" onPress={closeSounds} />
           <View style={styles.soundSheet}>
             <View style={styles.filterHeader}>
-              <Text style={styles.sectionLabel}>Sounds</Text>
-              <ToolButton label="Close" onPress={closeSounds} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Close sounds" onPress={closeSounds} style={styles.iconButton}>
+                <Text style={styles.iconLabel}>✕</Text>
+              </Pressable>
+              <Text style={styles.sheetTitle}>Sounds</Text>
+              <View style={{ width: TOUCH }} />
             </View>
             <TextInput
               value={soundQuery}
@@ -1705,7 +1712,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
                       accessibilityLabel={favourite ? `Remove ${track.title} from favourites` : `Add ${track.title} to favourites`}
                       onPress={() => useMusicStore.getState().toggleSave(track.id, track)}
                       style={styles.iconButton}>
-                      <Text style={styles.iconLabel}>{favourite ? '♥' : '♡'}</Text>
+                      <Text style={styles.iconLabel}>{favourite ? '■' : '□'}</Text>
                     </Pressable>
                     <ToolButton label="Use" disabled={busy} onPress={() => chooseSound(track)} />
                   </View>
@@ -1891,7 +1898,7 @@ function makeStyles(colors: ThemeColors) {
     filtersSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, padding: 16, gap: 12, backgroundColor: colors.surface },
     filterHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     filterTile: { width: TOUCH * 1.5, alignItems: 'center', gap: 6 },
-    filterThumb: { width: TOUCH * 1.5, height: TOUCH * 2, borderRadius: radius.md, overflow: 'hidden', backgroundColor: colors.overlayFill, borderWidth: 3, borderColor: 'transparent' },
+    filterThumb: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, overflow: 'hidden', backgroundColor: colors.overlayFill, borderWidth: 3, borderColor: 'transparent' },
     filterThumbSelected: { borderColor: colors.accent },
     filterName: { color: colors.textMuted, fontSize: 12 },
     soundSheet: { maxHeight: '80%', padding: 16, gap: 12, borderTopLeftRadius: radius.md, borderTopRightRadius: radius.md, backgroundColor: colors.surface },
