@@ -533,9 +533,9 @@ export function EsogramMediaEditor({
               const currentTransition = (recipe.clipTransitions ?? []).find(item => item.afterSegmentId === selectedSegmentId);
               const active = Boolean(currentTransition);
               const maxTransitionMs = index >= 0 && index < segments.length - 1
-                ? Math.floor(Math.min(2000,
+                ? Math.min(2000,
                   (segments[index].endMs - segments[index].startMs) / segments[index].speed,
-                  (segments[index + 1].endMs - segments[index + 1].startMs) / segments[index + 1].speed) / 250) * 250
+                  (segments[index + 1].endMs - segments[index + 1].startMs) / segments[index + 1].speed)
                 : 0;
               return <><Pressable accessibilityRole="button" disabled={!canTransition || (!active && maxTransitionMs < 100)} onPress={() => {
                 const current = recipe.clipTransitions ?? [];
