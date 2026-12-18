@@ -26,16 +26,11 @@ Esogram's independently maintained photo and video editing SDK.
 - GIPHY response normalizer for sticker search results.
 - No GIPHY key is shipped in the SDK. Connect the host app's existing GIPHY integration through a Worker-backed search adapter.
 
-## Still pending
+## Remaining implementation and verification
 
-- Interactive text and sticker controls in the editor UI.
-- Gesture-driven selection, drag, pinch and rotation handles.
-- Brush canvas and eraser UI.
-- Live crop boundary preview.
-- Full-resolution compositing of photo, text, sticker and drawing layers into JPEG.
+- Android and iOS device verification of photo preview/export parity and image quality.
 - Animated GIF sticker rasterization policy for still JPEG export (choose a representative frame; preserve animation in story/video export).
-- Android and iOS device tests and image quality benchmarks.
-- Video trim/split/speed/music timeline rendering and final video export.
+- Native video rendering/export on Android (Media3 Transformer) and iOS (AVFoundation). The current video timeline model validates trims, splits, playback speed and audio-track placement; it is not yet a transcoder and must not be presented as an exported video.
 
 The app must not treat a recipe or preview as a finished exported asset. The SDK remains isolated from Esogram's production editor until integration is explicitly approved.
 
