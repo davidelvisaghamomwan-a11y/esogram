@@ -62,6 +62,29 @@ equal(rampOut.map(item => item.speed), [2, 1, 0.5], 'ramp-out creates three cont
 let rejectedShortRamp = false;
 try { applyVideoSpeedRamp([{ id: 'short', startMs: 0, endMs: 700, speed: 1 }], 'short', 'in'); } catch { rejectedShortRamp = true; }
 ok(rejectedShortRamp, 'speed ramps reject clips that are too short');
+const transitionRecipe = {
+  ...createDefaultRecipe(videoAsset, 'reel'),
+  trimStartMs: 0, trimEndMs: 12000,
+  videoSegments: [
+    { id: 'transition-a', startMs: 0, endMs: 5000, speed: 1 },
+    { id: 'transition-b', startMs: 5000, endMs: 12000, speed: 1 },
+  ],
+  clipTransitions: [{ afterSegmentId: 'transition-a', style: 'fade-black' as const, durationMs: 500 }],
+};
+const transitionPlan = buildVideoTimelinePlan(createVideoTimelineFromRecipe(videoAsset, transitionRecipe));
+equal(transitionPlan.transitions, [{ atMs: 5000, durationMs: 500, style: 'fade-black' }], 'fade transition is placed at the edited clip boundary');
+let rejectedLastClipTransition = false;
+try {
+  buildVideoTimelinePlan(createVideoTimelineFromRecipe(videoAsset, { ...transitionRecipe,
+    clipTransitions: [{ afterSegmentId: 'transition-b', style: 'fade-black', durationMs: 500 }] }));
+} catch { rejectedLastClipTransition = true; }
+ok(rejectedLastClipTransition, 'transitions cannot be attached after the final clip');
+let rejectedLongTransition = false;
+try {
+  buildVideoTimelinePlan(createVideoTimelineFromRecipe(videoAsset, { ...transitionRecipe,
+    clipTransitions: [{ afterSegmentId: 'transition-a', style: 'fade-black', durationMs: 6000 }] }));
+} catch { rejectedLongTransition = true; }
+ok(rejectedLongTransition, 'transition duration cannot exceed either adjacent clip');
 const plan = buildVideoTimelinePlan(timeline);
 equal(plan.outputDurationMs, 9500, 'timeline output duration accounts for per-segment speed');
 equal(plan.sourceUri, 'file:///clip.mp4', 'render plan retains the original source URI');
