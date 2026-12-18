@@ -1,7 +1,20 @@
 import type { CropPreset } from './types';
 
 /** Normalized coordinates keep edits independent of device and preview size. */
+export type LayerKeyframe = {
+  id: string;
+  timeMs: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  rotation?: number;
+  opacity?: number;
+  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
+};
+
 export type NormalizedTransform = {
+  /** Optional animation track. Static layers remain fully backward compatible. */
+  keyframes?: LayerKeyframe[];
   x: number;
   y: number;
   scale: number;
