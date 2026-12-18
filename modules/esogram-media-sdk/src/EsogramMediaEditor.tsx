@@ -219,11 +219,11 @@ export function EsogramMediaEditor({
             ] as const).map(([label, key]) => (
               <View key={key} style={styles.adjustControl}>
                 <Text style={styles.adjustLabel}>{label}</Text>
-                <Pressable accessibilityRole="button" onPress={() => update({ [key]: Math.max(-100, recipe[key] - 5) })} style={styles.adjustButton}>
+                <Pressable accessibilityRole="button" onPress={() => update(key === 'brightness' ? { brightness: Math.max(-100, recipe.brightness - 5) } : key === 'contrast' ? { contrast: Math.max(-100, recipe.contrast - 5) } : { saturation: Math.max(-100, recipe.saturation - 5) })} style={styles.adjustButton}>
                   <Text style={styles.adjustButtonText}>−</Text>
                 </Pressable>
                 <Text style={styles.adjustValue}>{recipe[key]}</Text>
-                <Pressable accessibilityRole="button" onPress={() => update({ [key]: Math.min(100, recipe[key] + 5) })} style={styles.adjustButton}>
+                <Pressable accessibilityRole="button" onPress={() => update(key === 'brightness' ? { brightness: Math.min(100, recipe.brightness + 5) } : key === 'contrast' ? { contrast: Math.min(100, recipe.contrast + 5) } : { saturation: Math.min(100, recipe.saturation + 5) })} style={styles.adjustButton}>
                   <Text style={styles.adjustButtonText}>+</Text>
                 </Pressable>
               </View>
