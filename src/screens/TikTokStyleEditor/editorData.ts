@@ -22,6 +22,19 @@ export type MusicChoice = {
   trackDuration?: number;
 };
 
+/** A timed caption typed by hand. Times are on the timeline, in seconds. */
+export type CaptionItem = {
+  id: string;
+  text: string;
+  start: number;
+  end: number;
+  color: string;
+  /** A CSS colour, or 'transparent' for no background. */
+  background: string;
+  size: 'S' | 'M' | 'L';
+  position: 'top' | 'middle' | 'bottom';
+};
+
 export type EditorDataSource = {
   music: MusicChoice | null;
   /** 0 to 1: the added sound's level in the mix. */
@@ -36,6 +49,7 @@ export type EditorDataSource = {
   texts: unknown[];
   stickers: unknown[];
   drawings: DrawStroke[];
+  captions: CaptionItem[];
 };
 
 /** Four decimals are plenty for a 1080 px frame and keep the saved JSON small. */
@@ -54,6 +68,7 @@ export function buildEditorData(state: EditorDataSource): Record<string, unknown
     music_volume: state.musicVolume,
     voiceover: state.voiceover ? { volume: state.voiceover.volume, duration_ms: state.voiceover.durationMs } : null,
     video_volume: state.videoVolume,
+    captions: state.captions,
     drawings: state.drawings.map((stroke) => ({
       color: stroke.color,
       size: stroke.size,

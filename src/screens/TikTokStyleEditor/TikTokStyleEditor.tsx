@@ -22,7 +22,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from 'expo-audio';
 import { publishSinglePhotoPost } from '@/lib/media/publishPost';
-import { buildEditorData, type DrawStroke, type MusicChoice } from './editorData';
+import { buildEditorData, type CaptionItem, type DrawStroke, type MusicChoice } from './editorData';
 import { fetchGlobalTracks, MUSIC_UNAVAILABLE, type AudioTrack } from '@/lib/globalMusic';
 import { getAudiusStreamUrl } from '@/lib/audius';
 import { useMusicStore } from '@/store/musicStore';
@@ -72,6 +72,7 @@ const TRIM_STEP_SECONDS = 0.5;
 const STICKER_EMOJI = ['😀', '🔥', '❤️', '⭐', '🎉', '✨', '💯', '🙌', '😂', '🌟'];
 const TEXT_FONTS: TextFont[] = ['Classic', 'Modern', 'Bold', 'Typewriter'];
 const TEXT_COLORS = ['#FFFFFF', '#000000', '#FF3B30', '#FF9500', '#FFCC00', '#34C759', '#5AC8FA', '#007AFF', '#5856D6', '#FF2D55'];
+const CAPTION_BACKGROUNDS = ['transparent', 'rgba(0,0,0,0.55)', 'rgba(255,255,255,0.85)', '#FF3B30', '#007AFF'];
 const CAPTURE_WIDTH = 360;
 const CAPTURE_HEIGHT = 640;
 /** Photos are posted at this width; the height follows the screen's shape. */
@@ -194,6 +195,52 @@ function normalisedPoint(event: GestureResponderEvent, width: number, height: nu
   return [Math.min(1, Math.max(0, locationX / width)), Math.min(1, Math.max(0, locationY / height))];
 }
 
+/** Caption sizes are a share of the frame's width, so they scale with the preview and the export. */
+function captionFontSize(size: CaptionItem['size'], width: number) {
+  return width * (size === 'S' ? 0.04 : size === 'L' ? 0.075 : 0.055);
+}
+
+/** One caption, placed at its position. Not interactive. */
+function CaptionNode({ caption, width }: { caption: CaptionItem; width: number }) {
+  const justify = caption.position === 'top' ? 'flex-start' : caption.position === 'middle' ? 'center' : 'flex-end';
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        ...StyleSheet.absoluteFillObject,
+        justifyContent: justify,
+        alignItems: 'center',
+        paddingTop: caption.position === 'top' ? '12%' : 0,
+        paddingBottom: caption.position === 'bottom' ? '12%' : 0,
+        paddingHorizontal: width * 0.05,
+      }}>
+      <View style={{ backgroundColor: caption.background, borderRadius: width * 0.02, paddingHorizontal: width * 0.03, paddingVertical: width * 0.015 }}>
+        <Text
+          style={{
+            color: caption.color,
+            fontSize: captionFontSize(caption.size, width),
+            fontWeight: '700',
+            textAlign: 'center',
+          }}>
+          {caption.text}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** The captions drawn over a frame of the given width. */
+function CaptionLayer({ captions, width }: { captions: CaptionItem[]; width: number }) {
+  if (captions.length === 0) return null;
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {captions.map((caption) => (
+        <CaptionNode key={caption.id} caption={caption} width={width} />
+      ))}
+    </View>
+  );
+}
+
 /**
  * One picture as it is posted: the photo, the filter, and the text and stickers
  * that are on screen during the slide. Not interactive; used only for capture.
@@ -204,6 +251,7 @@ function StaticFrame({
   texts,
   stickers,
   strokes,
+  captions,
   width,
   height,
 }: {
@@ -212,6 +260,7 @@ function StaticFrame({
   texts: TextOverlay[];
   stickers: StickerOverlay[];
   strokes: DrawStroke[];
+  captions: CaptionItem[];
   width: number;
   height: number;
 }) {
@@ -220,6 +269,7 @@ function StaticFrame({
       <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
       {layer ? <View style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} /> : null}
       <DrawingLayer strokes={strokes} width={width} height={height} />
+      <CaptionLayer captions={captions} width={width} />
       {texts.map((item) => (
         <OverlayPlacement key={item.id} x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
           <TextOverlayNode item={item} />
@@ -316,6 +366,9 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
   const savedTracks = useMusicStore((state) => state.savedTracks);
   const libraryTracks = useMusicStore((state) => state.tracks);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const [captionsOpen, setCaptionsOpen] = useState(false);
+  const [captions, setCaptions] = useState<CaptionItem[]>([]);
+  const [editingCaption, setEditingCaption] = useState<string | null>(null);
   const [voiceUri, setVoiceUri] = useState<string | null>(null);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [voiceDurationSec, setVoiceDurationSec] = useState(0);
@@ -506,6 +559,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               strokes={strokes}
               texts={overlaysIn(state.texts, span).filter((item) => item.text.trim())}
               stickers={overlaysIn(state.stickers, span)}
+              captions={overlaysIn(captions, span).filter((item) => item.text.trim())}
               width={screenWidth}
               height={screenHeight}
             />
@@ -526,7 +580,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           music: null,
           audience: PHOTO_AUDIENCE[audience],
           settings: PHOTO_SETTINGS,
-          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover }),
+          editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions }),
           signal: controller.signal,
           onProgress: (value, label) => setProgress({ value, label }),
         });
@@ -539,9 +593,11 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       const total = timelineDuration(state.clips, state.speed);
       const textLayers = state.texts.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
       const stickerLayers = state.stickers.filter((item) => item.end > item.start && item.start < total);
+      const captionLayers = captions.filter((item) => item.text.trim() && item.end > item.start && item.start < total);
       const edited =
         textLayers.length > 0 ||
         stickerLayers.length > 0 ||
+        captionLayers.length > 0 ||
         stateLayer !== null ||
         strokes.length > 0 ||
         state.clips.length > 1 ||
@@ -564,6 +620,15 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
               <OverlayPlacement x={item.x} y={item.y} scale={item.scale} rotation={item.rotation}>
                 <TextOverlayNode item={item} />
               </OverlayPlacement>
+            ),
+          })),
+          ...captionLayers.map((item) => ({
+            start: item.start,
+            end: item.end,
+            node: (
+              <View style={{ width: CAPTURE_WIDTH, height: CAPTURE_HEIGHT }}>
+                <CaptionLayer captions={[item]} width={CAPTURE_WIDTH} />
+              </View>
             ),
           })),
           ...stickerLayers.map((item) => ({
@@ -624,7 +689,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         videoVolume,
         voiceover,
         audience,
-        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover }),
+        editorData: buildEditorData({ ...state, drawings: strokes, music, musicVolume, videoVolume, voiceover, captions }),
         signal: controller.signal,
         onProgress: (value, label) => setProgress({ value, label }),
         onPublish: () => setProgress({ value: 95, label: 'Publishing' }),
@@ -640,7 +705,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
       setPhotoNode(null);
       abortRef.current = null;
     }
-  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover]);
+  }, [audience, busy, cover, coverColor, coverText, capturePhoto, caption, captureCoverVideo, captureOverlay, music, musicVolume, onPosted, picked, screenHeight, screenWidth, strokes, videoVolume, voiceover, captions]);
 
   // Eight frames across the first video, made once when the cover screen opens.
   useEffect(() => {
@@ -881,6 +946,52 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
     setVoiceOpen(false);
   }, [stopVoice, stopVoicePlayback]);
 
+  // Captions: a new one starts at the playhead and lasts two seconds (or less, near the end).
+  const visibleCaptions = captions.filter(isVisible);
+  const editingItem = captions.find((item) => item.id === editingCaption);
+
+  const tenth = (value: number) => Math.round(value * 10) / 10;
+
+  const addCaption = useCallback(() => {
+    const start = Math.min(Math.max(0, playhead), Math.max(0, totalSeconds - 0.5));
+    const end = Math.min(totalSeconds, start + 2);
+    const id = `caption-${Date.now()}`;
+    setCaptions((previous) => [
+      ...previous,
+      {
+        id,
+        text: '',
+        start: tenth(start),
+        end: tenth(Math.max(end, start + 0.5)),
+        color: '#FFFFFF',
+        background: 'rgba(0,0,0,0.55)',
+        size: 'M',
+        position: 'bottom',
+      },
+    ]);
+    setEditingCaption(id);
+  }, [playhead, totalSeconds]);
+
+  const updateCaption = useCallback((id: string, patch: Partial<CaptionItem>) => {
+    setCaptions((previous) => previous.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  }, []);
+
+  const deleteCaption = useCallback((id: string) => {
+    setCaptions((previous) => previous.filter((item) => item.id !== id));
+    setEditingCaption((current) => (current === id ? null : current));
+  }, []);
+
+  // A caption left with no text is dropped when its editor closes.
+  const finishCaption = useCallback(() => {
+    setCaptions((previous) => previous.filter((item) => item.id !== editingCaption || item.text.trim()));
+    setEditingCaption(null);
+  }, [editingCaption]);
+
+  const closeCaptions = useCallback(() => {
+    finishCaption();
+    setCaptionsOpen(false);
+  }, [finishCaption]);
+
   const startDrawing = useCallback(() => {
     setPanel(null);
     setSelection(null);
@@ -930,14 +1041,14 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
         media: picked.map((asset) => ({ uri: asset.uri, type: asset.type, width: asset.width, height: asset.height, duration: asset.duration })),
         caption,
         audience,
-        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover }),
+        editorData: buildEditorData({ ...useEditorStore.getState(), drawings: strokes, music, musicVolume, videoVolume, voiceover, captions }),
       };
       await AsyncStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
       setNotice('Draft saved on this device.');
     } catch {
       setError('Could not save the draft.');
     }
-  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover]);
+  }, [audience, caption, music, musicVolume, picked, strokes, videoVolume, voiceover, captions]);
 
   // Your Story posts the first photo as it was picked: no text, stickers or filter yet.
   const postStory = useCallback(async () => {
@@ -1028,6 +1139,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: withAlpha(layer.color, layer.opacity) }]} />
         ) : null}
         <DrawingLayer strokes={liveStroke ? [...strokes, liveStroke] : strokes} width={screenWidth} height={screenHeight} />
+        <CaptionLayer captions={visibleCaptions} width={screenWidth} />
 
         {visibleTexts.map((item) => (
           <DraggableOverlay
@@ -1124,6 +1236,7 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <RailButton label="Draw" icon="✎" accessibilityLabel="Draw" selected={drawing} disabled={busy} onPress={startDrawing} />
           <RailButton label="Cover" icon="▣" accessibilityLabel="Cover" selected={coverOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCoverOpen(true); }} />
           <RailButton label="Voiceover" icon="🎙" accessibilityLabel="Voiceover" selected={voiceOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setVoiceOpen(true); }} />
+          <RailButton label="Captions" icon="CC" accessibilityLabel="Captions" selected={captionsOpen} disabled={busy} onPress={() => { setPanel(null); setSelection(null); setCaptionsOpen(true); }} />
           {clip.type === 'video' ? <RailButton label="Speed" icon={`${speed}x`} accessibilityLabel="Playback speed" disabled={busy} onPress={cycleSpeed} /> : null}
           {clip.type === 'video' ? <RailButton label="Split" icon="⌇" accessibilityLabel="Split clip" disabled={busy} onPress={split} /> : null}
           <RailButton label="Delete" icon="🗑" accessibilityLabel="Delete clip" disabled={busy || clips.length < 2} onPress={remove} />
@@ -1294,6 +1407,98 @@ export default function TikTokStyleEditor({ assets, initialSpeed = 1, onClose, o
           <ToolButton label="Your Story" disabled={busy} onPress={postStory} />
           <ToolButton label="Save" disabled={busy} onPress={saveDraft} />
           <ToolButton label="Next" disabled={busy} onPress={goNext} />
+        </View>
+      ) : null}
+
+      {/* Captions screen: a list of timed captions to add, edit or delete, and the editor for one caption. */}
+      {captionsOpen && step === 'edit' && !drawing ? (
+        <View style={styles.textScreen}>
+          <View style={styles.textScreenTop}>
+            <Text style={styles.sectionLabel}>Captions</Text>
+            <ToolButton label="Done" onPress={closeCaptions} />
+          </View>
+          {editingItem ? (
+            <ScrollView contentContainerStyle={styles.captionEditor}>
+              <TextInput
+                value={editingItem.text}
+                onChangeText={(text) => updateCaption(editingItem.id, { text })}
+                placeholder="Caption text"
+                placeholderTextColor={colors.textMuted}
+                maxLength={80}
+                multiline
+                style={styles.caption}
+              />
+              <View style={styles.trimRow}>
+                <Text style={styles.sectionLabel}>Start {editingItem.start.toFixed(1)}s</Text>
+                <ToolButton label="−" disabled={editingItem.start <= 0} onPress={() => updateCaption(editingItem.id, { start: tenth(Math.max(0, editingItem.start - 0.5)) })} />
+                <ToolButton label="+" disabled={editingItem.start + 0.5 > editingItem.end - 0.5} onPress={() => updateCaption(editingItem.id, { start: tenth(editingItem.start + 0.5) })} />
+              </View>
+              <View style={styles.trimRow}>
+                <Text style={styles.sectionLabel}>End {editingItem.end.toFixed(1)}s</Text>
+                <ToolButton label="−" disabled={editingItem.end - 0.5 < editingItem.start + 0.5} onPress={() => updateCaption(editingItem.id, { end: tenth(editingItem.end - 0.5) })} />
+                <ToolButton label="+" disabled={editingItem.end >= totalSeconds} onPress={() => updateCaption(editingItem.id, { end: tenth(Math.min(totalSeconds, editingItem.end + 0.5)) })} />
+              </View>
+              <Text style={styles.sectionLabel}>Text colour</Text>
+              <View style={styles.swatchRow}>
+                {TEXT_COLORS.map((color) => (
+                  <Pressable
+                    key={color}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Caption text colour ${color}`}
+                    accessibilityState={{ selected: editingItem.color === color }}
+                    onPress={() => updateCaption(editingItem.id, { color })}
+                    style={[styles.swatch, { backgroundColor: color }, editingItem.color === color && styles.swatchSelected]}
+                  />
+                ))}
+              </View>
+              <Text style={styles.sectionLabel}>Background</Text>
+              <View style={styles.swatchRow}>
+                {CAPTION_BACKGROUNDS.map((background) => (
+                  <Pressable
+                    key={background}
+                    accessibilityRole="button"
+                    accessibilityLabel={background === 'transparent' ? 'No background' : `Caption background ${background}`}
+                    accessibilityState={{ selected: editingItem.background === background }}
+                    onPress={() => updateCaption(editingItem.id, { background })}
+                    style={[styles.swatch, { backgroundColor: background === 'transparent' ? colors.overlayFill : background }, editingItem.background === background && styles.swatchSelected]}
+                  />
+                ))}
+              </View>
+              <View style={styles.audienceRow}>
+                {(['S', 'M', 'L'] as const).map((size) => (
+                  <Pressable key={size} accessibilityRole="button" accessibilityState={{ selected: editingItem.size === size }} onPress={() => updateCaption(editingItem.id, { size })} style={[styles.chip, editingItem.size === size && styles.chipSelected]}>
+                    <Text style={[styles.chipLabel, editingItem.size === size && styles.chipLabelSelected]}>{size === 'S' ? 'Small' : size === 'M' ? 'Medium' : 'Large'}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <View style={styles.audienceRow}>
+                {(['top', 'middle', 'bottom'] as const).map((position) => (
+                  <Pressable key={position} accessibilityRole="button" accessibilityState={{ selected: editingItem.position === position }} onPress={() => updateCaption(editingItem.id, { position })} style={[styles.chip, editingItem.position === position && styles.chipSelected]}>
+                    <Text style={[styles.chipLabel, editingItem.position === position && styles.chipLabelSelected]}>{position[0].toUpperCase() + position.slice(1)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <View style={styles.trimRow}>
+                <ToolButton label="Delete" onPress={() => deleteCaption(editingItem.id)} />
+                <ToolButton label="Done" onPress={finishCaption} />
+              </View>
+            </ScrollView>
+          ) : (
+            <ScrollView contentContainerStyle={styles.captionEditor}>
+              <ToolButton label="Add caption" disabled={busy} onPress={addCaption} />
+              {captions.length === 0 ? <Text style={styles.hint}>No captions yet. A new caption starts at the playhead.</Text> : null}
+              {captions.map((item) => (
+                <View key={item.id} style={styles.soundRow}>
+                  <View style={styles.soundText}>
+                    <Text style={styles.chipLabel} numberOfLines={1}>{item.text.trim() || 'Empty caption'}</Text>
+                    <Text style={styles.hint}>{item.start.toFixed(1)}s – {item.end.toFixed(1)}s</Text>
+                  </View>
+                  <ToolButton label="Edit" onPress={() => setEditingCaption(item.id)} />
+                  <ToolButton label="Delete" onPress={() => deleteCaption(item.id)} />
+                </View>
+              ))}
+            </ScrollView>
+          )}
         </View>
       ) : null}
 
@@ -1702,6 +1907,7 @@ function makeStyles(colors: ThemeColors) {
     recordButton: { width: TOUCH * 1.5, height: TOUCH * 1.5, borderRadius: TOUCH * 0.75, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center' },
     recordButtonActive: { borderWidth: 4, borderColor: colors.text },
     recordLabel: { color: colors.text, fontSize: 24 },
+    captionEditor: { gap: 12, paddingBottom: 24 },
     coverPreview: { alignSelf: 'center', borderRadius: radius.md, overflow: 'hidden' },
     sheetScrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.scrim },
     sheetBackdrop: { flex: 1 },
