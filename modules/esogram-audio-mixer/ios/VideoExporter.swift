@@ -100,14 +100,16 @@ enum VideoExporter {
       }
       let musicAsset = AVURLAsset(url: musicURL)
       let musicDuration = try await musicAsset.load(.duration)
-      guard let sourceMusic = try await musicAsset.loadTracks(withMediaType: .audio).first,
+      let musicDurationMs = musicDuration.seconds * 1000
+      guard musicDuration.isNumeric, musicDurationMs.isFinite, musicDurationMs > 0,
+            track.sourceEndMs <= musicDurationMs,
+            let sourceMusic = try await musicAsset.loadTracks(withMediaType: .audio).first,
             let outputMusic = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
         throw VideoExporterError.invalidMusic
       }
       let startMs = track.sourceStartMs
-      let availableMs = max(0, musicDuration.seconds * 1000 - startMs)
       let remainingTimelineMs = max(0, cursor.seconds * 1000 - track.startAtMs)
-      let clipMs = min(track.sourceEndMs - startMs, min(availableMs, remainingTimelineMs))
+      let clipMs = min(track.sourceEndMs - startMs, remainingTimelineMs)
       guard clipMs > 0 else { throw VideoExporterError.invalidMusic }
       let musicRange = CMTimeRange(
         start: CMTime(seconds: startMs / 1000, preferredTimescale: 600),
