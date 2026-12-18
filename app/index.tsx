@@ -30,7 +30,8 @@ import {
   sendVerificationEmail,
   signIn,
   signInWithGoogleIdToken,
-  signInWithGooglePopup,
+  beginGoogleRedirectSignIn,
+  completeGoogleRedirectSignIn,
   signInWithFacebookAccessToken,
   signOut,
   fetchSessionUser,
@@ -148,6 +149,24 @@ export default function App() {
         // network round-trip must not hold the user on the login screen.
         if (!reactivateMode && !cancelDeletionMode && auth) {
           await auth.authStateReady().catch(() => {});
+          // A browser redirect reloads the page after Google authentication.
+          // Consume that result before the generic session-restoration shortcut,
+          // otherwise a first-time Google user can be sent to Home without a profile.
+          if (Platform.OS === 'web') {
+            const redirected = await completeGoogleRedirectSignIn();
+            if (!active) return;
+            if (redirected) {
+              if (redirected.profile) {
+                router.replace('/home');
+              } else {
+                router.replace({
+                  pathname: '/finish-signup',
+                  params: { name: redirected.displayName },
+                });
+              }
+              return;
+            }
+          }
           if (active && auth.currentUser) {
             router.replace('/home');
             return;
@@ -188,7 +207,10 @@ export default function App() {
     try {
       let signedIn: Awaited<ReturnType<typeof signInWithGoogleIdToken>>;
       if (Platform.OS === 'web') {
-        signedIn = await signInWithGooglePopup();
+        // Full-page redirect avoids blocked or orphaned Firebase popups on
+        // mobile browsers. The result is completed by restoreSession on return.
+        await beginGoogleRedirectSignIn();
+        return;
       } else {
         // Android and iOS use the native Google sheet. Its token carries the
         // Web client in the audience, which is what Firebase accepts.
