@@ -13,10 +13,19 @@ struct VideoOverlayOption: Record {
   @Field var opacity: Double = 1
 }
 
+struct VideoAudioTrackOption: Record {
+  @Field var id: String = ""
+  @Field var uri: String = ""
+  @Field var sourceStartMs: Double = 0
+  @Field var sourceEndMs: Double = 0
+  @Field var volume: Double = 1
+}
+
 struct VideoExportOptions: Record {
   @Field var segments: [VideoSegmentOption] = []
   @Field var overlays: [VideoOverlayOption] = []
   @Field var muted: Bool = false
+  @Field var audioTracks: [VideoAudioTrackOption] = []
   @Field var musicUri: String = ""
   @Field var musicStartMs: Double = 0
   @Field var musicDurationMs: Double = 0
