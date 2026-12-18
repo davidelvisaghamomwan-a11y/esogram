@@ -30,7 +30,10 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import expo.modules.kotlin.Promise
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.max
 import kotlin.math.min
 
@@ -120,7 +123,8 @@ object VideoExporter {
     val audioIds = HashSet<String>()
     for (track in requestedTracks) {
       if (track.id.isBlank() || !audioIds.add(track.id) || track.uri.isBlank() ||
-        !track.sourceStartMs.isFinite() || !track.sourceEndMs.isFinite() ||
+        !track.startAtMs.isFinite() || !track.sourceStartMs.isFinite() || !track.sourceEndMs.isFinite() ||
+        track.startAtMs < 0.0 || track.startAtMs >= expectedDurationMs ||
         track.sourceStartMs < 0.0 || track.sourceEndMs <= track.sourceStartMs ||
         !track.volume.isFinite() || track.volume < 0.0 || track.volume > 1.0) {
         promise.reject("ERR_VIDEO_EXPORT", "An audio track has invalid identity, source trim, or volume.", null)
@@ -129,7 +133,7 @@ object VideoExporter {
       val sourceStartMs = track.sourceStartMs.toLong()
       val requestedDurationMs = (track.sourceEndMs - track.sourceStartMs).toLong()
       val availableMs = readDurationMs(context, track.uri)?.let { max(0L, it - sourceStartMs) } ?: requestedDurationMs
-      val clipDurationMs = min(requestedDurationMs, min(availableMs, expectedDurationMs))
+      val clipDurationMs = min(requestedDurationMs, min(availableMs, expectedDurationMs - track.startAtMs.toLong()))
       if (clipDurationMs <= 0L) {
         promise.reject("ERR_VIDEO_EXPORT", "An audio track trim is outside its source file.", null)
         return
@@ -150,7 +154,14 @@ object VideoExporter {
         .setRemoveVideo(true)
         .setEffects(Effects(listOf(ToInt16PcmAudioProcessor(), gain), emptyList()))
         .build()
-      sequences.add(EditedMediaItemSequence.withAudioFrom(listOf(audioEdited)))
+      val sequenceItems = mutableListOf<EditedMediaItem>()
+      if (track.startAtMs > 0.0) {
+        val silenceFile = createSilenceWav(context, track.startAtMs.toLong())
+        val silenceItem = MediaItem.fromUri(Uri.fromFile(silenceFile))
+        sequenceItems.add(EditedMediaItem.Builder(silenceItem).setRemoveVideo(true).build())
+      }
+      sequenceItems.add(audioEdited)
+      sequences.add(EditedMediaItemSequence.withAudioFrom(sequenceItems))
     }
 
     val compositionBuilder = Composition.Builder(sequences)
@@ -213,6 +224,40 @@ object VideoExporter {
       return StaticOverlaySettings.Builder().setAlphaScale(if (visible) opacity else 0f)
         .setScale(scaleX, scaleY).build()
     }
+  }
+
+  /** Create a short PCM silence prefix so Media3 can place an audio sequence on the timeline. */
+  private fun createSilenceWav(context: Context, durationMs: Long): File {
+    val sampleRate = 48000
+    val channels = 2
+    val bitsPerSample = 16
+    val dataSize = (durationMs.coerceAtLeast(1L) * sampleRate * channels * (bitsPerSample / 8) / 1000L).toInt()
+    val file = File(context.cacheDir, "esogram-silence-${durationMs}-${System.currentTimeMillis()}.wav")
+    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+    header.put("RIFF".toByteArray(Charsets.US_ASCII))
+    header.putInt(36 + dataSize)
+    header.put("WAVE".toByteArray(Charsets.US_ASCII))
+    header.put("fmt ".toByteArray(Charsets.US_ASCII))
+    header.putInt(16)
+    header.putShort(1.toShort())
+    header.putShort(channels.toShort())
+    header.putInt(sampleRate)
+    header.putInt(sampleRate * channels * bitsPerSample / 8)
+    header.putShort((channels * bitsPerSample / 8).toShort())
+    header.putShort(bitsPerSample.toShort())
+    header.put("data".toByteArray(Charsets.US_ASCII))
+    header.putInt(dataSize)
+    FileOutputStream(file).use { output ->
+      output.write(header.array())
+      val zeros = ByteArray(8192)
+      var remaining = dataSize
+      while (remaining > 0) {
+        val count = min(remaining, zeros.size)
+        output.write(zeros, 0, count)
+        remaining -= count
+      }
+    }
+    return file
   }
 
   private fun decodeBitmap(context: Context, uri: String): Bitmap? {
