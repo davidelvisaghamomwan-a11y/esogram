@@ -14,7 +14,7 @@ import {
 } from './layers';
 import {
   createDefaultRecipe, type EsogramMediaAsset, type EsogramMediaMode,
-  type MediaEditRecipe, type MediaFilter, type MediaTool, type CropPreset,
+  type MediaEditRecipe, type MediaFilter, type MediaTool, type CropPreset, type MediaMusicTrack,
 } from './types';
 
 export type MediaStickerResult = {
@@ -30,6 +30,8 @@ type Props = {
   /** Connect this to Esogram's existing Worker-backed searchGifs(query, true). */
   searchStickers?: (query: string) => Promise<MediaStickerResult[]>;
   onStickerUsed?: (id: string) => void;
+  /** Host adapter opens Esogram's real music picker and returns a selected track. */
+  onRequestMusic?: () => Promise<MediaMusicTrack | null>;
 };
 
 const filters: { id: MediaFilter; label: string }[] = [
@@ -51,7 +53,7 @@ const colors = ['#FFFFFF', '#111111', '#FF4D6D', '#FFB703', '#80ED99', '#55C1FF'
 const fonts = ['System', 'serif', 'monospace'];
 
 export function EsogramMediaEditor({
-  asset, mode, onClose, onRecipeChange, onRequestExport, searchStickers, onStickerUsed,
+  asset, mode, onClose, onRecipeChange, onRequestExport, searchStickers, onStickerUsed, onRequestMusic,
 }: Props) {
   const [recipe, setRecipe] = useState(() => createDefaultRecipe(asset, mode));
   const previewImage = useImage(asset.kind === 'photo' ? asset.uri : null);
@@ -156,6 +158,23 @@ export function EsogramMediaEditor({
     } finally { setExporting(false); }
   };
   const chooseCrop = (cropPreset: CropPreset) => update({ cropPreset });
+  const chooseMusic = async () => {
+    if (!onRequestMusic) {
+      setExportError("Connect Esogram's music picker to add a licensed soundtrack.");
+      return;
+    }
+    try {
+      const track = await onRequestMusic();
+      if (track) update({ musicTrack: track });
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Could not open Esogram music.');
+    }
+  };
+  const adjustTrim = (edge: 'start' | 'end', deltaMs: number) => {
+    const duration = Math.max(0, asset.durationMs ?? 0);
+    if (edge === 'start') update({ trimStartMs: Math.max(0, Math.min(recipe.trimEndMs - 500, recipe.trimStartMs + deltaMs)) });
+    else update({ trimEndMs: Math.max(recipe.trimStartMs + 500, Math.min(duration, recipe.trimEndMs + deltaMs)) });
+  };
   const chooseFilter = (filter: MediaFilter) => { setSelectedFilter(filter); update({ filter }); };
   const selectedLayer = recipe.layers.find(layer => layer.id === selectedLayerId);
   // Drawing coordinates are normalized to the actual contained photo, not
@@ -330,7 +349,7 @@ export function EsogramMediaEditor({
         <View style={styles.timeline}>
           <View style={styles.timelineTop}><Text style={styles.sectionLabel}>TIMELINE</Text><Text style={styles.duration}>{durationLabel}</Text></View>
           <View style={styles.filmstrip}>{Array.from({ length: 8 }, (_, index) => <View key={index} style={[styles.frame, index === 3 && styles.frameActive]} />)}</View>
-          <View style={styles.audioTrack}><Text style={styles.audioTrackText}>♫  Add music</Text></View>
+          <Pressable accessibilityRole="button" onPress={chooseMusic} style={styles.audioTrack}><Text style={styles.audioTrackText}>♫  {recipe.musicTrack ? recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : 'Add music from Esogram'}</Text></Pressable>
         </View>
       )}
 
@@ -345,6 +364,28 @@ export function EsogramMediaEditor({
           ))}
         </ScrollView>
 
+        {activeTool === 'trim' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Trim points · edits are saved in the project recipe.</Text>
+          <View style={styles.adjustControl}><Text style={styles.adjustLabel}>Start · {(recipe.trimStartMs / 1000).toFixed(1)}s</Text>
+            <Pressable onPress={() => adjustTrim('start', -500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+            <Pressable onPress={() => adjustTrim('start', 500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+          </View>
+          <View style={styles.adjustControl}><Text style={styles.adjustLabel}>End · {(recipe.trimEndMs / 1000).toFixed(1)}s</Text>
+            <Pressable onPress={() => adjustTrim('end', -500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>−</Text></Pressable>
+            <Pressable onPress={() => adjustTrim('end', 500)} style={styles.adjustButton}><Text style={styles.adjustButtonText}>＋</Text></Pressable>
+          </View>
+          <Text style={styles.infoText}>Selected duration: {Math.max(0, recipe.trimEndMs - recipe.trimStartMs) / 1000}s</Text>
+        </View>}
+        {activeTool === 'speed' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>Playback speed</Text>
+          <View style={styles.cropRow}>{[0.25, 0.5, 1, 1.5, 2, 3, 4].map(speed => <Pressable key={speed} onPress={() => update({ speed })} style={[styles.cropButton, recipe.speed === speed && styles.cropButtonActive]}><Text style={[styles.cropButtonText, recipe.speed === speed && styles.toolTextActive]}>{speed}×</Text></Pressable>)}</View>
+          <Pressable onPress={() => update({ muted: !recipe.muted })} style={styles.cropButton}><Text style={styles.cropButtonText}>{recipe.muted ? 'Unmute original audio' : 'Mute original audio'}</Text></Pressable>
+        </View>}
+        {activeTool === 'music' && <View style={styles.infoPanel}>
+          <Text style={styles.infoText}>{recipe.musicTrack ? 'Selected: ' + recipe.musicTrack.title + ' · ' + recipe.musicTrack.artist : "Choose a real track from Esogram's connected music library."}</Text>
+          <Pressable onPress={chooseMusic} style={styles.primaryAction}><Text style={styles.primaryActionText}>{recipe.musicTrack ? 'Change music' : 'Choose music'}</Text></Pressable>
+          {recipe.musicTrack ? <Pressable onPress={() => update({ musicTrack: null })}><Text style={styles.infoText}>Remove soundtrack</Text></Pressable> : null}
+        </View>}
         {activeTool === 'filters' && <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
             {filters.map(filter => <Pressable key={filter.id} onPress={() => chooseFilter(filter.id)} style={styles.filterChoice}>
@@ -415,7 +456,7 @@ export function EsogramMediaEditor({
           <Pressable onPress={() => patchSelected({ rotation: (selectedLayer.rotation + 15) % 360 })} style={styles.adjustButton}><Text style={styles.adjustButtonText}>↻</Text></Pressable>
           <Pressable onPress={() => { changeLayers(removePhotoLayer(recipe.layers, selectedLayer.id)); setSelectedLayerId(null); }} style={styles.deleteButton}><Text style={styles.deleteText}>Delete</Text></Pressable>
         </View>}
-        {activeTool !== 'filters' && activeTool !== 'adjust' && activeTool !== 'crop' && activeTool !== 'text' && activeTool !== 'stickers' && <View style={styles.infoPanel}><Text style={styles.infoText}>{toolDescription(activeTool)}</Text></View>}
+        {activeTool !== 'filters' && activeTool !== 'adjust' && activeTool !== 'crop' && activeTool !== 'text' && activeTool !== 'stickers' && activeTool !== 'trim' && activeTool !== 'speed' && activeTool !== 'music' && <View style={styles.infoPanel}><Text style={styles.infoText}>{toolDescription(activeTool)}</Text></View>}
       </View>
       {exportError ? <Text style={styles.exportError}>{exportError}</Text> : null}
       <View style={styles.footer}><Text style={styles.footerHint}>{mode.toUpperCase()} · {asset.kind.toUpperCase()}</Text><Text style={styles.footerHint}>Edits stay in your draft until exported</Text></View>
