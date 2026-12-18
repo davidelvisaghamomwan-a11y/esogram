@@ -73,7 +73,7 @@ const routes = aiCharacterRoutes({
     const { task, name } = JSON.parse(prompt);
     return `${name}: sample ${task.includes('reply') ? 'reply' : 'draft'} for local verification.`;
   },
-  generateImage: async (_env, prompt) => { assert.match(prompt, /image/i); return Uint8Array.from([255, 216, 255, 217]); },
+  generateImage: async (_env, prompt) => { assert.match(prompt, /image|photo|photograph/i); return Uint8Array.from([255, 216, 255, 217]); },
   inspectMedia: async () => { scanCount++; throw new Error('scanner unavailable'); },
   json,
   HttpError,

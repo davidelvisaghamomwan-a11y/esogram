@@ -1537,7 +1537,7 @@ async function musicArtistSearch(request, env) {
  * a one hour cache for the same username, and a cached answer costs no credit.
  */
 async function instagramProfile(request, env) {
-  await requireUser(request, env);
+  await requireModerator(request, env);
   if (!env.SERPAPI_API_KEY) {
     throw new HttpError(503, 'instagram_not_configured', 'Instagram search is not configured on the server');
   }
@@ -1580,6 +1580,9 @@ async function instagramProfile(request, env) {
   const profile = payload.profile_results ?? {};
   if (!profile.username) {
     throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
+  }
+  if (profile.is_private === true) {
+    throw new HttpError(403, 'instagram_profile_private', 'Only public Instagram profiles can be imported.');
   }
   const picture = (item) =>
     item.serpapi_display_url || item.display_url || item.serpapi_thumbnail_src || item.thumbnail_src || null;
@@ -10763,10 +10766,18 @@ async function deleteVoiceMessage(request, env, params) {
 
 async function requireAiCharacterAdmin(request, env) {
   const claims = await requestClaims(request, env);
-  if (claims?.email_verified !== true || normalizedEmail(claims.email) !== ADMIN_EMAIL) {
-    throw new HttpError(claims ? 403 : 401, 'admin_required', 'Sign in as the verified Esogram administrator.');
+  if (!claims) throw new HttpError(401, 'unauthorized', 'Sign in first.');
+  if (claims.email_verified !== true) {
+    throw new HttpError(403, 'staff_verification_required', 'Verify your email before using AI Character Studio.');
   }
-  return requireAdmin(request, env);
+  const email = normalizedEmail(claims.email);
+  const isAdmin = email === ADMIN_EMAIL;
+  const isModerator = !isAdmin && Boolean(await one(env,
+    'SELECT id FROM platform_moderators WHERE lower(email) = ? LIMIT 1', email));
+  if (!isAdmin && !isModerator) {
+    throw new HttpError(403, 'staff_required', 'AI Character Studio is available only to Esogram administrators and moderators.');
+  }
+  return requireUser(request, env);
 }
 
 const ROUTES = [
