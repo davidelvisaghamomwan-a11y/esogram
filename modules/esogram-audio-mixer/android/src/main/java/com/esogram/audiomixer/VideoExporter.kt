@@ -305,9 +305,9 @@ object VideoExporter {
       return StaticOverlaySettings.Builder()
         .setAlphaScale(if (visible) transform.opacity.coerceIn(0f, 1f) else 0f)
         .setScale(scaleX * relativeScale, scaleY * relativeScale)
-        .setRotationDegrees(rotationDelta)
-        .setOverlayFrameAnchor(baseX * 2f - 1f, baseY * 2f - 1f)
-        .setBackgroundFrameAnchor(transform.x * 2f - 1f, transform.y * 2f - 1f)
+        .setRotationDegrees(-rotationDelta)
+        .setOverlayFrameAnchor(baseX * 2f - 1f, 1f - baseY * 2f)
+        .setBackgroundFrameAnchor(transform.x * 2f - 1f, 1f - transform.y * 2f)
         .build()
     }
   }
