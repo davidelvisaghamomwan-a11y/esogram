@@ -9,6 +9,7 @@ enum VideoExporterError: LocalizedError {
   case exportUnavailable
   case exportFailed(String)
   case missingOverlay(String)
+  case invalidMusic
 
   var errorDescription: String? {
     switch self {
@@ -17,6 +18,7 @@ enum VideoExporterError: LocalizedError {
     case .exportUnavailable: return "This device could not create a video export session."
     case .exportFailed(let message): return message
     case .missingOverlay(let uri): return "Could not read the exported overlay image: \(uri)"
+    case .invalidMusic: return "The selected soundtrack trim is outside the audio file."
     }
   }
 }
@@ -25,9 +27,7 @@ enum VideoExporter {
   static func export(videoURL: URL, options: VideoExportOptions) async throws -> [String: Any] {
     let source = AVURLAsset(url: videoURL)
     let sourceVideoTracks = try await source.loadTracks(withMediaType: .video)
-    guard let sourceVideo = sourceVideoTracks.first else {
-      throw VideoExporterError.missingVideoTrack
-    }
+    guard let sourceVideo = sourceVideoTracks.first else { throw VideoExporterError.missingVideoTrack }
 
     let sourceDuration = try await source.load(.duration)
     let sourceDurationMs = sourceDuration.seconds * 1000
@@ -39,23 +39,18 @@ enum VideoExporter {
     guard !validSegments.isEmpty else { throw VideoExporterError.invalidSegments }
 
     let composition = AVMutableComposition()
-    guard let outputVideo = composition.addMutableTrack(
-      withMediaType: .video,
-      preferredTrackID: kCMPersistentTrackID_Invalid
-    ) else {
+    guard let outputVideo = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
       throw VideoExporterError.exportUnavailable
     }
 
-    let sourceAudio: AVAssetTrack?
-    if options.muted {
-      sourceAudio = nil
-    } else {
-      sourceAudio = try await source.loadTracks(withMediaType: .audio).first
+    let sourceAudio: AVAssetTrack? = options.muted ? nil : try await source.loadTracks(withMediaType: .audio).first
+    let outputAudio = sourceAudio == nil ? nil : composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+    var audioMixInputs: [AVAudioMixInputParameters] = []
+    if let outputAudio {
+      let parameters = AVMutableAudioMixInputParameters(track: outputAudio)
+      parameters.setVolume(1, at: .zero)
+      audioMixInputs.append(parameters)
     }
-    let outputAudio = sourceAudio == nil ? nil : composition.addMutableTrack(
-      withMediaType: .audio,
-      preferredTrackID: kCMPersistentTrackID_Invalid
-    )
 
     var cursor = CMTime.zero
     for segment in validSegments {
@@ -79,14 +74,34 @@ enum VideoExporter {
       cursor = CMTimeAdd(cursor, outputSegmentDuration)
     }
 
+    if !options.musicUri.isEmpty && options.musicDurationMs > 0 {
+      guard let musicURL = URL(string: options.musicUri) else { throw VideoExporterError.invalidMusic }
+      let musicAsset = AVURLAsset(url: musicURL)
+      let musicDuration = try await musicAsset.load(.duration)
+      guard let sourceMusic = try await musicAsset.loadTracks(withMediaType: .audio).first,
+            let outputMusic = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+        throw VideoExporterError.invalidMusic
+      }
+      let startMs = max(0, options.musicStartMs)
+      let requestedMs = options.musicDurationMs
+      let availableMs = max(0, musicDuration.seconds * 1000 - startMs)
+      let clipMs = min(requestedMs, min(availableMs, cursor.seconds * 1000))
+      guard clipMs > 0 else { throw VideoExporterError.invalidMusic }
+      let musicRange = CMTimeRange(
+        start: CMTime(seconds: startMs / 1000, preferredTimescale: 600),
+        duration: CMTime(seconds: clipMs / 1000, preferredTimescale: 600)
+      )
+      try outputMusic.insertTimeRange(musicRange, of: sourceMusic, at: .zero)
+      let parameters = AVMutableAudioMixInputParameters(track: outputMusic)
+      parameters.setVolume(Float(min(1, max(0, options.musicVolume))), at: .zero)
+      audioMixInputs.append(parameters)
+    }
+
     let preferredTransform = try await sourceVideo.load(.preferredTransform)
     let naturalSize = try await sourceVideo.load(.naturalSize)
-    let transformedRect = CGRect(origin: .zero, size: naturalSize)
-      .applying(preferredTransform).standardized
+    let transformedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform).standardized
     let renderSize = CGSize(width: abs(transformedRect.width), height: abs(transformedRect.height))
-    let normalizedTransform = preferredTransform.concatenating(
-      CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY)
-    )
+    let normalizedTransform = preferredTransform.concatenating(CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY))
 
     let videoComposition = AVMutableVideoComposition()
     videoComposition.renderSize = renderSize
@@ -104,16 +119,13 @@ enum VideoExporter {
       parentLayer.frame = CGRect(origin: .zero, size: renderSize)
       videoLayer.frame = parentLayer.frame
       parentLayer.addSublayer(videoLayer)
-
       for overlay in options.overlays {
         guard overlay.startMs.isFinite, overlay.endMs.isFinite,
               overlay.endMs > overlay.startMs, !overlay.imageUri.isEmpty else { continue }
         guard let url = URL(string: overlay.imageUri), url.isFileURL,
-              let image = UIImage(contentsOfFile: url.path),
-              let cgImage = image.cgImage else {
+              let image = UIImage(contentsOfFile: url.path), let cgImage = image.cgImage else {
           throw VideoExporterError.missingOverlay(overlay.imageUri)
         }
-
         let overlayLayer = CALayer()
         overlayLayer.frame = parentLayer.bounds
         overlayLayer.contents = cgImage
@@ -121,11 +133,11 @@ enum VideoExporter {
         overlayLayer.contentsGravity = .resize
         overlayLayer.opacity = 0
         parentLayer.addSublayer(overlayLayer)
-
         let start = max(0, overlay.startMs) / 1000
         let duration = (overlay.endMs - overlay.startMs) / 1000
+        let opacity = Float(min(1, max(0, overlay.opacity)))
         let animation = CAKeyframeAnimation(keyPath: "opacity")
-        animation.values = [0, min(1, max(0, overlay.opacity)), min(1, max(0, overlay.opacity)), 0]
+        animation.values = [0, opacity, opacity, 0]
         animation.keyTimes = [0, 0.001, 0.999, 1]
         animation.beginTime = AVCoreAnimationBeginTimeAtZero + start
         animation.duration = duration
@@ -133,41 +145,34 @@ enum VideoExporter {
         animation.isRemovedOnCompletion = false
         overlayLayer.add(animation, forKey: "esogram-overlay-visibility")
       }
-      videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(
-        postProcessingAsVideoLayer: videoLayer,
-        in: parentLayer
-      )
+      videoComposition.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: videoLayer, in: parentLayer)
     }
 
-    let outputURL = FileManager.default.temporaryDirectory
-      .appendingPathComponent("esogram-video-export-\(UUID().uuidString).mp4")
-    guard let exporter = AVAssetExportSession(
-      asset: composition,
-      presetName: AVAssetExportPresetHighestQuality
-    ) else {
+    let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("esogram-video-export-\(UUID().uuidString).mp4")
+    guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality) else {
       throw VideoExporterError.exportUnavailable
     }
     exporter.outputURL = outputURL
     exporter.outputFileType = .mp4
     exporter.videoComposition = videoComposition
+    if !audioMixInputs.isEmpty {
+      let audioMix = AVMutableAudioMix()
+      audioMix.inputParameters = audioMixInputs
+      exporter.audioMix = audioMix
+    }
     exporter.shouldOptimizeForNetworkUse = true
 
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       exporter.exportAsynchronously {
         switch exporter.status {
-        case .completed:
-          continuation.resume()
+        case .completed: continuation.resume()
         case .failed, .cancelled:
           continuation.resume(throwing: exporter.error ?? VideoExporterError.exportFailed("Video export failed."))
-        default:
-          continuation.resume(throwing: VideoExporterError.exportFailed("Video export ended unexpectedly."))
+        default: continuation.resume(throwing: VideoExporterError.exportFailed("Video export ended unexpectedly."))
         }
       }
     }
 
-    return [
-      "uri": outputURL.absoluteString,
-      "durationMs": Int((cursor.seconds * 1000).rounded()),
-    ]
+    return ["uri": outputURL.absoluteString, "durationMs": Int((cursor.seconds * 1000).rounded())]
   }
 }
