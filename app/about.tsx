@@ -1,6 +1,6 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Link } from 'expo-router';
-import { Head } from 'expo-router/head';
+import Head from 'expo-router/head';
 
 const features = [
   ['Photos and videos', 'Share moments with your community.'],
