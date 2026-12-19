@@ -44,7 +44,6 @@ for (const url of ['https://esogram.com/', 'https://esogram.com/about', 'https:/
 }
 console.log('SEO export verification passed: homepage, About, Privacy Policy, canonical URLs, social metadata, JSON-LD, robots.txt and sitemap.xml.');
 
-if (!/^\\s*<\\?xml version="1\\.0" encoding="UTF-8"\\?>/i.test(sitemap)) fail('sitemap XML declaration');
 if (!/^\s*<\?xml version="1\.0" encoding="UTF-8"\?>/i.test(sitemap)) fail('sitemap XML declaration');
 if (!/<urlset\s+xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">[\s\S]*<\/urlset>\s*$/.test(sitemap)) fail('sitemap XML root or namespace');
 const entries = [...sitemap.matchAll(/<url>([\s\S]*?)<\/url>/g)].map(([, entry]) => {
