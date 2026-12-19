@@ -53,9 +53,12 @@ export default function Root({ children }: { children: ReactNode }) {
         <meta name="application-name" content="Esogram" />
         <meta name="theme-color" content="#09090f" />
         <meta name="robots" content="index,follow,max-image-preview:large" />
+        <link rel="canonical" href="https://esogram.com/" />
+        <title>Esogram — Share More. Connect Better.</title>
         <link rel="icon" href="/favicon.ico" />
         <meta property="og:type" content="website" />
         <meta property="og:site_name" content="Esogram" />
+        <meta property="og:url" content="https://esogram.com/" />
         <meta property="og:title" content="Esogram — Share More. Connect Better." />
         <meta property="og:description" content={description} />
         <meta name="twitter:card" content="summary" />
