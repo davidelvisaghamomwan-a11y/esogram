@@ -1552,6 +1552,11 @@ async function instagramProfile(request, env) {
   endpoint.searchParams.set('engine', 'instagram_profile');
   endpoint.searchParams.set('profile_id', raw);
   endpoint.searchParams.set('api_key', env.SERPAPI_API_KEY);
+  const pageToken = String(new URL(request.url).searchParams.get('next_page_token') ?? '').trim();
+  if (pageToken) {
+    if (pageToken.length > 4096) throw new HttpError(400, 'invalid_instagram_page_token', 'The Instagram page token is invalid.');
+    endpoint.searchParams.set('next_page_token', pageToken);
+  }
 
   let status = 0;
   let payload = null;
@@ -1578,7 +1583,7 @@ async function instagramProfile(request, env) {
   }
 
   const profile = payload.profile_results ?? {};
-  if (!profile.username) {
+  if (!profile.username && !pageToken) {
     throw new HttpError(404, 'instagram_profile_not_found', 'This Instagram profile was not found');
   }
   if (profile.is_private === true) {
@@ -1631,10 +1636,11 @@ async function instagramProfile(request, env) {
       videoUrl = await extractPublicVideoUrl(shortcode || item?.shortcode, isReel || item?.product_type === 'clips');
     }
     const hasPlayableVideo = video && typeof videoUrl === 'string' && /^https:\/\//i.test(videoUrl);
+    // Never import a video/Reel cover as if it were the actual video.
+    if (video && !hasPlayableVideo) return null;
     const url = hasPlayableVideo ? videoUrl : image;
     if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return null;
     return {
-      // A cover remains an image unless a real downloadable MP4 was found.
       type: hasPlayableVideo ? 'video' : fallbackType,
       url,
       thumbnail: image,
@@ -1642,13 +1648,13 @@ async function instagramProfile(request, env) {
       height: Number(item?.original_height ?? item?.dimensions?.height ?? item?.height ?? 0) || null,
     };
   };
-  const posts = await Promise.all((Array.isArray(profile.posts) ? profile.posts : []).slice(0, 30).map(async (post) => {
+  const posts = await Promise.all((Array.isArray(profile.posts) ? profile.posts : []).map(async (post) => {
     const children = Array.isArray(post.carousel_media) ? post.carousel_media
       : Array.isArray(post.carousel) ? post.carousel
       : Array.isArray(post.sidecar_to_children) ? post.sidecar_to_children
       : Array.isArray(post.sidecar?.children) ? post.sidecar.children : [];
     const isReel = post.product_type === 'clips' || post.product_type === 'reels' || Boolean(post.is_reel);
-    const media = (await Promise.all((children.length ? children : [post]).slice(0, 10)
+    const media = (await Promise.all((children.length ? children : [post])
       .map((item) => normalizeMedia(item, 'image', post.shortcode, isReel))))
       .filter(Boolean);
     return {
@@ -1666,7 +1672,7 @@ async function instagramProfile(request, env) {
 
   return json({
     profile: {
-      username: String(profile.username),
+      username: String(profile.username || raw),
       fullName: profile.full_name ?? null,
       bio: profile.biography ?? null,
       externalUrl: profile.external_url ?? null,
@@ -1680,6 +1686,7 @@ async function instagramProfile(request, env) {
       hasReels: Boolean(profile.has_reels),
     },
     posts,
+    nextPageToken: payload.serpapi_pagination?.next_page_token ?? null,
   });
 }
 
