@@ -93,9 +93,24 @@ export class ApiError extends Error {
   }
 }
 
-async function ensureServerLoginSession(firebaseToken: string): Promise<string> {
-  const uid = auth?.currentUser?.uid ?? '';
+let sessionRegistration: { uid: string; result: Promise<string> } | undefined;
+
+function ensureServerLoginSession(firebaseToken: string): Promise<string> {
+  const uid = auth?.currentUser?.uid;
+  if (!uid) return Promise.reject(new ApiError('Sign in to continue.', 401, 'session_required'));
+  if (sessionRegistration?.uid === uid) return sessionRegistration.result;
+  // Push, Inbox and Activity can all open an authenticated request on login.
+  // Reuse the same server session so logout revokes the one that owns push.
+  const result = loadOrCreateServerLoginSession(firebaseToken, uid).finally(() => {
+    if (sessionRegistration?.result === result) sessionRegistration = undefined;
+  });
+  sessionRegistration = { uid, result };
+  return result;
+}
+
+async function loadOrCreateServerLoginSession(firebaseToken: string, uid: string): Promise<string> {
   const existing = await getAuthSessionToken();
+  if (auth?.currentUser?.uid !== uid) throw new ApiError('Account changed.', 409, 'account_changed');
   if (existing && uid && existing.startsWith(`${uid}:`)) return existing.slice(uid.length + 1);
   if (existing) await deleteAuthSessionToken();
   const deviceName = Device.deviceName || Device.modelName || (Platform.OS === 'ios' ? 'iPhone or iPad' : Platform.OS === 'android' ? 'Android device' : 'Web browser');
@@ -112,6 +127,7 @@ async function ensureServerLoginSession(firebaseToken: string): Promise<string> 
   }
   const data = await response.json() as { session_token?: string };
   if (!data.session_token) throw new ApiError('The server did not return a secure device session', 502, 'session_token_missing');
+  if (auth?.currentUser?.uid !== uid) throw new ApiError('Account changed.', 409, 'account_changed');
   const saved = await setAuthSessionToken(`${uid}:${data.session_token}`);
   if (!saved) {
     await fetch(`${API_BASE}/api/auth/sessions/current`, { method: 'DELETE', headers: { Authorization: `Bearer ${firebaseToken}`, 'x-esogram-session': data.session_token } }).catch(() => {});

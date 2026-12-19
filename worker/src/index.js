@@ -137,6 +137,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS thread_members (thread_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (thread_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, sender_id TEXT NOT NULL, body TEXT, media_key TEXT, created_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS message_reads (message_id TEXT NOT NULL, user_id TEXT NOT NULL, read_at TEXT NOT NULL, PRIMARY KEY (message_id, user_id))`,
+  `CREATE TABLE IF NOT EXISTS private_message_reads (message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (message_id, user_id))`,
   `CREATE TABLE IF NOT EXISTS push_tokens (user_id TEXT NOT NULL, token TEXT NOT NULL, platform TEXT, created_at TEXT NOT NULL, PRIMARY KEY (user_id, token))`,
   `CREATE TABLE IF NOT EXISTS user_settings (user_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (user_id, key))`,
   `CREATE TABLE IF NOT EXISTS auth_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, device_name TEXT NOT NULL, platform TEXT NOT NULL, client TEXT NOT NULL, system TEXT NOT NULL, ip TEXT, city TEXT, region TEXT, country TEXT, created_at TEXT NOT NULL, last_active_at TEXT NOT NULL, revoked_at TEXT)`,
@@ -293,7 +294,7 @@ async function initializeSchema(env) {
   // A mature database already has most columns. Read their names in one D1
   // round trip, avoiding dozens of failed ALTER requests on every cold start.
   // If introspection fails, run the original migration statements instead.
-  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories'];
+  const tables = ['ads', 'users', 'calls', 'posts', 'messages', 'notifications', 'stories', 'push_tokens'];
   const knownColumns = new Map();
   try {
     const results = await env.DB.batch(tables.map((table) => env.DB.prepare(`PRAGMA table_info(${table})`)));
@@ -344,6 +345,10 @@ async function initializeSchema(env) {
   await addColumn('ALTER TABLE messages ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0');
   await addColumn('ALTER TABLE messages ADD COLUMN story_id TEXT');
   await addColumn('ALTER TABLE notifications ADD COLUMN story_id TEXT');
+  await addColumn('ALTER TABLE notifications ADD COLUMN thread_id TEXT');
+  await addColumn('ALTER TABLE push_tokens ADD COLUMN session_id TEXT');
+  await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token)');
+  await run(env, 'CREATE INDEX IF NOT EXISTS idx_push_tokens_session ON push_tokens (session_id)');
   await addColumn('ALTER TABLE stories ADD COLUMN shared_story_id TEXT');
   await addColumn('ALTER TABLE stories ADD COLUMN allow_reshare INTEGER NOT NULL DEFAULT 0');
   // Usernames are case-insensitive: Alice, alice and ALICE are one handle.
@@ -1279,15 +1284,21 @@ async function sendFcmPush(env, userId, tokens, body, data) {
             notification: { title: 'Esogram', body },
             // Every value must be a string for FCM data messages.
             data: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value ?? '')])),
-            android: { priority: 'high', notification: { channelId: 'default', sound: 'default' } },
+            android: { priority: 'high', notification: {
+              channelId: data.screen === 'chat' ? 'messages' : 'default',
+              sound: 'default',
+            } },
             apns: { payload: { aps: { sound: 'default', badge: 1 } } },
           },
         }),
       });
-      if (response.status === 404 || response.status === 400) {
-        const detail = await response.clone().json().catch(() => ({}));
-        if (/registration-token-not-registered|invalid-registration-token|UNREGISTERED|INVALID_ARGUMENT/i.test(JSON.stringify(detail))) {
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        if (detail?.error?.details?.some?.((item) =>
+          item?.['@type'] === 'type.googleapis.com/google.firebase.fcm.v1.FcmError' && item.errorCode === 'UNREGISTERED')) {
           await dropPushToken(env, userId, token);
+        } else {
+          console.error('FCM rejected push', response.status, typeof detail?.error?.status === 'string' ? detail.error.status : '');
         }
       }
     })
@@ -1301,13 +1312,20 @@ async function sendFcmPush(env, userId, tokens, body, data) {
  */
 async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
   try {
-    const rows = await all(env, 'SELECT token FROM push_tokens WHERE user_id = ?', userId);
+    const rows = await all(env, `SELECT pt.token FROM push_tokens pt WHERE pt.user_id = ?
+      AND (pt.session_id IS NULL OR EXISTS (SELECT 1 FROM auth_sessions s WHERE s.id = pt.session_id
+        AND s.revoked_at IS NULL AND datetime(s.last_active_at) > datetime('now','-90 days')))`, userId);
     const tokens = rows.map((row) => row.token).filter(Boolean);
     if (!tokens.length) return;
-    const actor = await one(env, 'SELECT username FROM users WHERE id = ?', actorId);
+    const [actor, recipient] = await Promise.all([
+      one(env, 'SELECT username FROM users WHERE id = ?', actorId),
+      one(env, 'SELECT firebase_uid FROM users WHERE id = ?', userId),
+    ]);
     const handle = actor?.username ? '@' + actor.username : 'Someone';
     const body =
-      type === 'message'
+      type === 'story_reply'
+        ? handle + ' replied to your story'
+        : type === 'message'
         ? handle + ' sent you a message'
         : type === 'like'
           ? handle + ' liked your post'
@@ -1317,22 +1335,33 @@ async function sendPush(env, userId, actorId, type, postId = null, extra = {}) {
             : type === 'story_mention' ? handle + ' mentioned you in their story'
             : type === 'caption_mention' ? handle + ' mentioned you in a caption'
             : type === 'comment_mention' ? handle + ' mentioned you in a comment'
-            : handle + ' started following you';
-    // Keys must match what utils/notificationDeepLink.ts reads: postId,
-    // threadId, username. A snake_case key would arrive but open nothing.
+            : type === 'follow_request' ? handle + ' requested to follow you'
+            : type === 'follow' ? handle + ' started following you'
+            : type === 'message_request_accepted' ? handle + ' accepted your message request'
+            : type === 'note_reply' ? handle + ' replied to your note'
+            : handle + ' sent you an update';
+    // Keep the old fields for installed clients. The new pair only names known screens.
+    const screen = extra.threadId ? 'chat' : type === 'tag' ? 'tag'
+      : extra.target === 'comments' ? 'comments' : type === 'story_mention' && extra.storyId ? 'story'
+      : postId ? 'post' : type === 'follow' && actor?.username ? 'profile'
+      : type === 'follow_request' ? 'follow_requests' : 'activity';
+    const id = extra.threadId || postId || extra.storyId || (screen === 'profile' ? actor.username : '') || extra.notificationId || '';
     const data = {
-      type,
-      actorId,
+      type, id, screen, actorId,
       postId: postId ?? '',
-      ...(type === 'follow' && actor?.username ? { username: actor.username } : null),
+      ...(recipient?.firebase_uid ? { recipientUid: recipient.firebase_uid } : null),
+      ...(extra.notificationId ? { eventId: extra.notificationId } : null),
+      ...(screen === 'profile' ? { username: actor.username } : null),
       ...(extra.threadId ? { threadId: extra.threadId } : null),
       ...(extra.storyId ? { storyId: extra.storyId } : null),
       ...(extra.target ? { target: extra.target } : null),
     };
     const expoTokens = tokens.filter(isExpoPushToken);
     const fcmTokens = tokens.filter((token) => !isExpoPushToken(token));
-    if (expoTokens.length) await sendExpoPush(env, userId, expoTokens, body, data);
-    if (fcmTokens.length) await sendFcmPush(env, userId, fcmTokens, body, data);
+    await Promise.all([
+      expoTokens.length ? sendExpoPush(env, userId, expoTokens, body, data) : null,
+      fcmTokens.length ? sendFcmPush(env, userId, fcmTokens, body, data) : null,
+    ]);
   } catch (err) {
     // Push delivery must never make a successful like/comment/message fail.
     console.error('push delivery failed', String(err?.message ?? err));
@@ -1365,17 +1394,13 @@ function inBackground(request, work) {
  */
 async function notify(request, env, userId, actorId, type, postId = null, extra = {}) {
   if (userId === actorId) return;
+  const notificationId = crypto.randomUUID();
   await run(
     env,
-    'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at) VALUES (?,?,?,?,?,?)',
-    crypto.randomUUID(),
-    userId,
-    actorId,
-    type,
-    postId,
-    now()
+    'INSERT INTO notifications (id, user_id, actor_id, type, post_id, created_at, thread_id) VALUES (?,?,?,?,?,?,?)',
+    notificationId, userId, actorId, type, postId, now(), extra.threadId ?? null
   );
-  inBackground(request, sendPush(env, userId, actorId, type, postId, extra));
+  inBackground(request, sendPush(env, userId, actorId, type, postId, { ...extra, notificationId }));
 }
 
 /* -------------------------------------------------------------------------- */
@@ -4003,6 +4028,7 @@ async function storyReply(request, env, params) {
   statements.push(env.DB.prepare('INSERT INTO messages (id, thread_id, sender_id, body, kind, story_id, created_at) VALUES (?,?,?,?,?,?,?)')
     .bind(crypto.randomUUID(), thread.id, user.id, text, 'story_reply', params.id, createdAt));
   await env.DB.batch(statements);
+  await notify(request, env, story.user_id, user.id, 'story_reply', null, { threadId: thread.id });
   return json({ ok: true, thread_id: thread.id });
 }
 
@@ -4250,6 +4276,7 @@ async function notifications(request, env) {
       type: row.type,
       post_id: row.post_id,
       story_id: story?.id ?? null,
+      thread_id: row.thread_id ?? null,
       post_thumbnail: mediaUrl(request, story ? (story.poster_key || (story.media_type === 'IMAGE' ? story.media_key : null)) : row.post_thumbnail),
       created_at: row.created_at,
       read_at: row.read_at,
@@ -4313,6 +4340,9 @@ async function listThreads(request, env) {
               WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_username,
             (SELECT u.avatar_key FROM thread_members tm JOIN users u ON u.id = tm.user_id
               WHERE tm.thread_id = t.id AND tm.user_id != ? LIMIT 1) AS peer_avatar,
+            (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.sender_id != ?
+              AND NOT EXISTS (SELECT 1 FROM message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)
+              AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)) AS unread_count,
             pf.pinned, pf.muted, pf.muted_until, pf.theme_id, pf.wallpaper_id, pf.quick_emoji
        FROM threads t
        LEFT JOIN thread_prefs pf ON pf.thread_id = t.id AND pf.user_id = ?
@@ -4323,12 +4353,16 @@ async function listThreads(request, env) {
     user.id,
     user.id,
     user.id,
+    user.id,
+    user.id,
+    user.id,
     limit
   );
   return json(
     rows.map((row) => ({
       id: row.id,
       created_at: row.created_at,
+      unread_count: Number(row.unread_count ?? 0),
       last_message: row.last_body,
       last_message_at: row.last_at,
       pinned: Boolean(Number(row.pinned ?? 0)),
@@ -4411,10 +4445,25 @@ async function markThreadRead(request, env, params) {
   const ids = Array.isArray(body.messageIds) ? [...new Set(body.messageIds.filter((id) => typeof id === 'string'))].slice(0, 200) : [];
   if (!ids.length) return json({ ok: true });
   const setting = await one(env, "SELECT value FROM user_settings WHERE user_id=? AND key='readReceipts'", user.id);
-  if (setting && setting.value !== 'true') return json({ ok: true });
-  const placeholders = ids.map(() => '?').join(',');
-  await run(env, `INSERT OR IGNORE INTO message_reads (message_id,user_id,read_at)
-    SELECT id,?,? FROM messages WHERE thread_id=? AND sender_id!=? AND id IN (${placeholders})`, user.id, now(), params.id, user.id, ...ids);
+  const messageIds = JSON.stringify(ids);
+  const readAt = now();
+  const mark = setting && setting.value !== 'true'
+    ? env.DB.prepare(`INSERT OR IGNORE INTO private_message_reads (message_id,user_id)
+        SELECT id,? FROM messages WHERE thread_id=? AND sender_id!=? AND id IN (SELECT value FROM json_each(?))`)
+      .bind(user.id, params.id, user.id, messageIds)
+    : env.DB.prepare(`INSERT OR IGNORE INTO message_reads (message_id,user_id,read_at)
+        SELECT id,?,? FROM messages WHERE thread_id=? AND sender_id!=? AND id IN (SELECT value FROM json_each(?))
+        AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id=messages.id AND mr.user_id=?)`)
+      .bind(user.id, readAt, params.id, user.id, messageIds, user.id);
+  await env.DB.batch([
+    mark,
+    env.DB.prepare(`UPDATE notifications SET read_at = ? WHERE user_id = ? AND thread_id = ? AND read_at IS NULL
+      AND type IN ('message','story_reply') AND NOT EXISTS (
+        SELECT 1 FROM messages m WHERE m.thread_id = ? AND m.sender_id != ?
+          AND NOT EXISTS (SELECT 1 FROM message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?)
+          AND NOT EXISTS (SELECT 1 FROM private_message_reads mr WHERE mr.message_id = m.id AND mr.user_id = ?))`)
+      .bind(readAt, user.id, params.id, params.id, user.id, user.id, user.id),
+  ]);
   return json({ ok: true });
 }
 
@@ -4761,16 +4810,29 @@ function parseByteRange(value) {
 async function savePushToken(request, env) {
   const user = await requireUser(request, env);
   const body = await request.json().catch(() => ({}));
-  const token = String(body.token ?? '').trim();
-  if (!token) throw new HttpError(400, 'missing_token', 'No device token');
-  await run(
-    env,
-    'INSERT OR REPLACE INTO push_tokens (user_id, token, platform, created_at) VALUES (?,?,?,?)',
-    user.id,
-    token,
-    String(body.platform ?? ''),
-    now()
-  );
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+  const platform = body.platform;
+  if (!/^[A-Za-z0-9_:\-\[\]]{1,4096}$/.test(token) || !['android', 'ios'].includes(platform)) {
+    throw new HttpError(400, 'invalid_token', 'Provide a valid push token and device platform');
+  }
+  const sessionToken = request.headers.get('x-esogram-session');
+  if (!sessionToken) throw new HttpError(401, 'session_revoked', 'Sign in on this device before registering push');
+  const session = await one(env, `SELECT id FROM auth_sessions WHERE user_id = ? AND token_hash = ?
+    AND revoked_at IS NULL AND datetime(last_active_at) > datetime('now','-90 days')`,
+    user.firebase_uid ?? user.id, await hashSessionToken(sessionToken));
+  if (!session) throw new HttpError(401, 'session_revoked', 'Sign in on this device before registering push');
+
+  // The same app install can switch accounts. Move its token atomically, and
+  // replace rotated tokens for this session without dropping other devices.
+  const results = await env.DB.batch([
+    env.DB.prepare(`DELETE FROM push_tokens WHERE (token = ? OR session_id = ?)
+      AND EXISTS (SELECT 1 FROM auth_sessions WHERE id = ? AND revoked_at IS NULL)`)
+      .bind(token, session.id, session.id),
+    env.DB.prepare(`INSERT INTO push_tokens (user_id,token,platform,created_at,session_id)
+      SELECT ?,?,?,?,id FROM auth_sessions WHERE id = ? AND revoked_at IS NULL`)
+      .bind(user.id, token, platform, now(), session.id),
+  ]);
+  if (!results[1]?.meta?.changes) throw new HttpError(401, 'session_revoked', 'This device signed out before registration');
   return json({ ok: true });
 }
 
@@ -6059,7 +6121,10 @@ async function revokeAuthSession(request, env, params) {
   if (!target) throw new HttpError(404, 'session_not_found', 'This login session was not found or is already signed out');
   if (target.token_hash === currentHash) throw new HttpError(400, 'cannot_revoke_current', 'Use Log out to end the current session');
   const ts = now(), cf = request.cf ?? {}, ip = request.headers.get('CF-Connecting-IP') ?? null;
-  await run(env, 'UPDATE auth_sessions SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL', ts, target.id, claims.sub);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE id=? AND user_id=? AND revoked_at IS NULL').bind(ts, target.id, claims.sub),
+    env.DB.prepare('DELETE FROM push_tokens WHERE session_id=?').bind(target.id),
+  ]);
   await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
     crypto.randomUUID(), claims.sub, target.id, 'session_revoked', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
   return json({ success: true, revoked_session_id: target.id });
@@ -6072,7 +6137,10 @@ async function revokeOtherAuthSessions(request, env) {
   if (!current) throw new HttpError(401, 'session_revoked', 'This login session is no longer active');
   const ts = now(), cf = request.cf ?? {}, ip = request.headers.get('CF-Connecting-IP') ?? null;
   const rows = await all(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND revoked_at IS NULL AND id<>?', claims.sub, current.id);
-  await run(env, 'UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND id<>?', ts, claims.sub, current.id);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND id<>?').bind(ts, claims.sub, current.id),
+    env.DB.prepare('DELETE FROM push_tokens WHERE session_id IN (SELECT id FROM auth_sessions WHERE user_id=? AND id<>?)').bind(claims.sub, current.id),
+  ]);
   for (const row of rows) await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
     crypto.randomUUID(), claims.sub, row.id, 'session_revoked', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
   return json({ success: true, revoked_count: rows.length });
@@ -6084,7 +6152,10 @@ async function revokeCurrentAuthSession(request, env) {
   const row = await one(env, 'SELECT id FROM auth_sessions WHERE user_id=? AND token_hash=? AND revoked_at IS NULL', claims.sub, hash);
   if (row) {
     const ts = now(), cf = request.cf ?? {}, ip = request.headers.get('CF-Connecting-IP') ?? null;
-    await run(env, 'UPDATE auth_sessions SET revoked_at=? WHERE id=?', ts, row.id);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE auth_sessions SET revoked_at=? WHERE id=?').bind(ts, row.id),
+      env.DB.prepare('DELETE FROM push_tokens WHERE session_id=?').bind(row.id),
+    ]);
     await run(env, 'INSERT INTO login_activity_audit (id,user_id,session_id,action,ip,city,region,country,created_at) VALUES (?,?,?,?,?,?,?,?,?)',
       crypto.randomUUID(), claims.sub, row.id, 'logout', ip, cf.city ?? null, cf.region ?? null, cf.country ?? null, ts);
   }
@@ -11237,6 +11308,14 @@ export default {
       const websiteHost = url.hostname === 'esogram.com' || url.hostname === 'www.esogram.com';
       const backendPath = url.pathname === '/api' || url.pathname.startsWith('/api/') ||
         url.pathname === '/media' || url.pathname.startsWith('/media/');
+      // Consolidate public website URLs on the canonical apex host without
+      // changing API or media traffic that may still use the www hostname.
+      if (url.hostname === 'www.esogram.com' && !backendPath &&
+          (request.method === 'GET' || request.method === 'HEAD')) {
+        const canonicalUrl = new URL(request.url);
+        canonicalUrl.hostname = 'esogram.com';
+        return Response.redirect(canonicalUrl.toString(), 301);
+      }
       if (websiteHost && !backendPath && (request.method === 'GET' || request.method === 'HEAD') && env.ASSETS) {
         return await env.ASSETS.fetch(request);
       }

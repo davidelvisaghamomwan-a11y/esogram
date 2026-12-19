@@ -24,6 +24,7 @@ export type ThreadRow = {
   created_at: string;
   last_message: string | null;
   last_message_at: string | null;
+  unread_count?: number;
   peer: { username?: string | null; avatar_url?: string | null } | null;
 };
 
@@ -52,13 +53,14 @@ export async function fetchThreads(limit?: number): Promise<ThreadRow[] | null> 
   }
 }
 
-export async function markThreadRead(threadId: string, messageIds: string[]): Promise<void> {
-  if (!messageIds.length) return;
+export async function markThreadRead(threadId: string, messageIds: string[]): Promise<boolean> {
+  if (!messageIds.length) return false;
   try {
     await apiRequest(`/api/threads/${encodeURIComponent(threadId)}/read`, {
       method: 'POST', body: JSON.stringify({ messageIds }),
     });
-  } catch { /* A later refresh retries the receipt. */ }
+    return true;
+  } catch { return false; }
 }
 
 export async function fetchThreadMessages(threadId: string, limit?: number): Promise<MessageRow[] | null> {

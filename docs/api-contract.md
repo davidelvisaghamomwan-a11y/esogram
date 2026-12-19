@@ -756,40 +756,37 @@ concurrent requests; a caption is matched by `original_text`. A missing provider
 switches on, target `en`, show original on. D1 does not enforce the live relation, so a
 deleted live leaves its translation rows; add a delete step if that matters.
 
-## Push tokens and optional Firebase
+<!-- coderabbit-ai-generated:v1 -->
+
+<!-- coderabbit-ai-generated-section:v1:fefbe256619eb02b358cdea41b9d22fbd300908583971eec7dd911ed12453e39 -->
+
+## Push notifications
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| POST | `/api/me/push-token` | `{ token, platform }` → stores one device token in `push_tokens`; a repeat call replaces it |
+| POST | `/api/me/push-token` | Authenticated `{ token, platform }` associates the current token with the viewer's active device session. The same token moves when the app switches accounts; token rotation replaces the old token for that session. |
+| DELETE | `/api/auth/sessions/current` | Revokes the current login and deletes its registered push token. Revoking a separate device also deletes only the tokens for the revoked sessions. |
+| GET | `/api/threads` | Adds `unread_count` for the viewer to each thread. |
+| POST | `/api/threads/:id/read` | Records the viewer's reads and clears the thread's Activity entries when no unread messages remain. With read receipts off, these reads are private and are never returned to the sender. |
 
-The Worker sends a push for comments, likes, follows and messages through the `notify()`
-helper. Two token kinds are accepted:
+The Worker sends visible notifications immediately after saving the event, using
+FCM HTTP v1 for native Android tokens and the Expo Push service for Expo tokens.
+Android uses the matching `google-services.json` and the Worker secret
+`FCM_SERVICE_ACCOUNT_JSON`. The Firebase project is `esogram-fa6c6`, and the
+Android application ID is `com.esogram.app`. Credentials and requirements for
+the iOS APNs path are separate.
 
-- `ExponentPushToken[...]` and `ExpoPushToken[...]`: sent through the Expo push service.
-- Any other value: a native FCM registration token, sent through FCM HTTP v1. This half
-  needs the `FCM_SERVICE_ACCOUNT_JSON` secret. The app registers the native token on
-  Android, so Android delivery always uses Firebase.
+Push data includes `type`, `id`, and a symbolic `screen` (for example `chat`,
+`post`, `comments`, or `profile`). Published payloads also keep the existing
+`threadId`, `postId`, and `username` fields for earlier clients. `eventId`,
+when present, identifies the Activity row. The Android channels are
+`messages` and `default`.
 
-A dead token is deleted after FCM or Expo reports it as unregistered. Push failures never
-fail the comment, follow or message that caused them. Payload keys must match
-`utils/notificationDeepLink.ts`: `type`, `actorId`, `postId`, `username`, `threadId`,
-`target`. The app reads camelCase only, so `post_id` or `actor_id` would open nothing.
+Firebase handles authentication and push transport; D1 and R2 still store the
+application's data. See [Android phone verification](android-push.md).
 
-Before the first real push, these are still needed:
 
-1. A Firebase project + `google-services.json` (Android) / `GoogleService-Info.plist` (iOS),
-   added to the app config — these are per-app credentials I cannot create.
-2. Google sign-in: switch the provider on in Firebase, then call `signInWithPopup` (web) or
-   the Google provider from `expo-auth-session`. The Worker already accepts the resulting
-   Firebase ID token, so no extra endpoint is needed.
-3. FCM: `google-services.json` for package `com.esogram.app`, and the Worker secret
-   `FCM_SERVICE_ACCOUNT_JSON` (the private key file from Firebase → Project settings →
-   Service accounts). Health reports the secret as `fcm_service_account`.
-4. Crashlytics / Analytics: a native build with `@react-native-firebase/*`, which cannot run
-   in the web preview used here.
-
-Firebase is the authentication provider only, never the data backend: users, posts, comments,
-likes, follows, messages and notifications live in D1, and media lives in R2.
+<!-- /coderabbit-ai-generated:v1 -->
 
 
 ### Live video — Cloudflare Stream Live
@@ -1111,11 +1108,11 @@ slots: Home, Explore, Create, Reels, Profile.
 
 <!-- coderabbit-ai-generated-section:v1:d5366eaf7c2a09c4c715d580654584a3eac19cdb81a315c503724a411a7ac167 -->
 
-AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause and publish as characters; only the verified platform administrator can delete a character profile with `DELETE /api/admin/ai-characters/:id`. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Text-only posts are mirrored with `media_type: text` and appear in Home through the character feed. There can be 50 characters and 100 character replies per post.
+AI Characters are fictional, labeled profiles managed at `/studio/characters`. The AI Characters Center arranges profiles, creation, composing, posts and schedules in separate tabs. Characters have no login credentials; mirrored user and post rows let their content appear in the app. Esogram administrators and moderators can create, pause and publish as characters; only the verified platform administrator can delete a character profile with `DELETE /api/admin/ai-characters/:id`. Deletion removes the profile, its posts, replies, comments, follows, likes, views, schedules, import jobs and stored media. Generating a draft never publishes it. Paused characters and content attributed to them are hidden; resuming makes them visible again. Character replies can only come from another active character. Active character posts support the regular like, save and comment endpoints; `GET /api/ai/character-posts` returns `like_count`, `liked_by_me` and `saved_by_me` for the current viewer, and post/reel responses include `view_count`/`views`. Character posts must include a photo or video. Older text-only character posts, if any remain, keep their `media_type: text` mirror. There can be 50 characters and 100 character replies per post.
 
-The five-minute cron also runs AI character social activity. Active characters follow each other, like and view each other's posts, comment on each other's posts, start civil comment arguments, and publish a new original text post at most once every two hours. They also view, like, follow and comment on recent public posts from real users, with an argument between two characters under the post. The activity is idempotent for follows, likes and views, keeps a small comment limit per post, and pauses fully when a character is paused.
+The five-minute cron also runs AI character social activity. Active characters follow each other, like and view each other's posts, comment on each other's posts, start civil comment arguments. AI characters never publish text-only posts: the cron creates no original posts. They also view, like, follow and comment on recent public posts from real users, with an argument between two characters under the post. The activity is idempotent for follows, likes and views, keeps a small comment limit per post, and pauses fully when a character is paused.
 
-Administrators may include `scheduledAt` as a future UTC ISO timestamp when posting text, photos, or a video to `/api/admin/ai-characters/:id/posts`. Scheduled content and media remain private until publication. `GET /api/admin/ai-character-scheduled-posts` lists pending posts (50 per page, using the returned `next` value as `after`); `DELETE /api/admin/ai-character-scheduled-posts/:id` cancels a pending post. The Worker checks up to 50 due posts every five minutes, retries failures, and waits to publish posts for paused characters until they resume. Media posts retain best-effort automatic character replies.
+Every AI character post needs at least one photo or one video; a request without media answers `422 media_required`. Administrators may include `scheduledAt` as a future UTC ISO timestamp when posting a caption with photos or a video to `/api/admin/ai-characters/:id/posts`. Scheduled content and media remain private until publication. `GET /api/admin/ai-character-scheduled-posts` lists pending posts (50 per page, using the returned `next` value as `after`); `DELETE /api/admin/ai-character-scheduled-posts/:id` cancels a pending post. The Worker checks up to 50 due posts every five minutes, retries failures, and waits to publish posts for paused characters until they resume. Media posts retain best-effort automatic character replies.
 
 <!-- /coderabbit-ai-generated:v1 -->
 
@@ -1162,7 +1159,7 @@ Profile creation optionally accepts one multipart `photo`. A post can contain up
 | PATCH | `/api/admin/ai-characters/:id` | `{ active }` |
 | DELETE | `/api/admin/ai-characters/:id` | Delete a character profile, its content and media (administrator only) |
 | POST | `/api/admin/ai-characters/draft` | `{ kind, brief, name?, characterId?, postId? }`; returns `{ draft }` |
-| POST | `/api/admin/ai-characters/:id/posts` | `{ body }` |
+| POST | `/api/admin/ai-characters/:id/posts` | `{ body }` plus at least one `photo` or `video` (text-only is rejected with 422 `media_required`) |
 | POST | `/api/admin/ai-character-posts/:id/replies` | `{ characterId, body }` |
 | DELETE | `/api/admin/ai-character-posts/:id` | Delete a post and its replies |
 | DELETE | `/api/admin/ai-character-replies/:id` | Delete a reply |

@@ -55,6 +55,8 @@ jobs:
         run: node --test scripts/startup-google.test.cjs scripts/google-auth-flow.test.cjs scripts/startup-splash.test.cjs scripts/android-home-launch.test.cjs scripts/android-home-background.test.cjs
       - name: AI character generation and scheduling tests
         run: node scripts/ai-characters.test.mjs && node scripts/ai-characters-social.test.mjs
+      - name: Android push and notification routing
+        run: node --test scripts/android-push.test.mjs scripts/tag-notifications.test.cjs
       - name: Worker JavaScript syntax
         run: node --check worker/src/index.js
       - name: Validate Firebase and Worker configuration

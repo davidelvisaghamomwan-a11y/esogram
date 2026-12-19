@@ -1,5 +1,6 @@
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Link } from 'expo-router';
+import Head from 'expo-router/head';
 
 const features = [
   ['Photos and videos', 'Share moments with your community.'],
@@ -11,7 +12,22 @@ const features = [
 
 export default function AboutEsogram() {
   return (
-    <ScrollView contentContainerStyle={styles.page}>
+    <>
+      <Head>
+        <title>About Esogram — Social Photos, Videos, Stories &amp; Reels</title>
+        <meta name="description" content="Learn about Esogram, the social networking app for sharing photos, videos, Stories and Reels, discovering creators and connecting through messages." />
+        <meta name="robots" content="index,follow,max-image-preview:large" />
+        <link rel="canonical" href="https://esogram.com/about" />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="Esogram" />
+        <meta property="og:title" content="About Esogram — Social Photos, Videos, Stories &amp; Reels" />
+        <meta property="og:description" content="Learn about Esogram, the social networking app for sharing photos, videos, Stories and Reels, discovering creators and connecting through messages." />
+        <meta property="og:url" content="https://esogram.com/about" />
+        <meta name="twitter:card" content="summary" />
+        <meta name="twitter:title" content="About Esogram — Social Photos, Videos, Stories &amp; Reels" />
+        <meta name="twitter:description" content="Learn about Esogram, the social networking app for sharing photos, videos, Stories and Reels, discovering creators and connecting through messages." />
+      </Head>
+      <ScrollView contentContainerStyle={styles.page}>
       <View style={styles.container}>
         <Text style={styles.eyebrow}>ABOUT THE PLATFORM</Text>
         <Text style={styles.title}>Meet Esogram</Text>
@@ -41,7 +57,8 @@ export default function AboutEsogram() {
         </Text>
         <Link href="/" style={styles.link}>Go to Esogram</Link>
       </View>
-    </ScrollView>
+      </ScrollView>
+    </>
   );
 }
 

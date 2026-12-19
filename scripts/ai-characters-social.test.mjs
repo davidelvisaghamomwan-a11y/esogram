@@ -125,15 +125,12 @@ assert.equal(repeat.views, 0);
 assert.equal(repeat.comments, 0);
 assert.deepEqual(counts(), beforeRepeat);
 
-// Three hours later a character also publishes one original text post.
+// Three hours later no character publishes an original post: AI posts need a photo or video.
 const later = '2026-12-12T03:00:00.000Z';
+const postsBefore = db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n;
 const auto = await runAiCharacterSocialActivity(env, later, generateText);
-assert.equal(auto.posts, 1);
-const autoPost = db.prepare('SELECT id, character_id, body FROM ai_character_posts ORDER BY created_at DESC, id DESC LIMIT 1').get();
-assert.ok(autoPost.body.length > 0);
-const mirrored = db.prepare('SELECT media_type, hide_from_feed FROM posts WHERE id=?').get(autoPost.id);
-assert.deepEqual({ ...mirrored }, { media_type: 'text', hide_from_feed: 1 });
-assert.equal(db.prepare(`SELECT COUNT(*) AS n FROM likes WHERE post_id=?`).get(autoPost.id).n, 2);
+assert.equal(auto.posts, 0);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_character_posts').get().n, postsBefore);
 
 // A paused character does not act.
 db.prepare("UPDATE ai_characters SET active=0 WHERE id='nova'").run();
