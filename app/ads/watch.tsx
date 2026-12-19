@@ -32,6 +32,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AD_UNITS } from '@/config/ads';
 import { Confetti } from '@/components/verified/Confetti';
 import { getMobileAds, hasNativeAds } from '@/lib/ads/mobileAds';
+import { useAdConsentAllowed } from '@/lib/ads/useAdConsentAllowed';
 import { useLayout } from '@/lib/layout';
 import { useTheme } from '@/lib/theme';
 import {
@@ -409,7 +410,8 @@ function AdPlayer({
   const [left, setLeft] = useState(AD_SECONDS);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const done = useRef(false);
-  const native = hasNativeAds();
+  const consentAllowed = useAdConsentAllowed();
+  const native = hasNativeAds() && consentAllowed;
 
   const finish = useCallback(() => {
     if (done.current) return;
@@ -431,6 +433,7 @@ function AdPlayer({
   }, [finish, left]);
 
   useEffect(() => {
+    if (!consentAllowed) return;
     const ads = getMobileAds();
     const Rewarded = ads?.RewardedAd;
     const events = ads?.RewardedAdEventType;
@@ -443,7 +446,7 @@ function AdPlayer({
       offLoaded();
       offReward();
     };
-  }, [finish]);
+  }, [consentAllowed, finish]);
 
   const askLeave = () => {
     if (done.current) {

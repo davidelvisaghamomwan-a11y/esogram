@@ -7,7 +7,8 @@
  * prior European consent decision before asking the user again.
  *
  * No raw Firebase UID, email address, or other direct identifier is sent to
- * Google. Logged-out sessions do not request ads or show a consent form.
+ * Google. Logged-out sessions do not request ads or show a consent form, and
+ * ads stay blocked while an account switch is in progress.
  */
 import * as Crypto from 'expo-crypto';
 import { auth } from '@/lib/firebase';
@@ -19,6 +20,7 @@ type AdsConsentApi = {
   gatherConsent?: (options?: ConsentOptions) => Promise<ConsentInfo>;
   getConsentInfo?: () => Promise<ConsentInfo>;
   showPrivacyOptionsForm?: () => Promise<unknown>;
+  reset?: () => void;
 };
 
 type AdsModule = {
@@ -61,9 +63,50 @@ export function getMobileAds(): AdsModule | null {
 
 let initialization: Promise<boolean> | null = null;
 let authUnsubscribe: (() => void) | null = null;
+/** The account whose consent the current session is allowed to use. */
 let lastConsentUid: string | null = null;
 let sdkInitialized = false;
 let consentRefresh: Promise<void> | null = null;
+
+/** True only after UMP says ads may be requested for the signed-in account. */
+let adsAllowed = false;
+const consentListeners = new Set<() => void>();
+
+function setAdsAllowed(value: boolean): void {
+  if (adsAllowed === value) return;
+  adsAllowed = value;
+  consentListeners.forEach((listener) => listener());
+}
+
+/** Snapshot for ad components: false until consent allows ad requests. */
+export function getAdConsentAllowed(): boolean {
+  return adsAllowed;
+}
+
+/** Subscribe to consent changes. Ad components show or hide without a reload. */
+export function subscribeAdConsent(listener: () => void): () => void {
+  consentListeners.add(listener);
+  return () => {
+    consentListeners.delete(listener);
+  };
+}
+
+/** Test seam: forget module-level state between test cases. */
+export function resetMobileAdsForTests(): void {
+  if (authUnsubscribe) {
+    try {
+      authUnsubscribe();
+    } catch {
+      // The auth mock may not return an unsubscribe function.
+    }
+  }
+  authUnsubscribe = null;
+  initialization = null;
+  lastConsentUid = null;
+  sdkInitialized = false;
+  consentRefresh = null;
+  setAdsAllowed(false);
+}
 
 /**
  * Google accepts UUIDs or 22–150 characters from its documented safe alphabet.
@@ -83,6 +126,20 @@ async function initializeSdk(ads: AdsModule): Promise<void> {
   sdkInitialized = true;
 }
 
+function clearConsentState(ads: AdsModule): void {
+  setAdsAllowed(false);
+  const consent = ads.AdsConsent;
+  if (!consent?.reset) return;
+  try {
+    // UMP stores consent on the device. Clearing it on sign-out and account
+    // switches stops the next account from inheriting this account's decision;
+    // the next signed-in account fetches its own decision with its sync ID.
+    consent.reset();
+  } catch {
+    // A reset failure must not keep the previous account's ads allowed.
+  }
+}
+
 async function gatherForAccount(ads: AdsModule, uid: string): Promise<void> {
   if (consentRefresh) {
     await consentRefresh;
@@ -91,21 +148,20 @@ async function gatherForAccount(ads: AdsModule, uid: string): Promise<void> {
   consentRefresh = (async () => {
     const consent = ads.AdsConsent;
     if (!consent?.gatherConsent) return;
+    if (lastConsentUid !== uid) return;
     const consentSyncId = await createConsentSyncId(uid);
     let canRequestAds = false;
     try {
       const result = await consent.gatherConsent({ consentSyncId });
       canRequestAds = Boolean(result?.canRequestAds);
     } catch {
-      // A network failure must never bypass UMP. A valid local UMP decision
-      // may still permit ads, but an unknown/invalid decision keeps ads closed.
-      try {
-        const previous = await consent.getConsentInfo?.();
-        canRequestAds = Boolean(previous?.canRequestAds);
-      } catch {
-        canRequestAds = false;
-      }
+      // Offline or failed update: never reuse another account's local decision.
+      // Only a consent result already checked for this same account may allow ads.
+      canRequestAds = false;
     }
+    // The session may have switched accounts or signed out while UMP was busy.
+    if (lastConsentUid !== uid) return;
+    setAdsAllowed(canRequestAds);
     if (canRequestAds) await initializeSdk(ads);
   })().finally(() => {
     consentRefresh = null;
@@ -140,14 +196,18 @@ export async function initializeMobileAds(): Promise<boolean> {
         const nextUid = user?.uid ?? null;
         if (nextUid === lastConsentUid) return;
         lastConsentUid = nextUid;
+        clearConsentState(ads);
         if (nextUid) void gatherForAccount(ads, nextUid).catch(() => {});
       });
     }
 
-    if (!currentUid) return false;
+    if (!currentUid) {
+      setAdsAllowed(false);
+      return false;
+    }
     try {
       await gatherForAccount(ads, currentUid);
-      return sdkInitialized;
+      return adsAllowed;
     } catch {
       return false;
     }
@@ -164,7 +224,11 @@ export async function showAdPrivacyOptions(): Promise<void> {
   }
   await consent.showPrivacyOptionsForm();
   const updated = await consent.getConsentInfo?.();
-  if (updated?.canRequestAds) await initializeSdk(ads);
+  const uid = auth?.currentUser?.uid ?? null;
+  // Withdrawing consent, or signing out, must stop ad requests immediately.
+  const allowed = Boolean(updated?.canRequestAds) && Boolean(uid) && uid === lastConsentUid;
+  setAdsAllowed(allowed);
+  if (allowed) await initializeSdk(ads);
 }
 
 export function hasNativeAds(): boolean {

@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AD_COLORS } from '@/config/ads';
 import { recordAdClick, recordAdImpression } from '@/lib/adsApi';
 import { getMobileAds } from '@/lib/ads/mobileAds';
+import { useAdConsentAllowed } from '@/lib/ads/useAdConsentAllowed';
 import { useAdStore } from '@/store/adStore';
 import { useTheme } from '@/lib/theme';
 import { useRouter } from 'expo-router';
@@ -27,6 +28,7 @@ export function InterstitialHost() {
   const visible = useAdStore((state) => state.interstitialVisible);
   const placement = useAdStore((state) => state.interstitialPlacement);
   const closeInterstitial = useAdStore((state) => state.closeInterstitial);
+  const consentAllowed = useAdConsentAllowed();
   const [elapsed, setElapsed] = useState(0);
   const recorded = useRef(false);
 
@@ -52,7 +54,7 @@ export function InterstitialHost() {
 
   // A native build shows Google's interstitial; otherwise the card below runs.
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || !consentAllowed) return;
     const ads = getMobileAds();
     const Interstitial = ads?.InterstitialAd;
     const events = ads?.AdEventType;
@@ -65,7 +67,7 @@ export function InterstitialHost() {
       offLoaded();
       offClosed();
     };
-  }, [closeInterstitial, visible]);
+  }, [closeInterstitial, consentAllowed, visible]);
 
   if (!visible) return null;
   const canClose = elapsed >= CLOSE_AT;

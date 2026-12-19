@@ -10,6 +10,18 @@ export async function initializeMobileAds(): Promise<boolean> {
   return false;
 }
 
+export function getAdConsentAllowed(): boolean {
+  return false;
+}
+
+export function subscribeAdConsent(_listener: () => void): () => void {
+  return () => {};
+}
+
+export async function showAdPrivacyOptions(): Promise<void> {
+  throw new Error('Ad privacy controls are available only in the Android and iOS app.');
+}
+
 export function hasNativeAds(): boolean {
   return false;
 }
