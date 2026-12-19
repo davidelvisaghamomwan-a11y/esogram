@@ -5,9 +5,9 @@ export const AI_CHARACTER_SCHEMA = [
   )`,
   `CREATE TABLE IF NOT EXISTS ai_character_instagram_imports (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id) ON DELETE CASCADE,
-    source_url TEXT NOT NULL, source_shortcode TEXT, source_media_type TEXT NOT NULL,
+    source_url TEXT NOT NULL, source_shortcode TEXT, source_media_index INTEGER NOT NULL DEFAULT 0, source_media_type TEXT NOT NULL,
     media_key TEXT NOT NULL, caption TEXT, imported_at TEXT NOT NULL,
-    UNIQUE(character_id, source_url, media_key)
+    UNIQUE(character_id, source_url, source_media_index)
   )`,
   `CREATE TABLE IF NOT EXISTS ai_character_posts (
     id TEXT PRIMARY KEY, character_id TEXT NOT NULL REFERENCES ai_characters(id),
@@ -525,16 +525,18 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
       const createdKeys = [];
       let avatarKey = character.avatar_key;
       try {
-        if (avatarUrl && !avatarKey) {
+        if (avatarUrl) {
           const asset = await fetchInstagramAsset(avatarUrl, 'image');
           avatarKey = `ai-character/${params.id}/instagram-avatar-${id()}`;
           await env.FILES.put(avatarKey, asset.bytes, { httpMetadata: { contentType: asset.type } });
           createdKeys.push(avatarKey);
         }
         let imported = 0;
-        for (const item of media) {
+        for (const [mediaIndex, item] of media.entries()) {
           if (!item || !['image','video'].includes(item.type) || typeof item.url !== 'string' || typeof item.sourceUrl !== 'string') continue;
           const sourcePost = item.sourceUrl.slice(0, 2048);
+          const alreadyImported = await one(env, 'SELECT id FROM ai_character_instagram_imports WHERE character_id=? AND source_url=? AND source_media_index=?', params.id, sourcePost, mediaIndex);
+          if (alreadyImported) continue;
           const asset = await fetchInstagramAsset(item.url, item.type);
           const key = `ai-character/${params.id}/instagram-${id()}`;
           await env.FILES.put(key, asset.bytes, { httpMetadata: { contentType: asset.type } });
@@ -543,8 +545,8 @@ export function aiCharacterRoutes({ requireAdmin, currentUser = async () => null
           const caption = typeof item.caption === 'string' ? item.caption.trim().slice(0, 500) : '';
           const mediaType = item.mediaType === 'reel' || item.type === 'video' ? 'video' : 'image';
           const timestamp = now();
-          const saved = await run(env, `INSERT OR IGNORE INTO ai_character_instagram_imports (id, character_id, source_url, source_shortcode, source_media_type, media_key, caption, imported_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id(), params.id, sourcePost, String(item.shortcode || '').slice(0,100), mediaType, key, caption, timestamp);
+          const saved = await run(env, `INSERT OR IGNORE INTO ai_character_instagram_imports (id, character_id, source_url, source_shortcode, source_media_index, source_media_type, media_key, caption, imported_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id(), params.id, sourcePost, String(item.shortcode || '').slice(0,100), mediaIndex, mediaType, key, caption, timestamp);
           if (!changed(saved)) { await cleanupPhoto(env, key); createdKeys.pop(); continue; }
           await run(env, `INSERT INTO ai_character_posts (id, character_id, body, media_key, media_keys, media_type, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
             postId, params.id, caption, key, JSON.stringify([key]), mediaType, timestamp);
